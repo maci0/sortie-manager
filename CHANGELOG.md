@@ -7,6 +7,19 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
+### Added
+
+- The terminal launch (`/ws/launch`) and component updates are now safe to
+  run twice. A launch socket carrying `idem` (the page mints one per submit,
+  as it does for copies) is refused with 409 when the same key already
+  provisioned a machine, so a double submit or a reconnected socket cannot
+  launch a second fleet; sockets without a key run as before. Overlapping
+  gauntlet/microagent updates of one machine — HTTP or terminal, bulk or
+  single — now run once and share the result instead of racing the same
+  binary renames; a later deliberate update runs again.
+- Fixed the broken `bun run check` gate: a missing `SESSION_ID` import in
+  `src/sortie.ts` and stale `assetResponse` call signatures in the tests.
+
 Nothing yet. Add entries here in the same change that ships them; move the
 section under a new version heading at release time, and bump `package.json`
 in the same commit so the manifest, the tag, and this file cannot drift.

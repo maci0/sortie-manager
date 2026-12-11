@@ -1433,7 +1433,9 @@ async function launchOnce(f: HTMLFormElement) {
     setStatus("launch-status", "the terminal code did not load", "bad");
     return;
   }
-  const code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: JSON.stringify(spec) });
+  // One key per submit (inside the `launching` guard, as for copies): a reconnected or
+  // retried socket for this submit is refused server-side instead of provisioning twice.
+  const code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: JSON.stringify(spec), idem: crypto.randomUUID() });
   await refreshFleet();
   if (code !== 0) return;
   const fresh = items.find((i) => !before.has(i.id));

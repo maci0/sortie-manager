@@ -7,7 +7,7 @@ Planned features use the named sortie or kernel sources without inferring unavai
 - Fleet list, one line per machine: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and selection in the URL hash.
 - Start page (`web/dashboard.ts`): fleet summary cards in the detail panel when nothing is selected. The text filter also matches the gauntlet version.
 - Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. Only individual releases allow force.
-- Bulk update check and update of gauntlet and microagent on ticked running gauntlet machines (`POST /api/sessions/:id/components`, the terminal tab's remote command without a terminal), four at a time; a check counts machines whose output has a `New release:` line.
+- Bulk update check and update of gauntlet and microagent on ticked running gauntlet machines (`POST /api/sessions/:id/components`, the terminal tab's remote command without a terminal), four at a time; a check counts machines whose output has a `New release:` line. Overlapping same-mode updates of one machine (HTTP or terminal) run once; a later call runs again.
 - Left-to-right topology diagram (this computer, backend or SSH host, machines), state lamps from sortie's machine states. Past one labelled row per machine, each backend's machines pack into a dot grid, named on hover (`web/viz/model.ts` `layout`).
 - The server runs at most 16 `sortie ssh` probes at once (`SSH_PARALLEL`), so a 200-machine gauntlet refresh queues instead of opening 400 SSH connections.
 - Profile cards replace credential flag values in process command lines with `[redacted]`; the gauntlet card lists processes by command name.
@@ -31,7 +31,7 @@ Planned features use the named sortie or kernel sources without inferring unavai
 - Terminal tabs: attach, logs, shell, launch, component update.
 - Launch form over `sortie run --detach` (0.17 on) or `sortie up --detach` (0.15, 0.16), whichever `sortie schema` lists; custom profile scripts with an editor.
 - Launch presets: the whole launch form saved under a name in this browser's localStorage; corrupt or wrong-shaped data yields no presets (`web/presets.ts`).
-- Launch copies: 1 to 20 machines from one spec through `POST /api/launch`, which runs the server-built argv with `--detach` four at a time (`COPIES_PARALLEL`, `src/copies.ts`) and reports each result; one machine keeps its terminal tab.
+- Launch copies: 1 to 20 machines from one spec through `POST /api/launch`, which runs the server-built argv with `--detach` four at a time (`COPIES_PARALLEL`, `src/copies.ts`) and reports each result; one machine keeps its terminal tab. A terminal launch retried under the same per-submit key (`idem`) cannot provision twice.
 - Profile panels: gauntlet, k0s, nomad, bench, geekbench, blender, custom scripts.
 - gauntlet and microagent update check and update on a machine.
 - Preflight (`sortie doctor`), prune, pull, release with a forced retry.

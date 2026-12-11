@@ -1,6 +1,6 @@
 # Threat model: sortie-manager
 
-Last reviewed: 2026-12-11 (drift-correction pass at release 0.4.0: security
+Last reviewed: 2026-12-11 (drift-correction pass against the code at release 0.4.0: security
 headers/CSP, the structured stderr log, redaction widening, and launch
 idempotency already ship — T11/T12 corrected). Owner and review cadence:
 none named in this repository; assign both before relying on this document.
@@ -28,7 +28,7 @@ machine output more than a compromised workload can be trusted not to abuse.
 | T1 | Session token theft or local-process impersonation gives shell on the whole fleet | browser ↔ server | High | Token is 256-bit, per-start, timing-safe compared, `HttpOnly` (`src/server.ts`); but it never expires within a run, travels in the `/login` URL, and is printed to stdout. Host checks stop browsers, not local processes that can set headers freely. Fix → sec-review |
 | T2 | One shared principal: any token holder can launch, kill, release, prune, update components fleet-wide, and write profile scripts | browser ↔ server | High | By design (single operator). No per-action authorization exists to restrict. Recorded, not a defect to "fix" without a multi-user design |
 | T3 | Remote machine output (telemetry, journal, `run.log`, `ps` args, metrics page) is parsed by the server and rendered in the browser | remote machine → server → browser | High | Browser renders sampled text via `textContent` only; no HTML sinks found in `web/`. Server parsers coerce numbers and cap sizes (`src/stats.ts`, `src/gauntlet.ts`, `src/metrics.ts`, `src/probes.ts`). A hostile workload still controls every string and can flood the telemetry stream; see T5. Terminal output is the exception: remote bytes go to xterm (`web/term.ts`), so terminal escape sequences from a hostile workload run in the page's terminal renderer, not as HTML |
-| T4b | Launch retry duplicates billed machines | browser ↔ server | Medium | Mitigated for `POST /api/launch` only: optional bounded `Idempotency-Key` + payload hash replays the first result within 10 min / 512 entries, mismatch is 409 (`src/idempotency.ts`, `src/server.ts`). No key means the launch runs unguarded, as before; `/ws/launch` has no dedup (a reconnect relaunch is a new machine) |
+| T4b | Launch retry duplicates billed machines | browser ↔ server | Medium | Mitigated for `POST /api/launch` and, when it carries `idem`, `/ws/launch`: optional bounded `Idempotency-Key` + payload hash replays the first result within 10 min / 512 entries, mismatch is 409 (`src/idempotency.ts`, `src/server.ts`). No key means the launch runs unguarded, as before; a `/ws/launch` socket without `idem` is a new launch on reconnect |
 | T4 | No rate limiting or quota on token-authenticated actions | browser ↔ server | High | Per-request caps exist (20 launch copies, 512 gauntlet ids, 512 KiB body, 16 parallel SSH probes), but nothing bounds repeated requests: unbounded VM launches, terminals, and telemetry streams |
 | T5 | Denial of service: unbounded queues and streams | server ↔ local `sortie`, server ↔ remote machines | Medium | `sshProbe` queues without bound (`src/server.ts`); one telemetry `sortie ssh` per watched machine id; `sortieJSON` calls may wait 10 minutes (`src/sortie.ts`) with request timeouts disabled for `/api/*` and `/metrics` |
 | T6 | Unauthenticated (cookie-free) `/metrics` served fleet data and triggered SSH fan-out | local process ↔ server | Medium | Fixed: cookie-free `/metrics` serves only this process's `sortie_manager_*` series (`selfMetrics`, `src/server.ts`); the fleet page requires the session cookie. Any local process can still forge the Host header for the self series; treat those counts as readable by every local user |
@@ -62,15 +62,15 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 | `POST /api/perf` | cookie + Host + Origin | Navigation Timing sample (timings, byte counts, protocol, save-data); validated numbers only, logged, never retained or returned | `src/server.ts`, `web/app.ts` `reportLoadTiming` |
 | `POST /api/sessions/:id/pull` | cookie + Host + Origin | `sortie pull` | `src/server.ts` |
 | `POST /api/sessions/:id/release` `{force}` | cookie + Host + Origin | Stops telemetry, `sortie rm` (deletes the deploy key, per UI text) | `src/server.ts`, `web/app.ts` |
-| `POST /api/sessions/:id/components` `{mode}` | cookie + Host + Origin | Remote `gauntlet update` / `microagent update` (check or update), output tail returned | `src/server.ts` |
+| `POST /api/sessions/:id/components` `{mode}` | cookie + Host + Origin | Remote `gauntlet update` / `microagent update` (check or update), output tail returned; overlapping same-mode calls for one machine coalesce to one run | `src/server.ts`, `src/idempotency.ts` |
 | `POST /api/sessions/:id/kill` `{pid}` | cookie + Host + Origin | `kill <pid>` on the machine, pid 2..4194304 | `src/server.ts` |
 | `POST /api/prune` | cookie + Host + Origin | `sortie prune` | `src/server.ts` |
-| `POST /api/launch` `{spec, count}` (+ optional `Idempotency-Key`) | cookie + Host + Origin | Validated spec launched detached, 1..20 copies, 4 at a time; a keyed retry with the same payload replays within 10 min (T4b) | `src/server.ts`, `src/launch.ts`, `src/copies.ts`, `src/idempotency.ts` |
+| `POST /api/launch` `{spec, count}` (+ optional `Idempotency-Key`) | cookie + Host + Origin | Validated spec launched detached, 1..20 copies, 4 at a time; a keyed retry with the same payload replays within 10 min (bounded ledger, T4b), a key reused with a different payload is 409 | `src/server.ts`, `src/launch.ts`, `src/copies.ts`, `src/idempotency.ts` |
 | `PUT`/`DELETE /api/profiles/:name` | cookie + Host + Origin | Write/delete a launch script in the profiles dir | `src/profiles.ts` |
 | `GET /metrics` | Host only without cookie; cookie for fleet page | Without cookie: this process's `sortie_manager_*` series only, no SSH. With cookie: merged fleet Prometheus page; triggers fleet scrape fan-out | `src/server.ts`, `src/metrics.ts` |
 | `/ws/stats?id=` | cookie + Host + Origin | Persistent telemetry stream; one shared `sortie ssh` per machine id | `src/server.ts`, `src/collector.ts`, `src/stats.ts` |
-| `/ws/term?kind=&id=&mode=` | cookie + Host + Origin | Terminal: attach, logs, shell, components, dmesg, git show | `src/server.ts` |
-| `/ws/launch?spec=` (query JSON) | cookie + Host + Origin | Detached launch with terminal; spec validated like `POST /api/launch` | `src/server.ts`, `src/launch.ts` |
+| `/ws/term?kind=&id=&mode=` | cookie + Host + Origin | Terminal: attach, logs, shell, components, dmesg, git show; a components update overlapping one for the same machine is refused (409) | `src/server.ts`, `src/idempotency.ts` |
+| `/ws/launch?spec=&idem=` (query JSON) | cookie + Host + Origin | Detached launch with terminal; spec validated like `POST /api/launch`; a valid `idem` key claims the launch so a retry under it cannot provision twice (409 on duplicate or payload clash) | `src/server.ts`, `src/launch.ts`, `src/idempotency.ts` |
 | `/ws/desktop?id=` | cookie + Host + Origin | Raw RFB pipe to the machine's VNC server | `src/server.ts`, `src/desktop.ts` |
 
 Inputs from outside the trust boundary: every query parameter and JSON body
@@ -236,11 +236,12 @@ Documented from code paths only; the token holder is the operator, so these
 bound impact, not intent.
 
 - **Unbounded spend**: repeat `POST /api/launch` with `count: 20`, or open
-  `/ws/launch` repeatedly. Per-request caps exist; no cumulative quota.
+  `/ws/launch` repeatedly. Per-request caps exist; no cumulative quota
+  (`src/copies.ts`, `src/server.ts`). Idempotency keys do not change this:
   `Idempotency-Key` dedup (`src/idempotency.ts`, T4b) only stops a retry that
-  reuses one valid key with the same payload; a fresh key or no key launches
-  again — it stops a *retried* launch, not a deliberate repeat
-  (`src/copies.ts`, `src/server.ts`).
+  reuses one valid key with the same payload; a caller minting a fresh key
+  per request—or no key—provisions every time; keys only stop one logical
+  operation running twice, not a deliberate repeat.
 - **Fleet destruction**: `release` (with `force`), `prune`, and `kill` on
   arbitrary pids, at fleet scale from the bulk bar. Confirm dialogs are
   client-side (`web/app.ts` `ask()`); direct API calls skip them because the

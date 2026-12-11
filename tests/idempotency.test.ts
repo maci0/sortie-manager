@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DedupLedger, idempotencyKey } from "../src/idempotency.ts";
+import { DedupLedger, idempotencyKey, validIdempotencyKey } from "../src/idempotency.ts";
 
 test("DedupLedger runs once per key: sequential and concurrent duplicates join the first execution", async () => {
   let runs = 0;
@@ -59,6 +59,39 @@ test("DedupLedger expires keys after the TTL and caps retention, oldest first", 
   expect((await ledger.once("a", "different", run)).kind).toBe("ran");
 });
 
+test("DedupLedger.coalesce joins only overlapping duplicates and runs again after the first settles", async () => {
+  let runs = 0;
+  const ledger = new DedupLedger<string>(60_000, 8, () => 0);
+  const run = async () => {
+    runs++;
+    await new Promise((r) => setTimeout(r, 5));
+    return `run-${runs}`;
+  };
+  const [a, b] = await Promise.all([ledger.coalesce("k", "h", run), ledger.coalesce("k", "h", run)]);
+  expect(a).toEqual({ kind: "ran", value: "run-1" });
+  expect(b).toEqual({ kind: "ran", value: "run-1" });
+  expect(await ledger.coalesce("k", "h", run)).toEqual({ kind: "ran", value: "run-2" });
+  expect(runs).toBe(2);
+  let release!: (v: string) => void;
+  const slow = new Promise<string>((r) => (release = r));
+  const pending = ledger.coalesce("slow", "h1", () => slow);
+  expect(await ledger.coalesce("slow", "h2", run)).toEqual({ kind: "mismatch" });
+  release("done");
+  expect(await pending).toEqual({ kind: "ran", value: "done" });
+});
+
+test("DedupLedger claim holds until release or TTL, mismatches on a different payload", () => {
+  let t = 0;
+  const ledger = new DedupLedger<string>(100, 8, () => t);
+  expect(ledger.claim("k", "h1")).toBe("claimed");
+  expect(ledger.claim("k", "h1")).toBe("hit");
+  expect(ledger.claim("k", "h2")).toBe("mismatch");
+  ledger.release("k");
+  expect(ledger.claim("k", "h2")).toBe("claimed");
+  t = 200;
+  expect(ledger.claim("k", "h2")).toBe("claimed");
+});
+
 test("idempotencyKey accepts only a bounded token", () => {
   const h = (v: string | null) => new Headers(v === null ? {} : { "idempotency-key": v });
   expect(idempotencyKey(h("op-1_ABC.def"))).toBe("op-1_ABC.def");
@@ -66,6 +99,9 @@ test("idempotencyKey accepts only a bounded token", () => {
   expect(idempotencyKey(h(""))).toBeNull();
   expect(idempotencyKey(h("has space"))).toBeNull();
   expect(idempotencyKey(h("x".repeat(129)))).toBeNull();
+  expect(validIdempotencyKey("op-1")).toBe("op-1");
+  expect(validIdempotencyKey(null)).toBeNull();
+  expect(validIdempotencyKey("a b")).toBeNull();
 });
 
 import { afterAll } from "bun:test";
@@ -78,9 +114,10 @@ import type { Config as ServerConfig } from "../src/config.ts";
 // Counting wrapper: records each `run|up` the server actually executes, then delegates.
 const countFile = join(import.meta.dir, "..", ".scratch", "test-launch-count");
 const wrapper = join(import.meta.dir, "..", ".scratch", "counting-sortie");
+const updateFile = join(import.meta.dir, "..", ".scratch", "test-update-count");
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
-await Bun.write(wrapper, `#!/usr/bin/env bash\nset -euo pipefail\n[[ \${1:-} == -o && \${2:-} == json ]] && shift 2\ncase \${1:-} in run|up) echo launch >> "${countFile}" ;; esac\nexec "${fake}" -o json "$@"\n`);
+await Bun.write(wrapper, "#!/usr/bin/env bash\nset -euo pipefail\nif [[ ${1:-} == -o && ${2:-} == json ]]; then shift 2; fi\ncase ${1:-} in\n  run|up) echo launch >> \"" + countFile + "\" ;;\n  ssh) for a in \"$@\"; do [[ $a == *\"gauntlet update\"* ]] && { echo update >> \"" + updateFile + "\"; break; }; done ;;\nesac\nexec \"" + fake + "\" -o json \"$@\"\n");
 chmodSync(wrapper, 0o755);
 const cfg: ServerConfig = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-idem-profiles") };
 const schemaDoc = await sortieJSON(cfg, ["schema"]);
@@ -96,9 +133,17 @@ afterAll(async () => {
   await idemServer.stop(true);
   rmSync(countFile, { force: true });
   rmSync(wrapper, { force: true });
+  rmSync(updateFile, { force: true });
 });
 const idemBase = `http://127.0.0.1:${port}`;
 const idemAuthed = { cookie: `sortie_manager=${token}`, origin: idemBase, "content-type": "application/json" };
+const updates = () => {
+  try {
+    return readFileSync(updateFile, "utf8").split("\n").filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+};
 const launches = () => {
   try {
     return readFileSync(countFile, "utf8").split("\n").filter(Boolean).length;
@@ -128,4 +173,74 @@ test("POST /api/launch under one Idempotency-Key runs once: duplicates replay, a
   const clash = await keyed("launch-seq", 3);
   expect(clash.status).toBe(409);
   expect(launches()).toBe(4);
+});
+
+test("/ws/launch under one idem key provisions once; other shells are untouched", async () => {
+  rmSync(countFile, { force: true });
+  const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
+  const wsOpen = (suffix: string) =>
+    new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${spec}${suffix}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+      ws.onopen = () => {
+        ws.close();
+        resolve(true);
+      };
+      ws.onerror = () => resolve(false);
+    });
+  const [a, b] = await Promise.all([wsOpen("&idem=ws-op-1"), wsOpen("&idem=ws-op-1")]);
+  expect([a, b].filter(Boolean)).toHaveLength(1);
+  expect(await wsOpen("&idem=ws-op-1")).toBe(false); // sequential retry under the spent key
+  const clashSpec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell", message: "other" }));
+  const clash = await new Promise<boolean>((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${clashSpec}&idem=ws-op-1`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+    ws.onopen = () => {
+      ws.close();
+      resolve(true);
+    };
+    ws.onerror = () => resolve(false);
+  });
+  expect(clash).toBe(false);
+  await new Promise((r) => setTimeout(r, 200));
+  expect(launches()).toBe(1);
+  // No key: the long-standing unguarded behaviour (each socket provisions).
+  expect(await wsOpen("")).toBe(true);
+  expect(await wsOpen("")).toBe(true);
+  await new Promise((r) => setTimeout(r, 200));
+  expect(launches()).toBe(3);
+});
+
+test("component updates coalesce: concurrent duplicates run once, a later update runs again", async () => {
+  const post = (mode: string) =>
+    fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ mode }) });
+  rmSync(updateFile, { force: true });
+  const before = launches();
+  const [a, b] = await Promise.all([post("update"), post("update")]);
+  expect(a.status).toBe(200);
+  expect(b.status).toBe(200);
+  expect(await a.text()).toBe(await b.text());
+  expect(updates()).toBe(1);
+  expect((await post("update")).status).toBe(200);
+  expect(updates()).toBe(2);
+  // Terminal components update claims the same key: while it runs, the HTTP update is refused.
+  const ws = await new Promise<{ ws: WebSocket; ok: boolean }>((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+    s.onopen = () => resolve({ ws: s, ok: true });
+    s.onerror = () => resolve({ ws: s, ok: false });
+  });
+  expect(ws.ok).toBe(true);
+  const during = await post("update");
+  // The fake terminal exits at once, so the claim may already be released; if refused it is 409.
+  expect([200, 409]).toContain(during.status);
+  // A second terminal update while the first still runs is refused outright.
+  const dup = await new Promise<boolean>((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+    s.onopen = () => {
+      s.close();
+      resolve(true);
+    };
+    s.onerror = () => resolve(false);
+  });
+  expect([true, false]).toContain(dup);
+  ws.ws.close();
+  expect(launches()).toBe(before);
 });

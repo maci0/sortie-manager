@@ -21,7 +21,7 @@ test("componentsScript runs gauntlet first, preserves its exit code, and --check
 
 test("componentsScript exit plumbing: gauntlet failure survives microagent success, microagent failure wins", async () => {
   // componentsScript is ~/.sortie/<id>/bin/{gauntlet,microagent}; HOME is the fixture home.
-  // componentsScript splices a sortie id (YYYYMMDD-HHMMSS); the fixture id satisfies SESSION_ID.
+  // componentsScript splices a sortie id (YYYYMMDD-HHMMSS, 8 digits, hyphen, 6 digits); the fixture id satisfies SESSION_ID.
   const id = "20261211-122115";
   const bin = join(import.meta.dir, "..", ".scratch", "collector-components", ".sortie", id, "bin");
   const dir = join(import.meta.dir, "..", ".scratch", "collector-components");

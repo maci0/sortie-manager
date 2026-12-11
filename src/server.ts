@@ -17,7 +17,7 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, componentsScript, type StatsData } from "./collector.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, logLine, Registry, requestId, routeOf, withRequestId } from "./log.ts";
-import { DedupLedger, idempotencyKey } from "./idempotency.ts";
+import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
 export { Registry };
 const COOKIE = "sortie_manager";
@@ -53,6 +53,9 @@ const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
 /** Launch dedup window: a retry of one logical launch (lost response, double-click) replays within it; longer than any client retry horizon here. */
 const LAUNCH_DEDUP_TTL_MS = 10 * 60_000;
 const LAUNCH_DEDUP_MAX = 512;
+/** Component-update coalescing window: an overlapping update of one machine runs once; a later call runs again. */
+const COMPONENTS_DEDUP_TTL_MS = 10 * 60_000;
+const COMPONENTS_DEDUP_MAX = 1024;
 
 /**
  * The registry of the most recently started server, kept module-level so
@@ -78,7 +81,7 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
 };
-type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
+type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; coalesceKey?: string | undefined; proc?: Subprocess };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe"> };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -270,6 +273,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   const now = cfg.now ?? (() => performance.now());
   const collectors = new Map<string, Collector>();
   const launches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
+  const componentUpdates = new DedupLedger<string>(COMPONENTS_DEDUP_TTL_MS, COMPONENTS_DEDUP_MAX, now);
+  // Terminal launches claim here instead of `launches`: a terminal result is a live stream,
+  // not a replayable JSON body, so the two transports keep separate key spaces.
+  const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
 
   let sshFree = SSH_PARALLEL;
@@ -557,10 +564,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "components") {
       const mode = ((await body(req)) as { mode?: unknown }).mode;
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
-      const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"));
-      // Bytes, not code units, and never a split character at the cut.
-      const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
-      return json({ ok: code === 0, output });
+      const run = async () => {
+        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"));
+        // Bytes, not code units, and never a split character at the cut.
+        const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
+        return JSON.stringify({ ok: code === 0, output });
+      };
+      // An update installs binaries: two overlapping updates of one machine (double-click,
+      // lost response retried, bulk + single) must not run twice and race the rename.
+      // Coalesced, not ledgered: a later deliberate call runs again. Checks coalesce too,
+      // so a burst of identical asks costs one remote run.
+      const done = await componentUpdates.coalesce(`components:${id}:${mode}`, `components:${id}:${mode}`, run);
+      if (done.kind === "mismatch") return bad("conflicting component request already in flight", 409);
+      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
       const pid = ((await body(req)) as { pid?: unknown }).pid;
@@ -767,12 +783,33 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
           }
           // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
           // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
-          data = { kind: "term", argv: detachedArgv(spec.argv), cwd: spec.cwd, cols, rows, keepOnClose: true };
+          const argv = detachedArgv(spec.argv);
+          const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
+          if (wsKey) {
+            // One logical launch, retried under one key (double submit, reconnect after a
+            // lost socket): the first provisions, a duplicate is refused before it can
+            // provision again, hashed on the spec so a key reused for a different launch conflicts.
+            const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
+            const verdict = wsLaunches.claim(wsKey, hash);
+            if (verdict === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
+            if (verdict === "hit") return bad("launch already in progress or completed under this idempotency-key", 409);
+            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true, idempotencyKey: wsKey };
+          } else {
+            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true };
+          }
         } else if (url.pathname === "/ws/term") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
-          const argv = termArgv(url.searchParams.get("kind") ?? "", id, url.searchParams.get("mode"));
+          const kind = url.searchParams.get("kind") ?? "";
+          const argv = termArgv(kind, id, url.searchParams.get("mode"));
           if (!argv) return bad("unknown terminal kind");
-          data = { kind: "term", argv, cols, rows, keepOnClose: url.searchParams.get("kind") === "components" && url.searchParams.get("mode") !== "check" };
+          // A components update installs binaries; an overlapping one (double-click, HTTP +
+          // terminal, two tabs) would race the same renames. Claim it until the terminal
+          // exits: a duplicate is refused, a later deliberate update runs again.
+          const coalesceKey = kind === "components" ? `components:${id}:${url.searchParams.get("mode") === "check" ? "check" : "update"}` : undefined;
+          if (coalesceKey && componentUpdates.claim(coalesceKey, coalesceKey) !== "claimed") {
+            return bad("component update already in progress for this machine", 409);
+          }
+          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey };
         } else {
           return bad("no such endpoint", 404);
         }
@@ -874,6 +911,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
             },
           });
         } catch (e) {
+          // The launch never started, so its key is free for the caller's retry.
+          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey);
+          if (d.coalesceKey) componentUpdates.release(d.coalesceKey);
           logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...errFields(e) });
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
@@ -883,6 +923,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         }
         d.proc = proc;
         void proc.exited.then((code) => {
+          if (d.coalesceKey) componentUpdates.release(d.coalesceKey);
+          // The launch ran (or the backend refused it): keep the launch claim for the dedup
+          // window so a retried socket cannot provision a second machine.
           if (ws.readyState !== WebSocket.OPEN) return;
           ws.send(JSON.stringify({ t: "exit", code }));
           ws.close(1000, "process exited");
