@@ -131,9 +131,16 @@ test("info frame", () => {
 });
 
 test("collector script refuses a non-integer interval", () => {
-  expect(() => collectorScript(0)).toThrow();
-  expect(() => collectorScript(1.5)).toThrow();
+  // The exact message matters: any throw (e.g. a typo'd reference) would pass a
+  // bare toThrow(), and a fractional/NaN interval spliced into `sleep N` would
+  // change the remote loop's cadence silently.
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(() => collectorScript(bad), String(bad)).toThrow("interval must be a positive integer");
+  }
   expect(collectorScript(2)).toContain("sleep 2");
+  expect(collectorScript(1)).toContain("sleep 1;");
+  // SLOW_EVERY cadence: df/pids refresh on the 1st, 2nd and every SLOW_EVERY-th sample.
+  expect(collectorScript(2)).toContain("if [ $n -lt 2 ] || [ $((n % 5)) -eq 0 ]");
 });
 
 test("new readings: disk busy, packet loss and OOM kills", () => {

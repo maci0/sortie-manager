@@ -14,9 +14,15 @@ test("terminal links open only http(s), in a new tab without an opener", () => {
   try {
     expect(openTerminalLink("https://example.com/a?b=1")).toBe(true);
     expect(openTerminalLink("http://127.0.0.1:7777/x")).toBe(true);
+    // URL normalization is part of the contract: an uppercase scheme/host and
+    // surrounding whitespace still open as a canonical http(s) URL, never raw.
+    expect(openTerminalLink("HTTPS://Example.COM/Path")).toBe(true);
+    expect(openTerminalLink("  https://example.com/padded  ")).toBe(true);
     expect(opened).toEqual([
       ["https://example.com/a?b=1", "_blank", "noopener,noreferrer"],
       ["http://127.0.0.1:7777/x", "_blank", "noopener,noreferrer"],
+      ["https://example.com/Path", "_blank", "noopener,noreferrer"],
+      ["https://example.com/padded", "_blank", "noopener,noreferrer"],
     ]);
     // Remote terminal output chooses these URIs: none may execute in this origin.
     for (const uri of [
@@ -33,7 +39,7 @@ test("terminal links open only http(s), in a new tab without an opener", () => {
     ]) {
       expect(openTerminalLink(uri)).toBe(false);
     }
-    expect(opened).toHaveLength(2);
+    expect(opened).toHaveLength(4);
   } finally {
     if (prev === undefined) delete g.window;
     else g.window = prev;

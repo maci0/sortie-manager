@@ -16,8 +16,9 @@ export function breakdown<T extends { machine: string }>(items: T[], keyOf: (i: 
   return [...rows.values()].sort((a, b) => b.total - a.total || a.key.localeCompare(b.key));
 }
 
-/** The first `keep` rows, and how many machines the rest hold. */
+/** The first `keep` rows, and how many machines the rest hold. A negative keep shows none (slice would count from the end). */
 export function head(rows: Breakdown[], keep: number): { shown: Breakdown[]; restGroups: number; restMachines: number } {
-  const rest = rows.slice(keep);
-  return { shown: rows.slice(0, keep), restGroups: rest.length, restMachines: rest.reduce((n, r) => n + r.total, 0) };
+  const shown = rows.slice(0, Math.max(0, keep));
+  const rest = rows.slice(shown.length);
+  return { shown, restGroups: rest.length, restMachines: rest.reduce((n, r) => n + r.total, 0) };
 }

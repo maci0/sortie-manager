@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { copyCount, launchCopies } from "../src/copies.ts";
+import { copyCount, detachedArgv, launchCopies } from "../src/copies.ts";
 import { bounded } from "../src/spawn.ts";
 import { sortieJSON } from "../src/sortie.ts";
+import { runInRequest } from "../src/log.ts";
+import { Registry } from "../src/registry.ts";
 
 test("bounded runs every copy in order and never more than the limit at once", async () => {
   // The driver holds each copy open and releases it by hand, so the interleaving
@@ -35,6 +37,14 @@ test("bounded runs every copy in order and never more than the limit at once", a
 test("bounded with fewer copies than the limit starts only those", async () => {
   let calls = 0;
   expect(await bounded(1, 4, async () => ++calls)).toEqual([1]);
+});
+
+test("detachedArgv inserts --detach after the command (argv[0]) and never mutates its input", () => {
+  const orig = ["run", "--backend=ssh", "shell"];
+  expect(detachedArgv(orig)).toEqual(["run", "--detach", "--backend=ssh", "shell"]);
+  expect(orig).toEqual(["run", "--backend=ssh", "shell"]);
+  expect(detachedArgv(["up"])).toEqual(["up", "--detach"]);
+  expect(detachedArgv([])).toEqual(["--detach"]);
 });
 
 test("copyCount takes only integers from 1 to 20", () => {
@@ -99,12 +109,7 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
 test("a missing sortie binary is a per-call result, not a throw, so every copy still reports", async () => {
   const cfg = { port: 0, sortie: "/nonexistent-sortie-manager", intervalS: 2, profilesDir: "" };
   const one = await sortieJSON(cfg, ["ls"]);
-  expect(one.ok).toBe(false);
-  if (!one.ok) {
-    expect(one.kind).toBe("spawn");
-    expect(one.exitCode).toBe(-1);
-    expect(one.message).toContain("/nonexistent-sortie-manager");
-  }
+  expect(one).toEqual({ ok: false, kind: "spawn", message: expect.stringContaining("/nonexistent-sortie-manager"), exitCode: -1 });
   const results = await launchCopies(cfg, ["run", "shell"], ".", 3);
   expect(results).toHaveLength(3);
   expect(results.every((r) => !r.ok && r.kind === "spawn" && r.exitCode === -1)).toBe(true);
@@ -163,8 +168,13 @@ test("bounded refuses a count or parallelism that could never settle", async () 
 });
 
 test("launchCopies stamps the caller's rid on every failed-copy line", async () => {
-  const dir = join(import.meta.dir, "..", ".scratch", "copies-log");
+  // Self-contained: this test creates its own failing binary (it previously read
+  // fail-sortie created by an earlier test, so `-t "stamps"` alone on a clean
+  // tree passed only because a missing binary fails every copy the same way).
+  const dir = join(import.meta.dir, "..", ".scratch", "copies-rid-log");
+  mkdirSync(dir, { recursive: true });
   const failing = join(dir, "fail-sortie");
+  writeFileSync(failing, "#!/bin/sh\nprintf 'backend refused\\n' >&2\nexit 1\n", { mode: 0o755 });
   const seen: string[] = [];
   const orig = process.stderr.write.bind(process.stderr);
   process.stderr.write = ((chunk: unknown) => {
@@ -172,11 +182,28 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
     return true;
   }) as typeof process.stderr.write;
   try {
-    await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2, { rid: "rid-copy-1" });
+    const results = await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2, { rid: "rid-copy-1" });
+    expect(results.every((r) => !r.ok)).toBe(true);
     const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
     expect(lines).toHaveLength(2);
     expect(lines.every((l) => l.rid === "rid-copy-1")).toBe(true);
+    expect(lines.map((l) => l.copy).sort()).toEqual([0, 1]);
+    expect(lines.every((l) => l.kind === "error" && l.exitCode === 1 && l.cmd === "run")).toBe(true);
+    expect(lines.every((l) => String(l.error).includes("backend refused"))).toBe(true);
+    // The bound request id (no explicit opts.rid) stamps the same pivot.
+    seen.length = 0;
+    await runInRequest("rid-bound-1", null, async () => {
+      await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 1);
+    });
+    const bound = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
+    expect(bound).toHaveLength(1);
+    expect(bound[0]?.rid).toBe("rid-bound-1");
     // One registry counts both copies (per-copy attempts), not the batch.
+    const reg = new Registry();
+    await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2, { metrics: reg });
+    const mlines: string[] = [];
+    reg.renderInto(mlines);
+    expect(mlines.join("\n")).toContain('sortie_manager_sortie_commands_total{cmd="run",outcome="error"} 2');
   } finally {
     process.stderr.write = orig;
   }

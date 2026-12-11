@@ -1,11 +1,23 @@
 import { expect, test } from "bun:test";
+import { getuid } from "node:process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { deleteProfile, listProfiles, ProfileError, saveProfile } from "../src/profiles.ts";
+import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile, type CustomProfile } from "../src/profiles.ts";
 
 // Resolve tmpdir: a relative TMPDIR otherwise lands beside the checkout (cwd-relative).
 const dir = () => mkdtempSync(join(resolve(tmpdir()), "sortie-profiles-test-"));
+
+test("errnoCode reads only a string code off an object, never a bare cast", () => {
+  const coded = Object.assign(new Error("missing"), { code: "ENOENT" });
+  expect(errnoCode(coded)).toBe("ENOENT");
+  expect(errnoCode(Object.assign(new Error("x"), { code: 42 }))).toBeUndefined();
+  expect(errnoCode(new Error("plain"))).toBeUndefined();
+  expect(errnoCode(null)).toBeUndefined();
+  expect(errnoCode(undefined)).toBeUndefined();
+  expect(errnoCode("ENOENT")).toBeUndefined();
+  expect(errnoCode({})).toBeUndefined();
+});
 
 test("concurrent saves of one profile all land intact with no tmp leftovers", async () => {
   const d = dir();
@@ -32,9 +44,11 @@ test("listProfiles tolerates a profile deleted after the directory read", async 
     jobs.push(saveProfile(d, "gone", `#!/bin/sh\necho v${i}\n`).catch(() => {}));
   }
   const listed = await Promise.all(jobs);
-  for (const l of listed) {
-    if (Array.isArray(l)) expect(l.every((p) => p.script.startsWith("#!"))).toBe(true);
-  }
+  // Exactly the 10 list results assert; a non-array (a rejected list) fails here
+  // instead of being silently skipped by a conditional assertion.
+  const lists = listed.filter((l): l is CustomProfile[] => Array.isArray(l));
+  expect(lists).toHaveLength(10);
+  for (const l of lists) expect(l.every((p) => p.script.startsWith("#!"))).toBe(true);
 });
 
 test("saveProfile validation: name, shebang, size and content rejections write nothing", async () => {
@@ -97,6 +111,10 @@ test("saveProfile sizes the stored LF form: a CRLF script over the cap on input 
 });
 
 test("listProfiles skips one unreadable file (EACCES) instead of failing the whole list", async () => {
+  // Root ignores mode 0o000, so the EACCES premise cannot be constructed there:
+  // asserting ["good"] anyway would fail on a correct implementation. Skip the
+  // premise explicitly when the chmod proves unreadable-to-nobody (uid 0).
+  if (getuid?.() === 0) return;
   const d = dir();
   await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
   const { writeFileSync: wf, chmodSync: cf } = await import("node:fs");

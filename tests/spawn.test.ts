@@ -68,6 +68,27 @@ test("killGroup on an already-exited child does not throw", async () => {
   const p = sh("exit 0");
   await p.exited;
   expect(() => killGroup(p)).not.toThrow();
+  // Both fallbacks tolerate a dead child: the group kill fails (ESRCH) and the
+  // lone-child kill must also be swallowed, never rethrown to a timer.
+  const dead = {
+    pid: 4194304,
+    kill: () => {
+      throw new Error("already dead");
+    },
+  };
+  expect(() => killGroup(dead)).not.toThrow();
+});
+
+test("killGroup actually kills a live child's whole group", async () => {
+  // The not.toThrow() above passes even if killGroup does nothing; this pins
+  // the observable effect: a sleeping child dies by SIGKILL promptly.
+  const p = sh("sleep 30");
+  const t0 = Date.now();
+  killGroup(p);
+  const code = await p.exited;
+  expect(Date.now() - t0).toBeLessThan(5_000);
+  expect(code).toBe(137); // 128 + SIGKILL(9): the group was signalled, not left running
+  expect((p as unknown as { signalCode?: string }).signalCode).toBe("SIGKILL");
 });
 
 test("collectOutput releases its pipe readers when the grace settles without them", async () => {

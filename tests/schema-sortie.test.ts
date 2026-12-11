@@ -4,10 +4,46 @@ import { parseSchema, sortieJSON } from "../src/sortie.ts";
 test("parseSchema rejects a malformed document with a schema error, not a TypeError", () => {
   expect(() => parseSchema(null)).toThrow("sortie schema: no version");
   expect(() => parseSchema({ version: "1", commands: {} })).toThrow("sortie schema: no run or up command");
+  // Every non-object / non-string-version shape is the same schema error, never a TypeError
+  // from dereferencing: a sortie upgrade changing its JSON must fail at startup with a name.
+  for (const bad of [undefined, "1", 42, [], { commands: [] }, { version: 1, commands: [] }, { version: null }]) {
+    expect(() => parseSchema(bad)).toThrow("sortie schema: no version");
+  }
+  expect(() => parseSchema({ version: "1", commands: "run" })).toThrow("sortie schema: no run or up command");
+  expect(() => parseSchema({ version: "1", commands: [{ name: "doctor" }] })).toThrow("sortie schema: no run or up command");
+});
+
+test("parseSchema reads run (0.17) and up (pre-0.17) forms, run winning when both exist", () => {
+  const runDoc = {
+    version: "1",
+    commands: [
+      { name: "run", args: [{ name: "--backend", enum: ["ssh", "grok"] }] },
+      { name: "doctor", args: [{ name: "--profile", enum: ["shell", "gauntlet"] }] },
+    ],
+  };
+  expect(parseSchema(runDoc)).toEqual({ version: "1", launch: "run", profiles: ["shell", "gauntlet"], backends: ["ssh", "grok"] });
+  const upDoc = { version: "2", commands: [{ name: "up", args: [{ name: "--profile", enum: ["shell"] }, { name: "--backend", enum: ["grok"] }] }] };
+  expect(parseSchema(upDoc)).toEqual({ version: "2", launch: "up", profiles: ["shell"], backends: ["grok"] });
+  // Both present: the run form wins (has("run") is checked first), and a null command entry is skipped.
+  const both = { version: "3", commands: [null, ...runDoc.commands, { name: "up", args: [{ name: "--profile", enum: ["x"] }, { name: "--backend", enum: ["y"] }] }] };
+  expect(parseSchema(both)).toEqual({ version: "3", launch: "run", profiles: ["shell", "gauntlet"], backends: ["ssh", "grok"] });
+  // A missing or non-string enum in either form is a named schema error, not a crash or a silent [].
+  expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [{ name: "--backend", enum: ["ssh"] }] }] })).toThrow("sortie schema: doctor has no --profile enum");
+  expect(() =>
+    parseSchema({
+      version: "1",
+      commands: [
+        { name: "run", args: [{ name: "--backend", enum: [1] }] },
+        { name: "doctor", args: [{ name: "--profile", enum: ["shell"] }] },
+      ],
+    }),
+  ).toThrow("sortie schema: run has no --backend enum");
+  expect(() => parseSchema({ version: "1", commands: [{ name: "up", args: [{ name: "--profile", enum: ["shell"] }] }] })).toThrow("sortie schema: up has no --backend enum");
 });
 
 test("sortieJSON returns an error result when the binary cannot be spawned", async () => {
   const r = await sortieJSON({ sortie: "/nonexistent/sortie-xyz-123" } as never, ["ls"]);
-  expect(r.ok).toBe(false);
-  if (!r.ok) expect(r.kind).toBe("spawn");
+  // Unconditional: a conditional `if (!r.ok)` would silently pass if a future
+  // change made a missing binary report success instead of spawn.
+  expect(r).toEqual({ ok: false, kind: "spawn", message: expect.stringContaining("/nonexistent/sortie-xyz-123"), exitCode: -1 });
 });

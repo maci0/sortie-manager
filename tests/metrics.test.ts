@@ -148,7 +148,17 @@ test("token readings: a failed scrape forgets them, a scrape that finished late 
   expect(addReading(r, 650_000, 900, 600_000)).toEqual([{ at: 60_000, tokens: 700 }, { at: 650_000, tokens: 900 }]);
 });
 
-// The scrape script runs in the machine's login shell; here bash, with HOME as the machine's home.
+test("scrapeScript splices only a valid session id: injection shapes are refused, legacy ids accepted", () => {
+  // The id lands inside a double-quoted remote bash -c command; an unsanitised
+  // id like `x"; reboot; #` would run on the machine, not just fail the scrape.
+  for (const bad of ["x; reboot", 'x"); reboot; #', "../20261211-122115", "20261211-122115\nreboot", "$(reboot)", "", "20261211_122115"]) {
+    expect(() => scrapeScript(bad), bad).toThrow("invalid session id");
+  }
+  expect(scrapeScript("1211-122115")).toContain("~/.sortie/1211-122115/env");
+  expect(scrapeScript("20261211-122115")).toContain("~/.sortie/20261211-122115/env");
+});
+
+// The scrape script runs in the machine's login shell (here bash, HOME as the machine's home).
 async function runScrape(envFile: string | null): Promise<{ code: number; out: string }> {
   const id = "20261211-122115";
   const home = join(import.meta.dir, "..", ".scratch", "scrape-home");

@@ -93,7 +93,17 @@ test("fleet aggregate sums machines and keeps unmeasured lines null", () => {
   expect(f.byAgent.microagent).toEqual({ reviews: 2, tokens: 60000 });
 });
 
-// The journal script runs in the machine's login shell; here bash, with HOME as the machine's home.
+test("journalScript splices only a valid session id: injection shapes are refused, legacy ids accepted", () => {
+  // The id lands in ~/.sortie/<id>/env inside a remote shell command: `x; reboot`
+  // or `$(reboot)` must throw here, never reach the machine as a command.
+  for (const bad of ["x; reboot", "20261211-122115; reboot", "../20261211-122115", "20261211-122115\nreboot", "$(reboot)", "", "20261211_122115"]) {
+    expect(() => journalScript(bad), bad).toThrow("invalid session id");
+  }
+  expect(journalScript("1211-122115")).toContain("~/.sortie/1211-122115/env");
+  expect(journalScript("20261211-122115")).toContain("~/.sortie/20261211-122115/env");
+});
+
+// The journal script runs in the machine's login shell (here bash, HOME as the machine's home).
 async function probeJournal(lines: string[], envFile: string | null) {
   const id = "20261211-122115";
   const home = join(import.meta.dir, "..", ".scratch", "journal-home");

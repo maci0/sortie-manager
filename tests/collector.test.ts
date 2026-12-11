@@ -18,6 +18,14 @@ test("componentsScript runs gauntlet first, preserves its exit code, and --check
   const bin = `~/.sortie/${id}/bin`;
   expect(componentsScript(id, false)).toBe(`${bin}/gauntlet update; g=$?; ${bin}/microagent update && exit $g`);
   expect(componentsScript(id, true)).toBe(`${bin}/gauntlet update --check; g=$?; ${bin}/microagent update --check && exit $g`);
+  // The id is spliced into a remote shell command: anything but sortie's id shape
+  // (8 or legacy 4 digits, hyphen, 6 digits) must be refused here, not trusted to callers.
+  for (const bad of ["x; reboot", "20261211-122115; reboot", "../20261211-122115", "20261211_122115", "20261211-122115\nreboot", "$(reboot)", "", "2026121-122115"]) {
+    expect(() => componentsScript(bad, false), bad).toThrow("invalid session id");
+    expect(() => componentsScript(bad, true), bad).toThrow("invalid session id");
+  }
+  // The legacy MMDD form is a valid session id and splices as-is.
+  expect(componentsScript("1211-122115", false)).toContain("~/.sortie/1211-122115/bin/gauntlet update");
 });
 
 test("componentsScript exit plumbing: gauntlet failure survives microagent success, microagent failure wins", async () => {

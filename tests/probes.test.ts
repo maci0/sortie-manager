@@ -7,8 +7,16 @@ import { hasLoneSurrogate } from "../src/text.ts";
 
 test("probe scripts splice only a valid session id", () => {
   expect(() => probeScript("bench", "x; rm -rf ~")).toThrow("invalid session id");
+  // Every profile splices the id (run-log profiles) or is refused before dispatch:
+  // the guard precedes the shell null case, so a bad id never slips through as "no panel".
+  for (const profile of ["bench", "gauntlet", "k0s", "nomad", "blender", "shell", "unknown-profile"]) {
+    expect(() => probeScript(profile, "x; rm -rf ~"), profile).toThrow("invalid session id");
+    expect(() => probeScript(profile, "$(reboot)"), profile).toThrow("invalid session id");
+  }
   expect(probeScript("shell", "20261211-122115")).toBeNull();
   expect(probeScript("bench", "20261211-122115")).toContain("~/.sortie/20261211-122115/run.log");
+  // The legacy MMDD id form splices as-is.
+  expect(probeScript("bench", "1211-122115")).toContain("~/.sortie/1211-122115/run.log");
 });
 
 test("bench: the last JSON line of run.log becomes the result card", () => {

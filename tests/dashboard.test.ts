@@ -24,6 +24,11 @@ test("head keeps the first rows and counts what it left out", () => {
   const rows = breakdown(fleet, (i) => i.backend);
   expect(head(rows, 1)).toEqual({ shown: [rows[0]!], restGroups: 2, restMachines: 3 });
   expect(head(rows, 9)).toEqual({ shown: rows, restGroups: 0, restMachines: 0 });
+  // Boundaries a caller passing the dashboard row cap (DASH_ROWS) can hit on an empty fleet:
+  // keeping 0 rows reports every group as rest, and a negative keep must not slice from the end.
+  expect(head(rows, 0)).toEqual({ shown: [], restGroups: 3, restMachines: 6 });
+  expect(head(rows, -1)).toEqual({ shown: [], restGroups: 3, restMachines: 6 });
+  expect(head([], 6)).toEqual({ shown: [], restGroups: 0, restMachines: 0 });
 });
 
 test("distro marks carry no foreign brand colour", () => {
