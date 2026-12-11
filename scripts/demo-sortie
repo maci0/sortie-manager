@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+# A stand-in sortie with an invented fleet, for screenshots and demos without real machines:
+#   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
+# Every name, number and commit here is made up. Telemetry, journals and metrics are synthetic.
+set -euo pipefail
+[[ ${1:-} == -o && ${2:-} == json ]] && shift 2
+
+ids=(20261101-090000 20261101-091500 20261101-093000 20261101-094500 20261101-100000 20261101-101500)
+repos=(acme/ledger acme/storefront acme/search acme/mobile-api acme/infra acme/docs)
+backends=(grok grok grok grok ssh ssh)
+rates=(910 640 1180 520 760 300) # tokens per second each machine's gauntlet reports
+now=$(date -u +%s)
+
+iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+
+index_of() {
+  local i
+  for i in "${!ids[@]}"; do [[ ${ids[i]} == "$1" ]] && { echo "$i"; return; }; done
+  echo "demo-sortie: no session $1" >&2
+  exit 1
+}
+
+collector() { # $1 machine index: an endless /proc-shaped stream, one frame every 2 s
+  local n=$1 cores=8 t=0 c rx=0 tx=0 rd=0 wr=0
+  local -a user idle io
+  for ((c = 0; c < cores; c++)); do user[c]=0 idle[c]=0 io[c]=0; done
+  printf '@@info\nLinux 6.8.0-1021-gcp x86_64\ndemo-%s\n%s\nmodel name\t: AMD EPYC 7B13\nPRETTY_NAME="Ubuntu 24.04.2 LTS"\n@@end\n' "${repos[n]#acme/}" "$cores"
+  while :; do
+    local su=0 si=0 sw=0 stat=""
+    for ((c = 0; c < cores; c++)); do
+      local busy=$((110 + RANDOM % 80 + n * 4)) wait=$((RANDOM % 6))
+      user[c]=$((user[c] + busy)) io[c]=$((io[c] + wait)) idle[c]=$((idle[c] + 200 - busy - wait))
+      su=$((su + user[c])) si=$((si + idle[c])) sw=$((sw + io[c]))
+      stat+="cpu$c ${user[c]} 0 0 ${idle[c]} ${io[c]} 0 0 0"$'\n'
+    done
+    rx=$((rx + 400000 + RANDOM * 20)) tx=$((tx + 3000000 + RANDOM * 60))
+    rd=$((rd + 200 + RANDOM % 400)) wr=$((wr + 4000 + RANDOM % 6000))
+    printf '@@uptime\n%s 1000.0\n@@loadavg\n%s.%02d 5.10 4.80 6/412 9999\n' $((5400 + t)) $((4 + n % 3)) $((RANDOM % 100))
+    printf '@@stat\ncpu %s 0 0 %s %s 0 0 0\n%sctxt %s\n' "$su" "$si" "$sw" "$stat" $((t * 21000))
+    printf '@@meminfo\nMemTotal: 32871424 kB\nMemAvailable: %s kB\nCached: 9123456 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' $((14000000 - n * 900000 - RANDOM % 200000))
+    printf '@@netdev\nInter-|   Receive\n face |bytes\n  ens4: %s 0 0 0 0 0 0 0 %s 0 0 0 0 0 0 0\n' "$rx" "$tx"
+    printf '@@diskstats\n   8       0 sda 100 0 %s 0 100 0 %s 0 0 0 0\n' "$rd" "$wr"
+    printf '@@sockstat\nTCP: inuse %s orphan 0 tw 3 alloc 40 mem 2\n' $((30 + RANDOM % 8))
+    printf '@@psi_cpu\nsome avg10=%s.%02d avg60=9.00 avg300=8.00 total=1\n@@psi_memory\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=1\n@@psi_io\nsome avg10=1.%02d avg60=1.00 avg300=1.00 total=1\n' $((8 + RANDOM % 6)) $((RANDOM % 100)) $((RANDOM % 100))
+    printf '@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 101430960 %s 0 0%% /\n/dev/sdb ext4 206292664 81234567 0 0%% /workspace\n' $((41000000 + n * 3000000))
+    printf '@@ps\n    PID %%CPU %%MEM ELAPSED COMMAND\n  31201 %s.1  1.2  40 pytest\n  31188 88.4  0.9  52 cargo\n  30770 61.0  2.3  95 node\n   7191  1.5  0.2 5400 gauntlet\n  30912  0.8  0.4 130 microagent\n' $((90 + RANDOM % 40))
+    echo @@end
+    t=$((t + 2))
+    sleep 2
+  done
+}
+
+journal() { # $1 machine index: the latest run's review events
+  local n=$1 i start=$((now - 7200)) agents=(microagent microagent codex claude)
+  printf '@@now\n%s\n@@journal\n' "$now"
+  printf '{"ev":"run_start","ts":"%s","dir":"/workspace","loop":1}\n' "$(iso "$start")"
+  for ((i = 0; i < 40; i++)); do
+    local end=$((start + 600 + i * 160)) agent=${agents[$(((i + n) % 4))]} status=ok tokens=$((14000 + (i * 7919 + n * 104729) % 30000))
+    ((i % 13 == 7)) && status="skipped"
+    ((i % 29 == 11)) && status="timeout"
+    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1}\n' "$(iso $((end - 300)))" "$i" "$agent"
+    printf '{"ev":"review_end","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1,"status":"%s","elapsed_s":300,"tokens":%s,"thinking":%s}\n' \
+      "$(iso "$end")" "$i" "$agent" "$status" "$tokens" $((tokens / 3))
+  done
+  for ((i = 40; i < 43; i++)); do
+    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"microagent","attempt":1}\n' "$(iso $((now - 60)))" "$i"
+  done
+  echo @@end
+}
+
+metrics() { # $1 machine index: a counter that grows at the machine's rate
+  local n=$1
+  local total=$(((now % 100000) * rates[n]))
+  printf '# TYPE gauntlet_tokens_total counter\n'
+  printf 'gauntlet_tokens_total{gen_ai_agent_name="microagent",gauntlet_review="security-review",gauntlet_token_type="output"} %s\n' $((total * 2 / 3))
+  printf 'gauntlet_tokens_total{gen_ai_agent_name="microagent",gauntlet_review="security-review",gauntlet_token_type="thinking"} %s\n' $((total / 3))
+  printf '# TYPE gauntlet_reviews_in_flight gauge\ngauntlet_reviews_in_flight 3\n'
+}
+
+probe() {
+  printf '@@commits\n4be81c2 fix: bound retry backoff in the payment client\n91aa03d test: pin rounding of negative ledger entries\n0c7e4f1 perf: reuse the tax table across line items\n@@worktree\n@@processes\n   7191   5400 gauntlet -j 6 --push\n  30912    130 microagent -p MODE: AUTO_FIX\n@@end\n'
+}
+
+case ${1:-} in
+  schema)
+    printf '%s\n' '{"version":"0.16.0","commands":[{"name":"up","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
+    ;;
+  ls)
+    out='{"items":['
+    for i in "${!ids[@]}"; do
+      host=null
+      [[ ${backends[i]} == ssh ]] && host='"build-01.example.net"'
+      ((i)) && out+=,
+      out+=$(printf '{"id":"%s","backend":"%s","host":%s,"machine":"running","repo":"%s","branch":"main","profile":"gauntlet","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.16.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
+        "${ids[i]}" "${backends[i]}" "$host" "${repos[i]}" "${repos[i]#acme/}" "$(iso $((now - 7200 - i * 900)))")
+    done
+    printf '%s]}\n' "$out"
+    ;;
+  status)
+    index_of "${2:-}" >/dev/null
+    printf '%s\n' '{"run":"running","machine":"running","machine_error":null}'
+    ;;
+  ssh)
+    n=$(index_of "${2:-}")
+    case ${3:-} in
+      *@@info*) collector "$n" ;;
+      *@@journal*) journal "$n" ;;
+      */metrics*) metrics "$n" ;;
+      *@@commits*) probe ;;
+      *) echo "demo-sortie: unsupported remote command" >&2; exit 1 ;;
+    esac
+    ;;
+  *)
+    printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie does not support this command"}}' >&2
+    exit 2
+    ;;
+esac
