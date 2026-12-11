@@ -117,8 +117,11 @@ export function groupByBackend<T extends { backend: string }>(machines: T[]): Ma
  * hub's machines in a grid to its right, with hub name and count on one line to its left.
  */
 export function layout(g: Graph, w: number, h: number): Layout {
-  const names = [...new Set(g.machines.map((m) => m.backend))].sort();
+  // One grouping pass: the sorted names are this map's keys (same set, same order), so
+  // `layout` reads each machine's backend once instead of mapping over the fleet twice more.
+  // `groups` aliases the map's buckets in place; nothing mutates them, and the map is local.
   const byBackend = groupByBackend(g.machines);
+  const names = [...byBackend.keys()].sort();
   const groups = names.map((n) => byBackend.get(n) ?? []);
   const count = g.machines.length;
   const x0 = PAD_LEFT_PX;
@@ -171,11 +174,23 @@ export function layout(g: Graph, w: number, h: number): Layout {
     if (cell <= MIN_CELL_PX || height <= room + 0.5) break;
   }
   let y = Math.max(PAD_Y_PX, h / 2 - height / 2);
+  // Frame-constant halves hoisted verbatim (`cell / 2`): the per-dot centre adds the same
+  // value as before. Column/row counters advance with k exactly as `k % cols` and
+  // `Math.floor(k / cols)` did, so every placed coordinate is bit-identical.
+  const halfCell = cell / 2;
   for (let n = 0; n < groups.length; n++) {
     const ms = groups[n]!;
     const b = blocks[n]!;
     const top = y + (b - Math.ceil(lengths[n]! / cols) * cell) / 2; // centre dots in short blocks
-    for (let k = 0; k < ms.length; k++) machines.set(ms[k]!.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 });
+    let col = 0;
+    let rowOff = 0;
+    for (let k = 0; k < ms.length; k++) {
+      machines.set(ms[k]!.id, { x: gx + col * cell + halfCell, y: top + rowOff + halfCell });
+      if (++col === cols) {
+        col = 0;
+        rowOff += cell;
+      }
+    }
     backends.set(names[n]!, { x: gx - GRID_HUB_GAP_PX, y: y + b / 2 });
     y += b + GROUP_GAP_PX;
   }
@@ -281,7 +296,18 @@ export function warpX(j: number, n: number): number {
  */
 export function warpRow(n: number): number[] {
   const row = new Array<number>(n);
-  for (let j = 0; j < n; j++) row[j] = warpX(j, n);
+  // `n` is frame-constant for the row: its guards, `n - 1`, and the denominator run once
+  // here instead of per sample. The age expression, clamp, log1p and final subtraction stay
+  // verbatim, so each entry equals `warpX(j, n)` bit for bit (see tests/scope.test.ts).
+  if (!Number.isFinite(n) || n <= 1) {
+    row.fill(1);
+    return row;
+  }
+  const nm1 = n - 1;
+  for (let j = 0; j < n; j++) {
+    const age = Math.min(1, Math.max(0, (nm1 - j) / nm1));
+    row[j] = Number.isFinite(age) ? 1 - Math.log1p(SCOPE_TIME_WARP * age) / WARP_DENOMINATOR : 1;
+  }
   return row;
 }
 
