@@ -202,7 +202,7 @@ export class PotatoScope implements ScopeView {
         // y0 + ch hoisted per series: the per-sample form already evaluated left-to-right
         // as (y0 + ch) - term, so the precomputed base is the same add, done once.
         const yBase = y0 + ch;
-        const xs = warpRow(n); // one warp per sample per draw; dots and both strokes below share it
+        const xs = warpRow(n); // one warp per sample per draw; dots and the stroke below share it
         // A run of one finite sample draws nothing as a stroke; it still gets its dot, as the
         // GPU scope flushes a lone run to a disc. Per run, not per array: pad() front-pads a
         // fresh stream with nulls, so judging by the whole array length lost the first dot.
@@ -219,8 +219,8 @@ export class PotatoScope implements ScopeView {
             ctx.fill();
           }
         }
-        // Two strokes, wide and faint under thin and bright, stand in for the GPU glow.
-        for (const [width, alpha] of [[5, 0.18], [1.5, 1]] as const) {
+        // One flat stroke, as the GPU trace: no second wide faint pass.
+        for (const [width, alpha] of [[1.5, 1]] as const) {
           ctx.strokeStyle = s.color;
           ctx.globalAlpha = alpha;
           ctx.lineWidth = width;

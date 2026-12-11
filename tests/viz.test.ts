@@ -34,7 +34,7 @@ test("the GPU pulse clock is a bounded CPU phase, not an unbounded shader time",
 test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
   const calls = [...src.matchAll(/smoothstep\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,/g)];
-  expect(calls.length).toBe(4); // pulse head/tail, dot fade, halo fade; a fifth must be checked here too
+  expect(calls.length).toBe(3); // pulse head/tail, trace edge; a fourth must be checked here too
   for (const m of calls) {
     expect(Number(m[1])).toBeLessThan(Number(m[2])!);
   }
@@ -87,6 +87,15 @@ test("scope series use the trace colours, never the state or selection colours",
   expect(drawScope).toContain("COLORS.trace");
   expect(drawScope).toContain("COLORS.trace2");
   expect(drawScope).not.toMatch(/COLORS\.(magenta|amber|red|green)/);
+});
+
+test("scope traces draw flat in both renderers: no halo pass, no glow copy", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  expect(gpu).toContain("float(1).sub(smoothstep(0.42, 0.5, d))");
+  expect(gpu).not.toContain("soft halo");
+  expect(potato).toContain("[[1.5, 1]]");
+  expect(potato).not.toContain("GPU glow");
 });
 
 test("chartScale rejects non-finite and non-positive maxima so a bad max cannot invert a trace", () => {

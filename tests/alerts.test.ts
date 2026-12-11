@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { attentionLines, describe, diffFleet, needsAttention, type FleetEntry, troubles } from "../web/alerts.ts";
+import { attentionLines, describe, diffFleet, needsAttention, toastLines, type FleetEntry, troubles } from "../web/alerts.ts";
 
 const m = (id: string, machine: string): FleetEntry => ({ id, name: `repo-${id}`, machine });
 
@@ -50,6 +50,18 @@ test("up to three attention events toast one each; a larger burst collapses into
   const ids = ["a", "b", "c", "d", "e"];
   const burst = diffFleet(ids.map((id) => m(id, "running")), ids.map((id, n) => m(id, n ? "failed" : "finished")));
   expect(attentionLines(burst)).toEqual(["5 machines need attention, 4 failed"]);
+});
+
+test("toast severity follows the state the line names, not one amber for all", () => {
+  const few = diffFleet([m("a", "running"), m("b", "running")], [m("a", "failed"), m("b", "finished")]);
+  expect(toastLines(few)).toEqual([
+    { text: "repo-a: running to failed", severity: "failed" },
+    { text: "repo-b: running to caution", severity: "caution" },
+  ]);
+  const css = readFileSync("web/style.css", "utf8");
+  expect(css).toContain(".toast.failed { border-left-color: var(--red); }");
+  expect(css).toContain(".toast.caution { border-left-color: var(--amber); }");
+  expect(css).toContain("::selection { background: var(--selection); color: var(--text); }");
 });
 
 test("empty fleet copy names its source, not a bare greeting", () => {

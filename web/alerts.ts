@@ -42,9 +42,15 @@ export function describe(e: FleetEvent): string {
 
 /** Text for one poll's attention events: each on its own up to TOASTS_MAX, else one line with the count. */
 export function attentionLines(events: FleetEvent[]): string[] {
+  return toastLines(events).map((l) => l.text);
+}
+
+/** Attention lines with the rail colour the text names: a toast into failed is failure, into caution is caution. */
+export function toastLines(events: FleetEvent[]): { text: string; severity: "failed" | "caution" }[] {
   const hits = events.filter(needsAttention);
-  if (hits.length <= TOASTS_MAX) return hits.map((e) => `${e.name}: ${describe(e)}`);
-  return [`${hits.length} machines need attention, ${hits.filter((e) => e.kind === "changed" && e.to === "failed").length} failed`];
+  if (hits.length <= TOASTS_MAX) return hits.map((e) => ({ text: `${e.name}: ${describe(e)}`, severity: e.kind === "changed" && e.to === "failed" ? "failed" : "caution" }));
+  const failed = hits.filter((e) => e.kind === "changed" && e.to === "failed").length;
+  return [{ text: `${hits.length} machines need attention, ${failed} failed`, severity: failed ? "failed" : "caution" }];
 }
 
 type Logged = { at: Date; event: FleetEvent };
@@ -121,11 +127,11 @@ export class Activity {
     if (this.list.hidden) this.unseen += events.length;
     this.renderHead();
     this.renderList(new Set(fleet.map((m) => m.id.normalize("NFC"))));
-    const lines = attentionLines(events);
-    for (const line of lines) this.toast(line);
+    const lines = toastLines(events);
+    for (const line of lines) this.toast(line.text, line.severity);
     if (lines.length && this.notify.checked && Notification.permission === "granted") {
       try {
-        new Notification(TITLE, { body: lines.join("\n"), tag: "sortie-manager-fleet" });
+        new Notification(TITLE, { body: lines.map((l) => l.text).join("\n"), tag: "sortie-manager-fleet" });
       } catch (e) {
         console.warn("sortie-manager: notification failed", e);
       }
@@ -177,7 +183,7 @@ export class Activity {
     if (timer !== undefined) { clearTimeout(timer); this.toastTimers.delete(el); }
   }
 
-  toast(text: string) {
+  toast(text: string, severity: "failed" | "caution" | "plain" = "plain") {
     const box = byId("toasts");
     while (box.children.length >= TOASTS_MAX) {
       const gone = box.firstElementChild!;
@@ -187,7 +193,7 @@ export class Activity {
     }
     const t = document.createElement("button");
     t.type = "button";
-    t.className = "toast";
+    t.className = `toast ${severity}`;
     t.textContent = text;
     t.setAttribute("aria-label", `${text}. Dismiss notification.`);
     box.append(t);

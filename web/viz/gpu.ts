@@ -99,7 +99,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
 
 
 /**
- * A link as a glowing line; with `flow`, bright pulses travel from source (uv.x 0) to target
+ * A link as a flat line; with `flow`, bright pulses travel from source (uv.x 0) to target
  * (uv.x 1) at `flow` link lengths per second, so the selected route shows its traffic.
  */
 function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNodeMaterial {
@@ -353,9 +353,9 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
       const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
       const age = dot ? float(1) : uv().x; // ribbon: 0 oldest sample, 1 newest; dot: newest
-      m.colorNode = mix(color(hex), color(COLORS.text), float(1).sub(smoothstep(0, 0.25, d)).mul(0.5));
-      // Phosphor: a hot core, a soft halo, and older samples fading like a scope's afterglow.
-      m.opacityNode = exp(d.mul(d).mul(-9)).add(float(1).sub(smoothstep(0, 0.18, d))).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
+      m.colorNode = color(hex);
+      // Flat trace: one hard-edged line, older samples fading like a scope's afterglow; no halo.
+      m.opacityNode = float(1).sub(smoothstep(0.42, 0.5, d)).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
       materials.set(key, m);
     }
     return m;

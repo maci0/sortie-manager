@@ -1256,7 +1256,7 @@ function reportTroubles(m: Metrics) {
   const i = current();
   if (!i) return;
   const now = troubles({ fs: m.fs, psiMemory: m.psi.memory ?? null, oomKills: m.oomKills }, lastOomKills);
-  for (const [key, text] of now) if (!raised.has(key)) activity.toast(`${shortName(i)}: ${text}`);
+  for (const [key, text] of now) if (!raised.has(key)) activity.toast(`${shortName(i)}: ${text}`, "failed");
   raised = new Set(now.keys());
   lastOomKills = m.oomKills;
 }

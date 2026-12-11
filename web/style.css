@@ -63,6 +63,8 @@ h3 { margin: 1rem 0 0.375rem; }
 .titled { display: flex; align-items: baseline; gap: 0.75rem; }
 .titled .hint { margin: 0; font-size: var(--step--1); }
 code { font-family: var(--num); color: var(--cyan); }
+/* Selected text takes the selection plate, not the browser default: magenta surfaces are reserved to this and the active route. */
+::selection { background: var(--selection); color: var(--text); }
 
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -461,6 +463,10 @@ dialog label[hidden] { display: none; }
   background: var(--panel-raised); border: 1px solid var(--rule); border-left: 0.25rem solid var(--amber);
   border-radius: var(--radius-control); overflow-wrap: anywhere;
 }
+/* The rail names the severity the text already spells: failed red, caution amber, plain lapses the rule colour. */
+.toast.failed { border-left-color: var(--red); }
+.toast.caution { border-left-color: var(--amber); }
+.toast.plain { border-left-color: var(--rule); }
 
 /* ---- desktops (noVNC) ---- */
 .dock:has(.pane.desktop:not([hidden])) .panes { height: 50vh; }

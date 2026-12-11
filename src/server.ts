@@ -141,6 +141,7 @@ main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #12203a; bo
 h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.04em; color: #e26ad4; }
 h1 span { color: #8fa4bf; font-weight: 400; }
 #signin-status { margin: 0; color: #8fa4bf; font-size: 0.8125rem; }
+::selection { background: #3a1f4a; color: #d7e2f0; }
 </style>
 </head>
 <body>
