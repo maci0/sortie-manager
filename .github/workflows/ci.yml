@@ -51,6 +51,14 @@ jobs:
         # Lists are pruned in the same step (the runner discards them, and a
         # stale pin install against shipped lists is the failure this avoids).
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck=0.10.0-2 && sudo rm -rf /var/lib/apt/lists/*
+      - name: Install shellcheck (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        # Homebrew has no exact-version pin, so the macOS leg floats to the
+        # current shellcheck release (recorded here, not hidden): both legs
+        # now lint, where macOS previously skipped the install entirely and
+        # `bun run check` silently skipped shell lint on that OS.
+        run: brew install shellcheck
       - name: Install vnu.jar
         timeout-minutes: 5
         # One fetch everywhere: Makefile fetch-vnu owns the URL, retries and

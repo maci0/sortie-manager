@@ -24,6 +24,8 @@
     "noUncheckedSideEffectImports": true,
     "forceConsistentCasingInFileNames": true,
     "strictBuiltinIteratorReturn": true,
+    "alwaysStrict": true,
+    "useUnknownInCatchVariables": true,
     "erasableSyntaxOnly": true
   },
   "include": ["src", "web", "tests"]

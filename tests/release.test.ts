@@ -302,6 +302,12 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("bun run check");
   expect(ci).toContain("bun run validate");
   expect(ci).toContain("shellcheck=0.10.0-2");
+  // Shellcheck must run on both matrix legs: the macOS job previously had no
+  // install step, so `bun run check` on macOS silently skipped the shell
+  // lint and green-macOS hid what red-Linux caught. The Linux apt pin stays
+  // exact; Homebrew has no exact pin, so the macOS step floats by design.
+  expect(ci).toContain("brew install shellcheck");
+  expect(ci).toContain("if: runner.os == 'macOS'");
   // The VNU gate's JVM must not float either: a major-only java-version ("21")
   // resolves to whatever 21.x patch setup-java finds newest at run time, so
   // the checker drifts between runs and from the local JRE with no commit
@@ -457,5 +463,19 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       if (enc === "gzip") expect([...body.subarray(4, 8)], `${name} gzip mtime`).toEqual([0, 0, 0, 0]);
     }
     expect(byEnc.identity!.split("|")[0]).toBe("");
+  }
+});
+
+// The typecheck gate is only as strict as tsconfig says: the flags the tree
+// already passes must stay on, or a silent cleanup reopens the hole (a
+// non-strict file emitting JS, a catch variable widened back to any).
+// `noPropertyAccessFromIndexSignature` and `isolatedDeclarations` are not
+// required here: the tree does not pass them (182 / 19 errors), so pinning
+// them would fail the gate instead of holding a passing posture.
+test("tsconfig holds the strict flags the tree passes", () => {
+  const tsconfig = JSON.parse(read("tsconfig.json")) as { compilerOptions?: Record<string, unknown> };
+  const opts = tsconfig.compilerOptions ?? {};
+  for (const name of ["strict", "noUncheckedIndexedAccess", "exactOptionalPropertyTypes", "noImplicitReturns", "alwaysStrict", "useUnknownInCatchVariables"]) {
+    expect(opts[name], `compilerOptions.${name}`).toBe(true);
   }
 });
