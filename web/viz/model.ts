@@ -236,8 +236,11 @@ export function stepMachine(L: Layout, current: string | null, steps: number): s
   const ids = [...L.machines.keys()];
   if (!ids.length) return null;
   // Whole steps only: a fractional count truncates; NaN names no machine, so it
-  // holds position; an infinity steps as one in its sign's direction.
-  const n = Number.isFinite(steps) ? Math.trunc(steps) : Number.isNaN(steps) ? 0 : steps < 0 ? -1 : 1;
+  // holds position; an infinity steps as one in its sign's direction. A finite
+  // count past the safe-integer range has already lost its low bits to double
+  // rounding (9007199254740993 reads as ...992), so it steps as one in its sign's
+  // direction too, like infinity, instead of wrapping by a rounded remainder.
+  const n = Number.isSafeInteger(steps) ? steps : Number.isNaN(steps) ? 0 : Number.isFinite(steps) && Math.trunc(steps) === 0 ? 0 : steps < 0 ? -1 : 1;
   const at = current ? ids.indexOf(current) : -1;
   // No position to hold (absent current, NaN step): the first machine, or the last stepping back.
   if (at < 0 && n === 0) return ids[0] ?? null;

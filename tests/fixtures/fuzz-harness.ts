@@ -11,6 +11,7 @@ export function fuzzEnv(name: string, fallback: number): number {
   if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(process.env[name])}`);
   const n = Number(raw);
   if (!Number.isSafeInteger(n)) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(process.env[name])}`);
+  if (String(n) !== raw) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(process.env[name])}`);
   return n;
 }
 

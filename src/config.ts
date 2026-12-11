@@ -67,7 +67,8 @@ function intIn(name: string, raw: string | undefined, fallback: number, min: num
   if (v === undefined) return fallback;
   if (!/^\d+$/.test(v)) throw new ConfigError(`${name} must be an integer, got ${JSON.stringify(raw)}`);
   const n = Number(v);
-  if (n < min || n > max) throw new ConfigError(`${name} must be in ${min}..${max}, got ${n}`);
+  // Past 2^53 Number() rounds ("9007199254740993" reads as ...992): out of range here either way, but say so without printing the rounded value as the input.
+  if (!Number.isSafeInteger(n) || n < min || n > max) throw new ConfigError(`${name} must be in ${min}..${max}, got ${v}`);
   return n;
 }
 

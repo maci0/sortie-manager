@@ -50,6 +50,8 @@ test("loadConfig refuses a non-integer or out-of-range port and interval", () =>
   for (const bad of ["0", "61", "soon", "2.5"]) {
     expect(() => loadConfig({ SORTIE_MANAGER_INTERVAL: bad })).toThrow("SORTIE_MANAGER_INTERVAL");
   }
+  // Past 2^53 the spelling rounds in a double; the error names the spelling, not the rounded value.
+  expect(() => loadConfig({ SORTIE_MANAGER_PORT: "9007199254740993" })).toThrow("9007199254740993");
 });
 
 test("loadConfig treats unset and empty alike, and trims padding from every key", () => {

@@ -7,6 +7,12 @@ import { readFileSync } from "node:fs";
 
 const app = readFileSync("web/app.ts", "utf8");
 
+test("byte sizes name PiB past TiB and huge KiB counters never overflow through v * 1024", () => {
+  expect(app).toContain('"PiB"');
+  expect(app).toContain("bytes(v, \"\", 1)");
+  expect(app).not.toContain("bytes(v * 1024)");
+});
+
 test("a failed boot offers a retry instead of a dead end", () => {
   const boot = app.slice(app.indexOf("async function boot"), app.indexOf("syncModeRadios();", app.indexOf("async function boot")));
   expect(boot).toContain("location.reload()");

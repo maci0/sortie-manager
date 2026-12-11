@@ -102,6 +102,10 @@ test("stepMachine walks layout order and wraps for keyboard use", () => {
   expect(stepMachine(L, ids[1] ?? "", Number.POSITIVE_INFINITY)).toBe(ids[2] ?? "");
   expect(stepMachine(L, ids[0] ?? "", -5)).toBe(ids[1] ?? "");
   expect(stepMachine(L, ids[0] ?? "", 7)).toBe(ids[1] ?? "");
+  // Past the safe-integer range the count has already rounded (9007199254740993
+  // reads as ...992, whose remainder mod 3 would land elsewhere): step once.
+  expect(stepMachine(L, ids[0] ?? "", 9007199254740992)).toBe(ids[1] ?? "");
+  expect(stepMachine(L, ids[0] ?? "", -9007199254740992)).toBe(ids[2] ?? "");
 });
 
 test("hubCaption knows every LINK_OF transport, prefixing ssh hosts", () => {

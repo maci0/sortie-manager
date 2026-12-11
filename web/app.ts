@@ -186,10 +186,11 @@ function reportLoadTiming(): void {
 reportLoadTiming();
 
 const na = "n/a";
-function bytes(v: number | null, suffix = ""): string {
+const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
+function bytes(v: number | null, suffix = "", startUnit = 0): string {
   if (v === null || !Number.isFinite(v)) return na;
-  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
-  let i = 0;
+  const units = BYTE_UNITS;
+  let i = startUnit;
   while (Math.abs(v) >= 1024 && i < units.length - 1) {
     v /= 1024;
     i++;
@@ -201,7 +202,8 @@ function bytes(v: number | null, suffix = ""): string {
   if (i < units.length - 1 && Math.abs(Number(shown)) >= 1024) return `${(v / 1024).toFixed(1)} ${units[i + 1]}${suffix}`;
   return `${shown} ${units[i]}${suffix}`;
 }
-const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : bytes(v * 1024));
+/** KiB starting at the KiB unit, so a huge malformed counter never forms `v * 1024` (Infinity past ~1e308, which read n/a). Zero stays "0 B" as before: 0 KiB is 0 bytes either way. */
+const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : v === 0 ? bytes(0) : bytes(v, "", 1));
 const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);
 /** Lines changed: each side is its own measurement, so an unmeasured side reads n/a, never 0. */
 const linesChanged = (s: { linesAdded: number | null; linesRemoved: number | null }): string =>
