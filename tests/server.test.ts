@@ -426,6 +426,13 @@ test("a profile script with a lone surrogate or NUL is refused, not stored rewri
 test("kill takes one validated pid and reports the machine's refusal", async () => {
   const kill = (b: unknown) => fetch(`${base}/api/sessions/20261211-122115/kill`, { method: "POST", headers: { ...authed, origin: base }, body: JSON.stringify(b) });
   for (const pid of [1, 0, -5, 1.5, "4242", "1; rm -rf /", 4194305, undefined]) expect((await kill({ pid })).status).toBe(400);
+  // `started` is the /proc starttime the row was clicked from, re-checked remotely before
+  // the signal: a recycled pid (same number, different process) refuses instead of dying.
+  for (const started of [-1, 1.5, "6000", Number.MAX_SAFE_INTEGER + 1]) expect((await kill({ pid: 4242, started })).status).toBe(400);
+  expect(await (await kill({ pid: 4242, started: 6000 })).json()).toEqual({ ok: true });
+  const recycled = await kill({ pid: 4242, started: 7000 });
+  expect(recycled.status).toBe(502);
+  expect(((await recycled.json()) as { error: { message: string } }).error.message).toBe("kill: (4242) - No such process");
   expect(await (await kill({ pid: 4242 })).json()).toEqual({ ok: true });
   const gone = await kill({ pid: 99 });
   expect(gone.status).toBe(502);

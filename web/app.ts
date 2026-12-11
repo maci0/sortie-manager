@@ -78,7 +78,7 @@ type Metrics = {
   tcpRetransPerS: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
-  top: { pid: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
+  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
 type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null };
 
@@ -1190,7 +1190,7 @@ function reportTroubles(m: Metrics) {
   lastOomKills = m.oomKills;
 }
 
-async function endProcess(pid: number, comm: string) {
+async function endProcess(pid: number, started: number, comm: string) {
   const i = current();
   if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) return;
   // The confirm awaited: if the user switched machines meanwhile, the kill must not land on the new one.
@@ -1199,7 +1199,9 @@ async function endProcess(pid: number, comm: string) {
   btn?.setAttribute("aria-busy", "true");
   btn?.setAttribute("disabled", "");
   try {
-    await api(`sessions/${i.id}/kill`, { method: "POST", body: JSON.stringify({ pid }) });
+    // The row's starttime rides along: if this pid was recycled while the confirm was open,
+    // the server refuses instead of signalling the new process that inherited the number.
+    await api(`sessions/${i.id}/kill`, { method: "POST", body: JSON.stringify({ pid, started }) });
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
     setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${errMessage(e)}`, "bad");
@@ -1209,11 +1211,11 @@ async function endProcess(pid: number, comm: string) {
   }
 }
 
-function endButton(pid: number, comm: string): HTMLElement {
+function endButton(pid: number, started: number, comm: string): HTMLElement {
   const b = el("button", { type: "button", className: "close", title: "End this process (SIGTERM)" }, "×");
   b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
   b.dataset.focusKey = `end-${pid}`;
-  b.addEventListener("click", () => void endProcess(pid, comm));
+  b.addEventListener("click", () => void endProcess(pid, started, comm));
   return b;
 }
 
@@ -1294,7 +1296,7 @@ function renderMetrics(m: Metrics) {
   );
   $("processes").querySelector("tbody")!.replaceChildren(
     ...m.top.map((p) =>
-      el("tr", {}, el("td", { className: "num" }, String(p.pid)), el("td", {}, p.comm), el("td", { className: "num" }, `${p.cpu}%`), el("td", { className: "num" }, p.mem === null ? na : `${p.mem}%`), el("td", { className: "num" }, duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.comm))),
+      el("tr", {}, el("td", { className: "num" }, String(p.pid)), el("td", {}, p.comm), el("td", { className: "num" }, `${p.cpu}%`), el("td", { className: "num" }, p.mem === null ? na : `${p.mem}%`), el("td", { className: "num" }, duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
     ),
   );
   $("ifaces").querySelector("tbody")!.replaceChildren(
@@ -1651,9 +1653,22 @@ async function launchOnce(f: HTMLFormElement) {
   // One key per submit, held across retries (see `submitKey`): a reconnected or
   // retried socket for this submit is refused server-side instead of provisioning twice.
   const payload = JSON.stringify(spec);
-  const code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: payload, idem: submitKey(launchSubmit, "launch", payload) });
+  let code: number | null;
+  try {
+    code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: payload, idem: submitKey(launchSubmit, "launch", payload) });
+  } catch (e) {
+    // The pane never opened. A client-side throw (terminal setup) happened before any
+    // socket existed, so nothing launched and the key may go; a socket that closed
+    // without an exit frame resolves null below and keeps its key there instead.
+    clearSubmitKey(launchSubmit, "launch");
+    throw e;
+  }
   await refreshFleet();
-  if (code !== 0) return;
+  if (code !== 0) {
+    // No exit frame (null: the socket closed mid-launch) or a nonzero one may still have
+    // launched server-side: keep the key so a resubmit replays instead of re-provisioning.
+    return;
+  }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
   const fresh = items.find((i) => !before.has(i.id));
   if (fresh) {
@@ -1664,19 +1679,27 @@ async function launchOnce(f: HTMLFormElement) {
 
 type LaunchResult = { ok: true } | { ok: false; message: string };
 
+/** True while a launch from this dialog may already have run server-side: the fetch never landed an answer (lost response), so its key must survive for the retry. */
+function lostReply(e: unknown): boolean {
+  return e instanceof ApiError && e.kind === "network";
+}
+
 /** N machines from one spec, without terminals; the server starts them a few at a time. */
 async function launchCopies(spec: Record<string, unknown>, count: number) {
   setStatus("bulk-status", `launching ${count} machines`);
+  // One key per submit, held across retries (see `submitKey`): a retry of this
+  // fetch after a lost response replays server-side instead of launching a second fleet.
+  const payload = JSON.stringify({ spec, count });
   try {
-    // One key per submit, held across retries (see `submitKey`): a retry of this
-    // fetch after a lost response replays server-side instead of launching a second fleet.
-    const payload = JSON.stringify({ spec, count });
     const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
     clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
     const failed = results.flatMap((r, i) => (r.ok ? [] : [`machine ${i + 1}: ${r.message}`]));
     const more = failed.length - BULK_FAILURES_SHOWN;
     setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
   } catch (e) {
+    // A lost reply may hide a launch that ran: keep the key so the next submit replays
+    // server-side instead of minting a fresh key and provisioning a second fleet.
+    if (!lostReply(e)) clearSubmitKey(launchSubmit, "launch");
     setStatus("bulk-status", `Launch failed: ${errMessage(e)}`, "bad");
   }
   await refreshFleet();

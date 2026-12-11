@@ -79,6 +79,36 @@ test("DedupLedger frees a key whose execution rejected, so the retry can run", a
   expect(runs).toBe(2);
 });
 
+test("DedupLedger.forget frees a settled entry for its own holder only, never in flight or a successor's", async () => {
+  let runs = 0;
+  const ledger = new DedupLedger<{ n: number }>(60_000, 8, () => 0);
+  const run = async () => ({ n: ++runs });
+  // In flight: forget is a no-op (the entry is not settled), the duplicate still joins.
+  let releaseRun!: () => void;
+  const gate = new Promise<void>((r) => (releaseRun = r));
+  const first = ledger.once("k", "h", async () => {
+    await gate;
+    return run();
+  });
+  ledger.forget("k", { n: 0 });
+  releaseRun();
+  const r1 = await first;
+  expect(r1.kind).toBe("ran");
+  const v1 = (r1 as { value: { n: number } }).value;
+  // Settled, own value: the key frees, so the retry runs again.
+  ledger.forget("k", v1);
+  await new Promise((r) => setTimeout(r, 0));
+  expect(await ledger.once("k", "h", run)).toEqual({ kind: "ran", value: { n: 2 } });
+  expect(runs).toBe(2);
+  // A stale holder's value frees nothing: the successor's entry stands.
+  const r2 = await ledger.once("k", "h", run);
+  ledger.forget("k", v1);
+  await new Promise((r) => setTimeout(r, 0));
+  expect(r2).toEqual({ kind: "ran", value: { n: 2 } });
+  expect(await ledger.once("k", "h", run)).toEqual({ kind: "ran", value: { n: 2 } });
+  expect(runs).toBe(2);
+});
+
 test("DedupLedger expires keys after the TTL and caps retention, oldest first", async () => {
   let t = 0;
   const ledger = new DedupLedger<string>(100, 2, () => t);
@@ -357,14 +387,18 @@ test("release under one Idempotency-Key runs rm once: duplicates replay, a new p
   expect(b.status).toBe(502);
   expect(await a.text()).toBe(await b.text());
   expect(rms()).toBe(1);
+  // The rm failed (fake refuses): the settled failure frees its own key, so the page's
+  // held-key retry re-runs rm instead of replaying the refusal for the whole window.
   const redo = await keyed("rel-op-1");
   expect(redo.status).toBe(502);
-  expect(rms()).toBe(1);
-  const clash = await keyed("rel-op-1", true);
-  expect(clash.status).toBe(409);
-  expect(rms()).toBe(1);
-  await keyed("rel-op-2");
   expect(rms()).toBe(2);
+  // The predecessor failed and freed its key, so the forced payload runs under the same
+  // key instead of conflicting with the dead one (the page's force path reuses its key).
+  const forced = await keyed("rel-op-1", true);
+  expect(forced.status).toBe(502);
+  expect(rms()).toBe(3);
+  await keyed("rel-op-2");
+  expect(rms()).toBe(4);
 });
 
 test("web launch and release submits hold one key per logical submit instead of minting per attempt", () => {

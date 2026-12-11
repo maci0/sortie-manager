@@ -38,6 +38,9 @@ case ${1:-} in
       cat
     elif [[ ${3:-} == 'kill 4242' ]]; then
       :
+    elif [[ ${3:-} == *"/stat"* && ${3:-} == *"kill 4242" ]]; then
+      # Guarded kill: the fake's pid 4242 carries starttime 6000; any other refuses like bash.
+      [[ ${3:-} == *'"6000"'* ]] || { echo 'kill: (4242) - No such process' >&2; exit 1; }
     elif [[ ${3:-} == kill\ * ]]; then
       echo 'bash: kill: (99) - No such process' >&2
       exit 1

@@ -100,8 +100,8 @@ test("first sample has no rates; the second has them from counter deltas", () =>
   expect(m0.top).toEqual([]); // process CPU needs two walks
   // 150 ticks in 2 s is 75% of a core; 30000 pages of 4 KiB in 16387320 KiB; started at tick 6000 (60 s), read at 102 s
   expect(m.top).toEqual([
-    { pid: 4242, cpu: 75, mem: 0.7, elapsedS: 42, comm: "gauntlet" },
-    { pid: 77, cpu: 0, mem: 0, elapsedS: 97, comm: "(sd-pam) x" },
+    { pid: 4242, started: 6000, cpu: 75, mem: 0.7, elapsedS: 42, comm: "gauntlet" },
+    { pid: 77, started: 500, cpu: 0, mem: 0, elapsedS: 97, comm: "(sd-pam) x" },
   ]);
 });
 
@@ -215,7 +215,7 @@ test("a busy delta at counter scale reads as 100%, not missing, and wild RSS/tic
   const a = parseSample(splitFrames(fr("100", "cpu 0 0 0 1000 0 0 0 0", "5 100 0 1000 100 proc")).frames[0]!, null, 4)!;
   const b = parseSample(splitFrames(fr("102", "cpu 1e308 0 0 1000 0 0 0 0", "5 200 0 1000 -500 proc")).frames[0]!, a, 4)!;
   expect(toMetrics(b, a).cpuPct).toBe(100);
-  expect(b.top).toEqual([{ pid: 5, cpu: 50, mem: 0, elapsedS: 92, comm: "proc" }]);
+  expect(b.top).toEqual([{ pid: 5, started: 1000, cpu: 50, mem: 0, elapsedS: 92, comm: "proc" }]);
   const c = parseSample(splitFrames(fr("102", "cpu 1e308 0 0 1000 0 0 0 0", "5 200 0 1000 999999999 proc")).frames[0]!, a, 4)!;
   expect(c.top?.[0]?.mem).toBe(100);
 });

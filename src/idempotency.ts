@@ -155,6 +155,23 @@ export class DedupLedger<T> {
     if (token !== undefined && e.token !== token) return;
     this.entries.delete(key);
   }
+
+  /**
+   * Frees a settled (non-claim) entry only while it is still that entry: the identity check
+   * is the caller's own result object, so a stale holder can never free a successor's entry.
+   * Callers that hold a settled failure they want re-runnable drop it here; a caller still
+   * awaiting the entry's promise is unaffected, since its result is already in hand.
+   */
+  forget(key: string, value: T): void {
+    const e = this.entries.get(key);
+    if (!e || e.claim || !e.settled) return;
+    void e.promise.then(
+      (v) => {
+        if (v === value && this.entries.get(key) === e) this.entries.delete(key);
+      },
+      () => {},
+    );
+  }
 }
 
 /** A bounded printable token, else none. */

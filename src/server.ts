@@ -884,6 +884,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const hash = createHash("sha256").update(JSON.stringify({ op: "release", id, force: b.force === true })).digest("hex");
       const done = key ? await fleetActions.once(key, hash, runRelease) : await fleetActions.coalesce(`release:${id}:${hash}`, hash, runRelease);
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different release", 409);
+      // A failed rm may have done nothing (machine unreachable, refused): replaying that
+      // failure for the whole window would strand the release, and the page holds this
+      // key across retries, so the key frees itself here and the next submit re-runs rm.
+      // A success stays replayable: the machine is gone, and a second rm can only fail.
+      if (!done.value.ok && key) fleetActions.forget(key, done.value);
       return fromSortie(done.value);
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "components") {
@@ -904,12 +909,23 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
-      const pid = ((await body(req)) as { pid?: unknown }).pid;
+      const kb = (await body(req)) as { pid?: unknown; started?: unknown };
+      const pid = kb.pid;
       // pid 1 is init; the kernel's ceiling for pid_max is 2^22.
       if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 2 || pid > PID_MAX) return bad(`pid must be an integer from 2 to ${PID_MAX}`);
-      // Overlapping kills of one pid (double-click) send one SIGTERM, not two.
-      const done = await killActions.coalesce(`kill:${id}:${pid}`, `kill:${id}:${pid}`, async () => {
-        const { err, code } = await sshProbe(id, `kill ${pid}`, "kill", rid);
+      // `started` is the pid's /proc starttime (ticks since boot) from the telemetry row the
+      // operator clicked: the guard against a recycled pid. A stale click (confirm awaited
+      // while telemetry refreshed, a lost response retried) must not SIGTERM a new process
+      // that inherited the pid after the named one exited. Absent keeps the pid-only kill.
+      const started = kb.started;
+      if (started !== undefined && (typeof started !== "number" || !Number.isSafeInteger(started) || started < 0)) return bad("started must be a non-negative integer");
+      const killKey = `kill:${id}:${pid}:${started ?? ""}`;
+      // Overlapping kills of one pid (double-click) send one SIGTERM, not two. The starttime
+      // check and the kill run in one remote shell, so the pid cannot be recycled between
+      // the check and the signal: /proc/<pid>/stat field 22 is that same starttime.
+      const done = await killActions.coalesce(killKey, killKey, async () => {
+        const script = started === undefined ? `kill ${pid}` : `s=$(awk '{print $22}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
+        const { err, code } = await sshProbe(id, script, "kill", rid);
         return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
       });
       if (done.kind === "mismatch") return bad("kill already in progress for this process", 409);

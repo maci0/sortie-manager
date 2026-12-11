@@ -112,8 +112,8 @@ export type Sample = {
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   /** The last /proc/<pid>/stat walk and the uptime it was read at. */
   procs: { at: number; byPid: Map<number, Proc> } | null;
-  /** `cpu` is the share of one core over the window between two walks; `mem` is null without a page size. */
-  top: { pid: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
+  /** `cpu` is the share of one core over the window between two walks; `mem` is null without a page size. `started` is the pid's /proc starttime in ticks: the kill guard's identity for this pid, since a recycled pid is a different process. */
+  top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
 type Proc = { ticks: number; start: number; rssPages: number; comm: string };
 
@@ -163,6 +163,7 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     const mem = memPct === null ? null : round1(Number.isFinite(memPct) ? Math.min(100, Math.max(0, memPct)) : memPct > 0 ? 100 : 0);
     keepTop(rows, {
       pid,
+      started: p.start,
       cpu,
       mem,
       elapsedS: Number.isFinite(cur.at - p.start / USER_HZ) ? Math.max(0, Math.round(cur.at - p.start / USER_HZ)) : 0,
