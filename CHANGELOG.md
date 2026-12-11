@@ -10,6 +10,9 @@ releases may contain breaking changes, which are marked **Breaking** below.
 Nothing yet. Add entries here in the same change that ships them; move the
 section under a new version heading at release time, and bump `package.json`
 in the same commit so the manifest, the tag, and this file cannot drift.
+`package.json` `version` is the single source: `SECURITY.md` and
+`docs/THREAT_MODEL.md` name it in prose and must be updated in that same
+release commit (a test fails when they drift).
 
 ## [0.4.0] - 2026-12-11
 
@@ -60,6 +63,24 @@ in the same commit so the manifest, the tag, and this file cannot drift.
   thumbnails relied on the page client to not send input. After: the server
   drops RFB input messages (keys, pointer, clipboard text) on those
   sockets, so a modified client cannot send input to a preview either.
+- **Launch specs are tightened: `providerOpts` needs the provider backend,
+  a spec `detach` flag is ignored, and invisible characters are rejected.**
+  Before: `providerOpts` was accepted with any backend, `detach: true`
+  in the spec emitted `--detach`, and values carrying C1 controls,
+  zero-width/bidi characters, a BOM or a lone surrogate passed through
+  (spawn rewrote a lone surrogate to U+FFFD). After: `providerOpts`
+  without `backend: "provider"` is a 400, `--detach` is inserted by the
+  server after the command as before (a spec flag now has no effect), and
+  such characters are a 400 naming the field. Field length now counts
+  code points, so an astral character counts once (4096 emoji previously
+  failed as 8192 units; now accepted).
+- **Saved profiles: CRLF/CR line endings are stored as LF, and scripts
+  with a lone surrogate or NUL are rejected.** Before: the script was
+  stored verbatim, so a CRLF shebang could not exec on the machine.
+  After: `PUT /api/profiles/:name` normalizes to LF (the `script` in the
+  reply is the normalized text) and rejects lone surrogates/NUL with a
+  400; names that are Windows device names (`con`, `aux`, `com1`, …) are
+  refused and no longer listed.
 
 ### Added
 
@@ -104,7 +125,7 @@ in the same commit so the manifest, the tag, and this file cannot drift.
 - VNC view-only bypass blocked server-side; hardening headers added;
   token leak through terminal environments closed.
 
-## [0.3.0] - 2026-12-12
+## [0.3.0] - 2026-12-11
 
 ### Added
 
