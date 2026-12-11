@@ -1,0 +1,153 @@
+# Changelog
+
+All notable consumer-visible changes to sortie-manager are recorded here,
+grouped by impact. The format follows [Keep a Changelog](https://keepachangelog.com/).
+Version numbers follow semantic versioning with pre-1.0 semantics: minor
+releases may contain breaking changes, which are marked **Breaking** below.
+
+## [Unreleased]
+
+Nothing yet. Add entries here in the same change that ships them; move the
+section under a new version heading at release time, and bump `package.json`
+in the same commit so the manifest, the tag, and this file cannot drift.
+
+## [0.4.0] - 2026-12-11
+
+### Breaking changes
+
+- **`/metrics` without the session cookie no longer serves fleet data.**
+  Before: a cookie-free scrape returned every running gauntlet's merged page
+  (machine/repo labels, token counts) and fanned out over `sortie ssh`.
+  After: cookie-free `GET /metrics` returns only this process's own
+  `sortie_manager_http_*` / `sortie_manager_ssh_*` series. The fleet page
+  requires the `sortie_manager` session cookie (Host check still applies on
+  both). Migration: point a local Prometheus at the unauthenticated endpoint
+  for self-series only, or scrape the fleet page with the cookie attached;
+  there is no compatibility window because the old behaviour disclosed
+  fleet data to every local process.
+- **Terminal children no longer inherit `SORTIE_MANAGER_*` or
+  `XDG_CONFIG_HOME`.** Before: spawned shells carried the manager's
+  environment. After: every `SORTIE_MANAGER_*` variable (and
+  `XDG_CONFIG_HOME`, which only relocates the profiles dir) is stripped from
+  terminal children, so no fleet-wide credential is readable from a remote
+  workload's environment. Scripts that relied on inheriting these variables
+  must set them explicitly inside the terminal.
+- **The page assets and `/` now require the session cookie, and responses
+  carry hardening headers.** Before: `GET /` and its chunks could be fetched
+  without the cookie and carried no CSP. After: `/`, chunks, fonts, and
+  `/novnc/` require the cookie (401 without), and document/API responses
+  carry `Content-Security-Policy`, `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer`. Bookmarked
+  asset URLs from a previous start stop working, as they already did for
+  `/api/*`.
+- **`make install` refuses any Bun other than the pinned 1.4.5.**
+  Before: `bun install` accepted whatever Bun was on `PATH`. After: the
+  version check in the `Makefile` (from `packageManager` in `package.json`)
+  exits 2 unless Bun is exactly 1.4.5; `.tool-versions` and `.bun-version`
+  carry the same pin for mise/asdf. Upgrade or pin Bun 1.4.5 to install.
+- **`SORTIE_MANAGER_*` values with surrounding whitespace are trimmed, and
+  whitespace inside `SORTIE_MANAGER_SORTIE` is rejected.** Before: padded
+  values failed integer/absolute-path validation or were used verbatim.
+  After: padding is ignored for every key; a sortie name containing
+  whitespace now fails startup naming the variable. Invalid values still
+  stop startup before anything binds or spawns.
+- **`GET /api/doctor` returns a failed-check report instead of an error
+  envelope.** Before: a doctor run with failing checks surfaced as an error
+  response. After: it returns HTTP 200 with `{ok: false, checks: [...]}` so
+  the page can show per-check status. Consumers parsing only the error
+  envelope must handle the report shape.
+- **View-only desktops are enforced server-side.** Before: `viewOnly=1`
+  thumbnails relied on the page client to not send input. After: the server
+  drops RFB input messages (keys, pointer, clipboard text) on those
+  sockets, so a modified client cannot send input to a preview either.
+
+### Added
+
+- Structured JSON log lines on stderr (`request`, `ssh probe failed`,
+  `telemetry stream ended`, …) and an `x-request-id` header on every `/api`
+  and `/metrics` reply (echoed when the caller sends a bounded valid id,
+  else minted); the request's log lines carry the same id.
+- This process's own Prometheus series on `/metrics`:
+  `sortie_manager_http_*` (route × status class, duration histograms, 5xx
+  counter) and `sortie_manager_ssh_*` (probe outcomes, duration, in-flight
+  and waiting gauges).
+- `Idempotency-Key` deduplication for `POST /api/launch`: a retry of one
+  logical launch under the same key within 10 minutes replays the first
+  result instead of launching again; reusing a key with a different payload
+  is rejected. Requests without a valid key run as before.
+- Bounded child output and process-group kill on timeout for every spawn
+  (`src/spawn.ts`): output collection is capped and a timed-out probe kills
+  the whole group instead of leaving a lingering `sortie ssh`.
+- `make help`, `make test-one FILE=…`, and `make shellcheck` targets;
+  `bun run check` also syntax-checks `scripts/demo-sortie` and
+  `tests/fixtures/fake-sortie`, and `bun run validate` exits 2 with a
+  message when `VNU_JAR` is unset instead of failing obscurely.
+- Flat instrument-panel look (no glow), WCAG 2.2 AA keyboard, naming,
+  contrast, and focus fixes; GPU colour/clock/device-loss corrections;
+  reproducible page chunk names and precompressed, long-cached assets.
+
+### Changed
+
+- Failed SSH probes are no longer cached for their TTL: `journal`,
+  `scrape`, and `lsCached` evict failures immediately, and a missing sortie
+  binary makes `GET /api/gauntlet` answer 502 instead of per-machine
+  errors. One dead machine no longer poisons a fleet answer.
+- Rates and totals guard against non-finite values (missing telemetry stays
+  `null` end to end and `n/a` on screen, never coerced to zero).
+- Text cuts are grapheme-safe with UTF-8 byte truncation and lone-surrogate
+  handling (`src/text.ts`); instants are strict and cache clocks monotonic.
+
+### Security fixes
+
+- Unauthenticated `/metrics` confinement and terminal-credential stripping
+  (see Breaking changes).
+- VNC view-only bypass blocked server-side; hardening headers added;
+  token leak through terminal environments closed.
+
+## [0.3.0] - 2026-12-12
+
+### Added
+
+- Machine desktops over VNC (`/ws/desktop`), a desktop wall of view-only
+  previews, and Clone (prefills the launch form from a machine).
+- Desktop tab tools: fullscreen, Ctrl+Alt+Del, clipboard send, screenshot.
+  Desktop Reconnect after the stream ends.
+- Commit diff (`git show` from the machine) and kernel log (`dmesg
+  --follow`) terminal tabs.
+- End-process button (SIGTERM) per busiest-process row.
+- Fleet activity strip: lamp changes, arrivals, and departures between
+  polls, with toasts, opt-in browser notifications, and a failed count in
+  the tab title.
+- Start-page fleet summary cards (needs attention, by backend/profile/
+  repo/gauntlet version, top throughput, longest running); idle-machine
+  card; shift-click range ticking.
+- Launch presets (whole form, saved in the browser) and multi-machine
+  launches: 1–20 copies of one spec through `POST /api/launch`, four at a
+  time, each failure named.
+- Bulk check/update of gauntlet and microagent on ticked running gauntlet
+  machines from the fleet bar.
+- Launch via `sortie run` (sortie 0.17+) with fallback to `sortie up`
+  (0.15, 0.16), picked from `sortie schema`.
+- Telemetry: disk busy %, packet errors/drops, TCP retransmits, OOM kills;
+  threshold toasts (disk ≥90%, memory pressure ≥10%, new OOM kill).
+- UI rebuilt for large fleets (200 machines): one-line rows, grouping,
+  sorting, dot-grid topology, per-panel scrolling.
+- `Makefile` with `install`, `run`, `check`, `test`, `typecheck`,
+  `validate`, `demo` targets.
+
+## [0.2.0] - 2026-12-11
+
+### Added
+
+- Initial releases of the fleet cockpit: fleet list, topology diagram,
+  live `/proc` telemetry, terminals, launch form, gauntlet totals,
+  profile panels (gauntlet, k0s, nomad, bench, geekbench, blender, custom
+  scripts), component updates, preflight (`sortie doctor`), and prune.
+- Fleet Prometheus page at `/metrics` merging every running gauntlet's
+  loopback metrics, labelled `machine` and `repo`, with live tok/s from
+  gauntlet's output-token counter falling back to the 10-minute journal
+  rate.
+- Full (three.js WebGPU/WebGL2) and potato (Canvas 2D) graphics, with
+  potato as the fallback when both GPU APIs fail.
+- Dependencies pinned to exact versions and Bun pinned via
+  `packageManager`.

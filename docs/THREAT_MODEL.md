@@ -1,6 +1,6 @@
 # Threat model: sortie-manager
 
-Last reviewed: 2026-12-11 (against the code at release 0.3.0). Owner and review
+Last reviewed: 2026-12-11 (against the code at release 0.4.0). Owner and review
 cadence: none named in this repository; assign both before relying on this
 document.
 

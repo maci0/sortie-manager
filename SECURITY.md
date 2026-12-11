@@ -26,7 +26,7 @@ repository automates intake, triage, or announcing fixes.
 ## Supported versions
 
 Only the current release line is supported. `package.json` carries the
-running version (0.3.0 at last review); older checkouts get fixes only by
+running version (0.4.0); older checkouts get fixes only by
 moving to a current release. There is no backport promise.
 
 ## Claims, checked

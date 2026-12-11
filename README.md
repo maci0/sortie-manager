@@ -92,4 +92,4 @@ VNU_JAR=/path/to/vnu.jar make validate   # W3C validation of web/index.html and 
 make help          # list every target
 ```
 
-Layout and rules: [AGENTS.md](AGENTS.md). Decision ledger: [docs/provenance.md](docs/provenance.md).
+Layout and rules: [AGENTS.md](AGENTS.md). Decision ledger: [docs/provenance.md](docs/provenance.md). Release history and breaking changes: [CHANGELOG.md](CHANGELOG.md).
