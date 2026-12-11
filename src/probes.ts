@@ -186,13 +186,16 @@ type TailscalePeer = { HostName?: string; Online?: boolean; Active?: boolean; Cu
 
 /** How packets reach a peer: a peer relay ahead of a direct address, DERP when neither is set. */
 function peerPath(p: TailscalePeer): string {
-  const str = (v: unknown): string => (typeof v === "string" ? v : "");
+  const str = (v: unknown): string => (typeof v === "string" ? replaceLoneSurrogates(v) : "");
+  const peerRelay = str(p.PeerRelay);
+  const curAddr = str(p.CurAddr);
+  const relay = str(p.Relay);
   if (p.Online === false) return "offline";
-  if (str(p.PeerRelay)) return `peer relay ${p.PeerRelay}`;
-  if (str(p.CurAddr)) return `direct ${p.CurAddr}`;
+  if (peerRelay) return `peer relay ${peerRelay}`;
+  if (curAddr) return `direct ${curAddr}`;
   // tailscaled records a path only for a peer it exchanged packets with in the last two minutes.
-  if (p.Active !== true) return `idle${str(p.Relay) ? `, home DERP ${p.Relay}` : ""}`;
-  return str(p.Relay) ? `DERP ${p.Relay}` : "n/a";
+  if (p.Active !== true) return `idle${relay ? `, home DERP ${relay}` : ""}`;
+  return relay ? `DERP ${relay}` : "n/a";
 }
 
 /** One row per tailnet peer with its current path, so a worker that fell back from a peer relay to DERP shows. */
@@ -271,7 +274,7 @@ export function parseProbe(profile: string, output: string): Card[] {
   const get = (k: string): string[] => {
     let hit = memo.get(k);
     if (!hit) {
-      hit = (s.get(k) ?? []).map((l) => (k === "processes" ? headChars(redact(l), psLimit) : redact(replaceLoneSurrogates(l))));
+      hit = (s.get(k) ?? []).map((l) => (k === "processes" ? headChars(redact(replaceLoneSurrogates(l)), psLimit) : redact(replaceLoneSurrogates(l))));
       memo.set(k, hit);
     }
     return hit;

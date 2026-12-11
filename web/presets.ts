@@ -26,7 +26,20 @@ function hasInvisibleOrLone(name: string): boolean {
   for (const ch of name) {
     const cp = ch.codePointAt(0) ?? 0;
     if (cp >= 0xd800 && cp <= 0xdfff) return true;
-    if ((cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x206f) || cp === 0xfeff) return true;
+    if (
+      (cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) ||
+      (cp >= 0x202a && cp <= 0x202e) ||
+      (cp >= 0x2060 && cp <= 0x206f) ||
+      cp === 0xfeff ||
+      cp === 0x00ad ||
+      cp === 0x061c ||
+      cp === 0x180e ||
+      (cp >= 0xfff9 && cp <= 0xfffb) ||
+      (cp >= 0xfe00 && cp <= 0xfe0f) ||
+      (cp >= 0xe0100 && cp <= 0xe01ef) ||
+      (cp >= 0xe0000 && cp <= 0xe0fff)
+    )
+      return true;
     if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return true;
   }
   return false;

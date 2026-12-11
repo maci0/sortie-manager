@@ -34,6 +34,9 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
     expect(() => launchArgv({ dir, message: "a\u202eb" }, s)).toThrow("control or invisible characters"); // bidi override
     expect(() => launchArgv({ dir, message: "a\u2066hidden\u2069b" }, s)).toThrow("control or invisible characters"); // bidi isolates U+2066/U+2069
     expect(() => launchArgv({ dir, args: ["a\ufeffb"] }, s)).toThrow("control or invisible characters"); // BOM/ZWNBSP inside a value
+    expect(() => launchArgv({ dir, message: "a\uFE0Fb" }, s)).toThrow("control or invisible characters"); // variation selector VS16
+    expect(() => launchArgv({ dir, message: "a\u{E0041}b" }, s)).toThrow("control or invisible characters"); // tag character
+    expect(() => launchArgv({ dir, backend: "ssh", host: "a\u00ADb", profile: "shell" }, s)).toThrow("control or invisible characters"); // soft hyphen
     // ZWJ/ZWNJ stay allowed: scripts that need them inside a word are not controls.
     expect(launchArgv({ dir, profile: "shell", message: "a\u200db" }, s).argv.join(" ")).toContain("a\u200db");
     expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");

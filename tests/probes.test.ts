@@ -169,6 +169,11 @@ test("a lone surrogate in remote text is replacement-char data, never a wire hal
   expect(JSON.stringify(cards)).not.toContain("\\ud800");
   const runlog = cards.find((c) => c.title === "Run log");
   expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["line with \uFFFD lone"]);
+  // The processes section is grapheme-cut here, not just cleaned: an unpaired half must not survive the cut either.
+  const proc = parseProbe("gauntlet", "@@commits\n@@worktree\n@@processes\n442 x\ud800y\n@@end\n");
+  const agents = proc.find((c) => c.title === "Agents");
+  expect(agents).toEqual({ kind: "lines", title: "Agents", lines: ["442 x\uFFFDy"] });
+  expect(hasLoneSurrogate(JSON.stringify(proc))).toBe(false);
 });
 
 test("credential assignments and authorization headers are redacted too", () => {
@@ -243,7 +248,8 @@ test("nested JSON lone surrogates cannot reach a card field", () => {
   const nomad = parseProbe("nomad", '@@agent\n{"member":{"Name":"a\\ud800b"}}\n@@end\n');
   expect(JSON.stringify(nomad)).toContain("a\uFFFDb");
   expect(hasLoneSurrogate(JSON.stringify(nomad))).toBe(false);
-  const ts = parseProbe("k0s", '@@tailscale\n{"Peer":{"p":{"HostName":"a\\ud800b","Online":true}}}\n@@end\n');
+  const ts = parseProbe("k0s", '@@tailscale\n{"Peer":{"p":{"HostName":"a\\ud800b","Online":true,"CurAddr":"c\\udc00d"}}}\n@@end\n');
   expect(JSON.stringify(ts)).toContain("a\uFFFDb");
+  expect(JSON.stringify(ts)).toContain("direct c\uFFFDd");
   expect(hasLoneSurrogate(JSON.stringify(ts))).toBe(false);
 });
