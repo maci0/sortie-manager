@@ -150,7 +150,7 @@ const LOGIN_HEADERS = {
 };
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess };
-type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe"> };
+type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
@@ -201,25 +201,35 @@ async function body(req: Request): Promise<unknown> {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let text = "";
   let bytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > MAX_BODY_BYTES) {
-      await reader.cancel().catch(() => {});
-      throw new LaunchError("request body too large");
+  // The lock is released on every exit, success included: a reader left locked pins
+  // the request body stream (and the connection behind it) past this handler.
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        throw new LaunchError("request body too large");
+      }
+      try {
+        text += decoder.decode(value, { stream: true });
+      } catch {
+        await reader.cancel().catch(() => {});
+        throw new LaunchError("request body is not valid UTF-8");
+      }
     }
     try {
-      text += decoder.decode(value, { stream: true });
+      text += decoder.decode();
     } catch {
-      await reader.cancel().catch(() => {});
       throw new LaunchError("request body is not valid UTF-8");
     }
-  }
-  try {
-    text += decoder.decode();
-  } catch {
-    throw new LaunchError("request body is not valid UTF-8");
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Already released or cancelled: nothing to give back.
+    }
   }
   if (!text) return {};
   if (text.startsWith("\uFEFF")) throw new LaunchError("request body is not JSON");
@@ -1204,11 +1214,29 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           void (async () => {
             for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
           })().catch((e) => logLine("error", "desktop stderr read failed", { id: d.id, ...errFields(e) }, undefined, ts));
+          // The pipe is read through an explicit reader so the socket's close can cancel
+          // it: `for await` with the readyState guard alone kept draining (and buffering
+          // nowhere, but pinning the stream and the `sortie ssh` child) for the child's
+          // life after the page left, since only the kill in `close` half-ended it.
+          const stdoutReader = vnc.stdout.getReader();
+          const stopStdout = () => void stdoutReader.cancel().catch(() => {});
+          d.stopStdout = stopStdout;
           void (async () => {
             try {
-              for await (const chunk of vnc.stdout) if (ws.readyState === WebSocket.OPEN) ws.sendBinary(chunk);
+              for (;;) {
+                const { done, value } = await stdoutReader.read();
+                if (done) break;
+                if (ws.readyState === WebSocket.OPEN) ws.sendBinary(value);
+              }
             } catch (e) {
-              logLine("error", "desktop stream read failed", { id: d.id, ...errFields(e) }, undefined, ts);
+              // A cancel from the socket's close is the normal end, not a read failure.
+              if (ws.readyState === WebSocket.OPEN) logLine("error", "desktop stream read failed", { id: d.id, ...errFields(e) }, undefined, ts);
+            } finally {
+              try {
+                stdoutReader.releaseLock();
+              } catch {
+                // Already released: nothing to give back.
+              }
             }
           })();
           void (async () => {
@@ -1319,6 +1347,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         if (d.kind === "desktop") {
+          // Cancel the stdout reader first: the child's pipes outlive the group kill
+          // when a grandchild holds them, and a reader left pending pins its stream.
+          d.stopStdout?.();
           if (d.proc) {
             try { d.proc.stdin.end(); } catch { /* already closed */ }
             killGroup(d.proc);

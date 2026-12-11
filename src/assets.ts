@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
 
 /** Precompressed variants of one asset, built once and served per encoding. */
-export type Encoded = { etag: string; byEncoding: Map<string, Uint8Array> };
+export type Encoded = { etag: string; byEncoding: Map<string, Uint8Array>; building: Map<string, Promise<Uint8Array | undefined>> };
 /** Per-server cache (AGENTS: per-server state lives in `startServer`); two servers in one process never share a stale variant. */
 export type AssetCache = Map<string, Encoded>;
 /** Above this, compression pays for its CPU; below it, the handshake costs more than the bytes saved. */
@@ -50,33 +50,51 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
 /** One asset's precompressed variants, built lazily per asked encoding and then cached; brotli is async. */
 async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level: number, enc: string): Promise<Uint8Array | undefined> {
   let entry = cache.get(key);
-  if (!entry) cache.set(key, (entry = { etag: etagOf(bytes), byEncoding: new Map([["identity", bytes]]) }));
+  if (!entry) cache.set(key, (entry = { etag: etagOf(bytes), byEncoding: new Map([["identity", bytes]]), building: new Map() }));
   const hit = entry.byEncoding.get(enc);
   if (hit) return hit;
-  let made: Uint8Array;
-  if (enc === "br") {
-    try {
-      const cs = new CompressionStream("brotli" as CompressionFormat); // @types/web has no brotli, Bun does
-      const w = cs.writable.getWriter();
-      // Fire-and-forget is load-bearing here: awaiting the write before draining the
-      // readable deadlocks under Bun.serve backpressure (the writer waits for a reader
-      // the response has not attached yet). The catch handles rejection so it cannot
-      // surface as an unhandled rejection, and aborts the readable so the await below
-      // fails into the outer catch (fallback to gzip/zstd) instead of hanging.
-      void w.write(bytes as BufferSource).then(() => w.close()).catch(() => void cs.readable.cancel().catch(() => {}));
-      made = new Uint8Array(await new Response(cs.readable).arrayBuffer());
-    } catch {
-      return undefined; // No brotli here: another accepted encoding or identity still covers the client.
+  // Concurrent asks for one cold variant join the first build instead of each
+  // compressing the same bytes (a burst after a restart is the hot case). The
+  // claim is registered before any await, so a duplicate arriving while the
+  // first build runs finds it; failed builds clear it so the next ask retries.
+  const building = entry.building.get(enc);
+  if (building) return building;
+  const build = (async (): Promise<Uint8Array | undefined> => {
+    let made: Uint8Array;
+    if (enc === "br") {
+      try {
+        const cs = new CompressionStream("brotli" as CompressionFormat); // @types/web has no brotli, Bun does
+        const w = cs.writable.getWriter();
+        // Fire-and-forget is load-bearing here: awaiting the write before draining the
+        // readable deadlocks under Bun.serve backpressure (the writer waits for a reader
+        // the response has not attached yet). The catch handles rejection so it cannot
+        // surface as an unhandled rejection, and aborts the readable so the await below
+        // fails into the outer catch (fallback to gzip/zstd) instead of hanging.
+        void w.write(bytes as BufferSource).then(() => w.close()).catch(() => void cs.readable.cancel().catch(() => {}));
+        made = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+      } catch {
+        return undefined; // No brotli here: another accepted encoding or identity still covers the client.
+      }
+    } else {
+      try {
+        made = compress(bytes, enc, level);
+      } catch {
+        return undefined; // Unsupported here: identity is still correct.
+      }
     }
-  } else {
-    try {
-      made = compress(bytes, enc, level);
-    } catch {
-      return undefined; // Unsupported here: identity is still correct.
-    }
-  }
-  entry.byEncoding.set(enc, made);
-  return made;
+    entry.byEncoding.set(enc, made);
+    return made;
+  })();
+  entry.building.set(enc, build);
+  void build.then(
+    () => {
+      if (entry.building.get(enc) === build) entry.building.delete(enc);
+    },
+    () => {
+      if (entry.building.get(enc) === build) entry.building.delete(enc);
+    },
+  );
+  return build;
 }
 
 /** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets, 6 for the document. */
