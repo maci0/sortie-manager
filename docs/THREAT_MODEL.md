@@ -28,8 +28,8 @@ machine output more than a compromised workload can be trusted not to abuse.
 | T3 | Remote machine output (telemetry, journal, `run.log`, `ps` args, metrics page) is parsed by the server and rendered in the browser | remote machine → server → browser | High | Browser renders sampled text via `textContent` only; no HTML sinks found in `web/`. Server parsers coerce numbers and cap sizes (`src/stats.ts`, `src/gauntlet.ts`, `src/metrics.ts`, `src/probes.ts`). A hostile workload still controls every string and can flood the telemetry stream; see T5 |
 | T4 | No rate limiting or quota on token-authenticated actions | browser ↔ server | High | Per-request caps exist (20 launch copies, 512 gauntlet ids, 512 KiB body, 16 parallel SSH probes), but nothing bounds repeated requests: unbounded VM launches, terminals, and telemetry streams |
 | T5 | Denial of service: unbounded queues and streams | server ↔ local `sortie`, server ↔ remote machines | Medium | `sshProbe` queues without bound (`src/server.ts`); one telemetry `sortie ssh` per watched machine id; `sortieJSON` calls may wait 10 minutes (`src/sortie.ts`) with request timeouts disabled for `/api/*` and `/metrics` |
-| T6 | Unauthenticated (cookie-free) `/metrics` discloses fleet data and triggers SSH fan-out | local process ↔ server | Medium | Intentional for Prometheus: Host check only, read-only counts (`src/server.ts`). Any local process can forge that Host header; treat `/metrics` as readable by every local user |
-| T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/session.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/collector.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`); re-check there each pass |
+| T6 | Unauthenticated (cookie-free) `/metrics` served fleet data and triggered SSH fan-out | local process ↔ server | Medium | Fixed: cookie-free `/metrics` serves only this process's `sortie_manager_*` series (`selfMetrics`, `src/server.ts`); the fleet page requires the session cookie. Any local process can still forge the Host header for the self series; treat those counts as readable by every local user |
+| T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/session.ts`, re-exported by `src/sortie.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/collector.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`); re-check there each pass |
 | T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown message types hold the remainder rather than forwarding unframed bytes (the page also sets `rfb.viewOnly` client-side, `web/desktop.ts`, but enforcement is server-side) |
 | T9 | Credential values in remote process lines reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values, but only in probe `processes` sections (`src/probes.ts`). Telemetry top-process `comm`, run logs, and git output are not redacted |
 | T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
@@ -63,7 +63,7 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 | `POST /api/prune` | cookie + Host + Origin | `sortie prune` | `src/server.ts` |
 | `POST /api/launch` `{spec, count}` | cookie + Host + Origin | Validated spec launched detached, 1..20 copies, 4 at a time | `src/server.ts`, `src/launch.ts`, `src/copies.ts` |
 | `PUT`/`DELETE /api/profiles/:name` | cookie + Host + Origin | Write/delete a launch script in the profiles dir | `src/profiles.ts` |
-| `GET /metrics` | **Host only, no cookie** | Merged Prometheus page; triggers fleet scrape fan-out | `src/server.ts`, `src/metrics.ts` |
+| `GET /metrics` | Host only without cookie; cookie for fleet page | Without cookie: this process's `sortie_manager_*` series only, no SSH. With cookie: merged fleet Prometheus page; triggers fleet scrape fan-out | `src/server.ts`, `src/metrics.ts` |
 | `/ws/stats?id=` | cookie + Host + Origin | Persistent telemetry stream; one shared `sortie ssh` per machine id | `src/server.ts`, `src/collector.ts`, `src/stats.ts` |
 | `/ws/term?kind=&id=&mode=` | cookie + Host + Origin | Terminal: attach, logs, shell, components, dmesg, git show | `src/server.ts` |
 | `/ws/launch?spec=` (query JSON) | cookie + Host + Origin | Detached launch with terminal; spec validated like `POST /api/launch` | `src/server.ts`, `src/launch.ts` |
@@ -102,8 +102,11 @@ gauntlet 60 s; `web/app.ts`); the server retries dead telemetry streams every
    builds every command (`launchArgv`, `termArgv`, `componentsScript`,
    `sortieJSON` in `src/launch.ts`, `src/server.ts`, `src/sortie.ts`). The
    binary itself is trusted: `SORTIE_MANAGER_SORTIE` may name a `PATH` entry
-   or absolute path (`src/config.ts`), and terminal spawns inherit the full
-   server environment (`src/server.ts`).
+   or absolute path (`src/config.ts`), and terminal spawns inherit the server
+   environment minus the `SORTIE_MANAGER_*` prefix (`sessionEnv`,
+   `src/config.ts`) — the session token is never stamped into a terminal
+   child's environment, so a remote workload cannot read it from
+   `/proc/<pid>/environ` (`src/server.ts`).
 3. **Server ↔ remote machines via `sortie ssh` (privilege transition).**
    Server-built scripts run as the machine user. Values spliced into them are
    limited to validated session ids, integer pids, a hex commit id, and fixed
@@ -144,7 +147,8 @@ form warns "no secrets: the provider reads this" (`web/index.html`).
   `src/profiles.ts`).
 - **Availability** of the page and of each machine's telemetry stream (T5).
 - **Fleet metadata**: machine ids, repos, hosts, and token counts, readable
-  without the cookie through `/metrics` (T6).
+  only with the cookie through `/metrics` (T6); cookie-free scrapes see only
+  this process's own series.
 
 ## 4. Threats per boundary (STRIDE)
 
@@ -225,9 +229,10 @@ bound impact, not intent.
   every machine's repo, host, and checkout (`src/server.ts`).
 - **Input to "view-only" desktops**: a full `/ws/desktop` socket (no `viewOnly=1`)
   passes RFB input by design; a `viewOnly=1` preview socket drops it server-side (T8).
-- **Unauthenticated local scrape trigger**: `GET /metrics` needs no cookie;
-  caches bound it to one fleet fan-out per 10 s, plus one `sortie ls` per 15 s
-  (`src/server.ts`).
+- **Unauthenticated local scrape**: `GET /metrics` without the cookie needs
+  no login and triggers no SSH; it returns only this process's series. The
+  fleet fan-out (one per 10 s scrape cache, plus one `sortie ls` per 15 s)
+  requires the cookie (`src/server.ts`).
 
 ## 7. Documentation claims checked
 
@@ -238,9 +243,10 @@ bound impact, not intent.
   "view-only" — now enforced server-side via `viewOnly=1` (T8); a plain
   `/ws/desktop` socket remains full-input by design.
 - `AGENTS.md`: "checks Host, Origin (for writes and WebSockets) and the
-  session cookie on every `/api` and `/ws` route; `/metrics` checks Host
-  only" — verified against `src/server.ts`, with one addition: `/login` and
-  `/metrics` do not require the cookie (login, and counts respectively).
+  session cookie on every `/api` and `/ws` route; `/metrics` without the
+  cookie checks Host only and serves this process's own series" — verified
+  against `src/server.ts`, with one addition: `/login` does not require the
+  cookie, and the `/metrics` fleet page does.
 - `SECURITY.md` did not exist; the new file states only what the code does,
   names no disclosure address (none is published in this repo), and points
   here for the model.

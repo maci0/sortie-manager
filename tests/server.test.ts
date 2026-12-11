@@ -113,9 +113,17 @@ test("component updates run over ssh and report each machine's output and outcom
   expect(await (await post("20261211-130000", '{"mode":"update"}')).json()).toEqual({ ok: false, output: "ssh: connect to host: Connection refused" });
 });
 
-test("/metrics relays each running gauntlet's page with machine and repo labels, without the cookie", async () => {
+test("/metrics without the cookie serves only this process's series; with it, the fleet page", async () => {
   expect((await fetch(`${base}/metrics`, { headers: { host: "evil.example:80" } })).status).toBe(421);
-  const r = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
+  // Cookie-free (Prometheus) principal: no fleet labels, no token counts, no scrape fan-out.
+  const anon = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
+  expect(anon.status).toBe(200);
+  const anonBody = await anon.text();
+  expect(anonBody).not.toContain("20261211-122115");
+  expect(anonBody).not.toContain("gauntlet_tokens_total");
+  expect(anonBody).not.toContain("sortie_manager_scrape_up");
+  expect(anonBody).toContain("sortie_manager_ssh_probes_in_flight");
+  const r = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
   expect(r.status).toBe(200);
   expect(r.headers.get("content-type")).toStartWith("text/plain; version=0.0.4");
   const body = await r.text();
@@ -123,7 +131,7 @@ test("/metrics relays each running gauntlet's page with machine and repo labels,
   expect(body).toContain('gauntlet_tokens_total{machine="20261211-122115",repo="o/r",gen_ai_agent_name="microagent",gauntlet_review="r",gauntlet_token_type="output"} 1200');
   // The server's own RED and SSH series ride the same page, unlabelled by machine.
   // A scrape cannot contain its own request yet, so scrape a second time.
-  const again = await (await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } })).text();
+  const again = await (await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } })).text();
   // The registry is process-wide and other test files scrape /metrics too, so counts are at least 1, not exactly 1.
   expect(again).toMatch(/sortie_manager_http_requests_total\{route="\/metrics",status="2xx"\} [1-9]\d*$/m);
   expect(again).toMatch(/sortie_manager_http_request_duration_seconds_bucket\{route="\/metrics",le="\+Inf"\} [1-9]\d*$/m);
@@ -285,7 +293,7 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
   expect(rid?.length).toBeGreaterThanOrEqual(8);
   const echoed = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": "trace-abc-1" } });
   expect(echoed.headers.get("x-request-id")).toBe("trace-abc-1");
-  const metrics = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
+  const metrics = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
   expect(metrics.headers.get("x-request-id")).toBeTruthy();
 });
 
@@ -527,6 +535,11 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     expect(status, path).not.toBe(401);
     expect(status, path).not.toBe(403);
   }
+  // HEAD is read-only like GET: cookie required, Origin not checked, and no handler acts on it.
+  expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD" })).status).toBe(401);
+  expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: authed })).status).toBe(404);
+  // A duplicated cookie header is read first-value-wins: a wrong first value never authenticates.
+  expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=wrong; sortie_manager=${token}` } })).status).toBe(401);
 });
 
 test("document and api responses carry security headers; metrics is sniff-proof but CSP-free", async () => {

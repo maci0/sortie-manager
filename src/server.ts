@@ -420,7 +420,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     return lsCache.answer;
   }
 
-  /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. */
+  /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
   async function fleetMetrics(): Promise<string> {
     const ls = await lsCached();
     if (!ls.ok) throw new Error(`sortie ls: ${ls.message}`);
@@ -434,10 +434,22 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       addPage(page, `# TYPE sortie_manager_scrape_up gauge\nsortie_manager_scrape_up ${p?.ok ? 1 : 0}\n`, labels);
       if (p?.ok) addPage(page, p.text, labels);
     });
-    // This process's own series ride the same page, unlabelled: RED and SSH outcomes (log.ts).
     const self: string[] = [];
     reg.renderInto(self);
     return render(page) + self.join("\n") + (self.length ? "\n" : "");
+  }
+
+  /** This process's own series only (RED and SSH outcomes, log.ts). No fleet data and no SSH fan-out, so the cookie-free Prometheus scrape can read it. */
+  function selfMetrics(): string {
+    const self: string[] = [];
+    reg.renderInto(self);
+    return self.join("\n") + (self.length ? "\n" : "");
+  }
+
+  /** True only for a valid session cookie (Host is checked separately by the caller). */
+  function hasSession(req: Request): boolean {
+    const c = cookieOf(req, COOKIE);
+    return !!c && safeEqual(c, token);
   }
 
   async function assetResponse(req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
@@ -734,9 +746,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         }
         return srv.upgrade(req, { data }) ? undefined : bad("websocket upgrade failed");
       }
-      // Prometheus scrapes without the session cookie; the page is read-only counts, on loopback, behind the Host check.
+      // Prometheus scrapes without the session cookie, on loopback behind the Host check. The
+      // cookie-free page is this process's own series only: fleet pages (machine/repo labels, token
+      // counts) and the SSH fan-out that fetches them require the session cookie.
       if (url.pathname === "/metrics" && req.method === "GET") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
+        if (!hasSession(req)) {
+          return finish(new Response(selfMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" } }));
+        }
         srv.timeout(req, 0);
         try {
           // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
@@ -746,7 +763,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         }
       }
       if (url.pathname.startsWith("/api/")) {
-        const no = denied(req, req.method !== "GET");
+        const no = denied(req, req.method !== "GET" && req.method !== "HEAD");
         if (no) return finish(no);
         // `ls` probes every machine and `rm` waits on a cloud API: sortieJSON bounds them instead.
         srv.timeout(req, 0);

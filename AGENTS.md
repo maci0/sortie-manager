@@ -5,7 +5,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 ## Security
 
 - Binds `127.0.0.1` only (`BIND_HOST`, `src/config.ts`). Never widen.
-- Every route checks `Host`; non-GET `/api` and all `/ws` also check `Origin`; the session cookie gates `/api/*`, `/ws/*` and page assets including `/novnc/`. Sole exception: `GET /metrics` (Host check only, no cookie) — keep it read-only counts.
+- Every route checks `Host`; non-GET `/api` and all `/ws` also check `Origin`; the session cookie gates `/api/*`, `/ws/*` and page assets including `/novnc/`. Sole exception: cookie-free `GET /metrics` (Host check only) serves only this process's own `sortie_manager_*` series with no SSH fan-out; the fleet page requires the session cookie — keep the cookie-free page to read-only self counts.
 - The per-start token is a bearer credential for shells on the whole fleet. Never log it, share it, or expose the port beyond loopback.
 - Route or control change: update `docs/THREAT_MODEL.md` in the same change. `SECURITY.md` states only claims the code backs.
 - Validate values spliced into remote shell commands first (`SESSION_ID` in `src/sortie.ts`, `COMMIT_ID` for terminal `show` mode in `src/server.ts`). Pass every other value as an argv element. The browser supplies specs and kinds only; the server builds argv (`launchArgv`, `termArgv`). Never accept browser-supplied argv.

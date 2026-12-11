@@ -27,7 +27,7 @@ const base = `http://127.0.0.1:${port}`;
 const authed = { cookie: `sortie_manager=${token}` };
 
 test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntlet recover at once", async () => {
-  const metrics = () => fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
+  const metrics = () => fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
   const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
 
   // Broken binary: probes fail. /metrics has no fleet to show (503); /api/gauntlet

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { ConfigError, loadConfig, sessionEnv } from "../src/config.ts";
 
-test("sessionEnv strips the manager's own settings, session token included", () => {
+test("sessionEnv strips the manager's own settings and never carries the session token", () => {
   const env = sessionEnv({
     PATH: "/usr/bin",
     SORTIE_MANAGER_SORTIE: "/opt/other-sortie",
@@ -15,6 +15,7 @@ test("sessionEnv strips the manager's own settings, session token included", () 
     EMPTY: undefined,
   });
   expect(env).toEqual({ PATH: "/usr/bin", TERM: "xterm-256color" });
+  expect(Object.keys(env).some((k) => k.includes("TOKEN"))).toBe(false);
 });
 
 test("sessionEnv strips the whole SORTIE_MANAGER_ prefix and XDG_CONFIG_HOME, not a name list", () => {
