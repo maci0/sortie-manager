@@ -6,6 +6,7 @@ import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, ty
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, presetName, savePreset, type PresetForm } from "./presets.ts";
 import type { FleetStats, RunStats } from "../src/gauntlet.ts";
+import { parseInstantMs } from "../src/time.ts";
 
 const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;
@@ -154,8 +155,30 @@ function duration(s: number): string {
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 }
 function since(iso: string): string {
-  const s = (Date.now() - Date.parse(iso)) / 1000;
-  return Number.isFinite(s) ? duration(Math.max(0, s)) : na;
+  // Only a zone-bearing stamp names an instant. A naive one must not be read in this browser's
+  // zone (it would shift by hours, and a fall-back hour is ambiguous); it shows as n/a.
+  const at = parseInstantMs(iso);
+  if (at === null) return na;
+  // Elapsed age is an absolute difference, never a wall-clock field difference: across a DST
+  // transition the same wall fields can be 23 h or 25 h of elapsed time apart. `duration`'s
+  // 86400 s day is an elapsed-time unit here, not "same time tomorrow".
+  return duration(Math.max(0, (Date.now() - at) / 1000));
+}
+
+/** Chronological order of two stamps by instant; unparseable stamps sort last, ties by string. */
+function compareCreated(a: string, b: string): number {
+  const x = parseInstantMs(a);
+  const y = parseInstantMs(b);
+  if (x !== null && y !== null) return x - y || a.localeCompare(b);
+  if (x !== null) return -1;
+  if (y !== null) return 1;
+  return a.localeCompare(b);
+}
+
+/** Local rendering of a stamp's instant, or n/a when the stamp names no instant. */
+function localTime(iso: string): string {
+  const at = parseInstantMs(iso);
+  return at === null ? na : new Date(at).toLocaleString();
 }
 const age = (iso: string) => (since(iso) === na ? na : `${since(iso)} ago`);
 
@@ -375,10 +398,12 @@ function queried(): Item[] {
 }
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
-  created: (a, b) => b.created.localeCompare(a.created),
+  // By instant, not by string: offsets and fractional seconds make lexicographic order differ
+  // from chronological order (e.g. `12:21:15.500Z` sorts before `12:21:15Z` as text).
+  created: (a, b) => compareCreated(b.created, a.created),
   name: (a, b) => shortName(a).localeCompare(shortName(b)) || a.id.localeCompare(b.id),
-  state: (a, b) => lampRank(a) - lampRank(b) || b.created.localeCompare(a.created),
-  rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || b.created.localeCompare(a.created),
+  state: (a, b) => lampRank(a) - lampRank(b) || compareCreated(b.created, a.created),
+  rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || compareCreated(b.created, a.created),
 };
 
 /** What the list and the map show: the text filter, the state chip, then the chosen order. */
@@ -608,7 +633,7 @@ function renderDashboard() {
   if (box.hidden) return hideWall();
   const attention = items.filter((i) => lampRank(i) < LAMP_ORDER.indexOf("running")).sort(SORTERS.state);
   const fastest = items.filter((i) => tokRate(i.id) !== null).sort(SORTERS.rate);
-  const oldest = [...items].sort((a, b) => a.created.localeCompare(b.created));
+  const oldest = [...items].sort((a, b) => compareCreated(a.created, b.created));
   box.replaceChildren(
     machineCard("Needs attention", attention, (i) => i.machine, "Every machine is running or stopped."),
     breakdownCard("By backend", breakdown(items, hubOf), (k) => k.split(" ").pop() ?? k),
@@ -756,7 +781,7 @@ function renderRunCard() {
     kpi(String(r.inFlight), "in flight"),
     kpi(r.linesAdded === null ? na : `+${r.linesAdded} / -${r.linesRemoved ?? 0}`, "lines changed"),
     kpi(String(agents.length), agents.length === 1 ? "agent" : "agents", agents.map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", ")),
-    kpi(r.started ? since(r.started) : na, "run age", r.started ? new Date(r.started).toLocaleString() : "no run yet"),
+    kpi(r.started ? since(r.started) : na, "run age", r.started ? localTime(r.started) : "no run yet"),
   );
 }
 
@@ -771,7 +796,7 @@ function renderFacts(status?: Status) {
     ["Checkout", i.dir ?? na],
     ["Machine", status?.machine_error ? `${i.machine}: ${status.machine_error}` : i.machine],
     ["Run", status?.run ?? "asking"],
-    ["Started", `${new Date(i.created).toLocaleString()} (${age(i.created)})`],
+    ["Started", `${localTime(i.created)} (${age(i.created)})`],
     ["Versions", `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`],
   ];
   $("facts").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));

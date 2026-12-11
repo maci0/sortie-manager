@@ -42,6 +42,26 @@ const probes = (needle: string) =>
 const journalProbes = () => probes("@@journal");
 const scrapeProbes = () => probes("/metrics");
 
+test("caches work on the default (monotonic) clock with no injected now", async () => {
+  // No `now` in cfg: server.ts falls back to `performance.now()`, which an NTP
+  // step cannot move backwards to stretch a TTL (Date.now() could).
+  const defCfg = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(scratch, "profiles") };
+  const probeServer = startServer(defCfg, schema, token);
+  const defPort = probeServer.port;
+  if (defPort === undefined) throw new Error("test server has no port");
+  await probeServer.stop(true);
+  const defServer = startServer({ ...defCfg, port: defPort }, schema, token);
+  try {
+    const before = journalProbes();
+    const url = `http://127.0.0.1:${defPort}/api/gauntlet?ids=20261211-122115`;
+    expect((await fetch(url, { headers: authed })).status).toBe(200);
+    expect((await fetch(url, { headers: authed })).status).toBe(200);
+    expect(journalProbes()).toBe(before + 1); // second ask inside the TTL reuses the one probe
+  } finally {
+    await defServer.stop(true);
+  }
+});
+
 test("journal and scrape caches expire on the injected clock, not the wall clock", async () => {
   const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
   expect((await gauntlet()).status).toBe(200);

@@ -1,0 +1,66 @@
+import { expect, test } from "bun:test";
+import { parseInstantMs } from "../src/time.ts";
+import { parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
+
+test("parseInstantMs accepts zone-bearing stamps at their instant", () => {
+  expect(parseInstantMs("2026-12-11T13:39:00Z")).toBe(Date.parse("2026-12-11T13:39:00Z"));
+  expect(parseInstantMs("2026-12-11T13:39:00.123456Z")).toBe(Date.parse("2026-12-11T13:39:00.123Z"));
+  expect(parseInstantMs("2026-12-11T14:39:00+01:00")).toBe(Date.parse("2026-12-11T13:39:00Z"));
+  expect(parseInstantMs("2026-12-11T13:39:00+0100")).toBe(Date.parse("2026-12-11T12:39:00Z"));
+  // 01:30 on the US fall-back day exists twice; with an offset it is one instant.
+  expect(parseInstantMs("2026-11-01T01:30:00-04:00")).toBe(Date.parse("2026-11-01T05:30:00Z"));
+  expect(parseInstantMs("2026-11-01T01:30:00-05:00")).toBe(Date.parse("2026-11-01T06:30:00Z"));
+  // Leap day is a real date in a leap year.
+  expect(parseInstantMs("2024-02-29T00:00:00Z")).toBe(Date.parse("2024-02-29T00:00:00Z"));
+});
+
+test("parseInstantMs rejects stamps that name no instant in any zone", () => {
+  // Naive: Date.parse would read these in the host/browser zone, so the answer would move with TZ.
+  for (const s of ["2026-12-11T13:39:00", "2026-12-11", "2026-11-01T01:30:00", "not-a-date", ""]) {
+    expect(parseInstantMs(s), s).toBeNull();
+  }
+  // Date.parse rolls these over (Feb 29 in a non-leap year becomes Mar 1); they must not become instants.
+  for (const s of ["2026-02-29T00:00:00Z", "2026-02-30T00:00:00Z", "2026-13-01T00:00:00Z", "2026-12-11T25:00:00Z", "2026-12-11T13:39:00+24:00", "2026-12-11T13:39:00+01:60"]) {
+    expect(parseInstantMs(s), s).toBeNull();
+  }
+  for (const v of [42, null, undefined, {}, []] as unknown[]) expect(parseInstantMs(v)).toBeNull();
+});
+
+const NOW = Date.parse("2026-12-11T13:40:00Z") / 1000;
+const ev = (o: Record<string, unknown>) => JSON.stringify({ dir: "/workspace", loop: 1, ...o });
+const journal = (lines: string[]) => parseJournal(`@@now\n${NOW}\n@@journal\n${lines.join("\n")}\n@@end\n`) as RunStats;
+const end = (ts: string, tokens: number) => ev({ ev: "review_end", ts, review: "r", agent: "a", attempt: 1, status: "ok", tokens });
+
+test("journal rate window counts only aware stamps in the past window", () => {
+  const at = (s: number) => new Date((NOW - s) * 1000).toISOString();
+  // Inside the window, at its edge, and one second beyond it.
+  expect(journal([end(at(60), 600)]).tokPerS).toBeCloseTo(600 / RATE_WINDOW_S);
+  expect(journal([end(at(RATE_WINDOW_S), 600)]).tokPerS).toBeCloseTo(600 / RATE_WINDOW_S);
+  expect(journal([end(at(RATE_WINDOW_S + 1), 600)]).tokPerS).toBe(0);
+  // A naive stamp is in no zone: excluded here whatever zone this process runs in.
+  expect(journal([end("2026-12-11T13:39:00", 600)]).tokPerS).toBe(0);
+  // A stamp ahead of remote now (machine clock skewed, or a fall-back reading) is not recent.
+  const future = new Date((NOW + 3600) * 1000).toISOString();
+  expect(journal([end(future, 600)]).tokPerS).toBe(0);
+  // An offset stamp naming the same instant counts.
+  expect(journal([end("2026-12-11T14:39:00+01:00", 600)]).tokPerS).toBeCloseTo(600 / RATE_WINDOW_S);
+});
+
+test("journal started keeps only stamps that name an instant", () => {
+  const start = (ts: unknown) => journal([ev({ ev: "run_start", ts })]).started;
+  expect(start("2026-12-11T12:40:00Z")).toBe("2026-12-11T12:40:00Z");
+  expect(start("2026-12-11T12:40:00")).toBeNull();
+  expect(start("2026-02-29T12:40:00Z")).toBeNull();
+  expect(start(42)).toBeNull();
+});
+
+test("fleet order by instant, not by string (offsets and fractional seconds differ)", () => {
+  const a = "2026-12-11T11:00:00Z";
+  const b = "2026-12-11T12:21:15.500Z";
+  const c = "2026-12-11T12:21:15+02:00"; // 10:21:15Z, the earliest instant
+  const byInstant = [b, a, c].sort((x, y) => (parseInstantMs(x) ?? Infinity) - (parseInstantMs(y) ?? Infinity));
+  expect(byInstant).toEqual([c, a, b]);
+  expect(parseInstantMs(b)!).toBeGreaterThan(parseInstantMs("2026-12-11T12:21:15Z")!);
+  expect(parseInstantMs(c)!).toBeLessThan(parseInstantMs("2026-12-11T12:21:15Z")!);
+  expect(b.localeCompare("2026-12-11T12:21:15Z")).toBeLessThan(0);
+});

@@ -6,6 +6,7 @@
 import { SESSION_ID } from "./sortie.ts";
 import { splitFrames } from "./stats.ts";
 import { replaceLoneSurrogates } from "./text.ts";
+import { parseInstantMs } from "./time.ts";
 
 /** Newest review events kept per machine: bounds one probe's transfer. */
 const MAX_EVENTS = 5000;
@@ -119,7 +120,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     const key = `${typeof e.dir === "string" ? e.dir : ""}|${num(e.loop)}|${typeof e.review === "string" ? e.review : ""}`;
     const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
     if (e.ev === "run_start") {
-      st.started ??= typeof e.ts === "string" ? e.ts : null;
+      // Only a zone-bearing stamp names an instant; a naive one would be read in the browser's zone downstream.
+      st.started ??= parseInstantMs(e.ts) === null ? null : (e.ts as string);
     } else if (e.ev === "review_start") {
       open.set(key, Math.max(open.get(key) ?? 0, attempt));
     } else if (e.ev === "review_end") {
@@ -145,7 +147,9 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       const a = (st.byAgent[replaceLoneSurrogates((typeof e.agent === "string" && e.agent ? e.agent : "unknown").normalize("NFC"))] ??= { reviews: 0, tokens: 0 });
       a.reviews++;
       a.tokens += t;
-      const at = Date.parse(typeof e.ts === "string" ? e.ts : "") / 1000;
+      const atMs = parseInstantMs(e.ts);
+      const at = atMs === null ? NaN : atMs / 1000;
+      // A future stamp (machine clock ahead) is outside the window, not recent: without the lower bound it would count at every probe.
       if (Number.isFinite(now) && Number.isFinite(at) && at <= now && now - at <= RATE_WINDOW_S) recent += t;
     }
   }

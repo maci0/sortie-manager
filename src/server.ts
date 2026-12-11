@@ -349,7 +349,9 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
 }
 
 export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
-  const now = cfg.now ?? Date.now;
+  // Cache lifetimes and token-rate spans measure elapsed time, so the default clock is monotonic:
+  // a wall-clock step (NTP, suspend, manual fix) would stretch a 45 s journal TTL by the step, or void it.
+  const now = cfg.now ?? (() => performance.now());
   const collectors = new Map<string, Collector>();
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
 

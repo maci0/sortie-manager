@@ -30,7 +30,7 @@ export type Config = {
   sortie: string;
   /** Seconds between telemetry samples on each watched machine. */
   intervalS: number;
-  /** Millisecond clock for cache lifetimes and token-rate readings; the wall clock unless a test drives it. */
+  /** Millisecond clock for cache lifetimes and token-rate readings. Monotonic by default (server.ts), so an NTP step cannot stretch or void a TTL; a test drives it instead. */
   now?: () => number;
   /** Custom profile script directory. */
   profilesDir: string;
