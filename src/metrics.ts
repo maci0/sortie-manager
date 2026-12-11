@@ -113,7 +113,10 @@ export function counterSum(text: string, name: string, where: Record<string, str
       // A sample with no label block (`name 5`) also matches an empty `where`.
     } else if (!pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
     const v = Number(s.value);
-    if (Number.isFinite(v)) sum = (sum ?? 0) + v;
+    // A counter is never negative or infinite: a page saying so has no usable total.
+    if (!Number.isFinite(v) || v < 0) return null;
+    sum = (sum ?? 0) + v;
+    if (!Number.isFinite(sum)) return null;
   }
   return sum;
 }
@@ -128,17 +131,23 @@ export type Reading = { at: number; tokens: number };
 export function ratePerS(r: Reading[], spanMs: number): number | null {
   if (!(spanMs > 0)) return null;
   const last = r.at(-1);
-  if (!last) return null;
-  const from = r.findLastIndex((x) => last.at - x.at >= spanMs);
+  if (!last || !Number.isFinite(spanMs) || spanMs <= 0) return null;
+  if (!Number.isFinite(last.at) || !Number.isFinite(last.tokens)) return null;
+  const from = r.findLastIndex((x) => Number.isFinite(x.at) && Number.isFinite(x.tokens) && last.at - x.at >= spanMs);
   const start = r[from];
   if (!start) return null;
   let gained = 0;
   let prev = start.tokens;
   for (const x of r.slice(from + 1)) {
+    if (!Number.isFinite(x.at) || !Number.isFinite(x.tokens)) return null;
     gained += x.tokens >= prev ? x.tokens - prev : x.tokens;
+    if (!Number.isFinite(gained)) return null;
     prev = x.tokens;
   }
-  return gained / ((last.at - start.at) / 1000);
+  const dtS = (last.at - start.at) / 1000;
+  if (!(dtS > 0)) return null;
+  const rate = gained / dtS;
+  return Number.isFinite(rate) ? rate : null;
 }
 
 /**
@@ -147,7 +156,8 @@ export function ratePerS(r: Reading[], spanMs: number): number | null {
  * so the readings stay in time order; readings `keepMs` older than this one go.
  */
 export function addReading(r: Reading[], at: number, tokens: number | null, keepMs: number): Reading[] {
-  if (tokens === null) return [];
+  if (tokens === null || !Number.isFinite(at) || !Number.isFinite(tokens) || tokens < 0) return [];
   if ((r.at(-1)?.at ?? -Infinity) > at) return r;
-  return [...r.filter((x) => at - x.at < keepMs), { at, tokens }];
+  if (!Number.isFinite(keepMs) || keepMs <= 0) return [{ at, tokens }];
+  return [...r.filter((x) => Number.isFinite(x.at) && Number.isFinite(x.tokens) && at - x.at < keepMs), { at, tokens }];
 }

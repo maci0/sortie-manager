@@ -108,7 +108,7 @@ export function parseInfo(s: Sections): Info | null {
     cpus: cpuinfo.filter((x) => x.startsWith("processor")).length,
     cpuModel: model ? model.replace(/^model name\s*:\s*/, "") : null,
     os: os ? os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "") : null,
-    pageKiB: page && Number.isFinite(Number(page[1])) ? Number(page[1]) : null,
+    pageKiB: page?.[1] ? numField(page[1], NaN) || null : null,
   };
 }
 
@@ -141,7 +141,7 @@ export type Sample = {
 type Proc = { ticks: number; start: number; rssPages: number; comm: string };
 
 function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null): Sample["top"] {
-  if (!prev || cur.at <= prev.at) return [];
+  if (!prev || !(cur.at > prev.at)) return [];
   const rows: Sample["top"] = [];
   for (const [pid, p] of cur.byPid) {
     const before = prev.byPid.get(pid);
@@ -149,10 +149,12 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     const base = before?.start === p.start ? before.ticks : p.start / USER_HZ >= prev.at ? 0 : null;
     if (base === null || p.ticks < base) continue;
     // `+ 0` folds the -0 a negative-tick reading rounds to into the 0 the wire form carries.
+    const cpuPct = ((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 100;
+    const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(p.rssPages) ? (p.rssPages / memTotalKiB) * pageKiB * 100 : null;
     rows.push({
       pid,
-      cpu: Math.round(((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 1000) / 10 + 0,
-      mem: pageKiB !== null && memTotalKiB ? Math.round((p.rssPages * pageKiB * 1000) / memTotalKiB) / 10 + 0 : null,
+      cpu: (Number.isFinite(cpuPct) ? Math.round(cpuPct * 10) / 10 : 0) + 0,
+      mem: memPct !== null && Number.isFinite(memPct) ? Math.round(memPct * 10) / 10 + 0 : null,
       elapsedS: Math.max(0, Math.round(cur.at - p.start / USER_HZ)),
       comm: p.comm,
     });
@@ -163,20 +165,22 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
 function cpuTimes(fields: string[]): CpuTimes {
   // user nice system idle iowait irq softirq steal (guest time is already inside user/nice)
   // Non-numeric or overflowing fields count as 0: a malformed counter must not poison rates with NaN or Infinity.
-  const n = (v: string | undefined): number => {
-    const x = Number(v);
-    return Number.isFinite(x) ? x : 0;
-  };
-  const [user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0] = fields.map(n);
+  const [user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0] = fields.map((x) => numField(x));
   const total = user + nice + system + idle + iowait + irq + softirq + steal;
   return { busy: total - idle - iowait, total, iowait, steal };
 }
 
 function psiAvg10(lines: string[] | undefined, kind: "some" | "full"): number | null {
   const line = lines?.find((l) => l.startsWith(kind + " "));
-  const m = line?.match(/avg10=([\d.]+)/);
-  const v = m ? Number(m[1]) : NaN;
+  const m = line?.match(/avg10=([\d]+(?:\.[\d]*)?|\.[\d]+)/);
+  if (!m) return null;
+  const v = Number(m[1]);
   return Number.isFinite(v) ? v : null;
+}
+
+function numField(v: string | undefined, fallback = 0): number {
+  const n = v === undefined ? NaN : Number(v);
+  return Number.isFinite(n) ? n : fallback;
 }
 
 /** `prev` supplies the filesystems and processes on the samples that skip them; `pageKiB` is `Info.pageKiB`. */
@@ -184,16 +188,15 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const up = s.get("uptime")?.[0];
   const load = s.get("loadavg")?.[0]?.split(/\s+/);
   if (!up || !load || load.length < 4) return null;
+  const uptimeS = numField(up.split(/\s+/)[0], NaN);
+  const loads = [numField(load[0], NaN), numField(load[1], NaN), numField(load[2], NaN)];
+  if (!Number.isFinite(uptimeS) || loads.some((v) => !Number.isFinite(v))) return null;
   const [running = "0", total = "0"] = (load[3] ?? "0/0").split("/");
-  const num = (v: unknown): number => {
-    const x = Number(v);
-    return Number.isFinite(x) ? x : 0;
-  };
   const sample: Sample = {
-    uptime: num(up.split(/\s+/)[0]),
-    load: [num(load[0]), num(load[1]), num(load[2])],
-    procsRunning: num(running),
-    procsTotal: num(total),
+    uptime: uptimeS,
+    load: [loads[0]!, loads[1]!, loads[2]!],
+    procsRunning: numField(running),
+    procsTotal: numField(total),
     cpu: null,
     cores: [],
     ctxt: 0,
@@ -213,49 +216,57 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     top: prev?.top ?? [],
   };
   const oom = s.get("vmstat")?.find((l) => l.startsWith("oom_kill "));
-  if (oom && Number.isFinite(Number(oom.split(" ")[1]))) sample.oomKills = Number(oom.split(" ")[1]);
+  if (oom) {
+    const v = numField(oom.split(" ")[1], NaN);
+    sample.oomKills = Number.isFinite(v) ? v : null;
+  }
   for (const line of s.get("stat") ?? []) {
     const f = line.split(/\s+/);
     if (f[0] === "cpu") sample.cpu = cpuTimes(f.slice(1));
     else if (/^cpu\d+$/.test(f[0] ?? "")) sample.cores.push(cpuTimes(f.slice(1)));
-    else if (f[0] === "ctxt") sample.ctxt = num(f[1]);
+    else if (f[0] === "ctxt") sample.ctxt = numField(f[1]);
   }
   for (const line of s.get("meminfo") ?? []) {
     const m = line.match(/^(\w+(?:\(\w+\))?):\s+(\d+)/);
-    if (m?.[1] && m[2]) sample.mem[m[1]] = num(m[2]);
+    if (m?.[1] && m[2]) sample.mem[m[1]] = numField(m[2]);
   }
   for (const line of s.get("netdev") ?? []) {
     const m = line.match(/^\s*([^:\s]+):\s*(.*)$/);
     if (!m?.[1] || !m[2] || m[1] === "lo") continue;
-    const f = m[2].trim().split(/\s+/).map(num);
+    const f = m[2].trim().split(/\s+/).map((x) => numField(x));
     sample.net.set(m[1], { rx: f[0] ?? 0, tx: f[8] ?? 0, bad: (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0) });
   }
   for (const line of s.get("diskstats") ?? []) {
     const f = line.trim().split(/\s+/);
     const name = f[2] ?? "";
     if (!name || VIRTUAL_DISK.test(name) || PARTITION.test(name)) continue;
-    sample.disk.set(name, { read: num(f[5]) * SECTOR_BYTES, written: num(f[9]) * SECTOR_BYTES, busyMs: num(f[12]) });
+    const readSectors = numField(f[5]);
+    const writtenSectors = numField(f[9]);
+    sample.disk.set(name, { read: readSectors * SECTOR_BYTES, written: writtenSectors * SECTOR_BYTES, busyMs: numField(f[12]) });
   }
   const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)/);
-  if (tcp && Number.isFinite(Number(tcp[1]))) sample.tcpInUse = Number(tcp[1]);
+  if (tcp) sample.tcpInUse = numField(tcp[1]);
   // /proc/net/snmp gives a line of names and a line of values per protocol.
   const [names, values] = (s.get("snmp") ?? []).map((l) => l.split(" "));
   const at = names?.indexOf("RetransSegs") ?? -1;
-  if (at > 0 && values?.[at] !== undefined && Number.isFinite(Number(values[at]))) sample.tcpRetrans = Number(values[at]);
+  if (at > 0 && values?.[at] !== undefined) {
+    const v = numField(values[at], NaN);
+    sample.tcpRetrans = Number.isFinite(v) ? v : null;
+  }
   const seen = new Set<string>();
   for (const line of (s.get("df") ?? []).slice(1)) {
     const f = line.trim().split(/\s+/);
     const [dev = "", type = "", size = "", used = "", , , mount = ""] = f;
     if (PSEUDO_FS.has(type) || seen.has(dev)) continue;
     seen.add(dev);
-    sample.fs.push({ mount, type, sizeKiB: num(size), usedKiB: num(used) });
+    sample.fs.push({ mount, type, sizeKiB: numField(size), usedKiB: numField(used) });
   }
   const pids = s.get("pids");
   if (pids) {
     const byPid = new Map<number, Proc>();
     for (const line of pids) {
       const [pid = "", utime = "", stime = "", start = "", rss = "", ...comm] = line.split(" ");
-      byPid.set(num(pid), { ticks: num(utime) + num(stime), start: num(start), rssPages: num(rss), comm: comm.join(" ") });
+      byPid.set(numField(pid), { ticks: numField(utime) + numField(stime), start: numField(start), rssPages: numField(rss), comm: comm.join(" ") });
     }
     sample.procs = { at: sample.uptime, byPid };
     sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null);
@@ -306,11 +317,13 @@ function rate(cur: number, prev: number | undefined, dt: number): number | null 
   // A falling counter (interface reset or wrap) invalidates this window's rate.
   if (prev === undefined || !(dt > 0) || !Number.isFinite(cur) || !Number.isFinite(prev) || !Number.isFinite(dt) || cur < prev) return null;
   const v = (cur - prev) / dt;
-  return Number.isFinite(v) && v >= 0 ? v : null;
+  return Number.isFinite(v) ? v : null;
 }
 
 function sum(values: (number | null)[]): number | null {
-  return values.some((v) => v === null) ? null : values.reduce<number>((a, v) => a + (v ?? 0), 0);
+  if (!values.length || values.some((v) => v === null || !Number.isFinite(v))) return null;
+  const v = values.reduce<number>((a, x) => a + (x ?? 0), 0);
+  return Number.isFinite(v) ? v : null;
 }
 
 export function toMetrics(cur: Sample, prev: Sample | null): Metrics {

@@ -115,3 +115,10 @@ test("the tailscale probe calls the client beside the running tailscaled with it
     rmSync(dir, { recursive: true });
   }
 });
+
+test("blender reversed or overflowing frame ranges show no progress card", () => {
+  const rev = "@@processes\n1 1 blender -f 19..10\n@@runlog\nFra:15\n@@end\n";
+  expect(parseProbe("blender", rev).find((c) => c.kind === "progress")).toBeUndefined();
+  const huge = "@@processes\n1 1 blender -f 0..99999999999999999999\n@@runlog\nFra:5\n@@end\n";
+  expect(parseProbe("blender", huge).find((c) => c.kind === "progress")).toBeUndefined();
+});

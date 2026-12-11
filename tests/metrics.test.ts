@@ -141,3 +141,13 @@ test("counterSum matches the full metric name at a line start, not a longer name
   expect(counterSum('x_gauntlet_tokens_total{gauntlet_token_type="output"} 999\n', "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBeNull();
   expect(ratePerS([{ at: 1000, tokens: 10 }], 0)).toBeNull();
 });
+
+test("non-finite, negative and zero-span rates are null, never NaN or Infinity", () => {
+  expect(ratePerS([{ at: 0, tokens: 0 }, { at: 60_000, tokens: 600 }], 0)).toBeNull();
+  expect(ratePerS([{ at: 0, tokens: NaN }, { at: 60_000, tokens: 100 }], 60_000)).toBeNull();
+  expect(ratePerS([{ at: 0, tokens: 0 }, { at: 60_000, tokens: Infinity }], 60_000)).toBeNull();
+  expect(addReading([], 0, NaN, 600_000)).toEqual([]);
+  expect(addReading([], 0, -5, 600_000)).toEqual([]);
+  expect(counterSum('m{x="y"} -50\n', "m", { x: "y" })).toBeNull();
+  expect(counterSum('m{x="y"} 1e308\nm{x="y"} 1e308\n', "m", { x: "y" })).toBeNull();
+});

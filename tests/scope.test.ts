@@ -33,3 +33,12 @@ test("autoscale floors at min, ignores nulls, and takes the peak across series",
   expect(autoscale([{ label: "a", color: "", values: [10, null, 40] }, { label: "b", color: "", values: [5] }], 20)).toBe(40);
   expect(autoscale([{ label: "a", color: "", values: [5] }], 100)).toBe(100);
 });
+
+test("autoscale and link survive non-finite samples and steps", async () => {
+  const { autoscale, link } = await import("../web/viz/model.ts");
+  expect(autoscale([{ label: "x", color: "#fff", values: [Infinity, 10] }], 5)).toBe(10);
+  expect(autoscale([{ label: "x", color: "#fff", values: [NaN] }], 0)).toBeGreaterThan(0);
+  const pts = link({ x: 0, y: 0 }, { x: 10, y: 10 }, 0);
+  expect(pts).toHaveLength(2);
+  expect(pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
+});

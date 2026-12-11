@@ -173,10 +173,11 @@ export function pickMachine(L: Layout, x: number, y: number): string | null {
 
 /** Cubic link with horizontal tangents at both ends, sampled into `steps + 1` points. */
 export function link(a: Point, b: Point, steps: number): Point[] {
+  const n = Number.isFinite(steps) ? Math.max(1, Math.floor(steps)) : 1;
   const mx = (a.x + b.x) / 2;
   const pts: Point[] = [];
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
     const u = 1 - t;
     pts.push({
       x: u * u * u * a.x + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * b.x,
@@ -196,8 +197,9 @@ export const SCOPE_TIME_WARP = 6;
 // warpX maps a sample index (0 oldest, n-1 newest) to a normalized x in [0,1], compressing older
 // time toward the left. Both scope renderers place samples through it.
 export function warpX(j: number, n: number): number {
-  if (n <= 1) return 1;
-  const age = (n - 1 - j) / (n - 1); // 0 at the newest sample, 1 at the oldest
+  if (!Number.isFinite(n) || n <= 1) return 1;
+  const age = Math.min(1, Math.max(0, (n - 1 - j) / (n - 1))); // 0 at the newest sample, 1 at the oldest
+  if (!Number.isFinite(age)) return 1;
   return 1 - Math.log1p(SCOPE_TIME_WARP * age) / Math.log1p(SCOPE_TIME_WARP);
 }
 
@@ -206,9 +208,9 @@ export type Chart = { key: string; max: number; series: Series[] };
 
 /** Peak of every value present, floored at `min` so an idle link does not fill the chart with noise. */
 export function autoscale(series: Series[], min: number): number {
-  let peak = min;
-  for (const s of series) for (const v of s.values) if (v !== null && v > peak) peak = v;
-  return peak;
+  let peak = Number.isFinite(min) && min > 0 ? min : 0;
+  for (const s of series) for (const v of s.values) if (v !== null && Number.isFinite(v) && v > peak) peak = v;
+  return peak > 0 ? peak : 1;
 }
 
 export interface TopologyView {

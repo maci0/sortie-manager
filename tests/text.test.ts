@@ -46,3 +46,10 @@ test("utf8 truncation drops an incomplete sequence instead of emitting replaceme
   expect(truncateUtf8("\u00e9\u00e9\u00e9", 3)).toBe("\u00e9"); // 2 bytes each
   expect(truncateUtf8("short", 123)).toBe("short");
 });
+
+test("negative and NaN limits cut to nothing, not a slice from the end", () => {
+  expect(truncateUtf8("hello", -1)).toBe("");
+  expect(headChars("hello", -1)).toBe("");
+  expect(tailChars("hello", -1)).toBe("");
+  expect(truncateUtf8("hello", NaN)).toBe("");
+});

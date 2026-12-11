@@ -36,6 +36,7 @@ export function withRequestId(res: Response, id: string): Response {
 
 /** HTTP status class for the `status` label: `2xx`, `4xx`, `5xx`. */
 export function statusClass(status: number): string {
+  if (!Number.isFinite(status)) return "0xx";
   return `${Math.floor(status / 100)}xx`;
 }
 
@@ -85,16 +86,18 @@ export class Registry {
 
   /** One finished HTTP request. `seconds` is its duration. */
   observeHttp(route: string, status: number, seconds: number): void {
-    const cls = statusClass(status);
+    const cls = Number.isFinite(status) ? statusClass(status) : "0xx";
     const key = `${route}\x00${cls}`;
     this.http.set(key, (this.http.get(key) ?? 0) + 1);
     if (status >= 500) this.httpErr.set(key, (this.httpErr.get(key) ?? 0) + 1);
     let h = this.lat.get(route);
     if (!h) this.lat.set(route, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
-    h.sum += seconds;
+    // Drop non-finite and negative durations from the histogram: one would poison `_sum` to NaN forever.
+    const s = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
+    h.sum += s;
     h.count++;
     BUCKETS.forEach((bound, i) => {
-      if (seconds <= bound) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
+      if (s <= bound) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
     });
   }
 
@@ -119,10 +122,11 @@ export class Registry {
     this.sshTotal.set(outcome, (this.sshTotal.get(outcome) ?? 0) + 1);
     if (!this.sshDur) this.sshDur = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 };
     const h = this.sshDur;
-    h.sum += seconds;
+    const s = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
+    h.sum += s;
     h.count++;
     BUCKETS.forEach((bound, i) => {
-      if (seconds <= bound) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
+      if (s <= bound) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
     });
   }
 

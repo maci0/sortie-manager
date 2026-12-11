@@ -135,15 +135,19 @@ function bytes(v: number | null, suffix = ""): string {
   if (v === null || !Number.isFinite(v)) return na;
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let i = 0;
-  while (v >= 1024 && i < units.length - 1) {
+  while (Math.abs(v) >= 1024 && i < units.length - 1) {
     v /= 1024;
     i++;
   }
+  // 1023.9 B would round to "1024 B"; promote so the displayed unit matches the number.
+  if (i === 0 && Math.abs(v) >= 999.5) return `${(v / 1024).toFixed(1)} KiB${suffix}`;
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}${suffix}`;
 }
-const kib = (v: number | null) => (v === null ? na : bytes(v * 1024));
+const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : bytes(v * 1024));
 const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);
 function duration(s: number): string {
+  if (!Number.isFinite(s) || s < 0) return na;
+  s = Math.floor(s);
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
@@ -684,7 +688,9 @@ function tokRate(id: string): number | null {
 }
 
 function tok(n: number): string {
-  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}k` : n.toFixed(0);
+  if (!Number.isFinite(n)) return na;
+  const a = Math.abs(n);
+  return a >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : a >= 1e3 ? `${(n / 1e3).toFixed(a >= 1e5 ? 0 : 1)}k` : n.toFixed(0);
 }
 
 /** "X ok, Y failed, …" omits zero counts. */
@@ -862,14 +868,16 @@ function renderInfo(i: Info) {
 
 /** A load bar: amber past 75 %, red past 90 %. */
 function meter(fraction: number): HTMLElement {
-  return share(fraction, fraction > 0.9 ? "failed" : fraction > 0.75 ? "caution" : "");
+  const f = Number.isFinite(fraction) ? fraction : 0;
+  return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
 }
 
 /** A plain proportion bar; `tone` is a `.bar-meter` modifier class. */
 function share(fraction: number, tone = ""): HTMLElement {
   const m = el("span", { className: `bar-meter ${tone}` });
   const fill = el("span");
-  fill.style.width = `${Math.min(100, Math.max(0, fraction * 100)).toFixed(1)}%`;
+  const f = Number.isFinite(fraction) ? Math.min(100, Math.max(0, fraction * 100)) : 0;
+  fill.style.width = `${f.toFixed(1)}%`;
   m.append(fill);
   return m;
 }

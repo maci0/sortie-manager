@@ -190,3 +190,16 @@ test("CRLF frames parse like LF frames", () => {
   expect(frames[0]?.get("uptime")).toEqual(["1 2"]);
   expect(rest).toBe("");
 });
+
+test("a sample with a non-numeric uptime or load is rejected, and a zero window has no rates", () => {
+  const bad = (up: string, load: string) => new Map([["uptime", [`${up} 0`]], ["loadavg", [load]]]) as never;
+  expect(parseSample(bad("abc", "0 0 0 0/0 0"), null, null)).toBeNull();
+  expect(parseSample(bad("100", "NaN 0 0 0/0 0"), null, null)).toBeNull();
+  const [fa, fb] = splitFrames(first + first.replace("100.00 9000", "100.00 9000")).frames;
+  const a = parseSample(fa!, null, 4)!;
+  const b = parseSample(fb!, a, 4)!;
+  const m = toMetrics(b, a);
+  expect(m.netRxBps).toBeNull();
+  expect(m.diskReadBps).toBeNull();
+  expect(m.cpuPct).toBeNull();
+});

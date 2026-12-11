@@ -73,3 +73,18 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
   // No fleet label leaks onto this process's own series.
   expect(text).not.toContain('machine="');
 });
+
+test("Registry histogram sums stay finite for NaN, negative and infinite durations", () => {
+  const r = new Registry();
+  r.observeHttp("/api/sessions", 200, NaN);
+  r.observeHttp("/api/sessions", 200, -1);
+  r.observeHttp("/api/sessions", 200, Infinity);
+  r.sshEnd("ok", NaN);
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_http_request_duration_seconds_sum{route="/api/sessions"} 0');
+  expect(text).not.toContain("NaN");
+  expect(text).not.toContain("Infinity");
+  expect(statusClass(NaN)).toBe("0xx");
+});

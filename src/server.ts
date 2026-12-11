@@ -633,7 +633,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       });
       const rates = ids.map((x) => liveRate(x));
       // A fleet live rate only when every machine has one: a partial sum reads as a slow fleet.
-      const live = rates.every((r) => r !== null) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
+      const live = ids.length && rates.every((r) => r !== null && Number.isFinite(r)) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
       return json({ machines, fleet: { ...aggregate(runs.filter((r): r is RunStats => !("error" in r))), live } });
     }
     if (m === "GET" && p.join("/") === "doctor") {

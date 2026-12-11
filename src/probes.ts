@@ -167,13 +167,18 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   if (!range) return null;
   const first = Number(range[1]);
   const last = Number(range[2]);
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || last < first) return null;
   let current: number | null = null;
   for (const l of log) {
     const m = l.match(/\bFra:(\d+)/);
-    if (m) current = Number(m[1]);
+    if (m) {
+      const v = Number(m[1]);
+      if (Number.isSafeInteger(v)) current = v;
+    }
   }
   if (!Number.isFinite(first) || !Number.isFinite(last) || (current !== null && !Number.isFinite(current))) return null;
-  const total = Math.max(0, last - first + 1);
+  const total = last - first + 1;
+  if (!Number.isSafeInteger(total) || total <= 0) return null;
   const done = current === null ? 0 : Math.min(total, Math.max(0, current - first));
   return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first}..${last}` };
 }

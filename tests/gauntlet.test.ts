@@ -121,3 +121,17 @@ test("a string in a numeric journal field cannot corrupt the totals", () => {
   const s = parseJournal(`@@now\n${now}\n@@journal\n${line}\n@@end\n`) as RunStats;
   expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved, s.tokPerAgentS]).toEqual([0, 0, null, 1, null]);
 });
+
+test("journal fields that are strings, negative or overflowing never reach totals", () => {
+  const bad = ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", elapsed_s: 10, tokens: "500", thinking: -10, ins: -3, del: 2 });
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${bad}\n@@end\n`) as RunStats;
+  expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved, s.tokPerS, s.tokPerAgentS]).toEqual([0, 0, 0, 2, 0, null]);
+  const future = ev({ ev: "review_end", ts: new Date((now + 100000) * 1000).toISOString(), review: "r", agent: "a", attempt: 1, status: "ok", elapsed_s: 10, tokens: 600 });
+  expect((parseJournal(`@@now\n${now}\n@@journal\n${future}\n@@end\n`) as RunStats).tokPerS).toBe(0);
+  const huge = ev({ ev: "review_end", ts: iso(0), review: "h", agent: "a", attempt: 1, status: "ok", elapsed_s: 10, tokens: 1e308, thinking: 1e308, ins: 1e308 });
+  const o = parseJournal(`@@now\n${now}\n@@journal\n${huge}\n${huge}\n@@end\n`) as RunStats;
+  expect(Number.isFinite(o.tokens)).toBe(true);
+  expect(Number.isFinite(o.tokPerS)).toBe(true);
+  expect(JSON.stringify(o)).not.toContain("Infinity");
+  expect(JSON.stringify(aggregate([o]))).not.toContain("Infinity");
+});

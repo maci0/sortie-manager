@@ -65,23 +65,27 @@ function tailBound(s: string, start: number): number {
   return s.length;
 }
 
+function clampMax(max: number): number {
+  return Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
+}
+
 /** Last `max` UTF-16 code units of `s`, shortened so the cut splits no surrogate pair or grapheme cluster. */
 export function tailChars(s: string, max: number): string {
-  if (max <= 0) return "";
+  max = clampMax(max);
   if (s.length <= max) return s;
   return s.slice(tailBound(s, s.length - max));
 }
 
 /** First `max` UTF-16 code units of `s`, shortened so the cut splits no surrogate pair or grapheme cluster. */
 export function headChars(s: string, max: number): string {
-  if (max <= 0) return "";
+  max = clampMax(max);
   if (s.length <= max) return s;
   return s.slice(0, headBound(s, max));
 }
 
 /** `s` cut to at most `maxBytes` of UTF-8, dropping an incomplete trailing sequence and any lone surrogates. */
 export function truncateUtf8(s: string, maxBytes: number): string {
-  if (maxBytes <= 0) return "";
+  maxBytes = clampMax(maxBytes);
   const bytes = new TextEncoder().encode(s);
   if (bytes.length <= maxBytes) return replaceLoneSurrogates(s);
   let cut = bytes.slice(0, maxBytes);

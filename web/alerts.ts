@@ -58,11 +58,12 @@ export type Health = { fs: { mount: string; sizeKiB: number; usedKiB: number }[]
 export function troubles(m: Health, prevOomKills: number | null): Map<string, string> {
   const out = new Map<string, string>();
   for (const f of m.fs) {
+    if (!Number.isFinite(f.sizeKiB) || !Number.isFinite(f.usedKiB)) continue;
     const pct = f.sizeKiB > 0 ? (100 * f.usedKiB) / f.sizeKiB : 0;
-    if (pct >= DISK_FULL_PCT) out.set(`disk:${f.mount}`, `${f.mount} is ${Math.floor(pct)}% full`);
+    if (Number.isFinite(pct) && pct >= DISK_FULL_PCT) out.set(`disk:${f.mount}`, `${f.mount} is ${Math.floor(pct)}% full`);
   }
-  if (m.psiMemory !== null && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);
-  if (m.oomKills !== null && prevOomKills !== null && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory (${m.oomKills} since boot)`);
+  if (m.psiMemory !== null && Number.isFinite(m.psiMemory) && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);
+  if (m.oomKills !== null && prevOomKills !== null && Number.isFinite(m.oomKills) && Number.isFinite(prevOomKills) && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory (${m.oomKills} since boot)`);
   return out;
 }
 

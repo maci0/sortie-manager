@@ -69,6 +69,11 @@ export type RunStats = {
   truncated: boolean;
 };
 
+/** Finite non-negative journal number; 0 for missing, non-number, negative or non-finite. */
+function count(v: unknown): number {
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
+}
+
 /** null when the probe answered no frame. */
 export function parseJournal(output: string): RunStats | { error: string } | null {
   const s = splitFrames(output).frames[0];
@@ -126,27 +131,35 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       else if (e.status === "skipped") st.skipped++;
       else st.other++;
       // A string in a numeric field would concatenate into the totals; only finite numbers count.
-      const t = num(e.tokens);
+      const t = count(e.tokens);
       st.tokens += t;
-      st.thinking += num(e.thinking);
-      const elapsed = num(e.elapsed_s);
+      st.thinking += count(e.thinking);
+      const elapsed = count(e.elapsed_s);
       if (t > 0 && elapsed > 0) {
         tokensTimed += t;
         agentSeconds += elapsed;
       }
-      if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + e.ins;
-      if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + e.del;
+      if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + Math.max(0, e.ins);
+      if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + Math.max(0, e.del);
       // Agent names are identities: one NFC form, so NFD and NFC spellings of one agent total together.
       const a = (st.byAgent[replaceLoneSurrogates((typeof e.agent === "string" && e.agent ? e.agent : "unknown").normalize("NFC"))] ??= { reviews: 0, tokens: 0 });
       a.reviews++;
       a.tokens += t;
       const at = Date.parse(typeof e.ts === "string" ? e.ts : "") / 1000;
-      if (Number.isFinite(now) && Number.isFinite(at) && now - at <= RATE_WINDOW_S) recent += t;
+      if (Number.isFinite(now) && Number.isFinite(at) && at <= now && now - at <= RATE_WINDOW_S) recent += t;
     }
   }
   st.inFlight = open.size;
-  st.tokPerS = recent / RATE_WINDOW_S;
-  st.tokPerAgentS = agentSeconds > 0 ? tokensTimed / agentSeconds : null;
+  // Clamp sums that overflowed to Infinity (e.g. two 1e308-token reviews): JSON cannot carry them.
+  const fin = (v: number) => (Number.isFinite(v) ? v : Number.MAX_SAFE_INTEGER);
+  st.tokens = fin(st.tokens);
+  st.thinking = fin(st.thinking);
+  if (st.linesAdded !== null) st.linesAdded = fin(st.linesAdded);
+  if (st.linesRemoved !== null) st.linesRemoved = fin(st.linesRemoved);
+  for (const a of Object.values(st.byAgent)) a.tokens = fin(a.tokens);
+  st.tokPerS = fin(recent / RATE_WINDOW_S);
+  st.tokPerAgentS = agentSeconds > 0 && Number.isFinite(tokensTimed) ? tokensTimed / agentSeconds : null;
+  if (st.tokPerAgentS !== null && !Number.isFinite(st.tokPerAgentS)) st.tokPerAgentS = null;
   return st;
 }
 
@@ -173,6 +186,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     byAgent: Object.create(null) as FleetStats["byAgent"],
     truncated: false,
   };
+  const fin = (v: number) => (Number.isFinite(v) ? v : Number.MAX_SAFE_INTEGER);
   for (const r of runs) {
     f.truncated ||= r.truncated;
     for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] += numOf(r[k]);
@@ -184,5 +198,9 @@ export function aggregate(runs: RunStats[]): FleetStats {
       t.tokens += numOf(a?.tokens);
     }
   }
+  for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] = fin(f[k]);
+  if (f.linesAdded !== null) f.linesAdded = fin(f.linesAdded);
+  if (f.linesRemoved !== null) f.linesRemoved = fin(f.linesRemoved);
+  for (const a of Object.values(f.byAgent)) a.tokens = fin(a.tokens);
   return f;
 }
