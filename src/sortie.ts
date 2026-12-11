@@ -30,7 +30,10 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
       // Earlier progress line beginning with "{", before the JSON error.
     }
   }
-  const tail = tailChars(stderr, STDERR_TAIL_CHARS).trim();
+  // The tail is remote text too: a lone surrogate there is not valid Unicode scalar
+  // text and no UTF-8 encoder can emit it, so clean it like the structured arm above
+  // (and like the stdout document in `sortieJSON`).
+  const tail = replaceLoneSurrogates(tailChars(stderr, STDERR_TAIL_CHARS)).trim();
   return { ok: false, kind: "error", message: tail || `sortie exited ${exitCode}`, exitCode };
 }
 
