@@ -848,6 +848,10 @@ async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
             if (!r.ok) throw new Error(r.output.split("\n").at(-1) || "update command failed");
             // Both tools print "New release: <tag> (running <version>)" when they are behind.
             if (r.output.includes("New release:")) behind++;
+          } else if (verb === "release") {
+            const relPayload = "{}";
+            await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
+            clearSubmitKey(releaseSubmits, i.id);
           } else await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
           done++;
           if (verb === "release") checked.delete(i.id);
@@ -1354,7 +1358,11 @@ async function act(what: string) {
       if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
       setStatus("action-status", "releasing");
       try {
-        await api(`sessions/${i.id}/release`, { method: "POST", body: "{}" });
+        // Held across retries under this machine+payload scope: a lost response retried
+        // replays server-side instead of running `rm` again (see `submitKey` below).
+        const relPayload = "{}";
+        await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
+        clearSubmitKey(releaseSubmits, i.id);
       } catch (e) {
         const msg = (e as Error).message;
         if (!(await ask("Release failed. Force it?", `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
@@ -1362,7 +1370,9 @@ async function act(what: string) {
           return;
         }
         try {
-          await api(`sessions/${i.id}/release`, { method: "POST", body: JSON.stringify({ force: true }) });
+          const relPayload = JSON.stringify({ force: true });
+          await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
+          clearSubmitKey(releaseSubmits, i.id);
         } catch (e2) {
           setStatus("action-status", `Forced release failed: ${(e2 as Error).message}`, "bad");
           return;
@@ -1470,6 +1480,30 @@ function launchSpec(f: HTMLFormElement): Record<string, unknown> {
 
 /** True while a launch from this dialog is in flight: a second submit (Enter then click) must not spawn a duplicate fleet. */
 let launching = false;
+/**
+ * Idempotency keys per logical submit, held across retries: a lost response retried
+ * by pressing Launch again reuses the same key (server replays), while a changed
+ * payload or a completed submit mints a new one.
+ */
+const launchSubmit = { key: "", payload: "" };
+const releaseSubmits = new Map<string, { key: string; payload: string }>();
+
+function submitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, payload: string): string {
+  const entry = map instanceof Map ? (map.get(scope) ?? { key: "", payload: "" }) : map;
+  if (!entry.key || entry.payload !== payload) {
+    entry.key = crypto.randomUUID();
+    entry.payload = payload;
+  }
+  if (map instanceof Map) map.set(scope, entry);
+  return entry.key;
+}
+function clearSubmitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string): void {
+  if (map instanceof Map) map.delete(scope);
+  else {
+    map.key = "";
+    map.payload = "";
+  }
+}
 
 async function launch(f: HTMLFormElement) {
   if (launching) return;
@@ -1501,11 +1535,13 @@ async function launchOnce(f: HTMLFormElement) {
     setStatus("launch-status", "the terminal code did not load", "bad");
     return;
   }
-  // One key per submit (inside the `launching` guard, as for copies): a reconnected or
+  // One key per submit, held across retries (see `submitKey`): a reconnected or
   // retried socket for this submit is refused server-side instead of provisioning twice.
-  const code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: JSON.stringify(spec), idem: crypto.randomUUID() });
+  const payload = JSON.stringify(spec);
+  const code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: payload, idem: submitKey(launchSubmit, "launch", payload) });
   await refreshFleet();
   if (code !== 0) return;
+  clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
   const fresh = items.find((i) => !before.has(i.id));
   if (fresh) {
     select(fresh.id, true);
@@ -1519,9 +1555,11 @@ type LaunchResult = { ok: true } | { ok: false; message: string };
 async function launchCopies(spec: Record<string, unknown>, count: number) {
   setStatus("bulk-status", `launching ${count} machines`);
   try {
-    // One key per submit (minted here, inside the `launching` guard): a retry of this
+    // One key per submit, held across retries (see `submitKey`): a retry of this
     // fetch after a lost response replays server-side instead of launching a second fleet.
-    const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", headers: { "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ spec, count }) });
+    const payload = JSON.stringify({ spec, count });
+    const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
+    clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
     const failed = results.flatMap((r, i) => (r.ok ? [] : [`machine ${i + 1}: ${r.message}`]));
     const more = failed.length - BULK_FAILURES_SHOWN;
     setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");

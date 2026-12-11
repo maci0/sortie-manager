@@ -23,6 +23,14 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ### Added
 
+- Fleet actions are now safe to run twice. `POST /api/sessions/:id/release`
+  accepts an `Idempotency-Key`: a retry of one logical release replays the
+  first result within 10 min instead of re-running `sortie rm`, and a key
+  reused with a different payload is 409. Overlapping unkeyed
+  release/pull/prune/kill calls for one machine (or one pid) coalesce to a
+  single run. The page now holds one key per launch/release submit across
+  retries (minting a fresh key per attempt would have made every retry look
+  new); a changed payload or a completed submit mints a new key.
 - The terminal launch (`/ws/launch`) and component updates are now safe to
   run twice. A launch socket carrying `idem` (the page mints one per submit,
   as it does for copies) is refused with 409 when the same key already

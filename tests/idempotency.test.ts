@@ -194,9 +194,10 @@ import type { Config as ServerConfig } from "../src/config.ts";
 const countFile = join(import.meta.dir, "..", ".scratch", "test-launch-count");
 const wrapper = join(import.meta.dir, "..", ".scratch", "counting-sortie");
 const updateFile = join(import.meta.dir, "..", ".scratch", "test-update-count");
+const rmFile = join(import.meta.dir, "..", ".scratch", "test-rm-count");
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
-await Bun.write(wrapper, "#!/usr/bin/env bash\nset -euo pipefail\nif [[ ${1:-} == -o && ${2:-} == json ]]; then shift 2; fi\ncase ${1:-} in\n  run|up) echo launch >> \"" + countFile + "\" ;;\n  ssh) for a in \"$@\"; do [[ $a == *\"gauntlet update\"* ]] && { echo update >> \"" + updateFile + "\"; break; }; done ;;\nesac\nexec \"" + fake + "\" -o json \"$@\"\n");
+await Bun.write(wrapper, "#!/usr/bin/env bash\nset -euo pipefail\nif [[ ${1:-} == -o && ${2:-} == json ]]; then shift 2; fi\ncase ${1:-} in\n  run|up) echo launch >> \"" + countFile + "\" ;;\n  rm) echo rm >> \"" + rmFile + "\" ;;\n  ssh) for a in \"$@\"; do [[ $a == *\"gauntlet update\"* ]] && { echo update >> \"" + updateFile + "\"; break; }; done ;;\nesac\nexec \"" + fake + "\" -o json \"$@\"\n");
 chmodSync(wrapper, 0o755);
 const cfg: ServerConfig = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-idem-profiles") };
 const schemaDoc = await sortieJSON(cfg, ["schema"]);
@@ -213,6 +214,7 @@ afterAll(async () => {
   rmSync(countFile, { force: true });
   rmSync(wrapper, { force: true });
   rmSync(updateFile, { force: true });
+  rmSync(rmFile, { force: true });
 });
 const idemBase = `http://127.0.0.1:${port}`;
 const idemAuthed = { cookie: `sortie_manager=${token}`, origin: idemBase, "content-type": "application/json" };
@@ -322,4 +324,39 @@ test("component updates coalesce: concurrent duplicates run once, a later update
   expect([true, false]).toContain(dup);
   ws.ws.close();
   expect(launches()).toBe(before);
+});
+
+const rms = () => {
+  try { return readFileSync(rmFile, "utf8").split("\n").filter(Boolean).length; } catch { return 0; }
+};
+
+test("release under one Idempotency-Key runs rm once: duplicates replay, a new payload conflicts", async () => {
+  rmSync(rmFile, { force: true });
+  const keyed = (key: string, force?: boolean) =>
+    fetch(`${idemBase}/api/sessions/20261211-122115/release`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: JSON.stringify(force === undefined ? {} : { force }) });
+  const [a, b] = await Promise.all([keyed("rel-op-1"), keyed("rel-op-1")]);
+  expect(a.status).toBe(502);
+  expect(b.status).toBe(502);
+  expect(await a.text()).toBe(await b.text());
+  expect(rms()).toBe(1);
+  const redo = await keyed("rel-op-1");
+  expect(redo.status).toBe(502);
+  expect(rms()).toBe(1);
+  const clash = await keyed("rel-op-1", true);
+  expect(clash.status).toBe(409);
+  expect(rms()).toBe(1);
+  await keyed("rel-op-2");
+  expect(rms()).toBe(2);
+});
+
+test("web launch and release submits hold one key per logical submit instead of minting per attempt", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  // Launch: key looked up by payload, cleared only on completion, never minted inline per attempt.
+  expect(app).toContain("submitKey(launchSubmit");
+  expect(app).toContain("clearSubmitKey(launchSubmit");
+  expect(app).not.toMatch(/"idempotency-key": crypto\.randomUUID\(\)/);
+  expect(app).not.toMatch(/idem: crypto\.randomUUID\(\)/);
+  // Release (single, forced, bulk): keyed and held across retries per machine.
+  expect(app).toContain("submitKey(releaseSubmits");
+  expect(app).toContain("clearSubmitKey(releaseSubmits");
 });

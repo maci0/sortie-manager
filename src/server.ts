@@ -57,6 +57,9 @@ const LAUNCH_DEDUP_MAX = 512;
 /** Component-update coalescing window: an overlapping update of one machine runs once; a later call runs again. */
 const COMPONENTS_DEDUP_TTL_MS = 10 * 60_000;
 const COMPONENTS_DEDUP_MAX = 1024;
+/** Fleet-action dedup window: a keyed retry of one logical release replays within it; overlapping unkeyed pull/prune/kill coalesce. */
+const FLEET_ACTION_DEDUP_TTL_MS = 10 * 60_000;
+const FLEET_ACTION_DEDUP_MAX = 512;
 
 /** Default clock for a server's elapsed-time reads: monotonic, and the one Registry uptime is built on when no `reg` is passed. See `wallClock` for the log-stamp instant. */
 function serverClock(cfg: Config): () => number {
@@ -399,6 +402,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const collectors = new Map<string, Collector>();
   const launches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const componentUpdates = new DedupLedger<string>(COMPONENTS_DEDUP_TTL_MS, COMPONENTS_DEDUP_MAX, now);
+  // Keyed retries replay (release); unkeyed duplicates coalesce while in flight (release, pull, prune, kill).
+  const fleetActions = new DedupLedger<SortieResult>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
+  const killActions = new DedupLedger<{ ok: true } | { ok: false; message: string }>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   // Terminal launches claim here instead of `launches`: a terminal result is a live stream,
   // not a replayable JSON body, so the two transports keep separate key spaces.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
@@ -732,21 +738,35 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return json({ cards: parseProbe(profile, out) });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
-      const r = fromSortie(await sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
+      // Overlapping pulls of one machine (double-click, lost response retried) run once:
+      // the second `sortie pull` would re-fetch into the same checkout while the first runs.
+      const pullRes = await fleetActions.coalesce(`pull:${id}`, `pull:${id}`, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
+      if (pullRes.kind === "mismatch") return bad("pull already in progress for this machine", 409);
       lsBust();
-      return r;
+      return fromSortie(pullRes.value);
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "release") {
       const b = (await body(req)) as { force?: unknown };
-      collectors.get(id)?.stop();
-      collectors.delete(id);
-      // Drop cached probe answers too: a scrape finishing after release must not resurrect readings for a gone machine.
-      journals.delete(id);
-      scrapes.delete(id);
-      readings.delete(id);
-      const r = fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true }));
-      lsBust();
-      return r;
+      // Release stops a run and deletes its deploy key; a retry of the same logical
+      // release replays instead of re-running `rm` (the second run can only fail or
+      // race the first). A key is required to replay: unkeyed duplicates coalesce
+      // while in flight, since a later deliberate release is a new logical operation.
+      const runRelease = async () => {
+        collectors.get(id)?.stop();
+        collectors.delete(id);
+        // Drop cached probe answers too: a scrape finishing after release must not resurrect readings for a gone machine.
+        journals.delete(id);
+        scrapes.delete(id);
+        readings.delete(id);
+        const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true });
+        lsBust();
+        return r;
+      };
+      const key = idempotencyKey(req.headers);
+      const hash = createHash("sha256").update(JSON.stringify({ op: "release", id, force: b.force === true })).digest("hex");
+      const done = key ? await fleetActions.once(key, hash, runRelease) : await fleetActions.coalesce(`release:${id}:${hash}`, hash, runRelease);
+      if (done.kind === "mismatch") return bad("idempotency-key was already used with a different release", 409);
+      return fromSortie(done.value);
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "components") {
       const mode = ((await body(req)) as { mode?: unknown }).mode;
@@ -769,13 +789,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const pid = ((await body(req)) as { pid?: unknown }).pid;
       // pid 1 is init; the kernel's ceiling for pid_max is 2^22.
       if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 2 || pid > PID_MAX) return bad(`pid must be an integer from 2 to ${PID_MAX}`);
-      const { err, code } = await sshProbe(id, `kill ${pid}`, "kill");
-      return code === 0 ? json({ ok: true }) : bad(lastLines(err, 1) || `kill exited ${code}`, 502);
+      // Overlapping kills of one pid (double-click) send one SIGTERM, not two.
+      const done = await killActions.coalesce(`kill:${id}:${pid}`, `kill:${id}:${pid}`, async () => {
+        const { err, code } = await sshProbe(id, `kill ${pid}`, "kill");
+        return code === 0 ? { ok: true as const } : { ok: false as const, message: lastLines(err, 1) || `kill exited ${code}` };
+      });
+      if (done.kind === "mismatch") return bad("kill already in progress for this process", 409);
+      return done.value.ok ? json({ ok: true }) : bad(done.value.message, 502);
     }
     if (m === "POST" && p.join("/") === "prune") {
-      const r = fromSortie(await sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
+      // Overlapping prunes run once; a later deliberate prune runs again.
+      const done = await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
+      if (done.kind === "mismatch") return bad("prune already in progress", 409);
       lsBust();
-      return r;
+      return fromSortie(done.value);
     }
     if (m === "GET" && p.join("/") === "gauntlet") {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
