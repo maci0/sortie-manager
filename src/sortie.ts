@@ -31,9 +31,9 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
   return { ok: false, kind: "error", message: tail || `sortie exited ${exitCode}`, exitCode };
 }
 
-/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a result, not a throw: callers that fan out per copy or per machine report it per item. */
+/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
 export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Promise<SortieResult> {
-  let proc;
+  let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   try {
     proc = Bun.spawn([cfg.sortie, "-o", "json", ...args], {
       cwd,

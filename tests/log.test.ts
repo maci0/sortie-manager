@@ -1,0 +1,75 @@
+import { expect, test } from "bun:test";
+import { errFields, logLine, Registry, requestId, routeOf, statusClass } from "../src/log.ts";
+
+test("logLine writes one JSON object with ts, level, msg and fields", () => {
+  const lines: string[] = [];
+  logLine("warn", "ssh probe failed", { id: "20261211-122115", exitCode: 255 }, (l) => lines.push(l));
+  expect(lines).toHaveLength(1);
+  const o = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+  expect(o.level).toBe("warn");
+  expect(o.msg).toBe("ssh probe failed");
+  expect(o.id).toBe("20261211-122115");
+  expect(o.exitCode).toBe(255);
+  expect(String(o.ts)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+});
+
+test("errFields keeps message and stack for errors, stringifies the rest", () => {
+  const f = errFields(new Error("boom"));
+  expect(f.error).toBe("boom");
+  expect(String(f.stack)).toContain("boom");
+  expect(errFields("plain").error).toBe("plain");
+});
+
+test("requestId accepts a bounded inbound id and mints otherwise", () => {
+  expect(requestId(new Headers({ "x-request-id": "abc-123" }))).toBe("abc-123");
+  const minted = requestId(new Headers({ "x-request-id": "has spaces and/slashes" }));
+  expect(minted).not.toContain(" ");
+  expect(minted.length).toBeGreaterThan(8);
+  expect(requestId(new Headers()).length).toBeGreaterThan(8);
+});
+
+test("routeOf collapses session ids and allowlists shapes so cardinality stays bounded", () => {
+  expect(routeOf("/api/sessions/20261211-122115/probe")).toBe("/api/sessions/:id/probe");
+  expect(routeOf("/api/sessions/20261211-122115")).toBe("/api/sessions/:id");
+  expect(routeOf("/api/sessions")).toBe("/api/sessions");
+  expect(routeOf("/api/gauntlet")).toBe("/api/gauntlet");
+  expect(routeOf("/api/profiles/demo")).toBe("/api/profiles/:name");
+  expect(routeOf("/metrics")).toBe("/metrics");
+  expect(routeOf("/ws/term")).toBe("other");
+  expect(routeOf("/")).toBe("other");
+  // Malformed or hostile paths never mint a series.
+  expect(routeOf("/api/sessions/not-an-id")).toBe("other");
+  expect(routeOf("/api/sessions/x;reboot/components")).toBe("other");
+  expect(routeOf("/api/profiles/..%2Fx")).toBe("other");
+});
+
+test("statusClass buckets by hundred", () => {
+  expect(statusClass(200)).toBe("2xx");
+  expect(statusClass(404)).toBe("4xx");
+  expect(statusClass(503)).toBe("5xx");
+});
+
+test("Registry renders RED counters, latency histograms and SSH series, gauge always present", () => {
+  const r = new Registry();
+  r.observeHttp("/api/sessions", 200, 0.01);
+  r.observeHttp("/api/sessions", 200, 0.02);
+  r.observeHttp("/api/sessions/:id/probe", 502, 1.5);
+  r.sshStart();
+  r.sshQueued();
+  r.sshEnd("ok", 0.5);
+  r.sshDequeued();
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="2xx"} 2');
+  expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions/:id/probe",status="5xx"} 1');
+  expect(text).toContain('sortie_manager_http_errors_total{route="/api/sessions/:id/probe",status="5xx"} 1');
+  expect(text).toContain('sortie_manager_http_request_duration_seconds_bucket{route="/api/sessions",le="0.01"} 1');
+  expect(text).toContain('sortie_manager_http_request_duration_seconds_bucket{route="/api/sessions",le="+Inf"} 2');
+  expect(text).toContain('sortie_manager_http_request_duration_seconds_count{route="/api/sessions"} 2');
+  expect(text).toContain('sortie_manager_ssh_probes_total{outcome="ok"} 1');
+  expect(text).toContain("sortie_manager_ssh_probes_in_flight 0");
+  expect(text).toContain("sortie_manager_ssh_probes_waiting 0");
+  // No fleet label leaks onto this process's own series.
+  expect(text).not.toContain('machine="');
+});

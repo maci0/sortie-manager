@@ -15,6 +15,7 @@ Browser cockpit for sortie. The Bun server (`src/`) wraps `sortie -o json` and b
 - `src/copies.ts`: N detached copies of one argv with bounded concurrency (`/api/launch`).
 - `src/desktop.ts`: remote command joining `sortie ssh` stdio to the machine's VNC port (`/ws/desktop`), noVNC module path (`/novnc/`).
 - `src/profiles.ts`: custom profile scripts.
+- `src/log.ts`: structured stderr log lines, request-id minting, and this process's Prometheus series (`sortie_manager_http_*`, `sortie_manager_ssh_*` on `/metrics`).
 - `web/dashboard.ts`: start page figures (`breakdown`).
 - `web/app.ts`: page logic; `web/presets.ts`: launch preset storage and validation; `web/term.ts`: dock of terminal and desktop tabs; `web/desktop.ts`: noVNC desktop view; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
 - `web/alerts.ts`: fleet change diff, Activity strip, toasts, notifications, title count.

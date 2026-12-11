@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
-import { startServer } from "../src/server.ts";
+import { registry, startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
@@ -116,6 +116,13 @@ test("/metrics relays each running gauntlet's page with machine and repo labels,
   const body = await r.text();
   expect(body).toContain('sortie_manager_scrape_up{machine="20261211-122115",repo="o/r"} 1');
   expect(body).toContain('gauntlet_tokens_total{machine="20261211-122115",repo="o/r",gen_ai_agent_name="microagent",gauntlet_review="r",gauntlet_token_type="output"} 1200');
+  // The server's own RED and SSH series ride the same page, unlabelled by machine.
+  // A scrape cannot contain its own request yet, so scrape a second time.
+  const again = await (await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } })).text();
+  expect(again).toContain('sortie_manager_http_requests_total{route="/metrics",status="2xx"} 1');
+  expect(again).toContain('sortie_manager_http_request_duration_seconds_bucket{route="/metrics",le="+Inf"} 1');
+  expect(again).toContain("sortie_manager_ssh_probes_in_flight 0");
+  expect(again).toContain('sortie_manager_ssh_probes_total{outcome="ok"}');
 });
 
 test("launch copies run the validated spec detached N times and report each result", async () => {
@@ -184,5 +191,51 @@ test("kill takes one validated pid and reports the machine's refusal", async () 
   expect(await (await kill({ pid: 4242 })).json()).toEqual({ ok: true });
   const gone = await kill({ pid: 99 });
   expect(gone.status).toBe(502);
-  expect(((await gone.json()) as { error: { message: string } }).error.message).toBe("bash: kill: (99) - No such process");
+  expect(((await gone.json()) as { error: { message: string } }).error.message).toBe(
+    "bash: kill: (99) - No such process",
+  );
+});
+
+test("every /api and /metrics reply carries x-request-id, minted or echoed", async () => {
+  const minted = await fetch(`${base}/api/sessions`, { headers: authed });
+  const rid = minted.headers.get("x-request-id");
+  expect(rid).toBeTruthy();
+  expect(rid?.length).toBeGreaterThanOrEqual(8);
+  const echoed = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": "trace-abc-1" } });
+  expect(echoed.headers.get("x-request-id")).toBe("trace-abc-1");
+  const metrics = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
+  expect(metrics.headers.get("x-request-id")).toBeTruthy();
+});
+
+test("a missing sortie binary answers spawn errors instead of crashing the server", async () => {
+  const probe2 = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123" }, parseSchema(schemaDoc.data), token);
+  const ghostPort = probe2.port;
+  if (ghostPort === undefined) throw new Error("ghost server has no port");
+  await probe2.stop(true);
+  const ghost = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123", port: ghostPort }, parseSchema(schemaDoc.data), token);
+  try {
+    const gbase = `http://127.0.0.1:${ghostPort}`;
+    const api = await fetch(`${gbase}/api/sessions`, { headers: authed });
+    expect(api.status).toBe(502);
+    expect(((await api.json()) as { error: { kind: string } }).error.kind).toBe("spawn");
+    const lines: string[] = [];
+    registry.renderInto(lines);
+    expect(lines.join("\n")).toContain('route="/api/sessions",status="5xx"');
+    const closed = await new Promise<number>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${ghostPort}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: gbase } } as unknown as string[]);
+      const timer = setTimeout(() => reject(new Error("terminal socket never closed")), 5000);
+      ws.onclose = (e) => {
+        clearTimeout(timer);
+        resolve(e.code);
+      };
+      ws.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("terminal socket errored before closing"));
+      };
+    });
+    expect(closed).toBe(1011);
+    expect((await fetch(`${gbase}/api/meta`, { headers: authed })).status).toBe(200);
+  } finally {
+    await ghost.stop(true);
+  }
 });

@@ -14,6 +14,7 @@ import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profil
 import { parseSchema, SESSION_ID, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
 import { tailChars, truncateUtf8 } from "./text.ts";
+import { errFields, logLine, Registry, requestId, routeOf, withRequestId } from "./log.ts";
 
 const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
@@ -45,6 +46,14 @@ const RATE_KEEP_MS = 10 * 60_000;
 const TOKENS_METRIC = "gauntlet_tokens_total";
 /** Count output only. It already includes thinking tokens. */
 const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
+
+/** This process's RED and SSH series for `/metrics` (log.ts); kept module-level so tests can read it. */
+export const registry = new Registry();
+
+/** One `sortie ssh` spawn that failed to start (binary missing): an answer the page can still show. */
+function spawnFail(e: unknown): { out: string; err: string; code: number } {
+  return { out: "", err: String(e), code: -1 };
+}
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
 type StatsData = { kind: "stats"; id: string };
@@ -146,6 +155,7 @@ class Collector {
       });
     } catch (e) {
       // A spawn failure must not crash open(), which has already registered the watcher.
+      logLine("error", "telemetry spawn failed", { id: this.id, ...errFields(e) });
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${(e as Error).message}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => this.subs.size && this.start(), STATS_RETRY_MS);
       return;
@@ -185,6 +195,7 @@ class Collector {
       }
       const code = await proc.exited;
       if (this.proc !== proc || this.stopped) return;
+      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: stderr.trim().split("\n").slice(-3).join("\n").slice(-STDERR_KEEP) || null });
       this.send({ t: "down", message: stderr.trim().split("\n").slice(-3).join("\n") || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       this.retry = setTimeout(() => this.subs.size && this.start(), STATS_RETRY_MS);
     })();
@@ -237,20 +248,33 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
 
   let sshFree = SSH_PARALLEL;
   const sshWaiting: (() => void)[] = [];
-  /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. */
+  /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
   async function sshProbe(id: string, script: string): Promise<{ out: string; err: string; code: number }> {
     if (sshFree > 0) sshFree--;
-    else await new Promise<void>((go) => sshWaiting.push(go));
+    else {
+      registry.sshQueued();
+      await new Promise<void>((go) => sshWaiting.push(go));
+      registry.sshDequeued();
+    }
+    const started = performance.now();
+    registry.sshStart();
     try {
       let proc: Subprocess<"ignore", "pipe", "pipe">;
       try {
         proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: SSH_PROBE_TIMEOUT_MS });
       } catch (e) {
-        return { out: "", err: `cannot run ${cfg.sortie} ssh ${id}: ${(e as Error).message}`, code: -1 };
+        // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
+        registry.sshEnd("spawn", (performance.now() - started) / 1000);
+        return spawnFail(e);
       }
       const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      const outcome = code === 0 ? "ok" : `exit_${code}`;
+      registry.sshEnd(outcome, (performance.now() - started) / 1000);
+      if (code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: err.trim().split("\n").at(-1)?.slice(-500) ?? null });
       return code === -1 ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code } : { out, err, code };
     } catch (e) {
+      registry.sshEnd("error", (performance.now() - started) / 1000);
+      logLine("warn", "ssh probe failed", { id, exitCode: -1, ...errFields(e) });
       return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
     } finally {
       const next = sshWaiting.shift(); // hand the slot straight to the next waiter
@@ -275,6 +299,8 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const stats = parseJournal(out);
       return stats ?? { error: err.trim().split("\n").at(-1) || `journal probe exited ${code}` };
     })();
+    // A rejected answer must not poison the cache for the whole TTL.
+    answer.catch(() => journals.delete(id));
     journals.set(id, { at: now(), answer });
     return answer;
   }
@@ -298,6 +324,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       if (code !== 0) return { ok: false, error: err.trim().split("\n").at(-1) || `metrics scrape exited ${code}` };
       return { ok: true, text: out };
     })();
+    answer.catch(() => scrapes.delete(id));
     scrapes.set(id, { at, answer });
     return answer;
   }
@@ -306,7 +333,14 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
 
   let lsCache: { at: number; answer: Promise<SortieResult> } | null = null;
   function lsCached(): Promise<SortieResult> {
-    if (!lsCache || now() - lsCache.at >= LS_TTL_MS) lsCache = { at: now(), answer: sortieJSON(cfg, ["ls"]) };
+    if (!lsCache || now() - lsCache.at >= LS_TTL_MS) {
+      const answer = sortieJSON(cfg, ["ls"]);
+      // A rejected `ls` evicts at once; a failed (nonzero) one retries after the TTL, not per scrape.
+      answer.catch(() => {
+        if (lsCache?.answer === answer) lsCache = null;
+      });
+      lsCache = { at: now(), answer };
+    }
     return lsCache.answer;
   }
 
@@ -324,7 +358,10 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       addPage(page, `# TYPE sortie_manager_scrape_up gauge\nsortie_manager_scrape_up ${p?.ok ? 1 : 0}\n`, labels);
       if (p?.ok) addPage(page, p.text, labels);
     });
-    return render(page);
+    // This process's own series ride the same page, unlabelled: RED and SSH outcomes (log.ts).
+    const self: string[] = [];
+    registry.renderInto(self);
+    return render(page) + self.join("\n") + (self.length ? "\n" : "");
   }
 
   const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
@@ -442,7 +479,29 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     port: cfg.port,
     routes: { "/": index },
     async fetch(req, srv) {
+      // One handler for the access log and RED metrics: every /api and /metrics reply carries
+      // x-request-id, and its access/error lines carry the same id (log.ts). WebSockets and the
+      // page bundle are not requests in that sense and stay unlogged.
+      const started = performance.now();
+      const rid = requestId(req.headers);
       const url = new URL(req.url);
+      const route = routeOf(url.pathname);
+      const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics";
+      const finish = (res: Response): Response => {
+        if (!tracked) return res;
+        const seconds = (performance.now() - started) / 1000;
+        registry.observeHttp(route, res.status, seconds);
+        logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) });
+        return withRequestId(res, rid);
+      };
+      const fail500 = (what: string, e: unknown): Response => {
+        logLine("error", what, { rid, method: req.method, route, ...errFields(e) });
+        return finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503 }));
+      };
+      const failApi500 = (what: string, e: unknown): Response => {
+        logLine("error", what, { rid, method: req.method, route, ...errFields(e) });
+        return finish(json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500));
+      };
       if (url.pathname === "/login") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
         if (!safeEqual(url.searchParams.get("t") ?? "", token)) return bad("wrong or missing token", 401);
@@ -498,10 +557,9 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
         srv.timeout(req, 0);
         try {
-          return new Response(await fleetMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" } });
+          return finish(new Response(await fleetMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" } }));
         } catch (e) {
-          console.error(e);
-          return new Response("sortie-manager: fleet metrics unavailable; see its log\n", { status: 503 });
+          return fail500("fleet metrics failed", e);
         }
       }
       if (url.pathname.startsWith("/api/")) {
@@ -510,15 +568,14 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         // `ls` probes every machine and `rm` waits on a cloud API: sortieJSON bounds them instead.
         srv.timeout(req, 0);
         try {
-          return await api(req, url);
+          return finish(await api(req, url));
         } catch (e) {
-          if (e instanceof LaunchError || e instanceof ProfileError) return bad(e.message);
-          if ((e as NodeJS.ErrnoException).code === "ENOENT") return bad("not found", 404);
-          console.error(e);
-          return json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500);
+          if (e instanceof LaunchError || e instanceof ProfileError) return finish(bad(e.message));
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return finish(bad("not found", 404));
+          return failApi500("request failed", e);
         }
       }
-      return bad("no such endpoint", 404);
+      return finish(bad("no such endpoint", 404));
     },
     websocket: {
       open(ws) {
@@ -541,11 +598,15 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           try {
             vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
           } catch (e) {
-            console.error(`sortie-manager: desktop spawn for ${d.id}:`, e);
-            if (ws.readyState === WebSocket.OPEN) ws.close(1011, `cannot run ${cfg.sortie} ssh ${d.id}`.slice(0, CLOSE_REASON_MAX));
+            logLine("error", "desktop spawn failed", { id: d.id, ...errFields(e) });
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run ${cfg.sortie} ssh ${d.id}`, CLOSE_REASON_MAX));
             return;
           }
           d.proc = vnc;
+          let stderr = "";
+          void (async () => {
+            for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream())) stderr = (stderr + chunk).slice(-STDERR_KEEP);
+          })().catch((e) => logLine("error", "desktop stderr read failed", { id: d.id, ...errFields(e) }));
           void (async () => {
             try {
               for await (const chunk of vnc.stdout) if (ws.readyState === WebSocket.OPEN) ws.sendBinary(chunk);
@@ -555,10 +616,9 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           })();
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
-            let tail = "";
-            for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream())) tail = (tail + chunk).slice(-STDERR_KEEP);
-            await vnc.exited;
-            const last = tail.trim().split("\n").at(-1) ?? "";
+            const code = await vnc.exited;
+            const last = stderr.trim().split("\n").at(-1) ?? "";
+            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, exitCode: code, stderr: last.slice(-500) || null });
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
@@ -577,7 +637,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
             },
           });
         } catch (e) {
-          console.error(`sortie-manager: terminal spawn ${d.argv.join(" ")}:`, e);
+          logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...errFields(e) });
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, `cannot run ${cfg.sortie}`);
@@ -638,26 +698,27 @@ async function main() {
     cfg = loadConfig(process.env);
   } catch (e) {
     if (e instanceof ConfigError) {
-      console.error(`sortie-manager: ${e.message}`);
+      logLine("error", "invalid configuration", { ...errFields(e) });
       process.exit(2);
     }
     throw e;
   }
   const r = await sortieJSON(cfg, ["schema"]);
   if (!r.ok) {
-    console.error(`sortie-manager: cannot run ${cfg.sortie} schema: ${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)`);
+    logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)`, stack: null });
     process.exit(1);
   }
   let schema: Schema;
   try {
     schema = parseSchema(r.data);
   } catch (e) {
-    console.error(`sortie-manager: cannot read ${cfg.sortie} schema: ${(e as Error).message}`);
+    logLine("error", "cannot read sortie schema", { sortie: cfg.sortie, ...errFields(e) });
     process.exit(1);
   }
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString("base64url");
   const server = startServer(cfg, schema, token);
-  console.log(`sortie-manager: sortie ${schema.version}, profiles ${schema.profiles.join(", ")}`);
+  // The login link stays a bare stdout line: it is the operator's entry point, not a log record.
+  logLine("info", "ready", { version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port });
   console.log(`open http://${BIND_HOST}:${server.port}/login?t=${token}`);
 }
 
