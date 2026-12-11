@@ -3,6 +3,7 @@ import { getuid } from "node:process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { runInRequest } from "../src/log.ts";
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile, type CustomProfile } from "../src/profiles.ts";
 
 // Resolve tmpdir: a relative TMPDIR otherwise lands beside the checkout (cwd-relative).
@@ -196,4 +197,22 @@ test("listProfiles unreadable-skip log stamps the injected clock, so a replay re
     cf(join(d, "locked.sh"), 0o644);
     process.stderr.write = orig;
   }
+});
+
+test("custom profile skip lines carry the request rid when listed inside a request", async () => {
+  const d = dir();
+  await saveProfile(d, "kept-rid", "#!/bin/sh\necho hi\n");
+  // Non-UTF8 file beside a good one: listProfiles skips it and logs with rid.
+  const { writeFileSync } = await import("node:fs");
+  writeFileSync(join(d, "broken.sh"), Buffer.from([0xff, 0xfe, 0x61]));
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    await runInRequest("rid-profile-1", null, async () => { await listProfiles(d); });
+  } finally { process.stderr.write = orig; }
+  const objs = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "custom profile skipped: not valid UTF-8");
+  expect(objs).toHaveLength(1);
+  expect(objs[0]?.rid).toBe("rid-profile-1");
+  expect(objs[0]?.level).toBe("warn");
 });

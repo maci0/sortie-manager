@@ -1,7 +1,7 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
 import { mkdir, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { errFields, logLine } from "./log.ts";
+import { currentRequestId, errFields, logLine } from "./log.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -76,7 +76,7 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
         } catch (e) {
           // Skipped like the unreadable forms below, but logged: a profile hand-written in
           // latin-1 would otherwise vanish from the list with no trace anywhere.
-          logLine("warn", "custom profile skipped: not valid UTF-8", { file: f, ...errFields(e) }, undefined, now);
+          logLine("warn", "custom profile skipped: not valid UTF-8", { ...(currentRequestId() !== null ? { rid: currentRequestId() } : {}), file: f, ...errFields(e) }, undefined, now);
           return null;
         }
         if (!script.startsWith("#!")) return null;
@@ -87,9 +87,9 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
         // oversize, non-regular) instead of rejecting every profile. ENOENT is the
         // expected delete race (silent); other failures are logged with the file named
         // so a silently-missing profile is diagnosable. log.ts imports nothing from
-        // here, so no cycle; outside a request the line carries no rid (startup/tests).
+        // here, so no cycle; the ALS rid rides along when listed inside a request.
         if (errnoCode(e) === "ENOENT") return null;
-        logLine("warn", "custom profile skipped: unreadable", { file: f, ...errFields(e) }, undefined, now);
+        logLine("warn", "custom profile skipped: unreadable", { ...(currentRequestId() !== null ? { rid: currentRequestId() } : {}), file: f, ...errFields(e) }, undefined, now);
         return null;
       }
     }),

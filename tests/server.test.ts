@@ -887,6 +887,23 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   expect((await fetch(`${base}/${entry}`)).status).toBe(401);
 });
 
+
+test("perf samples log at debug with the request rid, not info noise", async () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    const good = { ttfb: 12, domContentLoaded: 90, load: 140, transfer: 30000, encoded: 29000, decoded: 80000, type: "http", saveData: false };
+    const res = await fetch(base + "/api/perf", { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json", "x-request-id": "rid-perf-1" }, body: JSON.stringify(good) });
+    expect(res.status).toBe(200);
+    await res.text();
+  } finally { process.stderr.write = orig; }
+  const objs = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "perf sample");
+  expect(objs).toHaveLength(1);
+  expect(objs[0]?.level).toBe("debug");
+  expect(objs[0]?.rid).toBe("rid-perf-1");
+});
+
 test("perf samples are validated, log-only, and refuse unauthenticated or cross-origin posts", async () => {
   const good = { ttfb: 12, domContentLoaded: 90, load: 140, transfer: 30000, encoded: 29000, decoded: 80000, type: "http", saveData: false };
   const ok = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify(good) });

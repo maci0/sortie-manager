@@ -8,6 +8,7 @@
  * probes included), so a metric anomaly, a log line and a
  * sortie failure pivot on one value. No tracing: this is one loopback
  * process, and a span per `sortie ssh` probe would cost more than it answers.
+ * Levels: `debug` (perf samples, repeat telemetry deaths), `info`, `warn`, `error`.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -53,7 +54,9 @@ export function enterRequest(rid: string, reg: Registry | null): void {
  * clock, and a test or simulation passes its injected clock (the same `now`
  * behind the TTLs and durations) so a fixed instant replays line-for-line.
  */
-export function logLine(level: "info" | "warn" | "error", msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(l + "\n"), now: () => number = () => Date.now()): void {
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(l + "\n"), now: () => number = () => Date.now()): void {
   // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
   // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way
   // any UTF-8 encoding of the line would.
@@ -63,6 +66,16 @@ export function logLine(level: "info" | "warn" | "error", msg: string, fields: R
     sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(redact(v)) : v])) }));
   } catch {
     // best effort: the failure path's own answer stands
+  }
+}
+
+/* Global capture for escapes no handler claimed: one error line each, ALS rid when present. */
+export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e: unknown): void {
+  try {
+    const rid = currentRequestId();
+    logLine("error", kind, { ...(rid !== null ? { rid } : {}), ...errFields(e) });
+  } catch {
+    // covered by logLine sink guard for writes; this covers errFields on a hostile error shape
   }
 }
 

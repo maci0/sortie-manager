@@ -19,7 +19,7 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
-import { currentRequestId, enterRequest, errFields, errMessage, logLine, requestId, withRequestId } from "./log.ts";
+import { currentRequestId, enterRequest, errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "./log.ts";
 import { routeOf } from "./route.ts";
 import { Registry } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
@@ -346,7 +346,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // and no handler is held for a wedged fleet's backlog. Spawn-shaped so TTL caches evict it
       // and the next ask retries promptly instead of caching the refusal.
       reg.sshRefused(kind);
-      logLine("warn", "ssh probe refused: queue full", { ...ridField, id, waiting: sshWaiting.length }, undefined, ts);
+      logLine("warn", "ssh probe refused: queue full", { ...ridField, id, kind, waiting: sshWaiting.length }, undefined, ts);
       return { out: "", err: `cannot run ${cfg.sortie}: ssh probe queue full (${sshWaiting.length} waiting)`, code: -1, spawn: true };
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
@@ -691,7 +691,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // Zero ttfb/load is the same non-arrival (reportLoadTiming refuses responseStart 0 /
       // loadEventEnd 0 before sending): all-zero passes the order check yet timed nothing.
       if (ttfb === null || domContentLoaded === null || loadMs === null || ttfb === 0 || loadMs === 0 || domContentLoaded < ttfb || loadMs < domContentLoaded) return bad("perf sample needs non-decreasing, reached ttfb, domContentLoaded and load timings");
-      logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData }, undefined, ts);
+      logLine("debug", "perf sample", { rid, ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData }, undefined, ts);
       return json({ ok: true });
     }
     if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached());
@@ -803,7 +803,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       ids.forEach((x, i) => {
         const r = runs[i] ?? { error: "no answer" };
         if ("error" in r) {
-          logLine("warn", "gauntlet journal probe failed", { rid, id: x, error: tailChars(r.error, 1000) || null }, undefined, ts);
+          // sshProbe already warned with rid+kind+exit; this names the user-visible journal answer when the cached error is replayed without a new probe.
+          logLine("warn", "gauntlet journal probe failed", { rid, id: x, error: "spawn" in r && r.spawn ? "spawn" : tailChars(r.error, 1000) || null }, undefined, ts);
           machines[x] = { error: r.error };
         } else {
           machines[x] = { ...r, live: rates[i] ?? null };
@@ -1250,7 +1251,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // Counted like the collector's spawn failure (collector.ts): the attempt is in the
             // total, but no live gauge was claimed (streamStart below never ran), so no end.
             reg.streamEnd("desktop", "spawn");
-            logLine("error", "desktop spawn failed", { id: d.id, ...errFields(e) }, undefined, ts);
+            logLine("error", "desktop spawn failed", { id: d.id, kind: "desktop", outcome: "spawn", ...errFields(e) }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run ${cfg.sortie} ssh ${d.id}`, CLOSE_REASON_MAX));
             return;
           }
@@ -1316,7 +1317,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // (not the kill in `close`) is what ends the stream.
             try { vnc.stdin.end(); } catch { /* already closed */ }
             const last = lastLines(stderr, 1);
-            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, exitCode: code, stderr: tailChars(last, 500) || null }, undefined, ts);
+            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: tailChars(last, 500) || null }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
@@ -1359,7 +1360,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // The launch never started, so its key is free for the caller's retry.
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-          logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+          logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, `cannot run ${cfg.sortie}`);
@@ -1373,8 +1374,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
           streamProcs.delete(d);
           reg.streamEnd("terminal", code === 0 ? "ok" : "error");
-          if (code !== 0) logLine("warn", "terminal exited nonzero", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code }, undefined, ts);
-          else logLine("info", "terminal stream ended", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code }, undefined, ts);
+          if (code !== 0) logLine("warn", "terminal exited nonzero", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
+          else logLine("info", "terminal stream ended", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "ok" }, undefined, ts);
           streamDone();
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           // The launch ran (or the backend refused it): keep the launch claim for the dedup
@@ -1508,7 +1509,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   return managerServer;
 }
 
+/** Last-resort capture for escapes no handler claimed: structured line, then Bun's fatal exit. Production only (`main`); tests never install it. */
+export function installGlobalErrorCapture(): void {
+  process.on("unhandledRejection", (e: unknown) => {
+    logUnhandled("unhandledRejection", e);
+    process.exit(1);
+  });
+  process.on("uncaughtException", (e: Error) => {
+    logUnhandled("uncaughtException", e);
+    process.exit(1);
+  });
+}
+
 async function main() {
+  installGlobalErrorCapture();
   let cfg: Config;
   try {
     cfg = loadConfig(process.env);

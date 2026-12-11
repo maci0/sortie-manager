@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { currentRegistry, currentRequestId, enterRequest, errFields, errMessage, logLine, requestId, runInRequest, withRequestId } from "../src/log.ts";
+import { currentRegistry, currentRequestId, enterRequest, errFields, errMessage, logLine, logUnhandled, requestId, runInRequest, withRequestId } from "../src/log.ts";
 import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
 
@@ -508,4 +508,31 @@ test("logLine and errFields redact credential-shaped remote text in fields", () 
   expect(f.error).not.toContain(secret);
   expect(String(f.stack)).not.toContain(secret);
   expect(errFields(`Bearer ${secret}`).error).not.toContain(secret);
+});
+
+test("logUnhandled emits one redacted error line carrying the bound rid if any", () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    runInRequest("rid-unhandled-1", null, () => logUnhandled("unhandledRejection", new Error("boom --token hunter2-secret")));
+    logUnhandled("uncaughtException", new Error("plain boom"));
+  } finally { process.stderr.write = orig; }
+  const objs = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  expect(objs).toHaveLength(2);
+  expect(objs[0]?.msg).toBe("unhandledRejection");
+  expect(objs[0]?.level).toBe("error");
+  expect(objs[0]?.rid).toBe("rid-unhandled-1");
+  expect(String(objs[0]?.error)).toContain("boom");
+  expect(seen.join("")).not.toContain("hunter2-secret");
+  expect(objs[1]?.msg).toBe("uncaughtException");
+  expect(objs[1]?.rid).toBeUndefined();
+});
+
+test("debug is a first-class log level for low-value samples", () => {
+  const lines: string[] = [];
+  logLine("debug", "perf sample", { rid: "r1" }, (l) => lines.push(l));
+  const o = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+  expect(o.level).toBe("debug");
+  expect(o.rid).toBe("r1");
 });

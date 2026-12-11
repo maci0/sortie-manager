@@ -48,8 +48,9 @@ export class Collector {
   private stallProc: Subprocess<"ignore", "pipe", "pipe"> | null = null;
   private stopped = false;
   // Consecutive failures since the stream last went healthy, so a flapping machine reads as
-  // attempt N in the log instead of N identical "telemetry stream ended" lines. Reset on the
-  // first parsed sample: a stream that ran fine and later died is a new incident, not attempt 9.
+  // attempt N in the log instead of N identical "telemetry stream ended" lines. The first
+  // failure logs at warn; repeats at debug (the metrics counter still counts every exit).
+  // Reset on the first parsed sample: a stream that ran fine and later died is a new incident, not attempt 9.
   private failures = 0;
   private slots = 0;
   private readonly cfg: Config;
@@ -236,7 +237,9 @@ export class Collector {
       this.last = null;
       this.prev = null;
       if (!stalled) this.failures++;
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
+      // A stall already logged its watchdog `error` line, so its `ended` line is debug; a
+      // first plain failure warns, repeats of a flapping stream go debug (counter still moves).
+      logLine(stalled || this.failures > 1 ? "debug" : "warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       if (this.subs.size && !this.stopped) {

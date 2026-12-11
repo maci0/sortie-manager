@@ -347,3 +347,46 @@ test("Collector ends the live gauge on a clean stop, counted once as ended", asy
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("repeat telemetry deaths log at debug after the first warn (flapping stream quieted)", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-flap");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  const concatScript = ["#!/bin/sh", "echo flap-fail >&2", "exit 7", ""].join(String.fromCharCode(10));
+  writeFileSync(fake, concatScript, { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  c.subs.add({ send: () => {} });
+  try {
+    c.start();
+    // First death (attempt 1) warns; force two more by restarting into the same collector.
+    const waitEnded = async (n: number) => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const ended = seen.filter((l) => l.includes("telemetry stream ended")).length;
+        if (ended >= n) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error("timeout waiting for telemetry stream ended x" + n);
+    };
+    await waitEnded(1);
+    c.start();
+    await waitEnded(2);
+    c.start();
+    await waitEnded(3);
+  } finally {
+    process.stderr.write = orig;
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const objs = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "telemetry stream ended");
+  expect(objs).toHaveLength(3);
+  expect(objs[0]?.level).toBe("warn");
+  expect(objs[1]?.level).toBe("debug");
+  expect(objs[2]?.level).toBe("debug");
+  expect(objs[1]?.attempt).toBe(2);
+});
