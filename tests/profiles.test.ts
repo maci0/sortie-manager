@@ -96,6 +96,30 @@ test("listProfiles skips a script that is not valid UTF-8 instead of serving rep
   expect(listed.map((p) => p.name)).toEqual(["good"]);
 });
 
+test("listProfiles logs an invalid-UTF-8 skip with the file named, so a hand-written profile does not vanish silently", async () => {
+  const d = dir();
+  await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
+  const { writeFileSync: wf } = await import("node:fs");
+  wf(join(d, "bad.sh"), new Uint8Array([0x23, 0x21, 0x2f, 0x62, 0x69, 0x6e, 0x2f, 0x73, 0x68, 0x0a, 0xe9, 0xff, 0x0a]));
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    const listed = await listProfiles(d);
+    expect(listed.map((p) => p.name)).toEqual(["good"]);
+  } finally {
+    process.stderr.write = orig;
+  }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => {
+    try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; }
+  });
+  const skip = objs.find((o) => o.msg === "custom profile skipped: not valid UTF-8");
+  expect(skip?.file).toBe("bad.sh");
+});
+
 test("saveProfile sizes the stored LF form: a CRLF script over the cap on input but under it stored saves", async () => {
   const d = dir();
   // Each CRLF line shrinks by one byte when stored as LF, so the stored form fits the cap

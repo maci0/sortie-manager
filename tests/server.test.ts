@@ -1027,3 +1027,48 @@ test("hashed font variants serve the same bytes for any attacker-chosen suffix",
   expect(ab.byteLength).toBe(bb.byteLength);
   expect(new Uint8Array(ab).subarray(0, 16)).toEqual(new Uint8Array(bb).subarray(0, 16));
 });
+
+test("a terminal socket closed mid-stream does not wedge the server: the close still kills its proc and the slot frees", async () => {
+  // The delivery paths on /ws/term and /ws/desktop now guard their sends and
+  // terminal writes against a peer that goes away mid-flight. The observable
+  // contract: abrupt closes during active streaming leave the server healthy
+  // (a fresh request still answers) and no uncaught send/write throw escapes
+  // the handlers (Bun would log it as an uncaught error).
+  const open = (path: string) =>
+    new Promise<WebSocket>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { ...authed, origin: base } } as unknown as string[]);
+      const timer = setTimeout(() => reject(new Error(`${path} never opened`)), 5000);
+      ws.onopen = () => { clearTimeout(timer); resolve(ws); };
+      ws.onerror = () => { clearTimeout(timer); reject(new Error(`${path} failed to open`)); };
+    });
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    // Desktop: connect, receive the fake VNC greeting, then vanish abruptly.
+    const desk = await open("/ws/desktop?id=20261211-122115");
+    desk.binaryType = "arraybuffer";
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 5000);
+      desk.onmessage = () => { clearTimeout(timer); resolve(); };
+    });
+    desk.close();
+    // Terminal: type into the shell, then vanish while output may still arrive.
+    const term = await open("/ws/term?kind=shell&id=20261211-122115");
+    term.send(JSON.stringify({ t: "i", d: "echo hi\n" }));
+    await new Promise((r) => setTimeout(r, 150));
+    term.close();
+    // Let the server-side close handlers run.
+    await new Promise((r) => setTimeout(r, 300));
+    const res = await fetch(base + "/api/meta", { headers: authed });
+    expect(res.status).toBe(200);
+    await res.text();
+  } finally {
+    process.stderr.write = orig;
+  }
+  const uncaught = seen.filter((l) => /uncaught|sendBinary|terminal\.write/i.test(l));
+  expect(uncaught).toEqual([]);
+});

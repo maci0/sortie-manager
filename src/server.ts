@@ -1225,12 +1225,26 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const stdoutReader = vnc.stdout.getReader();
           const stopStdout = () => void stdoutReader.cancel().catch(() => {});
           d.stopStdout = stopStdout;
+          // Desktop delivery guard: a socket can go non-OPEN between the readyState
+          // check and the send (the peer closes mid-flight), and an unguarded send
+          // would then throw out of this read loop, defeating the catch below that
+          // treats only a cancelled read as the normal end. A send refusal is the
+          // normal peer-gone race: drop the frame, the close handler owns teardown.
+          // The terminal and exited paths below carry the same guard inline.
+          const sendWs = (fn: () => void, what: string): void => {
+            if (ws.readyState !== WebSocket.OPEN) return;
+            try {
+              fn();
+            } catch (e) {
+              logLine("warn", `${what} send failed, frame dropped`, { id: d.id, ...errFields(e) }, undefined, ts);
+            }
+          };
           void (async () => {
             try {
               for (;;) {
                 const { done, value } = await stdoutReader.read();
                 if (done) break;
-                if (ws.readyState === WebSocket.OPEN) ws.sendBinary(value);
+                sendWs(() => ws.sendBinary(value), "desktop");
               }
             } catch (e) {
               // A cancel from the socket's close is the normal end, not a read failure.
@@ -1281,7 +1295,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               cols: d.cols,
               rows: d.rows,
               data(_t, bytes) {
-                if (ws.readyState === WebSocket.OPEN) ws.sendBinary(bytes);
+                if (ws.readyState !== WebSocket.OPEN) return;
+                try {
+                  ws.sendBinary(bytes);
+                } catch (e) {
+                  logLine("warn", "terminal send failed, frame dropped", { ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+                }
               },
             },
           });
@@ -1310,7 +1329,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // The launch ran (or the backend refused it): keep the launch claim for the dedup
           // window so a retried socket cannot provision a second machine.
           if (ws.readyState !== WebSocket.OPEN) return;
-          ws.send(JSON.stringify({ t: "exit", code }));
+          try {
+            ws.send(JSON.stringify({ t: "exit", code }));
+          } catch (e) {
+            // The peer went away between the check and the send: the terminal already
+            // ended and its bookkeeping above is done, so this is a lost exit frame,
+            // not a failure to report by throwing out of the exited handler.
+            logLine("warn", "terminal exit send failed, frame dropped", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
+            return;
+          }
           ws.close(1000, "process exited");
         });
       },
@@ -1349,8 +1376,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return; // malformed frame from the page: nothing to type
         }
         if (typeof m !== "object" || m === null) return; // a JSON scalar carries no command; reading .t would throw
-        if (m.t === "i" && typeof m.d === "string") d.proc.terminal.write(m.d);
-        else if (m.t === "r") d.proc.terminal.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
+        // A write/resize to a just-exited terminal must not throw out of message()
+        // (Bun logs it uncaught): the exited path owns closing the socket, so a
+        // failure here is the same expected-close noise as the desktop write above.
+        try {
+          if (m.t === "i" && typeof m.d === "string") d.proc.terminal.write(m.d);
+          else if (m.t === "r") d.proc.terminal.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
+        } catch (e) {
+          logLine("warn", "terminal input write failed, frame dropped", { ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+        }
       },
       close(ws) {
         const d = ws.data;

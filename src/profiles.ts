@@ -73,7 +73,10 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
         let script: string;
         try {
           script = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-        } catch {
+        } catch (e) {
+          // Skipped like the unreadable forms below, but logged: a profile hand-written in
+          // latin-1 would otherwise vanish from the list with no trace anywhere.
+          logLine("warn", "custom profile skipped: not valid UTF-8", { file: f, ...errFields(e) }, undefined, now);
           return null;
         }
         if (!script.startsWith("#!")) return null;
