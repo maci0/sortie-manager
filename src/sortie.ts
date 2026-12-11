@@ -11,8 +11,8 @@ const PROTOCOL_PREVIEW_CHARS = 200;
 /** Kept stdout per call. `ls`/`schema` answers are a few KB; a larger answer is not a document this server can use. */
 const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
 
-export type SortieOk = { ok: true; data: unknown };
-export type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
+type SortieOk = { ok: true; data: unknown };
+type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
 export type SortieResult = SortieOk | SortieErr;
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
@@ -45,7 +45,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
  * since the HTTP layer only logs the response, never why sortie failed.
  */
 
-export function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
+function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
   if (r.ok || r.kind === "usage") return;
   const bound = currentRequestId();
   const fields: Record<string, LogField> = {

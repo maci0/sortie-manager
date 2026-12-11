@@ -155,7 +155,7 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
 }
 
 /** Terminal `show` commit id (moved from `src/server.ts` beside the other argv builder): 7 to 40 lowercase hex digits, guarded before the remote shell splice in `termArgv`. */
-export const COMMIT_ID = /^[0-9a-f]{7,40}$/;
+const COMMIT_ID = /^[0-9a-f]{7,40}$/;
 
 /** Terminal tabs supply only the kind. The server builds every argv. */
 export function termArgv(kind: string, id: string, mode: string | null): string[] | null {

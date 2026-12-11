@@ -44,37 +44,10 @@ const pageFailureLabel = (label: string): string => folded(PAGE_FAILURE_LABELS, 
  */
 export class Registry {
   private clock: () => number = () => performance.now();
-  constructor(now?: () => number) {
-    if (now) {
-      this.clock = now;
-      this.bound = true;
-    }
-    this.startedAt = this.clock();
-  }
-  /** Binds the uptime clock when none was given at construction; re-bases uptime on it. A no-op once bound, so an explicit constructor clock always wins. */
-  bindClock(now: () => number): void {
-    if (this.bound) return;
-    this.bound = true;
-    this.clock = now;
-    this.startedAt = now();
-  }
   private bound = false;
   private http = new Map<string, number>();
   private httpErr = new Map<string, number>();
   private lat = new Map<string, Histogram>();
-  private hist(map: Map<string, Histogram>, key: string): Histogram {
-    let h = map.get(key);
-    if (!h) map.set(key, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
-    return h;
-  }
-  private observe(map: Map<string, Histogram>, key: string, s: number): void {
-    // Cumulative buckets: bump every bound >= s. An invalid duration is no sample, never a 0 s fast probe.
-    if (!Number.isFinite(s) || s < 0) return;
-    const h = this.hist(map, key);
-    h.sum += s;
-    h.count++;
-    for (let i = 0; i < BUCKETS.length; i++) if (s <= BUCKETS[i]!) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
-  }
   private sshInFlight = 0;
   private sshWait = 0;
   // Per-kind in-flight, same accounting as the total. So an operator can tell a journal storm queued behind the bound from a scrape storm without a machine label.
@@ -89,6 +62,34 @@ export class Registry {
   private streamingRefused = new Map<string, number>();
   // Seconds since construction, for sortie_manager_process_uptime_seconds.
   private startedAt: number;
+
+  constructor(now?: () => number) {
+    if (now) {
+      this.clock = now;
+      this.bound = true;
+    }
+    this.startedAt = this.clock();
+  }
+  /** Binds the uptime clock when none was given at construction; re-bases uptime on it. A no-op once bound, so an explicit constructor clock always wins. */
+  bindClock(now: () => number): void {
+    if (this.bound) return;
+    this.bound = true;
+    this.clock = now;
+    this.startedAt = now();
+  }
+  private hist(map: Map<string, Histogram>, key: string): Histogram {
+    let h = map.get(key);
+    if (!h) map.set(key, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
+    return h;
+  }
+  private observe(map: Map<string, Histogram>, key: string, s: number): void {
+    // Cumulative buckets: bump every bound >= s. An invalid duration is no sample, never a 0 s fast probe.
+    if (!Number.isFinite(s) || s < 0) return;
+    const h = this.hist(map, key);
+    h.sum += s;
+    h.count++;
+    for (let i = 0; i < BUCKETS.length; i++) if (s <= BUCKETS[i]!) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
+  }
 
   /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */
   reset(): void {

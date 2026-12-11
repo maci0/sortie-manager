@@ -1,6 +1,8 @@
 /**
- * One structured JSON line per event on stderr, plus the server's own Prometheus
- * series for `/metrics`. Correlation is the request id: every `/api` and
+ * One structured JSON line per event on stderr. The server's own Prometheus
+ * series for `/metrics` live in `registry.ts`, which this module references
+ * only as the type of the registry bound into the request context below.
+ * Correlation is the request id: every `/api` and
  * `/metrics` response carries `x-request-id`, and the access, error and dependency-failure lines
  * for that request carry the same id (`runInRequest` binds it for the whole request, dependency
  * probes included), so a metric anomaly, a log line and a
