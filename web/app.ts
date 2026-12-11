@@ -892,6 +892,8 @@ async function refreshGauntlet() {
   const box = $("totals");
   if (!ids.length) {
     box.hidden = true; // no gauntlet runs: nothing to total
+    runs = {}; // a machine whose gauntlet stopped must not keep showing its last stats
+    renderRunCard();
     return;
   }
   let r: { machines: Record<string, Run | { error: string }>; fleet: FleetStats & { live: number | null } };
@@ -1428,7 +1430,7 @@ async function openLaunch() {
     // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here
   }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
-  fillSelect($("launch-profile"), launchProfiles(), pickOption(meta.profiles, last.profile, "gauntlet"));
+  fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
   const form = $<HTMLFormElement>("launch-form");
   for (const k of LAUNCH_REMEMBERED) {
     const input = form.elements.namedItem(k) as HTMLInputElement;
