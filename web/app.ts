@@ -631,6 +631,12 @@ async function refreshFleet() {
   // A failed release keeps its submit key for the retry; once the machine leaves
   // the fleet there is nothing left to retry, so its entry goes with it.
   for (const id of releaseSubmits.keys()) if (!present.has(id)) releaseSubmits.delete(id);
+  // Collapsed groups are panel state, not fleet state: drop names no current group produces,
+  // or the set only grows across groupBy switches and repo renames for the page life.
+  if (collapsed.size) {
+    const groupsNow = new Set(items.map(groupOf));
+    for (const name of collapsed) if (!groupsNow.has(name)) collapsed.delete(name);
+  }
   activity.update(items.map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })));
   if (selected && !current()) {
     deselect();

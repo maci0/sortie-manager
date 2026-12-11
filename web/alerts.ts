@@ -81,6 +81,7 @@ export class Activity {
   private readonly toggle = byId<HTMLButtonElement>("activity-toggle");
   private readonly list = byId<HTMLOListElement>("activity-list");
   private readonly notify = byId<HTMLInputElement>("activity-notify");
+  private readonly toastTimers = new Map<HTMLElement, ReturnType<typeof setTimeout>>();
 
   constructor(
     select: (id: string) => void,
@@ -171,11 +172,17 @@ export class Activity {
     );
   }
 
+  private clearToastTimer(el: HTMLElement) {
+    const timer = this.toastTimers.get(el);
+    if (timer !== undefined) { clearTimeout(timer); this.toastTimers.delete(el); }
+  }
+
   toast(text: string) {
     const box = byId("toasts");
     while (box.children.length >= TOASTS_MAX) {
       const gone = box.firstElementChild!;
       if (gone.contains(document.activeElement)) (gone.nextElementSibling as HTMLElement | null)?.focus();
+      this.clearToastTimer(gone as HTMLElement);
       gone.remove();
     }
     const t = document.createElement("button");
@@ -186,11 +193,13 @@ export class Activity {
     box.append(t);
     // Hold long enough to read a line that names a machine and a state change; hovering
     // or focusing the toast pauses the clock (desktop-note/toast parity with other feedback).
-    let timer = setTimeout(() => t.remove(), TOAST_MS);
-    const pause = () => { clearTimeout(timer); };
-    const resume = () => { timer = setTimeout(() => t.remove(), TOAST_MS); };
+    const dismiss = () => { this.clearToastTimer(t); t.remove(); };
+    let timer = setTimeout(dismiss, TOAST_MS);
+    this.toastTimers.set(t, timer);
+    const pause = () => { clearTimeout(timer); this.toastTimers.delete(t); };
+    const resume = () => { timer = setTimeout(dismiss, TOAST_MS); this.toastTimers.set(t, timer); };
     t.title = "Dismiss notification";
-    t.addEventListener("click", () => t.remove());
+    t.addEventListener("click", dismiss);
     t.addEventListener("mouseenter", pause);
     t.addEventListener("mouseleave", resume);
     t.addEventListener("focusin", pause);

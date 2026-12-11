@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { Registry } from "../src/registry.ts";
@@ -1154,3 +1154,43 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
   const uncaught = seen.filter((l) => /uncaught|sendBinary|terminal\.write/i.test(l));
   expect(uncaught).toEqual([]);
 });
+
+test("a keepOnClose terminal left running by a closed tab is reaped after the orphan grace", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "orphan-term");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "child.pid");
+  const wrapper = join(dir, "fake-sortie-sleep");
+  writeFileSync(wrapper, "#!/bin/sh\nif [ \"${1:-}\" = \"-o\" ]; then shift 2; fi\ncase \"${1:-}\" in\n  schema) exec \"" + fake + "\" schema;;\nesac\necho $$ > \"" + pidFile + "\"\nprintf 'ready\\n'\nexec sleep 60\n", { mode: 0o755 });
+  const orphanCfg = { ...cfg, sortie: wrapper, orphanMs: 300 };
+  const doc = await sortieJSON(orphanCfg, ["schema"]);
+  if (!doc.ok) throw new Error(doc.message);
+  const orphanServer = startServer(orphanCfg, parseSchema(doc.data), token);
+  const orphanPort = orphanServer.port;
+  if (orphanPort === undefined) throw new Error("orphan server has no port");
+  await orphanServer.stop(true);
+  const srv = startServer({ ...orphanCfg, port: orphanPort }, parseSchema(doc.data), token);
+  try {
+    const obase = "http://127.0.0.1:" + orphanPort;
+    const ws = new WebSocket("ws://127.0.0.1:" + orphanPort + "/ws/term?kind=components&id=20261211-122115&mode=update", { headers: { ...authed, origin: obase } } as unknown as string[]);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("orphan terminal never opened")), 5_000);
+      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = () => { clearTimeout(timer); reject(new Error("orphan terminal errored")); };
+    });
+    const deadline = Date.now() + 5_000;
+    while (!existsSync(pidFile) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(Number.isInteger(pid)).toBe(true);
+    ws.close();
+    const reapDeadline = Date.now() + 5_000;
+    let alive = true;
+    while (Date.now() < reapDeadline) {
+      try { process.kill(pid, 0); } catch { alive = false; break; }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(alive).toBe(false);
+  } finally {
+    try { srv.stop(true); } catch { }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);

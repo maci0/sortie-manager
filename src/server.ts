@@ -73,6 +73,14 @@ const FLEET_ACTION_DEDUP_MAX = 512;
  * holds its upgrade and a wedged fleet would pile them up.
  */
 const STREAMING_MAX = 256;
+/**
+ * Grace for a keepOnClose terminal's local client (detached launch, components update) after
+ * its socket closes: the client exits on its own once provisioned, and if it has not exited
+ * within the grace it is wedged, holding its pty, fd and streaming slot with no socket left
+ * to end it (`close` below cannot kill it by design). The exited handler reaps it past the
+ * grace; a client that exits first just clears the timer.
+ */
+const ORPHAN_MS = 30_000;
 
 /**
  * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can show.
@@ -175,7 +183,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string };
+type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -316,7 +324,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
   let streamingLive = 0;
   /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors (see stopAll). */
-  const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void }>();
+  const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void; orphan?: ReturnType<typeof setTimeout> | null }>();
   // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
@@ -1303,6 +1311,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
             const code = await vnc.exited;
+            // The child is gone, but a grandchild (the sessions cat) can hold the
+            // stdout pipe: cancel the reader here too, not only in the socket close,
+            // or it stays pending (stream + lock) for the grandchild life.
+            d.stopStdout?.();
             streamProcs.delete(d);
             reg.streamEnd("desktop", code === 0 ? "ok" : "error");
             streamDone();
@@ -1366,6 +1378,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         streamProcs.add(d);
         reg.streamStart();
         void proc.exited.then((code) => {
+          if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
           streamProcs.delete(d);
           reg.streamEnd("terminal", code === 0 ? "ok" : "error");
           if (code !== 0) logLine("warn", "terminal exited nonzero", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code }, undefined, ts);
@@ -1458,9 +1471,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           return;
         }
-        streamProcs.delete(d);
         // attach/logs/shell end with their tab (the remote run keeps going in tmux).
-        if (!d.keepOnClose && d.proc) killGroup(d.proc);
+        if (!d.keepOnClose) { streamProcs.delete(d); if (d.proc) killGroup(d.proc); }
+        else if (d.proc && d.proc.exitCode === null) {
+          // keepOnClose: the remote run (tmux) outlives the tab by design, and the
+          // detached local client exits once provisioned. A client still running
+          // past the grace is wedged holding its pty and streaming slot with no
+          // socket left to end it, so reap the local group (never the remote run).
+          d.orphan = setTimeout(() => { d.orphan = null; if (d.proc && d.proc.exitCode === null) killGroup(d.proc); }, cfg.orphanMs ?? ORPHAN_MS);
+        } else streamProcs.delete(d);
       },
     },
   });
@@ -1488,6 +1507,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // Snapshot: killGroup/exited callbacks mutate the set as procs die.
     for (const d of [...streamProcs]) {
       d.stopStdout?.();
+      if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
       if (d.proc) killGroup(d.proc);
     }
     streamProcs.clear();
