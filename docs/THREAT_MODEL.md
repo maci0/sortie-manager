@@ -1,8 +1,9 @@
 # Threat model: sortie-manager
 
-Last reviewed: 2026-12-11 (against the code at release 0.4.0). Owner and review
-cadence: none named in this repository; assign both before relying on this
-document.
+Last reviewed: 2026-12-11 (drift-correction pass at release 0.4.0: security
+headers/CSP and the structured stderr log already ship — T11/T12 corrected).
+Owner and review cadence: none named in this repository; assign both before
+relying on this document. `SECURITY.md` makes no claim beyond this document.
 
 This is a living, risk-ranked map, not a vulnerability list. Point fixes belong
 to sec-review; this document records where they belong. Every entry point,
@@ -33,8 +34,8 @@ machine output more than a compromised workload can be trusted not to abuse.
 | T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown message types hold the remainder rather than forwarding unframed bytes (the page also sets `rfb.viewOnly` client-side, `web/desktop.ts`, but enforcement is server-side) |
 | T9 | Credential values in remote process lines reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values, but only in probe `processes` sections (`src/probes.ts`). Telemetry top-process `comm`, run logs, and git output are not redacted |
 | T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
-| T11 | No audit trail; the shared token makes actions unattributable | server | Low | Only startup lines and 500s reach `console` (`src/server.ts`). Launches, releases, kills, updates, and profile writes are not logged |
-| T12 | Missing browser hardening headers; app shell served without the cookie | browser ↔ server | Low | No CSP, framing, or referrer headers anywhere (`src/server.ts`); `GET /` and its chunks now require the cookie via `denied()` (`src/server.ts`); `/api/*`, `/ws/*`, `/novnc/*` already did |
+| T11 | Repudiation: actions unattributable beyond the shared token; log retention unbounded | server | Low | Requests/errors log to stderr with `x-request-id` (`src/log.ts`, fetch wrapper in `src/server.ts`); no actor identity exists (one token), no rotation shipped |
+| T12 | Browser hardening residual: no HSTS (loopback HTTP, nothing to upgrade); headers do not stop same-UID readers | browser ↔ server | Low | CSP + `nosniff`/`DENY`/`no-referrer` ship via `SECURITY_HEADERS` (`src/server.ts` CSP); `/metrics` is `nosniff`-only (not a document); `GET /` and chunks require the cookie via `denied()`; see T1 for same-UID residual |
 
 ## 1. Attack surface inventory
 
@@ -157,7 +158,7 @@ form warns "no secrets: the provider reads this" (`web/index.html`).
 reaches the server with forged Host/Origin headers and no cookie against
 `/metrics` only (T1, T6). Tampering: cross-site writes are refused by the
 Origin check and `SameSite=Strict`; a token holder needs no bypass. Repudiation:
-shared token, no audit log (T11). Information disclosure: `/api/meta` reveals
+shared token, request log has no actor (T11). Information disclosure: `/api/meta` reveals
 the profiles path; error messages pass sortie's and ssh's stderr tails to the
 token holder (`src/server.ts`, `src/sortie.ts`). Elevation of privilege: the
 token is the whole privilege set (T2). Denial of service: T4/T5.
@@ -204,9 +205,14 @@ a new probe or parser can reintroduce.
 | `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |
 | Config validated at startup (ports, ranges, absolute paths, trim/empty handling, whitespace-free sortie name); invalid values abort, effective values logged on `ready`; a taken port names itself | Environment accidents, stray `.env` files | `src/config.ts`, `src/server.ts` `main` |
 | Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
+| CSP (`default-src 'none'`, `script-src 'self'`, no `unsafe-inline`/`unsafe-eval`), `nosniff`, `x-frame-options: DENY`, `referrer-policy: no-referrer` | Clickjacking, MIME sniffing, script-injection narrowing | `SECURITY_HEADERS`/`CSP` in `src/server.ts`; pinned in `tests/server.test.ts` |
+| Structured stderr log per `/api`+`/metrics` request (rid, route shape, status, duration) + error stacks; `x-request-id` on tracked replies | Repudiation partially; incident pivot | `src/log.ts`, fetch wrapper in `src/server.ts` |
+| Optional `Idempotency-Key` dedup on `POST /api/launch` (10 min TTL, ≤512 keys, payload-hash mismatch → 409) | Duplicate launches on retry | `src/idempotency.ts`, `src/server.ts` launch route |
+| Bounded spawns: `GROUP_SPAWN` + `collectOutput` drains past cap, kills process group on timeout (probe 60 s/8 MiB, `sortieJSON` 10 min/16 MiB) | Flooding/wedged machine holding server | `src/spawn.ts`, `src/server.ts`, `src/sortie.ts` |
 
-Gaps with no mitigation: T1 (token lifetime/exposure), T4 (request quotas),
-T5 (queue/stream bounds), T11 (audit log), T12 (security headers). Single
+Gaps with no mitigation: T1 (token lifetime/exposure to same-UID readers), T4 (request quotas),
+T5 (queue/stream bounds beyond per-call timeouts/caps), T11 residual (actor
+attribution, log rotation). T12 is mitigated except HSTS (n/a on loopback HTTP). Single
 point of failure: the session token carries T2, T4, and T10 at once; T8 is
 mitigated for preview sockets by `viewOnlyFilter`.
 
@@ -216,7 +222,9 @@ Documented from code paths only; the token holder is the operator, so these
 bound impact, not intent.
 
 - **Unbounded spend**: repeat `POST /api/launch` with `count: 20`, or open
-  `/ws/launch` repeatedly. Per-request caps exist; no cumulative quota
+  `/ws/launch` repeatedly. Per-request caps exist; no cumulative quota.
+  `Idempotency-Key` dedup (`src/idempotency.ts`) only stops a retry that
+  reuses one valid key with the same payload; a fresh key or no key launches again
   (`src/copies.ts`, `src/server.ts`).
 - **Fleet destruction**: `release` (with `force`), `prune`, and `kill` on
   arbitrary pids, at fleet scale from the bulk bar. Confirm dialogs are

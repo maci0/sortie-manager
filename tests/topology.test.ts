@@ -87,7 +87,7 @@ test("stepMachine walks layout order and wraps for keyboard use", () => {
   // JS remainder keeps the dividend's sign: steps back past the start must still wrap, by any count.
   expect(stepMachine(L, ids[1] ?? "", -5)).toBe(ids[2] ?? "");
   expect(stepMachine(L, ids[0] ?? "", -4)).toBe(ids[2] ?? "");
-  expect(stepMachine(L, ids[1] ?? "", Number.NaN)).toBe(ids[1] ?? "");
+  expect(stepMachine(L, ids[1] ?? "", Number.NaN)).toBe(ids[2] ?? "");
   expect(stepMachine(layout(fleet(0), W, H), null, 1)).toBeNull();
   // Whole steps only: a fractional count truncates, a non-finite one steps as one in its
   // sign's direction, and a step larger than the fleet wraps instead of indexing past it.

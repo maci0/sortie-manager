@@ -39,6 +39,12 @@ moving to a current release. There is no backport promise.
   `Origin`. See the threat model, T2.
 - "Token changes each start" — 32 random bytes per process start,
   compared in constant time, set as `HttpOnly; SameSite=Strict`.
-- No audit log, no rate limiting, no per-user authorisation: one token
-  authorises everything, and acting routes leave no record. These are
-  named gaps in `docs/THREAT_MODEL.md`, not features.
+- "Documents, API JSON, and assets carry CSP/security headers" —
+  `SECURITY_HEADERS`/`CSP` in `src/server.ts` (`default-src 'none'`,
+  `script-src 'self'`, `nosniff`, `DENY`, `no-referrer`); `/metrics` carries
+  `nosniff` + `referrer-policy` only. No HSTS: loopback HTTP.
+- "Requests are logged" — one structured stderr line per `/api` and
+  `/metrics` request with `x-request-id` (`src/log.ts`); no actor identity
+  and no shipped rotation. No rate limiting, no per-user authorisation:
+  one token authorises everything. Named gaps in
+  `docs/THREAT_MODEL.md` (T11, T4), not features.
