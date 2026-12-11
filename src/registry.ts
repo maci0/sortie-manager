@@ -153,11 +153,7 @@ export class Registry {
    * a minted series per distinct string.
    */
   observeSortie(cmd: string, outcome: string, seconds: number): void {
-    const c = sortieKind(cmd);
-    const label = /^(ok|usage)$/.test(outcome) || /^(spawn|protocol|timeout|remote|internal)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
-    const key = `${c}\x00${label}`;
-    this.sortieTotal.set(key, (this.sortieTotal.get(key) ?? 0) + 1);
-    this.observe(this.sortieDur, c, seconds);
+    this.sortieEnd(cmd, outcome, seconds);
   }
 
   /* One finished non-ssh sortie call (ls/status/pull/rm/prune/doctor/run/up/schema). Same bounded outcome rule as SSH probes; a launch's copies each count once, so a 20-copy storm reads as 20 attempts. */
@@ -169,9 +165,8 @@ export class Registry {
     this.observe(this.sortieDur, k, seconds);
   }
 
-  streamStart(kind = "other"): void {
+  streamStart(_kind = "other"): void {
     this.streamingLive++;
-    void streamKind(kind);
   }
 
   streamEnd(kind = "other", outcome = "ended"): void {
