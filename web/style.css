@@ -448,7 +448,7 @@ dialog label[hidden] { display: none; }
 .toast {
   pointer-events: auto;
   margin: 0; padding: 0.5rem 0.75rem;
-  background: var(--panel-raised); border: 1px solid var(--red); border-left-width: 0.25rem;
+  background: var(--panel-raised); border: 1px solid var(--rule); border-left: 0.25rem solid var(--amber);
   border-radius: var(--radius-control); overflow-wrap: anywhere;
 }
 

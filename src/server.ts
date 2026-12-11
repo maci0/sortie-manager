@@ -121,15 +121,21 @@ const LOGIN_PAGE = `<!doctype html>
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0a1424">
 <style>
-  /* Sign-in carries the cockpit palette (web/style.css :root) without loading it: one line, no font
-     fetch, same night plate as the app it opens onto. Flat: no shadow, no gradient, no radius. */
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a1424; color: #d7e2f0; font: 15px/1.4 system-ui, sans-serif; }
-  p { margin: 0; padding: 0 1rem; text-align: center; color: #8fa4bf; }
-  p::before { content: "sortie manager — "; color: #e26ad4; }
+/* Same glass-cockpit tokens as web/style.css: night plate, B612, magenta only for the mark. Sign-in carries
+   the palette without loading it: one line, no font fetch, same night plate as the app it opens onto. Flat:
+   no shadow, no gradient. */
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a1424; color: #d7e2f0; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
+main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #12203a; border: 1px solid rgba(79, 216, 232, 0.16); border-left: 0.25rem solid #e26ad4; }
+h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.04em; color: #e26ad4; }
+h1 span { color: #8fa4bf; font-weight: 400; }
+#signin-status { margin: 0; color: #8fa4bf; font-size: 0.8125rem; }
 </style>
 </head>
 <body>
+<main>
+<h1>sortie <span>manager</span></h1>
 <p id="signin-status" role="status" aria-live="polite">Signing in…</p>
+</main>
 <script>
 (function () {
   var t = "";

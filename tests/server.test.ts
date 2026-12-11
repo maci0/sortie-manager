@@ -106,6 +106,9 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   // The credential arrives in the fragment and is posted back same-origin; no query token is printed anywhere.
   expect(html).toContain("location.hash");
   expect(html).toContain('"/login"');
+  // The sign-in page carries the app's tokens, not the browser defaults.
+  expect(html).toContain("#0a1424");
+  expect(html).toContain('"B612"');
   expect(html).not.toContain(token);
   expect(page.headers.get("referrer-policy")).toBe("no-referrer");
   expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
