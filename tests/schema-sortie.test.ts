@@ -39,6 +39,29 @@ test("parseSchema reads run (0.17) and up (pre-0.17) forms, run winning when bot
     }),
   ).toThrow("sortie schema: run has no --backend enum");
   expect(() => parseSchema({ version: "1", commands: [{ name: "up", args: [{ name: "--profile", enum: ["shell"] }] }] })).toThrow("sortie schema: up has no --backend enum");
+  // An empty enum offers no launchable profile/backend: fail at startup naming the enum, not in the form.
+  expect(() =>
+    parseSchema({
+      version: "1",
+      commands: [
+        { name: "run", args: [{ name: "--backend", enum: ["ssh"] }] },
+        { name: "doctor", args: [{ name: "--profile", enum: [] }] },
+      ],
+    }),
+  ).toThrow("sortie schema: doctor has no --profile enum");
+  expect(() => parseSchema({ version: "1", commands: [{ name: "up", args: [{ name: "--profile", enum: ["shell"] }, { name: "--backend", enum: [] }] }] })).toThrow(
+    "sortie schema: up has no --backend enum",
+  );
+  // A blank member is read as absent by launch validation, so it would silently default the launch.
+  expect(() =>
+    parseSchema({
+      version: "1",
+      commands: [
+        { name: "run", args: [{ name: "--backend", enum: ["ssh", ""] }] },
+        { name: "doctor", args: [{ name: "--profile", enum: ["shell"] }] },
+      ],
+    }),
+  ).toThrow("sortie schema: run has no --backend enum");
 });
 
 test("sortieJSON returns an error result when the binary cannot be spawned", async () => {
