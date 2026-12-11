@@ -489,7 +489,7 @@ function syncBulk() {
   const all = $<HTMLInputElement>("check-all");
   all.checked = shown.length > 0 && shown.every((i) => checked.has(i.id));
   all.indeterminate = checked.size > 0 && !all.checked;
-  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "Select shown";
+  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "All shown";
   $<HTMLButtonElement>("bulk-release").disabled = checked.size === 0;
   $<HTMLButtonElement>("bulk-pull").disabled = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet");
   const noneRunning = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet" && i.machine === "running");

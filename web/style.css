@@ -144,6 +144,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--m
 .fleet-tools select { padding: 0.1875rem 0.375rem; font-size: var(--step--1); letter-spacing: 0; text-transform: none; color: var(--text); }
 .bulk { display: flex; align-items: center; gap: 0.375rem; font-size: var(--step--1); color: var(--dim); }
 .bulk label { display: flex; align-items: center; gap: 0.5rem; margin-right: auto; padding-left: 0.375rem; }
+.bulk button, .bulk label { white-space: nowrap; }
 .bulk button { padding: 0.125rem 0.5rem; }
 #bulk-status:empty { display: none; }
 #bulk-status { margin-block: 0; }
@@ -349,7 +350,8 @@ dialog label[hidden] { display: none; }
 }
 .dash-row:hover:not(:disabled) { background: rgba(79, 216, 232, 0.08); box-shadow: none; }
 .dash-row .name { flex: 1 1 0; min-width: 3rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dash-row .where { flex: 0 1 auto; max-width: 45%; min-width: 0; color: var(--dim); font-family: var(--num); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dash-row .name:has(+ .where) { flex: 0 1 auto; }
+.dash-row .where { flex: 1 1 0; min-width: 3rem; text-align: right; color: var(--dim); font-family: var(--num); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dash-row .num { flex: none; min-width: 2.5rem; text-align: right; font-family: var(--num); color: var(--cyan); white-space: nowrap; }
 .stack { flex: 0 0 5rem; display: flex; height: 0.375rem; border-radius: 0.25rem; overflow: hidden; background: rgba(34, 58, 92, 0.8); }
 .stack .running { background: var(--green); }
