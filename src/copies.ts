@@ -9,9 +9,9 @@ import { sortieJSON, type SortieResult } from "./sortie.ts";
 import { bounded } from "./spawn.ts";
 import { lastLines, tailChars } from "./text.ts";
 
-export const MAX_COPIES = 20;
+const MAX_COPIES = 20;
 /** Concurrent starts. Each copy occupies a local sortie process awaiting its backend. */
-export const COPIES_PARALLEL = 4;
+const COPIES_PARALLEL = 4;
 
 export function copyCount(v: unknown): number {
   if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_COPIES) throw new LaunchError(`count must be an integer from 1 to ${MAX_COPIES}`);

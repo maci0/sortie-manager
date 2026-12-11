@@ -12,7 +12,7 @@ export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
 export const REVALIDATE_CC = "public, max-age=31536000, must-revalidate";
 
 /** Precompressed variants of one asset, built once and served per encoding. */
-export type Encoded = { etag: string; byEncoding: Map<string, Uint8Array>; building: Map<string, Promise<Uint8Array | undefined>> };
+type Encoded = { etag: string; byEncoding: Map<string, Uint8Array>; building: Map<string, Promise<Uint8Array | undefined>> };
 /** Per-server cache (AGENTS: per-server state lives in `startServer`); two servers in one process never share a stale variant. */
 export type AssetCache = Map<string, Encoded>;
 /** Above this, compression pays for its CPU; below it, the handshake costs more than the bytes saved. */

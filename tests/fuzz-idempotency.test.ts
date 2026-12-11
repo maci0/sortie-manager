@@ -14,6 +14,7 @@
  * extend; a failing iteration prints its seed and the operation trace.
  */
 import { expect, test } from "bun:test";
+import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { DedupLedger, validIdempotencyKey, type DedupResult } from "../src/idempotency.ts";
 import { fuzzEnv, pick, seededRng as rng } from "./fuzz-seed.ts";
 

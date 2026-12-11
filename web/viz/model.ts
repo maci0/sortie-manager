@@ -276,7 +276,7 @@ export const HISTORY = 150;
 // SCOPE_TIME_WARP bends the scope's time axis (tmog-style): older samples pack toward the left
 // while the live edge keeps full width, so a long history fits and recent detail stays legible.
 // 0 would be linear time; higher curves more sharply.
-export const SCOPE_TIME_WARP = 6;
+const SCOPE_TIME_WARP = 6;
 
 // Frame-constant denominator: log1p(SCOPE_TIME_WARP) does not depend on the sample, so it is
 // computed once instead of on every warpX call in the per-sample scope loops.

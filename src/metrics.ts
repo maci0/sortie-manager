@@ -131,7 +131,7 @@ function parseSample(line: string): Sample | null {
   return VALUE.test(value) ? { name, labels, value, ts } : null;
 }
 
-export type Family = { help?: string; type?: string; samples: string[]; seen?: Set<string> };
+type Family = { help?: string; type?: string; samples: string[]; seen?: Set<string> };
 export type Page = Map<string, Family>;
 
 const escapeLabel = (v: string) => replaceLoneSurrogates(redact(v).normalize("NFC")).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");

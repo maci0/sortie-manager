@@ -10,6 +10,7 @@
  * run; a failing iteration prints its seed and the input hex.
  */
 import { expect, test } from "bun:test";
+import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
 import { fuzzEnv, pick, seededRng as rng } from "./fuzz-seed.ts";
 

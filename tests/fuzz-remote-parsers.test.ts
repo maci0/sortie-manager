@@ -9,6 +9,7 @@
  * to replay or extend a run; a failing iteration prints its seed.
  */
 import { expect, test } from "bun:test";
+import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { aggregate, parseJournal, type RunStats } from "../src/gauntlet.ts";
 import { addPage, counterSum, render, type Page } from "../src/metrics.ts";
 import { parseProbe, type Card } from "../src/probes.ts";
@@ -17,7 +18,6 @@ import { parseInfo, parseSample, toMetrics } from "../src/stats.ts";
 import { splitFrames, type Sections } from "../src/frames.ts";
 import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
 import { parseInstantMs } from "../src/time.ts";
-import { fuzzEnv, pick, seededRng as rng } from "./fuzz-seed.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 400);

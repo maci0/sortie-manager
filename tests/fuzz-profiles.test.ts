@@ -14,6 +14,7 @@
  * its seed.
  */
 import { expect, test } from "bun:test";
+import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";

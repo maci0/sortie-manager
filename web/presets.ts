@@ -4,7 +4,7 @@
  */
 
 export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profile", "envFile", "image", "message", "args"] as const;
-export const MAX_PRESET_NAME = 64;
+const MAX_PRESET_NAME = 64;
 const MAX_PRESETS = 200;
 
 export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & { keep: boolean };
