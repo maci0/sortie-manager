@@ -5,6 +5,7 @@ export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 
 # Sole bun version source is .bun-version (bun/mise/asdf read it natively). package.json
 # packageManager must agree — tests/release.test.ts fails when they drift. No python3/jq
 # needed to read a one-line file. Every bun-running target gates on it via check-bun.
+.DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
 define check_bun_recipe

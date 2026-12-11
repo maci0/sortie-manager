@@ -10,8 +10,8 @@
   "description": "Browser cockpit for sortie: fleet, topology, kernel telemetry, terminals and profiles",
   "scripts": {
     "start": "bun src/server.ts",
-    "typecheck": "tsc --noEmit",
-    "test": "bun test",
+    "typecheck": "LC_ALL=C TZ=UTC tsc --noEmit",
+    "test": "LC_ALL=C TZ=UTC bun test",
     "check": "LC_ALL=C TZ=UTC tsc --noEmit && LC_ALL=C TZ=UTC bun test && bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie",
     "validate": "test -n \"$VNU_JAR\" && test -f \"$VNU_JAR\" || { echo \"validate: set VNU_JAR to the path of vnu.jar (see README Develop)\" >&2; exit 2; }; java -jar \"$VNU_JAR\" --format text --also-check-css web/index.html web/style.css"
   },
