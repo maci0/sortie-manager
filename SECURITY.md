@@ -76,10 +76,16 @@ moving to a current release. There is no backport promise.
 - "Remote output is bounded before it reaches the page" — probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
-  2 KiB (`src/collector.ts`), telemetry parser rejects negative
+  2 KiB (`src/collector.ts`); the desktop pipe pauses on socket
+  backpressure and a reader that never drains is torn down after 30 s
+  (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/server.ts`), and a stats
+  subscriber whose send fails is dropped and closed so it cannot pin its
+  collector (`src/collector.ts` `send`); telemetry parser rejects negative
   readings per field (uptime/load/OOM, CPU fields, `ctxt`, counts,
   net/disk/filesystem counters, TCP retransmits), torn netdev lines and
-  out-of-range pids, and psi `avg10` over 100 as missing (`src/stats.ts`;
+  out-of-range pids, and psi `avg10` over 100 as missing, and counters that
+  overflow on sum or scaling and over-range meminfo/TCP counts likewise read
+  as missing with percentages saturating (`src/stats.ts`;
   meminfo, sockstat and `pageKiB` readings are digit-only by regex, so a
   negative spelling reads as missing there too; a mid-line `@@end` is data,
   not framing, `src/frames.ts` `splitFrames`; only the `pids` walk still

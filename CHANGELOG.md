@@ -167,6 +167,12 @@ also change this file in the same commit (enforced by
 
 ### Security fixes
 
+- Desktop delivery is backpressured and a stalled reader is torn down after
+  30 s instead of holding a streaming slot for the socket's life, a stats
+  subscriber whose send fails is dropped and closed instead of pinning its
+  collector, and a metrics sample whose `exported_*` rename collides with a
+  label the page already carries is dropped instead of voiding the fleet
+  page. Page behavior is otherwise unchanged.
 - Login throttling and port-scoped CSP above; spaced-credential redaction
   above; deny-by-default on unmatched routes and the bound-port-only CSP
   `connect-src` above.
