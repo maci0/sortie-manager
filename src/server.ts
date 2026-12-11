@@ -898,16 +898,24 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // doctor checks the checkout it runs in; without one it checks the server's cwd.
       // A NUL in the query value (?dir=%00) makes statSync throw ERR_INVALID_ARG_VALUE instead
       // of answering "no entry": that is a bad dir like any other, not a 500.
-      const dir = url.searchParams.get("dir") || undefined;
-      let dirOk = false;
-      if (dir !== undefined && isAbsolute(dir)) {
-        try {
-          dirOk = statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
-        } catch {
-          dirOk = false;
+      const dirIn = url.searchParams.get("dir") || undefined;
+      // As in launch.ts existing(): try the value as given, then NFC and NFD, and run in the
+      // form that exists, so an NFC spelling of an NFD-on-disk dir opens on byte-exact filesystems.
+      let dir: string | undefined;
+      if (dirIn !== undefined && isAbsolute(dirIn)) {
+        for (const candidate of [dirIn, dirIn.normalize("NFC"), dirIn.normalize("NFD")]) {
+          try {
+            const st = statSync(candidate, { throwIfNoEntry: false });
+            if (st) {
+              if (st.isDirectory()) dir = candidate;
+              break;
+            }
+          } catch {
+            // NUL and friends: a bad dir like any other, not a 500. Try the next spelling.
+          }
         }
       }
-      if (dir !== undefined && !dirOk) {
+      if (dirIn !== undefined && dir === undefined) {
         return bad("dir must be an existing absolute directory");
       }
       const r = await sortieJSON(cfg, args, dir, { logFailure: true, metrics: reg, rid });

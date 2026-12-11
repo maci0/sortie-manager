@@ -68,6 +68,32 @@ export function killGroup(proc: { pid: number; kill(signal?: "SIGKILL"): void })
 const PIPE_GRACE_MS = 1_000;
 
 /**
+ * Length of the prefix of `chunk[0..take)` that ends on a complete UTF-8 sequence, so the
+ * cap never manufactures a U+FFFD: a sequence cut by the cap is dropped whole, like the
+ * output past it. Only an incomplete tail is held back (at most 3 bytes); invalid bytes
+ * decode to U+FFFD through the streaming decoder as before. Scans back over continuation
+ * bytes to the lead byte and checks its expected length.
+ */
+function completePrefixLen(chunk: Uint8Array, take: number): number {
+  let end = take;
+  while (end > 0) {
+    const last = chunk[end - 1]!;
+    if (last < 0x80) return end; // ASCII: complete
+    if (last >= 0xc2) return end - 1; // Lead byte at the end: its sequence is cut.
+    // Continuation byte: walk back to its lead byte (bounded by the 4-byte max sequence).
+    let i = end - 1;
+    while (i > 0 && (chunk[i]! & 0xc0) === 0x80 && end - i < 4) i--;
+    const b = chunk[i]!;
+    if ((b & 0xc0) !== 0x80 && b >= 0xc2) {
+      const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : 2;
+      return end - i >= need ? end : i;
+    }
+    return end; // Invalid bytes: let the decoder replace them, do not drop content.
+  }
+  return end;
+}
+
+/**
  * Runs one child to completion, collecting its stdout and stderr.
  * Both streams are read concurrently and capped at `maxBytes` each: output past the
  * cap is dropped, never buffered, so a child cannot grow the server's memory.
@@ -105,8 +131,13 @@ export async function collectOutput(
           if (done) break;
           if (state.kept < cap) {
             const take = Math.min(value.byteLength, cap - state.kept);
-            // The cap cuts bytes, not characters: decoding a part keeps a cut sequence whole.
-            state.text += decoder.decode(value.subarray(0, take), { stream: true });
+            // The cap cuts bytes, not characters: when it falls inside this chunk (or
+            // exactly at its end), decode only to the last complete UTF-8 sequence, so a
+            // cut sequence is dropped whole instead of flushing as a manufactured U+FFFD.
+            // Mid-stream chunk boundaries keep the streaming decode, which holds an
+            // incomplete sequence for the next chunk.
+            const n = state.kept + take >= cap ? completePrefixLen(value, take) : take;
+            state.text += decoder.decode(value.subarray(0, n), { stream: true });
             state.kept += take;
           }
           // Past the cap the stream is still drained, so the child never blocks on a full pipe.
@@ -122,7 +153,9 @@ export async function collectOutput(
           // Already released or cancelled: nothing to give back.
         }
       }
-      state.text += decoder.decode();
+      // Flush a genuinely truncated tail (child died mid-sequence) as U+FFFD; at the cap
+      // the held bytes are the cut sequence dropped above, so they never flush.
+      if (state.kept < cap) state.text += decoder.decode();
     };
     const snapshot = (): string => state.text;
     return { run, snapshot };

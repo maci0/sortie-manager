@@ -81,6 +81,20 @@ test("listProfiles skips a script that is not valid UTF-8 instead of serving rep
   expect(listed.map((p) => p.name)).toEqual(["good"]);
 });
 
+test("saveProfile sizes the stored LF form: a CRLF script over the cap on input but under it stored saves", async () => {
+  const d = dir();
+  // Each CRLF line shrinks by one byte when stored as LF, so the stored form fits the cap
+  // even though the CRLF input is over it: 11 + 2600*101 input bytes vs 10 + 2600*100 stored.
+  const body = "#!/bin/sh\r\n" + ("x".repeat(99) + "\r\n").repeat(2600);
+  expect(Buffer.byteLength(body)).toBeGreaterThan(256 * 1024);
+  expect(Buffer.byteLength(body.replaceAll("\r\n", "\n"))).toBeLessThanOrEqual(256 * 1024);
+  const saved = await saveProfile(d, "crlfcap", body);
+  expect(saved.script).not.toContain("\r");
+  expect(await listProfiles(d)).toEqual([{ name: "crlfcap", path: saved.path, script: saved.script }]);
+  // A stored form still over the cap rejects, CRLF or not.
+  await expect(saveProfile(d, "toolarge", `#!/bin/sh\n${"x".repeat(256 * 1024)}\n`)).rejects.toThrow("larger than");
+});
+
 test("a BOM-led profile file on disk is skipped, like a script saveProfile could never store", async () => {
   const d = dir();
   await saveProfile(d, "good", "#!/bin/sh\necho ok\n");

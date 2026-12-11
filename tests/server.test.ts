@@ -590,6 +590,40 @@ test("doctor refuses an unknown backend/profile and a non-directory dir, and pas
   }
 });
 
+test("doctor accepts an NFC dir spelling for an NFD-on-disk directory, like launch", async () => {
+  // The on-disk name is NFD bytes (as APFS stores them); the query carries the NFC spelling.
+  // On a byte-exact filesystem the NFC spelling alone does not open it, so doctor must try
+  // the alternate normalization forms like launchArgv's existing() and run in the form found.
+  const dir = join(import.meta.dir, "..", ".scratch", "doctor-nfd-home");
+  const nfdDir = join(dir, "cafe\u0301");
+  mkdirSync(nfdDir, { recursive: true });
+  const log = join(dir, "calls.log");
+  writeFileSync(log, "");
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\necho "$PWD|$@" >> "${log}"\nif [ "$3" = doctor ]; then printf '%s\\n' '{"checks":[]}'; else exec "${fake}" "$@"; fi\n`, { mode: 0o755 });
+  const docCfg = { ...cfg, sortie: wrapper, profilesDir: dir };
+  const docSchema = await sortieJSON(docCfg, ["schema"]);
+  if (!docSchema.ok) throw new Error(docSchema.message);
+  const docProbe = startServer({ ...docCfg, port: 0 }, parseSchema(docSchema.data), token);
+  const docPort = docProbe.port;
+  if (docPort === undefined) throw new Error("doctor NFD test server has no port");
+  await docProbe.stop(true);
+  const docServer = startServer({ ...docCfg, port: docPort }, parseSchema(docSchema.data), token);
+  try {
+    const docBase = `http://127.0.0.1:${docPort}`;
+    const nfcDir = nfdDir.normalize("NFC");
+    const ok = await fetch(`${docBase}/api/doctor?dir=${encodeURIComponent(nfcDir)}`, { headers: authed });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ checks: [] });
+    const lines = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+    // The run happens in the on-disk form, whichever normalization the filesystem stores.
+    expect(lines.at(-1)).toBe(`${nfdDir}|-o json doctor`);
+  } finally {
+    await docServer.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("release forwards --force only for force:true", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "release-home");
   mkdirSync(dir, { recursive: true });

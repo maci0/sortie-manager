@@ -15,6 +15,19 @@ test("collectOutput caps kept bytes but drains the rest", async () => {
   expect(r.code).toBe(0);
 });
 
+test("collectOutput cap inside a multi-byte sequence drops it whole, no manufactured U+FFFD", async () => {
+  // printf emits raw UTF-8 bytes: 10 x's, then five 2-byte é. A byte cap of 11 lands
+  // inside the first é; the cut sequence is dropped, not decoded as a replacement char.
+  const r = await collectOutput(sh("printf 'xxxxxxxxxx\\303\\251\\303\\251\\303\\251\\303\\251\\303\\251'"), { timeoutMs: 5_000, maxBytes: 11 });
+  expect(r.out).toBe("x".repeat(10));
+  // An astral character (4-byte emoji sequence) cut by the cap drops the same way.
+  const e = await collectOutput(sh("printf 'xxxx\\360\\237\\230\\200\\360\\237\\230\\200'"), { timeoutMs: 5_000, maxBytes: 6 });
+  expect(e.out).toBe("xxxx");
+  // Below the cap the same bytes decode intact.
+  const full = await collectOutput(sh("printf '\\303\\251\\303\\251\\303\\251'"), { timeoutMs: 5_000, maxBytes: 1024 });
+  expect(full.out).toBe("ééé");
+});
+
 test("collectOutput settles when a grandchild holds the pipes past the child's exit", async () => {
   const t0 = Date.now();
   const r = await collectOutput(sh("(sleep 30) & echo MAIN; exit 5"), { timeoutMs: 60_000, maxBytes: 1 << 20 });

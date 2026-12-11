@@ -175,6 +175,16 @@ test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", 
   }
 });
 
+test("counterSum folds page label values like addPage: unescaped and NFC, so NFD/escaped spellings match", () => {
+  // The page spells the value NFD (e + combining acute); the where value is NFC.
+  expect(counterSum('m{agent="cafe\u0301"} 7\n', "m", { agent: "caf\u00e9" })).toBe(7);
+  // Exposition escaping: a literal backslash or quote in the value matches its escaped page form.
+  expect(counterSum('m{agent="a\\\\b"} 5\n', "m", { agent: "a\\b" })).toBe(5);
+  expect(counterSum('m{agent="a\\"b"} 5\n', "m", { agent: 'a"b' })).toBe(5);
+  expect(counterSum('m{agent="a\\nb"} 5\n', "m", { agent: "a\nb" })).toBe(5);
+  expect(counterSum('m{agent="other"} 5\n', "m", { agent: "caf\u00e9" })).toBeNull();
+});
+
 test("counterSum matches the full metric name at a line start, not a longer name ending in it", () => {
   expect(counterSum('x_gauntlet_tokens_total{gauntlet_token_type="output"} 999\n', "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBeNull();
   expect(ratePerS([{ at: 1000, tokens: 10 }], 0)).toBeNull();

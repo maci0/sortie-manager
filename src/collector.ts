@@ -57,16 +57,20 @@ export class Collector {
   private readonly cfg: Config;
   private readonly onRelease: ((c: Collector) => void) | null;
   readonly id: string;
+  // Declared here, not as a parameter property: parameter properties are not erasable
+  // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.
+  private readonly metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void };
 
   constructor(
     cfg: Config,
     id: string,
     onRelease?: (c: Collector) => void,
-    private readonly metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void },
+    metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void },
   ) {
     this.cfg = cfg;
     this.id = id;
     this.onRelease = onRelease ?? null;
+    if (metrics !== undefined) this.metrics = metrics;
   }
 
   /** Claim one streaming slot at the first spawn; every exit path releases it once. */

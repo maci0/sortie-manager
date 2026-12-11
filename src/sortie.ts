@@ -5,7 +5,8 @@ import { headChars, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
 const CALL_TIMEOUT_MS = 10 * 60_000;
-const STDERR_TAIL_BYTES = 4096;
+/** UTF-16 code units (tailChars units), not bytes: astral text counts double here. */
+const STDERR_TAIL_CHARS = 4096;
 const PROTOCOL_PREVIEW_CHARS = 200;
 /** Kept stdout per call. `ls`/`schema` answers are a few KB; a larger answer is not a document this server can use. */
 const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
@@ -29,7 +30,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
       // Earlier progress line beginning with "{", before the JSON error.
     }
   }
-  const tail = tailChars(stderr, STDERR_TAIL_BYTES).trim();
+  const tail = tailChars(stderr, STDERR_TAIL_CHARS).trim();
   return { ok: false, kind: "error", message: tail || `sortie exited ${exitCode}`, exitCode };
 }
 

@@ -72,13 +72,15 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
 export async function saveProfile(dir: string, name: string, script: unknown): Promise<CustomProfile> {
   const path = pathOf(dir, name);
   if (typeof script !== "string") throw new ProfileError("script must be text");
-  if (Buffer.byteLength(script) > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
   // A leading U+FEFF (a BOM in the source text) fails this check: it is not "#!" at byte 0.
   if (!script.startsWith("#!")) throw new ProfileError("script must start with a #! line (sortie runs it directly)");
   // A lone surrogate or NUL would be rewritten or truncated on write: reject instead of storing different bytes than validated.
   if (hasLoneSurrogate(script) || script.includes("\u0000")) throw new ProfileError("script contains a lone surrogate or NUL character");
   // LF only: a CRLF shebang line fails to exec on the Linux machines profiles run on.
   const lf = script.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  // Size the stored LF form (what listProfiles caps on disk): sizing the CRLF input would
+  // reject a script whose stored bytes fit, because every CRLF pair shrinks by one byte.
+  if (Buffer.byteLength(lf) > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // Write then rename, so a crash never leaves a half-written script for the next launch.
   // Unique per call, not per process: concurrent saves of one name must not share a tmp path (and rename away) one tmp file.
