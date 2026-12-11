@@ -4,7 +4,7 @@ set -euo pipefail
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
 case ${1:-} in
   schema)
-    printf '%s\n' '{"version":"9.9.9","commands":[{"name":"up","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}]}]}'
+    printf '%s\n' '{"version":"9.9.9","commands":[{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}]}]}'
     ;;
   ls)
     printf '%s\n' '{"items":[{"id":"20261211-122115","backend":"grok","machine":"running","repo":"o/r","branch":"main","profile":"gauntlet","created":"2026-12-11T12:21:15Z","deploy_key":true,"sortie_version":"9.9.9","gauntlet_version":"v1","microagent_version":"v2"}]}'

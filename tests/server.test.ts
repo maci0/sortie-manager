@@ -39,8 +39,9 @@ test("sessions pass sortie's JSON through; meta comes from sortie schema", async
   const r = await fetch(`${base}/api/sessions`, { headers: authed });
   expect(r.status).toBe(200);
   expect(((await r.json()) as { items: { id: string }[] }).items[0]?.id).toBe("20261211-122115");
-  const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; profiles: string[] };
+  const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; launch: string; profiles: string[] };
   expect(meta.version).toBe("9.9.9");
+  expect(meta.launch).toBe("run");
   expect(meta.profiles).toEqual(["gauntlet", "shell"]);
 });
 

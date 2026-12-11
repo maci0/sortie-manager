@@ -1,6 +1,6 @@
 import type { Config } from "./config.ts";
 
-/** Upper bound on one sortie call; `rm` and `up` wait on a cloud API, everything else returns in seconds. */
+/** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
 const CALL_TIMEOUT_MS = 10 * 60_000;
 const STDERR_TAIL_BYTES = 4096;
 
@@ -52,23 +52,31 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
   }
 }
 
-export type Schema = { version: string; profiles: string[]; backends: string[] };
+/** `launch` is the installed sortie's launch command: `run PROFILE` (0.17 on) or `up --profile` (0.15, 0.16). */
+export type Schema = { version: string; launch: "run" | "up"; profiles: string[]; backends: string[] };
 
 type SchemaArg = { name?: unknown; enum?: unknown };
-type SchemaDoc = { version?: unknown; commands?: { name?: unknown; args?: SchemaArg[] }[] };
+type SchemaCommand = { name?: unknown; args?: SchemaArg[] };
+type SchemaDoc = { version?: unknown; commands?: SchemaCommand[] };
 
-function enumOf(args: SchemaArg[], name: string): string[] {
-  const values = args.find((a) => a.name === name)?.enum;
+function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
+  const values = doc.commands?.find((c) => c.name === command)?.args?.find((a) => a.name === name)?.enum;
   if (!Array.isArray(values) || !values.every((v) => typeof v === "string")) {
-    throw new Error(`sortie schema: up has no ${name} enum`);
+    throw new Error(`sortie schema: ${command} has no ${name} enum`);
   }
   return values;
 }
 
-/** Reads the profile and backend lists from `sortie schema`, so a new sortie profile shows up here unchanged. */
+/**
+ * Reads the launch command and the profile and backend lists from `sortie schema`, so a new sortie
+ * profile shows up here unchanged. `run` takes its profile as a positional with no enum; `doctor
+ * --profile` lists the same profiles.
+ */
 export function parseSchema(doc: unknown): Schema {
   const d = doc as SchemaDoc;
-  const up = d.commands?.find((c) => c.name === "up");
-  if (typeof d.version !== "string" || !up?.args) throw new Error("sortie schema: no version or up command");
-  return { version: d.version, profiles: enumOf(up.args, "--profile"), backends: enumOf(up.args, "--backend") };
+  if (typeof d.version !== "string") throw new Error("sortie schema: no version");
+  const has = (name: string) => d.commands?.some((c) => c.name === name) === true;
+  if (has("run")) return { version: d.version, launch: "run", profiles: enumOf(d, "doctor", "--profile"), backends: enumOf(d, "run", "--backend") };
+  if (has("up")) return { version: d.version, launch: "up", profiles: enumOf(d, "up", "--profile"), backends: enumOf(d, "up", "--backend") };
+  throw new Error("sortie schema: no run or up command");
 }

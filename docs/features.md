@@ -9,7 +9,7 @@ What is built, and what could be. Planned items name the sortie or kernel source
 - Fleet Prometheus page at `/metrics`: every running gauntlet's loopback metrics (port 9464, or the env file's `OTEL_EXPORTER_PROMETHEUS_PORT`) read over `sortie ssh`, labelled `machine` and `repo` (a clashing machine label becomes `exported_*`), with `sortie_manager_scrape_up`.
 - Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/net/dev`, `/proc/diskstats`, `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `df`, `ps`, `uname`, `/etc/os-release`.
 - Terminal tabs: attach, logs, shell, launch, component update.
-- Launch form over `sortie up --detach`; custom profile scripts with an editor.
+- Launch form over `sortie run --detach` (0.17 on) or `sortie up --detach` (0.15, 0.16), whichever `sortie schema` lists; custom profile scripts with an editor.
 - Profile panels: gauntlet, k0s, nomad, bench, geekbench, blender, custom scripts.
 - gauntlet and microagent update check and update on a machine.
 - Preflight (`sortie doctor`), prune, pull, release with a forced retry.

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { launchArgv } from "../src/launch.ts";
+import { parseSchema, type Schema } from "../src/sortie.ts";
 
-const schema = { version: "0.15.1", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] };
+const schema: Schema = { version: "0.15.1", launch: "up", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] };
+const runSchema: Schema = { ...schema, version: "0.17.0", launch: "run" };
 const dir = import.meta.dir;
 
 test("a full spec becomes one argv element per value", () => {
@@ -14,19 +16,59 @@ test("a full spec becomes one argv element per value", () => {
 });
 
 test("unknown enum values, relative paths and cross-backend fields are refused", () => {
-  expect(() => launchArgv({ dir, profile: "nope" }, schema)).toThrow("profile must be one of");
-  expect(() => launchArgv({ dir, backend: "aws" }, schema)).toThrow("backend must be one of");
-  expect(() => launchArgv({ dir: "relative" }, schema)).toThrow("absolute");
-  expect(() => launchArgv({ dir: "/nonexistent-sortie-manager" }, schema)).toThrow("does not exist");
-  expect(() => launchArgv({ dir, backend: "grok", host: "box" }, schema)).toThrow("ssh backend only");
-  expect(() => launchArgv({ dir, backend: "ssh" }, schema)).toThrow("needs a host");
-  expect(() => launchArgv({ dir, backend: "provider", provider: "Bad Name" }, schema)).toThrow("lowercase");
-  expect(() => launchArgv({ dir, profile: "shell", profileFile: import.meta.path }, schema)).toThrow("not both");
-  expect(() => launchArgv({ dir, message: "a\u001bb" }, schema)).toThrow("control characters");
-  expect(() => launchArgv({ dir, args: "not a list" }, schema)).toThrow("list");
-  expect(() => launchArgv(null, schema)).toThrow("JSON object");
+  for (const s of [schema, runSchema]) {
+    expect(() => launchArgv({ dir, profile: "nope" }, s)).toThrow("profile must be one of");
+    expect(() => launchArgv({ dir, backend: "aws" }, s)).toThrow("backend must be one of");
+    expect(() => launchArgv({ dir: "relative" }, s)).toThrow("absolute");
+    expect(() => launchArgv({ dir: "/nonexistent-sortie-manager" }, s)).toThrow("does not exist");
+    expect(() => launchArgv({ dir, backend: "grok", host: "box" }, s)).toThrow("ssh backend only");
+    expect(() => launchArgv({ dir, backend: "ssh" }, s)).toThrow("needs a host");
+    expect(() => launchArgv({ dir, backend: "provider", provider: "Bad Name" }, s)).toThrow("lowercase");
+    expect(() => launchArgv({ dir, profile: "shell", profileFile: import.meta.path }, s)).toThrow("not both");
+    expect(() => launchArgv({ dir, profileFile: "relative.sh" }, s)).toThrow("absolute");
+    expect(() => launchArgv({ dir, message: "a\u001bb" }, s)).toThrow("control characters");
+    expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");
+    expect(() => launchArgv(null, s)).toThrow("JSON object");
+  }
 });
 
 test("a minimal spec is just up", () => {
   expect(launchArgv({ dir }, schema).argv).toEqual(["up"]);
+  expect(launchArgv({ dir, profileFile: import.meta.path }, schema).argv).toEqual(["up", `--profile-file=${import.meta.path}`]);
+});
+
+test("run puts options first, then the profile, then its arguments verbatim", () => {
+  const { argv } = launchArgv(
+    { dir, backend: "ssh", host: "me@box:22", profile: "k0s", envFile: import.meta.path, keep: true, detach: true, message: "x; rm -rf /", args: ["--", "--labels", "a=b c"] },
+    runSchema,
+  );
+  expect(argv).toEqual(["run", "--backend=ssh", "--host=me@box:22", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "--detach", "k0s", "--", "--labels", "a=b c"]);
+  expect(launchArgv({ dir, profile: "gauntlet" }, runSchema).argv).toEqual(["run", "gauntlet"]);
+});
+
+test("run takes a profile file as the PROFILE positional", () => {
+  const { argv } = launchArgv({ dir, backend: "provider", provider: "box-1", providerOpts: ["size=s"], profileFile: import.meta.path, image: "alpine", args: ["-o", "json"] }, runSchema);
+  expect(argv).toEqual(["run", "--backend=provider", "--provider=box-1", "--provider-opt=size=s", "--image=alpine", import.meta.path, "-o", "json"]);
+});
+
+test("run needs a profile or a profile file", () => {
+  expect(() => launchArgv({ dir }, runSchema)).toThrow("choose a profile or a profile file");
+});
+
+const backend = { name: "--backend", enum: ["grok", "ssh"] };
+const profile = { name: "--profile", enum: ["gauntlet", "shell"] };
+
+test("parseSchema picks the launch command the installed sortie has", () => {
+  // sortie 0.17: run's profile is a positional; doctor --profile carries the list.
+  const run = { version: "0.17.0", commands: [{ name: "run", args: [backend, { name: "PROFILE" }] }, { name: "doctor", args: [backend, profile] }] };
+  expect(parseSchema(run)).toEqual({ version: "0.17.0", launch: "run", profiles: ["gauntlet", "shell"], backends: ["grok", "ssh"] });
+  const up = { version: "0.16.0", commands: [{ name: "up", args: [backend, profile] }, { name: "doctor", args: [backend, profile] }] };
+  expect(parseSchema(up)).toEqual({ version: "0.16.0", launch: "up", profiles: ["gauntlet", "shell"], backends: ["grok", "ssh"] });
+});
+
+test("parseSchema fails loudly without a launch command or its enums", () => {
+  expect(() => parseSchema({ version: "1", commands: [{ name: "ls" }] })).toThrow("no run or up command");
+  expect(() => parseSchema({ commands: [{ name: "up", args: [backend, profile] }] })).toThrow("no version");
+  expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [backend] }] })).toThrow("doctor has no --profile enum");
+  expect(() => parseSchema({ version: "1", commands: [{ name: "up", args: [profile] }] })).toThrow("up has no --backend enum");
 });

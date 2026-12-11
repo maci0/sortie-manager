@@ -352,7 +352,8 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           } catch (e) {
             return bad(e instanceof LaunchError ? e.message : "launch spec is not JSON");
           }
-          // Always detached: closing the tab must not interrupt `up`, which would roll the launch back.
+          // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
+          // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
           data = { kind: "term", argv: [...spec.argv.slice(0, 1), "--detach", ...spec.argv.slice(1)], cwd: spec.cwd, cols, rows, keepOnClose: true };
         } else if (url.pathname === "/ws/term") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
