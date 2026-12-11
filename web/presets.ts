@@ -19,10 +19,23 @@ function isPreset(v: unknown): v is Preset {
   return typeof f.keep === "boolean" && PRESET_TEXT_FIELDS.every((k) => typeof f[k] === "string");
 }
 
+/** Invisible format characters and lone surrogates cannot be part of a preset identity: they
+ * render as nothing, so two visibly identical names would stay distinct stored values.
+ * ZWJ/ZWNJ stay allowed for scripts that need them inside a word. */
+function hasInvisibleOrLone(name: string): boolean {
+  for (const ch of name) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp >= 0xd800 && cp <= 0xdfff) return true;
+    if ((cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x2064) || (cp >= 0x206a && cp <= 0x206f) || cp === 0xfeff) return true;
+    if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return true;
+  }
+  return false;
+}
+
 export function validName(name: string): boolean {
   // Length counts code points, not UTF-16 units: an astral character is one character.
   const n = [...name.normalize("NFC")].length;
-  return name.trim() === name && n > 0 && n <= MAX_PRESET_NAME;
+  return name.trim() === name && n > 0 && n <= MAX_PRESET_NAME && !hasInvisibleOrLone(name);
 }
 
 /** The stored form of a name: NFC, so lookups by any spelling of the same word agree. */

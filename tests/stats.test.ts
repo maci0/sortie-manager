@@ -65,6 +65,11 @@ test("frames split on @@end and keep a partial tail for the next read", () => {
   expect(splitFrames(rest + second.slice(cut)).frames).toHaveLength(1);
 });
 
+test("CRLF pairs normalize to LF; a lone CR is content, not a line break", () => {
+  const { frames } = splitFrames("@@x\r\nline1\rline2\n@@end\n");
+  expect(frames[0]!.get("x")).toEqual(["line1\rline2"]);
+});
+
 test("first sample has no rates; the second has them from counter deltas", () => {
   const [fa, fb] = splitFrames(first + second).frames;
   const a = parseSample(fa!, null, 4);

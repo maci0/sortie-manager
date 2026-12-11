@@ -1,6 +1,7 @@
 /** One script per custom profile in the profiles directory. Launch with `sortie up --profile-file`. */
 import { mkdir, readdir, rm, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
+import { hasLoneSurrogate } from "./text.ts";
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Windows reserves these device names (with any extension) as files on every directory. */
@@ -46,6 +47,8 @@ export async function saveProfile(dir: string, name: string, script: unknown): P
   if (typeof script !== "string") throw new ProfileError("script must be text");
   if (Buffer.byteLength(script) > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
   if (!script.startsWith("#!")) throw new ProfileError("script must start with a #! line (sortie runs it directly)");
+  // A lone surrogate or NUL would be rewritten or truncated on write: reject instead of storing different bytes than validated.
+  if (hasLoneSurrogate(script) || script.includes("\u0000")) throw new ProfileError("script contains a lone surrogate or NUL character");
   // LF only: a CRLF shebang line fails to exec on the Linux machines profiles run on.
   const lf = script.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   await mkdir(dir, { recursive: true, mode: 0o700 });

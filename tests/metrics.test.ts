@@ -75,6 +75,15 @@ x{machine="20261211-122115",repo="o/a",a="1"} 7
 `);
 });
 
+test("label values escape CR, fold to NFC, and replace lone surrogates: one spelling per repo", () => {
+  const page: Page = new Map();
+  addPage(page, "# TYPE m gauge\nm 1\n", { machine: "20261211-122115", repo: "cafe\u0301" });
+  expect(render(page)).toBe("# TYPE m gauge\nm{machine=\"20261211-122115\",repo=\"caf\u00e9\"} 1\n");
+  const page2: Page = new Map();
+  addPage(page2, "# TYPE m gauge\nm 1\n", { machine: "x", repo: "a\rb\ud800c" });
+  expect(render(page2)).toContain('repo="a\\rb\uFFFDc"');
+});
+
 test("token readings: a failed scrape forgets them, a scrape that finished late is dropped", () => {
   const r = addReading(addReading([], 0, 100, 600_000), 60_000, 700, 600_000);
   expect(ratePerS(r, 60_000)).toBe(10);

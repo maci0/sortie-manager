@@ -1,9 +1,10 @@
 import type { Config } from "./config.ts";
-import { tailChars } from "./text.ts";
+import { headChars, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
 const CALL_TIMEOUT_MS = 10 * 60_000;
 const STDERR_TAIL_BYTES = 4096;
+const PROTOCOL_PREVIEW_CHARS = 200;
 
 export type SortieOk = { ok: true; data: unknown };
 export type SortieErr = { ok: false; kind: string; message: string; exitCode: number };
@@ -54,7 +55,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
   try {
     return { ok: true, data: JSON.parse(stdout) as unknown };
   } catch {
-    return { ok: false, kind: "protocol", message: `sortie printed no JSON document: ${stdout.slice(0, 200) || "(empty output)"}`, exitCode };
+    return { ok: false, kind: "protocol", message: `sortie printed no JSON document: ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode };
   }
 }
 

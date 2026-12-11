@@ -63,6 +63,7 @@ export function probeScript(profile: string, id: string): string | null {
         `echo @@worktree; git status --short 2>/dev/null | head -n ${GIT_STATUS_LINES};`,
         // Match command names. Searching args also matched paths containing "gauntlet".
         `echo @@processes; ps -o pid,etimes,args -C gauntlet,microagent 2>/dev/null | tail -n +2 | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
+        // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headChars in parseProbe).
       ].join(" ");
       break;
     case "k0s":
@@ -194,7 +195,9 @@ function resultCard(line: string | undefined): Card | null {
 export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];
-  const get = (k: string) => (k === "processes" ? (s.get(k) ?? []).map(redact) : (s.get(k) ?? []));
+  // Remote `cut -c` counts bytes under a C locale: re-cut here so no displayed line ends mid-character.
+  const psLimit = profile === "blender" ? 300 : PS_ARGS_CHARS;
+  const get = (k: string) => (k === "processes" ? (s.get(k) ?? []).map((l) => headChars(redact(l), psLimit)) : (s.get(k) ?? []));
   const cards: Card[] = [];
   const exit = get("exit")[0];
   if (s.has("exit")) {

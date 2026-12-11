@@ -54,6 +54,18 @@ test("journal stats count timeout, skipped and other outcomes, and a review ende
   expect(s.tokPerAgentS).toBeCloseTo(61000 / 400);
 });
 
+test("NFC and NFD spellings of one agent total together; a lone surrogate agent is replacement-char data", () => {
+  const lines = [
+    ev({ ev: "review_end", ts: iso(0), review: "r1", agent: "cafe\u0301", attempt: 1, status: "ok", elapsed_s: 10, tokens: 100 }),
+    ev({ ev: "review_end", ts: iso(0), review: "r2", agent: "caf\u00e9", attempt: 1, status: "ok", elapsed_s: 10, tokens: 200 }),
+  ].join("\n");
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${lines}\n@@end\n`) as RunStats;
+  expect(Object.keys(s.byAgent)).toEqual(["caf\u00e9"]);
+  expect(s.byAgent["caf\u00e9"]).toEqual({ reviews: 2, tokens: 300 });
+  const lone = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a\ud800b", attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
+  expect(Object.keys(lone.byAgent)).toEqual(["a\uFFFDb"]);
+});
+
 test("a machine with no journal yet reports zero work and no agent rate", () => {
   const s = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`) as RunStats;
   expect([s.started, s.reviews, s.tokPerAgentS, s.linesAdded]).toEqual([null, 0, null, null]);

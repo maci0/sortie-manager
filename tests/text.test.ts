@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { headChars, tailChars, truncateUtf8 } from "../src/text.ts";
+import { hasLoneSurrogate, headChars, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
 
 const SMILE = "\u{1f600}"; // one code point, two UTF-16 units, four UTF-8 bytes
 
@@ -10,6 +10,31 @@ test("tails and heads never split a surrogate pair", () => {
   expect(headChars(`ab${SMILE}cd`, 3)).toBe("ab");
   expect(headChars(`ab${SMILE}cd`, 4)).toBe(`ab${SMILE}`);
   expect(headChars(`ab${SMILE}cd`, 6)).toBe(`ab${SMILE}cd`);
+});
+
+test("cuts never split a grapheme cluster, only drop the partial cluster whole", () => {
+  const flag = "\u{1F1FA}\u{1F1F8}"; // regional pair: 2 code points, 4 UTF-16 units, one grapheme
+  expect(headChars(flag + "x", 2)).toBe("");
+  expect(headChars(flag + "x", 4)).toBe(flag);
+  expect(tailChars("x" + flag, 2)).toBe("");
+  expect(tailChars("e\u0301x", 1)).toBe("x");
+  expect(tailChars("ae\u0301", 1)).toBe(""); // the combining cluster is dropped whole, never left bare
+  expect(headChars("e\u0301x", 1)).toBe("");
+  const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+  expect(headChars(family + "x", 2)).toBe("");
+  expect(tailChars("x" + family, 2)).toBe("");
+  expect(headChars("ab", 0)).toBe("");
+  expect(tailChars("ab", 0)).toBe("");
+  expect(truncateUtf8("ab", 0)).toBe("");
+  expect(truncateUtf8("ab", -1)).toBe("");
+});
+
+test("lone surrogates are detected and replaced, never passed through a cut unchanged", () => {
+  expect(hasLoneSurrogate("\ud800")).toBe(true);
+  expect(hasLoneSurrogate("\udc00")).toBe(true);
+  expect(hasLoneSurrogate("\u{1f600}")).toBe(false);
+  expect(replaceLoneSurrogates("a\ud800b\u{1f600}c")).toBe("a\uFFFDb\u{1f600}c");
+  expect(truncateUtf8("\ud800x", 10)).toBe("\uFFFDx");
 });
 
 test("utf8 truncation drops an incomplete sequence instead of emitting replacement characters", () => {

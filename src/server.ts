@@ -102,7 +102,7 @@ async function body(req: Request): Promise<unknown> {
   // Bytes, not UTF-16 units: "é" × 300k is 300k units but 600k bytes of body.
   const reader = req.body?.getReader();
   if (!reader) return {};
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let text = "";
   let bytes = 0;
   for (;;) {
@@ -113,10 +113,20 @@ async function body(req: Request): Promise<unknown> {
       await reader.cancel().catch(() => {});
       throw new LaunchError("request body too large");
     }
-    text += decoder.decode(value, { stream: true });
+    try {
+      text += decoder.decode(value, { stream: true });
+    } catch {
+      await reader.cancel().catch(() => {});
+      throw new LaunchError("request body is not valid UTF-8");
+    }
   }
-  text += decoder.decode();
+  try {
+    text += decoder.decode();
+  } catch {
+    throw new LaunchError("request body is not valid UTF-8");
+  }
   if (!text) return {};
+  if (text.startsWith("\uFEFF")) throw new LaunchError("request body is not JSON");
   try {
     return JSON.parse(text) as unknown;
   } catch {
@@ -645,7 +655,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           d.proc = vnc;
           let stderr = "";
           void (async () => {
-            for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream())) stderr = (stderr + chunk).slice(-STDERR_KEEP);
+            for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream())) stderr = tailChars(stderr + chunk, STDERR_KEEP);
           })().catch((e) => logLine("error", "desktop stderr read failed", { id: d.id, ...errFields(e) }));
           void (async () => {
             try {

@@ -3,6 +3,7 @@
  * labels and merge pages by metric family, as Prometheus exposition requires.
  */
 import { SESSION_ID } from "./sortie.ts";
+import { replaceLoneSurrogates } from "./text.ts";
 
 /** gauntlet's scrape port when the run's env file sets none (the OpenTelemetry Prometheus exporter default). */
 const GAUNTLET_METRICS_PORT = 9464;
@@ -51,7 +52,7 @@ function parseSample(line: string): Sample | null {
 export type Family = { help?: string; type?: string; samples: string[] };
 export type Page = Map<string, Family>;
 
-const escapeLabel = (v: string) => v.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n");
+const escapeLabel = (v: string) => replaceLoneSurrogates(v.normalize("NFC")).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
 
 /**
  * Merge one machine's page into `into`. Drop invalid exposition lines and rename existing
@@ -93,7 +94,7 @@ export function render(page: Page): string {
   const out: string[] = [];
   for (const [name, f] of page) {
     if (!f.samples.length) continue;
-    if (f.help !== undefined) out.push(`# HELP ${name} ${f.help}`);
+    if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(f.help).replaceAll("\r", " ").replaceAll("\n", " ")}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
     out.push(...f.samples);
   }

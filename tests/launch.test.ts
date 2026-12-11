@@ -26,9 +26,15 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
     expect(() => launchArgv({ dir, backend: "provider", provider: "Bad Name" }, s)).toThrow("lowercase");
     expect(() => launchArgv({ dir, profile: "shell", profileFile: import.meta.path }, s)).toThrow("not both");
     expect(() => launchArgv({ dir, profileFile: "relative.sh" }, s)).toThrow("absolute");
-    expect(() => launchArgv({ dir, message: "a\u001bb" }, s)).toThrow("control characters");
-    expect(() => launchArgv({ dir, message: "a\u0085b" }, s)).toThrow("control characters"); // C1 NEL
-    expect(() => launchArgv({ dir, message: "bad\ud800" }, s)).toThrow("control characters"); // lone surrogate from JSON "\ud800"
+    expect(() => launchArgv({ dir, message: "a\u001bb" }, s)).toThrow("control or invisible characters");
+    expect(() => launchArgv({ dir, message: "a\u0085b" }, s)).toThrow("control or invisible characters"); // C1 NEL
+    expect(() => launchArgv({ dir, message: "bad\ud800" }, s)).toThrow("control or invisible characters"); // lone surrogate from JSON "\ud800"
+    expect(() => launchArgv({ dir, message: "a\u200bb" }, s)).toThrow("control or invisible characters"); // zero-width space
+    expect(() => launchArgv({ dir, backend: "ssh", host: "a\u200bb", profile: "shell" }, s)).toThrow("control or invisible characters");
+    expect(() => launchArgv({ dir, message: "a\u202eb" }, s)).toThrow("control or invisible characters"); // bidi override
+    expect(() => launchArgv({ dir, args: ["a\ufeffb"] }, s)).toThrow("control or invisible characters"); // BOM/ZWNBSP inside a value
+    // ZWJ/ZWNJ stay allowed: scripts that need them inside a word are not controls.
+    expect(launchArgv({ dir, profile: "shell", message: "a\u200db" }, s).argv.join(" ")).toContain("a\u200db");
     expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");
     expect(() => launchArgv(null, s)).toThrow("JSON object");
   }

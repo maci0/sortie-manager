@@ -10,13 +10,19 @@ const MAX_FIELD = 4096;
 const MAX_ARGS = 64;
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/; // sortie's provider name rule
 const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
-/** C0/C1 controls and lone surrogates. Spawn encodes a lone surrogate as U+FFFD, silently
+/** C0/C1 controls, lone surrogates, and invisible format characters (U+200B-U+200F, U+202A-U+202E,
+ * U+2060-U+2064, U+206A-U+206F, U+FEFF). Spawn encodes a lone surrogate as U+FFFD, silently
  * rewriting the value validated here; JSON "\ud800" reaches this check as a lone surrogate,
- * which for..of yields as a single code point in D800-DFFF. */
+ * which for..of yields as a single code point in D800-DFFF. Invisibles are rejected outright:
+ * they carry no display width, so a host or message showing one value while sortie receives
+ * another cannot be told apart by eye. ZWJ/ZWNJ (U+200C/U+200D) stay allowed for scripts that
+ * need them inside a word; they change no identity at a boundary.
+ * Every field here is an identity or a single argv token, never free prose. */
 function hasControlOrLoneSurrogate(v: string): boolean {
   for (const ch of v) {
     const cp = ch.codePointAt(0) ?? 0;
     if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff)) return true;
+    if ((cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x2064) || (cp >= 0x206a && cp <= 0x206f) || cp === 0xfeff) return true;
   }
   return false;
 }
@@ -45,7 +51,7 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
   if (typeof v !== "string") throw new LaunchError(`${name} must be text`);
   // Code points, not UTF-16 units: an astral character is one character, counted once.
   if ([...v].length > MAX_FIELD) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
-  if (hasControlOrLoneSurrogate(v)) throw new LaunchError(`${name} contains control characters`);
+  if (hasControlOrLoneSurrogate(v)) throw new LaunchError(`${name} contains control or invisible characters`);
   return v;
 }
 

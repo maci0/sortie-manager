@@ -5,6 +5,7 @@
  */
 import { SESSION_ID } from "./sortie.ts";
 import { splitFrames } from "./stats.ts";
+import { replaceLoneSurrogates } from "./text.ts";
 
 /** Newest review events kept per machine: bounds one probe's transfer. */
 const MAX_EVENTS = 5000;
@@ -135,7 +136,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       }
       if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + e.ins;
       if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + e.del;
-      const a = (st.byAgent[typeof e.agent === "string" && e.agent ? e.agent : "unknown"] ??= { reviews: 0, tokens: 0 });
+      // Agent names are identities: one NFC form, so NFD and NFC spellings of one agent total together.
+      const a = (st.byAgent[replaceLoneSurrogates((typeof e.agent === "string" && e.agent ? e.agent : "unknown").normalize("NFC"))] ??= { reviews: 0, tokens: 0 });
       a.reviews++;
       a.tokens += t;
       const at = Date.parse(typeof e.ts === "string" ? e.ts : "") / 1000;
@@ -177,7 +179,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + r.linesAdded;
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + r.linesRemoved;
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
-      const t = (f.byAgent[agent] ??= { reviews: 0, tokens: 0 });
+      const t = (f.byAgent[agent.normalize("NFC")] ??= { reviews: 0, tokens: 0 });
       t.reviews += numOf(a?.reviews);
       t.tokens += numOf(a?.tokens);
     }

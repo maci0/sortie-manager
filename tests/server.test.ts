@@ -185,6 +185,24 @@ test("a body over the byte limit is refused in bytes, not UTF-16 units", async (
   expect(((await r.json()) as { error: { message: string } }).error.message).toBe("request body too large");
 });
 
+test("a body that is not valid UTF-8, or carries a BOM, is refused instead of silently mangled", async () => {
+  const bad = new Uint8Array([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
+  const r1 = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: bad });
+  expect(r1.status).toBe(400);
+  expect(((await r1.json()) as { error: { message: string } }).error.message).toBe("request body is not valid UTF-8");
+  const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(JSON.stringify({ script: "#!\n" }))]);
+  const r2 = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: bom });
+  expect(r2.status).toBe(400);
+  expect(((await r2.json()) as { error: { message: string } }).error.message).toBe("request body is not JSON");
+});
+
+test("a profile script with a lone surrogate or NUL is refused, not stored rewritten", async () => {
+  for (const script of ["#!\nbad\ud800\n", "#!\na\u0000b\n"]) {
+    const r = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: JSON.stringify({ script }) });
+    expect(r.status).toBe(400);
+  }
+});
+
 test("kill takes one validated pid and reports the machine's refusal", async () => {
   const kill = (b: unknown) => fetch(`${base}/api/sessions/20261211-122115/kill`, { method: "POST", headers: { ...authed, origin: base }, body: JSON.stringify(b) });
   for (const pid of [1, 0, -5, 1.5, "4242", "1; rm -rf /", 4194305, undefined]) expect((await kill({ pid })).status).toBe(400);

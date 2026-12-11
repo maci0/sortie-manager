@@ -51,6 +51,16 @@ test("error tails and card cuts never end in a lone surrogate", () => {
   expect([...line].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
 });
 
+test("a process line cut by the remote byte cut is re-cut without a split cluster or lone surrogate", () => {
+  const smile = "\u{1f600}";
+  // 199 ASCII + emoji straddling the 200-char re-cut: the grapheme is dropped whole.
+  const cards = parseProbe("gauntlet", `@@processes\n${"a".repeat(199)}${smile}tail\n@@end\n`);
+  const line = cards.find((c) => c.title === "Agents");
+  const text = line && line.kind === "lines" ? line.lines[0]! : "";
+  expect([...text].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
+  expect(text).not.toContain(smile);
+});
+
 test("an incomplete answer is named, not rendered as empty cards", () => {
   expect(parseProbe("bench", "@@exit\n0\n")).toEqual([{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }]);
 });
