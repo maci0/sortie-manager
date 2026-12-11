@@ -24,7 +24,7 @@ export const COLORS = {
   panel: "#12203a",
   selection: "#3a1f4a",
   grid: "#1d3350",
-  rule: "#223a5c",
+  rule: "#5a7fa8",
   text: "#d7e2f0",
   dim: "#8fa4bf",
   cyan: "#4fd8e8",
@@ -32,7 +32,7 @@ export const COLORS = {
   amber: "#f0b43c",
   red: "#ff6b6b",
   green: "#5ad98f",
-  idle: "#4b5d75",
+  idle: "#7189a5",
 } as const;
 
 export const LAMP_COLOR: Record<Lamp, string> = {
@@ -181,6 +181,15 @@ export function pickMachine(L: Layout, x: number, y: number): string | null {
   return null;
 }
 
+/** Machine `steps` away from `current` in layout order (wraps); null when there are no machines. */
+export function stepMachine(L: Layout, current: string | null, steps: number): string | null {
+  const ids = [...L.machines.keys()];
+  if (!ids.length) return null;
+  const at = current ? ids.indexOf(current) : -1;
+  const next = at < 0 ? (steps < 0 ? ids.length - 1 : 0) : (at + steps + ids.length) % ids.length;
+  return ids[next] ?? null;
+}
+
 /** Cubic link with horizontal tangents at both ends, sampled into `steps + 1` points. */
 export function link(a: Point, b: Point, steps: number): Point[] {
   const n = Number.isFinite(steps) ? Math.max(1, Math.floor(steps)) : 1;
@@ -250,6 +259,8 @@ export interface TopologyView {
   readonly renderer: string;
   render(g: Graph): void;
   onPick(cb: (id: string) => void): void;
+  /** Mark `id` as keyboard-focused so the drawing shows where focus is; both renderers. */
+  onFocus?(id: string | null): void;
   dispose(): void;
 }
 

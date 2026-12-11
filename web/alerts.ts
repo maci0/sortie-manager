@@ -148,7 +148,7 @@ export class Activity {
         b.type = "button";
         b.append(...entry(l));
         b.disabled = !present.has(l.event.id);
-        b.title = b.disabled ? "no longer in the fleet" : "select this machine";
+        if (b.disabled) b.setAttribute("aria-label", `${l.event.name}: ${describe(l.event)}, no longer in the fleet`);
         b.addEventListener("click", () => this.select(l.event.id));
         const li = document.createElement("li");
         li.append(b);
@@ -181,6 +181,7 @@ function entry({ at, event }: Logged): Node[] {
   time.textContent = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   const lamp = document.createElement("span");
   lamp.className = event.kind === "disappeared" ? "lamp" : `lamp ${event.to}`;
+  lamp.setAttribute("aria-hidden", "true");
   const name = document.createElement("span");
   name.className = "activity-name";
   name.textContent = event.name;

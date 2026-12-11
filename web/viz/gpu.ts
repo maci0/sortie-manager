@@ -99,6 +99,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   let graph: Graph | null = null;
   let L: Layout | null = null;
   let pick: ((id: string) => void) | null = null;
+  let focused: string | null = null;
 
   // Share materials by colour to reuse compiled shaders across nodes and rebuilds.
   const shared = new Map<string, Material>();
@@ -166,8 +167,11 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
         const sel = m.id === g.selected;
         const hex = LAMP_COLOR[m.lamp];
         if (!dense || sel) wire(b, mp, sel ? COLORS.magenta : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? "route" : "idle") : null);
-        if (sel) { // selection ring behind the dot, as potato strokes one
-          disc(mp, dot * 2.2, COLORS.magenta, 0.8);
+        if (m.id === focused) {
+          disc(mp, dot * 2.2 + 4, COLORS.amber, 0.7);
+          disc(mp, dot * 2.2 + 1.5, COLORS.night, 0.75);
+        }
+        if (sel) { disc(mp, dot * 2.2, COLORS.magenta, 0.8);
           disc(mp, dot * 1.9, COLORS.night, 0.9);
         }
         disc(mp, sel ? dot * 1.3 : dot, hex, 1);
@@ -224,6 +228,11 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     },
     onPick(cb) {
       pick = cb;
+    },
+    onFocus(id) {
+      if (focused === id) return;
+      focused = id;
+      rebuild();
     },
     dispose() {
       r.setAnimationLoop(null);

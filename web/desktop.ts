@@ -15,9 +15,12 @@ const NOVNC_URL = "/novnc/core/rfb.js";
 export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean): () => void {
   const note = document.createElement("p");
   note.className = "desktop-note";
+  note.setAttribute("role", "status");
   note.textContent = "connecting";
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
+  screen.setAttribute("role", "img");
+  screen.setAttribute("aria-label", thumbnail ? `Live desktop preview of machine ${id}; open it for control` : `Desktop of machine ${id}`);
   let rfb: RFB | null = null;
   let disposed = false;
   // Bumped on every connect and on dispose: a late import or a stale client's events belong to a dead attempt.

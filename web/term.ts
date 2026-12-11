@@ -45,6 +45,21 @@ export class Dock {
   ) {
     loadXtermCss();
     toggle.addEventListener("click", () => this.fold(!root.classList.contains("folded")));
+    // APG tabs: arrows/Home/End move and activate; roving tabindex keeps one tab stop.
+    this.tablist.addEventListener("keydown", (e) => {
+      const keys = [...this.tabs.keys()];
+      const cur = keys.findIndex((k) => this.tabs.get(k)?.tab.querySelector(".tab-select")?.getAttribute("aria-selected") === "true");
+      if (cur < 0 || !keys.length) return;
+      let next: number | undefined;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") next = keys[(cur + 1) % keys.length];
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = keys[(cur - 1 + keys.length) % keys.length];
+      else if (e.key === "Home") next = keys[0];
+      else if (e.key === "End") next = keys[keys.length - 1];
+      if (next === undefined) return;
+      e.preventDefault();
+      this.activate(next);
+      this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select")?.focus();
+    });
   }
 
   private fold(on: boolean) {
@@ -65,8 +80,12 @@ export class Dock {
     select.type = "button";
     select.className = "tab-select";
     select.setAttribute("role", "tab");
+    select.id = `tab-${n}`;
     select.setAttribute("aria-controls", pane.id);
+    select.setAttribute("aria-labelledby", `tab-${n}`);
     select.textContent = title;
+    pane.setAttribute("aria-labelledby", `tab-${n}`);
+    pane.tabIndex = -1;
     const close = document.createElement("button");
     close.type = "button";
     close.className = "close";
@@ -98,7 +117,7 @@ export class Dock {
     let dispose = () => {};
     const { n, pane, entry } = this.addTab(title, () => dispose());
 
-    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000 });
+    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
@@ -160,7 +179,9 @@ export class Dock {
   private activate(n: number) {
     for (const [k, t] of this.tabs) {
       t.pane.hidden = k !== n;
-      t.tab.querySelector(".tab-select")?.setAttribute("aria-selected", String(k === n));
+      const sel = t.tab.querySelector<HTMLElement>(".tab-select");
+      sel?.setAttribute("aria-selected", String(k === n));
+      sel?.setAttribute("tabindex", k === n ? "0" : "-1");
     }
     requestAnimationFrame(() => this.tabs.get(n)?.shown());
   }
@@ -168,12 +189,18 @@ export class Dock {
   private close(n: number) {
     const t = this.tabs.get(n);
     if (!t) return;
+    const hadFocus = t.tab.contains(document.activeElement) || t.pane.contains(document.activeElement);
     t.dispose();
     t.tab.remove();
     t.pane.remove();
     this.tabs.delete(n);
     const next = [...this.tabs.keys()].pop();
-    if (next === undefined) this.root.classList.remove("open");
-    else this.activate(next);
+    if (next === undefined) {
+      this.root.classList.remove("open");
+      this.toggle.focus();
+    } else {
+      this.activate(next);
+      if (hadFocus) this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select")?.focus();
+    }
   }
 }

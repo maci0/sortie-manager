@@ -11,15 +11,17 @@
 <script type="module" src="./app.ts"></script>
 </head>
 <body>
+<a class="skip-link" href="#fleet-filter">Skip to fleet filter</a>
+<a class="skip-link" href="#machine-title">Skip to machine detail</a>
 <header class="bar">
   <h1 class="mark">sortie <span>manager</span></h1>
-  <p class="fleet-count" id="fleet-count" aria-live="polite">reading the fleet</p>
-  <nav class="bar-actions" aria-label="Fleet actions">
+  <p class="fleet-count" id="fleet-count">reading the fleet</p>
+  <div class="bar-actions" role="group" aria-label="Fleet actions">
     <button type="button" class="primary" id="open-launch">Launch</button>
     <button type="button" id="open-profiles">Profiles</button>
     <button type="button" id="open-doctor">Preflight</button>
     <button type="button" id="prune">Prune</button>
-  </nav>
+  </div>
   <fieldset class="render-mode">
     <legend>Graphics</legend>
     <label><input type="radio" name="render" value="auto"> Full</label>
@@ -31,14 +33,15 @@
 <main class="deck">
   <section class="fleet" aria-labelledby="fleet-title">
     <h2 id="fleet-title" class="visually-hidden">Fleet</h2>
-    <div class="state-chips" id="state-chips" role="group" aria-label="Show only one machine state">
+    <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
       <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running"></span><span class="n">0</span> running</button>
       <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution"></span><span class="n">0</span> finished or unknown</button>
       <button type="button" data-lamp="failed" aria-pressed="false" title="Failed, or the provider refused to start it"><span class="lamp failed"></span><span class="n">0</span> failed</button>
       <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle"></span><span class="n">0</span> stopped</button>
     </div>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
-    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" placeholder="Filter: repo, profile, backend, host, id   ( / )">
+    <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over repo, profile, backend, branch, host and id. Press slash to jump here, Escape to clear.</span>
+    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" placeholder="Filter: repo, profile, backend, host, id   ( / )">
     <div class="fleet-tools">
       <label>Group <select id="fleet-group">
         <option value="none">none</option>
@@ -84,14 +87,14 @@
       <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
     </div>
     <p class="status-line" id="totals-note" role="status"></p>
-    <div id="topology" class="topology" role="img" aria-label="This computer, each backend, and every machine it reaches"></div>
+    <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Enter to select. Every machine is also in the fleet list."></div>
     <p class="topo-tip" id="topo-tip" hidden></p>
   </section>
 
   <section class="machine" id="machine" aria-labelledby="machine-title">
     <header class="machine-head">
       <div class="machine-name">
-        <h2 id="machine-title">Fleet summary</h2>
+        <h2 id="machine-title" tabindex="-1">Fleet summary</h2>
         <p class="hint" id="machine-hint">Pick a machine in the fleet or on the map for its detail, or launch one.</p>
       </div>
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
@@ -116,7 +119,7 @@
       <div class="cards" id="profile-cards"></div>
 
       <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state" role="status">connecting</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
-      <div class="scope" id="scope">
+      <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart">
         <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
         <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>
         <div class="scope-row" data-chart="net"><span class="scope-name">Network</span><span class="scope-value" id="v-net">n/a</span></div>
@@ -156,7 +159,7 @@
   <div class="panes" id="panes"></div>
 </section>
 
-<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
 <dialog id="confirm" aria-labelledby="confirm-title">
   <form method="dialog">
@@ -169,9 +172,9 @@
   </form>
 </dialog>
 
-<dialog id="launch">
+<dialog id="launch" aria-labelledby="launch-title">
   <form method="dialog" id="launch-form">
-    <h2>Launch a machine</h2>
+    <h2 id="launch-title">Launch a machine</h2>
     <div class="row">
       <label>Preset <select id="launch-preset"></select></label>
       <button type="button" id="preset-save">Save as preset</button>
@@ -191,7 +194,7 @@
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
     <label data-script-only>Env file <input name="envFile" placeholder="/home/you/k0s.env" autocomplete="off"></label>
     <label data-script-only>Container image <input name="image" placeholder="optional" autocomplete="off"></label>
-    <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="no secrets: the provider reads this"></textarea></label>
+    <label data-cloud-only>Instructions for the cloud agent (no secrets: the provider reads this) <textarea name="message" rows="2"></textarea></label>
     <label>Profile arguments, one per line <textarea name="args" rows="3"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
@@ -205,14 +208,14 @@
   </form>
 </dialog>
 
-<dialog id="profiles">
+<dialog id="profiles" aria-labelledby="profiles-title">
   <form method="dialog" id="profiles-form">
-    <h2>Profiles</h2>
+    <h2 id="profiles-title">Profiles</h2>
     <p class="hint">Built in: <span id="builtin-profiles"></span>. Your scripts launch as the profile path (sortie 0.17 on) or with <code>--profile-file</code> (0.15, 0.16).</p>
     <div class="profiles-split">
       <ul id="custom-profiles" class="profile-list"></ul>
       <div class="profile-edit">
-        <label>Name <input name="name" pattern="[a-z0-9][a-z0-9\-]{0,39}" autocomplete="off"></label>
+        <label>Name (lowercase letters, digits and hyphens, up to 40 characters) <input name="name" pattern="[a-z0-9][a-z0-9\-]{0,39}" autocomplete="off"></label>
         <label>Script <textarea name="script" rows="16" spellcheck="false">#!/usr/bin/env bash
 set -euo pipefail
 </textarea></label>
@@ -227,16 +230,17 @@ set -euo pipefail
   </form>
 </dialog>
 
-<dialog id="doctor">
+<dialog id="doctor" aria-labelledby="doctor-title">
   <form method="dialog">
-    <h2>Preflight</h2>
+    <h2 id="doctor-title">Preflight</h2>
     <label>Checkout to check <input id="doctor-dir" placeholder="/home/you/src/project (optional)" autocomplete="off"></label>
     <div class="row">
       <label>Backend <select id="doctor-backend"></select></label>
       <label>Profile <select id="doctor-profile"></select></label>
       <button type="button" id="doctor-run" class="primary">Run checks</button>
     </div>
-    <ul id="doctor-checks" class="checks-list" aria-live="polite"></ul>
+    <p class="visually-hidden" id="doctor-status" role="status"></p>
+    <ul id="doctor-checks" class="checks-list"></ul>
     <div class="row end"><button value="close">Close</button></div>
   </form>
 </dialog>

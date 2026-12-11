@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dotRadius, hubCaption, lampOf, layout, pickMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
+import { dotRadius, hubCaption, lampOf, layout, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
 
 function fleet(n: number): Graph {
   const machines: MachineNode[] = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running", backend: i % 3 ? "grok" : "ssh host" }));
@@ -74,4 +74,15 @@ test("a grid with empty backends lays out no NaN hubs", () => {
   const small = layout({ machines: [], selected: null, activity: null }, W, H);
   expect(small.backends.size).toBe(0);
   expect(Number.isFinite(small.local.x) && Number.isFinite(small.local.y)).toBe(true);
+});
+
+test("stepMachine walks layout order and wraps for keyboard use", () => {
+  const L = layout(fleet(3), W, H);
+  const ids = [...L.machines.keys()];
+  expect(stepMachine(L, null, 1)).toBe(ids[0] ?? "");
+  expect(stepMachine(L, null, -1)).toBe(ids[ids.length - 1] ?? "");
+  expect(stepMachine(L, ids[0] ?? "", 1)).toBe(ids[1] ?? "");
+  expect(stepMachine(L, ids[0] ?? "", -1)).toBe(ids[ids.length - 1] ?? "");
+  expect(stepMachine(L, "gone", 1)).toBe(ids[0] ?? "");
+  expect(stepMachine(layout(fleet(0), W, H), null, 1)).toBeNull();
 });

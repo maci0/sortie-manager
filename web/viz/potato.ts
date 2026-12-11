@@ -23,6 +23,7 @@ export class PotatoTopology implements TopologyView {
   private graph: Graph | null = null;
   private layout: Layout | null = null;
   private pick: ((id: string) => void) | null = null;
+  private focused: string | null = null;
 
   constructor(host: HTMLElement) {
     host.append(this.canvas);
@@ -37,6 +38,12 @@ export class PotatoTopology implements TopologyView {
 
   onPick(cb: (id: string) => void) {
     this.pick = cb;
+  }
+
+  onFocus(id: string | null) {
+    if (this.focused === id) return;
+    this.focused = id;
+    if (this.graph) this.render(this.graph);
   }
 
   render(g: Graph) {
@@ -77,6 +84,15 @@ export class PotatoTopology implements TopologyView {
         ctx.beginPath();
         ctx.arc(mp.x, mp.y, sel ? dot * 1.3 : dot, 0, 2 * Math.PI);
         ctx.fill();
+        if (m.id === this.focused) {
+          ctx.strokeStyle = COLORS.amber;
+          ctx.lineWidth = 2;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.arc(mp.x, mp.y, dot * 2.2 + 4, 0, 2 * Math.PI);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
         if (sel) {
           ctx.strokeStyle = COLORS.magenta;
           ctx.lineWidth = 1.5;

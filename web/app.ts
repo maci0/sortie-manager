@@ -4,7 +4,7 @@ import "@fontsource/b612-mono/400.css";
 import { breakdown, head, type Breakdown } from "./dashboard.ts";
 import type { Dock } from "./term.ts";
 import { Activity, troubles } from "./alerts.ts";
-import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
+import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, stepMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, presetName, savePreset, type PresetForm } from "./presets.ts";
 import type { FleetStats, RunStats } from "./gauntlet.ts";
@@ -183,8 +183,14 @@ function localTime(iso: string): string {
 }
 const age = (iso: string) => (since(iso) === na ? na : `${since(iso)} ago`);
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e: HTMLElementTagNameMap[K] = Object.assign(document.createElement(tag), props);
+type ElProps<K extends keyof HTMLElementTagNameMap> = Partial<HTMLElementTagNameMap[K]> & Record<`aria-${string}`, string>;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps<K> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const e: HTMLElementTagNameMap[K] = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("aria-")) e.setAttribute(k, String(v));
+    else Object.assign(e, { [k]: v });
+  }
   e.append(...kids);
   return e;
 }
@@ -199,6 +205,7 @@ function ask(title: string, text: string, okLabel: string, danger = false): Prom
   ok.className = danger ? "danger" : "primary";
   d.returnValue = "";
   d.showModal();
+  ok.focus();
   return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
 }
 
@@ -488,8 +495,9 @@ function fleetRow(i: Item): HTMLLIElement {
   const b = el("button", { type: "button", className: "pick" });
   b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
   b.dataset.id = i.id;
-  b.setAttribute("aria-current", String(i.id === selected));
-  b.append(
+  if (i.id === selected) b.setAttribute("aria-current", "true");
+  const state = el("span", { className: "visually-hidden" }, ` (${i.machine})`);
+  b.append(state, 
     el("span", { className: `lamp ${lamp}` }),
     el("span", { className: "repo" }, shortName(i)),
     // Show state in place of rate unless running.
@@ -536,11 +544,15 @@ function renderFleet() {
       if (!collapsed.has(name)) rows.push(...ms.map(fleetRow));
     }
   }
-  // Restore keyboard focus after each list rebuild.
-  const focus = document.activeElement instanceof HTMLElement && $("fleet").contains(document.activeElement) ? document.activeElement.dataset : null;
+  // Restore keyboard focus after each list rebuild, including the per-machine checkbox.
+  const focusEl = document.activeElement instanceof HTMLElement && $("fleet").contains(document.activeElement) ? document.activeElement : null;
+  const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id;
+  const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
+  const focusIsCheckbox = focusEl?.getAttribute("type") === "checkbox";
   $("fleet").replaceChildren(...(rows.length ? rows : [el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter." : "No machines. Launch one to start.")]));
-  if (focus?.id) $("fleet").querySelector<HTMLElement>(`.pick[data-id="${focus.id}"]`)?.focus();
-  else if (focus?.group !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focus.group)?.focus();
+  const restore = focusId ? $("fleet").querySelector<HTMLElement>(`.pick[data-id="${CSS.escape(focusId)}"]`) : undefined;
+  if (restore) (focusIsCheckbox ? restore.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]') : restore)?.focus();
+  else if (focusGroup !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focusGroup)?.focus();
   syncBulk();
   drawTopology();
   renderDashboard();
@@ -557,11 +569,12 @@ function breakdownRow(r: Breakdown, filterText: string): HTMLElement {
   const bar = el("span", { className: "stack" });
   for (const lamp of LAMP_ORDER) {
     if (!r.lamps[lamp]) continue;
-    const part = el("span", { className: lamp, title: `${r.lamps[lamp]} ${LAMP_NAME[lamp]}` });
+    const part = el("span", { className: lamp });
     part.style.flexGrow = String(r.lamps[lamp]);
     bar.append(part);
   }
-  const b = el("button", { type: "button", className: "dash-row", title: `Filter the fleet to ${filterText}` }, el("span", { className: "name" }, r.key), bar, el("span", { className: "num" }, String(r.total)));
+  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "name" }, r.key), bar, el("span", { className: "num" }, String(r.total)));
+  b.setAttribute("aria-label", `${r.key}, ${r.total} machines, filter the fleet to ${filterText}`);
   b.addEventListener("click", () => setFilter(filterText));
   return el("li", {}, b);
 }
@@ -577,7 +590,7 @@ function breakdownCard(title: string, rows: Breakdown[], filterOf: (key: string)
 
 /** Start-page machine row with lamp, name, figure and location. Click to open. */
 function machineRow(i: Item, figure: string): HTMLElement {
-  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: `lamp ${lampOf(i.machine)}` }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
+  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
   b.addEventListener("click", () => select(i.id));
   return el("li", {}, b);
 }
@@ -608,7 +621,7 @@ function wallCard(): HTMLElement {
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items.filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
     for (const i of running.slice(0, WALL_MAX)) {
-      const screen = el("div", { className: "wall-screen" });
+      const screen = el("div", { className: "wall-screen", role: "img", "aria-label": `Live desktop preview of ${shortName(i)}` });
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
       open.addEventListener("click", () => {
         select(i.id);
@@ -671,7 +684,7 @@ function syncBulk() {
   const all = $<HTMLInputElement>("check-all");
   all.checked = shown.length > 0 && shown.every((i) => checked.has(i.id));
   all.indeterminate = checked.size > 0 && !all.checked;
-  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "All shown";
+  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "Select all shown";
   $<HTMLButtonElement>("bulk-release").disabled = checked.size === 0;
   $<HTMLButtonElement>("bulk-pull").disabled = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet");
   const noneRunning = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet" && i.machine === "running");
@@ -817,7 +830,7 @@ function select(id: string) {
   selected = id;
   const i = current();
   if (!i) return;
-  $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, title: i.machine }), shortName(i));
+  $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
   $("machine-hint").textContent = [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   $("machine-body").hidden = false;
   $("machine-actions").hidden = false;
@@ -825,7 +838,10 @@ function select(id: string) {
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
   $("profile-title").textContent = `Profile: ${i.profile}`;
-  for (const b of $("fleet").querySelectorAll<HTMLButtonElement>(".pick")) b.setAttribute("aria-current", String(b.dataset.id === id));
+  for (const b of $("fleet").querySelectorAll<HTMLButtonElement>(".pick")) {
+    if (b.dataset.id === id) b.setAttribute("aria-current", "true");
+    else b.removeAttribute("aria-current");
+  }
   drawTopology();
   lastStatus = undefined;
   renderFacts();
@@ -920,7 +936,7 @@ function meter(fraction: number): HTMLElement {
 
 /** A plain proportion bar; `tone` is a `.bar-meter` modifier class. */
 function share(fraction: number, tone = ""): HTMLElement {
-  const m = el("span", { className: `bar-meter ${tone}` });
+  const m = el("span", { className: `bar-meter ${tone}`, "aria-hidden": "true" });
   const fill = el("span");
   const f = Number.isFinite(fraction) ? Math.min(100, Math.max(0, fraction * 100)) : 0;
   fill.style.width = `${f.toFixed(1)}%`;
@@ -979,7 +995,9 @@ function renderMetrics(m: Metrics) {
   $("v-disk").textContent = `read ${bytes(m.diskReadBps, "/s")}, write ${bytes(m.diskWriteBps, "/s")}`;
   $("cores").replaceChildren(
     ...m.corePct.map((c, i) => {
-      const box = el("div", { className: `core${c === null ? " missing" : ""}`, title: `core ${i}: ${pct(c)}` });
+      const box = el("div", { className: `core${c === null ? " missing" : ""}` });
+      box.setAttribute("role", "img");
+      box.setAttribute("aria-label", `core ${i}: ${pct(c)}`);
       if (c !== null) {
         const f = el("span");
         f.style.height = `${c.toFixed(0)}%`;
@@ -1062,7 +1080,8 @@ async function probe(id: string, profile: string) {
               bar.setAttribute("aria-valuemin", "0");
               bar.setAttribute("aria-valuemax", String(c.total));
               bar.setAttribute("aria-valuenow", String(c.done));
-              const fill = el("span");
+              bar.setAttribute("aria-label", c.label);
+              const fill = el("span", { "aria-hidden": "true" });
               fill.style.width = `${((100 * c.done) / Math.max(c.total, 1)).toFixed(1)}%`;
               bar.append(fill);
               card.append(bar, el("p", { className: "hint" }, c.label));
@@ -1232,7 +1251,9 @@ async function openLaunch() {
   fillPresets("");
   syncLaunchCount();
   setStatus("launch-status", "");
-  $<HTMLDialogElement>("launch").showModal();
+  const dialog = $<HTMLDialogElement>("launch");
+  dialog.showModal();
+  (form.elements.namedItem("dir") as HTMLInputElement).focus();
 }
 
 function launchSpec(f: HTMLFormElement): Record<string, unknown> {
@@ -1375,13 +1396,15 @@ async function openProfiles() {
           b.addEventListener("click", () => {
             (form.elements.namedItem("name") as HTMLInputElement).value = c.name;
             (form.elements.namedItem("script") as HTMLTextAreaElement).value = c.script;
-            setStatus("profile-status", c.path);
+            setStatus("profile-status", `${c.path}, loaded for editing`);
           });
           return el("li", {}, b);
         })
       : [el("li", { className: "hint" }, "No scripts yet.")]),
   );
-  $<HTMLDialogElement>("profiles").showModal();
+  const dialog = $<HTMLDialogElement>("profiles");
+  dialog.showModal();
+  (form.elements.namedItem("name") as HTMLInputElement).focus();
 }
 
 async function saveProfile(remove: boolean) {
@@ -1411,16 +1434,19 @@ async function runDoctor() {
     dir: $<HTMLInputElement>("doctor-dir").value.trim(),
   });
   const list = $("doctor-checks");
-  list.replaceChildren(el("li", { className: "hint" }, "checking"));
+  const announce = $("doctor-status");
+  announce.textContent = "checking";
+  list.replaceChildren(el("li", { className: "hint", "aria-hidden": "true" }, "checking"));
   try {
     const r = await api<{ ok: boolean; checks: { name: string; status: string; message: string | null }[] }>(`doctor?${q}`);
+    announce.textContent = r.checks.some((c) => c.status !== "ok") ? "some preflight checks need attention" : "all preflight checks passed";
     list.replaceChildren(
       ...r.checks.map((c) =>
         el(
           "li",
           {},
-          el("span", { className: `lamp ${c.status === "ok" ? "running" : c.status === "fail" ? "failed" : "caution"}`, title: c.status }),
-          el("span", {}, c.name),
+          el("span", { className: `lamp ${c.status === "ok" ? "running" : c.status === "fail" ? "failed" : "caution"}`, "aria-hidden": "true" }),
+          el("span", {}, `${c.status}: ${c.name}`),
           ...(c.message ? [el("span", { className: "message" }, c.message)] : []),
         ),
       ),
@@ -1490,6 +1516,38 @@ async function boot() {
   $("bulk-release").addEventListener("click", () => void bulk("release"));
   $("bulk-check").addEventListener("click", () => void bulk("check"));
   $("bulk-update").addEventListener("click", () => void bulk("update"));
+  // Keyboard on the map: arrows step through machines (layout order), Enter selects the focused one.
+  // Focus rests on the host; stepMachine walks the layout, and the tip names the machine. The detail
+  // pane is also reached with the "/" filter arrows or the fleet list; every machine stays there.
+  let topoFocus: string | null = null;
+  const topoHost = $("topology");
+  const topoName = (id: string | null) => {
+    const i = id ? items.find((x) => x.id === id) : undefined;
+    const tip = $("topo-tip");
+    tip.hidden = !i;
+    if (!i) return;
+    const rate = tokRate(i.id);
+    tip.textContent = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" \u00b7 ");
+    const box = topoHost.getBoundingClientRect();
+    tip.style.left = `${Math.max(0, Math.min(box.width / 2 - tip.offsetWidth / 2, box.width - tip.offsetWidth))}px`;
+    tip.style.top = "0.5rem";
+  };
+  const topoStep = (steps: number) => {
+    const r = topoHost.getBoundingClientRect();
+    if (!lastGraph) return;
+    const id = stepMachine(layout(lastGraph, r.width, r.height), topoFocus, steps);
+    if (!id) return;
+    topoFocus = id;
+    topo?.onFocus?.(id);
+    topoName(id);
+  };
+  topoHost.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); topoStep(1); }
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); topoStep(-1); }
+    else if (e.key === "Enter" && topoFocus) { e.preventDefault(); select(topoFocus); }
+  });
+  topoHost.addEventListener("focusout", () => { topoFocus = null; topo?.onFocus?.(null); $("topo-tip").hidden = true; });
+  topoHost.addEventListener("focus", () => { if (topoFocus) topo?.onFocus?.(topoFocus); });
   $("topology").addEventListener("mousemove", hoverTopology);
   $("topology").addEventListener("mouseleave", () => ($("topo-tip").hidden = true));
   // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
@@ -1538,7 +1596,11 @@ async function boot() {
   $("open-doctor").addEventListener("click", () => {
     fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), "grok");
     fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), "gauntlet");
-    $<HTMLDialogElement>("doctor").showModal();
+    const dialog = $<HTMLDialogElement>("doctor");
+    dialog.showModal();
+    $(
+      "doctor-dir",
+    ).focus();
   });
   $("doctor-run").addEventListener("click", () => void guard(runDoctor(), "doctor-checks"));
   $("prune").addEventListener("click", async () => {
@@ -1577,7 +1639,10 @@ async function guard(p: Promise<unknown>, statusId?: string) {
     await p;
   } catch (e) {
     console.error("sortie-manager: action failed", e);
-    if (statusId === "doctor-checks") $("doctor-checks").replaceChildren(el("li", { className: "status-line bad" }, (e as Error).message));
+    if (statusId === "doctor-checks") {
+      $("doctor-status").textContent = (e as Error).message;
+      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, (e as Error).message));
+    }
     else if (statusId) setStatus(statusId, (e as Error).message, "bad");
   }
 }
