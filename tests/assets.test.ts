@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assetResponse, type AssetCache } from "../src/assets.ts";
+import { assetResponse, IMMUTABLE_CC, REVALIDATE_CC, type AssetCache } from "../src/assets.ts";
 
 // Goal: pin content negotiation and revalidation that server.test.ts can only
 // sample (gzip on the document, ETag on a chunk). The bugs that matter here
@@ -103,6 +103,14 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   const listMiss = await call(new Request("http://x/", { headers: { "if-none-match": '"0000000000000000", "1111111111111111"' } }), big, CT, CC, 9, k);
   expect(listMiss.status).toBe(200);
   await listMiss.arrayBuffer();
+});
+
+// Unhashed URLs must revalidate on every use: a long max-age would make
+// must-revalidate dormant while fresh, serving stale bytes for up to a year
+// after an upgrade changes the file under the same URL (webperf §4).
+test("unhashed-URL cache policy revalidates every use; hashed chunks stay immutable", () => {
+  expect(REVALIDATE_CC).toBe("public, max-age=0, must-revalidate");
+  expect(IMMUTABLE_CC).toContain("immutable");
 });
 
 test("every zstd level the server sends round-trips byte-identically", async () => {

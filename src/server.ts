@@ -1031,7 +1031,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (no) return no;
         try {
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
-          // Unhashed URL: long max-age with must-revalidate, so a changed file revalidates by ETag instead of serving stale for a year. Loaders use this stable URL (web/term.ts).
+          // Unhashed URL: max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged) and changed bytes after an upgrade are never served stale. Loaders use this stable URL (web/term.ts).
           return await guarded("page asset failed", () => assetResponse(assetCache, req, xtermCss!, "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css"));
         } catch (e) {
           // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
@@ -1090,7 +1090,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           novncBytes.set(mod, bytes);
         }
-        // Unhashed module URLs (versioned only by the pinned package): revalidate by ETag after the long max-age, never stale-immutable across an upgrade.
+        // Unhashed module URLs (versioned only by the pinned package): max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged), never stale across an upgrade.
         return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`));
       }
       if (url.pathname.startsWith("/ws/")) {
