@@ -4,7 +4,12 @@ What is built, and what could be. Planned items name the sortie or kernel source
 
 ## Built
 
-- Fleet list and left-to-right topology diagram (this computer, backend or SSH host, machines), state lamps from sortie's machine states.
+- Fleet list, one line per machine: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and the selected machine kept in the URL hash.
+- Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. A bulk release never forces; a forced release is per machine.
+- Left-to-right topology diagram (this computer, backend or SSH host, machines), state lamps from sortie's machine states. Past one labelled row per machine, each backend's machines pack into a dot grid, named on hover (`web/viz/model.ts` `layout`).
+- The server runs at most 16 `sortie ssh` probes at once (`SSH_PARALLEL`), so a 200-machine gauntlet refresh queues instead of opening 400 SSH connections.
+- Process command lines on profile cards have credential flag values replaced with `[redacted]`; the gauntlet card lists processes by command name.
+- Distro mark beside the OS name (simple-icons, CC0), Linux mark for a distro not in the list.
 - gauntlet totals from each machine's run journal (`~/.local/state/gauntlet/runs/DAY/RUN.jsonl`, latest run): fleet and per-machine tok/s (live from gauntlet's Prometheus output-token counter, else over reviews finished in the last 10 minutes), tokens, thinking share, reviews by outcome, in flight, lines changed, tokens per agent. Newest 5000 review events per journal; a run whose env file moves gauntlet's state root is reported, not read.
 - Fleet Prometheus page at `/metrics`: every running gauntlet's loopback metrics (port 9464, or the env file's `OTEL_EXPORTER_PROMETHEUS_PORT`) read over `sortie ssh`, labelled `machine` and `repo` (a clashing machine label becomes `exported_*`), with `sortie_manager_scrape_up`.
 - Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/net/dev`, `/proc/diskstats`, `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `df`, `ps`, `uname`, `/etc/os-release`.
@@ -31,8 +36,8 @@ What is built, and what could be. Planned items name the sortie or kernel source
 ### Fleet and topology
 
 - Cluster edges: k0s workers joined to the same controller (`k0s kubectl get nodes` on a controller the user names), nomad clients to the same servers (`/v1/agent/members`).
-- Repo grouping: machines on one repository grouped in the diagram's machine column.
-- Bulk actions: release, update or pull every selected machine.
+- Bulk update of gauntlet and microagent: today it is a terminal per machine.
+- A hub per relay in the diagram. sortie has no relay option and `ls -o json` reports none (a tailcat address is a credential, so `host` is `null`): every cloud machine shows under its backend as "tailcat relay" until sortie reports which relay a machine uses.
 - Cost and age: VM hours per backend and a reminder for machines idle longer than a set time.
 
 ### gauntlet

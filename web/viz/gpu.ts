@@ -24,7 +24,7 @@ import {
 } from "three/webgpu";
 import { abs, color, exp, float, fract, length, mix, pow, smoothstep, time, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { COLORS, LAMP_COLOR, LINK_OF, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, dotRadius, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -34,6 +34,10 @@ const PULSES_PER_LINK = 3;
 /** Pulse speed in link lengths per second: idle links, and the selected route at full traffic. */
 const IDLE_FLOW = 0.12;
 const BUSY_FLOW = 1.2;
+/** The topology animates at this rate: pulses read the same, and the page keeps frames for scrolling. */
+const FRAME_MS = 1000 / 30;
+/** Above this, extra device pixels cost fill rate and show no detail in glows and lines. */
+const MAX_PIXEL_RATIO = 2;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const flowUniform = (v: number) => uniform(v);
@@ -42,7 +46,7 @@ type Flow = ReturnType<typeof flowUniform>;
 async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string }> {
   const r = new WebGPURenderer({ antialias: true, alpha: true });
   await r.init();
-  r.setPixelRatio(window.devicePixelRatio);
+  r.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
   r.setClearColor(0x000000, 0);
   r.onDeviceLost = () => onLost();
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", width: "100%", height: "100%" })) r.domElement.style.setProperty(k, v);
@@ -94,6 +98,14 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   let L: Layout | null = null;
   let pick: ((id: string) => void) | null = null;
 
+  // Materials are shared by colour, so a rebuild reuses compiled shaders instead of compiling one per node.
+  const shared = new Map<string, Material>();
+  const once = <M extends Material>(key: string, make: () => M): M => {
+    let m = shared.get(key) as M | undefined;
+    if (!m) shared.set(key, (m = make()));
+    return m;
+  };
+  const discGeometry = new CircleGeometry(1, 24);
   const at = (p: Point, z = 0): [number, number, number] => [p.x, -p.y, z];
   const label = (text: string, cls: string, p: Point, cx: number, cy: number, detail = "") => {
     const el = document.createElement("div");
@@ -106,17 +118,19 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     scene.add(o);
   };
   const disc = (p: Point, radius: number, hex: string, z: number) => {
-    const m = new Mesh(new CircleGeometry(radius, 32), new MeshBasicNodeMaterial({ color: new Color(hex) }));
+    const m = new Mesh(discGeometry, once(`disc ${hex}`, () => new MeshBasicNodeMaterial({ color: new Color(hex) })));
+    m.scale.set(radius, radius, 1);
     m.position.set(...at(p, z));
     scene.add(m);
   };
   const glow = (p: Point, sizePx: number, hex: string, strength: number) => {
-    const s = new Sprite(glowMaterial(hex, strength));
+    const s = new Sprite(once(`glow ${hex} ${strength}`, () => glowMaterial(hex, strength)));
     s.scale.set(sizePx, sizePx, 1);
     s.position.set(...at(p, 0.5));
     scene.add(s);
   };
-  const wire = (a: Point, b: Point, mat: MeshBasicNodeMaterial) => {
+  const wire = (a: Point, b: Point, hex: string, base: number, flow: "route" | "idle" | null) => {
+    const mat = once(`link ${hex} ${base} ${flow}`, () => linkMaterial(hex, base, flow === "route" ? routeFlow : flow === "idle" ? idleFlow : null));
     const pts = link(a, b, LINK_STEPS).map((p, i) => ({ x: p.x, y: -p.y, u: i / LINK_STEPS }));
     scene.add(new Mesh(ribbon(pts, LINK_WIDTH_PX), mat));
   };
@@ -124,9 +138,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   function clear() {
     for (const o of [...scene.children]) {
       if (o instanceof CSS2DObject) o.element.remove();
-      const m = o as Object3D & { geometry?: BufferGeometry; material?: Material };
-      m.geometry?.dispose();
-      m.material?.dispose();
+      const m = o as Object3D & { geometry?: BufferGeometry };
+      if (m.geometry !== discGeometry) m.geometry?.dispose();
       scene.remove(o);
     }
   }
@@ -143,29 +156,36 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     camera.updateProjectionMatrix();
     const g = graph;
     L = layout(g, w, h);
+    const dense = L.cell !== null;
+    const dot = dotRadius(L);
     for (const [bname, b] of L.backends) {
       const ms = g.machines.filter((m) => m.backend === bname);
       const onRoute = ms.some((m) => m.id === g.selected);
       const live = ms.some((m) => m.lamp === "running");
-      wire(L.local, b, linkMaterial(onRoute ? COLORS.magenta : COLORS.cyan, onRoute ? 0.9 : 0.45, live ? (onRoute ? routeFlow : idleFlow) : null));
+      wire(L.local, b, onRoute ? COLORS.magenta : COLORS.cyan, onRoute ? 0.9 : 0.45, live ? (onRoute ? "route" : "idle") : null);
       for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
         const hex = LAMP_COLOR[m.lamp];
-        wire(b, mp, linkMaterial(sel ? COLORS.magenta : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? routeFlow : idleFlow) : null));
-        glow(mp, sel ? 46 : 30, sel ? COLORS.magenta : hex, sel ? 0.9 : 0.6);
-        disc(mp, sel ? 6.5 : 5, hex, 1);
-        label(m.label, sel ? "selected" : "", { x: mp.x + 16, y: mp.y }, 0, 0.5, m.detail);
+        if (!dense || sel) wire(b, mp, sel ? COLORS.magenta : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? "route" : "idle") : null);
+        // In the grid only the selected machine and failures glow: 200 halos would hide the states.
+        if (!dense || sel || m.lamp === "failed") glow(mp, dot * (sel ? 9 : 6), sel ? COLORS.magenta : hex, sel ? 0.9 : 0.6);
+        disc(mp, sel ? dot * 1.3 : dot, hex, 1);
+        if (!dense) label(m.label, sel ? "selected" : "", { x: mp.x + 16, y: mp.y }, 0, 0.5, m.detail);
       }
       glow(b, 40, COLORS.cyan, 0.5);
       disc(b, 9, COLORS.cyan, 1);
       disc(b, 7.5, COLORS.night, 2);
-      label(bname, "", { x: b.x, y: b.y - 16 }, 0.5, 1);
-      label(LINK_OF[bname.split(" ")[0] ?? bname] ?? "link", "dim", { x: b.x, y: b.y + 16 }, 0.5, 0);
+      if (dense) label(`${bname} · ${ms.length}`, "hub", { x: b.x - 16, y: b.y }, 1, 0.5);
+      else {
+        label(bname, "", { x: b.x, y: b.y - 16 }, 0.5, 1);
+        label(hubCaption(bname, ms.length), "dim", { x: b.x, y: b.y + 16 }, 0.5, 0);
+      }
     }
     glow(L.local, 48, COLORS.magenta, 0.9);
     disc(L.local, 7, COLORS.magenta, 1);
     label("this computer", "", { x: L.local.x, y: L.local.y + 16 }, 0.5, 0);
+    labels.render(scene, camera); // labels move only on a rebuild, so they are laid out here, not every frame
   }
 
   const ro = new ResizeObserver(() => rebuild());
@@ -175,18 +195,24 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     const id = L && pickMachine(L, e.clientX - b.left, e.clientY - b.top);
     if (id) pick?.(id);
   });
-  r.setAnimationLoop(() => {
+  let drawn = "";
+  let lastFrame = 0;
+  r.setAnimationLoop((now: number) => {
+    if (now - lastFrame < FRAME_MS) return;
+    lastFrame = now;
     const still = reducedMotion();
     idleFlow.value = still ? 0 : IDLE_FLOW;
     routeFlow.value = still ? 0 : IDLE_FLOW + (graph?.activity ?? 0) * BUSY_FLOW;
     r.render(scene, camera);
-    labels.render(scene, camera);
   });
 
   return {
     renderer: name,
     render(g) {
-      graph = g;
+      graph = g; // the loop reads activity from it
+      const now = JSON.stringify([g.machines, g.selected]);
+      if (now === drawn) return; // a telemetry tick changes only activity: nothing to rebuild
+      drawn = now;
       rebuild();
     },
     onPick(cb) {
@@ -196,6 +222,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
       r.setAnimationLoop(null);
       ro.disconnect();
       clear();
+      for (const m of shared.values()) m.dispose();
+      discGeometry.dispose();
       r.dispose();
       r.domElement.remove();
       labels.domElement.remove();

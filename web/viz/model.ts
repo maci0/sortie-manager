@@ -19,8 +19,8 @@ export function lampOf(machine: string): Lamp {
 }
 
 export const COLORS = {
-  night: "#0f1b2d",
-  rule: "#2a4466",
+  night: "#0a1424",
+  rule: "#223a5c",
   text: "#d7e2f0",
   dim: "#8fa4bf",
   cyan: "#4fd8e8",
@@ -67,36 +67,96 @@ const PAD_Y_PX = 24;
 /** Column positions as a fraction of the width between the margins. */
 const BACKEND_COLUMN = 0.42;
 
-export type Layout = { local: Point; backends: Map<string, Point>; machines: Map<string, Point> };
+/** Packed grid, used when one labelled row per machine no longer fits the panel. */
+const MAX_CELL_PX = 34;
+const MIN_CELL_PX = 6;
+const GROUP_GAP_PX = 8;
+/** A block is at least this tall while the panel has room, so hub names on neighbouring rows stay apart. */
+const MIN_BLOCK_PX = 22;
+/** Room left of the grid for this computer and the hub names, and the hub's distance from its block. */
+const GRID_LABEL_PX = 400;
+const GRID_HUB_GAP_PX = 22;
+const PAD_GRID_RIGHT_PX = 20;
+
+export type Layout = {
+  local: Point;
+  backends: Map<string, Point>;
+  machines: Map<string, Point>;
+  /** Dot pitch in pixels when machines are packed into a grid without labels; null in the labelled diagram. */
+  cell: number | null;
+};
 
 /**
  * Left-to-right network diagram in pixels, y down: this computer, then one node per backend
- * (or SSH host) centred on its machines, then every machine in one column grouped by backend.
+ * (or SSH host), then its machines. While a labelled row per machine fits, machines sit in one
+ * column; a larger fleet packs each backend's machines into a grid block right of its hub, with
+ * the hub's name and machine count on one line to its left.
  */
 export function layout(g: Graph, w: number, h: number): Layout {
   const names = [...new Set(g.machines.map((m) => m.backend))].sort();
-  const ordered = names.flatMap((n) => g.machines.filter((m) => m.backend === n));
-  const row = Math.max(MIN_ROW_PX, Math.min(MAX_ROW_PX, (h - 2 * PAD_Y_PX) / Math.max(ordered.length, 1)));
-  const top = h / 2 - (row * (ordered.length - 1)) / 2;
+  const groups = names.map((n) => g.machines.filter((m) => m.backend === n));
+  const count = g.machines.length;
   const x0 = PAD_LEFT_PX;
-  const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX);
+  const local = { x: x0, y: h / 2 };
   const machines = new Map<string, Point>();
-  ordered.forEach((m, k) => machines.set(m.id, { x: x1, y: top + k * row }));
   const backends = new Map<string, Point>();
-  for (const n of names) {
-    const ys = g.machines.filter((m) => m.backend === n).map((m) => machines.get(m.id)?.y ?? h / 2);
-    backends.set(n, { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: ys.reduce((a, b) => a + b, 0) / ys.length });
+  const room = h - 2 * PAD_Y_PX;
+  if (count * MIN_ROW_PX <= room) {
+    const row = Math.min(MAX_ROW_PX, room / Math.max(count, 1));
+    const top = h / 2 - (row * (count - 1)) / 2;
+    const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX);
+    groups.flat().forEach((m, k) => machines.set(m.id, { x: x1, y: top + k * row }));
+    groups.forEach((ms, n) => {
+      const ys = ms.map((m) => machines.get(m.id)?.y ?? h / 2);
+      backends.set(names[n] ?? "", { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: ys.reduce((a, b) => a + b, 0) / ys.length });
+    });
+    return { local, backends, machines, cell: null };
   }
-  return { local: { x: x0, y: h / 2 }, backends, machines };
+  const gx = x0 + GRID_LABEL_PX;
+  const gw = Math.max(MIN_CELL_PX, w - PAD_GRID_RIGHT_PX - gx);
+  const gaps = (groups.length - 1) * GROUP_GAP_PX;
+  const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / groups.length); // many hubs in a short panel share what there is
+  let cell = MAX_CELL_PX;
+  let cols = 1;
+  const block = (ms: MachineNode[]) => Math.max(minBlock, Math.ceil(ms.length / cols) * cell);
+  const height = () => groups.reduce((sum, ms) => sum + block(ms), gaps);
+  for (; ; cell--) {
+    cols = Math.max(1, Math.floor(gw / cell));
+    if (cell <= MIN_CELL_PX || height() <= room + 0.5) break;
+  }
+  let y = Math.max(PAD_Y_PX, h / 2 - height() / 2);
+  groups.forEach((ms, n) => {
+    const top = y + (block(ms) - Math.ceil(ms.length / cols) * cell) / 2; // a short block centres its dots
+    ms.forEach((m, k) => machines.set(m.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 }));
+    backends.set(names[n] ?? "", { x: gx - GRID_HUB_GAP_PX, y: y + block(ms) / 2 });
+    y += block(ms) + GROUP_GAP_PX;
+  });
+  return { local, backends, machines, cell };
+}
+
+const DOT_RADIUS_PX = 5;
+/** Share of a grid cell its dot fills. */
+const DOT_FILL = 0.34;
+
+/** Machine dot radius: fixed in the labelled diagram, sized to the cell in the grid. */
+export function dotRadius(L: Layout): number {
+  return L.cell === null ? DOT_RADIUS_PX : Math.max(1.5, L.cell * DOT_FILL);
+}
+
+/** The line under a hub: how it reaches its machines, and how many there are. */
+export function hubCaption(backend: string, machines: number): string {
+  return `${LINK_OF[backend.split(" ")[0] ?? backend] ?? "link"} · ${machines}`;
 }
 
 const PICK_HALF_ROW_PX = 14;
 const LABEL_REACH_PX = 280;
 
-/** The machine whose dot or label is under (x, y), if any. */
+/** The machine whose dot (or, in the labelled diagram, label) is under (x, y), if any. */
 export function pickMachine(L: Layout, x: number, y: number): string | null {
   for (const [id, p] of L.machines) {
-    if (Math.abs(y - p.y) < PICK_HALF_ROW_PX && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX) return id;
+    if (L.cell !== null) {
+      if (Math.abs(x - p.x) <= L.cell / 2 && Math.abs(y - p.y) <= L.cell / 2) return id;
+    } else if (Math.abs(y - p.y) < PICK_HALF_ROW_PX && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX) return id;
   }
   return null;
 }

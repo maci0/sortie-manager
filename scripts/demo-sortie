@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A stand-in sortie with an invented fleet, for screenshots and demos without real machines:
 #   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
+# DEMO_FLEET_SIZE=200 invents that many machines, with mixed backends, profiles and states.
 # Every name, number and commit here is made up. Telemetry, journals and metrics are synthetic.
 set -euo pipefail
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
@@ -9,7 +10,38 @@ ids=(20261101-090000 20261101-091500 20261101-093000 20261101-094500 20261101-10
 repos=(acme/ledger acme/storefront acme/search acme/mobile-api acme/infra acme/docs)
 backends=(grok grok grok grok ssh ssh)
 rates=(910 640 1180 520 760 300) # tokens per second each machine's gauntlet reports
+states=(running running running running running running)
+profiles=(gauntlet gauntlet gauntlet gauntlet gauntlet gauntlet)
+hosts=("" "" "" "" build-01.example.net build-01.example.net)
+reviews=40
 now=$(date -u +%s)
+
+size=${DEMO_FLEET_SIZE:-6}
+[[ $size =~ ^[0-9]+$ ]] && ((size >= 1 && size <= 1000)) || { echo "demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000" >&2; exit 2; }
+if ((size != 6)); then
+  names=(ledger storefront search mobile-api infra docs billing auth gateway catalog checkout inventory notify reports pricing risk identity media sync edge)
+  ids=() repos=() backends=() rates=() states=() profiles=() hosts=()
+  reviews=8 # a short journal per machine keeps a large fleet's refresh light
+  for ((i = 0; i < size; i++)); do
+    ids+=("$(printf '202611%02d-%02d%02d%02d' $((1 + i / 100)) $((9 + i % 100 / 12)) $((i % 12 * 5)) $((i % 60)))")
+    repos+=("acme/${names[i % 20]}")
+    rates+=($((300 + i * 137 % 900)))
+    case $((i % 10)) in
+      [0-5]) backends+=(grok) hosts+=("") ;;
+      6) backends+=(agy) hosts+=("") ;;
+      *) backends+=(ssh) hosts+=("build-0$((i % 4 + 1)).example.net") ;;
+    esac
+    if ((i % 37 == 5)); then states+=(failed)
+    elif ((i % 41 == 7)); then states+=(unknown)
+    elif ((i % 29 == 3)); then states+=(stopped)
+    elif ((i % 53 == 11)); then states+=(finished)
+    else states+=(running); fi
+    if ((i % 9 == 4)); then profiles+=(k0s)
+    elif ((i % 14 == 6)); then profiles+=(bench)
+    elif ((i % 23 == 9)); then profiles+=(shell)
+    else profiles+=(gauntlet); fi
+  done
+fi
 
 iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -54,15 +86,15 @@ journal() { # $1 machine index: the latest run's review events
   local n=$1 i start=$((now - 7200)) agents=(microagent microagent codex claude)
   printf '@@now\n%s\n@@journal\n' "$now"
   printf '{"ev":"run_start","ts":"%s","dir":"/workspace","loop":1}\n' "$(iso "$start")"
-  for ((i = 0; i < 40; i++)); do
-    local end=$((start + 600 + i * 160)) agent=${agents[$(((i + n) % 4))]} status=ok tokens=$((14000 + (i * 7919 + n * 104729) % 30000))
+  for ((i = 0; i < reviews; i++)); do
+    local end=$((now - (reviews - i) * 170)) agent=${agents[$(((i + n) % 4))]} status=ok tokens=$((14000 + (i * 7919 + n * 104729) % 30000))
     ((i % 13 == 7)) && status="skipped"
     ((i % 29 == 11)) && status="timeout"
     printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1}\n' "$(iso $((end - 300)))" "$i" "$agent"
     printf '{"ev":"review_end","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1,"status":"%s","elapsed_s":300,"tokens":%s,"thinking":%s}\n' \
       "$(iso "$end")" "$i" "$agent" "$status" "$tokens" $((tokens / 3))
   done
-  for ((i = 40; i < 43; i++)); do
+  for ((i = reviews; i < reviews + 3; i++)); do
     printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"microagent","attempt":1}\n' "$(iso $((now - 60)))" "$i"
   done
   echo @@end
@@ -81,6 +113,16 @@ probe() {
   printf '@@commits\n4be81c2 fix: bound retry backoff in the payment client\n91aa03d test: pin rounding of negative ledger entries\n0c7e4f1 perf: reuse the tax table across line items\n@@worktree\n@@processes\n   7191   5400 gauntlet -j 6 --push\n  30912    130 microagent -p MODE: AUTO_FIX\n@@end\n'
 }
 
+k0s_probe() { # a worker whose peer traffic takes a peer relay, as in sortie's k0s lab
+  printf '@@processes\n  2210   5300 /usr/local/bin/k0s worker --token-file /etc/k0s/token\n  2298   5290 /var/lib/k0s-sortie/bin/kubelet --node-ip=100.64.0.12\n@@kubelet\nok\n@@datadir\nbin\nkubelet\nrun\n'
+  printf '@@tailscale\n%s\n' '{"Peer":{"a":{"HostName":"worker-d","Online":true,"Active":true,"CurAddr":"","Relay":"iad","PeerRelay":"203.0.113.40:40000:vni:7"},"b":{"HostName":"control","Online":true,"Active":true,"CurAddr":"198.51.100.7:41641","Relay":"sin","PeerRelay":""},"c":{"HostName":"relay-use1","Online":true,"Active":false,"CurAddr":"","Relay":"iad","PeerRelay":""},"d":{"HostName":"worker-old","Online":false,"Active":false,"CurAddr":"","Relay":"nyc","PeerRelay":""}}}'
+  printf '@@exit\n@@result\n@@runlog\nk0s worker started\n@@end\n'
+}
+
+bench_probe() {
+  printf '@@exit\n0\n@@result\n%s\n@@runlog\nbench: cpu\nbench: memory\nbench: disk\nbench: done\n@@end\n' '{"cpu_events_per_s":4812.5,"mem_mib_s":9120,"disk_write_mib_s":412}'
+}
+
 case ${1:-} in
   schema)
     printf '%s\n' '{"version":"0.16.0","commands":[{"name":"up","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
@@ -89,16 +131,16 @@ case ${1:-} in
     out='{"items":['
     for i in "${!ids[@]}"; do
       host=null
-      [[ ${backends[i]} == ssh ]] && host='"build-01.example.net"'
+      [[ -n ${hosts[i]} ]] && host="\"${hosts[i]}\""
       ((i)) && out+=,
-      out+=$(printf '{"id":"%s","backend":"%s","host":%s,"machine":"running","repo":"%s","branch":"main","profile":"gauntlet","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.16.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
-        "${ids[i]}" "${backends[i]}" "$host" "${repos[i]}" "${repos[i]#acme/}" "$(iso $((now - 7200 - i * 900)))")
+      out+=$(printf '{"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.16.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
+        "${ids[i]}" "${backends[i]}" "$host" "${states[i]}" "${repos[i]}" "${profiles[i]}" "${repos[i]#acme/}" "$(iso $((now - 7200 - i * 900 * 6 / size)))")
     done
     printf '%s]}\n' "$out"
     ;;
   status)
-    index_of "${2:-}" >/dev/null
-    printf '%s\n' '{"run":"running","machine":"running","machine_error":null}'
+    n=$(index_of "${2:-}")
+    printf '{"run":"%s","machine":"%s","machine_error":null}\n' "${states[n]}" "${states[n]}"
     ;;
   ssh)
     n=$(index_of "${2:-}")
@@ -107,6 +149,8 @@ case ${1:-} in
       *@@journal*) journal "$n" ;;
       */metrics*) metrics "$n" ;;
       *@@commits*) probe ;;
+      *@@kubelet*) k0s_probe ;;
+      *@@runlog*) bench_probe ;;
       *) echo "demo-sortie: unsupported remote command" >&2; exit 1 ;;
     esac
     ;;

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseProbe, probeScript } from "../src/probes.ts";
 
 test("probe scripts splice only a valid session id", () => {
@@ -40,4 +42,55 @@ test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
 
 test("an incomplete answer is named, not rendered as empty cards", () => {
   expect(parseProbe("bench", "@@exit\n0\n")).toEqual([{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }]);
+});
+
+test("process lines never show a credential flag's value", () => {
+  const out = "@@commits\n@@worktree\n@@processes\n 442 11762 node serve --auth-token 18477c531a0a0d7b --port 26053 --pty-auth-token=5a52c22e --api-key k1\n@@end\n";
+  const agents = parseProbe("gauntlet", out).find((c) => c.title === "Agents");
+  expect(agents).toEqual({ kind: "lines", title: "Agents", lines: [" 442 11762 node serve --auth-token [redacted] --port 26053 --pty-auth-token=[redacted] --api-key [redacted]"] });
+});
+
+test("the gauntlet probe lists agents by command name, with bounded command lines", () => {
+  expect(probeScript("gauntlet", "20261211-122115")).toContain("ps -o pid,etimes,args -C gauntlet,microagent");
+});
+
+test("k0s: tailscale peers show their path, a peer relay ahead of a direct address", () => {
+  const status = JSON.stringify({
+    Peer: {
+      a: { HostName: "worker-d", Online: true, Active: true, CurAddr: "", Relay: "iad", PeerRelay: "203.0.113.40:40000:vni:7" },
+      b: { HostName: "control", Online: true, Active: true, CurAddr: "198.51.100.7:41641", Relay: "sin", PeerRelay: "" },
+      c: { HostName: "fallback", Online: true, Active: true, CurAddr: "", Relay: "nyc", PeerRelay: "" },
+      d: { HostName: "quiet", Online: true, Active: false, CurAddr: "", Relay: "iad", PeerRelay: "" },
+      e: { HostName: "gone", Online: false, Relay: "nyc" },
+    },
+  });
+  const card = (out: string) => parseProbe("k0s", out).find((c) => c.title === "Tailscale paths");
+  expect(card(`@@processes\n@@kubelet\nok\n@@datadir\n@@tailscale\n${status}\n@@exit\n@@result\n@@runlog\n@@end\n`)).toEqual({
+    kind: "kv",
+    title: "Tailscale paths",
+    rows: [["control", "direct 198.51.100.7:41641"], ["fallback", "DERP nyc"], ["gone", "offline"], ["quiet", "idle, home DERP iad"], ["worker-d", "peer relay 203.0.113.40:40000:vni:7"]],
+  });
+  expect(card("@@processes\n@@kubelet\nok\n@@datadir\n@@tailscale\n@@exit\n@@result\n@@runlog\n@@end\n")).toBeUndefined(); // no tailscaled: no card
+  expect(card("@@processes\n@@kubelet\n@@datadir\n@@tailscale\nfailed to connect to local tailscaled\n@@exit\n@@result\n@@runlog\n@@end\n")).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["failed to connect to local tailscaled"] });
+});
+
+test("the tailscale probe calls the client beside the running tailscaled with its socket, and nothing without one", async () => {
+  const script = probeScript("k0s", "20261211-122115")!;
+  const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
+  const dir = join(import.meta.dir, "..", ".scratch", "ts-probe");
+  mkdirSync(dir, { recursive: true });
+  // A stand-in ps first on PATH decides what is "running", so a tailscaled on the test host cannot leak in.
+  const run = async (psLines: string) => {
+    writeFileSync(join(dir, "ps"), `#!/bin/sh\nprintf '%s\\n' "bash -c other" ${psLines}\n`, { mode: 0o755 });
+    const proc = Bun.spawn(["bash", "-c", section], { stdout: "pipe", stderr: "ignore", env: { PATH: `${dir}:${process.env.PATH}` } });
+    return new Response(proc.stdout).text();
+  };
+  writeFileSync(join(dir, "tailscale"), '#!/bin/sh\nprintf \'{"args":"%s"}\\n\' "$*"\n', { mode: 0o755 });
+  try {
+    expect(await run(`"${dir}/tailscaled --state=/x/s --socket=/x/ts.sock --tun=ts0"`)).toBe('@@tailscale\n{"args":"--socket=/x/ts.sock status --json"}\n');
+    expect(await run(`"/bin/sh ${dir}/tailscaled"`)).toBe('@@tailscale\n{"args":"status --json"}\n'); // default socket
+    expect(await run("")).toBe("@@tailscale\n");
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });

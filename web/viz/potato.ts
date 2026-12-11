@@ -1,5 +1,5 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, LINK_OF, layout, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, dotRadius, hubCaption, layout, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } {
@@ -54,37 +54,42 @@ export class PotatoTopology implements TopologyView {
       ctx.bezierCurveTo(mx, a.y, mx, b.y, b.x, b.y);
       ctx.stroke();
     };
+    const dense = L.cell !== null;
+    const dot = dotRadius(L);
     for (const [name, b] of L.backends) {
-      const onRoute = g.machines.some((m) => m.backend === name && m.id === g.selected);
+      const ms = g.machines.filter((x) => x.backend === name);
+      const onRoute = ms.some((m) => m.id === g.selected);
       ctx.strokeStyle = onRoute ? COLORS.magenta : COLORS.cyan;
       ctx.globalAlpha = onRoute ? 1 : 0.5;
       ctx.lineWidth = onRoute ? 2 : 1.25;
       curve(L.local, b);
-      for (const m of g.machines.filter((x) => x.backend === name)) {
+      ctx.globalAlpha = 1;
+      for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
-        ctx.strokeStyle = sel ? COLORS.magenta : COLORS.rule;
-        ctx.globalAlpha = 1;
-        ctx.lineWidth = sel ? 2 : 1.25;
-        curve(b, mp);
+        if (!dense || sel) {
+          ctx.strokeStyle = sel ? COLORS.magenta : COLORS.rule;
+          ctx.lineWidth = sel ? 2 : 1.25;
+          curve(b, mp);
+        }
         ctx.fillStyle = LAMP_COLOR[m.lamp];
         ctx.beginPath();
-        ctx.arc(mp.x, mp.y, sel ? 7 : 5, 0, 2 * Math.PI);
+        ctx.arc(mp.x, mp.y, sel ? dot * 1.3 : dot, 0, 2 * Math.PI);
         ctx.fill();
         if (sel) {
           ctx.strokeStyle = COLORS.magenta;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.arc(mp.x, mp.y, 11, 0, 2 * Math.PI);
+          ctx.arc(mp.x, mp.y, dot * 2.2, 0, 2 * Math.PI);
           ctx.stroke();
         }
+        if (dense) continue; // the grid has no room for names: the page shows them on hover
         ctx.fillStyle = sel ? COLORS.magenta : COLORS.text;
         ctx.textAlign = "left";
         ctx.fillText(m.label, mp.x + 16, mp.y);
         ctx.fillStyle = COLORS.dim;
         ctx.fillText(m.detail, mp.x + 16 + ctx.measureText(`${m.label} `).width, mp.y);
       }
-      ctx.globalAlpha = 1;
       ctx.lineWidth = 1.5;
       ctx.fillStyle = COLORS.night;
       ctx.strokeStyle = COLORS.cyan;
@@ -93,10 +98,15 @@ export class PotatoTopology implements TopologyView {
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = COLORS.cyan;
+      if (dense) {
+        ctx.textAlign = "right";
+        ctx.fillText(`${name} · ${ms.length}`, b.x - 16, b.y);
+        continue;
+      }
       ctx.textAlign = "center";
       ctx.fillText(name, b.x, b.y - 20);
       ctx.fillStyle = COLORS.dim;
-      ctx.fillText(LINK_OF[name.split(" ")[0] ?? name] ?? "link", b.x, b.y + 21);
+      ctx.fillText(hubCaption(name, ms.length), b.x, b.y + 21);
     }
     ctx.fillStyle = COLORS.magenta;
     ctx.beginPath();

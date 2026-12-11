@@ -14,6 +14,29 @@ const GIT_STATUS_LINES = 40;
 const NOMAD_API = "http://127.0.0.1:4646";
 const KUBELET_HEALTHZ = "http://127.0.0.1:10248/healthz";
 const K0S_DATA_DIR = "/var/lib/k0s-sortie";
+const PS_ARGS_CHARS = 200;
+const TAILSCALE_JSON_BYTES = 400_000;
+/**
+ * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
+ * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
+ * from a private directory: docs/labs/grok-tailscale-kubernetes.md in sortie).
+ */
+const TAILSCALE_STATUS = [
+  "echo @@tailscale;",
+  "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | head -n 1);",
+  'if [ -n "$tsd" ]; then',
+  `ts="$(dirname "$(printf '%s' "$tsd" | grep -o '[^ ]*tailscale[d]' | head -n 1)")/tailscale"; [ -x "$ts" ] || ts=tailscale;`,
+  `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p');`,
+  '"$ts" ${sock:+--socket="$sock"} status --json 2>&1 | head -c ' + TAILSCALE_JSON_BYTES + " | tr -d '\\n'; echo;",
+  "fi;",
+].join(" ");
+/** A flag whose name says it carries a credential, with its value (`--auth-token X`, `--api-key=X`). */
+const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(=|\s+)\S+/gi;
+
+/** Process command lines are shown on the page: credential flag values are replaced. */
+export function redact(line: string): string {
+  return line.replace(SECRET_FLAG, "$1$2[redacted]");
+}
 
 function scriptRunLog(id: string): string {
   const d = `~/.sortie/${id}`;
@@ -37,7 +60,8 @@ export function probeScript(profile: string, id: string): string | null {
       body = [
         `echo @@commits; git log --oneline -n ${GIT_LOG_LINES} 2>/dev/null;`,
         `echo @@worktree; git status --short 2>/dev/null | head -n ${GIT_STATUS_LINES};`,
-        "echo @@processes; ps -eo pid,etimes,args 2>/dev/null | grep -E '[g]auntlet|[m]icroagent' | head -n 20;",
+        // By command name: a grep over args also matched any process with "gauntlet" in a path.
+        `echo @@processes; ps -o pid,etimes,args -C gauntlet,microagent 2>/dev/null | tail -n +2 | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
       ].join(" ");
       break;
     case "k0s":
@@ -45,6 +69,7 @@ export function probeScript(profile: string, id: string): string | null {
         "echo @@processes; ps -eo pid,etimes,args 2>/dev/null | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | cut -c1-200 | head -n 10;",
         `echo @@kubelet; curl -fsS --max-time 3 ${KUBELET_HEALTHZ} 2>&1;`,
         `echo @@datadir; ls ${K0S_DATA_DIR} 2>&1 | head -n 20;`,
+        TAILSCALE_STATUS,
         scriptRunLog(id),
       ].join(" ");
       break;
@@ -103,6 +128,32 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
   return cards;
 }
 
+/** The fields of ipnstate.PeerStatus this card reads (tailscale.com/ipn/ipnstate). */
+type TailscalePeer = { HostName?: string; Online?: boolean; Active?: boolean; CurAddr?: string; Relay?: string; PeerRelay?: string };
+
+/** How packets reach a peer: a peer relay ahead of a direct address, DERP when neither is set. */
+function peerPath(p: TailscalePeer): string {
+  if (p.Online === false) return "offline";
+  if (p.PeerRelay) return `peer relay ${p.PeerRelay}`;
+  if (p.CurAddr) return `direct ${p.CurAddr}`;
+  // tailscaled records a path only for a peer it exchanged packets with in the last two minutes.
+  if (p.Active !== true) return `idle${p.Relay ? `, home DERP ${p.Relay}` : ""}`;
+  return p.Relay ? `DERP ${p.Relay}` : "n/a";
+}
+
+/** One row per tailnet peer with its current path, so a worker that fell back from a peer relay to DERP shows. */
+function tailscaleCard(statusJSON: string | undefined): Card | null {
+  if (!statusJSON) return null; // no tailscaled on the machine
+  try {
+    const peers = Object.values((JSON.parse(statusJSON) as { Peer?: Record<string, TailscalePeer> | null }).Peer ?? {});
+    const rows = peers.map((p): [string, string] => [p.HostName ?? "n/a", peerPath(p)]).sort((a, b) => a[0].localeCompare(b[0]));
+    return rows.length ? { kind: "kv", title: "Tailscale paths", rows } : { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
+  } catch {
+    // not JSON: tailscale printed an error (stopped daemon, no permission), shown as it came
+    return { kind: "lines", title: "Tailscale paths", lines: [statusJSON.slice(0, 300)] };
+  }
+}
+
 /** Blender renders FIRST..LAST and logs `Fra:N` per frame (profile_blender.sh). */
 function blenderProgress(processes: string[], log: string[]): Card | null {
   const range = processes.join(" ").match(/-f\s+"?(\d+)\.\.(\d+)/);
@@ -135,7 +186,7 @@ function resultCard(line: string | undefined): Card | null {
 export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];
-  const get = (k: string) => s.get(k) ?? [];
+  const get = (k: string) => (k === "processes" ? (s.get(k) ?? []).map(redact) : (s.get(k) ?? []));
   const cards: Card[] = [];
   const exit = get("exit")[0];
   if (s.has("exit")) {
@@ -150,6 +201,10 @@ export function parseProbe(profile: string, output: string): Card[] {
     case "k0s":
       cards.push({ kind: "kv", title: "Worker", rows: [["Kubelet health", get("kubelet").join(" ") || "n/a"], ["Data dir entries", String(get("datadir").length)]] });
       cards.push({ kind: "lines", title: "Processes", lines: get("processes") });
+      {
+        const ts = tailscaleCard(get("tailscale")[0]);
+        if (ts) cards.push(ts);
+      }
       break;
     case "nomad":
       cards.push(...nomadCards(get("agent").join("\n") || undefined, get("health")));

@@ -23,7 +23,9 @@ const MAX_DIM = 1000;
 const MAX_BODY_BYTES = 512 * 1024;
 /** gauntlet journal answers are reused this long, so several open pages share one SSH call per machine. */
 const JOURNAL_TTL_MS = 45_000;
-const MAX_FLEET_IDS = 64;
+const MAX_FLEET_IDS = 512;
+/** `sortie ssh` probes running at once: a 200-machine fleet asks for 400 per refresh, and each is an SSH handshake. */
+const SSH_PARALLEL = 16;
 /** A machine's gauntlet Prometheus page is reused this long, so the page and a Prometheus scraping /metrics share SSH calls. */
 const SCRAPE_TTL_MS = 10_000;
 /** `sortie ls` is reused this long by /metrics, which must not probe the whole fleet on every scrape. */
@@ -175,13 +177,29 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
   const collectors = new Map<string, Collector>();
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
 
+  let sshFree = SSH_PARALLEL;
+  const sshWaiting: (() => void)[] = [];
+  /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. */
+  async function sshProbe(id: string, script: string): Promise<{ out: string; err: string; code: number }> {
+    if (sshFree > 0) sshFree--;
+    else await new Promise<void>((go) => sshWaiting.push(go));
+    try {
+      const proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      return { out, err, code };
+    } finally {
+      const next = sshWaiting.shift(); // hand the slot straight to the next waiter
+      if (next) next();
+      else sshFree++;
+    }
+  }
+
   /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
   function journal(id: string): Promise<RunStats | { error: string }> {
     const hit = journals.get(id);
     if (hit && Date.now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
     const answer = (async () => {
-      const proc = Bun.spawn([cfg.sortie, "ssh", id, journalScript(id)], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      const { out, err, code } = await sshProbe(id, journalScript(id));
       const stats = parseJournal(out);
       return stats ?? { error: err.trim().split("\n").at(-1) || `journal probe exited ${code}` };
     })();
@@ -199,8 +217,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     if (hit && Date.now() - hit.at < SCRAPE_TTL_MS) return hit.answer;
     const at = Date.now();
     const answer = (async (): Promise<Scrape> => {
-      const proc = Bun.spawn([cfg.sortie, "ssh", id, scrapeScript(id)], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      const { out, err, code } = await sshProbe(id, scrapeScript(id));
       readings.set(id, addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS));
       if (code !== 0) return { ok: false, error: err.trim().split("\n").at(-1) || `metrics scrape exited ${code}` };
       return { ok: true, text: out };
@@ -260,8 +277,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const profile = url.searchParams.get("profile") ?? "";
       const script = probeScript(profile, id);
       if (script === null) return json({ cards: [] });
-      const proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      const { out, err, code } = await sshProbe(id, script);
       if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: err.trim().slice(-500) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) });
     }

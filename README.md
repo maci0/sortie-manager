@@ -24,7 +24,10 @@ Open the printed link. The token changes on every start; the server listens on 1
 
 ## What it does
 
-- **Fleet and topology.** Every session from `sortie ls`, with state lamps; a network diagram from this computer through each backend (and each SSH host) to its machines, each labelled with its gauntlet tok/s or its profile. In full graphics, pulses on the selected route move at its measured network rate.
+- **Fleet.** Every session from `sortie ls` on one line: state lamp, repo, tok/s (or the state, when it is not running), profile and age. Count chips filter by state, a search box filters by repo, profile, backend, host or id, and the list groups by repo, backend, profile or state and sorts by age, name, state or tok/s. `/` jumps to the search box and the arrow keys walk the list. Tick machines (or "Select shown") to pull or release them together, four at a time, with each failure named.
+- **Topology.** A network diagram from this computer through each backend (and each SSH host) to its machines. A small fleet gets one labelled row per machine; a fleet too large for that is packed into a grid of state-coloured dots per backend, named on hover. In full graphics, pulses on the selected route move at its measured network rate.
+
+  ![200 machines grouped by repo, failures first](docs/fleet.png)
 - **gauntlet totals.** Read from each running gauntlet machine's run journal: fleet tok/s, tokens and their thinking share, reviews by outcome, reviews in flight, lines changed when the journal records them, and tokens per agent; per machine in its fleet row, on the diagram and in a run card. tok/s is live (gauntlet's output-token counter, read a minute apart) when the machine's gauntlet serves Prometheus metrics, else it counts reviews that finished in the last 10 minutes; the page says which. A journal over 5000 review events is counted from its newest 5000, and the page says so; a run whose env file sets `GAUNTLET_HOME` or `XDG_STATE_HOME` shows that instead of stats.
 - **Fleet metrics for Prometheus.** `http://127.0.0.1:7777/metrics` merges every running gauntlet's metrics, labelled `machine` and `repo`, plus `sortie_manager_scrape_up` per machine. Nothing to set up on the machines: each page is read over `sortie ssh` from gauntlet's loopback port: 9464, or the last `OTEL_EXPORTER_PROMETHEUS_PORT` in the run's env file. A machine's own `machine` or `repo` label becomes `exported_machine` or `exported_repo`; lines Prometheus would reject are dropped. It needs no login cookie, so point a local Prometheus at it:
 
@@ -67,6 +70,7 @@ Works against sortie 0.15 and later. The checkout column and per-host SSH hubs n
 ```sh
 make check         # tsc --noEmit and bun test
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
+DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states
 VNU_JAR=/path/to/vnu.jar make validate   # W3C validation of web/index.html and web/style.css
 ```
 

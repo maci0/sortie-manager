@@ -10,7 +10,7 @@
 </head>
 <body>
 <header class="bar">
-  <h1 class="mark">sortie</h1>
+  <h1 class="mark">sortie <span>manager</span></h1>
   <p class="fleet-count" id="fleet-count" aria-live="polite">reading the fleet</p>
   <nav class="bar-actions" aria-label="Fleet actions">
     <button type="button" class="primary" id="open-launch">Launch</button>
@@ -28,48 +28,76 @@
 
 <main class="deck">
   <section class="fleet" aria-labelledby="fleet-title">
-    <h2 id="fleet-title">Fleet</h2>
+    <h2 id="fleet-title" class="visually-hidden">Fleet</h2>
+    <div class="state-chips" id="state-chips" role="group" aria-label="Show only one machine state">
+      <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running"></span><span class="n">0</span> running</button>
+      <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution"></span><span class="n">0</span> finished or unknown</button>
+      <button type="button" data-lamp="failed" aria-pressed="false" title="Failed, or the provider refused to start it"><span class="lamp failed"></span><span class="n">0</span> failed</button>
+      <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle"></span><span class="n">0</span> stopped</button>
+    </div>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
-    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" placeholder="Filter by repo, profile, backend, status">
+    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" placeholder="Filter: repo, profile, backend, host, id   ( / )">
+    <div class="fleet-tools">
+      <label>Group <select id="fleet-group">
+        <option value="none">none</option>
+        <option value="repo">repo</option>
+        <option value="backend">backend</option>
+        <option value="profile">profile</option>
+        <option value="state">state</option>
+      </select></label>
+      <label>Sort <select id="fleet-sort">
+        <option value="created">newest</option>
+        <option value="name">name</option>
+        <option value="state">state</option>
+        <option value="rate">tok/s</option>
+      </select></label>
+    </div>
+    <div class="bulk">
+      <label><input type="checkbox" id="check-all"> <span id="bulk-count">Select shown</span></label>
+      <button type="button" id="bulk-pull" disabled>Pull work</button>
+      <button type="button" id="bulk-release" class="danger" disabled>Release</button>
+    </div>
+    <p class="status-line" id="bulk-status" role="status"></p>
     <ul id="fleet" class="fleet-list"></ul>
-    <section class="totals" id="totals" aria-labelledby="totals-title" hidden>
-      <h3 id="totals-title">Gauntlet across the fleet</h3>
-      <p class="headline"><span id="totals-rate">n/a</span> <span class="unit">tok/s</span></p>
-      <dl class="facts" id="totals-list"></dl>
-      <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
-      <p class="status-line" id="totals-note" role="status"></p>
-    </section>
   </section>
 
   <section class="map" aria-labelledby="map-title">
-    <h2 id="map-title">Topology</h2>
+    <h2 id="map-title" class="visually-hidden">Fleet overview</h2>
+    <div class="kpis" id="totals" hidden>
+      <div class="kpi lead"><span class="kpi-value" id="totals-rate">n/a</span><span class="kpi-name">gauntlet tok/s</span></div>
+      <div class="kpi-tiles" id="totals-list"></div>
+      <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
+    </div>
+    <p class="status-line" id="totals-note" role="status"></p>
     <div id="topology" class="topology" role="img" aria-label="This computer, each backend, and every machine it reaches"></div>
-    <ul class="legend" aria-label="Machine states">
-      <li><span class="lamp running"></span>Running</li>
-      <li><span class="lamp caution"></span>Starting or unknown</li>
-      <li><span class="lamp failed"></span>Failed</li>
-      <li><span class="lamp idle"></span>Stopped</li>
-    </ul>
+    <p class="topo-tip" id="topo-tip" hidden></p>
   </section>
 
   <section class="machine" id="machine" aria-labelledby="machine-title">
-    <h2 id="machine-title">No machine selected</h2>
-    <p class="hint" id="machine-hint">Pick a machine in the fleet or on the map, or launch one.</p>
-    <div id="machine-body" hidden>
-      <dl class="facts" id="facts"></dl>
-      <div class="actions" role="group" aria-label="Machine actions">
+    <header class="machine-head">
+      <div class="machine-name">
+        <h2 id="machine-title">No machine selected</h2>
+        <p class="hint" id="machine-hint">Pick a machine in the fleet or on the map, or launch one.</p>
+      </div>
+      <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
         <button type="button" data-act="attach" class="primary">Attach</button>
         <button type="button" data-act="logs">Logs</button>
         <button type="button" data-act="shell">Shell</button>
         <button type="button" data-act="pull" data-profile="gauntlet">Pull work</button>
         <button type="button" data-act="check" data-profile="gauntlet">Check updates</button>
-        <button type="button" data-act="update" data-profile="gauntlet">Update gauntlet and microagent</button>
+        <button type="button" data-act="update" data-profile="gauntlet" title="Update gauntlet and microagent on this machine">Update</button>
         <button type="button" data-act="release" class="danger">Release</button>
       </div>
+    </header>
+    <div id="machine-body" hidden>
       <p class="status-line" id="action-status" role="status"></p>
+      <dl class="facts wide" id="facts"></dl>
 
-      <h3>Telemetry</h3>
-      <p class="hint" id="telemetry-state" role="status">connecting</p>
+      <h3 id="profile-title">Profile</h3>
+      <div class="kpis run-card" id="run-card" hidden></div>
+      <div class="cards" id="profile-cards"></div>
+
+      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state" role="status">connecting</p></div>
       <div class="scope" id="scope">
         <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
         <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>
@@ -82,37 +110,44 @@
         <section>
           <h3>Kernel</h3>
           <dl class="facts" id="kernel"></dl>
-        </section>
-        <section>
           <h3>Pressure and load</h3>
           <dl class="facts" id="pressure"></dl>
         </section>
         <section>
           <h3>Filesystems</h3>
           <table class="grid" id="filesystems"><thead><tr><th scope="col">Mount</th><th scope="col">Type</th><th scope="col">Used</th><th scope="col">Size</th></tr></thead><tbody></tbody></table>
+          <h3>Interfaces</h3>
+          <table class="grid" id="ifaces"><thead><tr><th scope="col">Interface</th><th scope="col">In</th><th scope="col">Out</th></tr></thead><tbody></tbody></table>
         </section>
         <section>
           <h3>Busiest processes</h3>
           <table class="grid" id="processes"><thead><tr><th scope="col">PID</th><th scope="col">Command</th><th scope="col">CPU</th><th scope="col">Mem</th><th scope="col">Age</th></tr></thead><tbody></tbody></table>
         </section>
-        <section>
-          <h3>Interfaces</h3>
-          <table class="grid" id="ifaces"><thead><tr><th scope="col">Interface</th><th scope="col">In</th><th scope="col">Out</th></tr></thead><tbody></tbody></table>
-        </section>
       </div>
 
-      <h3 id="profile-title">Profile</h3>
-      <div class="card run-card" id="run-card" hidden></div>
-      <div class="cards" id="profile-cards"></div>
     </div>
   </section>
 </main>
 
 <section class="dock" aria-labelledby="dock-title">
   <h2 id="dock-title" class="visually-hidden">Terminals</h2>
-  <div class="tabs" role="tablist" id="tabs" aria-label="Terminals"></div>
+  <div class="dock-bar">
+    <div class="tabs" role="tablist" id="tabs" aria-label="Terminals"></div>
+    <button type="button" id="dock-toggle" aria-expanded="true" aria-controls="panes">Hide</button>
+  </div>
   <div class="panes" id="panes"></div>
 </section>
+
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <h2 id="confirm-title">Confirm</h2>
+    <p id="confirm-text"></p>
+    <div class="row end">
+      <button value="cancel">Cancel</button>
+      <button value="ok" id="confirm-ok" class="primary">OK</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="launch">
   <form method="dialog" id="launch-form">

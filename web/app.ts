@@ -1,8 +1,9 @@
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
+import { siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, siGentoo, siLinux, siNixos, siOpensuse, siRedhat, siRockylinux, siSuse, siUbuntu, type SimpleIcon } from "simple-icons";
 import { Dock } from "./term.ts";
-import { COLORS, HISTORY, autoscale, lampOf, type Chart, type Graph, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
+import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import type { FleetStats, RunStats } from "../src/gauntlet.ts";
 
@@ -13,6 +14,14 @@ const GAUNTLET_POLL_MS = 60_000;
 const NET_FLOOR_BPS = 64 * 1024;
 const DISK_FLOOR_BPS = 1024 * 1024;
 const MODE_KEY = "sortie-manager.graphics";
+const GROUP_KEY = "sortie-manager.group";
+const SORT_KEY = "sortie-manager.sort";
+const LAUNCH_KEY = "sortie-manager.launch";
+/** Releases or pulls running at once from a bulk action: each is a sortie process on this computer. */
+const BULK_PARALLEL = 4;
+const BULK_FAILURES_SHOWN = 3;
+const TIP_OFFSET_PX = 14;
+const PICK_HINT = "Pick a machine in the fleet or on the map, or launch one.";
 
 type Item = {
   id: string;
@@ -104,15 +113,34 @@ function duration(s: number): string {
   const m = Math.floor((s % 3600) / 60);
   return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
 }
-function age(iso: string): string {
+function since(iso: string): string {
   const s = (Date.now() - Date.parse(iso)) / 1000;
-  return Number.isFinite(s) ? `${duration(Math.max(0, s))} ago` : na;
+  return Number.isFinite(s) ? duration(Math.max(0, s)) : na;
 }
+const age = (iso: string) => (since(iso) === na ? na : `${since(iso)} ago`);
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]) {
-  const e = Object.assign(document.createElement(tag), props);
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const e: HTMLElementTagNameMap[K] = Object.assign(document.createElement(tag), props);
   e.append(...kids);
   return e;
+}
+
+/** A styled yes/no question in place of the browser's confirm box. */
+function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
+  const d = $<HTMLDialogElement>("confirm");
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  const ok = $("confirm-ok");
+  ok.textContent = okLabel;
+  ok.className = danger ? "danger" : "primary";
+  d.returnValue = "";
+  d.showModal();
+  return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
+}
+
+/** One figure with its name, and a line of detail under it. */
+function kpi(value: string, name: string, sub = ""): HTMLElement {
+  return el("div", { className: "kpi" }, el("span", { className: "kpi-value" }, value), el("span", { className: "kpi-name" }, name), ...(sub ? [el("span", { className: "kpi-sub" }, sub)] : []));
 }
 
 function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
@@ -143,7 +171,9 @@ const hist = {
   rd: [] as (number | null)[],
   wr: [] as (number | null)[],
 };
-const pad = (a: (number | null)[]) => [...Array<null>(Math.max(0, HISTORY - a.length)).fill(null), ...a.slice(-HISTORY)];
+/** A fresh stream is padded only to this many samples, so its first minute fills the chart instead of a sliver at the right edge. */
+const SCOPE_MIN_SAMPLES = 30;
+const pad = (a: (number | null)[]) => [...Array<null>(Math.max(0, SCOPE_MIN_SAMPLES - a.length)).fill(null), ...a.slice(-HISTORY)];
 function push(a: (number | null)[], v: number | null) {
   a.push(v);
   if (a.length > HISTORY) a.shift();
@@ -196,6 +226,8 @@ function syncModeRadios() {
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) r.checked = r.value === mode();
 }
 
+let lastGraph: Graph | null = null;
+
 function drawTopology() {
   const last = hist.rx.at(-1) ?? null;
   const lastTx = hist.tx.at(-1) ?? null;
@@ -204,16 +236,34 @@ function drawTopology() {
       const rate = tokRate(i.id);
       return {
         id: i.id,
-        label: i.repo ? i.repo.split("/").pop() ?? i.repo : i.id,
+        label: shortName(i),
         detail: rate === null ? i.profile : `${tok(rate)} tok/s`,
         lamp: lampOf(i.machine),
-        backend: i.host ? `${i.backend} ${i.host}` : i.backend, // one hub per SSH host
+        backend: hubOf(i), // one hub per SSH host
       };
     }),
     selected,
     activity: last === null || lastTx === null ? null : Math.min(1, (last + lastTx) / netPeak),
   };
+  lastGraph = g;
   topo?.render(g);
+}
+
+/** Names the machine under the pointer: the packed grid draws no labels. */
+function hoverTopology(e: MouseEvent) {
+  const host = $("topology");
+  const tip = $("topo-tip");
+  const r = host.getBoundingClientRect();
+  const id = lastGraph && pickMachine(layout(lastGraph, r.width, r.height), e.clientX - r.left, e.clientY - r.top);
+  const i = id ? items.find((x) => x.id === id) : undefined;
+  host.style.cursor = i ? "pointer" : "";
+  tip.hidden = !i;
+  if (!i) return;
+  const rate = tokRate(i.id);
+  tip.textContent = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" · ");
+  const box = tip.parentElement!.getBoundingClientRect();
+  tip.style.left = `${Math.max(0, Math.min(e.clientX - box.left + TIP_OFFSET_PX, box.width - tip.offsetWidth - TIP_OFFSET_PX))}px`;
+  tip.style.top = `${e.clientY - box.top + TIP_OFFSET_PX}px`;
 }
 
 function drawScope() {
@@ -230,51 +280,174 @@ function drawScope() {
 }
 
 // ---- fleet ----
-let fleetQuery = "";
+const GROUPINGS = ["none", "repo", "backend", "profile", "state"] as const;
+const SORTS = ["created", "name", "state", "rate"] as const;
+type GroupBy = (typeof GROUPINGS)[number];
+type SortBy = (typeof SORTS)[number];
+const stored = <T extends string>(key: string, allowed: readonly T[]): T => (allowed.find((a) => a === localStorage.getItem(key)) ?? allowed[0]) as T;
 
-// visibleItems applies the fleet filter: a case-insensitive substring over the fields a row shows.
-function visibleItems(): Item[] {
+let fleetQuery = "";
+let stateFilter: Lamp | null = null;
+let groupBy = stored(GROUP_KEY, GROUPINGS);
+let sortBy = stored(SORT_KEY, SORTS);
+/** Group names folded shut, and machines ticked for a bulk action. */
+const collapsed = new Set<string>();
+const checked = new Set<string>();
+
+const shortName = (i: Item) => (i.repo ? (i.repo.split("/").pop() ?? i.repo) : i.id);
+const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
+/** Worst first, so sorting or grouping by state opens on what needs attention. */
+const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
+const LAMP_NAME: Record<Lamp, string> = { failed: "failed", caution: "finished or unknown", running: "running", idle: "stopped" };
+const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
+
+/** The text filter alone: a case-insensitive substring over the fields a row shows. */
+function queried(): Item[] {
   const q = fleetQuery.trim().toLowerCase();
   if (!q) return items;
-  return items.filter((i) =>
-    [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id].some((f) => f?.toLowerCase().includes(q)),
-  );
+  return items.filter((i) => [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id].some((f) => f?.toLowerCase().includes(q)));
+}
+
+const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
+  created: (a, b) => b.created.localeCompare(a.created),
+  name: (a, b) => shortName(a).localeCompare(shortName(b)) || a.id.localeCompare(b.id),
+  state: (a, b) => lampRank(a) - lampRank(b) || b.created.localeCompare(a.created),
+  rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || b.created.localeCompare(a.created),
+};
+
+/** What the list and the map show: the text filter, the state chip, then the chosen order. */
+function visibleItems(): Item[] {
+  return queried()
+    .filter((i) => !stateFilter || lampOf(i.machine) === stateFilter)
+    .sort(SORTERS[sortBy]);
+}
+
+function groupOf(i: Item): string {
+  switch (groupBy) {
+    case "repo":
+      return i.repo ?? "no repo";
+    case "backend":
+      return hubOf(i);
+    case "profile":
+      return i.profile;
+    case "state":
+      return LAMP_NAME[lampOf(i.machine)];
+    default:
+      return "";
+  }
 }
 
 async function refreshFleet() {
   try {
-    items = ((await api<{ items: Item[] }>("sessions")).items ?? []).sort((a, b) => b.created.localeCompare(a.created));
+    items = (await api<{ items: Item[] }>("sessions")).items ?? [];
   } catch (e) {
     $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${(e as Error).message}`;
     return;
   }
-  const running = items.filter((i) => i.machine === "running").length;
-  $("fleet-count").textContent = `${running} running of ${items.length} machines, sortie ${meta.version}`;
+  $("fleet-count").textContent = `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}`;
+  for (const id of checked) if (!items.some((i) => i.id === id)) checked.delete(id);
+  if (selected && !current()) deselect();
   renderFleet();
   if (selected) renderFacts(lastStatus);
 }
 
-function renderFleet() {
-  const shown = visibleItems();
-  $("fleet").replaceChildren(
-    ...(shown.length
-      ? shown.map((i) => {
-          const b = el("button", { type: "button" });
-          b.dataset.id = i.id;
-          b.setAttribute("aria-current", String(i.id === selected));
-          const rate = tokRate(i.id);
-          b.append(
-            el("span", { className: `lamp ${lampOf(i.machine)}`, title: i.machine }),
-            el("span", { className: "repo", title: i.repo ?? i.id }, i.repo ? (i.repo.split("/").pop() ?? i.repo) : i.id),
-            el("span", { className: "profile" }, i.profile),
-            el("span", { className: "meta" }, [rate === null ? "" : `${tok(rate)} tok/s`, i.branch, i.backend, i.machine, age(i.created)].filter(Boolean).join(", ")),
-          );
-          b.addEventListener("click", () => select(i.id));
-          return el("li", {}, b);
-        })
-      : [el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter." : "No machines. Launch one to start.")]),
+function fleetRow(i: Item): HTMLLIElement {
+  const lamp = lampOf(i.machine);
+  const rate = tokRate(i.id);
+  const box = el("input", { type: "checkbox", checked: checked.has(i.id) });
+  box.setAttribute("aria-label", `Select ${shortName(i)} ${i.id}`);
+  box.addEventListener("change", () => {
+    if (box.checked) checked.add(i.id);
+    else checked.delete(i.id);
+    syncBulk();
+  });
+  const b = el("button", { type: "button", className: "pick" });
+  b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
+  b.dataset.id = i.id;
+  b.setAttribute("aria-current", String(i.id === selected));
+  b.append(
+    el("span", { className: `lamp ${lamp}` }),
+    el("span", { className: "repo" }, shortName(i)),
+    // A machine that is not running says so where its rate would be.
+    el("span", { className: lamp === "running" ? "rate" : `rate ${lamp}` }, lamp === "running" ? (rate === null ? "" : `${tok(rate)} tok/s`) : i.machine),
+    el("span", { className: "profile" }, i.profile),
+    el("span", { className: "age" }, since(i.created)),
   );
+  b.addEventListener("click", () => select(i.id));
+  return el("li", { className: "row" }, box, b);
+}
+
+function renderFleet() {
+  const all = queried();
+  for (const chip of $("state-chips").querySelectorAll<HTMLButtonElement>("button")) {
+    chip.querySelector(".n")!.textContent = String(all.filter((i) => lampOf(i.machine) === chip.dataset.lamp).length);
+    chip.setAttribute("aria-pressed", String(chip.dataset.lamp === stateFilter));
+  }
+  const shown = visibleItems();
+  const rows: HTMLElement[] = [];
+  if (groupBy === "none") rows.push(...shown.map(fleetRow));
+  else {
+    const names = [...new Set(shown.map(groupOf))].sort((a, b) => (groupBy === "state" ? LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === a) - LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === b) : a.localeCompare(b)));
+    for (const name of names) {
+      const ms = shown.filter((i) => groupOf(i) === name);
+      const failed = ms.filter((i) => lampOf(i.machine) === "failed").length;
+      const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "group-name" }, name), el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
+      head.dataset.group = name;
+      head.setAttribute("aria-expanded", String(!collapsed.has(name)));
+      head.addEventListener("click", () => {
+        if (!collapsed.delete(name)) collapsed.add(name);
+        renderFleet();
+      });
+      rows.push(el("li", { className: "group" }, head));
+      if (!collapsed.has(name)) rows.push(...ms.map(fleetRow));
+    }
+  }
+  // The list is rebuilt on every refresh: put keyboard focus back where it was.
+  const focus = document.activeElement instanceof HTMLElement && $("fleet").contains(document.activeElement) ? document.activeElement.dataset : null;
+  $("fleet").replaceChildren(...(rows.length ? rows : [el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter." : "No machines. Launch one to start.")]));
+  if (focus?.id) $("fleet").querySelector<HTMLElement>(`.pick[data-id="${focus.id}"]`)?.focus();
+  else if (focus?.group !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focus.group)?.focus();
+  syncBulk();
   drawTopology();
+}
+
+function syncBulk() {
+  const shown = visibleItems();
+  const all = $<HTMLInputElement>("check-all");
+  all.checked = shown.length > 0 && shown.every((i) => checked.has(i.id));
+  all.indeterminate = checked.size > 0 && !all.checked;
+  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "Select shown";
+  $<HTMLButtonElement>("bulk-release").disabled = checked.size === 0;
+  $<HTMLButtonElement>("bulk-pull").disabled = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet");
+}
+
+/** Pulls or releases every ticked machine, a few at a time, and reports each failure by machine. */
+async function bulk(verb: "pull" | "release") {
+  const targets = items.filter((i) => checked.has(i.id) && (verb === "release" || i.profile === "gauntlet"));
+  if (!targets.length) return;
+  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost.", "Release", true))) return;
+  let done = 0;
+  const failed: string[] = [];
+  const queue = [...targets];
+  const progress = () => setStatus("bulk-status", `${verb === "pull" ? "pulling" : "releasing"}: ${done + failed.length} of ${targets.length}`);
+  progress();
+  await Promise.all(
+    Array.from({ length: BULK_PARALLEL }, async () => {
+      for (let i = queue.shift(); i; i = queue.shift()) {
+        try {
+          await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
+          done++;
+          if (verb === "release") checked.delete(i.id);
+        } catch (e) {
+          failed.push(`${shortName(i)} ${i.id}: ${(e as Error).message}`);
+        }
+        progress();
+      }
+    }),
+  );
+  const more = failed.length - BULK_FAILURES_SHOWN;
+  setStatus("bulk-status", `${verb === "pull" ? "Pulled" : "Released"} ${done} of ${targets.length}${failed.length ? `. Failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
+  await refreshFleet();
 }
 
 // ---- gauntlet across the fleet: from each machine's run journal, finished reviews only ----
@@ -287,18 +460,19 @@ function tok(n: number): string {
   return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}k` : n.toFixed(0);
 }
 
-/** "N done: X ok, …", listing only the outcomes that happened (a zero category is omitted, not shown as 0). */
-function reviewBreakdown(s: { reviews: number; ok: number; failed: number; timeouts: number; skipped: number; other: number }): string {
+/** "X ok, Y failed, …", listing only the outcomes that happened (a zero category is omitted, not shown as 0). */
+function outcomes(s: { ok: number; failed: number; timeouts: number; skipped: number; other: number }): string {
   const parts = [["ok", s.ok], ["failed", s.failed], ["timed out", s.timeouts], ["skipped", s.skipped], ["other", s.other]] as const;
-  const shown = parts.filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label}`);
-  return `${s.reviews} done${shown.length ? `: ${shown.join(", ")}` : ""}`;
+  return parts.filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label}`).join(", ");
 }
 
 async function refreshGauntlet() {
   const ids = items.filter((i) => i.profile === "gauntlet" && i.machine === "running").map((i) => i.id);
   const box = $("totals");
-  box.hidden = ids.length === 0;
-  if (!ids.length) return;
+  if (!ids.length) {
+    box.hidden = true; // no gauntlet runs: nothing to total
+    return;
+  }
   let r: { machines: Record<string, Run | { error: string }>; fleet: FleetStats & { live: number | null } };
   try {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
@@ -307,22 +481,22 @@ async function refreshGauntlet() {
     return;
   }
   runs = r.machines;
+  box.hidden = false;
   const f = r.fleet;
   $("totals-rate").textContent = tok(f.live ?? f.tokPerS);
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
   const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
   setStatus("totals-note", `${note}${f.truncated ? "; a long journal counts only its newest reviews" : ""}`, failedMachines.length ? "bad" : "");
-  const rows: [string, string][] = [
-    ["Tokens", `${tok(f.tokens)}, ${f.tokens ? Math.round((100 * f.thinking) / f.tokens) : 0}% thinking`],
-    ["Reviews", reviewBreakdown(f)],
-    ["In flight", String(f.inFlight)],
-    ["Lines", f.linesAdded === null ? na : `+${f.linesAdded} / -${f.linesRemoved ?? 0}`],
-  ];
-  $("totals-list").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+  $("totals-list").replaceChildren(
+    kpi(tok(f.tokens), "tokens", `${f.tokens ? Math.round((100 * f.thinking) / f.tokens) : 0}% thinking`),
+    kpi(String(f.reviews), "reviews done", outcomes(f)),
+    kpi(String(f.inFlight), "in flight"),
+    kpi(f.linesAdded === null ? na : `+${f.linesAdded} / -${f.linesRemoved ?? 0}`, "lines changed"),
+  );
   const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens);
   const top = agents[0]?.[1].tokens || 1;
   $("agent-tokens").replaceChildren(
-    ...agents.map(([name, a]) => el("li", {}, el("span", { className: "agent" }, name), share(a.tokens / top), el("span", { className: "num" }, `${tok(a.tokens)}, ${a.reviews} reviews`))),
+    ...agents.map(([name, a]) => el("li", {}, el("span", { className: "agent" }, name), share(a.tokens / top), el("span", { className: "num" }, tok(a.tokens)))),
   );
   renderFleet();
   if (selected) renderRunCard();
@@ -334,18 +508,20 @@ function renderRunCard() {
   box.hidden = !r;
   if (!r) return;
   if ("error" in r) {
-    box.replaceChildren(el("h4", {}, "This run"), el("p", { className: "status-line bad" }, r.error));
+    box.replaceChildren(el("p", { className: "status-line bad" }, r.error));
     return;
   }
-  const rows: [string, string][] = [
-    ["Started", r.started ? `${new Date(r.started).toLocaleString()} (${age(r.started)})` : "no run yet"],
-    ["Throughput", `${r.live === null ? `${tok(r.tokPerS)} tok/s over reviews finished in 10 minutes` : `${tok(r.live)} tok/s live`}, ${r.tokPerAgentS === null ? na : `${tok(r.tokPerAgentS)} tok/s per agent`}`],
-    ["Tokens", `${tok(r.tokens)}, ${tok(r.thinking)} thinking`],
-    ["Reviews", `${reviewBreakdown(r)}; ${r.inFlight} in flight${r.truncated ? "; newest reviews only (long journal)" : ""}`],
-    ["Lines", r.linesAdded === null ? na : `+${r.linesAdded} / -${r.linesRemoved ?? 0}`],
-    ["Agents", Object.entries(r.byAgent).map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", ") || na],
-  ];
-  box.replaceChildren(el("h4", {}, "This run"), el("dl", { className: "facts" }, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  const agents = Object.entries(r.byAgent);
+  box.replaceChildren(
+    kpi(tok(r.live ?? r.tokPerS), "tok/s", r.live === null ? "over reviews finished in 10 minutes" : "live"),
+    kpi(r.tokPerAgentS === null ? na : tok(r.tokPerAgentS), "tok/s per agent"),
+    kpi(tok(r.tokens), "tokens", `${tok(r.thinking)} thinking`),
+    kpi(String(r.reviews), "reviews done", `${outcomes(r)}${r.truncated ? "; newest reviews only (long journal)" : ""}`),
+    kpi(String(r.inFlight), "in flight"),
+    kpi(r.linesAdded === null ? na : `+${r.linesAdded} / -${r.linesRemoved ?? 0}`, "lines changed"),
+    kpi(String(agents.length), agents.length === 1 ? "agent" : "agents", agents.map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", ")),
+    kpi(r.started ? since(r.started) : na, "run age", r.started ? new Date(r.started).toLocaleString() : "no run yet"),
+  );
 }
 
 function current(): Item | undefined {
@@ -356,9 +532,6 @@ function renderFacts(status?: Status) {
   const i = current();
   if (!i) return;
   const rows: [string, string][] = [
-    ["Session", i.id],
-    ["Repo", i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : na],
-    ["Backend", i.host ? `${i.backend} (${i.host})` : i.backend],
     ["Checkout", i.dir ?? na],
     ["Machine", status?.machine_error ? `${i.machine}: ${status.machine_error}` : i.machine],
     ["Run", status?.run ?? "asking"],
@@ -373,12 +546,14 @@ function select(id: string) {
   selected = id;
   const i = current();
   if (!i) return;
-  $("machine-title").textContent = i.repo ? `${i.repo.split("/").pop()} on ${i.backend}` : `${i.id} on ${i.backend}`;
-  $("machine-hint").hidden = true;
+  $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, title: i.machine }), shortName(i));
+  $("machine-hint").textContent = [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   $("machine-body").hidden = false;
+  $("machine-actions").hidden = false;
+  history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
   $("profile-title").textContent = `Profile: ${i.profile}`;
-  for (const b of $("fleet").querySelectorAll<HTMLButtonElement>("button")) b.setAttribute("aria-current", String(b.dataset.id === id));
+  for (const b of $("fleet").querySelectorAll<HTMLButtonElement>(".pick")) b.setAttribute("aria-current", String(b.dataset.id === id));
   drawTopology();
   lastStatus = undefined;
   renderFacts();
@@ -396,6 +571,19 @@ function select(id: string) {
   void probe(id, i.profile);
   if (probeTimer) clearInterval(probeTimer);
   probeTimer = setInterval(() => selected === id && void probe(id, i.profile), PROBE_POLL_MS);
+}
+
+function deselect() {
+  statsWS?.close();
+  if (probeTimer) clearInterval(probeTimer);
+  selected = null;
+  $("machine-title").textContent = "No machine selected";
+  $("machine-hint").textContent = PICK_HINT;
+  $("machine-body").hidden = true;
+  $("machine-actions").hidden = true;
+  history.replaceState(null, "", location.pathname);
+  setStatus("action-status", "");
+  drawTopology();
 }
 
 // ---- telemetry ----
@@ -419,14 +607,49 @@ function watchStats(id: string) {
   });
 }
 
+/** Distro marks by a word in os-release's PRETTY_NAME; the first match wins, so openSUSE is tried before SUSE. */
+const DISTROS: [RegExp, SimpleIcon][] = [
+  [/ubuntu/i, siUbuntu],
+  [/debian/i, siDebian],
+  [/fedora/i, siFedora],
+  [/arch/i, siArchlinux],
+  [/alpine/i, siAlpinelinux],
+  [/nixos/i, siNixos],
+  [/rocky/i, siRockylinux],
+  [/alma/i, siAlmalinux],
+  [/centos/i, siCentos],
+  [/opensuse/i, siOpensuse],
+  [/suse/i, siSuse],
+  [/red hat|rhel/i, siRedhat],
+  [/gentoo/i, siGentoo],
+];
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** The distro's mark in its brand colour; a distro without one here gets the Linux mark. */
+function distroIcon(os: string): SVGSVGElement {
+  const icon = DISTROS.find(([re]) => re.test(os))?.[1] ?? siLinux;
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "distro");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", icon.path);
+  path.setAttribute("fill", `#${icon.hex}`);
+  svg.append(path);
+  return svg;
+}
+
 function renderInfo(i: Info) {
-  const rows: [string, string][] = [
-    ["Host", i.hostname],
-    ["Kernel", i.kernel],
-    ["OS", i.os ?? na],
-    ["CPU", `${i.cpus} x ${i.cpuModel ?? "unknown model"}`],
-  ];
-  $("kernel").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+  $("kernel").replaceChildren(
+    el("dt", {}, "Host"),
+    el("dd", {}, i.hostname),
+    el("dt", {}, "Kernel"),
+    el("dd", {}, i.kernel),
+    el("dt", {}, "OS"),
+    el("dd", {}, ...(i.os ? [distroIcon(i.os), i.os] : [na])),
+    el("dt", {}, "CPU"),
+    el("dd", {}, `${i.cpus} x ${i.cpuModel ?? "unknown model"}`),
+  );
 }
 
 /** A load bar: amber past 75 %, red past 90 %. */
@@ -504,6 +727,16 @@ function renderMetrics(m: Metrics) {
 }
 
 // ---- profile panel ----
+const COMMIT_LINE = /^([0-9a-f]{7,40}) (.*)$/;
+
+/** Card text: `git log --oneline` output as a hash and subject list, a lone "clean" in green, anything else verbatim. */
+function linesBody(lines: string[]): HTMLElement {
+  if (lines.length === 1 && lines[0] === "clean") return el("p", { className: "status-line good" }, "clean");
+  const commits = lines.map((l) => COMMIT_LINE.exec(l));
+  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits" }, ...commits.map((m) => el("li", {}, el("code", {}, m?.[1] ?? ""), m?.[2] ?? "")));
+  return el("pre", {}, lines.join("\n") || "nothing");
+}
+
 async function probe(id: string, profile: string) {
   const box = $("profile-cards");
   try {
@@ -514,7 +747,7 @@ async function probe(id: string, profile: string) {
         ? cards.map((c) => {
             const card = el("section", { className: "card" }, el("h4", {}, c.title));
             if (c.kind === "kv") card.append(el("dl", { className: "facts" }, ...c.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
-            if (c.kind === "lines") card.append(el("pre", {}, c.lines.join("\n") || "nothing"));
+            if (c.kind === "lines") card.append(linesBody(c.lines));
             if (c.kind === "progress") {
               const bar = el("div", { className: "progress", role: "progressbar" });
               bar.setAttribute("aria-valuemin", "0");
@@ -558,7 +791,7 @@ async function act(what: string) {
       void term("components", { mode: "check" });
       return;
     case "update":
-      if (!confirm(`Update gauntlet and microagent on ${i.id}? A running gauntlet loop reloads the new binary at its next review boundary.`)) return;
+      if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) return;
       void term("components", { mode: "update" }).then(() => refreshFleet());
       return;
     case "pull":
@@ -571,13 +804,13 @@ async function act(what: string) {
       }
       return;
     case "release": {
-      if (!confirm(`Release ${i.id}? This stops the run, releases the machine and deletes its deploy key. Pull first if you want its work.`)) return;
+      if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Pull first if you want its work.`, "Release", true))) return;
       setStatus("action-status", "releasing");
       try {
         await api(`sessions/${i.id}/release`, { method: "POST", body: "{}" });
       } catch (e) {
         const msg = (e as Error).message;
-        if (!confirm(`Release failed: ${msg}\n\nForce it? sortie then forgets the session even if the machine could not confirm.`)) {
+        if (!(await ask("Release failed. Force it?", `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
           setStatus("action-status", `Release failed: ${msg}`, "bad");
           return;
         }
@@ -588,12 +821,8 @@ async function act(what: string) {
           return;
         }
       }
-      statsWS?.close();
-      selected = null;
-      $("machine-title").textContent = "No machine selected";
-      $("machine-hint").hidden = false;
-      $("machine-body").hidden = true;
-      setStatus("action-status", "");
+      checked.delete(i.id);
+      deselect();
       void refreshFleet();
     }
   }
@@ -627,10 +856,24 @@ function syncLaunchFields() {
   for (const l of document.querySelectorAll<HTMLElement>("[data-cloud-only]")) l.hidden = !cloudBackend(backend);
 }
 
+const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile"] as const;
+
 async function openLaunch() {
   customs = (await api<{ custom: Custom[] }>("profiles").catch(() => ({ custom: [] }))).custom;
-  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), "grok");
-  fillSelect($("launch-profile"), launchProfiles(), "gauntlet");
+  // The last launch's choices come back, so launching the next machine of a batch is one click.
+  let last: Record<string, string> = {};
+  try {
+    last = JSON.parse(localStorage.getItem(LAUNCH_KEY) ?? "{}") as Record<string, string>;
+  } catch {
+    // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here
+  }
+  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), last.backend ?? "grok");
+  fillSelect($("launch-profile"), launchProfiles(), last.profile ?? "gauntlet");
+  const form = $<HTMLFormElement>("launch-form");
+  for (const k of LAUNCH_REMEMBERED) {
+    const input = form.elements.namedItem(k) as HTMLInputElement;
+    if (!input.value && typeof last[k] === "string") input.value = last[k];
+  }
   syncLaunchFields();
   setStatus("launch-status", "");
   $<HTMLDialogElement>("launch").showModal();
@@ -659,7 +902,9 @@ function launchSpec(f: HTMLFormElement): Record<string, unknown> {
 
 async function launch(f: HTMLFormElement) {
   const spec = launchSpec(f);
-  const attach = new FormData(f).get("attach") === "on";
+  const d = new FormData(f);
+  const attach = d.get("attach") === "on";
+  localStorage.setItem(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
   const before = new Set(items.map((i) => i.id));
   const code = await dock.open(`launch ${String(spec.dir).split("/").pop()}`, "/ws/launch", { spec: JSON.stringify(spec) });
   await refreshFleet();
@@ -699,7 +944,7 @@ async function saveProfile(remove: boolean) {
   const script = (form.elements.namedItem("script") as HTMLTextAreaElement).value;
   try {
     if (remove) {
-      if (!confirm(`Delete the profile ${name}?`)) return;
+      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) return;
       await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
       setStatus("profile-status", `Deleted ${name}`, "good");
     } else {
@@ -742,7 +987,7 @@ async function runDoctor() {
 
 // ---- boot ----
 async function boot() {
-  dock = new Dock(document.querySelector(".dock")!, $("tabs"), $("panes"), gpuAllowed);
+  dock = new Dock(document.querySelector(".dock")!, $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed);
   try {
     meta = await api<Meta>("meta");
   } catch (e) {
@@ -758,9 +1003,62 @@ async function boot() {
   }
   await mountGraphics();
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void act(b.dataset.act ?? ""));
-  $<HTMLInputElement>("fleet-filter").addEventListener("input", (e) => {
-    fleetQuery = (e.target as HTMLInputElement).value;
+  const filter = $<HTMLInputElement>("fleet-filter");
+  filter.addEventListener("input", () => {
+    fleetQuery = filter.value;
     renderFleet();
+  });
+  for (const chip of $("state-chips").querySelectorAll<HTMLButtonElement>("button")) {
+    chip.addEventListener("click", () => {
+      const lamp = chip.dataset.lamp as Lamp;
+      stateFilter = stateFilter === lamp ? null : lamp;
+      renderFleet();
+    });
+  }
+  const group = $<HTMLSelectElement>("fleet-group");
+  const sort = $<HTMLSelectElement>("fleet-sort");
+  group.value = groupBy;
+  sort.value = sortBy;
+  group.addEventListener("change", () => {
+    groupBy = group.value as GroupBy;
+    localStorage.setItem(GROUP_KEY, groupBy);
+    collapsed.clear();
+    renderFleet();
+  });
+  sort.addEventListener("change", () => {
+    sortBy = sort.value as SortBy;
+    localStorage.setItem(SORT_KEY, sortBy);
+    renderFleet();
+  });
+  $<HTMLInputElement>("check-all").addEventListener("change", (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    for (const i of visibleItems()) {
+      if (on) checked.add(i.id);
+      else checked.delete(i.id);
+    }
+    renderFleet();
+  });
+  $("bulk-pull").addEventListener("click", () => void bulk("pull"));
+  $("bulk-release").addEventListener("click", () => void bulk("release"));
+  $("topology").addEventListener("mousemove", hoverTopology);
+  $("topology").addEventListener("mouseleave", () => ($("topo-tip").hidden = true));
+  // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
+  document.addEventListener("keydown", (e) => {
+    const t = e.target as HTMLElement;
+    if (e.key === "/" && !t.closest("input, textarea, select, dialog, .dock")) {
+      e.preventDefault();
+      filter.select();
+    } else if (e.key === "Escape" && t === filter) {
+      filter.value = fleetQuery = "";
+      renderFleet();
+    } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (t === filter || t.classList.contains("pick"))) {
+      const picks = [...$("fleet").querySelectorAll<HTMLButtonElement>(".pick")];
+      const at = picks.indexOf(t as HTMLButtonElement);
+      const next = at < 0 ? picks[0] : picks[at + (e.key === "ArrowDown" ? 1 : -1)];
+      if (!next) return;
+      e.preventDefault();
+      next.focus();
+    }
   });
   $("open-launch").addEventListener("click", () => void openLaunch());
   $("launch-backend").addEventListener("change", syncLaunchFields);
@@ -779,7 +1077,7 @@ async function boot() {
   });
   $("doctor-run").addEventListener("click", () => void runDoctor());
   $("prune").addEventListener("click", async () => {
-    if (!confirm("Forget archived or cancelled Grok sessions and delete their deploy keys?")) return;
+    if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys.", "Prune"))) return;
     try {
       const r = await api<{ removed: string[] }>("prune", { method: "POST" });
       $("fleet-count").textContent = `Pruned ${r.removed.length} sessions`;
@@ -789,6 +1087,7 @@ async function boot() {
     void refreshFleet();
   });
   await refreshFleet();
+  if (items.some((i) => i.id === location.hash.slice(1))) select(location.hash.slice(1)); // a reload keeps the machine
   setInterval(() => void refreshFleet(), FLEET_POLL_MS);
   void refreshGauntlet();
   setInterval(() => void refreshGauntlet(), GAUNTLET_POLL_MS);

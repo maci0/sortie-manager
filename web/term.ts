@@ -26,9 +26,19 @@ export class Dock {
     private readonly root: HTMLElement,
     private readonly tablist: HTMLElement,
     private readonly panes: HTMLElement,
+    /** Folds the open terminals down to their tab strip. */
+    private readonly toggle: HTMLButtonElement,
     /** false in potato mode: terminals use xterm's DOM renderer. */
     private readonly gpu: () => boolean,
-  ) {}
+  ) {
+    toggle.addEventListener("click", () => this.fold(!root.classList.contains("folded")));
+  }
+
+  private fold(on: boolean) {
+    this.root.classList.toggle("folded", on);
+    this.toggle.textContent = on ? "Show" : "Hide";
+    this.toggle.setAttribute("aria-expanded", String(!on));
+  }
 
   /** Opens a terminal on a server WebSocket path; resolves with the process exit code. */
   open(title: string, path: string, params: Record<string, string>): Promise<number | null> {
@@ -54,6 +64,7 @@ export class Dock {
     this.tablist.append(tab);
     this.panes.append(pane);
     this.root.classList.add("open");
+    this.fold(false);
 
     const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000 });
     const fit = new FitAddon();
