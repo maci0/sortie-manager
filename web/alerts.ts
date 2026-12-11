@@ -187,7 +187,9 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
 function entry({ at, event }: Logged): Node[] {
   const time = document.createElement("time");
   time.dateTime = at.toISOString();
-  time.textContent = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  // Zone abbreviation: on the fall-back night the same wall time occurs twice (EDT then
+  // EST), and the bare wall time would name two different instants identically.
+  time.textContent = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
   const lamp = document.createElement("span");
   lamp.className = event.kind === "disappeared" ? "lamp" : `lamp ${event.to}`;
   lamp.setAttribute("aria-hidden", "true");

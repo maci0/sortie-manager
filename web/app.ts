@@ -8,7 +8,7 @@ import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, stepMachine, t
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, presetName, savePreset, type PresetForm } from "./presets.ts";
 import type { FleetStats, RunStats } from "./gauntlet.ts";
-import { parseInstantMs } from "./time.ts";
+import { parseInstantMs, ServerClock } from "./time.ts";
 
 const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;
@@ -97,10 +97,16 @@ class ApiError extends Error {
   }
 }
 
+const serverClock = new ServerClock();
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api/${path}`, { headers: { "content-type": "application/json" }, ...init });
+    // Anchor elapsed ages (`since`) to the server's own clock: the stamps they
+    // age were minted remotely, so the browser wall clock is the wrong clock
+    // whenever this device is skewed or stepped (see ServerClock in time.ts).
+    serverClock.observe(Date.parse(res.headers.get("date") ?? "") || null, performance.now());
   } catch (e) {
     throw new ApiError(`${path}: ${(e as Error).message}`, "network");
   }
@@ -197,8 +203,11 @@ function since(iso: string): string {
   if (at === null) return na;
   // Elapsed age is an absolute difference, never a wall-clock field difference: across a DST
   // transition the same wall fields can be 23 h or 25 h of elapsed time apart. `duration`'s
-  // 86400 s day is an elapsed-time unit here, not "same time tomorrow".
-  return duration(Math.max(0, (Date.now() - at) / 1000));
+  // 86400 s day is an elapsed-time unit here, not "same time tomorrow". "Now" is the server's
+  // clock (HTTP Date + monotonic elapsed, see ServerClock): this browser's wall clock skew
+  // must not age remote stamps, and a future stamp still clamps to 0 only for genuine skew
+  // between the machine that minted it and this server.
+  return duration(Math.max(0, (serverClock.now(Date.now(), performance.now()) - at) / 1000));
 }
 
 /** Chronological order of two stamps by instant; unparseable stamps sort last, ties by string. */
@@ -211,10 +220,12 @@ function compareCreated(a: string, b: string): number {
   return a.localeCompare(b);
 }
 
-/** Local rendering of a stamp's instant, or n/a when the stamp names no instant. */
+/** Local rendering of a stamp's instant, or n/a when the stamp names no instant. The zone
+ * abbreviation keeps the fall-back repeated hour readable: 1:30 AM occurs twice that night
+ * (EDT then EST) and without it two different instants render identically. */
 function localTime(iso: string): string {
   const at = parseInstantMs(iso);
-  return at === null ? na : new Date(at).toLocaleString();
+  return at === null ? na : new Date(at).toLocaleString(undefined, { timeZoneName: "short" });
 }
 const age = (iso: string) => (since(iso) === na ? na : `${since(iso)} ago`);
 

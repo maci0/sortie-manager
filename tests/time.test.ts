@@ -75,7 +75,7 @@ test("fleet order by instant, not by string (offsets and fractional seconds diff
   expect(b.localeCompare("2026-12-11T12:21:15Z")).toBeLessThan(0);
 });
 
-import { parseInstantMs as parseWebInstantMs } from "../web/time.ts";
+import { parseInstantMs as parseWebInstantMs, ServerClock } from "../web/time.ts";
 
 test("browser time twin computes instants from fields, not Date.parse", () => {
   // Forms Date.parse leaves implementation-defined (space, lowercase, +0100, >3 frac digits) and years 0-99 must agree with the server twin.
@@ -85,4 +85,23 @@ test("browser time twin computes instants from fields, not Date.parse", () => {
   for (const s of ["2026-02-29T00:00:00Z", "2026-12-11T25:00:00Z", "2026-12-11T13:39:00", "2026-12-11T13:39:00+24:00"]) {
     expect(parseWebInstantMs(s), s).toBeNull();
   }
+});
+
+test("ServerClock ages remote stamps by the server clock, not the skewed browser wall clock", () => {
+  const clock = new ServerClock();
+  const wall = Date.parse("2026-12-11T10:40:00Z"); // browser clock 3 h behind the server
+  const header = Date.parse("2026-12-11T13:40:00Z"); // HTTP Date (whole seconds) at monotonic 5_000
+  // Unanchored: the wall clock, as before.
+  expect(clock.now(wall, 5_000)).toBe(wall);
+  clock.observe(null, 5_000); // a reply without a Date header must not anchor
+  expect(clock.now(wall, 6_000)).toBe(wall);
+  clock.observe(header, 5_000);
+  // The browser wall clock's 3 h skew is invisible; only monotonic elapsed advances the age.
+  expect(clock.now(wall, 5_000)).toBe(header);
+  expect(clock.now(wall - 3_600_000, 65_000)).toBe(header + 60_000); // browser clock stepped back 1 h: age still advances 60 s
+  // A monotonic reading before the anchor (or non-finite input) falls back rather than aging backwards.
+  expect(clock.now(wall, 4_000)).toBe(wall);
+  expect(clock.now(wall, Number.NaN)).toBe(wall);
+  clock.observe(null, 9_000);
+  expect(clock.now(wall, 70_000)).toBe(header + 65_000);
 });

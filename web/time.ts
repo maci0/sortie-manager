@@ -13,6 +13,34 @@
 
 const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|[+-]\d{2}:?\d{2})$/;
 
+/**
+ * "Now" for elapsed ages, anchored to the server's HTTP `Date` header plus
+ * monotonic elapsed time since that reply, never the browser wall clock: a
+ * laptop clock stepped or skewed by hours would otherwise age every remote
+ * `created` stamp by the skew, including clamping a new machine to `0m ago`
+ * when the browser runs ahead. `performance.now()` only advances, so an NTP
+ * step in the tab cannot move an age backwards. Until a reply anchors it
+ * (and when no header parses) this is the wall clock, as before.
+ */
+export class ServerClock {
+  private anchorEpochMs: number | null = null;
+  private anchorMonoMs = 0;
+
+  /** Re-anchor on one reply's `Date` header (`httpDateMs` epoch ms, or null) read at monotonic `monoMs`. */
+  observe(httpDateMs: number | null, monoMs: number): void {
+    if (httpDateMs === null || !Number.isFinite(httpDateMs) || !Number.isFinite(monoMs)) return;
+    this.anchorEpochMs = httpDateMs;
+    this.anchorMonoMs = monoMs;
+  }
+
+  /** Epoch ms now, or `wallMs` when unanchored. A reply's header is in whole seconds, so `monoMs` carries the sub-second part. */
+  now(wallMs: number, monoMs: number): number {
+    if (this.anchorEpochMs === null || !Number.isFinite(monoMs)) return wallMs;
+    const elapsed = monoMs - this.anchorMonoMs;
+    return Number.isFinite(elapsed) && elapsed >= 0 ? this.anchorEpochMs + elapsed : wallMs;
+  }
+}
+
 /** Epoch milliseconds for a zone-bearing ISO stamp, or `null` when it names no valid instant. */
 export function parseInstantMs(s: unknown): number | null {
   if (typeof s !== "string") return null;
