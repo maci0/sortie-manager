@@ -9,7 +9,9 @@
  * (header value, monotonic readings, wall readings) are the hostile ones —
  * a skewed or stepped browser clock must never move an age backwards or
  * poison it with a non-finite sum. The overflow edge is pinned: anchoring
- * near 1e308 must fall back, never yield `Infinity`. Set FUZZ_SEED /
+ * near 1e308 must fall back, never yield `Infinity`, and a finite sum past
+ * the last instant a `Date` can hold (±8.64e15 ms) falls back the same way.
+ * Set FUZZ_SEED /
  * FUZZ_ITERS to replay or extend; a failing iteration prints its seed.
  */
 import { expect, test } from "bun:test";
@@ -76,7 +78,7 @@ test("fuzz: ServerClock never yields non-finite when anchored, and a valid ancho
       expect(typeof v, `${where} now type`).toBe("number");
       const elapsed = mono - anchorMono;
       const sum = anchored && Number.isFinite(mono) && Number.isFinite(elapsed) && elapsed >= 0 ? header + elapsed : Number.NaN;
-      if (Number.isFinite(sum)) {
+      if (Number.isFinite(sum) && Math.abs(sum) <= 8640000000000000) {
         expect(v, `${where} anchored elapsed (wall ${wall} mono ${mono} header ${header} anchorMono ${anchorMono})`).toBe(sum);
       } else {
         expect(v, `${where} fallback is the wall reading (wall ${wall} mono ${mono} header ${header} anchorMono ${anchorMono})`).toBe(wall);
@@ -84,7 +86,7 @@ test("fuzz: ServerClock never yields non-finite when anchored, and a valid ancho
     }
     // A null/non-finite observe must not move an existing anchor.
     clock.observe(pick(rand, [null, Number.NaN, Number.POSITIVE_INFINITY] as const), rand() * 1e6);
-    expect(clock.now(0, anchorMono), `${where} anchor survives a null observe`).toBe(anchored ? header : 0);
+    expect(clock.now(0, anchorMono), `${where} anchor survives a null observe`).toBe(anchored && Math.abs(header) <= 8640000000000000 ? header : 0);
   }
 });
 

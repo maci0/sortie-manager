@@ -56,6 +56,16 @@ test("journal rate window counts only aware stamps in the past window", () => {
   expect(journal([end("2026-12-11T14:39:00+01:00", 600)]).tokPerS).toBeCloseTo(600 / RATE_WINDOW_S);
 });
 
+test("journal epoch-ms now reads as the same instant in seconds, not the far future", () => {
+  // `date -u +%s` is seconds; a remote emitting milliseconds must not zero the
+  // rate forever (every stamp would sit ~56k years behind the ms now).
+  const at = (s: number) => new Date((NOW - s) * 1000).toISOString();
+  const inMs = parseJournal(`@@now\n${NOW * 1000}\n@@journal\n${end(at(60), 600)}\n@@end\n`) as RunStats;
+  expect(inMs.tokPerS).toBeCloseTo(600 / RATE_WINDOW_S);
+  const inMsPlus1 = parseJournal(`@@now\n${NOW * 1000 + 1}\n@@journal\n${end(at(60), 600)}\n@@end\n`) as RunStats;
+  expect(inMsPlus1.tokPerS).toBeCloseTo(600 / RATE_WINDOW_S);
+});
+
 test("journal started keeps only stamps that name an instant", () => {
   const start = (ts: unknown) => journal([ev({ ev: "run_start", ts })]).started;
   expect(start("2026-12-11T12:40:00Z")).toBe("2026-12-11T12:40:00Z");
@@ -112,5 +122,12 @@ test("ServerClock falls back to the wall reading when anchor plus elapsed overfl
   const clock = new ServerClock();
   clock.observe(1e308, 0);
   expect(clock.now(42, 1e308)).toBe(42);
-  expect(clock.now(42, 1)).toBe(1e308 + 1);
+  // Finite but past the last instant a Date can hold is no instant either:
+  // `new Date(it).toISOString()` throws RangeError there, so the reading falls
+  // back instead of handing callers an Invalid Date.
+  expect(clock.now(42, 1)).toBe(42);
+  const edge = new ServerClock();
+  edge.observe(8640000000000000 - 1000, 0);
+  expect(edge.now(42, 500)).toBe(8640000000000000 - 500);
+  expect(edge.now(42, 5000)).toBe(42);
 });

@@ -91,7 +91,14 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   if (!s) return null;
   const moved = s.get("moved") ?? [];
   if (moved.length) return { error: `the run's env file sets ${[...new Set(moved)].join(" and ")}, which moves gauntlet's journal from ~/.local/state/gauntlet; not read` };
-  const now = Number(s.get("now")?.[0]);
+  // `date -u +%s` speaks epoch seconds. A value 1000x larger is the same instant in
+  // milliseconds (a remote that switches to `date +%s%3N`): read as seconds it sits
+  // ~56k years ahead, so every stamp looks ancient and tokPerS reads 0 forever with
+  // no error anywhere. Normalize only the unambiguous millisecond range: seconds
+  // past year 2100 (4102444800) up to the same date in ms cannot be a real seconds
+  // stamp from a journal whose events name 4-digit years.
+  const nowRaw = Number(s.get("now")?.[0]);
+  const now = nowRaw > 4102444800 && nowRaw <= 4102444800000 ? nowRaw / 1000 : nowRaw;
   const lines = s.get("journal") ?? [];
   const st: RunStats = {
     started: null,

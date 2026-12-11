@@ -33,13 +33,13 @@ export class ServerClock {
     this.anchorMonoMs = monoMs;
   }
 
-  /** Epoch ms now, or `wallMs` when unanchored. A reply's header is in whole seconds, so `monoMs` carries the sub-second part. A header near the double limit plus a positive elapsed overflows the sum to `Infinity`, so non-finite sums name no instant either and fall back to `wallMs`, as every other unusable reading does. */
+  /** Epoch ms now, or `wallMs` when unanchored. A reply's header is in whole seconds, so `monoMs` carries the sub-second part. A header near the double limit plus a positive elapsed overflows the sum to `Infinity`, so non-finite sums name no instant either and fall back to `wallMs`, as every other unusable reading does. A sum past the last instant a `Date` can hold names no such instant either (`new Date(it).toISOString()` throws RangeError there, which would break the activity log's rendering on one hostile or broken `Date` header), so it falls back the same way. */
   now(wallMs: number, monoMs: number): number {
     if (this.anchorEpochMs === null || !Number.isFinite(monoMs)) return wallMs;
     const elapsed = monoMs - this.anchorMonoMs;
     if (!Number.isFinite(elapsed) || elapsed < 0) return wallMs;
     const anchored = this.anchorEpochMs + elapsed;
-    return Number.isFinite(anchored) ? anchored : wallMs;
+    return Number.isFinite(anchored) && Math.abs(anchored) <= 8640000000000000 ? anchored : wallMs;
   }
 }
 
