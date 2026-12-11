@@ -17,6 +17,7 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, componentsScript, type StatsData } from "./collector.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, logLine, Registry, requestId, routeOf, withRequestId } from "./log.ts";
+import { DedupLedger, idempotencyKey } from "./idempotency.ts";
 
 const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
@@ -48,6 +49,9 @@ const RATE_KEEP_MS = 10 * 60_000;
 const TOKENS_METRIC = "gauntlet_tokens_total";
 /** Count output only. It already includes thinking tokens. */
 const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
+/** Launch dedup window: a retry of one logical launch (lost response, double-click) replays within it; longer than any client retry horizon here. */
+const LAUNCH_DEDUP_TTL_MS = 10 * 60_000;
+const LAUNCH_DEDUP_MAX = 512;
 
 /**
  * The registry of the most recently started server, kept module-level so
@@ -266,6 +270,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   // a wall-clock step (NTP, suspend, manual fix) would stretch a 45 s journal TTL by the step, or void it.
   const now = cfg.now ?? (() => performance.now());
   const collectors = new Map<string, Collector>();
+  const launches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
 
   let sshFree = SSH_PARALLEL;
@@ -616,7 +621,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const b = ((await body(req)) ?? {}) as { spec?: unknown; count?: unknown };
       const count = copyCount(b.count);
       const { argv, cwd } = launchArgv(b.spec, schema);
-      return json({ results: await launchCopies(cfg, argv, cwd, count) });
+      // A launch provisions a billable machine per copy and cannot be undone by a retry:
+      // the same Idempotency-Key + payload replays the first result (joining it while
+      // in flight) instead of launching a second fleet.
+      const key = idempotencyKey(req.headers);
+      if (!key) return json({ results: await launchCopies(cfg, argv, cwd, count) });
+      const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
+      const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count) }));
+      if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
+      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
     }
     if (p[0] === "profiles") {
       if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir) });

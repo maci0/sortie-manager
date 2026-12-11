@@ -692,8 +692,21 @@ function syncBulk() {
   $<HTMLButtonElement>("bulk-update").disabled = noneRunning;
 }
 
+/** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */
+let bulking = false;
+
 /** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
 async function bulk(verb: "pull" | "release" | "check" | "update") {
+  if (bulking) return;
+  bulking = true;
+  try {
+    await bulkOnce(verb);
+  } finally {
+    bulking = false;
+  }
+}
+
+async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
   const targets = items.filter((i) => checked.has(i.id) && (verb === "release" || (i.profile === "gauntlet" && (verb === "pull" || i.machine === "running"))));
   if (!targets.length) return;
   if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost.", "Release", true))) return;
@@ -1320,7 +1333,9 @@ type LaunchResult = { ok: true } | { ok: false; message: string };
 async function launchCopies(spec: Record<string, unknown>, count: number) {
   setStatus("bulk-status", `launching ${count} machines`);
   try {
-    const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", body: JSON.stringify({ spec, count }) });
+    // One key per submit (minted here, inside the `launching` guard): a retry of this
+    // fetch after a lost response replays server-side instead of launching a second fleet.
+    const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", headers: { "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ spec, count }) });
     const failed = results.flatMap((r, i) => (r.ok ? [] : [`machine ${i + 1}: ${r.message}`]));
     const more = failed.length - BULK_FAILURES_SHOWN;
     setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. Failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");

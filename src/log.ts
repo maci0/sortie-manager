@@ -71,17 +71,6 @@ const LE = [...BUCKETS.map(String), "+Inf"];
 
 /** RED counters and latency histograms, plus SSH probe gauges. Bounded labels: route, status class, outcome. One instance per server: tests start several servers in one process and must not read each other's counts. */
 export class Registry {
-  /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */
-  reset(): void {
-    this.http.clear();
-    this.httpErr.clear();
-    this.lat.clear();
-    this.sshInFlight = 0;
-    this.sshWait = 0;
-    this.sshTotal.clear();
-    this.sshDur = null;
-  }
-
   private http = new Map<string, number>();
   private httpErr = new Map<string, number>();
   private lat = new Map<string, { buckets: number[]; sum: number; count: number }>();
