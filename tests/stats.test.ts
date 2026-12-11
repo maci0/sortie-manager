@@ -245,6 +245,18 @@ test("malformed counters never yield negative used memory or >100% CPU", () => {
   expect(m.cpuPct).toBe(100); // busy delta 500 of total delta 100 clamps, never 500%
 });
 
+test("non-decimal and empty remote fields are malformed, not hex or zero counters", () => {
+  const fr = (snmp: string) => `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@snmp\n${snmp}\n@@end\n`;
+  const head = "Tcp: RtoAlgorithm RetransSegs InErrs";
+  // Empty value (double space): missing, never coerced to 0. Hex spelling: not a decimal counter.
+  expect(parseSample(splitFrames(fr(`${head}\nTcp: 1  0`)).frames[0]!, null, null)?.tcpRetrans).toBeNull();
+  expect(parseSample(splitFrames(fr(`${head}\nTcp: 1 0x10 0`)).frames[0]!, null, null)?.tcpRetrans).toBeNull();
+  expect(parseSample(splitFrames(fr(`${head}\nTcp: 1 0b101 0`)).frames[0]!, null, null)?.tcpRetrans).toBeNull();
+  expect(parseSample(splitFrames(fr(`${head}\nTcp: 1 42 0`)).frames[0]!, null, null)?.tcpRetrans).toBe(42);
+  // An empty uptime token rejects the sample instead of reading as uptime 0.
+  expect(parseSample(splitFrames("@@uptime\n 0\n@@loadavg\n0 0 0 1/1 1\n@@end\n").frames[0]!, null, null)).toBeNull();
+});
+
 test("a df mount point containing a space is kept whole", () => {
   const spaced = first.replace("6% /\n", "6% /mnt/my disk\n");
   const s = parseSample(splitFrames(spaced).frames[0]!, null, 4)!;

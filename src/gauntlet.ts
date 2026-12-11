@@ -78,6 +78,12 @@ function count(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
 }
 
+/** Non-negative integer count (tokens, lines): a fractional read is malformed, never a fraction of a token. */
+function intCount(v: unknown): number {
+  const n = count(v);
+  return n > 0 ? Math.floor(n) : 0;
+}
+
 /** Null when the probe answered no frame. */
 export function parseJournal(output: string): RunStats | { error: string } | null {
   const s = splitFrames(output).frames[0];
@@ -140,16 +146,16 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       else if (e.status === "skipped") st.skipped++;
       else st.other++;
       // A string in a numeric field would concatenate into the totals; only finite non-negative numbers count.
-      const t = count(e.tokens);
+      const t = intCount(e.tokens);
       st.tokens += t;
-      st.thinking += count(e.thinking);
+      st.thinking += intCount(e.thinking);
       const elapsed = count(e.elapsed_s);
       if (t > 0 && elapsed > 0) {
         tokensTimed += t;
         agentSeconds += elapsed;
       }
-      if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + Math.max(0, e.ins);
-      if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + Math.max(0, e.del);
+      if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + Math.floor(Math.max(0, e.ins));
+      if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + Math.floor(Math.max(0, e.del));
       // Agent names are identities: one NFC form, so NFD and NFC spellings of one agent total together.
       const a = (st.byAgent[replaceLoneSurrogates((typeof e.agent === "string" && e.agent ? e.agent : "unknown").normalize("NFC"))] ??= { reviews: 0, tokens: 0 });
       a.reviews++;

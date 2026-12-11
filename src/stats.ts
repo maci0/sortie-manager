@@ -191,8 +191,12 @@ function psiAvg10(lines: string[] | undefined, kind: "some" | "full"): number | 
   return Number.isFinite(v) && v <= 100 ? v : null;
 }
 
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
 function numField(v: string | undefined, fallback = 0): number {
-  const n = v === undefined ? NaN : Number(v);
+  // Strict decimal only: `Number()` also reads hex/binary (`0x10` -> 16) and the empty string as 0,
+  // which would turn a malformed remote field into a plausible counter instead of the fallback.
+  const n = v === undefined || !DECIMAL.test(v) ? NaN : Number(v);
   return Number.isFinite(n) ? n : fallback;
 }
 

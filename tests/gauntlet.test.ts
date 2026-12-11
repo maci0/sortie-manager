@@ -32,6 +32,15 @@ test("journal stats: outcomes, open reviews after a retry, token rates", () => {
   expect(s!.byAgent).toEqual({ microagent: { reviews: 1, tokens: 30000 }, claude: { reviews: 1, tokens: 6000 } });
 });
 
+test("fractional token and line counts are malformed reads, floored to whole counts", () => {
+  const line = ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", elapsed_s: 10.5, tokens: 100.9, thinking: 10.5, ins: 3.7, del: 1.2 });
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${line}\n@@end\n`) as RunStats;
+  expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved]).toEqual([100, 10, 3, 1]);
+  expect(s.byAgent["a"]).toEqual({ reviews: 1, tokens: 100 });
+  expect(Number.isInteger(s.tokPerAgentS)).toBe(false); // elapsed_s stays a duration: 100 / 10.5
+  expect(s.tokPerAgentS).toBeCloseTo(100 / 10.5);
+});
+
 test("an agent named __proto__ is counted, not a prototype", () => {
   const line = ev({ ev: "review_end", ts: iso(0), review: "r", agent: "__proto__", attempt: 1, status: "ok", elapsed_s: 10, tokens: 100 });
   const s = parseJournal(`@@now\n${now}\n@@journal\n${line}\n@@end\n`) as RunStats;

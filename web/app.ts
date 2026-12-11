@@ -1164,7 +1164,10 @@ function meter(fraction: number): HTMLElement {
 
 /** Percent text for a meter value labelled in words (filesystem used): whole percent, or n/a when missing (never zero). */
 function pctText(v: number): string {
-  return Number.isFinite(v) ? `${Math.round(v * 100)}% full` : na;
+  if (!Number.isFinite(v)) return na;
+  // `v * 100` overflows for a ratio past ~1e306 (malformed df counters): saturate instead of printing "Infinity% full".
+  const p = v * 100;
+  return `${Math.round(Number.isFinite(p) ? p : v > 0 ? Number.MAX_SAFE_INTEGER : 0)}% full`;
 }
 
 /** A plain proportion bar; `tone` is a `.bar-meter` modifier class. */
@@ -1351,10 +1354,11 @@ async function probe(id: string, profile: string) {
               const bar = el("div", { className: "progress", role: "progressbar" });
               bar.setAttribute("aria-valuemin", "0");
               bar.setAttribute("aria-valuemax", String(c.total));
-              bar.setAttribute("aria-valuenow", String(c.done));
+              bar.setAttribute("aria-valuenow", String(Math.min(Math.max(c.done, 0), Math.max(c.total, 0))));
               bar.setAttribute("aria-label", c.label);
               const fill = el("span", { "aria-hidden": "true" });
-              fill.style.width = `${((c.done / Math.max(c.total, 1)) * 100).toFixed(1)}%`;
+              // Clamp the fill to the bar: done past total (or a negative read) would overflow/hide it.
+              fill.style.width = `${Math.min(100, Math.max(0, (c.done / Math.max(c.total, 1)) * 100)).toFixed(1)}%`;
               bar.append(fill);
               card.append(bar, el("p", { className: "hint" }, c.label));
             }

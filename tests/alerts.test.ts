@@ -105,6 +105,12 @@ test("troubles does not miss a full disk at huge counters (ratio before x100)", 
   expect(troubles({ fs: [{ mount: "/", sizeKiB: 1e308, usedKiB: 1e308 }], psiMemory: null, oomKills: null }, null).get("disk:/")).toBe("/ is 100% full");
 });
 
+test("troubles still alerts when the percent itself overflows (ratio past ~1e306), saturated not Infinity", () => {
+  expect([...troubles({ fs: [{ mount: "/", sizeKiB: 1, usedKiB: 1e308 }], psiMemory: null, oomKills: null }, null)]).toEqual([
+    ["disk:/", `/ is ${Number.MAX_SAFE_INTEGER}% full`],
+  ]);
+});
+
 test("lines changed never coerces an unmeasured side to zero", () => {
   const app = readFileSync("web/app.ts", "utf8");
   expect(app).not.toContain("linesRemoved ?? 0");

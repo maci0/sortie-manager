@@ -58,8 +58,11 @@ export function troubles(m: Health, prevOomKills: number | null): Map<string, st
   for (const f of m.fs) {
     if (!Number.isFinite(f.sizeKiB) || !Number.isFinite(f.usedKiB)) continue;
     // Ratio first: `100 * usedKiB` overflows to Infinity near 1e308 (malformed df counters), which the guard below drops, silencing a full disk.
-    const pct = f.sizeKiB > 0 ? (f.usedKiB / f.sizeKiB) * 100 : 0;
-    if (Number.isFinite(pct) && pct >= DISK_FULL_PCT) out.set(`disk:${f.mount}`, `${f.mount} is ${Math.floor(pct)}% full`);
+    // The ratio itself can still overflow x100 past a ratio of ~1e306, so fullness is decided on the ratio and the
+    // displayed percent saturates at MAX_SAFE_INTEGER there instead of reading "Infinity% full" or vanishing.
+    const ratio = f.sizeKiB > 0 ? f.usedKiB / f.sizeKiB : 0;
+    const pct = ratio * 100;
+    if (ratio >= DISK_FULL_PCT / 100) out.set(`disk:${f.mount}`, `${f.mount} is ${Number.isFinite(pct) ? Math.floor(pct) : Number.MAX_SAFE_INTEGER}% full`);
   }
   if (m.psiMemory !== null && Number.isFinite(m.psiMemory) && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);
   if (m.oomKills !== null && prevOomKills !== null && Number.isFinite(m.oomKills) && Number.isFinite(prevOomKills) && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory (${m.oomKills} since boot)`);
