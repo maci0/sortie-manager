@@ -155,7 +155,7 @@ export class Dock {
     let dispose = () => {};
     const { n, pane, entry } = this.addTab(title, () => dispose());
     try {
-      return this.openTerm(n, pane, entry, title, path, params, (d) => {
+      return this.openTerm(n, pane, entry, path, params, (d) => {
         dispose = d;
       });
     } catch (e) {
@@ -167,7 +167,7 @@ export class Dock {
     }
   }
 
-  private openTerm(n: number, pane: HTMLElement, entry: Tab, _title: string, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<number | null> {
+  private openTerm(n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<number | null> {
     const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();
     term.loadAddon(fit);

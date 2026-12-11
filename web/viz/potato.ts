@@ -231,29 +231,27 @@ export class PotatoScope implements ScopeView {
           }
         }
         // One flat stroke, as the GPU trace: no second wide faint pass.
-        for (const [width, alpha] of [[1.5, 1]] as const) {
-          ctx.strokeStyle = s.color;
-          ctx.globalAlpha = alpha;
-          ctx.lineWidth = width;
-          ctx.lineJoin = "round";
-          ctx.beginPath();
-          let pen = false;
-          // Plain index loop, not forEach: no per-sample closure call in the scope's per-sample loop.
-          // x/y expressions stay verbatim; only the frame-constant chart.max load is hoisted.
-          for (let j = 0; j < n; j++) {
-            const v = s.values[j]!;
-            if (v === null || !Number.isFinite(v)) {
-              pen = false; // a gap stays a gap; a non-finite sample would put the pen at NaN and vanish the rest of the stroke
-              continue;
-            }
-            const x = x0 + cw * xs[j]!;
-            const y = yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax);
-            if (pen) ctx.lineTo(x, y);
-            else ctx.moveTo(x, y);
-            pen = true;
+        ctx.strokeStyle = s.color;
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 1.5;
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        let pen = false;
+        // Plain index loop, not forEach: no per-sample closure call in the scope's per-sample loop.
+        // x/y expressions stay verbatim; only the frame-constant chart.max load is hoisted.
+        for (let j = 0; j < n; j++) {
+          const v = s.values[j]!;
+          if (v === null || !Number.isFinite(v)) {
+            pen = false; // a gap stays a gap; a non-finite sample would put the pen at NaN and vanish the rest of the stroke
+            continue;
           }
-          ctx.stroke();
+          const x = x0 + cw * xs[j]!;
+          const y = yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax);
+          if (pen) ctx.lineTo(x, y);
+          else ctx.moveTo(x, y);
+          pen = true;
         }
+        ctx.stroke();
         ctx.globalAlpha = 1;
       }
     });

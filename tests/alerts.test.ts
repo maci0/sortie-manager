@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { attentionLines, describe, diffFleet, needsAttention, toastLines, type FleetEntry, troubles } from "../web/alerts.ts";
+import { describe, diffFleet, needsAttention, toastLines, type FleetEntry, troubles } from "../web/alerts.ts";
 
 const m = (id: string, machine: string): FleetEntry => ({ id, name: `repo-${id}`, machine });
 
@@ -46,10 +46,10 @@ test("attention: into failed, and running to caution; not appearing failed or re
 
 test("up to three attention events toast one each; a larger burst collapses into one count", () => {
   const few = diffFleet([m("a", "running"), m("b", "running")], [m("a", "failed"), m("b", "finished")]);
-  expect(attentionLines(few)).toEqual(["repo-a: running to failed", "repo-b: running to caution"]);
+  expect(toastLines(few).map((l) => l.text)).toEqual(["repo-a: running to failed", "repo-b: running to caution"]);
   const ids = ["a", "b", "c", "d", "e"];
   const burst = diffFleet(ids.map((id) => m(id, "running")), ids.map((id, n) => m(id, n ? "failed" : "finished")));
-  expect(attentionLines(burst)).toEqual(["5 machines need attention, 4 failed"]);
+  expect(toastLines(burst).map((l) => l.text)).toEqual(["5 machines need attention, 4 failed"]);
 });
 
 test("toast severity follows the state the line names, not one amber for all", () => {

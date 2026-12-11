@@ -121,6 +121,10 @@ also change this file in the same commit (enforced by
   agents by name, so neither ordering nor the escape timestamp depends on
   JSON key arrival order or real time. A fixed-clock replay reads identically
   twice.
+- Removed dead or single-use wrappers with no observable change: the
+  test-only `attentionLines` alias of the toast lines, the unused title
+  parameter threaded into terminal setup, and the one-element
+  width/opacity loop around the potato scope stroke (now set directly).
 - Clean-clone contributor gates now name the missing step: `make check`,
   `typecheck` and `validate` refuse a tree with no `node_modules` (naming
   `make install`) instead of dying `tsc: command not found`, and

@@ -40,11 +40,6 @@ export function describe(e: FleetEvent): string {
   return `${e.from} to ${e.to}`;
 }
 
-/** Text for one poll's attention events: each on its own up to TOASTS_MAX, else one line with the count. */
-export function attentionLines(events: FleetEvent[]): string[] {
-  return toastLines(events).map((l) => l.text);
-}
-
 /** Attention lines with the rail colour the text names: a toast into failed is failure, into caution is caution. */
 export function toastLines(events: FleetEvent[]): { text: string; severity: "failed" | "caution" }[] {
   const hits = events.filter(needsAttention);

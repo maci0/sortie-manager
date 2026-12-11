@@ -95,7 +95,7 @@ test("scope traces draw flat in both renderers: no halo pass, no glow copy", () 
   const potato = readFileSync("web/viz/potato.ts", "utf8");
   expect(gpu).toContain("float(1).sub(smoothstep(0.42, 0.5, d))");
   expect(gpu).not.toContain("soft halo");
-  expect(potato).toContain("[[1.5, 1]]");
+  expect(potato).toContain("ctx.lineWidth = 1.5;");
   expect(potato).not.toContain("GPU glow");
 });
 
