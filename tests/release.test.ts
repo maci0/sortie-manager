@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -153,7 +155,10 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).not.toContain("export BUN_ENV");
   expect(make).toContain("NODE_ENV=test BUN_ENV=test bun test");
   expect(make).toContain("SOURCE_DATE_EPOCH");
-  expect(make).toContain("verify: check-bun check-vnu check validate");
+  // Ordering is load-bearing: plain prerequisites carry no order under -j, so
+  // `check validate` run on one recipe line after check-vnu keeps the fail-fast
+  // (missing jar named before any test runs) and check-before-validate.
+  expect(make).toContain("verify: check-bun check-vnu\n\t$(MAKE) check && $(MAKE) validate");
   expect(make).toContain("check-vnu:");
   expect(make).toContain("VNU_JAR");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
@@ -165,8 +170,12 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
   // validate runs the (locale-sensitive) Java checker: pin locale/TZ like the
-  // other scripts, or its messages/exit can drift with the host locale.
+  // other scripts, or its messages/exit can drift with the host locale. The
+  // leading prefix alone binds only the first `test` guard (`A B && C`
+  // scopes the assignment to B, not C), so the `java` invocation itself must
+  // carry its own prefix or the checker runs under the host locale.
   expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC");
+  expect(pkg.scripts?.validate).toContain("; LC_ALL=C TZ=UTC java -jar");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but
@@ -188,6 +197,8 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   const ci = read(".github/workflows/ci.yml");
   expect(ci).toContain("runs-on: ubuntu-24.04");
   expect(ci).not.toMatch(/runs-on:\s*ubuntu-latest\b/);
+  expect(ci).toContain("runs-on: macos-26");
+  expect(ci).not.toMatch(/runs-on:\s*macos-latest\b/);
   expect(ci).toContain("persist-credentials: false");
   expect(ci).toContain("timeout-minutes: 15");
   expect(ci).toContain("concurrency:");
@@ -233,4 +244,50 @@ test(".gitignore covers .env variants and exempts the committed config template"
   expect(ignore).toContain("!config.example");
   expect(ignore).not.toContain(".env.example");
   expect(read("config.example")).toContain("SORTIE_MANAGER_PORT=");
+});
+
+// Reproducibility: Bun's chunk hash is path-dependent (same source from a
+// different checkout gets different chunk names and a different bare-hash
+// preload table), so buildPage renames every chunk to a content hash over
+// canonical text. Prove it end to end through the real server: build the
+// page in a child process from a foreign cwd under a hostile locale/TZ/
+// timestamp/env, and again from the repo under pinned values, and require
+// byte-identical HTML and assets. A regression here (a path, timestamp or
+// ambient env leaking into the bundle) fails the check gate instead of
+// silently shipping a different page per host.
+test("page build is reproducible across cwd, locale, timezone and timestamp base", () => {
+  // Serialized into the child: boot a server on an ephemeral port, fetch the
+  // document and every chunk it references, print them base64. The schema doc
+  // is the fake sortie's, spelled out so the child needs no spawn of its own.
+  const child = `
+    const { startServer } = await import(${JSON.stringify(join(root, "src/server.ts"))});
+    const { parseSchema } = await import(${JSON.stringify(join(root, "src/sortie.ts"))});
+    const schema = parseSchema({ version: "9.9.9", commands: [
+      { name: "run", args: [{ name: "--backend", enum: ["grok", "ssh"] }] },
+      { name: "doctor", args: [{ name: "--profile", enum: ["gauntlet", "shell"] }] },
+    ]});
+    // Port 0 picks a free port, but the Host allow-list is built from cfg.port,
+    // so probe once, stop, and rebind the concrete port (as tests/server.test.ts).
+    const probe = startServer({ port: 0, sortie: "sortie", intervalS: 2, profilesDir: ${JSON.stringify(join(root, ".scratch", "repro-profiles"))} }, schema, "tok");
+    const p = probe.port;
+    await probe.stop(true);
+    const srv = startServer({ port: p, sortie: "sortie", intervalS: 2, profilesDir: ${JSON.stringify(join(root, ".scratch", "repro-profiles"))} }, schema, "tok");
+    const h = { cookie: "sortie_manager=tok" };
+    const html = await (await fetch("http://127.0.0.1:" + p + "/", { headers: h })).text();
+    const refs = [...new Set([...html.matchAll(/\\/(chunk-[A-Za-z0-9_-]+\\.(?:js|css))/g)].map((m) => m[1]))].sort();
+    const assets: Record<string, string> = {};
+    for (const r of refs) assets[r] = Buffer.from(await (await fetch("http://127.0.0.1:" + p + "/" + r, { headers: h })).arrayBuffer()).toString("base64");
+    srv.stop(true);
+    console.log(JSON.stringify({ html, assets }));
+  `;
+  const build = (cwd: string, extraEnv: Record<string, string>) => {
+    const res = spawnSync(process.execPath, ["-e", child], { cwd, env: { ...process.env, ...extraEnv }, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 26 });
+    expect(res.status, res.stderr.slice(0, 2000)).toBe(0);
+    return JSON.parse(res.stdout.trim().split("\n").pop() ?? "{}") as { html: string; assets: Record<string, string> };
+  };
+  const pinned = build(root, { LC_ALL: "C", TZ: "UTC", SOURCE_DATE_EPOCH: "0", NODE_ENV: "test", BUN_ENV: "test" });
+  const hostile = build(tmpdir(), { LC_ALL: "en_US.UTF-8", TZ: "Pacific/Kiritimati", SOURCE_DATE_EPOCH: "999999999", NODE_ENV: "production", BUN_ENV: "production" });
+  expect(Object.keys(pinned.assets).length).toBeGreaterThan(0);
+  expect(hostile.html).toBe(pinned.html);
+  expect(hostile.assets).toEqual(pinned.assets);
 });

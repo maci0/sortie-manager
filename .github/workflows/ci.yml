@@ -16,18 +16,21 @@ concurrency:
 jobs:
   check:
     # README claims Linux or macOS server hosts; test both, or the claim is untested.
-    # Pin the ubuntu release, not the floating latest label: shellcheck below is
+    # Pin both runner releases, not the floating latest labels: shellcheck below is
     # pinned to the noble (24.04) apt version, which the floating label
     # stops carrying once it moves to the next LTS — install then fails.
+    # macos-latest likewise floats between OS majors (15 to 26 in 2026), moving the
+    # BSD-userland leg under the gate without a commit here; pin macos-26, the arm64
+    # image macos-latest currently resolves to, and bump it deliberately.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest]
+        os: [ubuntu-24.04, macos-26]
         include:
           - os: ubuntu-24.04
             runs-on: ubuntu-24.04
-          - os: macos-latest
-            runs-on: macos-latest
+          - os: macos-26
+            runs-on: macos-26
     runs-on: ${{ matrix.runs-on }}
     # No tests run past this: a wedged step fails in minutes, not at the
     # 6-hour platform default.

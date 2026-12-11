@@ -157,9 +157,10 @@ session store beyond the per-start token in memory.
    `.bun-version`, shellcheck 0.10.0-2, and the vnu.jar sha256; every action
    is pinned to a full commit SHA with its version named beside it
    (`actions/checkout` v4.2.2, `oven-sh/setup-bun` v2.2.0,
-   `actions/setup-java` v4.2.2), never a floating major tag. The macOS
-   runner label itself floats (`macos-latest`; only the Ubuntu leg is
-   pinned, `ubuntu-24.04` -- boundary 5 in section 5).
+   `actions/setup-java` v4.2.2), never a floating major tag. Both runner
+   labels are pinned to a release (`ubuntu-24.04`, `macos-26` -- boundary 5 in
+   section 5); neither floats on a `-latest` label that can move OS majors
+   under the gate without a commit here.
    `scripts/demo-sortie` and `tests/fixtures/fake-sortie` are stand-ins that
    must never be pointed at real backends. The one `SORTIE_MANAGER_SORTIE`
    override also selects these stand-ins: pointing it at a script in a
@@ -259,7 +260,7 @@ a new probe or parser can reintroduce.
 | `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |
 | Config validated at startup (ports, ranges, absolute paths, trim/empty handling, whitespace-free sortie name, unknown `SORTIE_MANAGER_*` keys rejected, `XDG_CONFIG_HOME`/`HOME` validated only when the default profiles dir uses them); invalid values abort, effective values logged on `ready`; a taken port names itself; SIGTERM/SIGINT stops collectors and the listener instead of orphaning detached streaming groups; telemetry stall bound derives from the configured interval so a 60 s interval cannot race its own watchdog | Environment accidents, stray `.env` files | `src/config.ts`, `src/server.ts` `main` |
 | Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
-| CI pins the Ubuntu runner release (`ubuntu-24.04`, not the floating latest label the noble-only `shellcheck=0.10.0-2` apt pin would break under; the macOS leg stays floating `macos-latest`, carrying no such pin), `permissions: contents: read` with `persist-credentials: false`, 15 min job timeout, per-ref concurrency cancel, sha256-verified retried `vnu.jar` download, every action pinned to a full commit SHA | Runner rollover breaking the gate; checkout token inherited by steps running downloaded third-party code; wedged job at the 6 h default; superseded pushes racing | `.github/workflows/ci.yml`; pinned in `tests/release.test.ts` |
+| CI pins both runner releases (`ubuntu-24.04`, not the floating latest label the noble-only `shellcheck=0.10.0-2` apt pin would break under; `macos-26`, not the floating `macos-latest` label that moved OS majors 15 to 26 without a commit here), `permissions: contents: read` with `persist-credentials: false`, 15 min job timeout, per-ref concurrency cancel, sha256-verified retried `vnu.jar` download, every action pinned to a full commit SHA | Runner rollover breaking the gate; checkout token inherited by steps running downloaded third-party code; wedged job at the 6 h default; superseded pushes racing | `.github/workflows/ci.yml`; pinned in `tests/release.test.ts` |
 | CSP (`default-src 'none'`, `script-src 'self'`, `img-src 'self' blob: data:` for the desktop screenshot download, no `unsafe-inline`/`unsafe-eval` on documents/API/assets; loopback-only `connect-src` `ws://127.0.0.1:<port>`/`ws://[::1]:<port>`/`ws://localhost:<port>` at this server's bound port (7777 by default, and 7777 additionally when bound elsewhere)), `nosniff`, `x-frame-options: DENY`, `referrer-policy: no-referrer` — the bare `GET /login` page is the one exception (`script-src 'unsafe-inline'` for its fragment script, `loginHeaders`/`LOGIN_HEADERS`) | Clickjacking, MIME sniffing, script-injection narrowing, socket exfiltration to arbitrary hosts | `securityHeaders(port)`/`loginHeaders` (`SECURITY_HEADERS`/`LOGIN_HEADERS`) in `src/server.ts`; document policy pinned in `tests/server.test.ts` |
 | Structured stderr log per `/api`+`/metrics` request (rid, route shape, status, duration) + error stacks; `x-request-id` on tracked replies | Repudiation partially; incident pivot | `src/log.ts`, fetch wrapper in `src/server.ts` |
 | Optional `Idempotency-Key` dedup on `POST /api/launch` and `POST /api/sessions/:id/release` (10 min TTL, ≤512 keys, payload-hash mismatch → 409); page holds one key per submit across retries | Duplicate launches/releases on retry | `src/idempotency.ts`, `src/server.ts` launch/release routes, `web/app.ts` |
@@ -350,7 +351,7 @@ bound impact, not intent.
   section 5), and "no CI configuration exists" (`.github/workflows/ci.yml`
   runs the same `check`/`validate` gate on Ubuntu + macOS with
   `contents: read`, pinned Bun/shellcheck/vnu.jar, pinned `ubuntu-24.04`
-  runner (the `macos-latest` leg floats), and SHA-pinned actions
+  runner and pinned `macos-26` runner, and SHA-pinned actions
   -- boundary 5). The strict CSP also scopes `connect-src` to loopback
   `ws://` hosts at the bound port, not bare `ws:`/`wss:` and not a second hardcoded default port (`securityHeaders(port)`, `src/server.ts`). Its
   `img-src 'self' blob: data:` (desktop screenshot download) is likewise

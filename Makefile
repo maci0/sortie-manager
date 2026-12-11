@@ -50,7 +50,12 @@ run: check-bun
 check: check-bun
 	bun run check
 
-verify: check-bun check-vnu check validate
+# check-vnu stays a prerequisite so a missing jar/java fails before tsc/tests
+# even without -j; `check validate` then run in order on one line, so a -j
+# flag cannot run validate beside (or before) check. Plain prerequisites
+# carry no order: GNU make may build them concurrently.
+verify: check-bun check-vnu
+	$(MAKE) check && $(MAKE) validate
 
 test: check-bun
 	NODE_ENV=test BUN_ENV=test bun test $(TEST_ARGS)
