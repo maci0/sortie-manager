@@ -253,6 +253,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--m
 }
 .machine-name h2 { display: flex; align-items: center; }
 .machine-name .hint { margin: 0; font-family: var(--num); font-size: var(--step--1); }
+.machine-name button.mini { margin-left: 0; margin-top: 0.25rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.375rem; }
 .actions[hidden] { display: none; }
 

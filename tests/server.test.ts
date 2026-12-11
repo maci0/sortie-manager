@@ -24,7 +24,7 @@ const base = `http://127.0.0.1:${port}`;
 const authed = { cookie: `sortie_manager=${token}` };
 // One registry for every server in the process (server.ts): other test files'
 // scrapes would otherwise inflate the exact counts asserted below.
-beforeEach(() => registry.reset());
+beforeEach(() => serverRegistry.reset());
 
 test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {
   expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);
@@ -306,7 +306,7 @@ test("doctor answers a failed-check report instead of an error envelope", async 
 test("denied /api and bad-Host /metrics replies still carry x-request-id and count in RED", async () => {
   const count4xx = () => {
     const lines: string[] = [];
-    registry.renderInto(lines);
+    serverRegistry.renderInto(lines);
     return lines.join("\n").match(/sortie_manager_http_requests_total\{route="\/api\/sessions",status="4xx"\} (\d+)/)?.[1] ?? "0";
   };
   const before = count4xx();

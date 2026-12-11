@@ -198,6 +198,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps<K> = {
 /** Styled yes/no replacement for browser confirm. */
 function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
   const d = $<HTMLDialogElement>("confirm");
+  if (d.open) return Promise.resolve(false);
   $("confirm-title").textContent = title;
   $("confirm-text").textContent = text;
   const ok = $("confirm-ok");
@@ -546,10 +547,20 @@ function renderFleet() {
   }
   // Restore keyboard focus after each list rebuild, including the per-machine checkbox.
   const focusEl = document.activeElement instanceof HTMLElement && $("fleet").contains(document.activeElement) ? document.activeElement : null;
-  const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id;
-  const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
   const focusIsCheckbox = focusEl?.getAttribute("type") === "checkbox";
-  $("fleet").replaceChildren(...(rows.length ? rows : [el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter." : "No machines. Launch one to start.")]));
+  const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id ?? (focusIsCheckbox ? focusEl?.parentElement?.querySelector<HTMLElement>(".pick")?.dataset.id : undefined);
+  const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
+  const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : "No machines. Launch one to start.");
+  if (items.length) {
+    const clearFilter = el("button", { type: "button", className: "mini" }, "Clear filter");
+    clearFilter.addEventListener("click", () => {
+      stateFilter = null;
+      setFilter("");
+      $<HTMLInputElement>("fleet-filter").focus();
+    });
+    emptyNote.append(" ", clearFilter);
+  }
+  $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
   const restore = focusId ? $("fleet").querySelector<HTMLElement>(`.pick[data-id="${CSS.escape(focusId)}"]`) : undefined;
   if (restore) (focusIsCheckbox ? restore.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]') : restore)?.focus();
   else if (focusGroup !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focusGroup)?.focus();
@@ -607,8 +618,8 @@ const wall = { card: null as HTMLElement | null, ends: [] as (() => void)[] };
 function hideWall() {
   for (const end of wall.ends.splice(0)) end();
   wall.card?.querySelector(".wall")?.replaceChildren();
-  const b = wall.card?.querySelector("button");
-  if (b) b.textContent = "Show";
+  const b = wall.card?.querySelector<HTMLButtonElement>("button");
+  if (b) { b.textContent = "Show"; b.disabled = false; }
 }
 
 /** Live view-only desktops of the first running machines the fleet list shows. Click one to open it. */
@@ -618,6 +629,8 @@ function wallCard(): HTMLElement {
   const toggle = el("button", { type: "button" }, "Show");
   toggle.addEventListener("click", () => {
     if (wall.ends.length) return hideWall();
+    toggle.disabled = true;
+    toggle.textContent = "Connecting";
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items.filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
     for (const i of running.slice(0, WALL_MAX)) {
@@ -643,6 +656,7 @@ function wallCard(): HTMLElement {
     if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list."));
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; tick machines or filter the fleet to choose others`));
     toggle.textContent = "Hide";
+    toggle.disabled = false;
     if (!running.length) wall.ends.push(() => {});
   });
   wall.card = dashCard("Desktops", grid);
@@ -683,8 +697,8 @@ function syncBulk() {
   const shown = visibleItems();
   const all = $<HTMLInputElement>("check-all");
   all.checked = shown.length > 0 && shown.every((i) => checked.has(i.id));
-  all.indeterminate = checked.size > 0 && !all.checked;
-  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "Select all shown";
+  all.indeterminate = shown.some((i) => checked.has(i.id)) && !all.checked;
+  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "All shown";
   $<HTMLButtonElement>("bulk-release").disabled = checked.size === 0;
   $<HTMLButtonElement>("bulk-pull").disabled = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet");
   const noneRunning = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet" && i.machine === "running");
@@ -699,16 +713,16 @@ let bulking = false;
 async function bulk(verb: "pull" | "release" | "check" | "update") {
   if (bulking) return;
   bulking = true;
-  try {
-    await bulkOnce(verb);
-  } finally {
-    bulking = false;
-  }
+  // finally below clears the guard on every exit, including a cancelled confirm.
+  try { return await bulkOnce(verb); } finally { bulking = false; }
 }
 
 async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
   const targets = items.filter((i) => checked.has(i.id) && (verb === "release" || (i.profile === "gauntlet" && (verb === "pull" || i.machine === "running"))));
-  if (!targets.length) return;
+  if (!targets.length) {
+    setStatus("bulk-status", verb === "release" ? "Select at least one machine to release" : verb === "pull" ? "Select a gauntlet machine to pull work from" : "Select a running gauntlet machine", "bad");
+    return;
+  }
   if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost.", "Release", true))) return;
   if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) return;
   const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];
@@ -739,7 +753,7 @@ async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
   );
   const more = failed.length - BULK_FAILURES_SHOWN;
   const found = verb === "check" ? `, ${behind} with an update available` : "";
-  setStatus("bulk-status", `${did} ${done} of ${targets.length}${found}${failed.length ? `. Failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
+  setStatus("bulk-status", `${did} ${done} of ${targets.length}${found}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
   await refreshFleet();
 }
 
@@ -839,7 +853,7 @@ function renderFacts(status?: Status) {
 }
 
 function select(id: string) {
-  if (id === selected) return;
+  if (id === selected) { deselect(); return; }
   selected = id;
   const i = current();
   if (!i) return;
@@ -847,6 +861,7 @@ function select(id: string) {
   $("machine-hint").textContent = [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   $("machine-body").hidden = false;
   $("machine-actions").hidden = false;
+  $<HTMLButtonElement>("back-to-summary").hidden = false;
   $("dashboard").hidden = true;
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
@@ -882,6 +897,7 @@ function deselect() {
   $("machine-hint").textContent = PICK_HINT;
   $("machine-body").hidden = true;
   $("machine-actions").hidden = true;
+  $<HTMLButtonElement>("back-to-summary").hidden = true;
   history.replaceState(null, "", location.pathname);
   setStatus("action-status", "");
   drawTopology();
@@ -909,7 +925,10 @@ function watchStats(id: string) {
     }
     if (msg.t === "info" && msg.info) renderInfo(msg.info);
     if (msg.t === "m" && msg.m) renderMetrics(msg.m);
-    if (msg.t === "down") $("telemetry-state").textContent = `stream lost, retrying: ${msg.message ?? ""}`;
+    if (msg.t === "down") {
+      const secs = Math.round((((msg as unknown) as { retryMs?: number }).retryMs ?? 0) / 1000) || 0;
+      $("telemetry-state").textContent = secs ? `stream lost, retrying in ${secs}s: ${msg.message ?? ""}` : `stream lost, retrying: ${msg.message ?? ""}`;
+    }
   });
   ws.addEventListener("close", () => {
     if (ws === statsWS) $("telemetry-state").textContent = "telemetry stream closed";
@@ -1161,8 +1180,12 @@ async function act(what: string) {
     case "clone": {
       await openLaunch();
       const form = $<HTMLFormElement>("launch-form");
-      for (const [k, v] of Object.entries({ dir: i.dir ?? "", backend: i.backend, host: i.host ?? "", profile: i.profile })) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement).value = v;
+      const custom = customs.find((c) => c.path === i.profile) ?? (meta.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile));
+      const profile = custom ? `custom:${custom.name}` : i.profile;
+      for (const [k, v] of Object.entries({ dir: i.dir ?? "", backend: i.backend, host: i.host ?? "", profile })) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement).value = v;
+      const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
+      setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : `${i.profile} is no longer offered; pick a profile before launching`, offers ? "" : "bad");
       return;
     }
     case "check":
@@ -1296,10 +1319,16 @@ let launching = false;
 async function launch(f: HTMLFormElement) {
   if (launching) return;
   launching = true;
+  const go = $<HTMLButtonElement>("launch-go");
+  const label = go.textContent;
+  go.disabled = true;
+  go.textContent = "Launching";
   try {
     await launchOnce(f);
   } finally {
     launching = false;
+    go.disabled = false;
+    go.textContent = label;
   }
 }
 
@@ -1338,7 +1367,7 @@ async function launchCopies(spec: Record<string, unknown>, count: number) {
     const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", headers: { "idempotency-key": crypto.randomUUID() }, body: JSON.stringify({ spec, count }) });
     const failed = results.flatMap((r, i) => (r.ok ? [] : [`machine ${i + 1}: ${r.message}`]));
     const more = failed.length - BULK_FAILURES_SHOWN;
-    setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. Failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
+    setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
   } catch (e) {
     setStatus("bulk-status", `Launch failed: ${(e as Error).message}`, "bad");
   }
@@ -1399,50 +1428,84 @@ function syncLaunchCount() {
   $<HTMLInputElement>("launch-attach").disabled = Number($<HTMLInputElement>("launch-count").value) > 1;
 }
 
-async function openProfiles() {
+async function openProfiles(keepEdit = false) {
   const r = await api<{ builtin: string[]; custom: Custom[] }>("profiles");
   customs = r.custom;
   $("builtin-profiles").textContent = r.builtin.join(", ");
   const form = $<HTMLFormElement>("profiles-form");
+  const nameEl = form.elements.namedItem("name") as HTMLInputElement;
+  const scriptEl = form.elements.namedItem("script") as HTMLTextAreaElement;
+  if (!keepEdit) {
+    nameEl.value = "";
+    scriptEl.value = "#!/usr/bin/env bash\nset -euo pipefail\n";
+    setStatus("profile-status", "");
+    $<HTMLButtonElement>("profile-delete").disabled = true;
+  }
   $("custom-profiles").replaceChildren(
     ...(customs.length
       ? customs.map((c) => {
           const b = el("button", { type: "button" }, c.name);
+          if (keepEdit && presetNameEq(nameEl.value, c.name)) b.setAttribute("aria-current", "true");
           b.addEventListener("click", () => {
-            (form.elements.namedItem("name") as HTMLInputElement).value = c.name;
-            (form.elements.namedItem("script") as HTMLTextAreaElement).value = c.script;
+            nameEl.value = c.name;
+            scriptEl.value = c.script;
+            $<HTMLButtonElement>("profile-delete").disabled = false;
             setStatus("profile-status", `${c.path}, loaded for editing`);
           });
           return el("li", {}, b);
         })
-      : [el("li", { className: "hint" }, "No scripts yet.")]),
+      : [el("li", { className: "hint" }, "No scripts yet. Type a name and script, then Save.")]),
   );
   const dialog = $<HTMLDialogElement>("profiles");
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
   (form.elements.namedItem("name") as HTMLInputElement).focus();
 }
 
+function presetNameEq(a: string, b: string): boolean {
+  return a.normalize("NFC") === b.normalize("NFC");
+}
+
 async function saveProfile(remove: boolean) {
+  const saveBtn = $<HTMLButtonElement>("profile-save");
+  const delBtn = $<HTMLButtonElement>("profile-delete");
+  if (saveBtn.disabled) return;
+  saveBtn.disabled = delBtn.disabled = true;
   const form = $<HTMLFormElement>("profiles-form");
   const name = (form.elements.namedItem("name") as HTMLInputElement).value.trim();
   const script = (form.elements.namedItem("script") as HTMLTextAreaElement).value;
   try {
     if (remove) {
-      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) return;
+      if (!name) throw new Error("pick a saved profile on the left first");
+      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { saveBtn.disabled = false; delBtn.disabled = !name; return; }
       await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
       setStatus("profile-status", `Deleted ${name}`, "good");
     } else {
       const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ script }) });
       setStatus("profile-status", `Saved ${p.path}`, "good");
     }
-    $<HTMLDialogElement>("profiles").close();
-    await openProfiles();
   } catch (e) {
     setStatus("profile-status", (e as Error).message, "bad");
+    saveBtn.disabled = false;
+    delBtn.disabled = !name;
+    return;
   }
+  saveBtn.disabled = false;
+  // Stay in the editor with the saved script; closing first would strand the user at the fleet.
+  if (remove) {
+    (form.elements.namedItem("name") as HTMLInputElement).value = "";
+    (form.elements.namedItem("script") as HTMLTextAreaElement).value = "#!/usr/bin/env bash\nset -euo pipefail\n";
+    delBtn.disabled = true;
+  } else delBtn.disabled = false;
+  await openProfiles(true);
 }
 
+let doctorRunning = false;
 async function runDoctor() {
+  if (doctorRunning) return;
+  doctorRunning = true;
+  const runBtn = $<HTMLButtonElement>("doctor-run");
+  runBtn.disabled = true;
+  runBtn.textContent = "Checking";
   const q = new URLSearchParams({
     backend: $<HTMLSelectElement>("doctor-backend").value,
     profile: $<HTMLSelectElement>("doctor-profile").value,
@@ -1468,6 +1531,10 @@ async function runDoctor() {
     );
   } catch (e) {
     list.replaceChildren(el("li", { className: "status-line bad" }, (e as Error).message));
+  } finally {
+    doctorRunning = false;
+    runBtn.disabled = false;
+    runBtn.textContent = "Run checks";
   }
 }
 
@@ -1597,7 +1664,7 @@ async function boot() {
   $("preset-name-save").addEventListener("click", savePresetAs);
   $("preset-name").addEventListener("keydown", (e) => {
     if (e.key !== "Enter") return;
-    e.preventDefault(); // Enter would submit the form, which launches
+    e.preventDefault(); // Enter saves the preset, never launches: see bindDialogKey.
     savePresetAs();
   });
   $("preset-delete").addEventListener("click", () => void guard(deleteChosenPreset(), "launch-status"));
@@ -1609,7 +1676,7 @@ async function boot() {
   $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
   $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
   $("open-doctor").addEventListener("click", () => {
-    fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), "grok");
+    fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), $<HTMLSelectElement>("launch-backend").value || "grok");
     fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), "gauntlet");
     const dialog = $<HTMLDialogElement>("doctor");
     dialog.showModal();
@@ -1618,13 +1685,21 @@ async function boot() {
     ).focus();
   });
   $("doctor-run").addEventListener("click", () => void guard(runDoctor(), "doctor-checks"));
+  $("launch-close").addEventListener("click", () => $<HTMLDialogElement>("launch").close());
+  $("profiles-close").addEventListener("click", () => $<HTMLDialogElement>("profiles").close());
+  $("doctor-close").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
+  bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");
+  bindDialogKey($<HTMLDialogElement>("profiles"), "profile-save");
+  bindDialogKey($<HTMLDialogElement>("doctor"), "doctor-run");
+  bindDialogKey($<HTMLDialogElement>("confirm"), "confirm-ok");
+  $("back-to-summary").addEventListener("click", deselect);
   $("prune").addEventListener("click", async () => {
     if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys.", "Prune"))) return;
     try {
       const r = await api<{ removed: string[] }>("prune", { method: "POST" });
-      $("fleet-count").textContent = `Pruned ${r.removed.length} sessions`;
+      setStatus("bulk-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "Pruned 0 sessions: nothing archived or cancelled to forget", "good");
     } catch (e) {
-      $("fleet-count").textContent = `Prune failed: ${(e as Error).message}`;
+      setStatus("bulk-status", `Prune failed: ${(e as Error).message}`, "bad");
     }
     void refreshFleet();
   });
@@ -1666,3 +1741,15 @@ void boot().catch((e: unknown) => {
   console.error("sortie-manager: startup failed", e);
   $("fleet-count").textContent = `startup failed: ${(e as Error).message}`;
 });
+
+function bindDialogKey(dialog: HTMLDialogElement, primaryId: string) {
+  dialog.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.defaultPrevented) return;
+    const t = e.target as HTMLElement;
+    // Button activation already handles Enter; textarea/select keep their native meaning.
+    if (t.closest("textarea, select, button")) return;
+    e.preventDefault();
+    const primary = $(primaryId) as HTMLButtonElement;
+    if (!primary.disabled) primary.click();
+  });
+}

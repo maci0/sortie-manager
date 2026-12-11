@@ -14,7 +14,8 @@ export type SortieErr = { ok: false; kind: string; message: string; exitCode: nu
 export type SortieResult = SortieOk | SortieErr;
 
 // SESSION_ID lives in session.ts (a leaf every remote-script builder imports); re-exported for existing callers.
-export { SESSION_ID } from "./session.ts";
+import { SESSION_ID } from "./session.ts";
+export { SESSION_ID };
 
 /** Gate for an ID spliced into a remote shell command: only sortie's digit-and-hyphen format passes. */
 export function requireSessionId(id: string): void {

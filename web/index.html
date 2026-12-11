@@ -96,6 +96,7 @@
       <div class="machine-name">
         <h2 id="machine-title" tabindex="-1">Fleet summary</h2>
         <p class="hint" id="machine-hint">Pick a machine in the fleet or on the map for its detail, or launch one.</p>
+        <button type="button" class="mini" id="back-to-summary" hidden>Back to summary</button>
       </div>
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
         <button type="button" data-act="attach" class="primary">Attach</button>
@@ -181,10 +182,10 @@
       <button type="button" id="preset-delete" class="danger">Delete preset</button>
     </div>
     <div class="row" id="preset-name-row" hidden>
-      <label>Preset name <input id="preset-name" maxlength="64" autocomplete="off"></label>
+      <label>Preset name <input id="preset-name" maxlength="64" autocomplete="off" placeholder="batch of scout machines"></label>
       <button type="button" id="preset-name-save" class="primary">Save</button>
     </div>
-    <label>Checkout on this computer <input name="dir" required placeholder="/home/you/src/project" autocomplete="off"></label>
+    <label>Checkout on this computer <input name="dir" required placeholder="/home/you/src/project (absolute path)" autocomplete="off"></label>
     <div class="row">
       <label>Backend <select name="backend" id="launch-backend"></select></label>
       <label>Profile <select name="profile" id="launch-profile"></select></label>
@@ -192,17 +193,18 @@
     </div>
     <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off"></label>
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
-    <label data-script-only>Env file <input name="envFile" placeholder="/home/you/k0s.env" autocomplete="off"></label>
-    <label data-script-only>Container image <input name="image" placeholder="optional" autocomplete="off"></label>
-    <label data-cloud-only>Instructions for the cloud agent (no secrets: the provider reads this) <textarea name="message" rows="2"></textarea></label>
-    <label>Profile arguments, one per line <textarea name="args" rows="3"></textarea></label>
+    <label data-script-only>Env file <input name="envFile" placeholder="/home/you/project.env (optional)" autocomplete="off"></label>
+    <label data-script-only>Container image <input name="image" placeholder="optional, e.g. ghcr.io/you/dev:latest" autocomplete="off"></label>
+    <label data-cloud-only>Instructions for the cloud agent (no secrets: the provider reads this) <textarea name="message" rows="2" placeholder="no secrets: the provider reads this"></textarea></label>
+    <label>Profile arguments, one per line <textarea name="args" rows="3" placeholder="one argument per line"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
       <label><input type="checkbox" name="attach" id="launch-attach" checked> Attach when it starts</label>
     </div>
     <p class="status-line" id="launch-status" role="status"></p>
     <div class="row end">
-      <button value="cancel" formnovalidate>Cancel</button>
+      <button type="button" id="launch-close">Close</button>
+      <button value="cancel" formnovalidate hidden>Cancel</button>
       <button value="launch" class="primary" id="launch-go">Launch</button>
     </div>
   </form>
@@ -215,15 +217,15 @@
     <div class="profiles-split">
       <ul id="custom-profiles" class="profile-list"></ul>
       <div class="profile-edit">
-        <label>Name (lowercase letters, digits and hyphens, up to 40 characters) <input name="name" pattern="[a-z0-9][a-z0-9\-]{0,39}" autocomplete="off"></label>
-        <label>Script <textarea name="script" rows="16" spellcheck="false">#!/usr/bin/env bash
+        <label>Name (lowercase letters, digits and hyphens, up to 40 characters) <input name="name" pattern="[a-z0-9][a-z0-9\-]{0,39}" autocomplete="off" placeholder="my-profile"></label>
+        <label>Script <textarea name="script" rows="16" spellcheck="false" placeholder="#!/usr/bin/env bash">#!/usr/bin/env bash
 set -euo pipefail
 </textarea></label>
         <p class="status-line" id="profile-status" role="status"></p>
         <div class="row end">
           <button type="button" id="profile-delete" class="danger">Delete</button>
           <button type="button" id="profile-save" class="primary">Save</button>
-          <button value="close" formnovalidate>Close</button>
+          <button type="button" id="profiles-close">Close</button>
         </div>
       </div>
     </div>
@@ -233,15 +235,15 @@ set -euo pipefail
 <dialog id="doctor" aria-labelledby="doctor-title">
   <form method="dialog">
     <h2 id="doctor-title">Preflight</h2>
-    <label>Checkout to check <input id="doctor-dir" placeholder="/home/you/src/project (optional)" autocomplete="off"></label>
+    <label>Checkout to check <input id="doctor-dir" placeholder="optional, e.g. /home/you/src/project" autocomplete="off"></label>
     <div class="row">
       <label>Backend <select id="doctor-backend"></select></label>
       <label>Profile <select id="doctor-profile"></select></label>
       <button type="button" id="doctor-run" class="primary">Run checks</button>
     </div>
     <p class="visually-hidden" id="doctor-status" role="status"></p>
-    <ul id="doctor-checks" class="checks-list"></ul>
-    <div class="row end"><button value="close">Close</button></div>
+    <ul id="doctor-checks" class="checks-list" aria-live="polite"></ul>
+    <div class="row end"><button type="button" id="doctor-close">Close</button></div>
   </form>
 </dialog>
 </body>

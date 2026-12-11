@@ -765,7 +765,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (url.pathname === "/metrics" && req.method === "GET") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
         if (!hasSession(req)) {
-          return finish(new Response(selfMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" } }));
+          return finish(new Response(selfMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } }));
         }
         srv.timeout(req, 0);
         try {
