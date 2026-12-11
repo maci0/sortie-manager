@@ -1,10 +1,13 @@
 /**
  * Validate every untrusted form field for the command in `Schema.launch` (`sortie run` from
  * 0.17, otherwise `sortie up`). Pass each as one argv element without a shell to prevent extra flags.
+ * Also builds terminal argv (`termArgv`): the browser supplies only kind/mode, the server builds
+ * every argv element here beside `launchArgv`, never accepting browser-supplied argv.
  */
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Schema } from "./sortie.ts";
+import { componentsScript } from "./components.ts";
 
 const MAX_FIELD = 4096;
 const MAX_ARGS = 64;
@@ -145,4 +148,30 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
   const positional = profile ?? profileFile;
   if (positional === undefined) throw new LaunchError("choose a profile or a profile file");
   return { argv: ["run", ...argv, positional, ...args], cwd };
+}
+
+/** Terminal `show` commit id (moved from `src/server.ts` beside the other argv builder): 7 to 40 lowercase hex digits, guarded before the remote shell splice in `termArgv`. */
+export const COMMIT_ID = /^[0-9a-f]{7,40}$/;
+
+/** Terminal tabs supply only the kind. The server builds every argv. */
+export function termArgv(kind: string, id: string, mode: string | null): string[] | null {
+  switch (kind) {
+    case "attach":
+      return ["attach", id];
+    case "logs":
+      return ["logs", id];
+    case "shell":
+      return ["ssh", id];
+    case "components":
+      // Only check and update exist (the HTTP twin at `POST .../components` refuses the rest):
+      // any other mode would silently run an update.
+      return mode === "check" || mode === "update" ? ["ssh", id, componentsScript(id, mode === "check")] : null;
+    case "dmesg":
+      return ["ssh", id, "dmesg --follow"];
+    case "show":
+      // mode is a commit id from the machine's own log; sortie ssh starts in the checkout for gauntlet.
+      return mode !== null && COMMIT_ID.test(mode) ? ["ssh", id, `git --no-pager show --stat --patch --color=always ${mode}`] : null;
+    default:
+      return null;
+  }
 }

@@ -1,13 +1,15 @@
 import type { Server, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, IMMUTABLE_CC, REVALIDATE_CC, type AssetCache } from "./assets.ts";
+import { buildPage, type BuiltPage } from "./page.ts";
 import { BIND_HOST, ConfigError, loadConfig, monoClock, sessionEnv, wallClock, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
-import { launchArgv, LaunchError } from "./launch.ts";
+import { launchArgv, LaunchError, termArgv } from "./launch.ts";
 import { copyCount, detachedArgv, launchCopies } from "./copies.ts";
-import { parseProbe, probeScript, redact } from "./probes.ts";
+import { parseProbe, probeScript } from "./probes.ts";
+import { redact } from "./redact.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
@@ -17,7 +19,8 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
-import { currentRequestId, enterRequest, errFields, errMessage, logLine, requestId, routeOf, withRequestId } from "./log.ts";
+import { currentRequestId, enterRequest, errFields, errMessage, logLine, requestId, withRequestId } from "./log.ts";
+import { routeOf } from "./route.ts";
 import { Registry } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
@@ -183,7 +186,6 @@ const PID_MAX = 4194304;
  * top of a 192-bit token, never a lockout the operator cannot wait out. */
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 60_000;
-const COMMIT_ID = /^[0-9a-f]{7,40}$/;
 
 /* `json`/`fromSortie`/`bad` are per-server closures inside `startServer` (they carry that
  * server's port-scoped security headers); see the definitions there. */
@@ -260,180 +262,6 @@ async function body(req: Request): Promise<unknown> {
     throw new LaunchError("request body is not JSON");
   }
 }
-/** Terminal tabs supply only the kind. The server builds every argv. */
-function termArgv(kind: string, id: string, mode: string | null): string[] | null {
-  switch (kind) {
-    case "attach":
-      return ["attach", id];
-    case "logs":
-      return ["logs", id];
-    case "shell":
-      return ["ssh", id];
-    case "components":
-      // Only check and update exist (the HTTP twin at `POST .../components` refuses the rest):
-      // any other mode would silently run an update.
-      return mode === "check" || mode === "update" ? ["ssh", id, componentsScript(id, mode === "check")] : null;
-    case "dmesg":
-      return ["ssh", id, "dmesg --follow"];
-    case "show":
-      // mode is a commit id from the machine's own log; sortie ssh starts in the checkout for gauntlet.
-      return mode !== null && COMMIT_ID.test(mode) ? ["ssh", id, `git --no-pager show --stat --patch --color=always ${mode}`] : null;
-    default:
-      return null;
-  }
-}
-
-/**
- * The built document and its chunks by file name. Built once at startup so the first request pays nothing.
- *
- * Bun's chunk hash is not a content hash: the same source built from a different
- * directory gets different chunk names (verified by building from two paths and
- * diffing: contents equal modulo the embedded names). Rename every chunk to
- * `chunk-<sha256(canonical content)[:8]>.<ext>`, where canonical content has every
- * chunk reference (file name or bare hash in the preload table) replaced by one
- * placeholder, so names depend only on source content. Two chunks with identical
- * canonical content get one name; their final contents are then also identical.
- *
- * Font outputs are the exception: their canonical name is the pinned file under
- * `/fonts/`, and the HTML preloads (renamed to `chunk-<hash>.woff2` like every
- * chunk) are rewritten to it. Serving `chunk-…woff2` would 404 — fontFile serves
- * only canonical names — so the preloads would waste a round trip each and fonts
- * would still waterfall behind the CSS.
- */
-async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> {
-  const result = await Bun.build({
-    entrypoints: [join(import.meta.dir, "..", "web", "index.html")],
-    target: "browser",
-    minify: true,
-    splitting: true,
-  });
-  if (!result.success) throw new Error(`page build failed: ${result.logs.map((l) => l.message).join("; ")}`);
-  // Keyed by decoded byte length of the pinned @fontsource woff2 files (web/fonts/*.woff2,
-  // byte-identical to node_modules copies). A size miss after a fontsource bump must fail
-  // the build, not silently ship inline base64: the handler below throws on a miss.
-  const fontFiles: Record<number, string> = { 21160: "b612-latin-400-normal.woff2", 13244: "b612-latin-700-normal.woff2", 19048: "b612-mono-latin-400-normal.woff2" };
-  const fontBase = (name: string): string | null => {
-    // Hoisted out of the loop below: Object.values/regex per output instead of once per build.
-    for (const file of fontFileList) {
-      if (name === file || name.startsWith(`${file.slice(0, -6)}-`)) return file;
-    }
-    return null;
-  };
-  const fontFileList = Object.values(fontFiles);
-  const raw = new Map<string, string>();
-  const fonts = new Map<string, Uint8Array>();
-  for (const out of result.outputs) {
-    const name = basename(out.path);
-    if (name.endsWith(".woff2")) {
-      // Font preloads are emitted as hashed assets; serve them byte-exact under the canonical
-      // /fonts/<file> name instead of renaming them to chunk-* (no route serves those) or
-      // decoding binary as text (lossy: invalid sequences become U+FFFD).
-      const file = fontBase(name);
-      if (!file) throw new Error(`page build: unexpected font asset ${name}; update fontFiles in buildPage`);
-      fonts.set(file, new Uint8Array(await out.arrayBuffer()));
-      continue;
-    }
-    let text = await out.text();
-    if (name.endsWith(".css")) {
-      // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
-      // @fontsource also ships a woff fallback per face (142 KB inlined base64 no woff2-capable
-      // browser ever reads): drop it, leaving one woff2-only @font-face per family/weight.
-      text = text.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (_m, b64: string) => {
-        const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
-        const size = Math.ceil((b64.length * 3) / 4) - padding;
-        const file = fontFiles[size];
-        if (!file) throw new Error(`page build: inlined woff2 of ${size} bytes has no web/fonts file; update fontFiles in buildPage`);
-        return `url(/fonts/${file})`;
-      });
-      text = text.replace(/,url\(data:font\/woff;base64,[A-Za-z0-9+/=]+\)format\(woff\)/g, "");
-      const seenFaces = new Set<string>();
-      text = text.replace(/@font-face\{[^}]+\}/g, (face) => {
-        const key = face.replace(/src:[^;]+;/, "");
-        if (seenFaces.has(key)) return "";
-        seenFaces.add(key);
-        return face;
-      });
-    }
-    raw.set(name, text);
-  }
-  if (!raw.has("index.html")) throw new Error("page build produced no index.html");
-  const REF = "__REF__";
-  const hash8 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 8);
-  const bareHash = (name: string) => name.match(/-([a-z0-9]+)\./)?.[1];
-  const canonical = (text: string): string => {
-    let t = text;
-    for (const name of raw.keys()) t = t.split(name).join(REF);
-    for (const name of raw.keys()) {
-      const h = bareHash(name);
-      if (h) t = t.split(`"${h}"`).join(`"${REF}"`);
-    }
-    return t;
-  };
-  const fontFilesByBase = new Map(Object.values(fontFiles).map((f) => [f, f] as const));
-  const names = new Map<string, string>([["index.html", "index.html"]]);
-  for (const name of raw.keys()) {
-    if (name === "index.html") continue;
-    names.set(name, `chunk-${hash8(canonical(raw.get(name)!))}.${name.split(".").pop()}`);
-  }
-  if (new Set(names.values()).size !== names.size) throw new Error("page build produced colliding chunk names");
-  // Font outputs rename to `chunk-<hash>.woff2` like every chunk, but the handler serves
-  // fonts only by canonical pinned name (fontFile) and the CSS requests `/fonts/<file>`.
-  // Map each renamed font chunk to its canonical file (base = name minus Bun's hash
-  // segment, the part fontBaseOf's capture keeps) so the HTML rewrite points preloads
-  // at the CSS URLs:
-  // one fetch reused, instead of a 404 per preload plus the CSS waterfall it existed to
-  // short-circuit. A pinned font with no output fails the build, like a size miss above.
-  const fontCanonical = new Map<string, string>();
-  for (const [name, renamed] of names) {
-    const base = name.replace(/-[A-Za-z0-9_]+\.woff2$/, ".woff2");
-    const file = fontFilesByBase.get(base) ?? fontFilesByBase.get(name);
-    if (file) fontCanonical.set(renamed, file);
-  }
-  // Font outputs never enter `raw`/`names` (served byte-exact from `fonts` above),
-  // so seed their original hashed names here: the html rewrite below then matches
-  // the Bun-emitted preload hrefs, and the pinned-font check below sees every font.
-  const canonicalFonts = new Set(fontCanonical.values());
-  for (const out of result.outputs) {
-    const name = basename(out.path);
-    if (!name.endsWith(".woff2")) continue;
-    const file = fontBase(name);
-    if (file && !canonicalFonts.has(file)) {
-      fontCanonical.set(name, file);
-      canonicalFonts.add(file);
-    }
-  }
-  for (const file of fontFilesByBase.values()) {
-    if (!canonicalFonts.has(file)) throw new Error(`page build: no chunk output for pinned font ${file}; update fontFiles in buildPage`);
-  }
-  const rewrite = (text: string): string => {
-    let t = text;
-    // Longest names first, so a shorter name can never be a prefix the split eats first.
-    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length)) t = t.split(name).join(names.get(name)!);
-    for (const name of raw.keys()) {
-      const from = bareHash(name);
-      const to = names.get(name) === name ? undefined : bareHash(names.get(name)!);
-      if (from && to && from !== to) t = t.split(`"${from}"`).join(`"${to}"`);
-    }
-    return t;
-  };
-  const assets = new Map<string, Uint8Array>();
-  for (const name of raw.keys()) {
-    if (name === "index.html") continue;
-    // Fonts are served from the pinned files by fontFile, never as chunk bytes (their
-    // raw text() is a lossy UTF-8 decode of binary, not the font bytes).
-    if (fontCanonical.has(names.get(name)!)) continue;
-    assets.set(names.get(name)!, new TextEncoder().encode(rewrite(raw.get(name)!)));
-  }
-  // Point each hashed font preload at its canonical /fonts/<file> URL: replace the
-  // renamed chunk-<hash>.woff2 with fonts/<file>, so pageHtml makes it absolute.
-  let html = rewrite(raw.get("index.html")!);
-  for (const [renamed, file] of fontCanonical) html = html.split(renamed).join(`fonts/${file}`);
-  // Fonts are also emitted as byte-exact assets (not in `raw`/`names`); a size miss
-  // after a fontsource bump must fail the build, like the CSS inline check above.
-  if (fonts.size && fonts.size !== Object.keys(fontFiles).length) throw new Error(`page build: emitted ${fonts.size} font assets, expected ${Object.keys(fontFiles).length}`);
-  return { html, assets, fonts };
-}
-
 export type ManagerServer = Server<WSData> & { stopAll(): void };
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
@@ -1034,8 +862,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   // The page is built once, in memory, with code splitting: the entry chunk paints, terminals and GPU load on demand.
   // Building is async, so it runs lazily on the first page request and is shared by every later one.
-  let bundlePromise: Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> | null = null;
-  const bundle = (): Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> => {
+  let bundlePromise: Promise<BuiltPage> | null = null;
+  const bundle = (): Promise<BuiltPage> => {
     // A failed build must not be cached forever: drop the rejected promise so the next
     // request retries (a transient Bun.build failure would otherwise brick the page
     // until restart, with the error logged only on the first request). The drop is

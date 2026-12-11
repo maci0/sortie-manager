@@ -1,0 +1,64 @@
+/**
+ * Credential-shape redaction for remote/log text (`redact`). Extracted from `src/probes.ts`:
+ * low-level sinks (`log.ts`, `metrics.ts`) must not import the probe domain to clean a string,
+ * and `probes.ts` itself redacts displayed lines through this same function.
+ */
+
+/**
+ * Credential shapes in a command text, identified by name: a secret-bearing flag
+ * (`--auth-token X`, `--api-key=X`, `--token "a b"`), a bare `name=value` assignment
+ * (`TOKEN=x cmd`), and an `Authorization: Bearer/Basic` header value. The flag
+ * alternation names the secret words a CLI might use; generic `key` subsumes the
+ * compound credential-key spellings (`apikey`, `private-key`, `access_key_id`).
+ */
+/** Separator: a spaced `=`/`:` (`TOKEN = x`, `x-api-key : x`) must be consumed as separator, never as the value — a bare `\s+` alternative would match the `=`/`:` token itself as the value and leave the secret (`api-key [redacted] hunter2`). The `\s*[=:]\s*` alternative therefore precedes bare whitespace. */
+const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(\s*[=:]\s*|\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_ASSIGN = /\b([\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*\s*=\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair), and a quoted JSON key (`"password":"x"`) carries the colon inside the quotes' gap. */
+const SECRET_BARE_HEADER = /\b(Authorization\s*:\s*)(?!(?:Bearer|Basic|Token)(?:\s+|$))("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_COLON = /\b"?([\w-]*(?:token|secret|password|passwd|api[-_]?key|key|credential)[\w-]*"?\s*:\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** A bare `Bearer <value>` with no header name in front of it. */
+const SECRET_BEARER = /\b(Bearer\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** Password in a URL authority (`scheme://user:pass@host`): the password is the only credential-shaped part. */
+const SECRET_URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/gi;
+/** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */
+const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
+/**
+ * A JSON string field with a credential name (`{"password":"x"}`, `{"Authorization":"Bearer x"}`):
+ * the quoted key defeats the assignment/colon patterns (the colon follows a quote, and the value
+ * would end at its closing quote), so the whole quoted value is replaced, quotes kept. Only a
+ * string value matches; numbers, booleans and null keep their shape.
+ */
+const SECRET_JSON = /("(?:[\w-]*(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]*)"\s*:\s*")(?:[^"\\]|\\.)*(")/gi;
+/** A bare credential value with no name in front of it: a GitHub fine-grained/PAT, classic
+ * PAT and server-to-server tokens, an OpenAI project key, a Slack token, an AWS access-key id,
+ * and a PEM header. These print alone in logs and process args, so the name-based patterns
+ * above never see them; each prefix is distinctive enough never to match ordinary text. */
+const SECRET_BARE = /(?:\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,255}|\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}|\bxox[bpras]-[A-Za-z0-9-]{10,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/g;
+
+/**
+ * Prefilter: most remote lines carry no credential shape, so skip all scans on those.
+ * Every alternative must subsume its pattern: SECRET_CURL_USER also matches the attached
+ * `-uuser:pass` spelling, so the hint is `-u` after whitespace/start, not `-u` + space/end.
+ * Bare credential prefixes (`ghp_`, `sk-`, …) carry no name word, so they are hinted too.
+ */
+const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|ghp_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
+
+/** Redact credential values before displaying process command lines and run logs. */
+export function redact(line: string): string {
+  if (!REDACT_HINT.test(line)) return line;
+  // Colon shapes run before FLAG: FLAG's `\s+` separator would otherwise eat the spaced colon
+  // of `x-api-key : v` as the value (emitting `x-api-key [redacted] v`, leaving the secret).
+  return line
+    .replace(SECRET_JSON, (_m, head: string, tail: string) => `${head}[redacted]${tail}`)
+    .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
+    .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_BARE_HEADER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
+    .replace(SECRET_ASSIGN, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_BEARER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_BARE, "[redacted]")
+    .replace(SECRET_CURL_USER, (_m, lead: string, flag: string, user: string) => `${lead}${flag}${user}:[redacted]`);
+}

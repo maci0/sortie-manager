@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { currentRegistry, currentRequestId, errFields, logLine, requestId, routeOf, runInRequest } from "../src/log.ts";
+import { currentRegistry, currentRequestId, errFields, logLine, requestId, runInRequest } from "../src/log.ts";
+import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
 
 test("logLine writes one JSON object with ts, level, msg and fields", () => {

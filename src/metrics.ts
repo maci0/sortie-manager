@@ -2,7 +2,7 @@
  * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
  * labels and merge pages by metric family, as Prometheus exposition requires.
  */
-import { redact } from "./probes.ts";
+import { redact } from "./redact.ts";
 import { SESSION_ID } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 

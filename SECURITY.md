@@ -78,7 +78,7 @@ moving to a current release. There is no backport promise.
   displayed probe/component lines, probe/component/journal/scrape/
   kill error tails, the `sortieJSON` error envelope (`fromSortie`),
   structured log string fields and error messages/stacks, and fleet
-  metrics label values and HELP text (`src/probes.ts` `redact`,
+  metrics label values and HELP text (`src/redact.ts` `redact`,
   applied in `src/server.ts`, `src/log.ts`, `src/metrics.ts`).
   Not redacted: launch-copy results (`POST /api/launch`), the doctor
   report parsed from `sortie doctor` stdout (`src/server.ts`),

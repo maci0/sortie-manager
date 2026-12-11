@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseProbe, probeScript, redact } from "../src/probes.ts";
+import { parseProbe, probeScript } from "../src/probes.ts";
+import { redact } from "../src/redact.ts";
 import { parseSortieError } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
 
