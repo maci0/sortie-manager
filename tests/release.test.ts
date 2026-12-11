@@ -18,6 +18,15 @@ test("version declarations agree: package.json, SECURITY, threat model, changelo
   expect(read("docs/THREAT_MODEL.md")).toContain(`against the code at release ${pkg.version}`);
 });
 
+test("bun pins agree: packageManager, engines, .bun-version and .tool-versions", () => {
+  const pkg = JSON.parse(read("package.json")) as { packageManager?: string; engines?: { bun?: string } };
+  const pinned = pkg.packageManager?.replace(/^bun@/, "") ?? "";
+  expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
+  expect(pkg.engines?.bun).toBe(pinned);
+  expect(read(".bun-version").trim()).toBe(pinned);
+  expect(read(".tool-versions")).toContain(`bun ${pinned}`);
+});
+
 test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });

@@ -15,12 +15,9 @@ logs
 _.log
 report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
-# dotenv files
-.env
-.env.development.local
-.env.test.local
-.env.production.local
-.env.local
+# dotenv files (Bun loads .env and .env.<NODE_ENV> variants from the cwd at startup)
+.env*
+!.env.example
 
 # caches
 .eslintcache
