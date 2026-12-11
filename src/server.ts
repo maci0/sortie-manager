@@ -1499,7 +1499,7 @@ async function main() {
   // The login link stays a bare stdout line: it is the operator's entry point, not a log record.
   // The ready line carries the full effective config (token excluded) so a misconfigured
   // start (wrong sortie, unexpected profiles dir) is visible in the log, not downstream.
-  logLine("info", "ready", { version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port, sortie: cfg.sortie, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
+  logLine("info", "ready", { sortie_version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port, sortie: cfg.sortie, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
   console.log(`open http://${BIND_HOST}:${server.port}/login#${token}`);
 }
 

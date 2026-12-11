@@ -15,7 +15,7 @@ make install         # bun install --frozen-lockfile, after the version check
 make run             # bun start, after the same version check
 ```
 
-The server logs one JSON `ready` line on stderr (`version`, `profiles`, `port`, `sortie`, `intervalS`, `profilesDir`; never the token) and prints the login link on stdout:
+The server logs one JSON `ready` line on stderr (`sortie_version`, `profiles`, `port`, `sortie`, `intervalS`, `profilesDir`; never the token) and prints the login link on stdout:
 
 ```text
 open http://127.0.0.1:7777/login#<token>

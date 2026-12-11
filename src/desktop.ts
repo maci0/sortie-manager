@@ -14,9 +14,9 @@ export const NOVNC_MODULE = /^\/novnc\/((?:core|vendor)(?:\/[\w-]+)+\.js)$/;
  * dropped server-side, so a modified client cannot inject keys, pointer, clipboard, or desktop
  * control into a thumbnail. Message lengths follow the RFB spec: types 0, 2, 3 and 150 are
  * fixed or count-prefixed display requests; 4 (KeyEvent), 5 (PointerEvent), 6 (ClientCutText),
- * 248 (ClientFence), 250 (XVP) and 255 (QEMUExtendedKeyEvent) are input or control; 251
- * (SetDesktopSize) is allowed only as a display resize request, never as pointer input.
- * ClientFence (248) is a barrier with a payload, not input to the desktop session.
+ * 250 (XVP) and 255 (QEMUExtendedKeyEvent) are input or control; 248 (ClientFence) is a barrier
+ * with a payload rather than input to the desktop session, and 251 (SetDesktopSize) is allowed
+ * only as a display resize request, never as pointer input.
  */
 const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
   0: 20, // SetPixelFormat

@@ -53,7 +53,7 @@ Planned features use the named sortie or kernel sources without inferring unavai
 ### Fleet and topology
 
 - Cluster edges: k0s workers joined to the same controller (`k0s kubectl get nodes` on a controller the user names), nomad clients to the same servers (`/v1/agent/members`).
-- One diagram hub per relay once sortie reports relay identity. Until then, cloud machines appear under their backend as "tailcat relay". sortie has no relay option, and `ls -o json` omits relay identity (`host` is `null` because a tailcat address is a credential).
+- One diagram hub per relay once sortie reports relay identity. Until then, cloud machines appear under their backend as "tailcat relay". sortie has no relay option, and `ls -o json` reports no relay identity (`host` is `null` for tailcat machines).
 - Cost and age: VM hours per backend and a reminder when idle time exceeds a set duration.
 
 ### gauntlet
