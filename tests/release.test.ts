@@ -103,6 +103,21 @@ test("dependencies are exact-pinned and the lockfile is integrity-checked", () =
   expect(lock).not.toMatch(/"(?:registry|resolved)":\s*"https?:\/\//);
 });
 
+// The 0.4.0 changelog once claimed `@types/three` was removed (three ships
+// no types of its own, so tsc needs it) and the fontsource packages had
+// moved to devDependencies (the page is built at request time by the running
+// server, so a production-only install must resolve them). Pin the manifest
+// and the prose to the same truth so the entry cannot drift again silently.
+test("changelog dependency claims match package.json", () => {
+  const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+  const md = read("CHANGELOG.md");
+  expect(pkg.devDependencies?.["@types/three"]).toBe("0.187.0");
+  expect(md).toContain("`@types/three` 0.187.0 stays a dev dependency");
+  expect(pkg.dependencies?.["@fontsource/b612"]).toBe("5.3.1");
+  expect(pkg.dependencies?.["@fontsource/b612-mono"]).toBe("5.3.1");
+  expect(md).toContain("stay production");
+});
+
 // Vendored copies must not drift from the pinned packages they copy:
 // web/xterm.css and web/fonts/*.woff2 are byte-identical to the installed
 // @xterm/xterm 6.0.0 / @fontsource files. A bump that forgets to re-vendor

@@ -18,17 +18,17 @@ release commit (a test fails when they drift).
 
 ### Changed
 
-- Dependency hygiene: `@types/three` removed (three 0.187.0 ships its own
-  types; the `@types/three` metadata dragged in unused runtime packages --
-  rapier3d-compat, tween.js, fflate, meshoptimizer, webxr types -- that no
-  runtime code loaded), `@fontsource/b612` and `@fontsource/b612-mono`
-  moved from production to dev dependencies (only their build-time CSS
-  inlining is used; the server strips it and serves the checked-in
-  `web/fonts/*.woff2` copies, which stay byte-identical by test), and CI
-  now verifies the sha256 of the downloaded `vnu.jar` before running it
-  (vnu publishes only a floating `latest` release). No page behavior
-  changes; `bun install --frozen-lockfile` installs 33 packages instead
-  of 40 and `bun audit` is clean. The meta hint is now
+- Dependency hygiene: `@types/three` 0.187.0 stays a dev dependency
+  (three 0.187.0 ships no types of its own, so `tsc` needs them; its
+  runtime transitives -- rapier3d-compat, tween.js, fflate,
+  meshoptimizer, webxr types -- are never loaded by page code), and
+  `@fontsource/b612` / `@fontsource/b612-mono` stay production
+  dependencies (the page is built at request time by the running server,
+  so a production-only install must still resolve them; the server strips
+  the inlined fonts and serves the checked-in `web/fonts/*.woff2` copies,
+  byte-identical by test). CI now verifies the sha256 of the downloaded
+  `vnu.jar` before running it (vnu publishes only a floating `latest`
+  release). No page behavior changes. The meta hint is now
   `<link rel="preload" as="fetch">` (was `rel="prefetch"`, which the Nu
   checker rejects for `as="fetch"` -- the preload is the valid form and
   fetches identically) and the redundant `aria-hidden` on the hidden
@@ -44,9 +44,10 @@ release commit (a test fails when they drift).
   `SORTIE_MANAGER_*` variable that is not `SORTIE_MANAGER_PORT`,
   `SORTIE_MANAGER_SORTIE`, `SORTIE_MANAGER_INTERVAL`, or
   `SORTIE_MANAGER_PROFILES_DIR`; an empty value still counts as unset.
-  `XDG_CONFIG_HOME` is now validated only when
-  `SORTIE_MANAGER_PROFILES_DIR` is unset, so an explicit absolute profiles
-  dir is no longer blocked by a relative `XDG_CONFIG_HOME`.
+  `XDG_CONFIG_HOME` (and `HOME`, when it falls back to `$HOME/.config`) is
+  now validated only when `SORTIE_MANAGER_PROFILES_DIR` is unset, so an
+  explicit absolute profiles dir is no longer blocked by a relative
+  `XDG_CONFIG_HOME` or `HOME`.
 - **SSH probe series on `/metrics` now carry a `kind` label.** Before:
   `sortie_manager_ssh_probes_total`,
   `sortie_manager_ssh_probe_duration_seconds` and the in-flight gauge were
@@ -173,8 +174,19 @@ release commit (a test fails when they drift).
   else minted); the request's log lines carry the same id.
 - This process's own Prometheus series on `/metrics`:
   `sortie_manager_http_*` (route × status class, duration histograms, 5xx
-  counter) and `sortie_manager_ssh_*` (probe outcomes, duration, in-flight
-  and waiting gauges).
+  counter), `sortie_manager_ssh_*` (probe outcomes, duration, in-flight
+  and waiting gauges), `sortie_manager_sortie_*` (`sortie -o json` calls
+  by command and outcome, with durations; timeouts named),
+  `sortie_manager_streams_*` (finished streaming spawns by kind and
+  outcome, live spawns against the 256 cap, cap refusals by kind), and
+  `sortie_manager_page_failures_total` (page/asset failures by label).
+  At most 256 streaming spawns (terminal, desktop, telemetry) may be live
+  at once; further spawns are refused instead of queued unbounded.
+- `SIGTERM`/`SIGINT` now stop the telemetry collectors and the listener
+  (a `shutdown signal` log line) instead of orphaning their process
+  groups; a second signal forces exit. The telemetry stall watchdog
+  derives from `SORTIE_MANAGER_INTERVAL` (at least 60 s, two intervals
+  plus 30 s), so a 60 s interval cannot trip its own watchdog.
 - `Idempotency-Key` deduplication for `POST /api/launch`: a retry of one
   logical launch under the same key within 10 minutes replays the first
   result instead of launching again; reusing a key with a different payload
@@ -238,15 +250,24 @@ release commit (a test fails when they drift).
   sorting, dot-grid topology, per-panel scrolling.
 - `Makefile` with `install`, `run`, `check`, `test`, `typecheck`,
   `validate`, `demo` targets.
+- The `simple-icons` package is no longer a dependency: the 14 distro
+  marks the page uses are copied into `web/distro.ts` (Simple Icons is
+  CC0-1.0; see `NOTICE`). No page change.
+
+> The 0.2.0 and 0.3.0 sections below were written after those tags were
+> cut (neither release shipped a changelog); they summarize the tagged
+> trees and are not contemporaneous release notes.
 
 ## [0.2.0] - 2026-12-11
 
 ### Added
 
-- Initial releases of the fleet cockpit: fleet list, topology diagram,
+- Initial release of the fleet cockpit: fleet list, topology diagram,
   live `/proc` telemetry, terminals, launch form, gauntlet totals,
   profile panels (gauntlet, k0s, nomad, bench, geekbench, blender, custom
   scripts), component updates, preflight (`sortie doctor`), and prune.
+  No `CHANGELOG.md` shipped with this release; this section was added
+  retrospectively with the 0.4.0 changelog.
 - Fleet Prometheus page at `/metrics` merging every running gauntlet's
   loopback metrics, labelled `machine` and `repo`, with live tok/s from
   gauntlet's output-token counter falling back to the 10-minute journal
