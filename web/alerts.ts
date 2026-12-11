@@ -84,7 +84,13 @@ export class Activity {
     });
     const supported = "Notification" in window;
     this.notify.disabled = !supported;
-    this.notify.checked = supported && localStorage.getItem(NOTIFY_KEY) === "on" && Notification.permission === "granted";
+    let stored: string | null = null;
+    try {
+      stored = localStorage.getItem(NOTIFY_KEY);
+    } catch (e) {
+      console.warn("sortie-manager: cannot read the notification preference", e);
+    }
+    this.notify.checked = supported && stored === "on" && Notification.permission === "granted";
     this.notify.addEventListener("change", () => void this.setNotify(this.notify.checked));
     this.renderHead();
   }
@@ -101,13 +107,28 @@ export class Activity {
     this.renderList(new Set(fleet.map((m) => m.id)));
     const lines = attentionLines(events);
     for (const line of lines) this.toast(line);
-    if (lines.length && this.notify.checked && Notification.permission === "granted") new Notification(TITLE, { body: lines.join("\n"), tag: "sortie-manager-fleet" });
+    if (lines.length && this.notify.checked && Notification.permission === "granted") {
+      try {
+        new Notification(TITLE, { body: lines.join("\n"), tag: "sortie-manager-fleet" });
+      } catch (e) {
+        console.warn("sortie-manager: notification failed", e);
+      }
+    }
   }
 
   private async setNotify(on: boolean) {
-    const granted = on && (Notification.permission === "granted" || (await Notification.requestPermission()) === "granted");
+    let granted = false;
+    try {
+      granted = on && (Notification.permission === "granted" || (await Notification.requestPermission()) === "granted");
+    } catch (e) {
+      console.warn("sortie-manager: notification permission request failed", e);
+    }
     this.notify.checked = granted;
-    localStorage.setItem(NOTIFY_KEY, granted ? "on" : "off");
+    try {
+      localStorage.setItem(NOTIFY_KEY, granted ? "on" : "off");
+    } catch (e) {
+      console.warn("sortie-manager: cannot save the notification preference", e);
+    }
   }
 
   private renderHead() {

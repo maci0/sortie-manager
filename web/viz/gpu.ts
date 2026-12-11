@@ -329,6 +329,12 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     },
     dispose() {
       ro.disconnect();
+      for (const o of [...scene.children]) {
+        (o as Mesh).geometry.dispose();
+        scene.remove(o);
+      }
+      for (const m of materials.values()) m.dispose();
+      gridMaterial.dispose();
       r.dispose();
       r.domElement.remove();
     },

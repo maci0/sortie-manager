@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { bounded } from "../src/copies.ts";
+import { bounded, launchCopies } from "../src/copies.ts";
+import { sortieJSON } from "../src/sortie.ts";
 
 test("bounded runs every copy in order and never more than the limit at once", async () => {
   // The driver holds each copy open and releases it by hand, so the interleaving
@@ -31,4 +32,14 @@ test("bounded runs every copy in order and never more than the limit at once", a
 test("bounded with fewer copies than the limit starts only those", async () => {
   let calls = 0;
   expect(await bounded(1, 4, async () => ++calls)).toEqual([1]);
+});
+
+test("a missing sortie binary is a per-call result, not a throw, so every copy still reports", async () => {
+  const cfg = { port: 0, sortie: "/nonexistent-sortie-manager", intervalS: 2, profilesDir: "" };
+  const one = await sortieJSON(cfg, ["ls"]);
+  expect(one).toMatchObject({ ok: false, kind: "spawn", exitCode: -1 });
+  if (!one.ok) expect(one.message).toContain("/nonexistent-sortie-manager");
+  const results = await launchCopies(cfg, ["run", "shell"], ".", 3);
+  expect(results).toHaveLength(3);
+  expect(results.every((r) => !r.ok && r.kind === "spawn" && r.exitCode === -1)).toBe(true);
 });

@@ -99,10 +99,38 @@ class ApiError extends Error {
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`/api/${path}`, { headers: { "content-type": "application/json" }, ...init });
-  const body = (await res.json()) as T & { error?: { kind: string; message: string } };
+  let res: Response;
+  try {
+    res = await fetch(`/api/${path}`, { headers: { "content-type": "application/json" }, ...init });
+  } catch (e) {
+    throw new ApiError(`${path}: ${(e as Error).message}`, "network");
+  }
+  let body: T & { error?: { kind: string; message: string } };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    throw new ApiError(`${path}: HTTP ${res.status} with no JSON body`, "protocol");
+  }
   if (!res.ok || body.error) throw new ApiError(body.error?.message ?? `HTTP ${res.status}`, body.error?.kind ?? "http");
   return body;
+}
+
+/** localStorage throws (private mode, quota); a remembered value is a convenience, never a reason to break the page. */
+function storeGet(k: string): string | null {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+}
+function storeSet(k: string, v: string): boolean {
+  try {
+    localStorage.setItem(k, v);
+    return true;
+  } catch (e) {
+    console.warn(`sortie-manager: cannot save ${k} to localStorage`, e);
+    return false;
+  }
 }
 
 // ---- formatting: missing values read "n/a", never a made-up zero ----
@@ -118,7 +146,7 @@ function bytes(v: number | null, suffix = ""): string {
   return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}${suffix}`;
 }
 const kib = (v: number | null) => (v === null ? na : bytes(v * 1024));
-const pct = (v: number | null) => (v === null ? na : `${v.toFixed(0)}%`);
+const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);
 function duration(s: number): string {
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
@@ -198,7 +226,7 @@ function resetHistory() {
 // ---- graphics mode: auto tries WebGPU, then WebGL2 (both via three.js), then potato ----
 let topo: TopologyView | null = null;
 let scope: ScopeView | null = null;
-const mode = () => (localStorage.getItem(MODE_KEY) === "potato" ? "potato" : "auto");
+const mode = () => (storeGet(MODE_KEY) === "potato" ? "potato" : "auto");
 const gpuAllowed = () => mode() === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
 
 async function mountGraphics() {
@@ -213,7 +241,7 @@ async function mountGraphics() {
     try {
       const gpu = await import("./viz/gpu.ts");
       const lost = () => {
-        localStorage.setItem(MODE_KEY, "potato");
+        storeSet(MODE_KEY, "potato");
         setStatus("action-status", "The GPU device was lost; switched to potato graphics.", "bad");
         syncModeRadios();
         void mountGraphics();
@@ -224,6 +252,8 @@ async function mountGraphics() {
       console.warn("GPU renderer unavailable, using Canvas 2D", e);
       topo?.dispose();
       topo = null;
+      scope?.dispose();
+      scope = null;
     }
   }
   topo ??= new PotatoTopology(topoHost);
@@ -296,7 +326,7 @@ const GROUPINGS = ["none", "repo", "backend", "profile", "state"] as const;
 const SORTS = ["created", "name", "state", "rate"] as const;
 type GroupBy = (typeof GROUPINGS)[number];
 type SortBy = (typeof SORTS)[number];
-const stored = <T extends string>(key: string, allowed: readonly T[]): T => (allowed.find((a) => a === localStorage.getItem(key)) ?? allowed[0]) as T;
+const stored = <T extends string>(key: string, allowed: readonly T[]): T => (allowed.find((a) => a === storeGet(key)) ?? allowed[0]) as T;
 
 let fleetQuery = "";
 let stateFilter: Lamp | null = null;
@@ -761,7 +791,13 @@ function watchStats(id: string) {
   statsWS = ws;
   ws.addEventListener("message", (e) => {
     if (ws !== statsWS) return;
-    const msg = JSON.parse(e.data as string) as { t: string; info?: Info; m?: Metrics; message?: string };
+    let msg: { t: string; info?: Info; m?: Metrics; message?: string };
+    try {
+      msg = JSON.parse(e.data as string) as typeof msg;
+    } catch {
+      console.warn("sortie-manager: telemetry frame is not JSON, ignored", e.data);
+      return;
+    }
     if (msg.t === "info" && msg.info) renderInfo(msg.info);
     if (msg.t === "m" && msg.m) renderMetrics(msg.m);
     if (msg.t === "down") $("telemetry-state").textContent = `stream lost, retrying: ${msg.message ?? ""}`;
@@ -1076,11 +1112,16 @@ function syncLaunchFields() {
 const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile"] as const;
 
 async function openLaunch() {
-  customs = (await api<{ custom: Custom[] }>("profiles").catch(() => ({ custom: [] }))).custom;
+  customs = [];
+  try {
+    customs = (await api<{ custom: Custom[] }>("profiles")).custom;
+  } catch (e) {
+    console.warn("sortie-manager: custom profiles unavailable, launch dialog lists built-ins only", e);
+  }
   // The last launch's choices come back, so launching the next machine of a batch is one click.
   let last: Record<string, string> = {};
   try {
-    last = JSON.parse(localStorage.getItem(LAUNCH_KEY) ?? "{}") as Record<string, string>;
+    last = JSON.parse(storeGet(LAUNCH_KEY) ?? "{}") as Record<string, string>;
   } catch {
     // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here
   }
@@ -1123,7 +1164,7 @@ async function launch(f: HTMLFormElement) {
   const spec = launchSpec(f);
   const d = new FormData(f);
   const attach = d.get("attach") === "on";
-  localStorage.setItem(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
+  storeSet(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
   const count = Number(d.get("count"));
   if (count > 1) return launchCopies(spec, count);
   const before = new Set(items.map((i) => i.id));
@@ -1162,7 +1203,7 @@ function presetForm(): PresetForm {
 }
 
 function fillPresets(chosen: string) {
-  const all = parsePresets(localStorage.getItem(PRESETS_KEY));
+  const all = parsePresets(storeGet(PRESETS_KEY));
   fillSelect($("launch-preset"), [["", "None"], ...all.map((p) => [p.name, p.name] as [string, string])], chosen);
   $<HTMLButtonElement>("preset-delete").disabled = !$<HTMLSelectElement>("launch-preset").value;
   $("preset-name-row").hidden = true;
@@ -1170,7 +1211,7 @@ function fillPresets(chosen: string) {
 
 function applyPreset(name: string) {
   $<HTMLButtonElement>("preset-delete").disabled = !name;
-  const p = parsePresets(localStorage.getItem(PRESETS_KEY)).find((x) => x.name === name);
+  const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => x.name === name);
   if (!p) return;
   const form = $<HTMLFormElement>("launch-form");
   for (const k of PRESET_TEXT_FIELDS) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value = p.form[k];
@@ -1184,7 +1225,7 @@ function applyPreset(name: string) {
 function savePresetAs() {
   const name = $<HTMLInputElement>("preset-name").value.trim();
   try {
-    localStorage.setItem(PRESETS_KEY, JSON.stringify(savePreset(parsePresets(localStorage.getItem(PRESETS_KEY)), name, presetForm())));
+    if (!storeSet(PRESETS_KEY, JSON.stringify(savePreset(parsePresets(storeGet(PRESETS_KEY)), name, presetForm())))) throw new Error("could not save the preset: browser storage is unavailable");
   } catch (e) {
     setStatus("launch-status", (e as Error).message, "bad");
     return;
@@ -1196,7 +1237,10 @@ function savePresetAs() {
 async function deleteChosenPreset() {
   const name = $<HTMLSelectElement>("launch-preset").value;
   if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes.", "Delete", true))) return;
-  localStorage.setItem(PRESETS_KEY, JSON.stringify(deletePreset(parsePresets(localStorage.getItem(PRESETS_KEY)), name)));
+  if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(parsePresets(storeGet(PRESETS_KEY)), name)))) {
+    setStatus("launch-status", "could not delete the preset: browser storage is unavailable", "bad");
+    return;
+  }
   fillPresets("");
   setStatus("launch-status", `Deleted preset ${name}`);
 }
@@ -1288,7 +1332,7 @@ async function boot() {
   syncModeRadios();
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) {
     r.addEventListener("change", () => {
-      localStorage.setItem(MODE_KEY, r.value);
+      storeSet(MODE_KEY, r.value);
       void mountGraphics();
     });
   }
@@ -1312,13 +1356,13 @@ async function boot() {
   sort.value = sortBy;
   group.addEventListener("change", () => {
     groupBy = group.value as GroupBy;
-    localStorage.setItem(GROUP_KEY, groupBy);
+    storeSet(GROUP_KEY, groupBy);
     collapsed.clear();
     renderFleet();
   });
   sort.addEventListener("change", () => {
     sortBy = sort.value as SortBy;
-    localStorage.setItem(SORT_KEY, sortBy);
+    storeSet(SORT_KEY, sortBy);
     renderFleet();
   });
   $<HTMLInputElement>("check-all").addEventListener("change", (e) => {
@@ -1353,7 +1397,7 @@ async function boot() {
       next.focus();
     }
   });
-  $("open-launch").addEventListener("click", () => void openLaunch());
+  $("open-launch").addEventListener("click", () => void guard(openLaunch()));
   $("launch-backend").addEventListener("change", syncLaunchFields);
   $("launch-profile").addEventListener("change", syncLaunchFields);
   $("launch-count").addEventListener("input", syncLaunchCount);
@@ -1370,20 +1414,20 @@ async function boot() {
     e.preventDefault(); // Enter would submit the form, which launches
     savePresetAs();
   });
-  $("preset-delete").addEventListener("click", () => void deleteChosenPreset());
+  $("preset-delete").addEventListener("click", () => void guard(deleteChosenPreset(), "launch-status"));
   $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
     const f = e.target as HTMLFormElement;
-    if ((e.submitter as HTMLButtonElement | null)?.value === "launch") void launch(f);
+    if ((e.submitter as HTMLButtonElement | null)?.value === "launch") void guard(launch(f), "launch-status");
   });
-  $("open-profiles").addEventListener("click", () => void openProfiles());
-  $("profile-save").addEventListener("click", () => void saveProfile(false));
-  $("profile-delete").addEventListener("click", () => void saveProfile(true));
+  $("open-profiles").addEventListener("click", () => void guard(openProfiles(), "profile-status"));
+  $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
+  $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
   $("open-doctor").addEventListener("click", () => {
     fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), "grok");
     fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), "gauntlet");
     $<HTMLDialogElement>("doctor").showModal();
   });
-  $("doctor-run").addEventListener("click", () => void runDoctor());
+  $("doctor-run").addEventListener("click", () => void guard(runDoctor(), "doctor-checks"));
   $("prune").addEventListener("click", async () => {
     if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys.", "Prune"))) return;
     try {
@@ -1401,4 +1445,18 @@ async function boot() {
   setInterval(() => void refreshGauntlet(), GAUNTLET_POLL_MS);
 }
 
-void boot();
+/** Event-handler promises: a rejection they do not handle themselves is shown, not dropped as an unhandled rejection. */
+async function guard(p: Promise<unknown>, statusId?: string) {
+  try {
+    await p;
+  } catch (e) {
+    console.error("sortie-manager: action failed", e);
+    if (statusId === "doctor-checks") $("doctor-checks").replaceChildren(el("li", { className: "status-line bad" }, (e as Error).message));
+    else if (statusId) setStatus(statusId, (e as Error).message, "bad");
+  }
+}
+
+void boot().catch((e: unknown) => {
+  console.error("sortie-manager: startup failed", e);
+  $("fleet-count").textContent = `startup failed: ${(e as Error).message}`;
+});

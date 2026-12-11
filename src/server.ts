@@ -18,6 +18,8 @@ const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
 /** Restart delay for failed telemetry streams with active watchers. */
 const STATS_RETRY_MS = 5_000;
+/** Upper bound on one ssh probe; the remote scripts' own curls carry shorter deadlines. */
+const SSH_PROBE_TIMEOUT_MS = 60_000;
 const STDERR_KEEP = 2048;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
@@ -133,35 +135,51 @@ class Collector {
 
   start() {
     this.stopped = false;
-    const proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS)], {
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+    let proc: Subprocess<"ignore", "pipe", "pipe">;
+    try {
+      proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS)], {
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+    } catch (e) {
+      // A spawn failure must not crash open(), which has already registered the watcher.
+      this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${(e as Error).message}`, retryMs: STATS_RETRY_MS });
+      if (this.subs.size && !this.stopped) this.retry = setTimeout(() => this.subs.size && this.start(), STATS_RETRY_MS);
+      return;
+    }
     this.proc = proc;
     this.prev = null;
     let stderr = "";
     void (async () => {
-      for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) stderr = (stderr + chunk).slice(-STDERR_KEEP);
+      try {
+        for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) stderr = (stderr + chunk).slice(-STDERR_KEEP);
+      } catch (e) {
+        console.error(`sortie-manager: telemetry stderr for ${this.id}:`, e);
+      }
     })();
     void (async () => {
       let buf = "";
-      for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
-        const { frames, rest } = splitFrames(buf + chunk);
-        buf = rest;
-        for (const f of frames) {
-          const info = parseInfo(f);
-          if (info) {
-            this.info = info;
-            this.send({ t: "info", info });
-            continue;
+      try {
+        for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
+          const { frames, rest } = splitFrames(buf + chunk);
+          buf = rest;
+          for (const f of frames) {
+            const info = parseInfo(f);
+            if (info) {
+              this.info = info;
+              this.send({ t: "info", info });
+              continue;
+            }
+            const sample = parseSample(f, this.prev, this.info?.pageKiB ?? null);
+            if (!sample) continue;
+            this.last = toMetrics(sample, this.prev);
+            this.prev = sample;
+            this.send({ t: "m", m: this.last });
           }
-          const sample = parseSample(f, this.prev, this.info?.pageKiB ?? null);
-          if (!sample) continue;
-          this.last = toMetrics(sample, this.prev);
-          this.prev = sample;
-          this.send({ t: "m", m: this.last });
         }
+      } catch (e) {
+        console.error(`sortie-manager: telemetry stream for ${this.id}:`, e);
       }
       const code = await proc.exited;
       if (this.proc !== proc || this.stopped) return;
@@ -217,14 +235,21 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
 
   let sshFree = SSH_PARALLEL;
   const sshWaiting: (() => void)[] = [];
-  /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. */
+  /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. */
   async function sshProbe(id: string, script: string): Promise<{ out: string; err: string; code: number }> {
     if (sshFree > 0) sshFree--;
     else await new Promise<void>((go) => sshWaiting.push(go));
     try {
-      const proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      let proc: Subprocess<"ignore", "pipe", "pipe">;
+      try {
+        proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: SSH_PROBE_TIMEOUT_MS });
+      } catch (e) {
+        return { out: "", err: `cannot run ${cfg.sortie} ssh ${id}: ${(e as Error).message}`, code: -1 };
+      }
       const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      return { out, err, code };
+      return code === -1 ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code } : { out, err, code };
+    } catch (e) {
+      return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
     } finally {
       const next = sshWaiting.shift(); // hand the slot straight to the next waiter
       if (next) next();
@@ -509,10 +534,21 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         }
         if (d.kind === "desktop") {
           // Raw RFB both ways: the page's VNC client talks to the machine's server through this pipe.
-          const vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+          let vnc: Subprocess<"pipe", "pipe", "pipe">;
+          try {
+            vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+          } catch (e) {
+            console.error(`sortie-manager: desktop spawn for ${d.id}:`, e);
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, `cannot run ${cfg.sortie} ssh ${d.id}`.slice(0, CLOSE_REASON_MAX));
+            return;
+          }
           d.proc = vnc;
           void (async () => {
-            for await (const chunk of vnc.stdout) if (ws.readyState === WebSocket.OPEN) ws.sendBinary(chunk);
+            try {
+              for await (const chunk of vnc.stdout) if (ws.readyState === WebSocket.OPEN) ws.sendBinary(chunk);
+            } catch (e) {
+              console.error(`sortie-manager: desktop stream for ${d.id}:`, e);
+            }
           })();
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
@@ -524,17 +560,27 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           })();
           return;
         }
-        const proc = Bun.spawn([cfg.sortie, ...d.argv], {
-          cwd: d.cwd,
-          env: { ...process.env, TERM: "xterm-256color" },
-          terminal: {
-            cols: d.cols,
-            rows: d.rows,
-            data(_t, bytes) {
-              if (ws.readyState === WebSocket.OPEN) ws.sendBinary(bytes);
+        let proc: Subprocess;
+        try {
+          proc = Bun.spawn([cfg.sortie, ...d.argv], {
+            cwd: d.cwd,
+            env: { ...process.env, TERM: "xterm-256color" },
+            terminal: {
+              cols: d.cols,
+              rows: d.rows,
+              data(_t, bytes) {
+                if (ws.readyState === WebSocket.OPEN) ws.sendBinary(bytes);
+              },
             },
-          },
-        });
+          });
+        } catch (e) {
+          console.error(`sortie-manager: terminal spawn ${d.argv.join(" ")}:`, e);
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ t: "exit", code: -1 }));
+            ws.close(1011, `cannot run ${cfg.sortie}`);
+          }
+          return;
+        }
         d.proc = proc;
         void proc.exited.then((code) => {
           if (ws.readyState !== WebSocket.OPEN) return;
@@ -594,12 +640,18 @@ async function main() {
     }
     throw e;
   }
-  const r = await sortieJSON(cfg, ["schema"]).catch((e: unknown) => ({ ok: false as const, kind: "spawn", message: String(e), exitCode: -1 }));
+  const r = await sortieJSON(cfg, ["schema"]);
   if (!r.ok) {
     console.error(`sortie-manager: cannot run ${cfg.sortie} schema: ${r.message}`);
     process.exit(1);
   }
-  const schema = parseSchema(r.data);
+  let schema: Schema;
+  try {
+    schema = parseSchema(r.data);
+  } catch (e) {
+    console.error(`sortie-manager: cannot read ${cfg.sortie} schema: ${(e as Error).message}`);
+    process.exit(1);
+  }
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString("base64url");
   const server = startServer(cfg, schema, token);
   console.log(`sortie-manager: sortie ${schema.version}, profiles ${schema.profiles.join(", ")}`);

@@ -30,15 +30,20 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
   return { ok: false, kind: "error", message: tail || `sortie exited ${exitCode}`, exitCode };
 }
 
-/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. */
+/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a result, not a throw: callers that fan out per copy or per machine report it per item. */
 export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Promise<SortieResult> {
-  const proc = Bun.spawn([cfg.sortie, "-o", "json", ...args], {
-    cwd,
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: CALL_TIMEOUT_MS,
-  });
+  let proc;
+  try {
+    proc = Bun.spawn([cfg.sortie, "-o", "json", ...args], {
+      cwd,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: CALL_TIMEOUT_MS,
+    });
+  } catch (e) {
+    return { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${(e as Error).message}`, exitCode: -1 };
+  }
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -48,7 +53,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
   try {
     return { ok: true, data: JSON.parse(stdout) as unknown };
   } catch {
-    return { ok: false, kind: "protocol", message: "sortie printed no JSON document", exitCode };
+    return { ok: false, kind: "protocol", message: `sortie printed no JSON document: ${stdout.slice(0, 200) || "(empty output)"}`, exitCode };
   }
 }
 

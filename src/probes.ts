@@ -179,6 +179,7 @@ function resultCard(line: string | undefined): Card | null {
       .map(([k, v]) => [k, v === null ? "n/a" : String(v)]);
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
+    // A non-JSON result line is remote output, not a probe failure; the run log card shows it verbatim.
     return null;
   }
 }

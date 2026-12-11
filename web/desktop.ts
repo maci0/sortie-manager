@@ -44,7 +44,9 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   const bar = document.createElement("div");
   bar.className = "desktop-bar";
   bar.append(
-    tool("Fullscreen", "Fill the screen with this desktop; Escape leaves", () => void target.requestFullscreen()),
+    tool("Fullscreen", "Fill the screen with this desktop; Escape leaves", () => {
+      target.requestFullscreen().catch(() => (refused.textContent = "the browser refused fullscreen"));
+    }),
     tool("Ctrl+Alt+Del", "Send Ctrl+Alt+Del to the machine", (c) => c.sendCtrlAltDel()),
     tool("Send clipboard", "Copy this computer's clipboard text to the machine's clipboard", (c) => {
       navigator.clipboard.readText().then(

@@ -27,8 +27,10 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
   return out;
 }
 
-/** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. */
+/** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. */
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
   const detached = [...argv.slice(0, 1), "--detach", ...argv.slice(1)];
-  return bounded(count, COPIES_PARALLEL, () => sortieJSON(cfg, detached, cwd));
+  return bounded(count, COPIES_PARALLEL, () =>
+    sortieJSON(cfg, detached, cwd).catch((e: unknown): SortieResult => ({ ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${(e as Error).message}`, exitCode: -1 })),
+  );
 }

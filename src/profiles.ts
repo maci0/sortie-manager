@@ -40,11 +40,17 @@ export async function saveProfile(dir: string, name: string, script: unknown): P
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // Write then rename, so a crash never leaves a half-written script for the next launch.
   const tmp = `${path}.tmp-${process.pid}`;
-  await writeFile(tmp, lf, { mode: 0o700 });
-  await rename(tmp, path);
+  try {
+    await writeFile(tmp, lf, { mode: 0o700 });
+    await rename(tmp, path);
+  } catch (e) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw e;
+  }
   return { name, path, script: lf };
 }
 
 export async function deleteProfile(dir: string, name: string): Promise<void> {
-  await rm(pathOf(dir, name));
+  // ENOENT is the same end state as deleted; anything else is a failure the caller must see.
+  await rm(pathOf(dir, name), { force: true });
 }

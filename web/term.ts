@@ -96,8 +96,9 @@ export class Dock {
         const webgl = new WebglAddon();
         webgl.onContextLoss(() => webgl.dispose()); // back to the DOM renderer, same session
         term.loadAddon(webgl);
-      } catch {
+      } catch (e) {
         // Without WebGL2, keep xterm's initial DOM renderer.
+        console.warn("sortie-manager: WebGL renderer unavailable, using the DOM renderer", e);
       }
     }
     entry.shown = () => {
@@ -126,7 +127,13 @@ export class Dock {
       let code: number | null = null;
       ws.addEventListener("message", (e) => {
         if (typeof e.data === "string") {
-          const m = JSON.parse(e.data) as { t?: string; code?: number };
+          let m: { t?: string; code?: number };
+          try {
+            m = JSON.parse(e.data) as typeof m;
+          } catch {
+            console.warn("sortie-manager: terminal frame is not JSON, ignored", e.data);
+            return;
+          }
           if (m.t === "exit") code = m.code ?? null;
           return;
         }
