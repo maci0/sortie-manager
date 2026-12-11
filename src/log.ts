@@ -7,10 +7,15 @@
  * process, and a span per `sortie ssh` probe would cost more than it answers.
  */
 
+import { replaceLoneSurrogates } from "./text.ts";
+
 export type LogField = string | number | boolean | null;
 
 export function logLine(level: "info" | "warn" | "error", msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(l + "\n")): void {
-  sink(JSON.stringify({ ts: new Date().toISOString(), level, msg, ...fields }));
+  // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
+  // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way
+  // any UTF-8 encoding of the line would.
+  sink(JSON.stringify({ ts: new Date().toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(v) : v])) }));
 }
 
 /** `err` as log fields: message always, stack only for errors (never a bare String(err)). */

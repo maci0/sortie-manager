@@ -153,11 +153,21 @@ export function truncateUtf8(s: string, maxBytes: number): string {
   if (bytes.length <= maxBytes) return replaceLoneSurrogates(s);
   let cut = bytes.slice(0, maxBytes);
   const decoder = new TextDecoder("utf-8", { fatal: true });
+  let out = "";
   for (;;) {
     try {
-      return decoder.decode(cut);
+      out = decoder.decode(cut);
+      break;
     } catch {
       cut = cut.slice(0, -1); // an astral character is at most 4 bytes, so this ends within 3 steps
     }
   }
+  // A byte cut can still land inside a grapheme (ZWJ sequence, combining marks, flag pair):
+  // drop the partial trailing cluster whole instead of showing a mangled person or a bare
+  // base letter for a different character. `out` is a prefix of the lone-surrogate-cleaned
+  // input (same UTF-16 length), so its length either is a grapheme boundary there or sits
+  // inside the trailing cluster headBound drops.
+  const clean = replaceLoneSurrogates(s);
+  const bound = headBound(clean, out.length);
+  return bound === out.length ? out : clean.slice(0, bound);
 }

@@ -104,3 +104,13 @@ test("Registry histogram sums stay finite for NaN, negative and infinite duratio
   expect(text).not.toContain("Infinity");
   expect(statusClass(NaN)).toBe("0xx");
 });
+
+test("logLine replaces lone surrogates but keeps valid astral pairs", () => {
+  const lines: string[] = [];
+  logLine("warn", "a\ud800b\u{1f600}c", { stderr: "x\udc00y", n: 3 }, (l) => lines.push(l));
+  expect(lines[0]).not.toContain("\\ud800");
+  expect(lines[0]).not.toContain("\\udc00");
+  const o = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+  expect(o.msg).toBe("a\uFFFDb\u{1f600}c");
+  expect(o.stderr).toBe("x\uFFFDy");
+});

@@ -95,3 +95,31 @@ test("lastLines with zero/negative/non-finite count is empty (slice(-0) bug)", (
   expect(lastLines("a\nb", Infinity)).toBe("");
   expect(lastLines("a\nb\nc", 1.9)).toBe("c");
 });
+
+test("a grapheme cluster longer than the head window still drops whole instead of returning its in-window remainder", () => {
+  const mega = "e" + "\u0301".repeat(10000) + "x"; // one cluster of 10001 UTF-16 units
+  expect(headChars(mega, 6000)).toBe("");
+  expect(headChars(mega, 10001)).toBe("e" + "\u0301".repeat(10000));
+  expect(headChars(mega, 10002)).toBe(mega);
+  // A cut landing in a small cluster after a long run of small ones keeps the whole run.
+  const many = "a".repeat(5000) + "e\u0301" + "z".repeat(100);
+  expect(headChars(many, 5001)).toBe("a".repeat(5000));
+  expect(headChars(many, 5002)).toBe("a".repeat(5000) + "e\u0301");
+});
+
+test("utf8 truncation never leaves a partial grapheme at the byte cut", () => {
+  const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"; // ZWJ sequence, 18 UTF-8 bytes
+  expect(truncateUtf8(family + "x", 5)).toBe(""); // 4-byte man alone would be a different person
+  expect(truncateUtf8(family + "x", 18)).toBe(family);
+  expect(truncateUtf8("e\u0301x", 2)).toBe(""); // bare "e" would read as a different character
+  expect(truncateUtf8("e\u0301x", 3)).toBe("e\u0301");
+  const flag = "\u{1F1FA}\u{1F1F8}";
+  expect(truncateUtf8(flag + "x", 4)).toBe(""); // one regional indicator alone is not a flag
+});
+
+test("tail cuts never start with a lone low surrogate or a bare combining mark", () => {
+  const splitPair = "x" + "\u{1f600}" + "y".repeat(499); // a raw slice(-500) starts at the low half
+  expect(tailChars(splitPair, 500)).toBe("y".repeat(499));
+  const bareMark = "x" + "e\u0301" + "z".repeat(499); // a raw slice(-500) starts with U+0301
+  expect(tailChars(bareMark, 500)).toBe("z".repeat(499));
+});

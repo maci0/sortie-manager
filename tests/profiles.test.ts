@@ -63,3 +63,13 @@ test("saveProfile normalizes CRLF to LF, and deleteProfile is idempotent", async
   await deleteProfile(d, "demo"); // already gone: same end state, no throw
   await expect(deleteProfile(d, "../evil")).rejects.toThrow(ProfileError);
 });
+
+test("listProfiles skips a script that is not valid UTF-8 instead of serving replacement characters", async () => {
+  const d = dir();
+  await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
+  // latin-1 bytes (0xe9 for é) and a torn 0xff: neither is valid UTF-8.
+  const { writeFileSync: wf } = await import("node:fs");
+  wf(join(d, "bad.sh"), new Uint8Array([0x23, 0x21, 0x2f, 0x62, 0x69, 0x6e, 0x2f, 0x73, 0x68, 0x0a, 0xe9, 0xff, 0x0a]));
+  const listed = await listProfiles(d);
+  expect(listed.map((p) => p.name)).toEqual(["good"]);
+});

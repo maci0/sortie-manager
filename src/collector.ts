@@ -10,7 +10,7 @@ import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
-import { tailChars } from "./text.ts";
+import { lastLines, tailChars } from "./text.ts";
 
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. */
 export type StatsData = { kind: "stats"; id: string };
@@ -114,7 +114,7 @@ export class Collector {
       // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
       if (this.proc === proc) this.proc = null;
       else return;
-      const tail = tailChars(stderr.trim().split("\n").slice(-3).join("\n"), STDERR_KEEP);
+      const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
       logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: tail || null });
       this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);

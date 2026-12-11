@@ -7,7 +7,7 @@
  */
 import { splitFrames } from "./frames.ts";
 import { SESSION_ID } from "./session.ts";
-import { headChars } from "./text.ts";
+import { headChars, replaceLoneSurrogates } from "./text.ts";
 
 
 const LOG_TAIL_LINES = 40;
@@ -212,7 +212,9 @@ export function parseProbe(profile: string, output: string): Card[] {
   // output, not only in `ps` args. Redaction runs before the grapheme cut so a cut cannot
   // split a flag from its value and show the value alone. `result` JSON values pass through
   // redact() as text first, then resultCard filters to scalar fields.
-  const get = (k: string) => (s.get(k) ?? []).map((l) => (k === "processes" ? headChars(redact(l), psLimit) : redact(l)));
+  // Remote JSON (result fields, tailscale/nomad names) can carry a lone surrogate via "\ud800":
+  // clean it at this one ingestion point so no card field reaches the wire with an unpaired half.
+  const get = (k: string) => (s.get(k) ?? []).map((l) => (k === "processes" ? headChars(redact(l), psLimit) : redact(replaceLoneSurrogates(l))));
   const cards: Card[] = [];
   const exit = get("exit")[0];
   if (s.has("exit")) {

@@ -46,14 +46,20 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
 function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
   if (path === undefined) return undefined;
   if (!isAbsolute(path)) throw new LaunchError(`${name} must be an absolute path`);
-  let st;
-  try {
-    st = statSync(path);
-  } catch {
-    throw new LaunchError(`${name} does not exist: ${path}`);
+  // Filesystems store one normalization form (APFS may report NFD while the dir on disk is NFC,
+  // and vice versa): try the value as given, then its NFC form, and return the form that exists
+  // so the cwd handed to spawn is the path the OS can open.
+  for (const candidate of [path, path.normalize("NFC")]) {
+    let st;
+    try {
+      st = statSync(candidate);
+    } catch {
+      continue;
+    }
+    if (kind === "dir" ? !st.isDirectory() : !st.isFile()) throw new LaunchError(`${name} is not a ${kind === "dir" ? "directory" : "file"}: ${path}`);
+    return candidate;
   }
-  if (kind === "dir" ? !st.isDirectory() : !st.isFile()) throw new LaunchError(`${name} is not a ${kind === "dir" ? "directory" : "file"}: ${path}`);
-  return path;
+  throw new LaunchError(`${name} does not exist: ${path}`);
 }
 
 function list(name: string, v: unknown, re?: RegExp): string[] {

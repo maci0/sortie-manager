@@ -32,7 +32,17 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
   const found = await Promise.all(
     files.map(async (f) => {
       try {
-        return { name: f.slice(0, -EXT.length), path: join(dir, f), script: await Bun.file(join(dir, f)).text() };
+        // Explicit UTF-8 with fatal decoding: a script written as latin-1 or with torn bytes must
+        // be skipped as unreadable, not served with silent U+FFFD replacements that change the
+        // script sortie would run. A BOM is also rejected below via the #! check on the text.
+        const bytes = await Bun.file(join(dir, f)).bytes();
+        let script: string;
+        try {
+          script = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          return null;
+        }
+        return { name: f.slice(0, -EXT.length), path: join(dir, f), script };
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
         throw e;

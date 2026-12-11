@@ -150,3 +150,11 @@ test("run-log lines never show a credential flag's value", () => {
   expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["wave --auth-token [redacted] done"]);
   expect(JSON.stringify(cards)).not.toContain("abc123");
 });
+
+test("a lone surrogate in remote text is replacement-char data, never a wire half-pair", () => {
+  const out = "@@runlog\nline with \ud800 lone\n@@end\n"; // actual lone surrogate code unit in the line
+  const cards = parseProbe("gauntlet", out);
+  expect(JSON.stringify(cards)).not.toContain("\\ud800");
+  const runlog = cards.find((c) => c.title === "Run log");
+  expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["line with \uFFFD lone"]);
+});

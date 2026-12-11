@@ -92,7 +92,7 @@ test("stepMachine walks layout order and wraps for keyboard use", () => {
   // steps as one in its sign's direction, and a step larger than the fleet wraps.
 
   expect(stepMachine(L, ids[0] ?? "", 1.5)).toBe(ids[1] ?? "");
-  expect(stepMachine(L, ids[1] ?? "", Number.NaN)).toBe(ids[1] ?? "");
+  expect(stepMachine(L, ids[1] ?? "", Number.NaN)).toBe(ids[1] ?? ""); // NaN stays put (see above)
   expect(stepMachine(L, ids[1] ?? "", Number.POSITIVE_INFINITY)).toBe(ids[2] ?? "");
   expect(stepMachine(L, ids[0] ?? "", -5)).toBe(ids[1] ?? "");
   expect(stepMachine(L, ids[0] ?? "", 7)).toBe(ids[1] ?? "");

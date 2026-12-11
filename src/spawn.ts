@@ -43,7 +43,7 @@ export async function collectOutput(
   const read = async (stream: ReadableStream<Uint8Array> | null, cap: number): Promise<string> => {
     if (!stream) return "";
     const reader = stream.getReader();
-    const decoder = new TextDecoder("utf-8");
+    const decoder = new TextDecoder("utf-8"); // explicit: sortie/ssh output is UTF-8; invalid bytes become U+FFFD
     let text = "";
     let kept = 0;
     try {

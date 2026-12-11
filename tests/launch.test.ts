@@ -88,3 +88,14 @@ test("parseSchema fails loudly without a launch command or its enums", () => {
   expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [backend] }] })).toThrow("doctor has no --profile enum");
   expect(() => parseSchema({ version: "1", commands: [{ name: "up", args: [profile] }] })).toThrow("up has no --backend enum");
 });
+
+test("an NFD-spelled existing directory (macOS form) resolves to the on-disk NFC path", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const nfc = mkdtempSync(join(tmpdir(), "caf\u00e9-")); // created from the NFD spelling on disk as NFC bytes on Linux
+  const nfd = nfc.normalize("NFD");
+  expect(nfd).not.toBe(nfc);
+  const { cwd } = launchArgv({ dir: nfd, profile: "shell" }, runSchema);
+  expect(cwd).toBe(nfd.normalize("NFC"));
+});

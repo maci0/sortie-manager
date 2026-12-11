@@ -6,6 +6,7 @@
 import type { Sections } from "./frames.ts";
 
 // splitFrames/Sections live in frames.ts (every probe/journal parser shares them); re-exported for existing callers.
+import { replaceLoneSurrogates } from "./text.ts";
 export { splitFrames } from "./frames.ts";
 export type { Sections };
 
@@ -75,11 +76,14 @@ export function parseInfo(s: Sections): Info | null {
   const os = s.get("os-release")?.[0];
   const page = s.get("smaps")?.[0]?.match(/(\d+) kB/);
   return {
-    kernel: [one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" "),
-    hostname: one("hostname"),
+    // Hostname, OS and CPU model are remote text: clean any lone surrogate (a kernel string is
+    // bytes decoded by collectOutput, so this is defense for the JSON-ingestion path) before it
+    // reaches the wire as an unpaired half.
+    kernel: replaceLoneSurrogates([one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" ")),
+    hostname: replaceLoneSurrogates(one("hostname")),
     cpus: cpuinfo.filter((x) => x.startsWith("processor")).length,
-    cpuModel: model ? model.replace(/^model name\s*:\s*/, "") : null,
-    os: os ? os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "") : null,
+    cpuModel: model ? replaceLoneSurrogates(model.replace(/^model name\s*:\s*/, "")) : null,
+    os: os ? replaceLoneSurrogates(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")) : null,
     pageKiB: page?.[1] ? numField(page[1], NaN) || null : null,
   };
 }
@@ -241,7 +245,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const byPid = new Map<number, Proc>();
     for (const line of pids) {
       const [pid = "", utime = "", stime = "", start = "", rss = "", ...comm] = line.split(" ");
-      byPid.set(numField(pid), { ticks: numField(utime) + numField(stime), start: numField(start), rssPages: numField(rss), comm: comm.join(" ") });
+      byPid.set(numField(pid), { ticks: numField(utime) + numField(stime), start: numField(start), rssPages: numField(rss), comm: replaceLoneSurrogates(comm.join(" ")) });
     }
     sample.procs = { at: sample.uptime, byPid };
     sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null);
