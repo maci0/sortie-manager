@@ -49,6 +49,26 @@ test("splitFrames normalizes CRLF pairs only: a lone CR stays content, not a lin
   expect(lone.frames[0]!.get("a")).toEqual(["1\r2"]);
 });
 
+test("splitFrames only ends a frame at a line-start @@end, never mid-line content", () => {
+  // Remote content (a run-log line, a comm, a JSON payload) may contain the literal
+  // @@end mid-line: only a terminator at a line start ends the frame, as section
+  // headers only start at a line start. Mid-line @@end\n stays content.
+  const { frames, rest } = splitFrames("@@runlog\nplain\nprefix @@end\n suffix\n@@end\n");
+  expect(frames).toHaveLength(1);
+  expect(frames[0]!.get("runlog")).toEqual(["plain", "prefix @@end", " suffix"]);
+  expect(rest).toBe("");
+  const after = splitFrames("@@a\nx@@end\n@@end\n");
+  expect(after.frames[0]!.get("a")).toEqual(["x@@end"]);
+  const whole = "@@runlog\nprefix @@end\n suffix\n@@end\n@@part";
+  const full = splitFrames(whole);
+  for (let cut = 0; cut <= whole.length; cut++) {
+    const head = splitFrames(whole.slice(0, cut));
+    const joined = splitFrames(head.rest + whole.slice(cut));
+    expect([...head.frames, ...joined.frames], `cut ${cut}`).toEqual(full.frames);
+    expect(joined.rest, `cut ${cut} rest`).toBe(full.rest);
+  }
+});
+
 test("splitFrames is chunk-safe: splitting at every byte boundary yields the same frames", () => {
   const whole = "@@info\nx\ny\n@@end\n@@uptime\n100 9000\n@@end\n@@part";
   const full = splitFrames(whole);

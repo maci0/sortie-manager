@@ -72,6 +72,27 @@ test("CRLF pairs normalize to LF; a lone CR is content, not a line break", () =>
   expect(frames[0]!.get("x")).toEqual(["line1\rline2"]);
 });
 
+test("a truncated netdev line is missing, not a zero counter", () => {
+  // A netdev line cut before the transmit counters (torn read / partial write) must not
+  // fabricate tx=0/bad=0: the invariant is missing telemetry is null end to end, and a
+  // fabricated 0 turns the next whole sample's rate into a spike measured from nothing.
+  const cur = parseSample(new Map([
+    ["uptime", ["100 0"]],
+    ["loadavg", ["0 0 0 1/2 1"]],
+    ["netdev", ["eth0: 100 2 3 4"]],
+  ]), null, null);
+  expect(cur).not.toBeNull();
+  expect(cur!.net.has("eth0")).toBe(false);
+  const whole = parseSample(new Map([
+    ["uptime", ["110 0"]],
+    ["loadavg", ["0 0 0 1/2 1"]],
+    ["netdev", ["eth0: 200 2 3 4 0 0 0 0 50 0 0 0"]],
+  ]), cur, null);
+  // No fabricated baseline: the interface has no previous counter, so its rates are null.
+  const m = toMetrics(whole!, cur);
+  expect(m.ifaces.find((i) => i.name === "eth0")?.txBps).toBeNull();
+});
+
 test("first sample has no rates; the second has them from counter deltas", () => {
   const [fa, fb] = splitFrames(first + second).frames;
   const a = parseSample(fa!, null, 4);

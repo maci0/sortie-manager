@@ -13,7 +13,15 @@ export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
   const frames: Sections[] = [];
   let start = 0;
   for (;;) {
-    const end = buf.indexOf("@@end\n", start);
+    // The terminator counts only at a line start (buffer start or after "\n"), like a
+    // section header: remote content containing a mid-line "@@end" is data, not framing.
+    let end = -1;
+    for (let from = start; ;) {
+      const at = buf.indexOf("@@end\n", from);
+      if (at < 0) break;
+      if (at === start || buf[at - 1] === "\n") { end = at; break; }
+      from = at + 1;
+    }
     if (end < 0) break;
     const sections: Sections = new Map();
     let cur: string[] | undefined;

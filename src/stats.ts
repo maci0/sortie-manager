@@ -268,7 +268,9 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     if (!m?.[1] || !m[2] || m[1] === "lo") continue;
     const f = m[2].trim().split(/\s+/).map((x) => numField(x));
     // Counters are non-negative: a negative read is malformed, so the interface is missing this sample.
-    if (f.some((v) => v < 0)) continue;
+    // A line cut before field 11 (torn read) is missing too: `f[8] ?? 0` would fabricate tx=0
+    // and a spurious rate into the next whole sample.
+    if (f.length < 12 || f.some((v) => v < 0)) continue;
     sample.net.set(m[1], { rx: f[0] ?? 0, tx: f[8] ?? 0, bad: (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0) });
   }
   for (const line of s.get("diskstats") ?? []) {

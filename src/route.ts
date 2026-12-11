@@ -6,7 +6,10 @@
  * malformed the path is. Anything else is `other`.
  */
 const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill))?$/;
-const PROFILE_ROUTE = /^\/api\/profiles\/([a-z0-9][a-z0-9-]{0,39})$/;
+// Bounded length, not PROFILE_NAME's exact length: an over-long name is answered by the
+// route's own validation failure (400), and labelling it "other" would hide that failure
+// from the route's series. The cap keeps cardinality bounded however malformed the path.
+const PROFILE_ROUTE = /^\/api\/profiles\/([a-z0-9][a-z0-9-]{0,63})$/;
 // Fixed single-segment routes: the label is the path itself, one `Set` lookup
 // instead of testing every pattern against every request path.
 const FIXED_ROUTES = new Set(["/api/meta", "/api/perf", "/api/sessions", "/api/prune", "/api/gauntlet", "/api/doctor", "/api/launch", "/api/profiles"]);
