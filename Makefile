@@ -1,6 +1,10 @@
 # Pin locale, timezone and timestamp base so builds and tests do not depend on host env.
 export LC_ALL := C
 export TZ := UTC
+# Strip ambient vars that change what a clean build/test runs: NODE_ENV selects
+# Bun's env-file set and process.env purpose; an inherited BUN_ENV does the same.
+export NODE_ENV := test
+export BUN_ENV := test
 export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 # Sole bun version source is .bun-version (bun/mise/asdf read it natively). package.json
 # packageManager must agree — tests/release.test.ts fails when they drift. No python3/jq
@@ -40,7 +44,7 @@ run: check-bun
 check: check-bun
 	bun run check
 
-verify: check validate
+verify: check-bun check validate
 
 test: check-bun
 	bun test $(TEST_ARGS)

@@ -240,7 +240,7 @@ function termArgv(kind: string, id: string, mode: string | null): string[] | nul
  * placeholder, so names depend only on source content. Two chunks with identical
  * canonical content get one name; their final contents are then also identical.
  */
-async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Array> }> {
+async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> {
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, "..", "web", "index.html")],
     target: "browser",
@@ -252,9 +252,26 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
   // byte-identical to node_modules copies). A size miss after a fontsource bump must fail
   // the build, not silently ship inline base64: the handler below throws on a miss.
   const fontFiles: Record<number, string> = { 21160: "b612-latin-400-normal.woff2", 13244: "b612-latin-700-normal.woff2", 19048: "b612-mono-latin-400-normal.woff2" };
+  const fontBase = (name: string): string | null => {
+    for (const file of Object.values(fontFiles)) {
+      const stem = file.replace(/\.woff2$/, "");
+      if (name === file || name.startsWith(`${stem}-`)) return file;
+    }
+    return null;
+  };
   const raw = new Map<string, string>();
+  const fonts = new Map<string, Uint8Array>();
   for (const out of result.outputs) {
     const name = basename(out.path);
+    if (name.endsWith(".woff2")) {
+      // Font preloads are emitted as hashed assets; serve them byte-exact under the canonical
+      // /fonts/<file> name instead of renaming them to chunk-* (no route serves those) or
+      // decoding binary as text (lossy: invalid sequences become U+FFFD).
+      const file = fontBase(name);
+      if (!file) throw new Error(`page build: unexpected font asset ${name}; update fontFiles in buildPage`);
+      fonts.set(file, new Uint8Array(await out.arrayBuffer()));
+      continue;
+    }
     let text = await out.text();
     if (name.endsWith(".css")) {
       // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
@@ -313,7 +330,15 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
     if (name === "index.html") continue;
     assets.set(names.get(name)!, new TextEncoder().encode(rewrite(raw.get(name)!)));
   }
-  return { html: rewrite(raw.get("index.html")!), assets };
+  // Point each hashed font preload at its canonical /fonts/<file> URL.
+  let html = raw.get("index.html")!;
+  for (const out of result.outputs) {
+    const name = basename(out.path);
+    const file = name.endsWith(".woff2") ? fontBase(name) : null;
+    if (file) html = html.split(name).join(file).split(`./${file}`).join(`/fonts/${file}`);
+  }
+  if (fonts.size && fonts.size !== Object.keys(fontFiles).length) throw new Error(`page build: emitted ${fonts.size} font assets, expected ${Object.keys(fontFiles).length}`);
+  return { html: rewrite(html), assets, fonts };
 }
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): Server<WSData> {
@@ -764,8 +789,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   // The page is built once, in memory, with code splitting: the entry chunk paints, terminals and GPU load on demand.
   // Building is async, so it runs lazily on the first page request and is shared by every later one.
-  let bundlePromise: Promise<{ html: string; assets: Map<string, Uint8Array> }> | null = null;
-  const bundle = (): Promise<{ html: string; assets: Map<string, Uint8Array> }> => {
+  let bundlePromise: Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> | null = null;
+  const bundle = (): Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> => {
     // A failed build must not be cached forever: drop the rejected promise so the next
     // request retries (a transient Bun.build failure would otherwise brick the page
     // until restart, with the error logged only on the first request).
@@ -868,7 +893,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (no) return no;
         const file = fontBaseOf(url.pathname.split("/").pop() ?? "") ?? FONTS[url.pathname]?.split("/").pop();
         if (!file) return bad("not found", 404);
-        const bytes = fontFile(url.pathname);
+        let bytes: Uint8Array | null = null;
+        try {
+          bytes = (await bundle()).fonts.get(file) ?? fontFile(url.pathname);
+        } catch (e) {
+          return fail500("page build failed", e);
+        }
         if (!bytes) return bad("not found", 404);
         return assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, `/fonts/${file}`);
       }

@@ -80,6 +80,24 @@ test("bun pins agree: .bun-version, packageManager, engines, .tool-versions", ()
   expect(read(".tool-versions").trim()).toBe(`bun ${pinned}`);
 });
 
+test("build entry points pin locale, timezone, env and timestamp base", () => {
+  const make = read("Makefile");
+  expect(make).toContain("export LC_ALL := C");
+  expect(make).toContain("export TZ := UTC");
+  expect(make).toContain("export NODE_ENV := test");
+  expect(make).toContain("export BUN_ENV := test");
+  expect(make).toContain("SOURCE_DATE_EPOCH");
+  expect(make).toContain("verify: check-bun check validate");
+  const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
+  for (const name of ["start", "typecheck", "test", "check"] as const) {
+    const script = pkg.scripts?.[name] ?? "";
+    expect(script).toContain("LC_ALL=C TZ=UTC");
+    expect(script).toContain("SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}");
+  }
+  expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
+  expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
+});
+
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but
 // 2026-12-11 in UTC; the changelog records the UTC date the tag was cut.
 test("changelog release dates descend with the versions (same-day releases share a date)", () => {

@@ -534,6 +534,23 @@ test("perf samples are validated, log-only, and refuse unauthenticated or cross-
   expect((await extra.json()) as unknown).toEqual({ ok: true });
 });
 
+test("every href and src in the built page serves its file, fonts byte-exact", async () => {
+  const html = await (await fetch(`${base}/`, { headers: authed })).text();
+  const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]!).filter((u) => !u.startsWith("data:") && !u.startsWith("#"));
+  expect(refs.length).toBeGreaterThan(0);
+  expect(refs).toContain("/fonts/b612-latin-400-normal.woff2");
+  for (const u of refs) {
+    const r = await fetch(`${base}${u}`, { headers: authed });
+    expect(r.status, u).toBe(200);
+    const bytes = new Uint8Array(await r.arrayBuffer());
+    if (u.endsWith(".woff2")) {
+      const name = u.split("/").pop()!;
+      const canonical = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", name.includes("mono") ? "b612-mono" : "b612", "files", name));
+      expect(bytes, u).toEqual(canonical);
+    }
+  }
+});
+
 test("hashed font names serve the canonical file and share its identity", async () => {
   // Any hash suffix is accepted for the bundled url(); distinct names must not
   // retain distinct copies (fontBytes is keyed by canonical file, not pathname).
