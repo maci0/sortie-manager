@@ -15,10 +15,11 @@ export function copyCount(v: unknown): number {
   return v;
 }
 
-/** Runs `run` for 0..count-1, at most `parallel` at once; results keep copy order. On the first failure no new copy starts and that failure throws; copies already running finish in the background. */
+/** Runs `run` for 0..count-1, at most `parallel` at once; results keep copy order. On the first failure no new copy starts and running copies settle before that failure throws, so no copy is still launching after the caller has been told the batch failed. */
 export async function bounded<T>(count: number, parallel: number, run: (i: number) => Promise<T>): Promise<T[]> {
   const out: T[] = [];
   let next = 0;
+  let failure: unknown;
   let failed = false;
   await Promise.all(
     Array.from({ length: Math.min(parallel, count) }, async () => {
@@ -29,12 +30,16 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
         try {
           out[i] = await run(i);
         } catch (e) {
-          failed = true;
-          throw e;
+          if (!failed) {
+            failed = true;
+            failure = e;
+          }
+          return;
         }
       }
     }),
   );
+  if (failed) throw failure;
   return out;
 }
 

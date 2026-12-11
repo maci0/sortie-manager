@@ -26,8 +26,19 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
     throw e;
   }
   // Reads run together: one slow file no longer holds up the rest, and sorted names keep the result order.
+  // A file deleted after readdir (a concurrent DELETE) is skipped, not an error for the whole list.
   const files = names.sort().filter((f) => f.endsWith(EXT) && PROFILE_NAME.test(f.slice(0, -EXT.length)) && !RESERVED_NAME.test(f.slice(0, -EXT.length)));
-  return Promise.all(files.map(async (f) => ({ name: f.slice(0, -EXT.length), path: join(dir, f), script: await Bun.file(join(dir, f)).text() })));
+  const found = await Promise.all(
+    files.map(async (f) => {
+      try {
+        return { name: f.slice(0, -EXT.length), path: join(dir, f), script: await Bun.file(join(dir, f)).text() };
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+        throw e;
+      }
+    }),
+  );
+  return found.filter((p): p is CustomProfile => p !== null);
 }
 
 export async function saveProfile(dir: string, name: string, script: unknown): Promise<CustomProfile> {
@@ -39,7 +50,7 @@ export async function saveProfile(dir: string, name: string, script: unknown): P
   const lf = script.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // Write then rename, so a crash never leaves a half-written script for the next launch.
-  // Unique per call, not per process: concurrent saves of one name must not share a tmp path.
+  // Unique per call, not per process: concurrent saves of one name must not share a tmp path (and rename away) one tmp file.
   const tmp = `${path}.tmp-${process.pid}-${crypto.randomUUID()}`;
   try {
     await writeFile(tmp, lf, { mode: 0o700 });

@@ -403,7 +403,7 @@ function groupOf(i: Item): string {
   }
 }
 
-/** Bumped per poll: an answer arriving after a newer poll started is stale and must not publish. */
+/** Bumped per poll: a slow earlier `sessions`/`gauntlet` answer must not overwrite a newer one once it lands. */
 let fleetGen = 0;
 let gauntletGen = 0;
 
@@ -689,12 +689,12 @@ function outcomes(s: { ok: number; failed: number; timeouts: number; skipped: nu
 
 async function refreshGauntlet() {
   const ids = items.filter((i) => i.profile === "gauntlet" && i.machine === "running").map((i) => i.id);
+  const gen = ++gauntletGen;
   const box = $("totals");
   if (!ids.length) {
     box.hidden = true; // no gauntlet runs: nothing to total
     return;
   }
-  const gen = ++gauntletGen;
   let r: { machines: Record<string, Run | { error: string }>; fleet: FleetStats & { live: number | null } };
   try {
     r = await api(`gauntlet?ids=${ids.join(",")}`);

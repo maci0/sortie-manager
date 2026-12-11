@@ -151,7 +151,13 @@ class Collector {
   }
 
   start() {
-    if (this.proc) return; // one stream per machine, however many callers ask to start it
+    // One live stream per machine: a retry must not overlap a running proc, or two
+    // readers race on prev/info/last and the orphaned proc is never tracked or killed.
+    if (this.proc) return;
+    if (this.retry) {
+      clearTimeout(this.retry);
+      this.retry = null;
+    }
     this.stopped = false;
     let proc: Subprocess<"ignore", "pipe", "pipe">;
     try {
@@ -204,8 +210,12 @@ class Collector {
         if (this.proc === proc) console.error(`sortie-manager: telemetry stream for ${this.id}:`, e);
       }
       const code = await proc.exited;
-      if (this.proc !== proc || this.stopped) return;
-      this.proc = null;
+      if (this.stopped) return;
+      // Only the stream that still owns the collector may schedule the retry; a superseded
+      // one must not clear the current proc. The dead proc is detached before the wait so
+      // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
+      if (this.proc === proc) this.proc = null;
+      else return;
       logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: stderr.trim().split("\n").slice(-3).join("\n").slice(-STDERR_KEEP) || null });
       this.send({ t: "down", message: stderr.trim().split("\n").slice(-3).join("\n") || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
@@ -318,7 +328,8 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     })();
     const entry = { at: now(), answer };
     journals.set(id, entry);
-    // A rejected answer must not poison the cache: drop it once settled if nothing replaced it.
+    // A rejected probe (e.g. sortie missing) must not poison the cache for the whole TTL: evict it so the next ask retries.
+    // Evict only this entry: a release/re-probe may already have replaced it with a fresh one.
     void answer.catch(() => {
       if (journals.get(id) === entry) journals.delete(id);
     });
@@ -350,6 +361,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     })();
     const entry = { at, answer };
     scrapes.set(id, entry);
+    // As in journal(): never retain a rejection for the TTL, and evict only this entry.
     void answer.catch(() => {
       if (scrapes.get(id) === entry) scrapes.delete(id);
     });
@@ -363,7 +375,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     if (!lsCache || now() - lsCache.at >= LS_TTL_MS) {
       const entry = { at: now(), answer: sortieJSON(cfg, ["ls"]) };
       lsCache = entry;
-      // A rejected `ls` evicts at once; a failed (nonzero) one retries after the TTL, not per scrape.
+      // Never retain a rejection (sortie spawn failure) for the TTL: /metrics retries on the next scrape; a failed (nonzero) one retries after the TTL, not per scrape.
       void entry.answer.catch(() => {
         if (lsCache === entry) lsCache = null;
       });

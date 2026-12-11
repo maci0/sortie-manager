@@ -44,6 +44,36 @@ test("a missing sortie binary is a per-call result, not a throw, so every copy s
   expect(results.every((r) => !r.ok && r.kind === "spawn" && r.exitCode === -1)).toBe(true);
 });
 
+test("bounded waits for running copies and starts no new ones after a failure", async () => {
+  // Copy 0 fails at once; copies 1 and 2 are held open. The batch must not settle
+  // (and the held copies must not be abandoned mid-launch) until they finish, and
+  // copies 3+ must never start: the caller still gets copy 0's error.
+  const release: (() => void)[] = [];
+  const started: number[] = [];
+  let finished = 0;
+  const done = bounded(6, 3, async (i) => {
+    started.push(i);
+    if (i === 0) throw new Error("copy 0 blew up");
+    await new Promise<void>((go) => release.push(go));
+    finished++;
+    return i;
+  });
+  let settled = false;
+  void done.then(
+    () => (settled = true),
+    () => (settled = true),
+  );
+  const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+  await tick();
+  await tick();
+  expect(started).toEqual([0, 1, 2]);
+  expect(settled).toBe(false); // running copies are still held open
+  for (const go of release) go();
+  await expect(done).rejects.toThrow("copy 0 blew up");
+  expect(finished).toBe(2); // both running copies settled before the batch rejected
+  expect(started).toEqual([0, 1, 2]); // no copy started after the failure
+});
+
 test("bounded starts no new copy after the first failure and throws it", async () => {
   const started: number[] = [];
   await expect(
@@ -55,5 +85,6 @@ test("bounded starts no new copy after the first failure and throws it", async (
     }),
   ).rejects.toThrow("boom0");
   // Copy 1 was already in flight when copy 0 failed; copies 2..5 must never start.
+  // The batch waits for copy 1 to settle before rejecting, but starts nothing new.
   expect(started).toEqual([0, 1]);
 });
