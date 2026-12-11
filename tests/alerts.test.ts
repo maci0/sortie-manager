@@ -79,6 +79,8 @@ test("an NFC/NFD re-spelling of one machine between polls is no fleet event", ()
   const nfd = "cafe\u0301";
   expect(diffFleet([{ id: nfd, name: nfd, machine: "running" }], [{ id: nfc, name: nfc, machine: "running" }])).toEqual([]);
   expect(diffFleet([{ id: nfd, name: nfd, machine: "running" }], [{ id: nfc, name: nfc, machine: "failed" }]).map((e) => e.kind)).toEqual(["changed"]);
+  expect(diffFleet([{ id: nfc, name: nfc, machine: "running" }], [{ id: nfd, name: nfd, machine: "running" }])).toEqual([]);
+  expect(diffFleet([{ id: nfc, name: nfc, machine: "running" }], [{ id: nfd, name: nfd, machine: "failed" }]).map((e) => e.kind)).toEqual(["changed"]);
 });
 
 test("troubles folds NFC/NFD mounts to one disk trouble", () => {

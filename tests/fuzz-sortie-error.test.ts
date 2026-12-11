@@ -10,9 +10,9 @@
  * Set FUZZ_SEED / FUZZ_ITERS to replay or extend; a failing iteration prints its input.
  */
 import { expect, test } from "bun:test";
+import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { parseSortieError } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 600);

@@ -20,11 +20,12 @@ export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEv
   const before = new Map(prev.map((m) => [m.id.normalize("NFC"), m]));
   const events: FleetEvent[] = [];
   for (const m of cur) {
-    const was = before.get(m.id.normalize("NFC"));
+    const key = m.id.normalize("NFC");
+    const was = before.get(key);
     const to = lampOf(m.machine);
     if (!was) events.push({ kind: "appeared", id: m.id, name: m.name, to });
     else if (lampOf(was.machine) !== to) events.push({ kind: "changed", id: m.id, name: m.name, from: lampOf(was.machine), to });
-    before.delete(m.id);
+    before.delete(key);
   }
   for (const m of before.values()) events.push({ kind: "disappeared", id: m.id, name: m.name, from: lampOf(m.machine) });
   return events;
