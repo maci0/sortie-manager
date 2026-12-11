@@ -42,13 +42,21 @@ moving to a current release. There is no backport promise.
   `Origin`. See the threat model, T2.
 - "Token changes each start" — 32 random bytes per process start,
   compared in constant time (hashed both sides, so length does not
-  short-circuit), set as `HttpOnly; SameSite=Strict`.
+  short-circuit), set as `HttpOnly; SameSite=Strict`. The printed link
+  carries it in the URL fragment (`/login#<token>`), which is never sent
+  to the server; a query `?t=` token is refused (401) even when correct,
+  and only the fragment `POST /login` exchange sets the cookie
+  (`src/server.ts`).
 - "Documents, API JSON, and assets carry CSP/security headers" —
   `SECURITY_HEADERS`/`CSP` in `src/server.ts` (`default-src 'none'`,
-  `script-src 'self'`, `nosniff`, `DENY`, `no-referrer`) on
-  documents/API/assets/login (unknown endpoints and 503s included);
-  `/metrics` carries `nosniff` + `DENY` + `referrer-policy` only (no CSP).
-  No HSTS: loopback HTTP. See the threat model, T12.
+  `script-src 'self'`, loopback-only `connect-src`, `nosniff`, `DENY`,
+  `no-referrer`) on documents/API/assets (unknown endpoints and 503s
+  included), and on the `POST /login` reply and its errors. The bare
+  `GET /login` page alone carries a relaxed CSP (`LOGIN_HEADERS`,
+  `script-src 'unsafe-inline'`) for its inline fragment script; it still
+  forbids framing and defaults to `'none'`. `/metrics` carries `nosniff`
+  + `DENY` + `referrer-policy` only (no CSP). No HSTS: loopback HTTP. See
+  the threat model, T12.
 - "Requests are logged" — one structured JSON stderr line per `/api/*` and
   `/metrics` request (`src/log.ts`) logging route/status/duration under
   `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
