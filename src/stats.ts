@@ -84,11 +84,11 @@ export function parseInfo(s: Sections): Info | null {
     // Hostname, OS and CPU model are remote text: clean any lone surrogate (a kernel string is
     // bytes decoded by collectOutput, so this is defense for the JSON-ingestion path) before it
     // reaches the wire as an unpaired half.
-    kernel: replaceLoneSurrogates([one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" ")),
-    hostname: replaceLoneSurrogates(one("hostname")),
+    kernel: replaceLoneSurrogates([one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" ")).normalize("NFC"),
+    hostname: replaceLoneSurrogates(one("hostname")).normalize("NFC"),
     cpus,
-    cpuModel: model ? replaceLoneSurrogates(model.replace(/^model name\s*:\s*/, "")) : null,
-    os: os ? replaceLoneSurrogates(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")) : null,
+    cpuModel: model ? replaceLoneSurrogates(model.replace(/^model name\s*:\s*/, "")).normalize("NFC") : null,
+    os: os ? replaceLoneSurrogates(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")).normalize("NFC") : null,
     pageKiB: page?.[1] ? numField(page[1], NaN) || null : null,
   };
 }
@@ -271,7 +271,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // A line cut before field 11 (torn read) is missing too: `f[8] ?? 0` would fabricate tx=0
     // and a spurious rate into the next whole sample.
     if (f.length < 12 || f.some((v) => v < 0)) continue;
-    sample.net.set(m[1], { rx: f[0] ?? 0, tx: f[8] ?? 0, bad: (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0) });
+    sample.net.set(replaceLoneSurrogates(m[1]).normalize("NFC"), { rx: f[0] ?? 0, tx: f[8] ?? 0, bad: (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0) });
   }
   for (const line of s.get("diskstats") ?? []) {
     const f = line.trim().split(/\s+/);
@@ -282,7 +282,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const busyMs = numField(f[12], NaN);
     // Sector and busy counters are non-negative: a negative read is malformed, so the disk is missing this sample.
     if (!Number.isFinite(readSectors) || !Number.isFinite(writtenSectors) || !Number.isFinite(busyMs) || readSectors < 0 || writtenSectors < 0 || busyMs < 0) continue;
-    sample.disk.set(name, { read: readSectors * SECTOR_BYTES, written: writtenSectors * SECTOR_BYTES, busyMs });
+    sample.disk.set(replaceLoneSurrogates(name).normalize("NFC"), { read: readSectors * SECTOR_BYTES, written: writtenSectors * SECTOR_BYTES, busyMs });
   }
   const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)/);
   if (tcp) sample.tcpInUse = numField(tcp[1]);
@@ -312,7 +312,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const usedKiB = numField(used, NaN);
     // Sizes are non-negative: a negative read is malformed, so the filesystem is missing this sample.
     if (!Number.isFinite(sizeKiB) || !Number.isFinite(usedKiB) || sizeKiB < 0 || usedKiB < 0) continue;
-    sample.fs.push({ mount, type, sizeKiB, usedKiB });
+    sample.fs.push({ mount: replaceLoneSurrogates(mount).normalize("NFC"), type: replaceLoneSurrogates(type).normalize("NFC"), sizeKiB, usedKiB });
   }
   const pids = s.get("pids");
   if (pids) {
@@ -390,7 +390,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       if (!digits) v = numField(line.slice(pos, end));
       const rssPages = v;
       pos = sp < 0 ? line.length : sp + 1;
-      const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos));
+      const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos)).normalize("NFC");
       // The pid is the row's identity (the kill guard trusts it): a negative, fractional, or
       // unsafe pid is a malformed row, dropped — never shown in `top` as a killable pid.
       // 0 and pids past the kill endpoint's 4194304 cap (`PID_MAX` in src/server.ts) are

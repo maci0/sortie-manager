@@ -730,6 +730,28 @@ test("doctor refuses an unknown backend/profile and a non-directory dir, and pas
   }
 });
 
+test("doctor answers a lone-surrogate check name cleaned, not as a raw escape", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "doctor-lone-home");
+  mkdirSync(dir, { recursive: true });
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "$3" = doctor ]; then printf '%s\\n' '{"checks":[{"name":"a\\ud800b"}]}'; exit 1; else exec "${fake}" "$@"; fi\n`, { mode: 0o755 });
+  const docCfg = { ...cfg, sortie: wrapper, profilesDir: dir };
+  const docSchema = await sortieJSON(docCfg, ["schema"]);
+  if (!docSchema.ok) throw new Error(docSchema.message);
+  const docServer = startServer({ ...docCfg, port: 0 }, parseSchema(docSchema.data), token);
+  try {
+    const docBase = `http://127.0.0.1:${docServer.port}`;
+    const res = await fetch(`${docBase}/api/doctor`, { headers: authed });
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).not.toContain("\\ud800");
+    expect((JSON.parse(text) as { checks: { name: string }[] }).checks[0]?.name).toBe("a\uFFFDb");
+  } finally {
+    await docServer.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("doctor accepts an NFC dir spelling for an NFD-on-disk directory, like launch", async () => {
   // The on-disk name is NFD bytes (as APFS stores them); the query carries the NFC spelling.
   // On a byte-exact filesystem the NFC spelling alone does not open it, so doctor must try

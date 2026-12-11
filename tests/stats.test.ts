@@ -151,6 +151,18 @@ test("info frame", () => {
   expect(parseInfo(splitFrames(first).frames[0]!)).toBeNull();
 });
 
+test("info and sample text folds NFC and drops lone surrogates", () => {
+  const [f] = splitFrames('@@info\n@@ostype\ncafe\u0301x\n@@osrelease\n6\n@@arch\nx86_64\n@@hostname\ncafe\u0301box-\ud800x\n@@cpuinfo\nprocessor\t: 0\nmodel name\t: CPU cafe\u0301\n@@os-release\nPRETTY_NAME="Deb cafe\u0301"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n').frames;
+  const info = parseInfo(f!);
+  expect(info?.hostname).toBe("caf\u00e9box-\uFFFDx");
+  expect(info?.kernel).toBe("caf\u00e9x 6 x86_64");
+  expect(info?.cpuModel).toBe("CPU caf\u00e9");
+  expect(info?.os).toBe("Deb caf\u00e9");
+  const [s] = splitFrames(first.replace("6% /\n", "6% /media/cafe\u0301disk-\ud800x\n")).frames.map((x) => parseSample(x, null, 4));
+  const m = s && toMetrics(s, null);
+  expect(m?.fs[0]?.mount).toBe("/media/caf\u00e9disk-\uFFFDx");
+});
+
 test("collector script refuses a non-integer interval", () => {
   // The exact message matters: any throw (e.g. a typo'd reference) would pass a
   // bare toThrow(), and a fractional/NaN interval spliced into `sleep N` would

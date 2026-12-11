@@ -14,7 +14,7 @@ import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
-import { parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
+import { cleanLoneSurrogates, parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
@@ -856,7 +856,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (r.ok) return json(r.data);
       if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
         try {
-          return json(JSON.parse(r.stdout) as unknown);
+          return json(cleanLoneSurrogates(JSON.parse(r.stdout) as unknown));
         } catch (e) {
           // No report on stdout: fall through to the error envelope, naming why
           // the printed report was unusable instead of discarding it silently.

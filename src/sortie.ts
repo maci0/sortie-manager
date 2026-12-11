@@ -160,7 +160,7 @@ function hex4At(text: string, pos: number): number | null {
 }
 
 /** Replace lone surrogates in every string in a parsed JSON value (keys and values, recursively). */
-function cleanLoneSurrogates(v: unknown): unknown {
+export function cleanLoneSurrogates(v: unknown): unknown {
   if (typeof v === "string") return replaceLoneSurrogates(v);
   if (Array.isArray(v)) return v.map(cleanLoneSurrogates);
   if (typeof v === "object" && v !== null) {
