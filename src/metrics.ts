@@ -182,7 +182,10 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
       if (meta) {
         const [, kind, name = "", rest = ""] = meta;
         const f = fam(name);
-        if (kind === "HELP") f.help ??= rest;
+        // HELP text folds to NFC like label values (escapeLabel): two machines spelling the
+        // same help NFD/NFC would otherwise render whichever spelling scraped first, making
+        // the merged page order-dependent for text that does not disagree.
+        if (kind === "HELP") f.help ??= replaceLoneSurrogates(rest).normalize("NFC");
         else if (TYPES.has(rest)) {
           f.type ??= rest;
           current = name;

@@ -24,6 +24,18 @@ test("the in-place sample scan decides exactly what the full parse decides", () 
   expect(render1('x:foo{a="1"} 5\n', { machine: "m" })).toContain('x:foo{machine="m",a="1"} 5');
 });
 
+test("HELP text folds to NFC, so NFD and NFC spellings of one help render identical bytes in any scrape order", () => {
+  const nfd = "# TYPE m gauge\n# HELP m cafe\u0301\nm 1\n";
+  const nfc = "# TYPE m gauge\n# HELP m café\nm 1\n";
+  const render2 = (...pages: string[]) => {
+    const page: Page = new Map();
+    for (const p of pages) addPage(page, p, { machine: "m" });
+    return render(page);
+  };
+  expect(render2(nfd, nfc)).toBe(render2(nfc, nfd));
+  expect(render2(nfd, nfc)).toContain("# HELP m café\n");
+});
+
 // Trimmed gauntlet scrape format.
 const machineA = `# HELP gauntlet_tokens_total Tokens the review agents reported.
 # TYPE gauntlet_tokens_total counter

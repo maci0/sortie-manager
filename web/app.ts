@@ -535,7 +535,8 @@ const collapsed = new Set<string>();
 const checked = new Set<string>();
 let activity: Activity;
 
-const shortName = (i: Item) => (i.repo ? (i.repo.split("/").pop() ?? i.repo) : i.id);
+// Trailing slashes name no segment: "org/repo/" shows "repo", never the empty pop "".
+const shortName = (i: Item) => (i.repo ? (i.repo.split("/").filter(Boolean).pop() ?? i.repo) : i.id);
 const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
 /** Worst first, so sorting or grouping by state opens on what needs attention. */
 const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
@@ -1491,7 +1492,7 @@ async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boole
 function term(kind: string, extra: Record<string, string> = {}) {
   const i = current();
   if (!i) return Promise.resolve(null);
-  const name = i.repo?.split("/").pop() ?? i.id;
+  const name = i.repo ? shortName(i) : i.id;
   const titles: Record<string, string> = { attach: "attach", logs: "logs", shell: "shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" };
   return dock().then(
     (d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra }),
