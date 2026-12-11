@@ -119,6 +119,17 @@ k0s_probe() { # a worker whose peer traffic takes a peer relay, as in sortie's k
   printf '@@exit\n@@result\n@@runlog\nk0s worker started\n@@end\n'
 }
 
+components() { # $1 machine index, $2 remote command: every third machine is a gauntlet release behind
+  if (($1 % 3)); then
+    echo 'gauntlet v1.60.0 is current (latest release: v1.60.0)'
+  elif [[ $2 == *--check* ]]; then
+    printf 'New release: v1.61.0 (running v1.60.0)\nhttps://github.com/acme/gauntlet/releases/tag/v1.61.0\n'
+  else
+    printf 'New release: v1.61.0 (running v1.60.0)\nDownloading and verifying v1.61.0...\nInstalled v1.61.0 to /home/you/.sortie/%s/bin/gauntlet\n' "${ids[$1]}"
+  fi
+  echo 'microagent v0.42.0 is current (latest release: v0.42.0)' >&2
+}
+
 bench_probe() {
   printf '@@exit\n0\n@@result\n%s\n@@runlog\nbench: cpu\nbench: memory\nbench: disk\nbench: done\n@@end\n' '{"cpu_events_per_s":4812.5,"mem_mib_s":9120,"disk_write_mib_s":412}'
 }
@@ -151,6 +162,7 @@ case ${1:-} in
       *@@commits*) probe ;;
       *@@kubelet*) k0s_probe ;;
       *@@runlog*) bench_probe ;;
+      *"gauntlet update"*) components "$n" "$3" ;;
       *) echo "demo-sortie: unsupported remote command" >&2; exit 1 ;;
     esac
     ;;

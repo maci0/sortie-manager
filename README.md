@@ -40,7 +40,7 @@ Open the printed link. The token changes on every start; the server listens on 1
 - **Terminals.** Attach to the run, follow its log, open a shell, or watch a launch, in tabs.
 - **Launch.** A form over `sortie up --detach` with backend, profile, env file, image and arguments; it can attach when the machine starts.
 - **Profile panels.** gauntlet: commits and uncommitted work on the machine, running agents, Pull work. k0s: kubelet health and processes. nomad: client health, servers, allocations. bench and geekbench: the result JSON. blender: render progress. Script profiles: exit status and run log.
-- **Component updates.** Check or update gauntlet and microagent on a machine; a running gauntlet loop hot-reloads the new binary.
+- **Component updates.** Check or update gauntlet and microagent on a machine in a terminal, or on every ticked running gauntlet machine from the bulk bar; a running gauntlet loop hot-reloads the new binary at its next review boundary.
 - **Profiles.** Write and keep your own launch scripts, then launch them with `--profile-file`.
 - **Preflight and prune.** `sortie doctor` for a backend, profile and checkout; `sortie prune`.
 

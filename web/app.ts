@@ -419,23 +419,34 @@ function syncBulk() {
   $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "Select shown";
   $<HTMLButtonElement>("bulk-release").disabled = checked.size === 0;
   $<HTMLButtonElement>("bulk-pull").disabled = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet");
+  const noneRunning = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet" && i.machine === "running");
+  $<HTMLButtonElement>("bulk-check").disabled = noneRunning;
+  $<HTMLButtonElement>("bulk-update").disabled = noneRunning;
 }
 
-/** Pulls or releases every ticked machine, a few at a time, and reports each failure by machine. */
-async function bulk(verb: "pull" | "release") {
-  const targets = items.filter((i) => checked.has(i.id) && (verb === "release" || i.profile === "gauntlet"));
+/** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
+async function bulk(verb: "pull" | "release" | "check" | "update") {
+  const targets = items.filter((i) => checked.has(i.id) && (verb === "release" || (i.profile === "gauntlet" && (verb === "pull" || i.machine === "running"))));
   if (!targets.length) return;
   if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost.", "Release", true))) return;
+  if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) return;
+  const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];
   let done = 0;
+  let behind = 0;
   const failed: string[] = [];
   const queue = [...targets];
-  const progress = () => setStatus("bulk-status", `${verb === "pull" ? "pulling" : "releasing"}: ${done + failed.length} of ${targets.length}`);
+  const progress = () => setStatus("bulk-status", `${doing}: ${done + failed.length} of ${targets.length}`);
   progress();
   await Promise.all(
     Array.from({ length: BULK_PARALLEL }, async () => {
       for (let i = queue.shift(); i; i = queue.shift()) {
         try {
-          await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
+          if (verb === "check" || verb === "update") {
+            const r = await api<{ ok: boolean; output: string }>(`sessions/${i.id}/components`, { method: "POST", body: JSON.stringify({ mode: verb }) });
+            if (!r.ok) throw new Error(r.output.split("\n").at(-1) || "update command failed");
+            // Both tools print "New release: <tag> (running <version>)" when they are behind.
+            if (r.output.includes("New release:")) behind++;
+          } else await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
           done++;
           if (verb === "release") checked.delete(i.id);
         } catch (e) {
@@ -446,7 +457,8 @@ async function bulk(verb: "pull" | "release") {
     }),
   );
   const more = failed.length - BULK_FAILURES_SHOWN;
-  setStatus("bulk-status", `${verb === "pull" ? "Pulled" : "Released"} ${done} of ${targets.length}${failed.length ? `. Failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
+  const found = verb === "check" ? `, ${behind} with an update available` : "";
+  setStatus("bulk-status", `${did} ${done} of ${targets.length}${found}${failed.length ? `. Failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
   await refreshFleet();
 }
 
@@ -1040,6 +1052,8 @@ async function boot() {
   });
   $("bulk-pull").addEventListener("click", () => void bulk("pull"));
   $("bulk-release").addEventListener("click", () => void bulk("release"));
+  $("bulk-check").addEventListener("click", () => void bulk("check"));
+  $("bulk-update").addEventListener("click", () => void bulk("update"));
   $("topology").addEventListener("mousemove", hoverTopology);
   $("topology").addEventListener("mouseleave", () => ($("topo-tip").hidden = true));
   // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
