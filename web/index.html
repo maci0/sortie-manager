@@ -29,6 +29,8 @@
 <main class="deck">
   <section class="fleet" aria-labelledby="fleet-title">
     <h2 id="fleet-title">Fleet</h2>
+    <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
+    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" placeholder="Filter by repo, profile, backend, status">
     <ul id="fleet" class="fleet-list"></ul>
     <section class="totals" id="totals" aria-labelledby="totals-title" hidden>
       <h3 id="totals-title">Gauntlet across the fleet</h3>

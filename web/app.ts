@@ -200,7 +200,7 @@ function drawTopology() {
   const last = hist.rx.at(-1) ?? null;
   const lastTx = hist.tx.at(-1) ?? null;
   const g: Graph = {
-    machines: items.map((i) => {
+    machines: visibleItems().map((i) => {
       const rate = tokRate(i.id);
       return {
         id: i.id,
@@ -230,6 +230,17 @@ function drawScope() {
 }
 
 // ---- fleet ----
+let fleetQuery = "";
+
+// visibleItems applies the fleet filter: a case-insensitive substring over the fields a row shows.
+function visibleItems(): Item[] {
+  const q = fleetQuery.trim().toLowerCase();
+  if (!q) return items;
+  return items.filter((i) =>
+    [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id].some((f) => f?.toLowerCase().includes(q)),
+  );
+}
+
 async function refreshFleet() {
   try {
     items = ((await api<{ items: Item[] }>("sessions")).items ?? []).sort((a, b) => b.created.localeCompare(a.created));
@@ -244,9 +255,10 @@ async function refreshFleet() {
 }
 
 function renderFleet() {
+  const shown = visibleItems();
   $("fleet").replaceChildren(
-    ...(items.length
-      ? items.map((i) => {
+    ...(shown.length
+      ? shown.map((i) => {
           const b = el("button", { type: "button" });
           b.dataset.id = i.id;
           b.setAttribute("aria-current", String(i.id === selected));
@@ -260,7 +272,7 @@ function renderFleet() {
           b.addEventListener("click", () => select(i.id));
           return el("li", {}, b);
         })
-      : [el("li", { className: "fleet-empty" }, "No machines. Launch one to start.")]),
+      : [el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter." : "No machines. Launch one to start.")]),
   );
   drawTopology();
 }
@@ -746,6 +758,10 @@ async function boot() {
   }
   await mountGraphics();
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void act(b.dataset.act ?? ""));
+  $<HTMLInputElement>("fleet-filter").addEventListener("input", (e) => {
+    fleetQuery = (e.target as HTMLInputElement).value;
+    renderFleet();
+  });
   $("open-launch").addEventListener("click", () => void openLaunch());
   $("launch-backend").addEventListener("change", syncLaunchFields);
   $("launch-profile").addEventListener("change", syncLaunchFields);

@@ -106,6 +106,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--m
 .map { position: relative; display: grid; grid-template-rows: auto 1fr auto; }
 .machine { overflow: visible; }
 
+.fleet-filter { margin-top: 0.75rem; }
 .fleet-list { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.25rem; }
 .fleet-list button {
   width: 100%; text-align: left;
