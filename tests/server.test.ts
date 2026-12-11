@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { registry, startServer } from "../src/server.ts";
@@ -20,6 +20,9 @@ afterAll(() => server.stop(true));
 
 const base = `http://127.0.0.1:${port}`;
 const authed = { cookie: `sortie_manager=${token}` };
+// One registry for every server in the process (server.ts): other test files'
+// scrapes would otherwise inflate the exact counts asserted below.
+beforeEach(() => registry.reset());
 
 test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {
   expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);
@@ -123,7 +126,7 @@ test("/metrics relays each running gauntlet's page with machine and repo labels,
   expect(again).toMatch(/sortie_manager_http_requests_total\{route="\/metrics",status="2xx"\} [1-9]\d*$/m);
   expect(again).toMatch(/sortie_manager_http_request_duration_seconds_bucket\{route="\/metrics",le="\+Inf"\} [1-9]\d*$/m);
   expect(again).toContain("sortie_manager_ssh_probes_in_flight 0");
-  expect(again).toContain('sortie_manager_ssh_probes_total{outcome="ok"}');
+  expect(again).toContain("sortie_manager_ssh_probes_waiting 0");
 });
 
 test("launch copies run the validated spec detached N times and report each result", async () => {

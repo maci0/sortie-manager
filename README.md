@@ -80,11 +80,16 @@ Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH h
 
 ## Develop
 
+Needs bun (pinned in `packageManager`, `engines.bun` and `.bun-version`: 1.4.5), `make`, and — only for `validate` — a JRE plus `vnu.jar` from the [Nu Html Checker](https://github.com/validator/validator/releases). No `sortie` needed: tests use `tests/fixtures/fake-sortie` and `make demo` uses `scripts/demo-sortie`.
+
 ```sh
-make check         # tsc --noEmit and bun test
+make install       # bun install --frozen-lockfile
+make check         # tsc --noEmit, bun test, bash -n on the shell scripts (the full pre-commit gate with validate)
+make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states
 VNU_JAR=/path/to/vnu.jar make validate   # W3C validation of web/index.html and web/style.css
+make help          # list every target
 ```
 
 Layout and rules: [AGENTS.md](AGENTS.md). Decision ledger: [docs/provenance.md](docs/provenance.md).

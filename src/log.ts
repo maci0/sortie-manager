@@ -84,6 +84,17 @@ export class Registry {
   private sshTotal = new Map<string, number>();
   private sshDur: { buckets: number[]; sum: number; count: number } | null = null;
 
+  /** Clears every series; a test server resetting shared state, never production. */
+  reset(): void {
+    this.http.clear();
+    this.httpErr.clear();
+    this.lat.clear();
+    this.sshInFlight = 0;
+    this.sshWait = 0;
+    this.sshTotal.clear();
+    this.sshDur = null;
+  }
+
   /** One finished HTTP request. `seconds` is its duration. */
   observeHttp(route: string, status: number, seconds: number): void {
     const cls = Number.isFinite(status) ? statusClass(status) : "0xx";

@@ -4,6 +4,9 @@
   "type": "module",
   "private": true,
   "packageManager": "bun@1.4.5",
+  "engines": {
+    "bun": "1.4.5"
+  },
   "description": "Browser cockpit for sortie: fleet, topology, kernel telemetry, terminals and profiles",
   "scripts": {
     "start": "bun src/server.ts",

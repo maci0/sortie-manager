@@ -55,8 +55,8 @@ const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
 export const registry = new Registry();
 
 /** One `sortie ssh` spawn that failed to start (binary missing): an answer the page can still show. */
-function spawnFail(e: unknown): { out: string; err: string; code: number } {
-  return { out: "", err: String(e), code: -1 };
+function spawnFail(e: unknown): { out: string; err: string; code: number; spawn: boolean } {
+  return { out: "", err: String(e), code: -1, spawn: true };
 }
 
 /** Precompressed variants of one asset, built once and served per encoding. Cached assets compress at level 9; the document at 6. */
@@ -358,7 +358,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
   let sshFree = SSH_PARALLEL;
   const sshWaiting: (() => void)[] = [];
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
-  async function sshProbe(id: string, script: string): Promise<{ out: string; err: string; code: number }> {
+  async function sshProbe(id: string, script: string): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
     if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
     else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
@@ -404,10 +404,13 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     const hit = journals.get(id);
     if (hit && now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
     pruneExpired(journals, JOURNAL_TTL_MS);
-    const answer = (async (): Promise<RunStats | { error: string; spawn?: boolean }> => {
-      const { out, err, code } = await sshProbe(id, journalScript(id));
+    let answer!: Promise<RunStats | { error: string; spawn?: boolean }>;
+    answer = (async (): Promise<RunStats | { error: string; spawn?: boolean }> => {
+      const { out, err, code, spawn } = await sshProbe(id, journalScript(id));
       const stats = parseJournal(out);
       if (stats) return stats;
+      // A missing sortie binary must not poison the cache for the TTL (sshProbe never rejects): evict this entry so the next ask retries at once.
+      if (spawn && journals.get(id)?.answer === answer) journals.delete(id);
       const error = err.trim().split("\n").at(-1) || `journal probe exited ${code}`;
       return code === -1 ? { error, spawn: true } : { error };
     })();
@@ -439,9 +442,11 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
     let answer!: Promise<Scrape>;
     answer = (async (): Promise<Scrape> => {
-      const { out, err, code } = await sshProbe(id, scrapeScript(id));
+      const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id));
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
       if (scrapes.get(id)?.answer === answer) {
+        // A missing sortie binary must not poison the cache for the TTL (sshProbe never rejects): evict so the next ask retries at once.
+        if (spawn) scrapes.delete(id);
         const next = addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
         if (next.length) readings.set(id, next);
         else readings.delete(id);
