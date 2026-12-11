@@ -145,3 +145,18 @@ test("journal fields that are strings, negative or overflowing never reach total
   expect(aggregate([o, o]).tokens).toBe(Number.MAX_SAFE_INTEGER);
   expect(aggregate([o, o]).byAgent.a?.tokens).toBe(Number.MAX_SAFE_INTEGER);
 });
+
+test("review_start and review_end pair across NFC/NFD spellings of dir and review", () => {
+  // One writer may spell a path/review NFD (macOS) and another NFC: the open key folds to
+  // NFC, so the end closes the start instead of leaving a phantom in-flight review.
+  const dirNfd = "/work/café";
+  const dirNfc = dirNfd.normalize("NFC");
+  const reviewNfd = "rev-café";
+  const lines = [
+    JSON.stringify({ dir: dirNfd, loop: 1, attempt: 1, review: reviewNfd, ev: "review_start", agent: "a" }),
+    JSON.stringify({ dir: dirNfc, loop: 1, attempt: 1, review: reviewNfd.normalize("NFC"), ev: "review_end", agent: "a", status: "ok", tokens: 1, elapsed_s: 1, ts: "2026-12-11T13:40:00Z" }),
+  ].join("\n");
+  const stats = parseJournal(`@@now\n1765460000\n@@journal\n${lines}\n@@end\n`);
+  if (!stats || "error" in stats) throw new Error("expected run stats");
+  expect(stats.inFlight).toBe(0);
+});

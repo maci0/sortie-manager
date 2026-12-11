@@ -840,8 +840,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         args.push(`--profile=${profile}`);
       }
       // doctor checks the checkout it runs in; without one it checks the server's cwd.
+      // A NUL in the query value (?dir=%00) makes statSync throw ERR_INVALID_ARG_VALUE instead
+      // of answering "no entry": that is a bad dir like any other, not a 500.
       const dir = url.searchParams.get("dir") || undefined;
-      if (dir !== undefined && (!isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory())) {
+      let dirOk = false;
+      if (dir !== undefined && isAbsolute(dir)) {
+        try {
+          dirOk = statSync(dir, { throwIfNoEntry: false })?.isDirectory() ?? false;
+        } catch {
+          dirOk = false;
+        }
+      }
+      if (dir !== undefined && !dirOk) {
         return bad("dir must be an existing absolute directory");
       }
       const r = await sortieJSON(cfg, args, dir, { logFailure: true });

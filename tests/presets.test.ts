@@ -78,7 +78,7 @@ test("the 201st preset is refused, but overwriting an existing name at the cap i
 });
 
 test("invisible or lone-surrogate preset names are refused: they render as another name", () => {
-  for (const bad of ["\u200b", "\u202eabc", "\ud800", "a\u0000b", "a\ufeffb"]) expect(validName(bad)).toBe(false);
+  for (const bad of ["\u200b", "\u202eabc", "\u2066abc\u2069", "\ud800", "a\u0000b", "a\ufeffb"]) expect(validName(bad)).toBe(false);
   expect(() => savePreset([], "a\u200bb", form)).toThrow("preset name");
   expect(parsePresets(JSON.stringify([{ name: "a\u200bb", form }]))).toEqual([]);
   expect(validName("a\u200db")).toBe(true); // ZWJ inside a word stays allowed

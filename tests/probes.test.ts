@@ -3,6 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseProbe, probeScript } from "../src/probes.ts";
 import { parseSortieError } from "../src/sortie.ts";
+import { hasLoneSurrogate } from "../src/text.ts";
 
 test("probe scripts splice only a valid session id", () => {
   expect(() => probeScript("bench", "x; rm -rf ~")).toThrow("invalid session id");
@@ -185,4 +186,20 @@ test("quoted credential values are redacted whole, not just their first word", (
   expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["wave --token [redacted] done", "wave --api-key=[redacted] done"]);
   expect(JSON.stringify(cards)).not.toContain("abc");
   expect(JSON.stringify(cards)).not.toContain("x y z");
+});
+
+test("nested JSON lone surrogates cannot reach a card field", () => {
+  // A "\ud800" escape inside a JSON string is six ASCII chars at the line level, so the
+  // line clean sees nothing; the parsed value carries the unpaired half. Every field
+  // parsed out of remote JSON (result, nomad, tailscale) is cleaned at parse time.
+  const result = parseProbe("shell", '@@result\n{"k\\ud800x":"a\\ud800b","n":2}\n@@end\n');
+  expect(JSON.stringify(result)).toContain("a\uFFFDb");
+  expect(hasLoneSurrogate(JSON.stringify(result))).toBe(false);
+  expect(result).toEqual([{ kind: "kv", title: "Result", rows: [["k\uFFFDx", "a\uFFFDb"], ["n", "2"]] }]);
+  const nomad = parseProbe("nomad", '@@agent\n{"member":{"Name":"a\\ud800b"}}\n@@end\n');
+  expect(JSON.stringify(nomad)).toContain("a\uFFFDb");
+  expect(hasLoneSurrogate(JSON.stringify(nomad))).toBe(false);
+  const ts = parseProbe("k0s", '@@tailscale\n{"Peer":{"p":{"HostName":"a\\ud800b","Online":true}}}\n@@end\n');
+  expect(JSON.stringify(ts)).toContain("a\uFFFDb");
+  expect(hasLoneSurrogate(JSON.stringify(ts))).toBe(false);
 });

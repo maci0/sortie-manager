@@ -73,3 +73,14 @@ test("listProfiles skips a script that is not valid UTF-8 instead of serving rep
   const listed = await listProfiles(d);
   expect(listed.map((p) => p.name)).toEqual(["good"]);
 });
+
+test("a BOM-led profile file on disk is skipped, like a script saveProfile could never store", async () => {
+  const d = dir();
+  await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
+  const { writeFileSync: wf } = await import("node:fs");
+  // UTF-8 BOM bytes before "#!": the kernel shebang lookup wants "#!" at byte 0.
+  wf(join(d, "bom.sh"), new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode("#!/bin/sh\necho hi\n")]));
+  const listed = await listProfiles(d);
+  expect(listed.map((p) => p.name)).toEqual(["good"]);
+  await expect(saveProfile(d, "bom2", "\uFEFF#!/bin/sh\necho hi\n")).rejects.toThrow("must start with a #!");
+});

@@ -32,6 +32,7 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
     expect(() => launchArgv({ dir, message: "a\u200bb" }, s)).toThrow("control or invisible characters"); // zero-width space
     expect(() => launchArgv({ dir, backend: "ssh", host: "a\u200bb", profile: "shell" }, s)).toThrow("control or invisible characters");
     expect(() => launchArgv({ dir, message: "a\u202eb" }, s)).toThrow("control or invisible characters"); // bidi override
+    expect(() => launchArgv({ dir, message: "a\u2066hidden\u2069b" }, s)).toThrow("control or invisible characters"); // bidi isolates U+2066/U+2069
     expect(() => launchArgv({ dir, args: ["a\ufeffb"] }, s)).toThrow("control or invisible characters"); // BOM/ZWNBSP inside a value
     // ZWJ/ZWNJ stay allowed: scripts that need them inside a word are not controls.
     expect(launchArgv({ dir, profile: "shell", message: "a\u200db" }, s).argv.join(" ")).toContain("a\u200db");
@@ -98,4 +99,18 @@ test("an NFD-spelled existing directory (macOS form) resolves to the on-disk NFC
   expect(nfd).not.toBe(nfc);
   const { cwd } = launchArgv({ dir: nfd, profile: "shell" }, runSchema);
   expect(cwd).toBe(nfd.normalize("NFC"));
+});
+
+test("an NFC-spelled dir for an NFD-on-disk directory resolves to the NFD form", async () => {
+  const { mkdirSync, readdirSync, mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const base = mkdtempSync(join(tmpdir(), "nfd-disk-"));
+  const onDisk = join(base.normalize("NFD"), "sub-cafe\u0301"); // NFD bytes on disk, as APFS stores them
+  mkdirSync(onDisk, { recursive: true });
+  expect(readdirSync(base)).toEqual([onDisk.slice(base.length + 1)]);
+  const nfc = onDisk.normalize("NFC");
+  expect(nfc).not.toBe(onDisk);
+  const { cwd } = launchArgv({ dir: nfc, profile: "shell" }, runSchema);
+  expect(cwd).toBe(onDisk);
 });

@@ -395,6 +395,7 @@ test("doctor refuses an unknown backend/profile and a non-directory dir, and pas
   expect((await fetch(`${base}/api/doctor?profile=nope`, { headers: authed })).status).toBe(400);
   expect((await fetch(`${base}/api/doctor?dir=relative`, { headers: authed })).status).toBe(400);
   expect((await fetch(`${base}/api/doctor?dir=${join(import.meta.dir, "fixtures", "fake-sortie")}`, { headers: authed })).status).toBe(400); // a file, not a directory
+  expect((await fetch(`${base}/api/doctor?dir=%00`, { headers: authed })).status).toBe(400); // NUL makes statSync throw; still a bad dir, not a 500
   const dir = join(import.meta.dir, "..", ".scratch", "doctor-home");
   mkdirSync(dir, { recursive: true });
   const log = join(dir, "calls.log");

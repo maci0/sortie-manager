@@ -11,7 +11,7 @@ const MAX_ARGS = 64;
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/; // sortie's provider name rule
 const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
 /** C0/C1 controls, lone surrogates, and invisible format characters (U+200B-U+200F, U+202A-U+202E,
- * U+2060-U+2064, U+206A-U+206F, U+FEFF). Spawn encodes a lone surrogate as U+FFFD, silently
+ * U+2060-U+206F, U+FEFF). Spawn encodes a lone surrogate as U+FFFD, silently
  * rewriting the value validated here; JSON "\ud800" reaches this check as a lone surrogate,
  * which for..of yields as a single code point in D800-DFFF. Invisibles are rejected outright:
  * they carry no display width, so a host or message showing one value while sortie receives
@@ -22,7 +22,7 @@ function hasControlOrLoneSurrogate(v: string): boolean {
   for (const ch of v) {
     const cp = ch.codePointAt(0) ?? 0;
     if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff)) return true;
-    if ((cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x2064) || (cp >= 0x206a && cp <= 0x206f) || cp === 0xfeff) return true;
+    if ((cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) || (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x206f) || cp === 0xfeff) return true;
   }
   return false;
 }
@@ -47,9 +47,10 @@ function existing(name: string, path: string | undefined, kind: "dir" | "file"):
   if (path === undefined) return undefined;
   if (!isAbsolute(path)) throw new LaunchError(`${name} must be an absolute path`);
   // Filesystems store one normalization form (APFS may report NFD while the dir on disk is NFC,
-  // and vice versa): try the value as given, then its NFC form, and return the form that exists
-  // so the cwd handed to spawn is the path the OS can open.
-  for (const candidate of [path, path.normalize("NFC")]) {
+  // and vice versa): try the value as given, then both NFC and NFD, and return the form that
+  // exists so the cwd handed to spawn is the path the OS can open. statSync is byte-exact on
+  // Linux and APFS is NFD-storing, so an NFC input for an NFD-on-disk dir only opens via NFD.
+  for (const candidate of [path, path.normalize("NFC"), path.normalize("NFD")]) {
     let st;
     try {
       st = statSync(candidate);

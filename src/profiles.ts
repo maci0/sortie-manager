@@ -39,9 +39,13 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
       try {
         // Cap before reading: `saveProfile` refuses scripts over MAX_SCRIPT_BYTES, so a larger
         // file on disk was never saved through here — skip it instead of buffering it whole
-        // (and decoding past the cap) on every list. Explicit UTF-8 with fatal decoding below:
-        // a latin-1/torn script is skipped as unreadable, not served with silent U+FFFDs.
+        // (and decoding past the cap) on every list.
         if ((await stat(join(dir, f))).size > MAX_SCRIPT_BYTES) return null;
+        // Explicit UTF-8 with fatal decoding below: a script written as latin-1 or with torn
+        // bytes must be skipped as unreadable, not served with silent U+FFFD replacements that
+        // change the script sortie would run. A BOM-led script is unreadable for the same reason
+        // (the kernel shebang lookup wants "#!" at byte 0): skip it here instead of listing a
+        // script no save could produce and no exec could run.
         const bytes = await Bun.file(join(dir, f)).bytes();
         let script: string;
         try {
@@ -49,6 +53,7 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
         } catch {
           return null;
         }
+        if (!script.startsWith("#!")) return null;
         return { name: f.slice(0, -EXT.length), path: join(dir, f), script };
       } catch (e) {
         if (errnoCode(e) === "ENOENT") return null;
@@ -63,6 +68,7 @@ export async function saveProfile(dir: string, name: string, script: unknown): P
   const path = pathOf(dir, name);
   if (typeof script !== "string") throw new ProfileError("script must be text");
   if (Buffer.byteLength(script) > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
+  // A leading U+FEFF (a BOM in the source text) fails this check: it is not "#!" at byte 0.
   if (!script.startsWith("#!")) throw new ProfileError("script must start with a #! line (sortie runs it directly)");
   // A lone surrogate or NUL would be rewritten or truncated on write: reject instead of storing different bytes than validated.
   if (hasLoneSurrogate(script) || script.includes("\u0000")) throw new ProfileError("script contains a lone surrogate or NUL character");

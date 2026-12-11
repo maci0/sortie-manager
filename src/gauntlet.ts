@@ -118,7 +118,10 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       continue; // a line cut by tail or a concurrent write
     }
     if (typeof e !== "object" || e === null) continue;
-    const key = `${typeof e.dir === "string" ? e.dir : ""}|${finiteNum(e.loop)}|${typeof e.review === "string" ? e.review : ""}`;
+    // NFC-fold the identity parts, like the agent name below: one writer spelling a path or
+    // review name NFD (macOS) and another NFC would otherwise leave a phantom in-flight review
+    // whose end never matches its start.
+    const key = `${typeof e.dir === "string" ? e.dir.normalize("NFC") : ""}|${finiteNum(e.loop)}|${typeof e.review === "string" ? e.review.normalize("NFC") : ""}`;
     const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
     if (e.ev === "run_start") {
       // Only a zone-bearing stamp names an instant; a naive one would be read in the browser's zone downstream.

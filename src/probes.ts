@@ -129,7 +129,10 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
     const a = JSON.parse(agentJSON) as NomadSelf;
     const c = a.stats?.client ?? {};
     // Remote JSON fields are untrusted types; only strings render, the rest say n/a.
-    const s = (v: unknown): string => (typeof v === "string" && v ? v : "n/a");
+    // A field can carry a lone surrogate via "\ud800" inside the JSON text, which the
+    // line-level clean in parseProbe cannot see (the escape is six ASCII chars there):
+    // clean the parsed string too, or the unpaired half reaches the wire.
+    const s = (v: unknown): string => (typeof v === "string" && v ? replaceLoneSurrogates(v) : "n/a");
     cards.push({
       kind: "kv",
       title: "Nomad client",
@@ -168,8 +171,10 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
   try {
     const doc = JSON.parse(statusJSON) as { Peer?: Record<string, TailscalePeer> | null };
     // A null or non-object peer is one bad entry, not a reason to drop the card.
+    // HostName is parsed JSON text: a "\ud800" escape inside it is a lone surrogate the
+    // line-level clean cannot see, so clean the parsed value (see nomadCards).
     const peers = Object.values(doc.Peer ?? {}).filter((p): p is TailscalePeer => typeof p === "object" && p !== null);
-    const rows = peers.map((p): [string, string] => [typeof p.HostName === "string" && p.HostName ? p.HostName : "n/a", peerPath(p)]).sort((a, b) => a[0].localeCompare(b[0]));
+    const rows = peers.map((p): [string, string] => [typeof p.HostName === "string" && p.HostName ? replaceLoneSurrogates(p.HostName) : "n/a", peerPath(p)]).sort((a, b) => a[0].localeCompare(b[0]));
     return rows.length ? { kind: "kv", title: "Tailscale paths", rows } : { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
   } catch {
     // not JSON: tailscale printed an error (stopped daemon, no permission), shown as it came
@@ -203,9 +208,11 @@ function resultCard(line: string | undefined): Card | null {
   if (!line) return null;
   try {
     const r = JSON.parse(line) as Record<string, unknown>;
+    // Parsed keys/values can carry a lone surrogate from a "\ud800" escape in the JSON text,
+    // which the line-level clean in parseProbe cannot see (six ASCII chars there): clean here too.
     const rows: [string, string][] = Object.entries(r)
       .filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v))
-      .map(([k, v]) => [k, v === null ? "n/a" : String(v)]);
+      .map(([k, v]) => [replaceLoneSurrogates(k), v === null ? "n/a" : typeof v === "string" ? replaceLoneSurrogates(v) : String(v)]);
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
     // A non-JSON result line is remote output, not a probe failure; the run log card shows it verbatim.
