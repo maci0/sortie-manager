@@ -45,7 +45,9 @@ moving to a current release. There is no backport promise.
   compared in constant time (hashed both sides, so length does not
   short-circuit), set as `HttpOnly; SameSite=Strict`. Refused sign-ins are
   throttled (10 per 60 s sliding window, claimed before the body is read) and
-  logged rid-only (`login refused`, never the presented value). The printed link
+  logged with rid and reason only (`login refused` reason `throttled` /
+  `malformed body` / `bad token` / `query token`, never the presented value; a
+  success logs `login accepted`). The printed link
   carries it in the URL fragment (`/login#<token>`), which is never sent
   to the server; a query `?t=` token is refused (401) even when correct,
   and only the fragment `POST /login` exchange sets the cookie
@@ -90,9 +92,12 @@ moving to a current release. There is no backport promise.
   meminfo, sockstat and `pageKiB` readings are digit-only by regex, so a
   negative spelling reads as missing there too; a mid-line `@@end` is data,
   not framing, `src/frames.ts` `splitFrames`; only the `pids` walk still
-  parses negative ticks/start/RSS via `numField`, clamped or skipped
+  parses negative ticks/RSS via `numField`, clamped or skipped
   downstream in `busiest` — display integrity only, threat-model T3
-  residual), and credential flag values plus nameless bare prefixes
+  residual; a row whose `started` is not a non-negative safe integer is
+  dropped, fractional/negative counts and over-full filesystems read as
+  missing, and per-process CPU is capped at 100% per reported core
+  (`src/stats.ts`)), and credential flag values plus nameless bare prefixes
   (`ghp_`/`sk-`/`AKIA`-shaped tokens, `SECRET_BARE` in `src/redact.ts`;
   quoted values, URL passwords and `curl -u` passwords included) are
   redacted from displayed probe/component lines, probe/component/journal/scrape/
