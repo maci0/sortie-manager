@@ -32,9 +32,11 @@ export class PotatoTopology implements TopologyView {
     this.ro = new ResizeObserver(() => this.graph && this.render(this.graph));
     this.ro.observe(host);
     this.canvas.addEventListener("click", (e) => {
+      // Layout points are CSS pixels (layout() runs on clientWidth/Height, drawn under the dpr
+      // transform): pick in the same unit. Scaling by the bitmap ratio aims at the wrong machine
+      // on scaled displays; GPU topology picks in CSS pixels for the same reason.
       const r = this.canvas.getBoundingClientRect();
-      const k = r.width > 0 && this.canvas.width > 0 ? this.canvas.width / r.width : 1;
-      const id = this.layout && pickMachine(this.layout, (e.clientX - r.left) * k, (e.clientY - r.top) * k);
+      const id = this.layout && pickMachine(this.layout, e.clientX - r.left, e.clientY - r.top);
       if (id) this.pick?.(id);
     });
   }
@@ -193,18 +195,24 @@ export class PotatoScope implements ScopeView {
       }
       for (const s of chart.series) {
         const n = s.values.length;
-        // One finite sample alone draws nothing as a stroke; it still gets its dot.
-        const lone = n === 1 ? s.values[0] : undefined;
-        if (lone !== null && lone !== undefined && Number.isFinite(lone)) {
-          ctx.fillStyle = s.color;
-          ctx.globalAlpha = 1;
-          ctx.beginPath();
-          ctx.arc(x0 + cw, y0 + ch - (ch * Math.min(lone, scale)) / scale, 2.5, 0, 2 * Math.PI);
-          ctx.fill();
-          continue;
-        }
         const chartMax = chart.max;
-        const xs = warpRow(n); // one warp per sample per draw; both strokes below share it
+        const xs = warpRow(n); // one warp per sample per draw; dots and both strokes below share it
+        // A run of one finite sample draws nothing as a stroke; it still gets its dot, as the
+        // GPU scope flushes a lone run to a disc. Per run, not per array: pad() front-pads a
+        // fresh stream with nulls, so judging by the whole array length lost the first dot.
+        for (let j = 0; j < n; j++) {
+          const v = s.values[j]!;
+          if (v === null || !Number.isFinite(v)) continue;
+          const prev = j > 0 ? s.values[j - 1] : null;
+          const next = j + 1 < n ? s.values[j + 1] : null;
+          if ((prev === null || prev === undefined || !Number.isFinite(prev)) && (next === null || next === undefined || !Number.isFinite(next))) {
+            ctx.fillStyle = s.color;
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.arc(x0 + cw * xs[j]!, y0 + ch - (ch * Math.min(Math.max(v, 0), scale)) / scale, 2.5, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        }
         // Two strokes, wide and faint under thin and bright, stand in for the GPU glow.
         for (const [width, alpha] of [[5, 0.18], [1.5, 1]] as const) {
           ctx.strokeStyle = s.color;

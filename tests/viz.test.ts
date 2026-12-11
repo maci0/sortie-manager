@@ -129,6 +129,22 @@ test("hit testing picks in CSS pixels, the unit layout() runs in, in both topolo
   // ratio would aim it at the wrong machine on DPR > 2 displays; the click must stay in CSS pixels.
   expect(gpu).toContain("pickMachine(L, e.clientX - b.left, e.clientY - b.top)");
   expect(gpu).not.toContain("r.domElement.width / b.width");
+  // Potato must pick in CSS pixels too: scaling the click by canvas.width/rect.width (the dpr)
+  // pushed the point past its machine — on a DPR-2 display a centre click picked nothing.
+  expect(potato).toContain("pickMachine(this.layout, e.clientX - r.left, e.clientY - r.top)");
+  expect(potato).not.toContain("canvas.width / r.width");
+});
+
+test("both scope paths dot a lone finite run, not only a lone-sample series", () => {
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  // GPU flushes a one-sample run to a disc wherever the gap falls.
+  expect(gpu).toContain("if (run.length === 1) {");
+  // Potato dots the same run: a fresh stream is null-padded to 30 samples, so a whole-array
+  // length check lost the first real sample's dot (and placed a sole dot at the right edge
+  // instead of its warped x).
+  expect(potato).toContain("ctx.arc(x0 + cw * xs[j]!");
+  expect(potato).not.toContain("n === 1 ? s.values[0]");
 });
 
 test("GPU shader and backend errors drop to the potato fallback instead of presenting a broken frame", () => {
