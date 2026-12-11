@@ -179,6 +179,27 @@ case ${1:-} in
     n=$(index_of "${2:-}")
     printf '{"run":"%s","machine":"%s","machine_error":null}\n' "${states[n]}" "${states[n]}"
     ;;
+  pull)
+    n=$(index_of "${2:-}")
+    printf '{"refs":[{"ref":"sortie/%s/review-1","subject":"review: fix retry backoff"},{"ref":"sortie/%s/review-2","subject":"review: pin rounding"}]}\n' "${ids[n]}" "${ids[n]}"
+    ;;
+  up | run)
+    detached=false
+    for a in "$@"; do
+      [[ $a == --detach ]] && detached=true
+    done
+    printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "$PWD" "$detached"
+    ;;
+  doctor)
+    printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"pass","message":"disk ok"},{"name":"network","status":"pass","message":"network ok"}]}'
+    ;;
+  rm)
+    n=$(index_of "${@: -1}")
+    printf '{"run":"released","machine":"%s","machine_error":null}\n' "${states[n]}"
+    ;;
+  prune)
+    printf '{"removed":[]}\n'
+    ;;
   ssh)
     n=$(index_of "${2:-}")
     case ${3:-} in
