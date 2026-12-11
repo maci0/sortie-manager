@@ -24,8 +24,17 @@ const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
  * Samples arrive every `intervalS` seconds, and a healthy stream needs two
  * samples (one slow first pass, then a measured second one).
  */
-const STALL_MS = 60_000;
-/** Test seam only (see Config.stallMs): production always uses STALL_MS. */
+/**
+ * Production stall bound, derived from the configured sample interval: a healthy
+ * stream samples every `intervalS` (up to the 60 s config max), needs two samples
+ * for a measured rate, and its first pass may be slow, so a fixed 60 s bound raced
+ * the second sample at interval 60 and killed healthy streams. Two intervals plus
+ * 30 s headroom keeps the bound above the sample period at every config value.
+ */
+export function stallMsFor(intervalS: number): number {
+  return Math.max(60_000, 2 * intervalS * 1000 + 30_000);
+}
+/** Test seam only (see Config.stallMs): production always uses stallMsFor(cfg.intervalS). */
 export const STALL_TEST_MS = 250;
 
 
@@ -138,9 +147,9 @@ export class Collector {
         this.stall = null;
         if (this.proc !== proc || this.stopped) return;
         stalled = true;
-        logLine("error", "telemetry stream stalled", { id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? STALL_MS }, undefined, this.cfg.now ?? (() => Date.now()));
+        logLine("error", "telemetry stream stalled", { id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS) }, undefined, this.cfg.now ?? (() => Date.now()));
         killGroup(proc);
-      }, this.cfg.stallMs ?? STALL_MS);
+      }, this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS));
     };
     armStall();
     let stderr = "";
@@ -201,7 +210,7 @@ export class Collector {
       if (!stalled) this.failures++;
       this.metrics?.streamEnd("telemetry", "error");
       logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, this.cfg.now ?? (() => Date.now()));
-      this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? STALL_MS} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
+      this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       if (this.subs.size && !this.stopped) {
         this.retry = setTimeout(() => {

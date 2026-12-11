@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "../src/profiles.ts";
@@ -62,6 +62,13 @@ test("saveProfile normalizes CRLF to LF, and deleteProfile is idempotent", async
   expect(readdirSync(d)).toEqual([]);
   await deleteProfile(d, "demo"); // already gone: same end state, no throw
   await expect(deleteProfile(d, "../evil")).rejects.toThrow(ProfileError);
+});
+
+test("deleteProfile refuses a directory squatting on the profile path", async () => {
+  const d = dir();
+  mkdirSync(join(d, "demo.sh"), { recursive: true });
+  await expect(deleteProfile(d, "demo")).rejects.toThrow(ProfileError);
+  expect(readdirSync(d)).toEqual(["demo.sh"]);
 });
 
 test("listProfiles skips a script that is not valid UTF-8 instead of serving replacement characters", async () => {

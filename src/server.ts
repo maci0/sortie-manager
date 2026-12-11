@@ -410,7 +410,9 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
   return { html, assets, fonts };
 }
 
-export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): Server<WSData> {
+export type ManagerServer = Server<WSData> & { stopAll(): void };
+
+export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
   // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
@@ -1406,7 +1408,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       },
     },
   });
-  return server;
+  const managerServer = server as ManagerServer;
+  // Graceful shutdown seam: stop every telemetry collector (kills its process
+  // group) and close the listener. `main` wires SIGTERM/SIGINT to this; tests
+  // call `server.stop(true)` directly and never install signal handlers.
+  managerServer.stopAll = () => {
+    for (const c of collectors.values()) c.stop();
+    collectors.clear();
+    server.stop(true);
+  };
+  return managerServer;
 }
 
 async function main() {
@@ -1433,7 +1444,7 @@ async function main() {
     process.exit(1);
   }
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString("base64url");
-  let server: Server<WSData>;
+  let server: ManagerServer;
   try {
     server = startServer(cfg, schema, token);
   } catch (e) {
@@ -1441,6 +1452,20 @@ async function main() {
     logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) });
     process.exit(1);
   }
+  // Graceful shutdown (review §8): SIGTERM/SIGINT from systemd/launchd/Ctrl-C must
+  // not orphan detached streaming groups. Bun's default SIGTERM exit leaves
+  // collector/terminal/desktop children running. Stop collectors and the
+  // listener, then exit; a second signal forces exit.
+  let shuttingDown = false;
+  const onSignal = (sig: string) => {
+    if (shuttingDown) process.exit(1);
+    shuttingDown = true;
+    logLine("info", "shutdown signal", { signal: sig });
+    try { server.stopAll(); } catch { /* best effort: exit below still ends the listener */ }
+    process.exit(0);
+  };
+  process.once("SIGTERM", () => onSignal("SIGTERM"));
+  process.once("SIGINT", () => onSignal("SIGINT"));
   // The login link stays a bare stdout line: it is the operator's entry point, not a log record.
   // The ready line carries the full effective config (token excluded) so a misconfigured
   // start (wrong sortie, unexpected profiles dir) is visible in the log, not downstream.

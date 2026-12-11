@@ -94,6 +94,19 @@ export async function saveProfile(dir: string, name: string, script: unknown): P
 }
 
 export async function deleteProfile(dir: string, name: string): Promise<void> {
+  const path = pathOf(dir, name);
+  // A non-file squatting on the profile path (a directory named `demo.sh` in a profiles dir
+  // the operator or another tool populated) is not a profile this call may remove: report it
+  // gone-for-listing purposes only by refusing cleanly, instead of an unhandled EISDIR 500.
+  // `listProfiles` already skips non-regular files; DELETE mirrors that: no profile there.
+  try {
+    const st = await stat(path);
+    if (!st.isFile() && !st.isSymbolicLink()) throw new ProfileError(`profile path is not a regular file: ${name}`);
+  } catch (e) {
+    if (e instanceof ProfileError) throw e;
+    if (errnoCode(e) === "ENOENT") return;
+    throw e;
+  }
   // ENOENT is the same end state as deleted; anything else is a failure the caller must see.
-  await rm(pathOf(dir, name), { force: true });
+  await rm(path, { force: true });
 }

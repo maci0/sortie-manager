@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Collector, STALL_TEST_MS } from "../src/collector.ts";
+import { Collector, STALL_TEST_MS, stallMsFor } from "../src/collector.ts";
 import { Registry } from "../src/registry.ts";
 import { componentsScript } from "../src/components.ts";
 
@@ -175,6 +175,13 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     c.stop();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("production stall bound exceeds the sample period at every config interval", () => {
+  // Fixed 60s raced the second sample at intervalS=60 (config max).
+  for (const s of [1, 2, 30, 60]) expect(stallMsFor(s), "interval " + s).toBeGreaterThan(s * 1000);
+  expect(stallMsFor(2)).toBe(60_000);
+  expect(stallMsFor(60)).toBe(150_000);
 });
 
 test("Collector kills a stream that stalls without samples and reports down", async () => {

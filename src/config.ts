@@ -38,7 +38,7 @@ export type Config = {
   requestId?: () => string;
   /** Custom profile script directory. */
   profilesDir: string;
-  /** Telemetry stall watchdog (ms) for `Collector`: a stream with no parsed sample for this long is killed and retried. Production default 60 s (collector.ts); a test passes a short value to fire the watchdog in real time. */
+  /** Telemetry stall watchdog (ms) for `Collector`: a stream with no parsed sample for this long is killed and retried. Production default derived from intervalS (collector.ts: at least 60 s, two intervals plus 30 s); a test passes a short value to fire the watchdog in real time. */
   stallMs?: number;
 };
 
