@@ -7,6 +7,7 @@ What is built, and what could be. Planned items name the sortie or kernel source
 - Fleet list, one line per machine: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and the selected machine kept in the URL hash.
 - Start page (`web/dashboard.ts`): fleet summary cards in the detail panel while no machine is picked; the text filter also matches the gauntlet version.
 - Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. A bulk release never forces; a forced release is per machine.
+- Bulk update check and update of gauntlet and microagent on ticked running gauntlet machines (`POST /api/sessions/:id/components`, the terminal tab's remote command run without a terminal), four at a time; a check counts machines whose output has a `New release:` line.
 - Left-to-right topology diagram (this computer, backend or SSH host, machines), state lamps from sortie's machine states. Past one labelled row per machine, each backend's machines pack into a dot grid, named on hover (`web/viz/model.ts` `layout`).
 - The server runs at most 16 `sortie ssh` probes at once (`SSH_PARALLEL`), so a 200-machine gauntlet refresh queues instead of opening 400 SSH connections.
 - Process command lines on profile cards have credential flag values replaced with `[redacted]`; the gauntlet card lists processes by command name.
@@ -37,7 +38,6 @@ What is built, and what could be. Planned items name the sortie or kernel source
 ### Fleet and topology
 
 - Cluster edges: k0s workers joined to the same controller (`k0s kubectl get nodes` on a controller the user names), nomad clients to the same servers (`/v1/agent/members`).
-- Bulk update of gauntlet and microagent: today it is a terminal per machine.
 - A hub per relay in the diagram. sortie has no relay option and `ls -o json` reports none (a tailcat address is a credential, so `host` is `null`): every cloud machine shows under its backend as "tailcat relay" until sortie reports which relay a machine uses.
 - Cost and age: VM hours per backend and a reminder for machines idle longer than a set time.
 

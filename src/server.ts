@@ -26,6 +26,9 @@ const JOURNAL_TTL_MS = 45_000;
 const MAX_FLEET_IDS = 512;
 /** `sortie ssh` probes running at once: a 200-machine fleet asks for 400 per refresh, and each is an SSH handshake. */
 const SSH_PARALLEL = 16;
+/** Tail of a non-interactive component update's output kept for the page. */
+const COMPONENTS_LINES = 20;
+const COMPONENTS_BYTES = 4096;
 /** A machine's gauntlet Prometheus page is reused this long, so the page and a Prometheus scraping /metrics share SSH calls. */
 const SCRAPE_TTL_MS = 10_000;
 /** `sortie ls` is reused this long by /metrics, which must not probe the whole fleet on every scrape. */
@@ -161,16 +164,22 @@ function termArgv(kind: string, id: string, mode: string | null): string[] | nul
       return ["logs", id];
     case "shell":
       return ["ssh", id];
-    case "components": {
-      // gauntlet and microagent both update themselves (checksum-verified, atomic rename);
-      // a running gauntlet loop hot-reloads the new binary at its next review boundary.
-      const check = mode === "check" ? " --check" : "";
-      const d = `~/.sortie/${id}/bin`;
-      return ["ssh", id, `${d}/gauntlet update${check}; ${d}/microagent update${check}`];
-    }
+    case "components":
+      return ["ssh", id, componentsScript(id, mode === "check")];
     default:
       return null;
   }
+}
+
+/**
+ * gauntlet and microagent both update themselves (checksum-verified, atomic rename);
+ * a running gauntlet loop hot-reloads the new binary at its next review boundary.
+ * Both always run; the exit status is non-zero when either failed.
+ */
+function componentsScript(id: string, check: boolean): string {
+  const c = check ? " --check" : "";
+  const d = `~/.sortie/${id}/bin`;
+  return `${d}/gauntlet update${c}; g=$?; ${d}/microagent update${c} && exit $g`;
 }
 
 export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
@@ -287,6 +296,13 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       collectors.get(id)?.stop();
       collectors.delete(id);
       return fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id]));
+    }
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "components") {
+      const mode = ((await body(req)) as { mode?: unknown }).mode;
+      if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
+      const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"));
+      const output = `${out}${err}`.trimEnd().split("\n").slice(-COMPONENTS_LINES).join("\n").slice(-COMPONENTS_BYTES);
+      return json({ ok: code === 0, output });
     }
     if (m === "POST" && p.join("/") === "prune") return fromSortie(await sortieJSON(cfg, ["prune"]));
     if (m === "GET" && p.join("/") === "gauntlet") {

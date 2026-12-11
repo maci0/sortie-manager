@@ -85,6 +85,21 @@ test("gauntlet totals cover the machines that answered and name the ones that di
   expect((await fetch(`${base}/api/gauntlet?ids=${ok},x;reboot`, { headers: authed })).status).toBe(400);
 });
 
+test("component updates run over ssh and report each machine's output and outcome", async () => {
+  const post = (id: string, b: string, headers: Record<string, string> = { ...authed, origin: base }) =>
+    fetch(`${base}/api/sessions/${id}/components`, { method: "POST", headers, body: b });
+  const ok = "20261211-122115";
+  expect((await post(ok, '{"mode":"check"}', { origin: base })).status).toBe(401);
+  expect((await post(ok, '{"mode":"check"}', { ...authed, origin: "http://evil.example" })).status).toBe(403);
+  expect((await post(ok, '{"mode":"rm -rf"}')).status).toBe(400);
+  expect((await post(ok, "{}")).status).toBe(400);
+  expect((await post("x;reboot", '{"mode":"check"}')).status).toBe(400);
+  const r = await post(ok, '{"mode":"check"}');
+  expect(r.status).toBe(200);
+  expect(await r.json()).toEqual({ ok: true, output: "New release: v1.1 (running v1)\nmicroagent v2 is current (latest release: v2)" });
+  expect(await (await post("20261211-130000", '{"mode":"update"}')).json()).toEqual({ ok: false, output: "ssh: connect to host: Connection refused" });
+});
+
 test("/metrics relays each running gauntlet's page with machine and repo labels, without the cookie", async () => {
   expect((await fetch(`${base}/metrics`, { headers: { host: "evil.example:80" } })).status).toBe(421);
   const r = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
