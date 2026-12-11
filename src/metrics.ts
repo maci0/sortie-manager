@@ -94,7 +94,13 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
       const val = line.slice(valStart, valEnd);
       if (seen.has(key) || NEEDS_REESCAPE.test(val)) return null;
       seen.add(key);
-      own.push(conflict.has(key) ? `exported_${key}="${val}"` : `${key}="${val}"`);
+      // A page carrying both `machine` and its rename target `exported_machine` would render
+      // the label twice, which Prometheus rejects (voiding the scrape): fall back so the slow
+      // path drops the sample, like a repeated label name. `seen` holds raw names, so test
+      // the rendered one (either order collides).
+      const rendered = conflict.has(key) ? `exported_${key}` : key;
+      if (own.some((o) => o.startsWith(`${rendered}="`))) return null;
+      own.push(`${rendered}="${val}"`);
       pos = valEnd + 1;
       while (line[pos] === " " || line[pos] === "\t") pos++;
       if (line[pos] === ",") { pos++; continue; }
@@ -204,6 +210,11 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     // fold goes through unescape/escapeLabel: normalizing the still-escaped bytes would
     // compose an escape letter with a following combining mark and change the value.
     const own = s.labels.map(([k, v]) => `${Object.hasOwn(labels, k) ? `exported_${k}` : k}="${escapeLabel(unescapeLabel(v))}"`);
+    // Renaming a clashing label can collide with one the page already carries (`machine` next
+    // to `exported_machine`): the rendered label would repeat, which Prometheus rejects
+    // outright, so drop the sample like a repeated series instead of voiding the fleet page.
+    const ownNames = new Set(s.labels.map(([k]) => (Object.hasOwn(labels, k) ? `exported_${k}` : k)));
+    if (ownNames.size !== own.length) continue;
     const f = fam(owner);
     // One sample per series: a repeated name+labelset in the merged page is a duplicate
     // series, which Prometheus rejects outright — one broken page must not void the fleet
