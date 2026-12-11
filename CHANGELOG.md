@@ -7,6 +7,15 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
+Nothing yet. Add entries here in the same change that ships them; move the
+section under a new version heading at release time, and bump `package.json`
+in the same commit so the manifest, the tag, and this file cannot drift.
+`package.json` `version` is the single source: `SECURITY.md` and
+`docs/THREAT_MODEL.md` name it in prose and must be updated in that same
+release commit (a test fails when they drift).
+
+## [0.4.0] - 2026-12-11
+
 ### Breaking changes
 
 - **Unknown `SORTIE_MANAGER_*` variables now stop startup instead of being
@@ -20,55 +29,26 @@ releases may contain breaking changes, which are marked **Breaking** below.
   `XDG_CONFIG_HOME` is now validated only when
   `SORTIE_MANAGER_PROFILES_DIR` is unset, so an explicit absolute profiles
   dir is no longer blocked by a relative `XDG_CONFIG_HOME`.
-
-### Added
-
-- Fleet actions are now safe to run twice. `POST /api/sessions/:id/release`
-  accepts an `Idempotency-Key`: a retry of one logical release replays the
-  first result within 10 min instead of re-running `sortie rm`, and a key
-  reused with a different payload is 409. Overlapping unkeyed
-  release/pull/prune/kill calls for one machine (or one pid) coalesce to a
-  single run. The page now holds one key per launch/release submit across
-  retries (minting a fresh key per attempt would have made every retry look
-  new); a changed payload or a completed submit mints a new key.
-- The terminal launch (`/ws/launch`) and component updates are now safe to
-  run twice. A launch socket carrying `idem` (the page mints one per submit,
-  as it does for copies) is refused with 409 when the same key already
-  provisioned a machine, so a double submit or a reconnected socket cannot
-  launch a second fleet; sockets without a key run as before. Overlapping
-  gauntlet/microagent updates of one machine — HTTP or terminal, bulk or
-  single — now run once and share the result instead of racing the same
-  binary renames; a later deliberate update runs again.
-- Fixed the broken `bun run check` gate: a missing `SESSION_ID` import in
-  `src/sortie.ts` and stale `assetResponse` call signatures in the tests.
-- Static analysis is now blocking in CI: `.github/workflows/ci.yml` runs
-  `bun run check` and `bun run validate` on every push and pull request
-  (with shellcheck and vnu.jar installed), `tsc` rejects unreachable code
-  and unused labels, and `bun run check` runs `shellcheck` on the shell
-  scripts when it is installed.
-- Observability: SSH probe series now split by kind (`journal`, `scrape`,
-  `probe`, `components`, `kill`) — `sortie_manager_ssh_probes_total`,
-  `sortie_manager_ssh_probe_duration_seconds` and the in-flight gauge carry a
-  `kind` label (anything else folds to `other`), so a journal storm reads apart
-  from a scrape storm. A spawn failure in `sshProbe` now logs like every other
-  probe failure. `sortie -o json` failures log one `sortie command failed` line
-  (command, kind, exit code, duration, error; `usage` stays silent) and each
-  failed launch copy logs `launch copy failed` with its copy index and stderr.
-  Telemetry retries carry an incrementing `attempt`. `/api/perf` is its own
-  metric route instead of `other`, and `sortie_manager_process_uptime_seconds`
-  is always present on `/metrics`.
-
-Add entries here in the same change that ships them; move the
-section under a new version heading at release time, and bump `package.json`
-in the same commit so the manifest, the tag, and this file cannot drift.
-`package.json` `version` is the single source: `SECURITY.md` and
-`docs/THREAT_MODEL.md` name it in prose and must be updated in that same
-release commit (a test fails when they drift).
-
-## [0.4.0] - 2026-12-11
-
-### Breaking changes
-
+- **SSH probe series on `/metrics` now carry a `kind` label.** Before:
+  `sortie_manager_ssh_probes_total`,
+  `sortie_manager_ssh_probe_duration_seconds` and the in-flight gauge were
+  keyed only by outcome. After: they also carry `kind`
+  (`journal`, `scrape`, `probe`, `components`, `kill`, anything else folds
+  to `other`), so a journal storm reads apart from a scrape storm.
+  Prometheus queries and alerts that match the old series without the
+  `kind` label must add it (or aggregate with `sum by` over `kind`)
+  or they stop matching. The unlabelled in-flight total still exists.
+- **Terminal component updates refuse an unknown `mode`.** Before: any
+  `mode` other than `check` (including a misspelling) silently ran an
+  update. After: `/ws/term?kind=components` accepts only `check` and
+  `update`; anything else is refused instead of updating the machine.
+- **Invalid timing samples are refused instead of logged.** Before: an
+  inverted `POST /api/perf` sample (backwards `ttfb`/`load` timings) was
+  accepted and logged, and a non-finite or negative duration landed in
+  the fastest histogram bucket as 0. After: inverted samples are a 400,
+  and invalid durations record no histogram sample (the request counter
+  still counts). Consumers averaging perf samples or reading histogram
+  `_count` must expect those samples to be missing, not zero.
 - **`/metrics` without the session cookie no longer serves fleet data.**
   Before: a cookie-free scrape returned every running gauntlet's merged page
   (machine/repo labels, token counts) and fanned out over `sortie ssh`.
@@ -135,6 +115,40 @@ release commit (a test fails when they drift).
 
 ### Added
 
+- Fleet actions are now safe to run twice. `POST /api/sessions/:id/release`
+  accepts an `Idempotency-Key`: a retry of one logical release replays the
+  first result within 10 min instead of re-running `sortie rm`, and a key
+  reused with a different payload is 409. Overlapping unkeyed
+  release/pull/prune/kill calls for one machine (or one pid) coalesce to a
+  single run. The page now holds one key per launch/release submit across
+  retries (minting a fresh key per attempt would have made every retry look
+  new); a changed payload or a completed submit mints a new key.
+- The terminal launch (`/ws/launch`) and component updates are now safe to
+  run twice. A launch socket carrying `idem` (the page mints one per submit,
+  as it does for copies) is refused with 409 when the same key already
+  provisioned a machine, so a double submit or a reconnected socket cannot
+  launch a second fleet; sockets without a key run as before. Overlapping
+  gauntlet/microagent updates of one machine — HTTP or terminal, bulk or
+  single — now run once and share the result instead of racing the same
+  binary renames; a later deliberate update runs again.
+- Fixed the broken `bun run check` gate: a missing `SESSION_ID` import in
+  `src/sortie.ts` and stale `assetResponse` call signatures in the tests.
+- Static analysis is now blocking in CI: `.github/workflows/ci.yml` runs
+  `bun run check` and `bun run validate` on every push and pull request
+  (with shellcheck and vnu.jar installed), `tsc` rejects unreachable code
+  and unused labels, and `bun run check` runs `shellcheck` on the shell
+  scripts when it is installed.
+- Observability: SSH probe series now split by kind (`journal`, `scrape`,
+  `probe`, `components`, `kill`) — `sortie_manager_ssh_probes_total`,
+  `sortie_manager_ssh_probe_duration_seconds` and the in-flight gauge carry a
+  `kind` label (anything else folds to `other`), so a journal storm reads apart
+  from a scrape storm. A spawn failure in `sshProbe` now logs like every other
+  probe failure. `sortie -o json` failures log one `sortie command failed` line
+  (command, kind, exit code, duration, error; `usage` stays silent) and each
+  failed launch copy logs `launch copy failed` with its copy index and stderr.
+  Telemetry retries carry an incrementing `attempt`. `/api/perf` is its own
+  metric route instead of `other`, and `sortie_manager_process_uptime_seconds`
+  is always present on `/metrics`.
 - Structured JSON log lines on stderr (`request`, `ssh probe failed`,
   `telemetry stream ended`, …) and an `x-request-id` header on every `/api`
   and `/metrics` reply (echoed when the caller sends a bounded valid id,

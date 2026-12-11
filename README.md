@@ -12,7 +12,7 @@ Needs `bun` 1.4.5 ([bun](https://bun.sh); `packageManager` in package.json, `.to
 
 ```sh
 make install         # bun install --frozen-lockfile, after the version check
-bun start
+make run             # bun start, after the same version check
 ```
 
 The server logs one JSON `ready` line on stderr (`version`, `profiles`, `port`, `sortie`, `intervalS`, `profilesDir`; never the token) and prints the login link on stdout:

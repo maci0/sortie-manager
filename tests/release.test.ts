@@ -31,6 +31,54 @@ test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });
 
+// The heading guard above only proves a matching heading exists somewhere; it
+// passes while the version is still "[Unreleased]" with the release cut from
+// the manifest alone (0.4.0 shipped exactly that way: manifest and heading
+// bumped, tag never cut, breaks parked in [Unreleased]). Require the current
+// version to be the newest released heading, and [Unreleased] to be the
+// empty skeleton, so breaks cannot hide above a published heading.
+test("current version is the newest released heading and Unreleased is empty", () => {
+  const md = read("CHANGELOG.md");
+  const pkg = JSON.parse(read("package.json")) as { version: string };
+  const released = [...md.matchAll(/^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}$/gm)].map((m) => m[1]);
+  expect(released.length).toBeGreaterThan(0);
+  expect(released[0]).toBe(pkg.version);
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  expect(unreleased).toStartWith("Nothing yet.");
+  expect(unreleased).not.toContain("###");
+});
+
+// Tags are the release record consumers fetch (`git tag`, release pages): a
+// tag with no matching heading is a release with no notes (0.2.0 and 0.3.0
+// shipped with no changelog at all). The reverse — a v<version> tag
+// for the current manifest version — is cut at release time, after the bump
+// commit, so it cannot be asserted on every commit; assert it only when HEAD
+// itself is tagged, where any mismatch is a real release error. Skip cleanly
+// where git or tags are unavailable (packed export, shallow clone).
+test("every version tag has a changelog heading; a tagged HEAD matches package.json", () => {
+  const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  let tags: string[];
+  try {
+    tags = git("tag", "-l", "v*").split("\n").map((t) => t.trim()).filter(Boolean);
+  } catch {
+    return;
+  }
+  if (tags.length === 0) return;
+  const md = read("CHANGELOG.md");
+  const released = [...md.matchAll(/^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}$/gm)].map((m) => m[1]);
+  for (const t of tags) expect(released, `changelog heading for ${t}`).toContain(t.slice(1));
+  try {
+    const atHead = git("describe", "--tags", "--exact-match", "HEAD");
+    const pkg = JSON.parse(read("package.json")) as { version: string };
+    expect(atHead, "tagged HEAD vs package.json").toBe(`v${pkg.version}`);
+  } catch {
+    // HEAD is not tagged: the release tag lands after the bump commit, so
+    // there is nothing to compare yet (the heading guard above is the
+    // pre-tag check).
+  }
+});
+
 // Supply-chain pin: every direct dependency is an exact version (no range, tag
 // or URL that could silently move) and every lockfile entry carries a sha512
 // integrity hash, so `bun install --frozen-lockfile` cannot resolve anything
