@@ -1,5 +1,5 @@
 /** Custom profile scripts: one file per profile in the profiles dir, launched with `sortie up --profile-file`. */
-import { mkdir, readdir, readFile, rm, writeFile, rename } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -28,7 +28,7 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
     const name = f.slice(0, -EXT.length);
     if (!f.endsWith(EXT) || !PROFILE_NAME.test(name)) continue;
     const path = join(dir, f);
-    out.push({ name, path, script: await readFile(path, "utf8") });
+    out.push({ name, path, script: await Bun.file(path).text() });
   }
   return out;
 }
