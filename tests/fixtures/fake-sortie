@@ -31,6 +31,11 @@ case ${1:-} in
     if [[ ${3:-} == */dev/tcp/* ]]; then
       printf 'RFB 003.008\n'
       cat
+    elif [[ ${3:-} == 'kill 4242' ]]; then
+      :
+    elif [[ ${3:-} == kill\ * ]]; then
+      echo 'bash: kill: (99) - No such process' >&2
+      exit 1
     # Only one machine id answers the gauntlet journal probe.
     elif [[ ${2:-} == 20261211-122115 && ${3:-} == *"gauntlet update"* ]]; then
       echo 'New release: v1.1 (running v1)'

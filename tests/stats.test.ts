@@ -34,6 +34,9 @@ enp0s3:${o.rx}  549953    0    0    0     0          0         0 ${o.tx}  295200
 @@sockstat
 sockets: used 225
 TCP: inuse 19 orphan 0 tw 6 alloc 24 mem 0
+@@snmp
+Tcp: RtoAlgorithm RtoMin RtoMax MaxConn ActiveOpens PassiveOpens AttemptFails EstabResets CurrEstab InSegs OutSegs RetransSegs InErrs OutRsts InCsumErrors
+Tcp: 1 200 120000 -1 6 4 0 0 2 900 800 ${o.ctxt / 1000} 0 3 0
 @@psi_cpu
 some avg10=1.50 avg60=0.00 avg300=0.00 total=1
 @@psi_memory
@@ -83,6 +86,8 @@ test("first sample has no rates; the second has them from counter deltas", () =>
   expect(m.memUsedKiB).toBe(16387320 - 15243684);
   expect(m.swapUsedKiB).toBe(0);
   expect(m.tcpInUse).toBe(19);
+  expect(m0.tcpRetransPerS).toBeNull();
+  expect(m.tcpRetransPerS).toBe(1); // RetransSegs 5 -> 7 in 2 s
   expect(m.psi).toEqual({ cpu: 1.5, memory: null, io: 0 });
   expect(m.fs).toEqual([{ mount: "/", type: "ext4", sizeKiB: 265591976, usedKiB: 15172676 }]); // tmpfs and the bind of the same device dropped
   expect(m0.top).toEqual([]); // process CPU needs two walks
@@ -159,5 +164,6 @@ for (const shell of ["bash", "zsh"].filter((s) => Bun.which(s))) {
     expect(m.memTotalKiB).toBeGreaterThan(0);
     expect(m.ifaces.length).toBeGreaterThan(0);
     expect(m.oomKills).not.toBeNull();
+    expect(m.tcpRetransPerS).not.toBeNull();
   }, 10_000);
 }

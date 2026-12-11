@@ -4,7 +4,7 @@ import "@fontsource/b612-mono/400.css";
 import { siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, siGentoo, siLinux, siNixos, siOpensuse, siRedhat, siRockylinux, siSuse, siUbuntu, type SimpleIcon } from "simple-icons";
 import { breakdown, head, type Breakdown } from "./dashboard.ts";
 import { Dock } from "./term.ts";
-import { Activity } from "./alerts.ts";
+import { Activity, troubles } from "./alerts.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import { showDesktop } from "./desktop.ts";
@@ -76,6 +76,7 @@ type Metrics = {
   netBadPerS: number | null;
   oomKills: number | null;
   tcpInUse: number | null;
+  tcpRetransPerS: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   top: { pid: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
@@ -721,6 +722,8 @@ function watchStats(id: string) {
   resetHistory();
   drawScope();
   for (const k of ["kernel", "pressure"]) $(k).replaceChildren();
+  raised = new Set();
+  lastOomKills = null;
   $("telemetry-state").textContent = "opening a telemetry stream (one SSH connection)";
   const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}`);
   statsWS = ws;
@@ -795,7 +798,39 @@ function share(fraction: number, tone = ""): HTMLElement {
   return m;
 }
 
+/** Troubles already reported for the watched machine, and its last OOM count; `watch` clears both. */
+let raised = new Set<string>();
+let lastOomKills: number | null = null;
+
+function reportTroubles(m: Metrics) {
+  const i = current();
+  if (!i) return;
+  const now = troubles({ fs: m.fs, psiMemory: m.psi.memory ?? null, oomKills: m.oomKills }, lastOomKills);
+  for (const [key, text] of now) if (!raised.has(key)) activity.toast(`${shortName(i)}: ${text}`);
+  raised = new Set(now.keys());
+  lastOomKills = m.oomKills;
+}
+
+async function endProcess(pid: number, comm: string) {
+  const i = current();
+  if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) return;
+  try {
+    await api(`sessions/${i.id}/kill`, { method: "POST", body: JSON.stringify({ pid }) });
+    setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
+  } catch (e) {
+    setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${(e as Error).message}`, "bad");
+  }
+}
+
+function endButton(pid: number, comm: string): HTMLElement {
+  const b = el("button", { type: "button", className: "close", title: "End this process (SIGTERM)" }, "×");
+  b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
+  b.addEventListener("click", () => void endProcess(pid, comm));
+  return b;
+}
+
 function renderMetrics(m: Metrics) {
+  reportTroubles(m);
   $("telemetry-state").textContent = `live, every ${meta.intervalS}s`;
   const memPct = m.memTotalKiB && m.memUsedKiB !== null ? (100 * m.memUsedKiB) / m.memTotalKiB : null;
   push(hist.cpu, m.cpuPct);
@@ -829,6 +864,7 @@ function renderMetrics(m: Metrics) {
     ["Memory pressure", m.psi.memory === null || m.psi.memory === undefined ? na : `${m.psi.memory}% (10s)`],
     ["I/O pressure", m.psi.io === null || m.psi.io === undefined ? na : `${m.psi.io}% (10s)`],
     ["Disk busy", pct(m.diskBusyPct)],
+    ["TCP retransmits", m.tcpRetransPerS === null ? na : `${Math.round(m.tcpRetransPerS)}/s`],
     ["Packet errors and drops", m.netBadPerS === null ? na : `${Math.round(m.netBadPerS)}/s`],
     ["OOM kills", m.oomKills === null ? na : `${m.oomKills} since boot`],
     ["Uptime", duration(m.uptimeS)],
@@ -848,7 +884,7 @@ function renderMetrics(m: Metrics) {
   );
   $("processes").querySelector("tbody")!.replaceChildren(
     ...m.top.map((p) =>
-      el("tr", {}, el("td", { className: "num" }, String(p.pid)), el("td", {}, p.comm), el("td", { className: "num" }, `${p.cpu}%`), el("td", { className: "num" }, p.mem === null ? na : `${p.mem}%`), el("td", { className: "num" }, duration(p.elapsedS))),
+      el("tr", {}, el("td", { className: "num" }, String(p.pid)), el("td", {}, p.comm), el("td", { className: "num" }, `${p.cpu}%`), el("td", { className: "num" }, p.mem === null ? na : `${p.mem}%`), el("td", { className: "num" }, duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.comm))),
     ),
   );
   $("ifaces").querySelector("tbody")!.replaceChildren(

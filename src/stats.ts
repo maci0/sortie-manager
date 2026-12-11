@@ -9,13 +9,14 @@ const TOP_PROCESSES = 8;
 /** `df` and the /proc/<pid>/stat walk run on the first two samples (process CPU needs two readings), then every Nth. */
 const SLOW_EVERY = 5;
 /** Read each sample, in section order; the PSI files come last because a kernel with PSI off fails the read. */
-const PROC_FILES = ["uptime", "loadavg", "stat", "meminfo", "vmstat", "net/dev", "diskstats", "net/sockstat", "pressure/cpu", "pressure/memory", "pressure/io"].map((f) => `/proc/${f}`);
+const PROC_FILES = ["uptime", "loadavg", "stat", "meminfo", "vmstat", "net/dev", "diskstats", "net/sockstat", "net/snmp", "pressure/cpu", "pressure/memory", "pressure/io"].map((f) => `/proc/${f}`);
 /** Names each file's section (`net/dev` is `netdev`, `pressure/cpu` is `psi_cpu`) and keeps only the lines parsed below. */
 const PROC_FILTER = [
   'FNR==1{s=FILENAME; sub("^/proc/(net/)?","",s); sub("^pressure/","psi_",s); sub("^dev$","netdev",s); print "@@" s}',
   's=="stat"&&!/^(cpu|ctxt )/{next}',
   's=="meminfo"&&!/^(MemTotal|MemAvailable|Cached|SwapTotal|SwapFree):/{next}',
   's=="vmstat"&&!/^oom_kill /{next}',
+  's=="snmp"&&!/^Tcp:/{next}',
   "{print}",
 ].join(" ");
 const MS_PER_S = 1000;
@@ -120,6 +121,8 @@ export type Sample = {
   net: Map<string, { rx: number; tx: number; bad: number }>;
   disk: Map<string, { read: number; written: number; busyMs: number }>;
   tcpInUse: number | null;
+  /** TCP segments sent again since boot (`RetransSegs`). */
+  tcpRetrans: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   /** The last /proc/<pid>/stat walk and the uptime it was read at. */
@@ -180,6 +183,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     net: new Map(),
     disk: new Map(),
     tcpInUse: null,
+    tcpRetrans: null,
     psi: {
       cpu: psiAvg10(s.get("psi_cpu"), "some"),
       memory: psiAvg10(s.get("psi_memory"), "some"),
@@ -215,6 +219,10 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   }
   const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)/);
   if (tcp) sample.tcpInUse = Number(tcp[1]);
+  // /proc/net/snmp gives a line of names and a line of values per protocol.
+  const [names, values] = (s.get("snmp") ?? []).map((l) => l.split(" "));
+  const at = names?.indexOf("RetransSegs") ?? -1;
+  if (at > 0 && values?.[at] !== undefined) sample.tcpRetrans = Number(values[at]);
   const seen = new Set<string>();
   for (const line of (s.get("df") ?? []).slice(1)) {
     const f = line.trim().split(/\s+/);
@@ -263,6 +271,7 @@ export type Metrics = {
   /** OOM kills since boot. */
   oomKills: number | null;
   tcpInUse: number | null;
+  tcpRetransPerS: number | null;
   psi: Record<string, number | null>;
   fs: Sample["fs"];
   top: Sample["top"];
@@ -326,6 +335,7 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     netBadPerS: prev ? sum(bad) : null,
     oomKills: cur.oomKills,
     tcpInUse: cur.tcpInUse,
+    tcpRetransPerS: cur.tcpRetrans === null || !prev || prev.tcpRetrans === null ? null : rate(cur.tcpRetrans, prev.tcpRetrans, dt),
     psi: cur.psi,
     fs: cur.fs,
     top: cur.top,

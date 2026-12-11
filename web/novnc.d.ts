@@ -8,4 +8,7 @@ export declare class RFB extends EventTarget {
   compressionLevel: number;
   disconnect(): void;
   focus(): void;
+  sendCtrlAltDel(): void;
+  clipboardPasteFrom(text: string): void;
+  toBlob(callback: (blob: Blob | null) => void, type?: string): void;
 }

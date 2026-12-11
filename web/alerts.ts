@@ -13,7 +13,7 @@ const TOASTS_MAX = 3;
 const NOTIFY_KEY = "sortie-manager.notify";
 const TITLE = "sortie manager";
 
-/** Events from `prev` to `cur`; `prev` is null before the first poll, which reports nothing. */
+/** Changes from `prev` to `cur`. The first poll (`prev` null) emits nothing. */
 export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEvent[] {
   if (!prev) return [];
   const before = new Map(prev.map((m) => [m.id, m]));
@@ -50,6 +50,22 @@ export function attentionLines(events: FleetEvent[]): string[] {
 type Logged = { at: Date; event: FleetEvent };
 
 /** Owns #activity and #toasts; `select` is called with an id still in the fleet. */
+export const DISK_FULL_PCT = 90;
+export const MEMORY_PRESSURE_PCT = 10;
+export type Health = { fs: { mount: string; sizeKiB: number; usedKiB: number }[]; psiMemory: number | null; oomKills: number | null };
+
+/** What is wrong in one telemetry sample, by a key that stays the same while the condition lasts. */
+export function troubles(m: Health, prevOomKills: number | null): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const f of m.fs) {
+    const pct = f.sizeKiB > 0 ? (100 * f.usedKiB) / f.sizeKiB : 0;
+    if (pct >= DISK_FULL_PCT) out.set(`disk:${f.mount}`, `${f.mount} is ${Math.floor(pct)}% full`);
+  }
+  if (m.psiMemory !== null && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);
+  if (m.oomKills !== null && prevOomKills !== null && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory (${m.oomKills} since boot)`);
+  return out;
+}
+
 export class Activity {
   private prev: FleetEntry[] | null = null;
   private log: Logged[] = [];
@@ -119,7 +135,7 @@ export class Activity {
     );
   }
 
-  private toast(text: string) {
+  toast(text: string) {
     const box = byId("toasts");
     while (box.children.length >= TOASTS_MAX) box.firstElementChild!.remove();
     const t = document.createElement("p");

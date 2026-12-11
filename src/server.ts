@@ -49,6 +49,7 @@ type DesktopData = { kind: "desktop"; id: string; proc?: Subprocess<"pipe", "pip
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
+const PID_MAX = 4194304;
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -308,6 +309,13 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"));
       const output = `${out}${err}`.trimEnd().split("\n").slice(-COMPONENTS_LINES).join("\n").slice(-COMPONENTS_BYTES);
       return json({ ok: code === 0, output });
+    }
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
+      const pid = ((await body(req)) as { pid?: unknown }).pid;
+      // pid 1 is init; the kernel's ceiling for pid_max is 2^22.
+      if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 2 || pid > PID_MAX) return bad(`pid must be an integer from 2 to ${PID_MAX}`);
+      const { err, code } = await sshProbe(id, `kill ${pid}`);
+      return code === 0 ? json({ ok: true }) : bad(err.trim().split("\n").at(-1) || `kill exited ${code}`, 502);
     }
     if (m === "POST" && p.join("/") === "prune") return fromSortie(await sortieJSON(cfg, ["prune"]));
     if (m === "GET" && p.join("/") === "gauntlet") {

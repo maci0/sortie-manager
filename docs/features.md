@@ -16,6 +16,10 @@ Planned features use the named sortie or kernel sources without inferring unavai
 - gauntlet totals from each machine's run journal (`~/.local/state/gauntlet/runs/DAY/RUN.jsonl`, latest run): fleet and per-machine tok/s (live from gauntlet's Prometheus output-token counter, else over reviews finished in the last 10 minutes), tokens, thinking share, reviews by outcome, in flight, lines changed, tokens per agent. Newest 5000 review events per journal; a run whose env file moves gauntlet's state root is reported, not read.
 - Fleet Prometheus page at `/metrics`: every running gauntlet's loopback metrics (port 9464, or the env file's `OTEL_EXPORTER_PROMETHEUS_PORT`) read over `sortie ssh`, labelled `machine` and `repo` (a clashing machine label becomes `exported_*`), with `sortie_manager_scrape_up`.
 - Desktop: `/ws/desktop` pipes raw RFB between the page's noVNC client and the machine's VNC server through `sortie ssh ID` running bash's `/dev/tcp` (port from the server's `-rfbport`, else 5901). Dock tab per machine (keyboard and mouse), start page Desktops card (first eight running machines of the fleet list, view-only, low quality, opened on request). noVNC is served from `/novnc/` as its own modules, not bundled. Seen working on Grok VMs (TigerVNC, no password, loopback); other backends show "no desktop" unless they run a VNC server with `-rfbport` and no password.
+- Desktop tab tools: fullscreen, Ctrl+Alt+Del, send this computer's clipboard text to the machine, save a PNG screenshot.
+- End a process: a button per row of the busiest processes sends SIGTERM through `sortie ssh ID kill PID` (`POST /api/sessions/:id/kill`, pid validated as an integer from 2 to 4194304), after a confirm.
+- TCP retransmits per second from `/proc/net/snmp` (`RetransSegs`).
+- Threshold toasts for the watched machine: a filesystem at 90% or more, memory pressure at 10% or more, a new OOM kill; each once until it clears.
 - Clone: machine action that prefills the launch form (checkout, backend, host, profile).
 - Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/vmstat` (OOM kills), `/proc/net/dev` (throughput, errors and drops), `/proc/diskstats` (throughput, busy time), `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `/proc/<pid>/stat` (busiest processes, CPU as the tick delta between two reads), `/proc/sys/kernel/*`, `/proc/cpuinfo`, `/etc/os-release`. The server parses the raw files; the machine runs only `awk` and `cat` to print them, and `df`, because filesystem usage comes from `statfs(2)` and no `/proc` file reports it. `df` and the process walk run on the first two samples, then every fifth.
 - Terminal tabs: attach, logs, shell, launch, component update.
@@ -33,12 +37,12 @@ Planned features use the named sortie or kernel sources without inferring unavai
 
 - Fleet-wide overview: one stream per running machine at a slower interval, so the topology colours every node by load, not just the selected one.
 - Beyond the 150-sample window, retain each session's samples in `bun:sqlite` for the full run, with CSV export.
-- Per-process detail from `/proc/<pid>/status`, `io` and `fd` counts; a kill button through `sortie ssh`.
+- Per-process detail from `/proc/<pid>/status`, `io` and `fd` counts.
 - cgroup v2 view (`/sys/fs/cgroup/*/cpu.stat`, `memory.current`, `io.stat`) for docker `--image` runs.
-- Network detail: `/proc/net/snmp` retransmits, `ss -s`, and tailcat relay latency (a timed `sortie ssh ID true`).
+- Network detail: tailcat relay latency (a timed `sortie ssh ID true`).
 - GPU telemetry where present (`nvidia-smi --query-gpu`, `/sys/class/drm/*/device/gpu_busy_percent`).
 - Kernel log tail (`dmesg --follow`) and OOM-kill markers on the memory chart (`/proc/vmstat` `oom_kill`).
-- Thresholds that raise a browser notification: disk over 90 %, PSI memory over 10 %, a run that exited (its `exit-code`). Machine state changes already notify.
+- A notification when a run exits (its `exit-code`), and browser notifications (not only toasts) for the disk, memory pressure and OOM thresholds.
 
 ### Fleet and topology
 

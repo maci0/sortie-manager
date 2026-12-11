@@ -18,7 +18,6 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   note.textContent = "connecting";
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
-  target.replaceChildren(screen, note);
   let open = true;
   let rfb: RFB | null = null;
   const ended = (text: string) => {
@@ -26,6 +25,41 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     note.hidden = false;
     note.textContent = text;
   };
+  const tool = (label: string, title: string, run: (client: RFB) => void) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.title = title;
+    b.addEventListener("click", () => rfb && run(rfb));
+    return b;
+  };
+  const refused = document.createElement("span");
+  refused.className = "hint";
+  refused.setAttribute("role", "status");
+  const bar = document.createElement("div");
+  bar.className = "desktop-bar";
+  bar.append(
+    tool("Fullscreen", "Fill the screen with this desktop; Escape leaves", () => void target.requestFullscreen()),
+    tool("Ctrl+Alt+Del", "Send Ctrl+Alt+Del to the machine", (c) => c.sendCtrlAltDel()),
+    tool("Send clipboard", "Copy this computer's clipboard text to the machine's clipboard", (c) => {
+      navigator.clipboard.readText().then(
+        (text) => c.clipboardPasteFrom(text),
+        () => (refused.textContent = "the browser refused to read the clipboard"),
+      );
+    }),
+    tool("Screenshot", "Save the desktop as a PNG", (c) =>
+      c.toBlob((blob) => {
+        if (!blob) return;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `desktop-${id}.png`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+      }, "image/png"),
+    ),
+    refused,
+  );
+  target.replaceChildren(...(thumbnail ? [] : [bar]), screen, note);
   (import(NOVNC_URL) as Promise<{ default: typeof RFB }>).then(
     ({ default: Client }) => {
       if (!open) return;

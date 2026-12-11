@@ -162,3 +162,12 @@ test("noVNC modules are served to the session only, and nothing else under that 
     expect((await fetch(`${base}${p}`, { headers: authed })).status).toBe(404);
   }
 });
+
+test("kill takes one validated pid and reports the machine's refusal", async () => {
+  const kill = (b: unknown) => fetch(`${base}/api/sessions/20261211-122115/kill`, { method: "POST", headers: { ...authed, origin: base }, body: JSON.stringify(b) });
+  for (const pid of [1, 0, -5, 1.5, "4242", "1; rm -rf /", 4194305, undefined]) expect((await kill({ pid })).status).toBe(400);
+  expect(await (await kill({ pid: 4242 })).json()).toEqual({ ok: true });
+  const gone = await kill({ pid: 99 });
+  expect(gone.status).toBe(502);
+  expect(((await gone.json()) as { error: { message: string } }).error.message).toBe("bash: kill: (99) - No such process");
+});

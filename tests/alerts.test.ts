@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attentionLines, diffFleet, fleetTitle, needsAttention, type FleetEntry } from "../web/alerts.ts";
+import { attentionLines, diffFleet, fleetTitle, needsAttention, type FleetEntry, troubles } from "../web/alerts.ts";
 
 const m = (id: string, machine: string): FleetEntry => ({ id, name: `repo-${id}`, machine });
 
@@ -54,4 +54,18 @@ test("up to three attention events toast one each; a larger burst collapses into
 test("the title counts failed machines", () => {
   expect(fleetTitle(0)).toBe("sortie manager");
   expect(fleetTitle(3)).toBe("(3 failed) sortie manager");
+});
+
+test("troubles: a full disk, memory pressure and a new OOM kill, each under a stable key", () => {
+  const fs = [
+    { mount: "/", sizeKiB: 1000, usedKiB: 899 },
+    { mount: "/workspace", sizeKiB: 1000, usedKiB: 900 },
+    { mount: "/empty", sizeKiB: 0, usedKiB: 0 },
+  ];
+  expect([...troubles({ fs, psiMemory: 9.99, oomKills: 3 }, 3)]).toEqual([["disk:/workspace", "/workspace is 90% full"]]);
+  expect([...troubles({ fs: [], psiMemory: 10, oomKills: 4 }, 3)]).toEqual([
+    ["psi", "memory pressure 10%"],
+    ["oom:4", "the kernel killed a process for memory (4 since boot)"],
+  ]);
+  expect(troubles({ fs: [], psiMemory: null, oomKills: 4 }, null).size).toBe(0); // first sample: no earlier count to compare
 });
