@@ -16,7 +16,7 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "../src/profiles.ts";
 
 /** FUZZ_SEED/FUZZ_ITERS parsed once here: anything else (non-numeric, negative, empty) fails loudly instead of silently running zero iterations. */
@@ -85,7 +85,7 @@ test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte
   const rand = rng(SEED);
   let accepted = 0;
   for (let i = 0; i < ITERS; i++) {
-    const parent = mkdtempSync(join(tmpdir(), "sortie-profiles-fuzz-"));
+    const parent = mkdtempSync(join(resolve(tmpdir()), "sortie-profiles-fuzz-"));
     const dir = join(parent, "profiles");
     const name = pick(rand, HOSTILE_NAMES);
     const script = fuzzScript(rand);
@@ -134,7 +134,7 @@ test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte
 test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostile directory, promptly", async () => {
   const rand = rng(SEED ^ 0x9f0f);
   for (let i = 0; i < ITERS; i++) {
-    const parent = mkdtempSync(join(tmpdir(), "sortie-profiles-fuzz-list-"));
+    const parent = mkdtempSync(join(resolve(tmpdir()), "sortie-profiles-fuzz-list-"));
     const dir = join(parent, "profiles");
     const { mkdirSync } = await import("node:fs");
     mkdirSync(dir, { recursive: true });

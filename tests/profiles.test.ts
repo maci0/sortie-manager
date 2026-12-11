@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "../src/profiles.ts";
 
-const dir = () => mkdtempSync(join(tmpdir(), "sortie-profiles-test-"));
+// Resolve tmpdir: a relative TMPDIR otherwise lands beside the checkout (cwd-relative).
+const dir = () => mkdtempSync(join(resolve(tmpdir()), "sortie-profiles-test-"));
 
 test("concurrent saves of one profile all land intact with no tmp leftovers", async () => {
   const d = dir();

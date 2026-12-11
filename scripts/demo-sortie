@@ -194,7 +194,9 @@ case ${1:-} in
     printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"pass","message":"disk ok"},{"name":"network","status":"pass","message":"network ok"}]}'
     ;;
   rm)
-    n=$(index_of "${@: -1}")
+    # Last arg without bash 4.2 negative offsets: macOS ships bash 3.2.
+    for a in "$@"; do last=$a; done
+    n=$(index_of "$last")
     printf '{"run":"released","machine":"%s","machine_error":null}\n' "${states[n]}"
     ;;
   prune)

@@ -200,7 +200,8 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     // HostName is parsed JSON text: a "\ud800" escape inside it is a lone surrogate the
     // line-level clean cannot see, so clean the parsed value (see nomadCards).
     const peers = Object.values(doc.Peer ?? {}).filter((p): p is TailscalePeer => typeof p === "object" && p !== null);
-    const rows = peers.map((p): [string, string] => [typeof p.HostName === "string" && p.HostName ? replaceLoneSurrogates(p.HostName) : "n/a", peerPath(p)]).sort((a, b) => a[0].localeCompare(b[0]));
+    // Codepoint order, not localeCompare: this card is server-rendered, so its row order must not vary with the host locale/ICU.
+    const rows = peers.map((p): [string, string] => [typeof p.HostName === "string" && p.HostName ? replaceLoneSurrogates(p.HostName) : "n/a", peerPath(p)]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
     return rows.length ? { kind: "kv", title: "Tailscale paths", rows } : { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
   } catch {
     // not JSON: tailscale printed an error (stopped daemon, no permission), shown as it came

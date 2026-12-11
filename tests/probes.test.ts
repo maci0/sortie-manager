@@ -94,6 +94,10 @@ test("k0s: tailscale peers show their path, a peer relay ahead of a direct addre
   });
   expect(card("@@processes\n@@kubelet\nok\n@@datadir\n@@tailscale\n@@exit\n@@result\n@@runlog\n@@end\n")).toBeUndefined(); // no tailscaled: no card
   expect(card("@@processes\n@@kubelet\n@@datadir\n@@tailscale\nfailed to connect to local tailscaled\n@@exit\n@@result\n@@runlog\n@@end\n")).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["failed to connect to local tailscaled"] });
+  // Codepoint order, not host-locale order: "Zebra" precedes "apple" on every host.
+  const mixed = JSON.stringify({ Peer: { a: { HostName: "apple", Online: true }, b: { HostName: "Zebra", Online: true } } });
+  const mixedCard = card(`@@tailscale\n${mixed}\n@@end\n`);
+  expect(mixedCard?.kind === "kv" ? mixedCard.rows.map((r) => r[0]) : []).toEqual(["Zebra", "apple"]);
 });
 
 test("the tailscale probe calls the client beside the running tailscaled with its socket, and nothing without one", async () => {

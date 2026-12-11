@@ -93,8 +93,8 @@ test("parseSchema fails loudly without a launch command or its enums", () => {
 test("an NFD-spelled existing directory (macOS form) resolves to the on-disk NFC path", async () => {
   const { mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const nfc = mkdtempSync(join(tmpdir(), "caf\u00e9-")); // created from the NFD spelling on disk as NFC bytes on Linux
+  const { join, resolve } = await import("node:path");
+  const nfc = mkdtempSync(join(resolve(tmpdir()), "caf\u00e9-")); // created from the NFD spelling on disk as NFC bytes on Linux
   const nfd = nfc.normalize("NFD");
   expect(nfd).not.toBe(nfc);
   const { cwd } = launchArgv({ dir: nfd, profile: "shell" }, runSchema);
@@ -104,8 +104,8 @@ test("an NFD-spelled existing directory (macOS form) resolves to the on-disk NFC
 test("an NFC-spelled dir for an NFD-on-disk directory resolves to the NFD form", async () => {
   const { mkdirSync, readdirSync, mkdtempSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const { join } = await import("node:path");
-  const base = mkdtempSync(join(tmpdir(), "nfd-disk-"));
+  const { join, resolve } = await import("node:path");
+  const base = mkdtempSync(join(resolve(tmpdir()), "nfd-disk-"));
   const onDisk = join(base.normalize("NFD"), "sub-cafe\u0301"); // NFD bytes on disk, as APFS stores them
   mkdirSync(onDisk, { recursive: true });
   expect(readdirSync(base)).toEqual([onDisk.slice(base.length + 1)]);
