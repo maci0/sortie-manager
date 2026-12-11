@@ -95,10 +95,12 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
  * shaders via WebGL/WebGPU programs, not JS eval.
  */
 function cspFor(port: number): string {
-  // The bound port, plus the default 7777: a page served under the default listener stays
-  // socket-capable even when this process bound elsewhere (loopback-only either way).
-  const ports = port === 7777 ? [7777] : [port, 7777];
-  const wsHosts = ports.flatMap((p) => [`ws://127.0.0.1:${p}`, `ws://localhost:${p}`, `ws://[::1]:${p}`]).join(" ");
+  // This server's bound port only: a page is served by one listener, and its sockets
+  // (`location.origin`-derived) target that same port. Naming a second port this process
+  // does not own would let page code socket to whatever else listens there on loopback
+  // with the page's ambient authority, for no functional gain: `'self'` covers fetch
+  // but not the `ws://` URLs, so the bound port must be listed, and only it.
+  const wsHosts = [`ws://127.0.0.1:${port}`, `ws://localhost:${port}`, `ws://[::1]:${port}`].join(" ");
   return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 }
 /** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. */

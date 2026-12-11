@@ -252,6 +252,33 @@ test(".gitignore covers .env variants and exempts the committed config template"
   expect(read("config.example")).toContain("SORTIE_MANAGER_PORT=");
 });
 
+// config.example is a copy-the-lines template, so its values must be loadable
+// verbatim (placeholders for paths aside) and must state the code defaults:
+// a template value the validator rejects, or one README and the code disagree
+// on, leaves the operator configuring from memory instead of the file.
+test("config.example matches the documented defaults and loads", async () => {
+  const template = read("config.example");
+  const env: Record<string, string> = {};
+  for (const line of template.split("\n")) {
+    const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
+    if (m) env[m[1]!] = m[2]!;
+  }
+  const { loadConfig } = await import("../src/config.ts");
+  const cfg = loadConfig(env);
+  expect(cfg.port).toBe(7777);
+  expect(cfg.sortie).toBe("sortie");
+  expect(cfg.intervalS).toBe(2);
+  expect(cfg.profilesDir).toBe("/home/you/.config/sortie-manager/profiles");
+  // The template names every runtime key loadConfig accepts, and no other
+  // SORTIE_MANAGER_* key: a key added to the validator without the template
+  // (or the reverse) is exactly the drift the README table guards against.
+  expect(template).toContain("SORTIE_MANAGER_PORT=");
+  expect(template).toContain("SORTIE_MANAGER_SORTIE=");
+  expect(template).toContain("SORTIE_MANAGER_INTERVAL=");
+  expect(template).toContain("SORTIE_MANAGER_PROFILES_DIR=");
+  expect(template).toContain("XDG_CONFIG_HOME=");
+});
+
 // Reproducibility: Bun's chunk hash is path-dependent (same source from a
 // different checkout gets different chunk names and a different bare-hash
 // preload table), so buildPage renames every chunk to a content hash over

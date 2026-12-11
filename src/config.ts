@@ -94,6 +94,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     if (k.startsWith("SORTIE_MANAGER_") && !KNOWN_KEYS.has(k) && trimmed(env[k]) !== undefined) {
       throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort().join(", ")})`);
     }
+    // Env names are case-sensitive and these keys are SCREAMING_SNAKE_CASE: a
+    // lower- or mixed-case spelling (`sortie_manager_port=9999` in a hand-written
+    // .env) matches no known key above and would otherwise be silently ignored
+    // while the server runs on defaults the operator thinks they overrode.
+    if (!k.startsWith("SORTIE_MANAGER_") && k.toUpperCase().startsWith("SORTIE_MANAGER_") && trimmed(env[k]) !== undefined) {
+      throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort().join(", ")}; variable names are case-sensitive)`);
+    }
   }
   // XDG_CONFIG_HOME only relocates the default profiles dir: validate it only when that default
   // is actually used, so an explicit SORTIE_MANAGER_PROFILES_DIR cannot be blocked by it.

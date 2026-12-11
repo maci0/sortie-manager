@@ -50,8 +50,8 @@ moving to a current release. There is no backport promise.
 - "Documents, API JSON, and assets carry CSP/security headers" —
   `securityHeaders(port)` in `src/server.ts` (`default-src 'none'`,
   `script-src 'self'`, loopback-only `connect-src` at this server's bound port —
-  `ws://127.0.0.1:<port>`/`ws://localhost:<port>`/`ws://[::1]:<port>` (7777 by default, and
-  7777 additionally when bound elsewhere), never a wildcard, `nosniff`, `DENY`,
+  `ws://127.0.0.1:<port>`/`ws://localhost:<port>`/`ws://[::1]:<port>` at this server's
+  bound port only (7777 by default), never a wildcard or another port, `nosniff`, `DENY`,
   `no-referrer`) on documents/API/assets (unknown endpoints and 503s included), and on
   the `POST /login` reply and its errors. The bare `GET /login` page alone carries a
   relaxed CSP (`loginHeaders`/`LOGIN_HEADERS`,

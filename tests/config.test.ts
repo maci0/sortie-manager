@@ -92,6 +92,19 @@ test("loadConfig rejects an unknown SORTIE_MANAGER_* key instead of silently ign
   expect(loadConfig({ SORTIE_MANAGER_UNKNOWN: undefined }).port).toBe(7777);
 });
 
+test("loadConfig rejects a case-variant of a known key instead of silently ignoring it", () => {
+  // Env names are case-sensitive: `sortie_manager_port=9999` in a hand-written
+  // .env matches no known key and used to leave the port at the 7777 default
+  // while the operator believed they overrode it.
+  for (const k of ["sortie_manager_port", "Sortie_Manager_Port", "SORTIE_MANAGER_port"]) {
+    expect(() => loadConfig({ [k]: "9999" })).toThrow("is not a known configuration variable");
+    expect(() => loadConfig({ [k]: "9999" })).toThrow(k);
+  }
+  // An empty case-variant counts as unset, like every other variable.
+  expect(loadConfig({ sortie_manager_port: "  " }).port).toBe(7777);
+  expect(loadConfig({ sortie_manager_port: undefined }).port).toBe(7777);
+});
+
 test("loadConfig validates XDG_CONFIG_HOME only when the default profiles dir uses it", () => {
   expect(loadConfig({ XDG_CONFIG_HOME: "relative", SORTIE_MANAGER_PROFILES_DIR: "/abs/profiles" }).profilesDir).toBe("/abs/profiles");
   expect(() => loadConfig({ XDG_CONFIG_HOME: "relative" })).toThrow("XDG_CONFIG_HOME must be an absolute path");

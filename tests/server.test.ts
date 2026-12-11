@@ -997,6 +997,10 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   const boundPort = new URL(base).port;
   expect(csp).toContain(`ws://127.0.0.1:${boundPort}`);
   expect(csp).toContain(`ws://localhost:${boundPort}`);
+  // The allowlist names this server's bound port only, never the default 7777
+  // this process does not own (nor a wildcard): a page served here has no
+  // socket business with another loopback listener.
+  if (boundPort !== "7777") expect(csp).not.toContain("ws://127.0.0.1:7777");
   expect(csp).not.toContain("127.0.0.1:*");
   expect(csp).not.toContain("wss:");
   const apiRes = await fetch(`${base}/api/meta`, { headers: authed });
