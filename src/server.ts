@@ -2,7 +2,7 @@ import type { Server, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { assetResponse as assetResponseBase, IMMUTABLE_CC, NOVNC_CC } from "./assets.ts";
+import { assetResponse as assetResponseBase, IMMUTABLE_CC, NOVNC_CC, type AssetCache } from "./assets.ts";
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
@@ -266,6 +266,7 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
 
 export function startServer(cfg: Config, schema: Schema, token: string, reg: Registry = new Registry()): Server<WSData> {
   registry = reg;
+  const assetCache: AssetCache = new Map();
   // Cache lifetimes and token-rate spans measure elapsed time, so the default clock is monotonic:
   // a wall-clock step (NTP, suspend, manual fix) would stretch a 45 s journal TTL by the step, or void it.
   const now = cfg.now ?? (() => performance.now());
@@ -422,8 +423,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     return !!c && safeEqual(c, token);
   }
 
-  async function assetResponse(req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
-    const res = await assetResponseBase(req, bytes, contentType, cacheControl, level, key);
+  async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
+    const res = await assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key);
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
     return res;
   }
@@ -653,14 +654,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         const no = denied(req, false);
         if (no) return no;
         const html = await pageHtml();
-        return assetResponse(req, new TextEncoder().encode(html), "text/html; charset=utf-8", "no-cache", 6, "document");
+        return assetResponse(assetCache, req, new TextEncoder().encode(html), "text/html; charset=utf-8", "no-cache", 6, "document");
       }
       if (req.method === "GET" && url.pathname === "/xterm.css") {
         const no = denied(req, false);
         if (no) return no;
         try {
           const css = readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
-          return assetResponse(req, css, "text/css; charset=utf-8", "public, max-age=31536000", 9, "xterm.css");
+          return assetResponse(assetCache, req, css, "text/css; charset=utf-8", "public, max-age=31536000", 9, "xterm.css");
         } catch {
           return bad("not found", 404);
         }
@@ -672,14 +673,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         const bytes = (await pageAssets()).get(name) ?? fontFile(url.pathname);
         if (!bytes) return bad("not found", 404);
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
-        return assetResponse(req, bytes, type, IMMUTABLE_CC, 9, name);
+        return assetResponse(assetCache, req, bytes, type, IMMUTABLE_CC, 9, name);
       }
       if (req.method === "GET" && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
         if (no) return no;
         const bytes = fontFile(url.pathname);
         if (!bytes) return bad("not found", 404);
-        return assetResponse(req, bytes, "font/woff2", IMMUTABLE_CC, 9, url.pathname);
+        return assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, url.pathname);
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
@@ -689,7 +690,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         const file = Bun.file(`${NOVNC_ROOT}/${novnc[1]}`);
         if (!(await file.exists())) return bad("not found", 404);
         const version = readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
-        return assetResponse(req, await file.bytes(), "text/javascript; charset=utf-8", NOVNC_CC, 9, `novnc@${version}:${novnc[1]}`);
+        return assetResponse(assetCache, req, await file.bytes(), "text/javascript; charset=utf-8", NOVNC_CC, 9, `novnc@${version}:${novnc[1]}`);
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);
@@ -765,9 +766,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
           if (!c) {
             c = new Collector(cfg, d.id);
             collectors.set(d.id, c);
-            c.start();
           }
+          // Subscribe before start(): a spawn failure broadcasts `down` and schedules
+          // its retry only to current subscribers, so the first watcher must already be in.
+          const first = c.subs.size === 0;
           c.subs.add(ws);
+          if (first) c.start();
           if (c.info) ws.send(JSON.stringify({ t: "info", info: c.info }));
           if (c.last) ws.send(JSON.stringify({ t: "m", m: c.last }));
           return;
@@ -862,11 +866,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       close(ws) {
         const d = ws.data;
         if (d.kind === "stats") {
+          // Only the collector this socket subscribed to: a release may have
+          // replaced it with a fresh one a new watcher is already using.
           const c = collectors.get(d.id);
-          c?.subs.delete(ws);
-          if (c && c.subs.size === 0) {
-            c.stop();
-            collectors.delete(d.id);
+          if (c && c.subs.has(ws)) {
+            c.subs.delete(ws);
+            if (c.subs.size === 0) {
+              c.stop();
+              if (collectors.get(d.id) === c) collectors.delete(d.id);
+            }
           }
           return;
         }

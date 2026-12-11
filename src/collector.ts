@@ -66,7 +66,7 @@ export class Collector {
       // A spawn failure must not crash open(), which has already registered the watcher.
       logLine("error", "telemetry spawn failed", { id: this.id, ...errFields(e) });
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${(e as Error).message}`, retryMs: STATS_RETRY_MS });
-      if (this.subs.size && !this.stopped) this.retry = setTimeout(() => this.subs.size && this.start(), STATS_RETRY_MS);
+      if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       return;
     }
     this.proc = proc;

@@ -11,8 +11,9 @@ export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
 export const NOVNC_CC = "public, max-age=31536000";
 
 /** Precompressed variants of one asset, built once and served per encoding. */
-type Encoded = { etag: string; byEncoding: Map<string, Uint8Array> };
-const encodedCache = new Map<string, Encoded>();
+export type Encoded = { etag: string; byEncoding: Map<string, Uint8Array> };
+/** Per-server cache (AGENTS: per-server state lives in `startServer`); two servers in one process never share a stale variant. */
+export type AssetCache = Map<string, Encoded>;
 /** Above this, compression pays for its CPU; below it, the handshake costs more than the bytes saved. */
 const COMPRESS_MIN_BYTES = 1024;
 
@@ -48,8 +49,8 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
 }
 
 /** One asset's precompressed variants; brotli is compressed once on first ask (its API is async) and then cached. */
-async function encoded(key: string, bytes: Uint8Array, level: number): Promise<Encoded> {
-  const hit = encodedCache.get(key);
+async function encoded(cache: AssetCache, key: string, bytes: Uint8Array, level: number): Promise<Encoded> {
+  const hit = cache.get(key);
   if (hit) return hit;
   const byEncoding = new Map<string, Uint8Array>([["identity", bytes]]);
   for (const enc of ["gzip", "zstd"]) {
@@ -69,14 +70,14 @@ async function encoded(key: string, bytes: Uint8Array, level: number): Promise<E
     // No brotli here: gzip and zstd still cover the clients that accept them.
   }
   const entry: Encoded = { etag: etagOf(bytes), byEncoding };
-  encodedCache.set(key, entry);
+  cache.set(key, entry);
   return entry;
 }
 
 /** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets, 6 for the document. */
-export async function assetResponse(req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
+export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
   const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !contentType.startsWith("font/");
-  const entry = compressible ? await encoded(key, bytes, level) : null;
+  const entry = compressible ? await encoded(cache, key, bytes, level) : null;
   const headers = new Headers({ "content-type": contentType, "cache-control": cacheControl });
   if (compressible) headers.set("vary", "Accept-Encoding");
   if (entry) headers.set("etag", entry.etag);
