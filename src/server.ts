@@ -297,7 +297,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       reg.sshEnd(outcome, (performance.now() - started) / 1000);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: lastLines(err, 1).slice(-500) || null });
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: tailChars(lastLines(err, 1), 500) || null });
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       reg.sshEnd("error", (performance.now() - started) / 1000);
@@ -838,7 +838,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
           d.proc = vnc;
           let stderr = "";
           void (async () => {
-            for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream())) stderr = tailChars(stderr + chunk, STDERR_KEEP);
+            for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
           })().catch((e) => logLine("error", "desktop stderr read failed", { id: d.id, ...errFields(e) }));
           void (async () => {
             try {
@@ -851,7 +851,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
             const code = await vnc.exited;
             const last = lastLines(stderr, 1);
-            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, exitCode: code, stderr: last.slice(-500) || null });
+            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, exitCode: code, stderr: tailChars(last, 500) || null });
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;

@@ -194,7 +194,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + r.linesAdded;
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + r.linesRemoved;
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
-      const t = (f.byAgent[agent.normalize("NFC")] ??= { reviews: 0, tokens: 0 });
+      const t = (f.byAgent[replaceLoneSurrogates(agent.normalize("NFC"))] ??= { reviews: 0, tokens: 0 });
       t.reviews += finiteNum(a?.reviews);
       t.tokens += finiteNum(a?.tokens);
     }

@@ -49,6 +49,8 @@ function windowStart(s: string, at: number, margin: number): number {
   return start > 0 && c >= 0xdc00 && c <= 0xdfff ? start + 1 : start;
 }
 
+const WINDOW = 4096;
+
 /** Largest grapheme boundary at or before `end`, so `s.slice(0, bound)` splits no cluster or pair. */
 function headBound(s: string, end: number): number {
   if (end <= 0) return 0;
@@ -57,11 +59,29 @@ function headBound(s: string, end: number): number {
     const c = s.charCodeAt(end - 1);
     return c >= 0xd800 && c <= 0xdbff ? end - 1 : end;
   }
-  const from = windowStart(s, end, 4096);
-  for (const { index, segment } of graphemes.segment(s.slice(from, Math.min(s.length, end + 4096)))) {
+  // Window first (O(margin) on an 8 MB tail). If the cut lands in the window's
+  // first segment and that segment still overruns the cut, the real cluster may
+  // start before the window (a >WINDOW cluster), so re-segment from the start;
+  // the first segment's own boundary is only trusted when it starts the window.
+  const from = windowStart(s, end, WINDOW);
+  // Escalate when the cut's containing segment is one of the window's first two
+  // (a mid-cluster window start segments a ZWJ fragment first).
+  let segN = 0;
+  for (const { index, segment } of graphemes.segment(s.slice(from, Math.min(s.length, end + WINDOW)))) {
     const idx = from + index;
-    if (end < idx + segment.length) return idx; // the cut lands inside this cluster: drop it whole
+    if (end < idx + segment.length) {
+      if (segN <= 1 && from > 0) {
+        let bound = from;
+        for (const seg of graphemes.segment(s)) {
+          if (end < seg.index + seg.segment.length) return seg.index;
+          bound = seg.index + seg.segment.length;
+        }
+        return bound;
+      }
+      return idx; // the cut lands inside this cluster: drop it whole
+    }
     if (end === idx + segment.length) return end;
+    segN++;
   }
   return end;
 }
@@ -74,10 +94,21 @@ function tailBound(s: string, start: number): number {
     const c = s.charCodeAt(start);
     return c >= 0xdc00 && c <= 0xdfff ? start + 1 : start;
   }
-  const from = windowStart(s, start, 4096);
+  const from = windowStart(s, start, WINDOW);
+  let segN = 0;
   for (const { index, segment } of graphemes.segment(s.slice(from))) {
     const idx = from + index;
-    if (start < idx + segment.length) return start <= idx ? idx : idx + segment.length;
+    if (start < idx + segment.length) {
+      // Same >WINDOW-cluster escalation as headBound (first two segments: see there).
+      if (segN <= 1 && from > 0) {
+        for (const seg of graphemes.segment(s)) {
+          if (start < seg.index + seg.segment.length) return start <= seg.index ? seg.index : seg.index + seg.segment.length;
+        }
+        return s.length;
+      }
+      return start <= idx ? idx : idx + segment.length;
+    }
+    segN++;
   }
   return s.length;
 }

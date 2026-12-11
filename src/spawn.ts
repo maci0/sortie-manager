@@ -43,7 +43,7 @@ export async function collectOutput(
   const read = async (stream: ReadableStream<Uint8Array> | null, cap: number): Promise<string> => {
     if (!stream) return "";
     const reader = stream.getReader();
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder("utf-8");
     let text = "";
     let kept = 0;
     try {

@@ -75,7 +75,7 @@ export class Collector {
     let stderr = "";
     void (async () => {
       try {
-        for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) stderr = tailChars(stderr + chunk, STDERR_KEEP);
+        for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
         if (this.proc === proc) console.error(`sortie-manager: telemetry stderr for ${this.id}:`, e);
@@ -84,11 +84,11 @@ export class Collector {
     void (async () => {
       let buf = "";
       try {
-        for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
+        for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream("utf-8"))) {
           if (this.proc !== proc) return; // superseded or stopped: a stale stream must not overwrite fresh state
           const { frames, rest } = splitFrames(buf + chunk);
           // A stream that never frames (a login banner, a hung ssh) must not buffer without bound.
-          buf = rest.length > FRAME_TAIL_KEEP ? rest.slice(-FRAME_TAIL_KEEP) : rest;
+          buf = rest.length > FRAME_TAIL_KEEP ? tailChars(rest, FRAME_TAIL_KEEP) : rest;
           for (const f of frames) {
             const info = parseInfo(f);
             if (info) {
@@ -114,8 +114,8 @@ export class Collector {
       // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
       if (this.proc === proc) this.proc = null;
       else return;
-      const tail = stderr.trim().split("\n").slice(-3).join("\n");
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: tail.slice(-STDERR_KEEP) || null });
+      const tail = tailChars(stderr.trim().split("\n").slice(-3).join("\n"), STDERR_KEEP);
+      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: tail || null });
       this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       this.retry = setTimeout(() => {

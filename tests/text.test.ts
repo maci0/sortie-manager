@@ -29,6 +29,29 @@ test("cuts never split a grapheme cluster, only drop the partial cluster whole",
   expect(truncateUtf8("ab", -1)).toBe("");
 });
 
+test("cuts never split a cluster longer than the scan window", () => {
+  // One grapheme of 6001 units: a 4096-unit window starting inside it must not
+  // mistake the window's remainder for a whole cluster at the cut.
+  const huge = "a" + "\u0301".repeat(6000);
+  expect(headChars(huge + "hello", 6000)).toBe(""); // inside the cluster: dropped whole
+  expect(headChars(huge + "hello", 6001)).toBe(huge);
+  expect(headChars(huge + "hello", 6002)).toBe(huge + "h");
+  expect(tailChars("hello" + huge, 6000)).toBe(""); // cut inside the cluster
+  expect(tailChars("hello" + huge, 6001)).toBe(huge);
+  expect(tailChars("hello" + huge, 6002)).toBe("o" + huge);
+  // A ZWJ chain longer than the window, with astral characters before it:
+  // the window can start mid-chain (on a ZWJ fragment), still one cluster.
+  const chain = "\u{1F468}\u200D".repeat(3000) + "\u{1F469}";
+  expect(headChars(chain + "tail", 5000)).toBe("");
+  expect(headChars(chain + "tail", chain.length)).toBe(chain);
+  expect(tailChars("tail" + chain, 5000)).toBe("");
+  expect(tailChars("tail" + chain, chain.length)).toBe(chain);
+  // Astral run before a huge cluster: the cut lands among the astral pairs.
+  const astral = "\u{1F600}".repeat(3000) + huge + "hello";
+  expect(headChars(astral, 4134).length).toBe(4134); // even boundary between pairs
+  expect(headChars(astral, 4133).length).toBe(4132); // odd cut drops the split pair
+});
+
 test("lone surrogates are detected and replaced, never passed through a cut unchanged", () => {
   expect(hasLoneSurrogate("\ud800")).toBe(true);
   expect(hasLoneSurrogate("\udc00")).toBe(true);

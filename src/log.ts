@@ -137,7 +137,7 @@ export class Registry {
   }
 
   private static esc(v: string): string {
-    return v.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n");
+    return v.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
   }
 
   private histLines(name: string, labels: string, h: { buckets: number[]; sum: number; count: number }): string[] {
