@@ -66,3 +66,51 @@ test("pickMachine grid test stays exact against the per-machine half-cell form",
     expect(pickMachine(L, x, y)).toBe(ref);
   }
 });
+
+/** Pre-cut dense layout: block/height closures re-run per probe cell, names carries the
+ *  loop index. Kept as reference for the hoisted form; arithmetic verbatim, only loop shape differs. */
+function refGridded(g: Graph, w: number, h: number) {
+  const names = [...new Set(g.machines.map((m) => m.backend))].sort();
+  const byBackend = groupByBackend(g.machines);
+  const groups = names.map((n) => byBackend.get(n) ?? []);
+  const machines = new Map<string, { x: number; y: number }>();
+  const backends = new Map<string, { x: number; y: number }>();
+  const room = h - 2 * 24;
+  const gx = 70 + 400;
+  const gw = Math.max(6, w - 20 - gx);
+  const gaps = (groups.length - 1) * 8;
+  const minBlock = Math.min(22, (room - gaps) / groups.length);
+  let cell = 34;
+  let cols = 1;
+  const block = (ms: { length: number }) => Math.max(minBlock, Math.ceil(ms.length / cols) * cell);
+  const height = () => groups.reduce((sum, ms) => sum + block(ms), gaps);
+  for (; ; cell--) {
+    cols = Math.max(1, Math.floor(gw / cell));
+    if (cell <= 6 || height() <= room + 0.5) break;
+  }
+  let y = Math.max(24, h / 2 - height() / 2);
+  groups.forEach((ms, n) => {
+    const top = y + (block(ms) - Math.ceil(ms.length / cols) * cell) / 2;
+    ms.forEach((m, k) => machines.set(m.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 }));
+    backends.set(names[n] ?? "", { x: gx - 22, y: y + block(ms) / 2 });
+    y += block(ms) + 8;
+  });
+  return { machines, backends, cell };
+}
+
+test("dense grid layout stays bit-exact against the closure form", () => {
+  const cases: [Graph, number, number][] = [
+    [fleet(200, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
+    [fleet(100, (i) => `b${i % 7}`), 640, 300],
+    [fleet(50, (i) => (i % 2 ? "agy" : "provider")), 500, 240],
+    [fleet(12, (i) => `h${i % 4}`), 900, 120],
+  ];
+  for (const [g, w, h] of cases) {
+    const L = layout(g, w, h);
+    expect(L.cell).not.toBeNull();
+    const ref = refGridded(g, w, h);
+    expect(L.cell).toBe(ref.cell);
+    expect([...L.machines]).toEqual([...ref.machines]);
+    expect([...L.backends]).toEqual([...ref.backends]);
+  }
+});

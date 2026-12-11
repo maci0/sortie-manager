@@ -1,5 +1,5 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
@@ -204,6 +204,7 @@ export class PotatoScope implements ScopeView {
           continue;
         }
         const chartMax = chart.max;
+        const xs = warpRow(n); // one warp per sample per draw; both strokes below share it
         // Two strokes, wide and faint under thin and bright, stand in for the GPU glow.
         for (const [width, alpha] of [[5, 0.18], [1.5, 1]] as const) {
           ctx.strokeStyle = s.color;
@@ -220,7 +221,7 @@ export class PotatoScope implements ScopeView {
               pen = false; // a gap stays a gap; a non-finite sample would put the pen at NaN and vanish the rest of the stroke
               continue;
             }
-            const x = x0 + cw * warpX(j, n);
+            const x = x0 + cw * xs[j]!;
             const y = y0 + ch - (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax;
             if (pen) ctx.lineTo(x, y);
             else ctx.moveTo(x, y);

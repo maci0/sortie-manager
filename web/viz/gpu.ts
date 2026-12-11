@@ -24,7 +24,7 @@ import {
 } from "three/webgpu";
 import { abs, color, exp, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -357,6 +357,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
         const n = s.values.length;
         const chartMax = chart.max;
         const ageDenom = Math.max(n - 1, 1);
+        const xs = warpRow(n);
         let run: TracePoint[] = [];
         const flush = () => {
           if (run.length === 1) {
@@ -378,7 +379,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
             continue;
           }
           const u = j / ageDenom; // true age for the shader's old-to-new fade
-          run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax, u });
+          run.push({ x: x0 + cw * xs[j]!, y: y0 + (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax, u });
         }
         flush();
       }

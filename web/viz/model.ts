@@ -144,7 +144,7 @@ export function layout(g: Graph, w: number, h: number): Layout {
         sum += y;
         k++;
       }
-      backends.set(names[n] ?? "", { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
+      backends.set(names[n]!, { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
     }
     return { local, backends, machines, cell: null };
   }
@@ -154,19 +154,31 @@ export function layout(g: Graph, w: number, h: number): Layout {
   const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / groups.length); // many hubs in a short panel share what there is
   let cell = MAX_CELL_PX;
   let cols = 1;
-  const block = (ms: MachineNode[]) => Math.max(minBlock, Math.ceil(ms.length / cols) * cell);
-  const height = () => groups.reduce((sum, ms) => sum + block(ms), gaps);
+  // Per-group lengths are frame-constant: reused across the <=28 probe cells instead of
+  // re-reading `ms.length` through a closure per group per cell. Expressions verbatim:
+  // `Math.ceil(len / cols) * cell`, then the same left-to-right sum seeded with `gaps`.
+  const lengths = groups.map((ms) => ms.length);
+  const blocks = new Array<number>(groups.length);
+  let height = gaps;
   for (; ; cell--) {
     cols = Math.max(1, Math.floor(gw / cell));
-    if (cell <= MIN_CELL_PX || height() <= room + 0.5) break;
+    height = gaps;
+    for (let n = 0; n < groups.length; n++) {
+      const b = Math.max(minBlock, Math.ceil(lengths[n]! / cols) * cell);
+      blocks[n] = b;
+      height += b;
+    }
+    if (cell <= MIN_CELL_PX || height <= room + 0.5) break;
   }
-  let y = Math.max(PAD_Y_PX, h / 2 - height() / 2);
-  groups.forEach((ms, n) => {
-    const top = y + (block(ms) - Math.ceil(ms.length / cols) * cell) / 2; // centre dots in short blocks
-    ms.forEach((m, k) => machines.set(m.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 }));
-    backends.set(names[n] ?? "", { x: gx - GRID_HUB_GAP_PX, y: y + block(ms) / 2 });
-    y += block(ms) + GROUP_GAP_PX;
-  });
+  let y = Math.max(PAD_Y_PX, h / 2 - height / 2);
+  for (let n = 0; n < groups.length; n++) {
+    const ms = groups[n]!;
+    const b = blocks[n]!;
+    const top = y + (b - Math.ceil(lengths[n]! / cols) * cell) / 2; // centre dots in short blocks
+    for (let k = 0; k < ms.length; k++) machines.set(ms[k]!.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 });
+    backends.set(names[n]!, { x: gx - GRID_HUB_GAP_PX, y: y + b / 2 });
+    y += b + GROUP_GAP_PX;
+  }
   return { local, backends, machines, cell };
 }
 
@@ -257,6 +269,17 @@ export function warpX(j: number, n: number): number {
   const age = Math.min(1, Math.max(0, (n - 1 - j) / (n - 1))); // 0 at the newest sample, 1 at the oldest
   if (!Number.isFinite(age)) return 1;
   return 1 - Math.log1p(SCOPE_TIME_WARP * age) / WARP_DENOMINATOR;
+}
+
+/**
+ * Warped x for every sample of one series, computed once per draw. Both scope renderers
+ * place samples through `warpX`; potato strokes each series twice (wide under thin), so
+ * the per-sample call, its log1p, and its guards ran twice per sample per draw.
+ */
+export function warpRow(n: number): number[] {
+  const row = new Array<number>(n);
+  for (let j = 0; j < n; j++) row[j] = warpX(j, n);
+  return row;
 }
 
 export type Series = { label: string; color: string; values: (number | null)[] };

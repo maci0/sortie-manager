@@ -88,3 +88,12 @@ test("autoscale and link survive non-finite samples and steps", async () => {
   expect(pts).toHaveLength(2);
   expect(pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
 });
+
+test("warpRow is bit-exact against warpX per sample", async () => {
+  const { warpRow } = await import("../web/viz/model.ts");
+  for (const n of [0, 1, 2, 3, 30, HISTORY]) {
+    const row = warpRow(n);
+    expect(row).toHaveLength(n);
+    for (let j = 0; j < n; j++) expect(row[j]).toBe(warpX(j, n));
+  }
+});

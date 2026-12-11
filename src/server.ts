@@ -422,16 +422,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const entry: { at: number; answer: Promise<V>; settled?: boolean } = { at: now(), answer: undefined as unknown as Promise<V> };
     const current = () => cache.get(key) === entry;
     cache.set(key, entry);
+    // The TTL runs from when the probe started (entry.at above), not from completion: callers
+    // space their probes by it, and the token-rate span is measured between completion stamps
+    // recorded inside `scrape`, so a completion-based TTL would let a slow probe stretch the
+    // spacing past the span. The `settled` flag still lets an in-flight probe outlive its TTL.
     entry.answer = make(current).then(
       (v) => {
         entry.settled = true;
-        entry.at = now(); // TTL runs from completion: a slow answer is fresh when it lands.
         if (evict(v) && current()) cache.delete(key);
         return v;
       },
       (e: unknown) => {
         entry.settled = true;
-        entry.at = now();
         if (current()) cache.delete(key);
         throw e;
       },
