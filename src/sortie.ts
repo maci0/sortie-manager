@@ -1,10 +1,13 @@
 import type { Config } from "./config.ts";
+import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
 import { headChars, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
 const CALL_TIMEOUT_MS = 10 * 60_000;
 const STDERR_TAIL_BYTES = 4096;
 const PROTOCOL_PREVIEW_CHARS = 200;
+/** Kept stdout per call. `ls`/`schema` answers are a few KB; a larger answer is not a document this server can use. */
+const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
 
 export type SortieOk = { ok: true; data: unknown };
 export type SortieErr = { ok: false; kind: string; message: string; exitCode: number };
@@ -41,16 +44,15 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      timeout: CALL_TIMEOUT_MS,
+      ...GROUP_SPAWN,
     });
   } catch (e) {
     return { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
   }
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
+  const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs: CALL_TIMEOUT_MS, maxBytes: STDOUT_KEEP_BYTES });
+  if (timedOut) {
+    return { ok: false, kind: "error", message: `sortie timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 };
+  }
   if (exitCode !== 0) return parseSortieError(stderr, exitCode);
   try {
     return { ok: true, data: JSON.parse(stdout) as unknown };

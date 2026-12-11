@@ -7,6 +7,7 @@ import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { copyCount, launchCopies } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
+import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
@@ -21,7 +22,11 @@ const TOKEN_BYTES = 32;
 const STATS_RETRY_MS = 5_000;
 /** Upper bound on one ssh probe; the remote scripts' own curls carry shorter deadlines. */
 const SSH_PROBE_TIMEOUT_MS = 60_000;
+/** Kept output per probe. The scrape script caps its page at 2 MB remotely; a journal's 5,000 tail events are the largest answer. */
+const SSH_STDOUT_KEEP_BYTES = 8 * 1024 * 1024;
 const STDERR_KEEP = 2048;
+/** A telemetry frame with no `@@end` yet may hold at most this much split tail; past it the stream is not the collector's and is dropped. */
+const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
 const MAX_DIM = 1000;
@@ -209,6 +214,7 @@ class Collector {
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
+        ...GROUP_SPAWN,
       });
     } catch (e) {
       // A spawn failure must not crash open(), which has already registered the watcher.
@@ -234,7 +240,8 @@ class Collector {
         for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
           if (this.proc !== proc) return; // superseded or stopped: a stale stream must not overwrite fresh state
           const { frames, rest } = splitFrames(buf + chunk);
-          buf = rest;
+          // A stream that never frames (a login banner, a hung ssh) must not buffer without bound.
+          buf = rest.length > FRAME_TAIL_KEEP ? rest.slice(-FRAME_TAIL_KEEP) : rest;
           for (const f of frames) {
             const info = parseInfo(f);
             if (info) {
@@ -274,7 +281,7 @@ class Collector {
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
-    this.proc?.kill();
+    if (this.proc) killGroup(this.proc);
     this.proc = null;
   }
 }
@@ -362,17 +369,17 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     try {
       let proc: Subprocess<"ignore", "pipe", "pipe">;
       try {
-        proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: SSH_PROBE_TIMEOUT_MS });
+        proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
       } catch (e) {
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         registry.sshEnd("spawn", (performance.now() - started) / 1000);
         return spawnFail(e);
       }
-      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-      const outcome = code === 0 ? "ok" : `exit_${code}`;
+      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
+      const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       registry.sshEnd(outcome, (performance.now() - started) / 1000);
-      if (code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: err.trim().split("\n").at(-1)?.slice(-500) ?? null });
-      return code === -1 ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code } : { out, err, code };
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: err.trim().split("\n").at(-1)?.slice(-500) ?? null });
+      return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       registry.sshEnd("error", (performance.now() - started) / 1000);
       logLine("warn", "ssh probe failed", { id, exitCode: -1, ...errFields(e) });
@@ -828,7 +835,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           // Raw RFB both ways: the page's VNC client talks to the machine's server through this pipe.
           let vnc: Subprocess<"pipe", "pipe", "pipe">;
           try {
-            vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+            vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
           } catch (e) {
             logLine("error", "desktop spawn failed", { id: d.id, ...errFields(e) });
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run ${cfg.sortie} ssh ${d.id}`, CLOSE_REASON_MAX));
@@ -859,6 +866,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         try {
           proc = Bun.spawn([cfg.sortie, ...d.argv], {
             ...(d.cwd !== undefined ? { cwd: d.cwd } : {}),
+            ...GROUP_SPAWN,
             env: sessionEnv(process.env, token),
             terminal: {
               cols: d.cols,
@@ -914,11 +922,11 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           return;
         }
         if (d.kind === "desktop") {
-          d.proc?.kill();
+          if (d.proc) killGroup(d.proc);
           return;
         }
         // attach/logs/shell end with their tab (the remote run keeps going in tmux).
-        if (!d.keepOnClose) d.proc?.kill("SIGHUP");
+        if (!d.keepOnClose && d.proc) killGroup(d.proc);
       },
     },
   });

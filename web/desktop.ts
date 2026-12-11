@@ -18,10 +18,11 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   note.textContent = "connecting";
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
-  let open = true;
   let rfb: RFB | null = null;
+  let disposed = false;
+  // Bumped on every connect and on dispose: a late import or a stale client's events belong to a dead attempt.
+  let attempt = 0;
   const ended = (text: string) => {
-    open = false;
     note.hidden = false;
     note.textContent = text;
   };
@@ -37,12 +38,15 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   reconnect.type = "button";
   reconnect.textContent = "Reconnect";
   reconnect.title = "Connect again after the desktop stream ended";
-  reconnect.addEventListener("click", () => !open && connect());
   const refused = document.createElement("span");
   refused.className = "hint";
   refused.setAttribute("role", "status");
   const bar = document.createElement("div");
   bar.className = "desktop-bar";
+  let connect = () => {};
+  reconnect.addEventListener("click", () => {
+    if (!disposed && !rfb) connect();
+  });
   bar.append(
     tool("Fullscreen", "Fill the screen with this desktop; Escape leaves", () => {
       target.requestFullscreen().catch(() => (refused.textContent = "the browser refused fullscreen"));
@@ -68,43 +72,47 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   );
   bar.prepend(reconnect);
   target.replaceChildren(...(thumbnail ? [] : [bar]), screen, note);
-  /** Bumped per connect and on teardown: a slow module load from a superseded connect must not open a second client. */
-  let gen = 0;
-  const connect = () => {
-    const mine = ++gen;
-    open = true;
+  connect = () => {
+    if (disposed) return;
+    const mine = ++attempt;
     note.hidden = false;
     note.textContent = "connecting";
     screen.replaceChildren();
     rfb?.disconnect();
     rfb = null;
     (import(NOVNC_URL) as Promise<{ default: typeof RFB }>).then(
-    ({ default: Client }) => {
-      if (!open || mine !== gen) return;
-      rfb = new Client(screen, `${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}`, { shared: true });
-      rfb.scaleViewport = true;
-      rfb.background = COLORS.night;
-      rfb.viewOnly = thumbnail;
-      if (thumbnail) {
-        rfb.qualityLevel = THUMB_QUALITY;
-        rfb.compressionLevel = THUMB_COMPRESSION;
-      }
-      rfb.addEventListener("connect", () => {
-        note.hidden = true;
-        if (!thumbnail) rfb?.focus();
-      });
-      rfb.addEventListener("disconnect", () => ended("no desktop: the machine's VNC server did not answer, or the connection ended"));
-    },
-    () => {
-      if (mine === gen) ended("the VNC client did not load");
-    },
+      ({ default: Client }) => {
+        if (disposed || mine !== attempt) return;
+        const client = new Client(screen, `${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}`, { shared: true });
+        rfb = client;
+        client.scaleViewport = true;
+        client.background = COLORS.night;
+        client.viewOnly = thumbnail;
+        if (thumbnail) {
+          client.qualityLevel = THUMB_QUALITY;
+          client.compressionLevel = THUMB_COMPRESSION;
+        }
+        client.addEventListener("connect", () => {
+          if (mine !== attempt) return;
+          note.hidden = true;
+          if (!thumbnail) client.focus();
+        });
+        client.addEventListener("disconnect", () => {
+          if (mine !== attempt) return;
+          if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
+          ended("no desktop: the machine's VNC server did not answer, or the connection ended");
+        });
+      },
+      () => {
+        if (mine === attempt) ended("the VNC client did not load");
+      },
     );
   };
   connect();
   return () => {
-    gen++;
-    if (open) rfb?.disconnect();
+    disposed = true;
+    attempt++;
+    rfb?.disconnect();
     rfb = null;
-    open = false;
   };
 }
