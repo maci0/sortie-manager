@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { join } from "node:path";
-import { homedir } from "node:os";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig, monoClock, sessionEnv, wallClock } from "../src/config.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
@@ -139,6 +140,46 @@ test("loadConfig rejects relative directories and a sortie that is neither PATH 
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin\\sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "my sortie" })).toThrow("SORTIE_MANAGER_SORTIE");
   expect(loadConfig({ SORTIE_MANAGER_SORTIE: "/opt/my-sortie/bin/sortie" }).sortie).toBe("/opt/my-sortie/bin/sortie");
+});
+
+test("loadConfig rejects a padded known key instead of silently ignoring it, and sessionEnv strips it", () => {
+  // A hand-written .env can carry a space before the name (` SORTIE_MANAGER_PORT=9999`):
+  // the exact spelling matches no key, so it used to leave the port at 7777 while the
+  // operator believed they set 9999 — and the same spelling rode into terminal children.
+  expect(() => loadConfig({ " SORTIE_MANAGER_PORT": "9999" })).toThrow("is not a known configuration variable");
+  expect(loadConfig({ " SORTIE_MANAGER_PORT": "  " }).port).toBe(7777);
+  const env = sessionEnv({ " SORTIE_MANAGER_PORT": "9999", " xdg_config_home": "/cfg", PATH: "/bin" });
+  expect(env).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
+});
+
+test("sessionEnv strips case and Turkish-İ variants, not only the exact prefix", () => {
+  const env = sessionEnv({
+    sortie_manager_port: "9999",
+    "SORT\u0130E_MANAGER_PORT": "8888",
+    xdg_config_home: "/cfg",
+    XDG_CONFIG_HOME: "/cfg2",
+    PATH: "/bin",
+  });
+  expect(env).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
+  expect(Object.keys(env).some((k) => k.toUpperCase().includes("SORTIE_MANAGER"))).toBe(false);
+});
+
+test("loadConfig rejects a profiles dir naming an existing file, naming the variable at startup", () => {
+  // A regular file where the profiles dir belongs: saves used to fail downstream with
+  // EEXIST and lists returned empty weeks later. Startup must name it instead.
+  const d = mkdtempSync(join(resolve(tmpdir()), "sortie-config-test-"));
+  const file = join(d, "profiles");
+  writeFileSync(file, "not a directory\n");
+  expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: file })).toThrow("SORTIE_MANAGER_PROFILES_DIR is not a directory");
+  // A path that does not exist yet is created on first save — still accepted.
+  expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: join(d, "not-yet/profiles") }).profilesDir).toBe(join(d, "not-yet/profiles"));
+});
+
+test("loadConfig rejects sortie '.' and '..' and NUL-bearing paths", () => {
+  expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "." })).toThrow("SORTIE_MANAGER_SORTIE");
+  expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: ".." })).toThrow("SORTIE_MANAGER_SORTIE");
+  expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "sortie\u0000x" })).toThrow("SORTIE_MANAGER_SORTIE");
+  expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "/tmp/\u0000x" })).toThrow("SORTIE_MANAGER_PROFILES_DIR");
 });
 
 test("wallClock and monoClock return the injected clock verbatim, else wall and monotonic defaults", () => {

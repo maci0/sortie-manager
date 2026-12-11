@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
@@ -20,7 +21,13 @@ const MAX_INTERVAL_S = 60;
 export function sessionEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
-    if (v !== undefined && k !== "XDG_CONFIG_HOME" && !k.startsWith("SORTIE_MANAGER_")) out[k] = v;
+    // Spellings loadConfig rejects (case variants, Turkish İ, padded names) never take effect,
+    // but a terminal child reads `env` literally: strip by the same folded/trimmed key, not only
+    // the exact prefix, or a lowercase `sortie_manager_port` would ride into every terminal.
+    if (v === undefined) continue;
+    const folded = foldedKey(k);
+    if (folded === "XDG_CONFIG_HOME" || folded.startsWith("SORTIE_MANAGER_")) continue;
+    out[k] = v;
   }
   out.TERM = "xterm-256color";
   return out;
@@ -64,6 +71,19 @@ function trimmed(raw: string | undefined): string | undefined {
   return v === "" ? undefined : v;
 }
 
+/**
+ * One fold for every name comparison: NFC, surrounding whitespace (a padded
+ * `" SORTIE_MANAGER_PORT"` sorts before `SORTIE_MANAGER_` in an env dump and
+ * matched no branch), the Turkish dotted capital İ (U+0130, and its NFC
+ * composition from I + U+0307) and dotless ı mapped to I (`toUpperCase()`
+ * leaves İ as itself), then uppercase. Used by the unknown-key check in
+ * `loadConfig` and by `sessionEnv`, so a spelling one rejects the other
+ * also strips.
+ */
+function foldedKey(k: string): string {
+  return k.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
+}
+
 function intIn(name: string, raw: string | undefined, fallback: number, min: number, max: number): number {
   const v = trimmed(raw);
   if (v === undefined) return fallback;
@@ -77,8 +97,27 @@ function intIn(name: string, raw: string | undefined, fallback: number, min: num
 function absDir(name: string, raw: string | undefined, fallback: string): string {
   const v = trimmed(raw);
   if (v === undefined) return fallback;
-  if (!isAbsolute(v)) throw new ConfigError(`${name} must be an absolute path, got ${JSON.stringify(raw)}`);
+  if (!isAbsolute(v) || v.includes("\u0000")) throw new ConfigError(`${name} must be an absolute path, got ${JSON.stringify(raw)}`);
   return v;
+}
+
+/**
+ * A profiles dir naming an existing non-directory (a regular file, a FIFO) is
+ * not a directory configuration can redeem: every save fails downstream
+ * (`EEXIST`/`ENOTDIR` from mkdir/write) and every list returns empty, so the
+ * operator's first symptom is a 500 or a silently empty profile list, days
+ * after the typo. Fail at startup naming the variable instead. A path that
+ * does not exist yet is fine here: `saveProfile` creates it with mode 0o700.
+ */
+function ensureUsableDir(name: string, dir: string): void {
+  let st;
+  try {
+    st = statSync(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw new ConfigError(`${name} is not a usable directory, got ${JSON.stringify(dir)}: ${(e as Error).message}`);
+  }
+  if (!st.isDirectory()) throw new ConfigError(`${name} is not a directory, got ${JSON.stringify(dir)}`);
 }
 
 const KNOWN_KEYS = new Set(["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
@@ -94,19 +133,16 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // while the server runs on defaults the operator thinks they overrode (`SORTIE_MANAGER_PROT`
   // would otherwise leave the port at 7777). Empty values count as unset, as everywhere else.
   for (const k of Object.keys(env).sort()) {
-    if (k.startsWith("SORTIE_MANAGER_") && !KNOWN_KEYS.has(k) && trimmed(env[k]) !== undefined) {
-      throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort().join(", ")})`);
-    }
     // Env names are case-sensitive and these keys are SCREAMING_SNAKE_CASE: a
-    // lower- or mixed-case spelling (`sortie_manager_port=9999` in a hand-written
-    // .env) matches no known key above and would otherwise be silently ignored
-    // while the server runs on defaults the operator thinks they overrode.
-    // Fold the Turkish dotted capital İ (U+0130, and its NFC composition from I + U+0307) and
-    // the dotless ı to I before uppercasing: `toUpperCase()` maps ı to I but leaves İ as itself,
-    // so `SORTİE_MANAGER_PORT=9999` would otherwise match neither branch and silently run on
-    // defaults. NFC first so the decomposed spelling folds the same way.
-    const foldedKey = k.normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
-    if (!k.startsWith("SORTIE_MANAGER_") && foldedKey.startsWith("SORTIE_MANAGER_") && trimmed(env[k]) !== undefined) {
+    // lower- or mixed-case, Turkish-İ, or padded spelling (`sortie_manager_port=9999`,
+    // `SORTİE_MANAGER_PORT=9999`, `" SORTIE_MANAGER_PORT"=9999` in a hand-written
+    // .env) matches no known key at its exact spelling and would otherwise be
+    // silently ignored while the server runs on defaults the operator thinks
+    // they overrode. One fold (foldedKey) covers all three; the exact known
+    // spellings are the only ones that take effect.
+    if (KNOWN_KEYS.has(k) || trimmed(env[k]) === undefined) continue;
+    const folded = foldedKey(k);
+    if (folded.startsWith("SORTIE_MANAGER_")) {
       throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort().join(", ")}; variable names are case-sensitive)`);
     }
   }
@@ -128,7 +164,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     if (!isAbsolute(configHome)) throw new ConfigError(`HOME must be an absolute path, got ${JSON.stringify(homedir())}`);
   }
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
-  if (/\s/.test(sortie)) {
+  // `.` and `..` are separators without a separator: left through, they name
+  // the cwd (or its parent) and every spawn fails obscurely downstream.
+  // A NUL would truncate or throw at spawn. Both fail here, naming the variable.
+  if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.includes("\u0000")) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
   // Both separators, not the host's `sep`: a relative path written with the
@@ -136,10 +175,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if ((sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
+  const profilesDir = profilesDirRaw === undefined ? join(configHome, "sortie-manager", "profiles") : absDir("SORTIE_MANAGER_PROFILES_DIR", env.SORTIE_MANAGER_PROFILES_DIR, join(configHome, "sortie-manager", "profiles"));
+  ensureUsableDir("SORTIE_MANAGER_PROFILES_DIR", profilesDir);
   return {
     port: intIn("SORTIE_MANAGER_PORT", env.SORTIE_MANAGER_PORT, DEFAULT_PORT, 1, 65535),
     sortie,
     intervalS: intIn("SORTIE_MANAGER_INTERVAL", env.SORTIE_MANAGER_INTERVAL, DEFAULT_INTERVAL_S, 1, MAX_INTERVAL_S),
-    profilesDir: profilesDirRaw === undefined ? join(configHome, "sortie-manager", "profiles") : absDir("SORTIE_MANAGER_PROFILES_DIR", env.SORTIE_MANAGER_PROFILES_DIR, join(configHome, "sortie-manager", "profiles")),
+    profilesDir,
   };
 }

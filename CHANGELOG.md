@@ -35,6 +35,15 @@ cut on this tree without moving these entries under that new heading.
 
 ### Added
 
+- Misspelled configuration names now stop startup in every spelling, and a
+  profiles dir naming an existing file stops startup too. Before: a padded
+  ` SORTIE_MANAGER_PORT=9999` was silently ignored (server ran on 7777),
+  terminal children inherited case-variant `SORTIE_MANAGER_*`/`xdg_config_home`
+  names, and `SORTIE_MANAGER_PROFILES_DIR` naming a regular file passed
+  startup then failed every profile save downstream. After: one folded-key
+  check rejects padded, case-variant and Turkish-İ spellings naming the
+  variable, `sessionEnv` strips by the same fold, and an existing
+  non-directory profiles path aborts startup naming the variable.
 - Login throttling: after 10 refused sign-ins in 60 seconds, even a correct
   token is refused (401, indistinguishable from a wrong token) until the
   window slides past; a successful sign-in clears the window. A guessing

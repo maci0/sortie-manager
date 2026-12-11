@@ -16,7 +16,8 @@ SORTIE_MANAGER_SORTIE=sortie
 SORTIE_MANAGER_INTERVAL=2
 
 # Directory holding custom launch-profile scripts. Default:
-# $XDG_CONFIG_HOME/sortie-manager/profiles (absolute path required).
+# $XDG_CONFIG_HOME/sortie-manager/profiles (absolute path required; an
+# existing file there stops startup naming this variable).
 SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 
 # Only relocates the default profiles dir above; validated only when
