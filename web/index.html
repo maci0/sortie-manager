@@ -168,10 +168,20 @@
 <dialog id="launch">
   <form method="dialog" id="launch-form">
     <h2>Launch a machine</h2>
+    <div class="row">
+      <label>Preset <select id="launch-preset"></select></label>
+      <button type="button" id="preset-save">Save as preset</button>
+      <button type="button" id="preset-delete" class="danger">Delete preset</button>
+    </div>
+    <div class="row" id="preset-name-row" hidden>
+      <label>Preset name <input id="preset-name" maxlength="64" autocomplete="off"></label>
+      <button type="button" id="preset-name-save" class="primary">Save</button>
+    </div>
     <label>Checkout on this computer <input name="dir" required placeholder="/home/you/src/project" autocomplete="off"></label>
     <div class="row">
       <label>Backend <select name="backend" id="launch-backend"></select></label>
       <label>Profile <select name="profile" id="launch-profile"></select></label>
+      <label>Machines <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required></label>
     </div>
     <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off"></label>
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
@@ -181,7 +191,7 @@
     <label>Profile arguments, one per line <textarea name="args" rows="3"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
-      <label><input type="checkbox" name="attach" checked> Attach when it starts</label>
+      <label><input type="checkbox" name="attach" id="launch-attach" checked> Attach when it starts</label>
     </div>
     <p class="status-line" id="launch-status" role="status"></p>
     <div class="row end">
