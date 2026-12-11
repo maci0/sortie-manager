@@ -285,6 +285,8 @@ function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
 
 let meta: Meta;
 let items: Item[] = [];
+/** False until the first successful fleet poll: an empty list before that means "not loaded yet", not "no machines". */
+let fleetLoaded = false;
 let selected: string | null = null;
 /** Last `status` answer for the selected machine; kept across fleet refreshes. */
 let lastStatus: Status | undefined;
@@ -602,6 +604,7 @@ async function refreshFleet() {
     const fresh = (await api<{ items: Item[] }>("sessions")).items ?? [];
     if (gen !== fleetGen) return;
     items = fresh;
+    fleetLoaded = true;
   } catch (e) {
     if (gen !== fleetGen) return;
     $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)}`;
@@ -705,7 +708,12 @@ function renderFleet() {
   const focusIsCheckbox = focusEl?.getAttribute("type") === "checkbox";
   const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id ?? (focusIsCheckbox ? focusEl?.parentElement?.querySelector<HTMLElement>(".pick")?.dataset.id : undefined);
   const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
-  const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : "sortie ls returned no machines. Launch one to start.");
+  const emptyNote = el("li", { className: "fleet-empty" }, !fleetLoaded ? "Reading the fleet…" : items.length ? "No machines match the filter or state." : "sortie ls returned no machines. Launch one to start.");
+  if (fleetLoaded && !items.length) {
+    const launchBtn = el("button", { type: "button", className: "mini" }, "Launch a machine");
+    launchBtn.addEventListener("click", () => void guard(openLaunch(), "action-status"));
+    emptyNote.append(" ", launchBtn);
+  }
   if (items.length) {
     const clearFilter = el("button", { type: "button", className: "mini" }, stateFilter ? "Clear filters" : "Clear filter");
     clearFilter.addEventListener("click", () => {
@@ -884,15 +892,24 @@ function syncBulk() {
   check.disabled = bulking || runningGauntlet.length === 0;
   update.disabled = bulking || runningGauntlet.length === 0;
   release.disabled = bulking || ticked.length === 0;
-  release.title = ticked.length ? "" : "Tick machines first";
+  // Titles track the live reason a button is disabled, not only the static hint.
+  pull.title = bulking ? "Wait for the running bulk action to finish" : gauntlet.length ? "" : "Tick a gauntlet machine first";
+  check.title = bulking ? "Wait for the running bulk action to finish" : runningGauntlet.length ? "" : "Tick a running gauntlet machine first";
+  update.title = check.title;
+  release.title = bulking ? "Wait for the running bulk action to finish" : ticked.length ? "" : "Tick machines first";
 }
 
 /** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
 const BULK_BTN: Record<string, string> = { pull: "bulk-pull", release: "bulk-release", check: "bulk-check", update: "bulk-update" };
 
 async function bulk(verb: "pull" | "release" | "check" | "update") {
-  if (bulking) return;
+  if (bulking) {
+    // A second bulk click during a run must say why nothing happened, not just return.
+    setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad");
+    return;
+  }
   bulking = true;
+  syncBulk(); // disables the sibling bulk buttons for the run, so they cannot be clicked into silence
   const btn = $(BULK_BTN[verb]!);
   btn.setAttribute("aria-busy", "true");
   btn.setAttribute("disabled", "");
@@ -1044,9 +1061,19 @@ function current(): Item | undefined {
   return items.find((i) => i.id === selected);
 }
 
+/** Check/Update need a running gauntlet machine (the same gate the bulk bar uses); kept in sync from both select() and the 15 s poll, so a machine that stops loses them without a reselect. */
+function syncGauntletActions(i: Item) {
+  const live = i.profile === "gauntlet" && i.machine === "running";
+  for (const a of ["check", "update"]) {
+    const b = document.querySelector<HTMLButtonElement>(`[data-act="${a}"]`);
+    if (b) b.hidden = !live;
+  }
+}
+
 function renderFacts(status?: Status) {
   const i = current();
   if (!i) return;
+  syncGauntletActions(i);
   const rows: [string, string][] = [
     ["Checkout", i.dir ?? na],
     ["Machine", status?.machine_error ? `${i.machine}: ${status.machine_error}` : i.machine],
@@ -1073,6 +1100,7 @@ function select(id: string, focusDetail = false) {
   $("dashboard").hidden = true;
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
+  syncGauntletActions(i);
   $("profile-title").textContent = `Profile: ${i.profile}`;
   for (const b of $("fleet").querySelectorAll<HTMLButtonElement>(".pick")) {
     if (b.dataset.id === id) b.setAttribute("aria-current", "true");
@@ -1546,6 +1574,16 @@ function syncLaunchFields() {
 }
 
 const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile", "image"] as const;
+const LAUNCH_DRAFT_KEY = "sortie-manager.launch-draft";
+/** Text fields kept across a closed launch dialog (a failed validation or an accidental close must not wipe a half-typed spec). */
+const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "envFile", "image", "message", "args", "count"] as const;
+
+function storeLaunchDraft(): void {
+  const f = $<HTMLFormElement>("launch-form");
+  const d: Record<string, string> = {};
+  for (const k of LAUNCH_DRAFT_FIELDS) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | null)?.value ?? "";
+  storeSet(LAUNCH_DRAFT_KEY, JSON.stringify(d));
+}
 
 async function openLaunch() {
   const gen = ++customsGen;
@@ -1570,9 +1608,21 @@ async function openLaunch() {
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
   fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
   const form = $<HTMLFormElement>("launch-form");
-  for (const k of LAUNCH_REMEMBERED) {
-    const input = form.elements.namedItem(k) as HTMLInputElement;
-    if (!input.value && typeof last[k] === "string") input.value = last[k];
+  // A draft from a previous close reopens verbatim; the remembered last launch fills only what the draft leaves empty.
+  let draft: Record<string, string> = {};
+  try {
+    const parsedDraft: unknown = JSON.parse(storeGet(LAUNCH_DRAFT_KEY) ?? "{}");
+    if (typeof parsedDraft === "object" && parsedDraft !== null) draft = parsedDraft as Record<string, string>;
+  } catch (e) {
+    console.warn("sortie-manager: saved launch draft unreadable, starting fresh", e);
+  }
+  for (const k of LAUNCH_DRAFT_FIELDS) {
+    const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement;
+    if (!input) continue;
+    // A non-empty draft value reopens verbatim; an emptied draft field falls back to the remembered launch.
+    const fromDraft = typeof draft[k] === "string" ? draft[k] : "";
+    if (fromDraft) input.value = fromDraft;
+    else if (typeof last[k] === "string") input.value = last[k];
   }
   syncLaunchFields();
   fillPresets("");
@@ -1686,6 +1736,7 @@ async function launchOnce(f: HTMLFormElement) {
     return;
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
+  storeSet(LAUNCH_DRAFT_KEY, "{}"); // launched: the remembered last launch, not this draft, seeds the next open
   const fresh = items.find((i) => !before.has(i.id));
   if (fresh) {
     select(fresh.id, true);
@@ -1709,6 +1760,7 @@ async function launchCopies(spec: Record<string, unknown>, count: number) {
   try {
     const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
     clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
+    storeSet(LAUNCH_DRAFT_KEY, "{}"); // launched: the remembered last launch, not this draft, seeds the next open
     const failed = results.flatMap((r, i) => (r.ok ? [] : [`machine ${i + 1}: ${r.message}`]));
     const more = failed.length - BULK_FAILURES_SHOWN;
     setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
@@ -1802,6 +1854,8 @@ async function openProfiles(keepEdit = false) {
             scriptEl.value = c.script;
             $<HTMLButtonElement>("profile-delete").disabled = false;
             setStatus("profile-status", `${c.path}, loaded for editing`);
+            for (const l of $("custom-profiles").querySelectorAll<HTMLButtonElement>("button")) l.removeAttribute("aria-current");
+            b.setAttribute("aria-current", "true");
           });
           return el("li", {}, b);
         })
@@ -1890,7 +1944,10 @@ async function boot() {
   try {
     meta = await api<Meta>("meta");
   } catch (e) {
-    $("fleet-count").textContent = errMessage(e);
+    // A failed boot never installs the poll timers, so this is a dead end unless the page says how onward: reload (the startup link's cookie, if still valid, signs straight back in).
+    const retry = el("button", { type: "button", className: "mini" }, "Retry");
+    retry.addEventListener("click", () => location.reload());
+    $("fleet-count").replaceChildren(`startup failed: ${errMessage(e)} `, retry);
     return;
   }
   syncModeRadios();
@@ -2012,7 +2069,7 @@ async function boot() {
       next.focus();
     }
   });
-  $("open-launch").addEventListener("click", () => void guard(openLaunch()));
+  $("open-launch").addEventListener("click", () => void guard(openLaunch(), "action-status"));
   $("launch-count").addEventListener("input", syncLaunchCount);
   $<HTMLSelectElement>("launch-preset").addEventListener("change", (e) => applyPreset((e.target as HTMLSelectElement).value));
   // A backend-only field left filled when the backend changes is silently dropped by launchSpec:
@@ -2043,7 +2100,7 @@ async function boot() {
     const f = e.target as HTMLFormElement;
     if ((e.submitter as HTMLButtonElement | null)?.value === "launch") void guard(launch(f), "launch-status");
   });
-  $("open-profiles").addEventListener("click", () => void guard(openProfiles(), "profile-status"));
+  $("open-profiles").addEventListener("click", () => void guard(openProfiles(), "action-status"));
   $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
   $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
   $("open-doctor").addEventListener("click", () => {
@@ -2055,8 +2112,10 @@ async function boot() {
       "doctor-dir",
     ).focus();
   });
-  $("doctor-run").addEventListener("click", () => void guard(runDoctor(), "doctor-checks"));
-  $("launch-close").addEventListener("click", () => $<HTMLDialogElement>("launch").close());
+  $("doctor-run").addEventListener("click", () => void guard(runDoctor()));
+  $("launch-close").addEventListener("click", () => { storeLaunchDraft(); $<HTMLDialogElement>("launch").close(); });
+  // Escape closes a native dialog without the click handler: keep the same draft either way out.
+  $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
   $("profiles-close").addEventListener("click", () => $<HTMLDialogElement>("profiles").close());
   $("doctor-close").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
   bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");
