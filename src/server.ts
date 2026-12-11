@@ -82,7 +82,7 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
 };
-type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; coalesceKey?: string | undefined; proc?: Subprocess };
+type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; idempotencyHash?: string; coalesceKey?: string | undefined; proc?: Subprocess };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe"> };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -337,10 +337,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     }
   }
 
-  /** Drops expired cache entries, so machines that left the fleet do not accumulate for the server's lifetime. */
-  function pruneExpired<K>(cache: Map<K, { at: number }>, ttlMs: number): void {
+  /** Drops expired settled entries, so machines that left the fleet do not accumulate for the server's lifetime. In-flight entries stay: they join concurrent asks. */
+  function pruneExpired<K>(cache: Map<K, { at: number; settled?: boolean }>, ttlMs: number): void {
     const t = now();
-    for (const [k, v] of cache) if (t - v.at >= ttlMs) cache.delete(k);
+    for (const [k, v] of cache) {
+      if (!v.settled) continue;
+      if (t - v.at >= ttlMs) cache.delete(k);
+    }
   }
 
   /**
@@ -350,27 +353,37 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
    * every ask into a fresh probe. `current()` in `make` is false once this entry was superseded.
    */
   function ttlCached<V>(
-    cache: Map<string, { at: number; answer: Promise<V> }>,
+    cache: Map<string, { at: number; answer: Promise<V>; settled?: boolean }>,
     key: string,
     ttlMs: number,
     make: (current: () => boolean) => Promise<V>,
     evict: (v: V) => boolean,
   ): Promise<V> {
     const hit = cache.get(key);
-    if (hit && now() - hit.at < ttlMs) return hit.answer;
+    // An in-flight entry joins concurrent asks even past its TTL (a slow probe outlives it:
+    // scrape 10s < ssh 60s timeout): expiring it here would run a duplicate probe.
+    if (hit && (now() - hit.at < ttlMs || !hit.settled)) return hit.answer;
     pruneExpired(cache, ttlMs);
-    const entry: { at: number; answer: Promise<V> } = { at: now(), answer: undefined as unknown as Promise<V> };
+    // Claim the key before make() runs, so a duplicate arriving during make()'s synchronous
+    // prefix joins this entry; `answer` is filled in right after (same tick, no await between).
+    const entry: { at: number; answer: Promise<V>; settled?: boolean } = { at: now(), answer: undefined as unknown as Promise<V> };
     const current = () => cache.get(key) === entry;
-    entry.answer = make(current);
     cache.set(key, entry);
-    void entry.answer.then(
+    entry.answer = make(current).then(
       (v) => {
+        entry.settled = true;
+        entry.at = now(); // TTL runs from completion: a slow answer is fresh when it lands.
         if (evict(v) && current()) cache.delete(key);
+        return v;
       },
-      () => {
+      (e: unknown) => {
+        entry.settled = true;
+        entry.at = now();
         if (current()) cache.delete(key);
+        throw e;
       },
     );
+    void entry.answer.catch(() => {});
     return entry.answer;
   }
 
@@ -849,7 +862,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
             const verdict = wsLaunches.claim(wsKey, hash);
             if (verdict === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
             if (verdict === "hit") return bad("launch already in progress or completed under this idempotency-key", 409);
-            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true, idempotencyKey: wsKey };
+            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true, idempotencyKey: wsKey, idempotencyHash: hash };
           } else {
             data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true };
           }
@@ -968,8 +981,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
           });
         } catch (e) {
           // The launch never started, so its key is free for the caller's retry.
-          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey);
-          if (d.coalesceKey) componentUpdates.release(d.coalesceKey);
+          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.idempotencyHash);
+          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceKey);
           logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...errFields(e) });
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
@@ -979,7 +992,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         }
         d.proc = proc;
         void proc.exited.then((code) => {
-          if (d.coalesceKey) componentUpdates.release(d.coalesceKey);
+          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceKey);
           // The launch ran (or the backend refused it): keep the launch claim for the dedup
           // window so a retried socket cannot provision a second machine.
           if (ws.readyState !== WebSocket.OPEN) return;

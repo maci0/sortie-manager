@@ -59,6 +59,45 @@ test("DedupLedger expires keys after the TTL and caps retention, oldest first", 
   expect((await ledger.once("a", "different", run)).kind).toBe("ran");
 });
 
+test("a stale claim holder cannot free its successor's claim, and the cap never evicts in-flight work", async () => {
+  // Stale release: holder 1's claim expires by TTL, holder 2 takes over, holder 1 exits last.
+  let t = 0;
+  const claims = new DedupLedger<string>(100, 8, () => t);
+  expect(claims.claim("k", "h")).toBe("claimed");
+  t = 200;
+  expect(claims.claim("k", "h")).toBe("claimed");
+  claims.release("k", "stale-hash");
+  expect(claims.claim("k", "h")).toBe("hit");
+  claims.release("k", "h");
+  expect(claims.claim("k", "h")).toBe("claimed");
+
+  // Cap of 1: filling the ledger with another key while a run is in flight must not evict it,
+  // or a duplicate would run the side effect a second time under the same key.
+  let runs = 0;
+  let unblock!: () => void;
+  const slow = new Promise<void>((r) => {
+    unblock = r;
+  });
+  const ledger = new DedupLedger<string>(60_000, 1, () => 0);
+  const first = ledger.once("k", "h", async () => {
+    runs++;
+    await slow;
+    return "first";
+  });
+  await ledger.once("other", "h", async () => {
+    runs++;
+    return "other";
+  });
+  const dup = ledger.once("k", "h", async () => {
+    runs++;
+    return "second";
+  });
+  unblock();
+  expect(await first).toEqual({ kind: "ran", value: "first" });
+  expect(await dup).toEqual({ kind: "ran", value: "first" });
+  expect(runs).toBe(2);
+});
+
 test("DedupLedger.coalesce joins only overlapping duplicates and runs again after the first settles", async () => {
   let runs = 0;
   const ledger = new DedupLedger<string>(60_000, 8, () => 0);

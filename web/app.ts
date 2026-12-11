@@ -1331,6 +1331,8 @@ async function act(what: string) {
 }
 
 let customs: Custom[] = [];
+/** Generation of the latest profiles fetch: a slow earlier answer must not overwrite a newer one (openLaunch and openProfiles both write `customs` after an await). */
+let customsGen = 0;
 
 function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?: string) {
   sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen }, label)));
@@ -1367,9 +1369,11 @@ function syncLaunchFields() {
 const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile"] as const;
 
 async function openLaunch() {
+  const gen = ++customsGen;
   customs = [];
   try {
-    customs = (await api<{ custom: Custom[] }>("profiles")).custom;
+    const list = (await api<{ custom: Custom[] }>("profiles")).custom;
+    if (gen === customsGen) customs = list;
   } catch (e) {
     console.warn("sortie-manager: custom profiles unavailable, launch dialog lists built-ins only", e);
   }
@@ -1537,7 +1541,9 @@ function syncLaunchCount() {
 }
 
 async function openProfiles(keepEdit = false) {
+  const gen = ++customsGen;
   const r = await api<{ builtin: string[]; custom: Custom[] }>("profiles");
+  if (gen !== customsGen) return; // a newer fetch owns `customs` now
   customs = r.custom;
   $("builtin-profiles").textContent = r.builtin.join(", ");
   const form = $<HTMLFormElement>("profiles-form");

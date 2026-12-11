@@ -8,8 +8,10 @@
  */
 export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 
+type Entry<T> = { hash: string; at: number; promise: Promise<T>; claim?: boolean; settled?: boolean };
+
 export class DedupLedger<T> {
-  private readonly entries = new Map<string, { hash: string; at: number; promise: Promise<T>; claim?: boolean }>();
+  private readonly entries = new Map<string, Entry<T>>();
 
   constructor(
     private readonly ttlMs: number,
@@ -18,14 +20,27 @@ export class DedupLedger<T> {
   ) {}
 
   private prune(t: number): void {
-    for (const [k, e] of this.entries) if (t - e.at >= this.ttlMs) this.entries.delete(k);
+    // An in-flight entry joins concurrent duplicates, so it outlives the retention TTL until
+    // it settles; pruning it would let a duplicate run the side effect again under the same key.
+    for (const [k, e] of this.entries) {
+      if (!e.claim && !e.settled) continue;
+      if (t - e.at >= this.ttlMs) this.entries.delete(k);
+    }
   }
 
   private cap(): void {
+    // Evict the oldest settled entry; in-flight entries stay until they settle, so the cap is a
+    // soft bound while work runs (a claim entry's promise is already resolved but it stands
+    // until release/TTL, so claims settle only via release, never via this sweep).
     while (this.entries.size >= this.maxEntries) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest === undefined) break;
-      this.entries.delete(oldest);
+      let victim: string | undefined;
+      for (const [k, e] of this.entries) {
+        if (e.claim || !e.settled) continue;
+        victim = k;
+        break;
+      }
+      if (victim === undefined) break;
+      this.entries.delete(victim);
     }
   }
 
@@ -47,6 +62,8 @@ export class DedupLedger<T> {
     const t = this.now();
     this.prune(t);
     const hit = this.entries.get(key);
+    // An in-flight hit joins even past the retention TTL (`prune` keeps it until it settles);
+    // a settled hit past the TTL was pruned above, so only in-flight hits reach here expired.
     if (hit) {
       // A claim stands for an operation running outside this ledger (a spawned process):
       // joining it would replay a placeholder, so a duplicate reports a conflict instead.
@@ -55,21 +72,31 @@ export class DedupLedger<T> {
       return { kind: "ran", value: await hit.promise };
     }
     this.cap();
-    let promise!: Promise<T>;
+    // Claim the key before running, so a duplicate arriving while `run` is still in its
+    // synchronous prefix (before its first await) joins this entry instead of re-running.
+    const entry: Entry<T> = { hash, at: t, promise: Promise.resolve(null as unknown as T) };
+    this.entries.set(key, entry);
+    let promise: Promise<T>;
     try {
       promise = run();
     } catch (e) {
       promise = Promise.reject(e);
     }
-    const entry = { hash, at: t, promise };
-    this.entries.set(key, entry);
+    entry.promise = promise;
     // A rejected execution frees its key at once: the retry may run again. With evictOnSettle
     // success frees it too, so only duplicates overlapping the run itself join it.
     const cleanup = () => {
+      entry.settled = true;
       if (this.entries.get(key) === entry) this.entries.delete(key);
     };
     if (evictOnSettle) void promise.then(cleanup, cleanup);
-    else void promise.catch(cleanup);
+    else
+      void promise.then(
+        () => {
+          entry.settled = true;
+        },
+        cleanup,
+      );
     return { kind: "ran", value: await promise };
   }
 
@@ -89,8 +116,16 @@ export class DedupLedger<T> {
     return "claimed";
   }
 
-  /** Frees a claim taken with `claim`; releasing an unclaimed key is a no-op. */
-  release(key: string): void {
+  /**
+   * Frees a claim taken with `claim`, only if it is still that claim: a holder whose claim
+   * expired (TTL) and was taken over must not free its successor's claim on exit.
+   * `claim` returns no token, so callers pass the hash they claimed with; a mismatched
+   * hash frees nothing. With no `hash` argument the key is freed unconditionally (tests).
+   */
+  release(key: string, hash?: string): void {
+    const e = this.entries.get(key);
+    if (!e) return;
+    if (hash !== undefined && e.hash !== hash) return;
     this.entries.delete(key);
   }
 }

@@ -83,6 +83,12 @@ export class Collector {
     }
     this.proc = proc;
     this.prev = null;
+    // A restarted stream must not replay the previous stream's info/last to a new watcher
+    // (server open() sends c.info/c.last on subscribe): clear both until fresh frames arrive.
+    // A concurrent restart of the same stream (stop() then start() by a new subscriber while
+    // this proc is still the live one) is prevented by the `if (this.proc) return` guard above.
+    this.info = null;
+    this.last = null;
     let stderr = "";
     void (async () => {
       try {
