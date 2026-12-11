@@ -366,7 +366,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   function scrape(id: string): Promise<Scrape> {
     return ttlCached(scrapes, id, SCRAPE_TTL_MS, async (current) => {
       const at = now();
-      for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
+      // Sweep expired readings only when the map outgrows the fleet bound: a full scan on every
+      // cache miss made each scrape O(fleet). Per-machine lists stay bounded by addReading's
+      // keepMs filter, and release deletes a gone machine's entry, so the cap is a backstop.
+      if (readings.size > MAX_FLEET_IDS) for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
       const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id));
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
       if (current()) {
@@ -388,6 +391,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   function lsCached(): Promise<SortieResult> {
     return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"]), (r) => !r.ok && r.kind === "spawn");
   }
+  /** A fleet change must show on the next poll, not a TTL later: drop the cached `ls` after any mutating fleet call. */
+  const lsBust = (): void => {
+    lsCache.delete("ls");
+  };
 
   /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
   async function fleetMetrics(): Promise<string> {
@@ -449,9 +456,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     const base = pathname.split("/").pop() ?? "";
     const file = fontBaseOf(base) ?? (FONTS[pathname] ? FONTS[pathname]!.split("/").pop()! : null);
     if (!file) return null;
-    const dir = file.includes("mono") ? "b612-mono" : "b612";
+    // Key by resolved file, not request pathname: hashed aliases are unbounded, the files are three.
     const cached = fontBytes.get(file);
     if (cached) return cached;
+    const dir = file.includes("mono") ? "b612-mono" : "b612";
     try {
       const bytes = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", dir, "files", file));
       fontBytes.set(file, bytes);
@@ -522,7 +530,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData });
       return json({ ok: true });
     }
-    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["ls"]));
+    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached());
     if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id]));
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
       const profile = url.searchParams.get("profile") ?? "";
@@ -532,7 +540,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redact(tailChars(err.trim(), 500)) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) });
     }
-    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") return fromSortie(await sortieJSON(cfg, ["pull", id]));
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
+      const r = fromSortie(await sortieJSON(cfg, ["pull", id]));
+      lsBust();
+      return r;
+    }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "release") {
       const b = (await body(req)) as { force?: unknown };
       collectors.get(id)?.stop();
@@ -541,7 +553,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       journals.delete(id);
       scrapes.delete(id);
       readings.delete(id);
-      return fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id]));
+      const r = fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id]));
+      lsBust();
+      return r;
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "components") {
       const mode = ((await body(req)) as { mode?: unknown }).mode;
@@ -558,7 +572,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const { err, code } = await sshProbe(id, `kill ${pid}`);
       return code === 0 ? json({ ok: true }) : bad(lastLines(err, 1) || `kill exited ${code}`, 502);
     }
-    if (m === "POST" && p.join("/") === "prune") return fromSortie(await sortieJSON(cfg, ["prune"]));
+    if (m === "POST" && p.join("/") === "prune") {
+      const r = fromSortie(await sortieJSON(cfg, ["prune"]));
+      lsBust();
+      return r;
+    }
     if (m === "GET" && p.join("/") === "gauntlet") {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
@@ -620,10 +638,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       // the same Idempotency-Key + payload replays the first result (joining it while
       // in flight) instead of launching a second fleet.
       const key = idempotencyKey(req.headers);
-      if (!key) return json({ results: await launchCopies(cfg, argv, cwd, count) });
+      if (!key) {
+        const r = json({ results: await launchCopies(cfg, argv, cwd, count) });
+        lsBust();
+        return r;
+      }
       const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
       const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count) }));
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
+      lsBust();
       return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
     }
     if (p[0] === "profiles") {

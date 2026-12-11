@@ -114,8 +114,9 @@ export class Collector {
       // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
       if (this.proc === proc) this.proc = null;
       else return;
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: stderr.trim().split("\n").slice(-3).join("\n").slice(-STDERR_KEEP) || null });
-      this.send({ t: "down", message: stderr.trim().split("\n").slice(-3).join("\n") || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
+      const tail = stderr.trim().split("\n").slice(-3).join("\n");
+      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: tail.slice(-STDERR_KEEP) || null });
+      this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       this.retry = setTimeout(() => {
         this.retry = null;

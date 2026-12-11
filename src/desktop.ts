@@ -84,7 +84,8 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   buf.set(carry, 0);
   buf.set(chunk, carry.length);
   let off = 0;
-  const out: number[] = [];
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   while (off < buf.length) {
     const type = buf[off] ?? 0;
     const len = viewOnlyMessageLen(buf.subarray(off), type);
@@ -94,12 +95,20 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
     // so the hold is trimmed to the cap below: bytes past it can never complete a
     // message this filter forwards, and keeping them only repeats the copying.
     if (!len || len > VIEW_ONLY_MAX_MESSAGE_BYTES) break;
-    const msg = buf.subarray(off, off + len);
     const allowed = type === 0 || type === 2 || type === 3 || type === 248 || type === 150 || type === 251;
-    if (allowed) for (const b of msg) out.push(b);
+    if (allowed) {
+      chunks.push(buf.subarray(off, off + len)); // view, not a per-byte copy: chunks are copied once, sized by total
+      total += len;
+    }
     off += len;
   }
-  return { fwd: Uint8Array.from(out), carry: buf.subarray(off, Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES)) };
+  const fwd = new Uint8Array(total);
+  let at = 0;
+  for (const c of chunks) {
+    fwd.set(c, at);
+    at += c.length;
+  }
+  return { fwd, carry: buf.subarray(off, Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES)) };
 }
 
 /** TigerVNC's port for display :1, used when no VNC server names its port on its command line. */
