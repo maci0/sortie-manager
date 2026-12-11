@@ -18,18 +18,14 @@ const STATS_RETRY_MS = 5_000;
 const STDERR_KEEP = 2048;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
 /**
- * A stream that yields no parsed sample for this long is hung (ssh accepted the
- * channel, the remote loop wedged), not slow: kill it so the exited path below
- * reports `down` and retries, instead of leaving the pane on "opening…" forever.
- * Samples arrive every `intervalS` seconds, and a healthy stream needs two
- * samples (one slow first pass, then a measured second one).
- */
-/**
  * Production stall bound, derived from the configured sample interval: a healthy
  * stream samples every `intervalS` (up to the 60 s config max), needs two samples
  * for a measured rate, and its first pass may be slow, so a fixed 60 s bound raced
  * the second sample at interval 60 and killed healthy streams. Two intervals plus
- * 30 s headroom keeps the bound above the sample period at every config value.
+ * 30 s headroom keeps the bound above the sample period at every config value. A
+ * stream with no parsed sample for this long is hung (ssh accepted the channel,
+ * the remote loop wedged), not slow: kill it so the exited path reports `down`
+ * and retries instead of leaving the pane on "opening…" forever.
  */
 export function stallMsFor(intervalS: number): number {
   return Math.max(60_000, 2 * intervalS * 1000 + 30_000);
@@ -59,7 +55,7 @@ export class Collector {
   readonly id: string;
   // Declared here, not as a parameter property: parameter properties are not erasable
   // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.
-  private readonly metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void };
+  private readonly metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void } | undefined;
 
   constructor(
     cfg: Config,
@@ -70,7 +66,7 @@ export class Collector {
     this.cfg = cfg;
     this.id = id;
     this.onRelease = onRelease ?? null;
-    if (metrics !== undefined) this.metrics = metrics;
+    this.metrics = metrics;
   }
 
   /** Claim one streaming slot at the first spawn; every exit path releases it once. */

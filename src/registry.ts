@@ -263,20 +263,6 @@ export class Registry {
       const n = this.sshInFlightByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${esc(kind)}"} ${n}`);
     }
-    if (this.sortieTotal.size) {
-      lines.push(`# HELP sortie_manager_sortie_calls_total Non-ssh sortie calls finished, by command and outcome.`, `# TYPE sortie_manager_sortie_calls_total counter`);
-      for (const [key, n] of [...this.sortieTotal].sort()) {
-        const [kind = "", outcome = ""] = key.split("\x00");
-        lines.push(`sortie_manager_sortie_calls_total{kind="${esc(kind)}",outcome="${esc(outcome)}"} ${n}`);
-      }
-    }
-    if (this.sortieDur.size) {
-      lines.push(`# HELP sortie_manager_sortie_call_duration_seconds Non-ssh sortie call duration, by command.`, `# TYPE sortie_manager_sortie_call_duration_seconds histogram`);
-      for (const kind of [...this.sortieDur.keys()].sort()) {
-        const h = this.sortieDur.get(kind);
-        if (h) lines.push(...this.histLines("sortie_manager_sortie_call_duration_seconds", `kind="${esc(kind)}"`, h));
-      }
-    }
     if (this.streamTotal.size) {
       lines.push(`# HELP sortie_manager_streams_total Streaming spawns finished, by kind and outcome.`, `# TYPE sortie_manager_streams_total counter`);
       for (const [key, n] of [...this.streamTotal].sort()) {

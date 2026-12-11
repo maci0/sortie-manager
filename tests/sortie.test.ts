@@ -107,10 +107,10 @@ test("sortieJSON stamps the caller's rid on its failure line and counts the call
     const mlines: string[] = [];
     reg.renderInto(mlines);
     const text = mlines.join("\n");
-    expect(text).toContain('sortie_manager_sortie_calls_total{kind="ls",outcome="error"} 2');
-    expect(text).toContain('sortie_manager_sortie_calls_total{kind="ls",outcome="ok"} 1');
-    expect(text).toContain('sortie_manager_sortie_calls_total{kind="ls",outcome="spawn"} 1');
-    expect(text).toContain('sortie_manager_sortie_call_duration_seconds_count{kind="ls"} 4');
+    expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="error"} 2');
+    expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="ok"} 1');
+    expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="spawn"} 1');
+    expect(text).toContain('sortie_manager_sortie_command_duration_seconds_count{cmd="ls"} 4');
   } finally {
     process.stderr.write = orig;
   }

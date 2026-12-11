@@ -1489,7 +1489,7 @@ async function main() {
     logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) });
     process.exit(1);
   }
-  // Graceful shutdown (review §8): SIGTERM/SIGINT from systemd/launchd/Ctrl-C must
+  // Graceful shutdown: SIGTERM/SIGINT from systemd/launchd/Ctrl-C must
   // not orphan detached streaming groups. Bun's default SIGTERM exit leaves
   // collector/terminal/desktop children running. Stop collectors and the
   // listener, then exit; a second signal forces exit.

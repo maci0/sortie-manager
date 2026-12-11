@@ -444,7 +444,7 @@ test("a failed /api request pivots by rid to its sortie failure line, and counts
     const lsCount = () => {
       const lines: string[] = [];
       serverRegistry.renderInto(lines);
-      return Number(lines.join("\n").match(/sortie_manager_sortie_calls_total\{kind="ls",outcome="ok"\} (\d+)/)?.[1] ?? "0");
+      return Number(lines.join("\n").match(/sortie_manager_sortie_commands_total\{cmd="ls",outcome="ok"\} (\d+)/)?.[1] ?? "0");
     };
     const before = lsCount();
     const rm = await fetch(`${base}/api/sessions/20261211-122115/release`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({}) });

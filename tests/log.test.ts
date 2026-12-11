@@ -410,10 +410,10 @@ test("Registry counts sortie calls, streams and page failures under bounded labe
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
-  expect(text).toContain('sortie_manager_sortie_calls_total{kind="ls",outcome="ok"} 1');
-  expect(text).toContain('sortie_manager_sortie_calls_total{kind="run",outcome="spawn"} 1');
-  expect(text).toContain('sortie_manager_sortie_calls_total{kind="other",outcome="error"} 1');
-  expect(text).toContain('sortie_manager_sortie_call_duration_seconds_count{kind="ls"} 1');
+  expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="ok"} 1');
+  expect(text).toContain('sortie_manager_sortie_commands_total{cmd="run",outcome="spawn"} 1');
+  expect(text).toContain('sortie_manager_sortie_commands_total{cmd="other",outcome="error"} 1');
+  expect(text).toContain('sortie_manager_sortie_command_duration_seconds_count{cmd="ls"} 1');
   expect(text).toContain('sortie_manager_streams_total{kind="desktop",outcome="refused"} 1');
   expect(text).toContain('sortie_manager_streams_total{kind="terminal",outcome="ok"} 1');
   expect(text).toContain('sortie_manager_streams_total{kind="telemetry",outcome="spawn"} 1');
@@ -427,7 +427,7 @@ test("Registry counts sortie calls, streams and page failures under bounded labe
   const after: string[] = [];
   r.renderInto(after);
   const afterText = after.join("\n");
-  expect(afterText).not.toContain("sortie_manager_sortie_calls_total");
+  expect(afterText).not.toContain("sortie_manager_sortie_commands_total");
   expect(afterText).not.toContain("sortie_manager_streams_total");
   expect(afterText).not.toContain("sortie_manager_page_failures_total");
   expect(afterText).toContain("sortie_manager_streams_live 0");
