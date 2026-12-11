@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sortie manager</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2016%2016%22%3E%3Ccircle%20cx=%228%22%20cy=%228%22%20r=%226%22%20fill=%22%23e26ad4%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css">
+<script type="module" src="./app.ts"></script>
+</head>
+<body>
+<header class="bar">
+  <h1 class="mark">sortie</h1>
+  <p class="fleet-count" id="fleet-count" aria-live="polite">reading the fleet</p>
+  <nav class="bar-actions" aria-label="Fleet actions">
+    <button type="button" class="primary" id="open-launch">Launch</button>
+    <button type="button" id="open-profiles">Profiles</button>
+    <button type="button" id="open-doctor">Preflight</button>
+    <button type="button" id="prune">Prune</button>
+  </nav>
+  <fieldset class="render-mode">
+    <legend>Graphics</legend>
+    <label><input type="radio" name="render" value="auto"> Full</label>
+    <label><input type="radio" name="render" value="potato"> Potato</label>
+    <output id="renderer" class="renderer"></output>
+  </fieldset>
+</header>
+
+<main class="deck">
+  <section class="fleet" aria-labelledby="fleet-title">
+    <h2 id="fleet-title">Fleet</h2>
+    <ul id="fleet" class="fleet-list"></ul>
+  </section>
+
+  <section class="map" aria-labelledby="map-title">
+    <h2 id="map-title">Topology</h2>
+    <div id="topology" class="topology" role="img" aria-label="This computer, each backend, and every machine it reaches"></div>
+    <ul class="legend" aria-label="Machine states">
+      <li><span class="lamp running"></span>Running</li>
+      <li><span class="lamp caution"></span>Starting or unknown</li>
+      <li><span class="lamp failed"></span>Failed</li>
+      <li><span class="lamp idle"></span>Stopped</li>
+    </ul>
+  </section>
+
+  <section class="machine" id="machine" aria-labelledby="machine-title">
+    <h2 id="machine-title">No machine selected</h2>
+    <p class="hint" id="machine-hint">Pick a machine in the fleet or on the map, or launch one.</p>
+    <div id="machine-body" hidden>
+      <dl class="facts" id="facts"></dl>
+      <div class="actions" role="group" aria-label="Machine actions">
+        <button type="button" data-act="attach" class="primary">Attach</button>
+        <button type="button" data-act="logs">Logs</button>
+        <button type="button" data-act="shell">Shell</button>
+        <button type="button" data-act="pull" data-profile="gauntlet">Pull work</button>
+        <button type="button" data-act="check" data-profile="gauntlet">Check updates</button>
+        <button type="button" data-act="update" data-profile="gauntlet">Update gauntlet and microagent</button>
+        <button type="button" data-act="release" class="danger">Release</button>
+      </div>
+      <p class="status-line" id="action-status" role="status"></p>
+
+      <h3>Telemetry</h3>
+      <p class="hint" id="telemetry-state" role="status">connecting</p>
+      <div class="scope" id="scope">
+        <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
+        <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>
+        <div class="scope-row" data-chart="net"><span class="scope-name">Network</span><span class="scope-value" id="v-net">n/a</span></div>
+        <div class="scope-row" data-chart="disk"><span class="scope-name">Disk I/O</span><span class="scope-value" id="v-disk">n/a</span></div>
+      </div>
+      <div class="cores" id="cores" role="group" aria-label="Per-core load"></div>
+
+      <div class="readouts">
+        <section>
+          <h3>Kernel</h3>
+          <dl class="facts" id="kernel"></dl>
+        </section>
+        <section>
+          <h3>Pressure and load</h3>
+          <dl class="facts" id="pressure"></dl>
+        </section>
+        <section>
+          <h3>Filesystems</h3>
+          <table class="grid" id="filesystems"><thead><tr><th scope="col">Mount</th><th scope="col">Type</th><th scope="col">Used</th><th scope="col">Size</th></tr></thead><tbody></tbody></table>
+        </section>
+        <section>
+          <h3>Busiest processes</h3>
+          <table class="grid" id="processes"><thead><tr><th scope="col">PID</th><th scope="col">Command</th><th scope="col">CPU</th><th scope="col">Mem</th><th scope="col">Age</th></tr></thead><tbody></tbody></table>
+        </section>
+        <section>
+          <h3>Interfaces</h3>
+          <table class="grid" id="ifaces"><thead><tr><th scope="col">Interface</th><th scope="col">In</th><th scope="col">Out</th></tr></thead><tbody></tbody></table>
+        </section>
+      </div>
+
+      <h3 id="profile-title">Profile</h3>
+      <div class="cards" id="profile-cards"></div>
+    </div>
+  </section>
+</main>
+
+<section class="dock" aria-labelledby="dock-title">
+  <h2 id="dock-title" class="visually-hidden">Terminals</h2>
+  <div class="tabs" role="tablist" id="tabs" aria-label="Terminals"></div>
+  <div class="panes" id="panes"></div>
+</section>
+
+<dialog id="launch">
+  <form method="dialog" id="launch-form">
+    <h2>Launch a machine</h2>
+    <label>Checkout on this computer <input name="dir" required placeholder="/home/you/src/project" autocomplete="off"></label>
+    <div class="row">
+      <label>Backend <select name="backend" id="launch-backend"></select></label>
+      <label>Profile <select name="profile" id="launch-profile"></select></label>
+    </div>
+    <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off"></label>
+    <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
+    <label>Env file <input name="envFile" placeholder="/home/you/k0s.env" autocomplete="off"></label>
+    <label>Container image <input name="image" placeholder="optional" autocomplete="off"></label>
+    <label>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="no secrets: the provider reads this"></textarea></label>
+    <label>Profile arguments, one per line <textarea name="args" rows="3"></textarea></label>
+    <div class="row checks">
+      <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
+      <label><input type="checkbox" name="attach" checked> Attach when it starts</label>
+    </div>
+    <p class="status-line" id="launch-status" role="status"></p>
+    <div class="row end">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="launch" class="primary" id="launch-go">Launch</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="profiles">
+  <form method="dialog" id="profiles-form">
+    <h2>Profiles</h2>
+    <p class="hint">Built in: <span id="builtin-profiles"></span>. Your scripts launch with <code>--profile-file</code>.</p>
+    <div class="profiles-split">
+      <ul id="custom-profiles" class="profile-list"></ul>
+      <div class="profile-edit">
+        <label>Name <input name="name" pattern="[a-z0-9][a-z0-9\-]{0,39}" autocomplete="off"></label>
+        <label>Script <textarea name="script" rows="16" spellcheck="false">#!/usr/bin/env bash
+set -euo pipefail
+</textarea></label>
+        <p class="status-line" id="profile-status" role="status"></p>
+        <div class="row end">
+          <button type="button" id="profile-delete" class="danger">Delete</button>
+          <button type="button" id="profile-save" class="primary">Save</button>
+          <button value="close" formnovalidate>Close</button>
+        </div>
+      </div>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="doctor">
+  <form method="dialog">
+    <h2>Preflight</h2>
+    <label>Checkout to check <input id="doctor-dir" placeholder="/home/you/src/project (optional)" autocomplete="off"></label>
+    <div class="row">
+      <label>Backend <select id="doctor-backend"></select></label>
+      <label>Profile <select id="doctor-profile"></select></label>
+      <button type="button" id="doctor-run" class="primary">Run checks</button>
+    </div>
+    <ul id="doctor-checks" class="checks-list" aria-live="polite"></ul>
+    <div class="row end"><button value="close">Close</button></div>
+  </form>
+</dialog>
+</body>
+</html>

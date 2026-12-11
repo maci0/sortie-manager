@@ -1,0 +1,28 @@
+{
+  "name": "sortie-manager",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "description": "Browser cockpit for sortie: fleet, topology, kernel telemetry, terminals and profiles",
+  "scripts": {
+    "start": "bun src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "check": "tsc --noEmit && bun test",
+    "validate": "java -jar \"$VNU_JAR\" --format text --also-check-css web/index.html web/style.css"
+  },
+  "dependencies": {
+    "@fontsource/b612": "^5.3.1",
+    "@fontsource/b612-mono": "^5.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-webgl": "^0.19.0",
+    "@xterm/xterm": "^6.0.0",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/three": "^0.187.0",
+    "@webgpu/types": "^0.1.0",
+    "typescript": "^7"
+  }
+}

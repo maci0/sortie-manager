@@ -1,0 +1,71 @@
+import { afterAll, expect, test } from "bun:test";
+import { chmodSync } from "node:fs";
+import { join } from "node:path";
+import { startServer } from "../src/server.ts";
+import { parseSchema, sortieJSON } from "../src/sortie.ts";
+
+const fake = join(import.meta.dir, "fixtures", "fake-sortie");
+chmodSync(fake, 0o755);
+const cfg = { port: 0, sortie: fake, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-profiles") };
+const schemaDoc = await sortieJSON(cfg, ["schema"]);
+if (!schemaDoc.ok) throw new Error(schemaDoc.message);
+const token = "test-token";
+// Port 0 picks a free port; the Host/Origin allow-list is built from cfg.port, so rebind it.
+const probe = startServer(cfg, parseSchema(schemaDoc.data), token);
+const port = probe.port;
+if (port === undefined) throw new Error("test server has no port");
+await probe.stop(true);
+const server = startServer({ ...cfg, port }, parseSchema(schemaDoc.data), token);
+afterAll(() => server.stop(true));
+
+const base = `http://127.0.0.1:${port}`;
+const authed = { cookie: `sortie_manager=${token}` };
+
+test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {
+  expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);
+  const ok = await fetch(`${base}/login?t=${token}`, { redirect: "manual" });
+  expect(ok.status).toBe(303);
+  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Path=/`);
+});
+
+test("the API refuses a missing cookie, a foreign Host and a cross-origin write", async () => {
+  expect((await fetch(`${base}/api/sessions`)).status).toBe(401);
+  expect((await fetch(`${base}/api/sessions`, { headers: { ...authed, host: "evil.example:80" } })).status).toBe(421);
+  const cross = await fetch(`${base}/api/sessions/20261211-122115/release`, { method: "POST", headers: { ...authed, origin: "http://evil.example" }, body: "{}" });
+  expect(cross.status).toBe(403);
+});
+
+test("sessions pass sortie's JSON through; meta comes from sortie schema", async () => {
+  const r = await fetch(`${base}/api/sessions`, { headers: authed });
+  expect(r.status).toBe(200);
+  expect(((await r.json()) as { items: { id: string }[] }).items[0]?.id).toBe("20261211-122115");
+  const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; profiles: string[] };
+  expect(meta.version).toBe("9.9.9");
+  expect(meta.profiles).toEqual(["gauntlet", "shell"]);
+});
+
+test("sortie's JSON error line becomes the response error; usage maps to 400", async () => {
+  const rm = await fetch(`${base}/api/sessions/20261211-122115/release`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" });
+  expect(rm.status).toBe(502);
+  expect(await rm.json()).toEqual({ error: { kind: "remote", message: "machine did not answer" } });
+  const st = await fetch(`${base}/api/sessions/20261211-122115`, { headers: authed });
+  expect(st.status).toBe(400);
+  expect((await fetch(`${base}/api/sessions/not-an-id`, { headers: authed })).status).toBe(400);
+});
+
+test("custom profiles round-trip and refuse a script without #!", async () => {
+  const put = (script: string) =>
+    fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: JSON.stringify({ script }) });
+  expect((await put("echo hi\n")).status).toBe(400);
+  expect((await put("#!/bin/sh\necho hi\n")).status).toBe(200);
+  const list = (await (await fetch(`${base}/api/profiles`, { headers: authed })).json()) as { custom: { name: string; script: string }[] };
+  expect(list.custom.find((c) => c.name === "demo")?.script).toBe("#!/bin/sh\necho hi\n");
+  expect((await fetch(`${base}/api/profiles/demo`, { method: "DELETE", headers: { ...authed, origin: base } })).status).toBe(200);
+  expect((await fetch(`${base}/api/profiles/..%2Fx`, { method: "PUT", headers: { ...authed, origin: base }, body: '{"script":"#!"}' })).status).toBe(400);
+});
+
+test("a terminal websocket needs a known kind and a valid id", async () => {
+  const h = { ...authed, origin: base, upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+  expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(400);
+  expect((await fetch(`${base}/ws/term?kind=shell&id=x`, { headers: h })).status).toBe(400);
+});

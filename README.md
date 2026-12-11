@@ -1,0 +1,64 @@
+# sortie-manager
+
+A browser cockpit for [sortie](https://github.com/maci0/sortie): see every borrowed machine, watch its kernel in real time, and attach, launch, update or release it without leaving the page.
+
+![Full graphics: fleet, topology, live telemetry](docs/full.png)
+
+sortie is a CLI, and a fleet of six gauntlet VMs means six terminals, a `watch sortie ls`, and `sortie ssh ID top` per machine. sortie-manager runs on your computer, talks only to `sortie -o json`, and puts the fleet, a topology map, live CPU, memory, network, disk and pressure readings, profile-specific panels and terminals on one screen. It adds no agent to the machines: telemetry is one `sortie ssh` stream per watched machine reading `/proc`.
+
+## Run it
+
+Needs [bun](https://bun.sh) and `sortie` on `PATH`.
+
+```sh
+bun install
+bun start
+```
+
+```text
+sortie-manager: sortie 0.15.1+dirty, profiles bench, gauntlet, geekbench, k0s, nomad, shell
+open http://127.0.0.1:7777/login?t=<token>
+```
+
+Open the printed link. The token changes on every start; the server listens on 127.0.0.1 only and refuses other Host and Origin headers, because every route can open a shell on a machine.
+
+## What it does
+
+- **Fleet and topology.** Every session from `sortie ls`, with state lamps; a map from this computer through each backend (and each SSH host) to its machines. Packets on the selected route move at its measured network rate.
+- **Telemetry.** CPU busy, iowait and steal, per-core load, memory and swap, network and disk throughput, PSI pressure, load, context switches, TCP sockets, filesystems, busiest processes, interfaces, kernel and OS. A missing reading shows `n/a`, never a zero.
+- **Terminals.** Attach to the run, follow its log, open a shell, or watch a launch, in tabs.
+- **Launch.** A form over `sortie up --detach` with backend, profile, env file, image and arguments; it can attach when the machine starts.
+- **Profile panels.** gauntlet: commits and uncommitted work on the machine, running agents, Pull work. k0s: kubelet health and processes. nomad: client health, servers, allocations. bench and geekbench: the result JSON. blender: render progress. Script profiles: exit status and run log.
+- **Component updates.** Check or update gauntlet and microagent on a machine; a running gauntlet loop hot-reloads the new binary.
+- **Profiles.** Write and keep your own launch scripts, then launch them with `--profile-file`.
+- **Preflight and prune.** `sortie doctor` for a backend, profile and checkout; `sortie prune`.
+
+## Graphics
+
+**Full** draws the topology and charts with three.js on WebGPU, falling back to WebGL2, using TSL shaders for the radar sweep, node glow and phosphor traces; terminals use xterm's WebGL renderer. **Potato** skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same palette and layout. Full falls back to potato when neither GPU API starts or the GPU device is lost.
+
+![Potato graphics](docs/potato.png)
+
+## Configuration
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SORTIE_MANAGER_PORT` | `7777` | port on 127.0.0.1 |
+| `SORTIE_MANAGER_SORTIE` | `sortie` | sortie executable, a `PATH` name or absolute path |
+| `SORTIE_MANAGER_INTERVAL` | `2` | seconds between telemetry samples, 1 to 60 |
+| `SORTIE_MANAGER_PROFILES_DIR` | `$XDG_CONFIG_HOME/sortie-manager/profiles` | your launch scripts |
+
+A bad value stops the server at startup with the variable named.
+
+## Status
+
+Works against sortie 0.15 and later. The checkout column and per-host SSH hubs need `dir` and `host` in `sortie -o json ls`, added after 0.16.0; older sortie shows `n/a` and one SSH hub. Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`), so a sortie that moves those breaks the profile panels, not the rest. Planned work is in [docs/features.md](docs/features.md).
+
+## Develop
+
+```sh
+bun run check      # tsc --noEmit and bun test
+VNU_JAR=/path/to/vnu.jar bun run validate   # W3C validation of web/index.html and web/style.css
+```
+
+Layout and rules: [AGENTS.md](AGENTS.md). Change log of decisions: [docs/provenance.md](docs/provenance.md).

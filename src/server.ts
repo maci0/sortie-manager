@@ -1,0 +1,379 @@
+import type { Server, ServerWebSocket, Subprocess } from "bun";
+import { timingSafeEqual } from "node:crypto";
+import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import index from "../web/index.html";
+import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
+import { launchArgv, LaunchError } from "./launch.ts";
+import { parseProbe, probeScript } from "./probes.ts";
+import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
+import { parseSchema, SESSION_ID, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
+import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
+
+const COOKIE = "sortie_manager";
+const TOKEN_BYTES = 32;
+/** Wait before restarting a telemetry stream that died while someone still watches it. */
+const STATS_RETRY_MS = 5_000;
+const STDERR_KEEP = 2048;
+const DEFAULT_COLS = 120;
+const DEFAULT_ROWS = 32;
+const MAX_DIM = 1000;
+const MAX_BODY_BYTES = 512 * 1024;
+
+type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
+type StatsData = { kind: "stats"; id: string };
+type WSData = TermData | StatsData;
+
+function json(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+}
+
+function fromSortie(r: SortieResult): Response {
+  if (r.ok) return json(r.data);
+  // usage errors are the caller's fault; everything else is sortie or the machine failing.
+  return json({ error: { kind: r.kind, message: r.message } }, r.kind === "usage" ? 400 : 502);
+}
+
+function bad(message: string, status = 400): Response {
+  return json({ error: { kind: "usage", message } }, status);
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function cookieOf(req: Request, name: string): string | undefined {
+  for (const part of (req.headers.get("cookie") ?? "").split(";")) {
+    const [k, ...v] = part.trim().split("=");
+    if (k === name) return v.join("=");
+  }
+  return undefined;
+}
+
+function dim(v: string | null, fallback: number): number {
+  const n = Number(v);
+  return Number.isInteger(n) && n > 0 && n <= MAX_DIM ? n : fallback;
+}
+
+async function body(req: Request): Promise<unknown> {
+  const text = await req.text();
+  if (text.length > MAX_BODY_BYTES) throw new LaunchError("request body too large");
+  try {
+    return text ? (JSON.parse(text) as unknown) : {};
+  } catch {
+    throw new LaunchError("request body is not JSON");
+  }
+}
+
+/** One `sortie ssh` telemetry stream per watched machine, shared by every browser watching it. */
+class Collector {
+  readonly subs = new Set<ServerWebSocket<WSData>>();
+  info: Info | null = null;
+  last: Metrics | null = null;
+  private prev: Sample | null = null;
+  private proc: Subprocess<"ignore", "pipe", "pipe"> | null = null;
+  private retry: Timer | null = null;
+  private stopped = false;
+
+  constructor(
+    private readonly cfg: Config,
+    readonly id: string,
+  ) {}
+
+  private send(msg: unknown) {
+    const s = JSON.stringify(msg);
+    for (const ws of this.subs) ws.send(s);
+  }
+
+  start() {
+    this.stopped = false;
+    const proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS)], {
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    this.proc = proc;
+    this.prev = null;
+    let stderr = "";
+    void (async () => {
+      for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) stderr = (stderr + chunk).slice(-STDERR_KEEP);
+    })();
+    void (async () => {
+      let buf = "";
+      for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
+        const { frames, rest } = splitFrames(buf + chunk);
+        buf = rest;
+        for (const f of frames) {
+          const info = parseInfo(f);
+          if (info) {
+            this.info = info;
+            this.send({ t: "info", info });
+            continue;
+          }
+          const sample = parseSample(f);
+          if (!sample) continue;
+          this.last = toMetrics(sample, this.prev);
+          this.prev = sample;
+          this.send({ t: "m", m: this.last });
+        }
+      }
+      const code = await proc.exited;
+      if (this.proc !== proc || this.stopped) return;
+      this.send({ t: "down", message: stderr.trim().split("\n").slice(-3).join("\n") || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
+      this.retry = setTimeout(() => this.subs.size && this.start(), STATS_RETRY_MS);
+    })();
+  }
+
+  stop() {
+    this.stopped = true;
+    if (this.retry) clearTimeout(this.retry);
+    this.proc?.kill();
+    this.proc = null;
+  }
+}
+
+/** What a terminal tab may run: the server builds every argv, the browser only names the kind. */
+function termArgv(kind: string, id: string, mode: string | null): string[] | null {
+  switch (kind) {
+    case "attach":
+      return ["attach", id];
+    case "logs":
+      return ["logs", id];
+    case "shell":
+      return ["ssh", id];
+    case "components": {
+      // gauntlet and microagent both update themselves (checksum-verified, atomic rename);
+      // a running gauntlet loop hot-reloads the new binary at its next review boundary.
+      const check = mode === "check" ? " --check" : "";
+      const d = `~/.sortie/${id}/bin`;
+      return ["ssh", id, `${d}/gauntlet update${check}; ${d}/microagent update${check}`];
+    }
+    default:
+      return null;
+  }
+}
+
+export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
+  const collectors = new Map<string, Collector>();
+  const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
+  const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
+
+  /** Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie. */
+  function denied(req: Request, acts: boolean): Response | null {
+    if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
+    if (acts && !allowedOrigins.has(req.headers.get("origin") ?? "")) return bad("cross-origin request refused", 403);
+    const c = cookieOf(req, COOKIE);
+    if (!c || !safeEqual(c, token)) return json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401);
+    return null;
+  }
+
+  async function api(req: Request, url: URL): Promise<Response> {
+    const p = url.pathname.split("/").filter(Boolean).slice(1); // after "api"
+    const m = req.method;
+    const id = p[1] ?? "";
+    if (p[0] === "sessions" && p.length >= 2 && !SESSION_ID.test(id)) return bad("invalid session id");
+    if (m === "GET" && p.join("/") === "meta") {
+      return json({ ...schema, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
+    }
+    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["ls"]));
+    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id]));
+    if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
+      const profile = url.searchParams.get("profile") ?? "";
+      const script = probeScript(profile, id);
+      if (script === null) return json({ cards: [] });
+      const proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: err.trim().slice(-500) || `probe exited ${code}` } }, 502);
+      return json({ cards: parseProbe(profile, out) });
+    }
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") return fromSortie(await sortieJSON(cfg, ["pull", id]));
+    if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "release") {
+      const b = (await body(req)) as { force?: unknown };
+      collectors.get(id)?.stop();
+      collectors.delete(id);
+      return fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id]));
+    }
+    if (m === "POST" && p.join("/") === "prune") return fromSortie(await sortieJSON(cfg, ["prune"]));
+    if (m === "GET" && p.join("/") === "doctor") {
+      const args = ["doctor"];
+      const backend = url.searchParams.get("backend");
+      if (backend) {
+        if (!schema.backends.includes(backend)) return bad("unknown backend");
+        args.push(`--backend=${backend}`);
+      }
+      const profile = url.searchParams.get("profile");
+      if (profile) {
+        if (!schema.profiles.includes(profile)) return bad("unknown profile");
+        args.push(`--profile=${profile}`);
+      }
+      // doctor checks the checkout it runs in; without one it checks the server's cwd.
+      const dir = url.searchParams.get("dir") || undefined;
+      if (dir !== undefined && (!isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory())) {
+        return bad("dir must be an existing absolute directory");
+      }
+      const r = await sortieJSON(cfg, args, dir);
+      // doctor exits 1 for a failed check and still prints its report.
+      return r.ok ? json(r.data) : fromSortie(r);
+    }
+    if (p[0] === "profiles") {
+      if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir) });
+      const name = p[1] ?? "";
+      if (m === "PUT" && p.length === 2) return json(await saveProfile(cfg.profilesDir, name, ((await body(req)) as { script?: unknown }).script));
+      if (m === "DELETE" && p.length === 2) {
+        await deleteProfile(cfg.profilesDir, name);
+        return json({ deleted: name });
+      }
+    }
+    return bad("no such endpoint", 404);
+  }
+
+  const server = Bun.serve<WSData>({
+    hostname: BIND_HOST,
+    port: cfg.port,
+    routes: { "/": index },
+    async fetch(req, srv) {
+      const url = new URL(req.url);
+      if (url.pathname === "/login") {
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
+        if (!safeEqual(url.searchParams.get("t") ?? "", token)) return bad("wrong or missing token", 401);
+        return new Response(null, {
+          status: 303,
+          headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/` },
+        });
+      }
+      if (url.pathname.startsWith("/ws/")) {
+        const no = denied(req, true);
+        if (no) return no;
+        const id = url.searchParams.get("id") ?? "";
+        const cols = dim(url.searchParams.get("cols"), DEFAULT_COLS);
+        const rows = dim(url.searchParams.get("rows"), DEFAULT_ROWS);
+        let data: WSData;
+        if (url.pathname === "/ws/stats") {
+          if (!SESSION_ID.test(id)) return bad("invalid session id");
+          data = { kind: "stats", id };
+        } else if (url.pathname === "/ws/launch") {
+          // The spec rides in the query (a WebSocket upgrade carries no body).
+          let spec: { argv: string[]; cwd: string };
+          try {
+            spec = launchArgv(JSON.parse(url.searchParams.get("spec") ?? "null") as unknown, schema);
+          } catch (e) {
+            return bad(e instanceof LaunchError ? e.message : "launch spec is not JSON");
+          }
+          // Always detached: closing the tab must not interrupt `up`, which would roll the launch back.
+          data = { kind: "term", argv: [...spec.argv.slice(0, 1), "--detach", ...spec.argv.slice(1)], cwd: spec.cwd, cols, rows, keepOnClose: true };
+        } else if (url.pathname === "/ws/term") {
+          if (!SESSION_ID.test(id)) return bad("invalid session id");
+          const argv = termArgv(url.searchParams.get("kind") ?? "", id, url.searchParams.get("mode"));
+          if (!argv) return bad("unknown terminal kind");
+          data = { kind: "term", argv, cols, rows, keepOnClose: url.searchParams.get("kind") === "components" && url.searchParams.get("mode") !== "check" };
+        } else {
+          return bad("no such endpoint", 404);
+        }
+        return srv.upgrade(req, { data }) ? undefined : bad("websocket upgrade failed");
+      }
+      if (url.pathname.startsWith("/api/")) {
+        const no = denied(req, req.method !== "GET");
+        if (no) return no;
+        // `ls` probes every machine and `rm` waits on a cloud API: sortieJSON bounds them instead.
+        srv.timeout(req, 0);
+        try {
+          return await api(req, url);
+        } catch (e) {
+          if (e instanceof LaunchError || e instanceof ProfileError) return bad(e.message);
+          if ((e as NodeJS.ErrnoException).code === "ENOENT") return bad("not found", 404);
+          console.error(e);
+          return json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500);
+        }
+      }
+      return bad("no such endpoint", 404);
+    },
+    websocket: {
+      open(ws) {
+        const d = ws.data;
+        if (d.kind === "stats") {
+          let c = collectors.get(d.id);
+          if (!c) {
+            c = new Collector(cfg, d.id);
+            collectors.set(d.id, c);
+            c.start();
+          }
+          c.subs.add(ws);
+          if (c.info) ws.send(JSON.stringify({ t: "info", info: c.info }));
+          if (c.last) ws.send(JSON.stringify({ t: "m", m: c.last }));
+          return;
+        }
+        const proc = Bun.spawn([cfg.sortie, ...d.argv], {
+          cwd: d.cwd,
+          env: { ...process.env, TERM: "xterm-256color" },
+          terminal: {
+            cols: d.cols,
+            rows: d.rows,
+            data(_t, bytes) {
+              if (ws.readyState === WebSocket.OPEN) ws.sendBinary(bytes);
+            },
+          },
+        });
+        d.proc = proc;
+        void proc.exited.then((code) => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          ws.send(JSON.stringify({ t: "exit", code }));
+          ws.close(1000, "process exited");
+        });
+      },
+      message(ws, msg) {
+        const d = ws.data;
+        if (d.kind !== "term" || !d.proc?.terminal || typeof msg !== "string") return;
+        let m: { t?: unknown; d?: unknown; c?: unknown; r?: unknown };
+        try {
+          m = JSON.parse(msg) as typeof m;
+        } catch {
+          return; // malformed frame from the page: nothing to type
+        }
+        if (m.t === "i" && typeof m.d === "string") d.proc.terminal.write(m.d);
+        else if (m.t === "r") d.proc.terminal.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
+      },
+      close(ws) {
+        const d = ws.data;
+        if (d.kind === "stats") {
+          const c = collectors.get(d.id);
+          c?.subs.delete(ws);
+          if (c && c.subs.size === 0) {
+            c.stop();
+            collectors.delete(d.id);
+          }
+          return;
+        }
+        // attach/logs/shell end with their tab (the remote run keeps going in tmux).
+        if (!d.keepOnClose) d.proc?.kill("SIGHUP");
+      },
+    },
+  });
+  return server;
+}
+
+async function main() {
+  let cfg: Config;
+  try {
+    cfg = loadConfig(process.env);
+  } catch (e) {
+    if (e instanceof ConfigError) {
+      console.error(`sortie-manager: ${e.message}`);
+      process.exit(2);
+    }
+    throw e;
+  }
+  const r = await sortieJSON(cfg, ["schema"]).catch((e: unknown) => ({ ok: false as const, kind: "spawn", message: String(e), exitCode: -1 }));
+  if (!r.ok) {
+    console.error(`sortie-manager: cannot run ${cfg.sortie} schema: ${r.message}`);
+    process.exit(1);
+  }
+  const schema = parseSchema(r.data);
+  const token = Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString("base64url");
+  const server = startServer(cfg, schema, token);
+  console.log(`sortie-manager: sortie ${schema.version}, profiles ${schema.profiles.join(", ")}`);
+  console.log(`open http://${BIND_HOST}:${server.port}/login?t=${token}`);
+}
+
+if (import.meta.main) await main();

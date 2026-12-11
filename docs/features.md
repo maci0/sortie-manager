@@ -1,0 +1,57 @@
+# Features
+
+What is built, and what could be. Planned items name the sortie or kernel source they would read, so none needs a guess at data the machine does not expose.
+
+## Built
+
+- Fleet list and topology map (this computer, backend or SSH host, machines), state lamps from sortie's machine states.
+- Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/net/dev`, `/proc/diskstats`, `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `df`, `ps`, `uname`, `/etc/os-release`.
+- Terminal tabs: attach, logs, shell, launch, component update.
+- Launch form over `sortie up --detach`; custom profile scripts with an editor.
+- Profile panels: gauntlet, k0s, nomad, bench, geekbench, blender, custom scripts.
+- gauntlet and microagent update check and update on a machine.
+- Preflight (`sortie doctor`), prune, pull, release with a forced retry.
+- Full (three.js on WebGPU or WebGL2, TSL shaders) and potato (Canvas 2D) graphics.
+
+## Planned
+
+### Telemetry
+
+- Fleet-wide overview: one stream per running machine at a slower interval, so the topology colours every node by load, not just the selected one.
+- History beyond the 150-sample window: keep samples in `bun:sqlite` per session for a run's whole life, with export to CSV.
+- Per-process detail from `/proc/<pid>/status`, `io` and `fd` counts; a kill button through `sortie ssh`.
+- cgroup v2 view (`/sys/fs/cgroup/*/cpu.stat`, `memory.current`, `io.stat`) for docker `--image` runs.
+- Network detail: `/proc/net/snmp` retransmits, `ss -s`, and tailcat relay latency (a timed `sortie ssh ID true`).
+- GPU telemetry where present (`nvidia-smi --query-gpu`, `/sys/class/drm/*/device/gpu_busy_percent`).
+- Kernel log tail (`dmesg --follow`) and OOM-kill markers on the memory chart (`/proc/vmstat` `oom_kill`).
+- Thresholds that raise a browser notification: disk over 90 %, PSI memory over 10 %, a run that exited.
+
+### Fleet and topology
+
+- Cluster edges: k0s workers joined to the same controller (`k0s kubectl get nodes` on a controller the user names), nomad clients to the same servers (`/v1/agent/members`).
+- Repo grouping: one ring segment per repository, many machines on one repo stacked.
+- Bulk actions: release, update or pull every selected machine.
+- Cost and age: VM hours per backend and a reminder for machines idle longer than a set time.
+
+### gauntlet
+
+- Lane view from the gauntlet run journal (`~/.local/state/gauntlet` on the machine): reviews per lane, pass and fail counts, current file.
+- Commit diff viewer for the machine's commits before `pull`.
+- One-click hot reload status: the binary inode gauntlet watches, before and after an update.
+
+### Launch and profiles
+
+- Saved launch presets (backend, profile, env file, arguments) per repo.
+- Env file editor that writes mode 600 files outside the repo and never shows values back.
+- Profile linting: `shellcheck` on custom scripts before save.
+- Launch matrix: one profile on N machines at once (bench across backends).
+
+### Access
+
+- Read-only share link for a second person, scoped to telemetry with no terminals.
+- Phone layout with telemetry and release only.
+
+## Not built, and why
+
+- **Agent on the machine.** Every reading comes over `sortie ssh` from files the kernel already exposes; an agent would be one more binary to install, update and trust.
+- **Remote access to the manager.** It binds 127.0.0.1 only: its routes open shells on every machine in the fleet. Use an SSH tunnel to reach it from elsewhere.

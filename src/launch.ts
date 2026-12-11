@@ -1,0 +1,110 @@
+/**
+ * Browser launch form -> `sortie up` argv. The form is untrusted input: every field is checked
+ * here and passed as one argv element (no shell), so no value can add a flag of its own.
+ */
+import { statSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import type { Schema } from "./sortie.ts";
+
+const MAX_FIELD = 4096;
+const MAX_ARGS = 64;
+const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/; // sortie's provider name rule
+const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+export type LaunchSpec = {
+  /** Local checkout `sortie up` runs in; it picks the repo and branch. */
+  dir: string;
+  backend?: string;
+  host?: string;
+  provider?: string;
+  providerOpts?: string[];
+  profile?: string;
+  profileFile?: string;
+  envFile?: string;
+  image?: string;
+  message?: string;
+  keep?: boolean;
+  detach?: boolean;
+  args?: string[];
+};
+
+export class LaunchError extends Error {}
+
+function text(name: string, v: unknown, allowEmpty = false): string | undefined {
+  if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;
+  if (typeof v !== "string") throw new LaunchError(`${name} must be text`);
+  if (v.length > MAX_FIELD) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
+  if (CONTROL.test(v)) throw new LaunchError(`${name} contains control characters`);
+  return v;
+}
+
+function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
+  if (path === undefined) return undefined;
+  if (!isAbsolute(path)) throw new LaunchError(`${name} must be an absolute path`);
+  let st;
+  try {
+    st = statSync(path);
+  } catch {
+    throw new LaunchError(`${name} does not exist: ${path}`);
+  }
+  if (kind === "dir" ? !st.isDirectory() : !st.isFile()) throw new LaunchError(`${name} is not a ${kind === "dir" ? "directory" : "file"}: ${path}`);
+  return path;
+}
+
+function list(name: string, v: unknown, re?: RegExp): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > MAX_ARGS) throw new LaunchError(`${name} must be a list of at most ${MAX_ARGS} items`);
+  return v.map((x, i) => {
+    const s = text(`${name}[${i}]`, x, true) ?? "";
+    if (re && !re.test(s)) throw new LaunchError(`${name}[${i}] is malformed`);
+    return s;
+  });
+}
+
+/** Returns the argv after `sortie` and the cwd to run it in. */
+export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd: string } {
+  if (typeof raw !== "object" || raw === null) throw new LaunchError("launch request must be a JSON object");
+  const r = raw as Record<string, unknown>;
+  const cwd = existing("dir", text("dir", r.dir), "dir");
+  if (!cwd) throw new LaunchError("dir is required: the local checkout to launch from");
+  const argv = ["up"];
+  const backend = text("backend", r.backend);
+  if (backend !== undefined) {
+    if (!schema.backends.includes(backend)) throw new LaunchError(`backend must be one of ${schema.backends.join(", ")}`);
+    argv.push(`--backend=${backend}`);
+  }
+  const host = text("host", r.host);
+  if (host !== undefined) {
+    if (backend !== "ssh") throw new LaunchError("host applies to the ssh backend only");
+    if (/\s/.test(host)) throw new LaunchError("host must not contain spaces");
+    argv.push(`--host=${host}`);
+  }
+  if (backend === "ssh" && host === undefined) throw new LaunchError("the ssh backend needs a host");
+  const provider = text("provider", r.provider);
+  if (provider !== undefined) {
+    if (backend !== "provider") throw new LaunchError("provider applies to the provider backend only");
+    if (!PROVIDER_NAME.test(provider)) throw new LaunchError("provider must be lowercase letters, digits and hyphens");
+    argv.push(`--provider=${provider}`);
+  }
+  for (const o of list("providerOpts", r.providerOpts, PROVIDER_OPT)) argv.push(`--provider-opt=${o}`);
+  const profile = text("profile", r.profile);
+  const profileFile = existing("profileFile", text("profileFile", r.profileFile), "file");
+  if (profile !== undefined && profileFile !== undefined) throw new LaunchError("choose a profile or a profile file, not both");
+  if (profile !== undefined) {
+    if (!schema.profiles.includes(profile)) throw new LaunchError(`profile must be one of ${schema.profiles.join(", ")}`);
+    argv.push(`--profile=${profile}`);
+  }
+  if (profileFile !== undefined) argv.push(`--profile-file=${profileFile}`);
+  const envFile = existing("envFile", text("envFile", r.envFile), "file");
+  if (envFile !== undefined) argv.push(`--env-file=${envFile}`);
+  const image = text("image", r.image);
+  if (image !== undefined) argv.push(`--image=${image}`);
+  const message = text("message", r.message);
+  if (message !== undefined) argv.push(`--message=${message}`);
+  if (r.keep === true) argv.push("--keep");
+  if (r.detach === true) argv.push("--detach");
+  const args = list("args", r.args);
+  if (args.length) argv.push("--", ...args);
+  return { argv, cwd };
+}
