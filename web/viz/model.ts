@@ -120,7 +120,11 @@ export function layout(g: Graph, w: number, h: number): Layout {
     const row = Math.min(MAX_ROW_PX, room / Math.max(count, 1));
     const top = h / 2 - (row * (count - 1)) / 2;
     const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX);
-    groups.flat().forEach((m, k) => machines.set(m.id, { x: x1, y: top + k * row }));
+    const ordered = groups.flat();
+    for (let k = 0; k < ordered.length; k++) {
+      const m = ordered[k]!;
+      machines.set(m.id, { x: x1, y: top + k * row });
+    }
     groups.forEach((ms, n) => {
       const ys = ms.map((m) => machines.get(m.id)?.y ?? h / 2);
       backends.set(names[n] ?? "", { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: ys.reduce((a, b) => a + b, 0) / ys.length });
@@ -168,9 +172,10 @@ const LABEL_REACH_PX = 280;
 
 /** The machine whose dot (or, in the labelled diagram, label) is under (x, y), if any. */
 export function pickMachine(L: Layout, x: number, y: number): string | null {
+  const cell = L.cell;
   for (const [id, p] of L.machines) {
-    if (L.cell !== null) {
-      if (Math.abs(x - p.x) <= L.cell / 2 && Math.abs(y - p.y) <= L.cell / 2) return id;
+    if (cell !== null) {
+      if (Math.abs(x - p.x) <= cell / 2 && Math.abs(y - p.y) <= cell / 2) return id;
     } else if (Math.abs(y - p.y) < PICK_HALF_ROW_PX && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX) return id;
   }
   return null;
@@ -179,15 +184,21 @@ export function pickMachine(L: Layout, x: number, y: number): string | null {
 /** Cubic link with horizontal tangents at both ends, sampled into `steps + 1` points. */
 export function link(a: Point, b: Point, steps: number): Point[] {
   const n = Number.isFinite(steps) ? Math.max(1, Math.floor(steps)) : 1;
-  const mx = (a.x + b.x) / 2;
-  const pts: Point[] = [];
+  // Locals keep the sampled expressions verbatim: regrouping them (u*u*u, 3*u*u*t)
+  // changes the last bit, so only the repeated property loads are hoisted.
+  const ax = a.x;
+  const ay = a.y;
+  const bx = b.x;
+  const by = b.y;
+  const mx = (ax + bx) / 2;
+  const pts: Point[] = new Array(n + 1);
   for (let i = 0; i <= n; i++) {
     const t = i / n;
     const u = 1 - t;
-    pts.push({
-      x: u * u * u * a.x + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * b.x,
-      y: u * u * u * a.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * b.y,
-    });
+    pts[i] = {
+      x: u * u * u * ax + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * bx,
+      y: u * u * u * ay + 3 * u * u * t * ay + 3 * u * t * t * by + t * t * t * by,
+    };
   }
   return pts;
 }
@@ -199,11 +210,17 @@ export const HISTORY = 150;
 // 0 would be linear time; higher curves more sharply.
 export const SCOPE_TIME_WARP = 6;
 
+// Frame-constant denominator: log1p(SCOPE_TIME_WARP) does not depend on the sample, so it is
+// computed once instead of on every warpX call in the per-sample scope loops.
+const WARP_DENOMINATOR = Math.log1p(SCOPE_TIME_WARP);
+
+// warpX maps a sample index (0 oldest, n-1 newest) to a normalized x in [0,1], compressing older
+// time toward the left. Both scope renderers place samples through it.
 export function warpX(j: number, n: number): number {
   if (!Number.isFinite(n) || n <= 1) return 1;
   const age = Math.min(1, Math.max(0, (n - 1 - j) / (n - 1))); // 0 at the newest sample, 1 at the oldest
   if (!Number.isFinite(age)) return 1;
-  return 1 - Math.log1p(SCOPE_TIME_WARP * age) / Math.log1p(SCOPE_TIME_WARP);
+  return 1 - Math.log1p(SCOPE_TIME_WARP * age) / WARP_DENOMINATOR;
 }
 
 export type Series = { label: string; color: string; values: (number | null)[] };
