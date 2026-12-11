@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseProbe, probeScript } from "../src/probes.ts";
-import { redact } from "../src/redact.ts";
+import { redact, redactDeep } from "../src/redact.ts";
 import { parseSortieError } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
 
@@ -364,6 +364,29 @@ test("quoted credential values are redacted whole, not just their first word", (
   expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["wave --token [redacted] done", "wave --api-key=[redacted] done"]);
   expect(JSON.stringify(cards)).not.toContain("abc");
   expect(JSON.stringify(cards)).not.toContain("x y z");
+});
+
+test("redactDeep redacts every string in a parsed value, keys included, scalars passed through", () => {
+  // The browser path this guards: sortieJSON successes (ls/status/doctor/launch copies)
+  // are walked by redactDeep before serving (server.ts fromSortie/doctor, copies.ts).
+  // A walk that only redacted top-level values, or only values and not keys, would let
+  // a credential printed by a failed check ride to the browser in a nested field/key.
+  expect(redactDeep({ checks: [{ message: "aws_secret_access_key=AKIAIOSFODNN7EXAMPLE token=ghp_1234567890abcdefghijklmnopqrstuv" }] })).toEqual({
+    checks: [{ message: "aws_secret_access_key=[redacted] token=[redacted]" }],
+  });
+  expect(redactDeep(["--token abc123", { nested: ["Bearer abc.def", 42, true, null] }])).toEqual(["--token [redacted]", { nested: ["Bearer [redacted]", 42, true, null] }]);
+  // Keys are remote text too: a credential-shaped key is redacted like a value.
+  expect(redactDeep({ "token=abc123": "ok", "aws_secret_access_key=AKIAIOSFODNN7EXAMPLE": 1 })).toEqual({ "token=[redacted]": "ok", "aws_secret_access_key=[redacted]": 1 });
+  expect(redactDeep("Bearer abc.def")).toBe("Bearer [redacted]");
+  // Non-string scalars and empty containers keep their shape exactly.
+  expect(redactDeep(42)).toBe(42);
+  expect(redactDeep(null)).toBeNull();
+  expect(redactDeep([])).toEqual([]);
+  expect(redactDeep({})).toEqual({});
+  // Boundary, pinned so it is a decision and not an accident: a bare value with no
+  // credential shape (no name, prefix or assignment) is ordinary text to redactDeep,
+  // exactly as to redact — callers must not expect {"password":"hunter2"} alone to hide.
+  expect(redactDeep({ password: "hunter2" })).toEqual({ password: "hunter2" });
 });
 
 test("nested JSON lone surrogates cannot reach a card field", () => {

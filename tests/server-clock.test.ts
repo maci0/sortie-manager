@@ -147,11 +147,17 @@ test("caches work on the default (monotonic) clock with no injected now", async 
 
 test("journal and scrape caches expire on the injected clock, not the wall clock", async () => {
   const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
+  // Baseline first: the log accumulates across this file's tests, so a bare >0 after
+  // the call passes even if this call probed nothing (a cache that never probes would
+  // then read identically below). Exactly one journal and one scrape delta for one
+  // ids= call to one machine is the fan-out the TTL assertions below depend on.
+  const baseJournal = journalProbes();
+  const baseScrape = scrapeProbes();
   expect((await gauntlet()).status).toBe(200);
   const firstJournal = journalProbes();
   const firstScrape = scrapeProbes();
-  expect(firstJournal).toBeGreaterThan(0);
-  expect(firstScrape).toBeGreaterThan(0);
+  expect(firstJournal - baseJournal).toBe(1);
+  expect(firstScrape - baseScrape).toBe(1);
 
   // 1 ms of simulated time later both TTLs (45 s journal, 10 s scrape) still hold: no new probe.
   nowMs += 1;

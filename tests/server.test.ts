@@ -53,7 +53,11 @@ test("a dependency failure line carries the response request id, so the 502 pivo
   const sortieLine = objs.find((o) => o.msg === "sortie command failed");
   expect(sortieLine?.rid).toBe("rid-release-1");
   const sshLines = objs.filter((o) => o.msg === "ssh probe failed");
-  expect(sshLines.length).toBeGreaterThan(0);
+  // A down machine (20261211-130000) journal + scrape fan out over ssh: both probes
+  // fail and both must carry this request's rid. Pinning the count (not >0) catches
+  // a fan-out that silently drops a probe or logs a success-path line in its place.
+  expect(sshLines).toHaveLength(2);
+  expect(sshLines.map((o) => o.id)).toEqual(["20261211-130000", "20261211-130000"]);
   for (const o of sshLines) expect(o.rid).toBe("rid-gauntlet-1");
   // And the finished local calls landed on this server registry counters.
   const self: string[] = [];
@@ -122,7 +126,11 @@ test("a cached ls failure re-logs under the asking request rid, a fresh one only
     expect(firstFails[0]?.cached).not.toBe(true);
     expect(secondFails).toHaveLength(1);
     expect(secondFails[0]?.cached).toBe(true);
-    expect(secondFails[0]?.kind).toBeTruthy();
+    // /bin/false exits 1 with no error line: parseSortieError defaults kind "error".
+    // Pinning it (not truthy) keeps a kind regression — e.g. replay logging `undefined`
+    // or the spawn kind — from passing as a successful pivot to the cause.
+    expect(secondFails[0]?.kind).toBe("error");
+    expect(secondFails[0]?.exitCode).toBe(1);
   } finally {
     await srv.stop(true);
   }
@@ -776,11 +784,21 @@ test("streaming spawns are capped: past the cap a desktop socket is closed, not 
 }, 30_000);
 
 test("stopAll kills live desktop stream processes instead of orphaning them", async () => {
-  const probe3 = startServer(cfg, parseSchema(schemaDoc.data), token);
+  // Sleep wrapper recording its pid, so the assertion below can check the spawned
+  // stream process itself died — the socket closing alone also happens when
+  // stopAll stops the listener without killing streamProcs, which is exactly the
+  // orphan this test exists to forbid.
+  const dir = join(import.meta.dir, "..", ".scratch", "stopall-desktop");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "child.pid");
+  const wrapper = join(dir, "fake-sortie-sleep");
+  writeFileSync(wrapper, "#!/bin/sh\nif [ \"${1:-}\" = \"-o\" ]; then shift 2; fi\ncase \"${1:-}\" in\n  schema) exec \"" + fake + "\" schema;;\nesac\necho $$ > \"" + pidFile + "\"\nexec sleep 60\n", { mode: 0o755 });
+  const stopCfg = { ...cfg, sortie: wrapper };
+  const probe3 = startServer(stopCfg, parseSchema(schemaDoc.data), token);
   const p3 = probe3.port;
   if (p3 === undefined) throw new Error("stopAll probe has no port");
   await probe3.stop(true);
-  const srv = startServer({ ...cfg, port: p3 }, parseSchema(schemaDoc.data), token);
+  const srv = startServer({ ...stopCfg, port: p3 }, parseSchema(schemaDoc.data), token);
   const b3 = "http://127.0.0.1:" + p3;
   const ws = new WebSocket("ws://127.0.0.1:" + p3 + "/ws/desktop?id=20261211-122115", { headers: { ...authed, origin: b3 } } as unknown as string[]);
   ws.binaryType = "arraybuffer";
@@ -791,12 +809,28 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
       ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed to open")); };
     });
     await new Promise((r) => setTimeout(r, 200));
+    // The stream proc must be live before stopAll (else the kill assertion below is vacuous).
+    const spawnDeadline = Date.now() + 5_000;
+    while (!existsSync(pidFile) && Date.now() < spawnDeadline) await new Promise((r) => setTimeout(r, 20));
+    if (!existsSync(pidFile)) throw new Error("desktop stream proc never spawned (no pid file)");
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    expect(Number.isInteger(pid)).toBe(true);
+    process.kill(pid, 0); // throws if already dead
     const closed = new Promise<void>((resolve) => { ws.onclose = () => resolve(); });
     srv.stopAll();
     await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(new Error("desktop socket stayed open after stopAll")), 5000))]);
+    // The named contract: the live stream process is killed, not orphaned to outlive the server.
+    const reapDeadline = Date.now() + 5_000;
+    let alive = true;
+    while (Date.now() < reapDeadline) {
+      try { process.kill(pid, 0); } catch { alive = false; break; }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(alive).toBe(false);
   } finally {
     try { ws.close(); } catch { }
     try { srv.stop(true); } catch { }
+    rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
 
@@ -1055,7 +1089,13 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     expect(fr.status).toBe(200);
     // Canonical font names are unhashed: max-age=0 + must-revalidate (ETag 304 on every use), never immutable across an upgrade.
     expect(fr.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
-    expect((await fr.arrayBuffer()).byteLength).toBeGreaterThan(0);
+    // Byte-exact against the vendored face, not merely non-empty: a route serving an
+    // empty or wrong-face body under a preloaded name passes >0 only if non-empty, and
+    // the byte-exact href/src sweep below covers only refs it can see in this document.
+    const served = new Uint8Array(await fr.arrayBuffer());
+    const face = f.split("/").pop()!;
+    const canonical = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", face.includes("mono") ? "b612-mono" : "b612", "files", face));
+    expect(served, f).toEqual(new Uint8Array(canonical));
   }
   const chunk = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(chunk.status).toBe(200);
@@ -1325,7 +1365,10 @@ test("hashed font variants serve the same bytes for any attacker-chosen suffix",
   // share the woff2 magic and often a length class, so a hashed-variant route
   // resolving to the wrong face would pass a prefix check.
   expect(new Uint8Array(ab)).toEqual(new Uint8Array(bb));
-  expect(ab.byteLength).toBeGreaterThan(0);
+  // And the shared bytes are the canonical 400 face, not an empty or other-face body
+  // two wrong routes could agree on.
+  const canonical = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", "b612", "files", "b612-latin-400-normal.woff2"));
+  expect(new Uint8Array(ab)).toEqual(new Uint8Array(canonical));
 });
 
 test("a terminal socket closed mid-stream does not wedge the server: the close still kills its proc and the slot frees", async () => {

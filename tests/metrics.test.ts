@@ -2,6 +2,27 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
+import { escLabel } from "../src/promlabel.ts";
+
+test("escLabel escapes backslash, quote, LF and CR in that order; everything else passes through", () => {
+  // Shared by the fleet page merge and this process's registry: an order regression
+  // (escaping backslash after quote/newline) double-escapes the inserted escapes, and
+  // a missing CR/LF escape breaks the exposition line itself. Pin exact output.
+  expect(escLabel("plain")).toBe("plain");
+  expect(escLabel("")).toBe("");
+  expect(escLabel("a\\b")).toBe("a\\\\b");
+  expect(escLabel('say "hi"')).toBe('say \\"hi\\"');
+  expect(escLabel("a\nb")).toBe("a\\nb");
+  expect(escLabel("a\rb")).toBe("a\\rb");
+  expect(escLabel("a\r\nb")).toBe("a\\r\\nb");
+  // All four at once, backslash-adjacent: proves backslash-first ordering (a later
+  // backslash pass would re-escape the \", \n, \r just inserted).
+  expect(escLabel("\\\"\n\r")).toBe('\\\\\\"\\n\\r');
+  // A literal backslash-n in the value stays a two-char sequence escaped once, distinct
+  // from a real newline's \n: "\n" (backslash+n) -> "\\n", LF -> "\n".
+  expect(escLabel("\\n")).toBe("\\\\n");
+  expect(escLabel("\n")).toBe("\\n");
+});
 
 test("the in-place sample scan decides exactly what the full parse decides", () => {
   // fastSeries must accept precisely SAMPLE's language and render precisely the slow

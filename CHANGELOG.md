@@ -22,6 +22,7 @@ Every commit since that reconciliation that changes `src/` or `web/` must
 also change this file in the same commit (enforced by
 `tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
 - [Internal] Minimalism pass: one shared Prometheus label escaper (`src/promlabel.ts`) for the self-metrics and fleet-page writers, and `age()` computes `since()` once.
+- [Internal] Test-quality pass: direct pins for `termArgv` (every kind's exact argv, `show`'s 7-40 lowercase-hex window at both boundaries, `components` check/update verbatim), `redactDeep` (nested values and keys), `escLabel` and `cleanLoneSurrogates`; tightened loose assertions (cached-ls replay `kind`/`exitCode`, ssh failure-line count, byte-exact served fonts, journal/scrape probe deltas) and made the `stopAll` desktop test assert the stream process dies, not only the socket closes.
 
 ### Fixed
 

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseSortieError, sortieJSON } from "../src/sortie.ts";
+import { cleanLoneSurrogates, parseSortieError, sortieJSON } from "../src/sortie.ts";
 import { Registry } from "../src/registry.ts";
 import { enterRequest, runInRequest } from "../src/log.ts";
 import { SESSION_ID } from "../src/session.ts";
@@ -81,6 +81,21 @@ test("sortieJSON replaces lone surrogates from JSON escapes before they reach th
   // The cleaned value re-encodes as valid UTF-8 with no lone half left.
   expect(new TextDecoder("utf-8", { fatal: true }).decode(new TextEncoder().encode(JSON.stringify(r.data)))).toBe(JSON.stringify({ repo: "\ufffdx", "\u00e9": ["ok", "\ufffd"] }));
   expect(parseSortieError('{"error":{"kind":"\\ud800","message":"bad \\ud800"}}\n', 1)).toEqual({ ok: false, kind: "\ufffd", message: "bad \ufffd", exitCode: 1 });
+});
+
+test("cleanLoneSurrogates replaces lone halves in keys and values at any depth, scalars untouched", () => {
+  // Direct pin of the walk sortieJSON runs only when the raw text may hold a lone
+  // escape: a walk that missed nested keys/values would ship invalid UTF-8 on the
+  // wire despite the JSON-level test passing for its shallow fixture.
+  expect(cleanLoneSurrogates({ "\ud800k": ["v\udc00", 42, null, true, { x: "\ud800" }] })).toEqual({ "\ufffdk": ["v\ufffd", 42, null, true, { x: "\ufffd" }] });
+  expect(cleanLoneSurrogates("ok")).toBe("ok");
+  expect(cleanLoneSurrogates("\ud800")).toBe("\ufffd");
+  expect(cleanLoneSurrogates(7)).toBe(7);
+  expect(cleanLoneSurrogates(null)).toBeNull();
+  expect(cleanLoneSurrogates([])).toEqual([]);
+  expect(cleanLoneSurrogates({})).toEqual({});
+  // A valid surrogate pair is one scalar, not two halves: it must survive untouched.
+  expect(cleanLoneSurrogates({ emoji: "\u{1f600}" })).toEqual({ emoji: "\u{1f600}" });
 });
 
 test("SESSION_ID accepts the legacy MMDD form and rejects near-miss ids", () => {
