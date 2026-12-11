@@ -1051,7 +1051,7 @@ function watchStats(id: string) {
   statsWS = ws;
   ws.addEventListener("message", (e) => {
     if (ws !== statsWS) return;
-    let msg: { t: string; info?: Info; m?: Metrics; message?: string };
+    let msg: { t: string; info?: Info; m?: Metrics; message?: string; retryMs?: number };
     try {
       msg = JSON.parse(e.data as string) as typeof msg;
     } catch {
@@ -1061,7 +1061,7 @@ function watchStats(id: string) {
     if (msg.t === "info" && msg.info) renderInfo(msg.info);
     if (msg.t === "m" && msg.m) renderMetrics(msg.m);
     if (msg.t === "down") {
-      const secs = Math.round((((msg as unknown) as { retryMs?: number }).retryMs ?? 0) / 1000) || 0;
+      const secs = Math.round((msg.retryMs ?? 0) / 1000) || 0;
       $("telemetry-state").textContent = secs ? `stream lost, retrying in ${secs}s: ${msg.message ?? ""}` : `stream lost, retrying: ${msg.message ?? ""}`;
     }
   });

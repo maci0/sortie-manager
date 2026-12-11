@@ -16,7 +16,7 @@ jobs:
         with:
           bun-version-file: .bun-version
       - name: Install shellcheck
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck=0.10.0-2
       - name: Install vnu.jar
         run: |
           curl -fsSL https://github.com/validator/validator/releases/download/latest/vnu.jar -o "$RUNNER_TEMP/vnu.jar"

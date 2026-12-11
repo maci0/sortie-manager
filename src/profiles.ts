@@ -11,6 +11,11 @@ const EXT = ".sh";
 
 export class ProfileError extends Error {}
 
+/** Node `errno` code of a thrown fs error, else undefined; replaces bare `as NodeJS.ErrnoException` casts. */
+export function errnoCode(e: unknown): string | undefined {
+  return typeof e === "object" && e !== null && "code" in e && typeof (e as { code: unknown }).code === "string" ? (e as { code: string }).code : undefined;
+}
+
 export type CustomProfile = { name: string; path: string; script: string };
 
 function pathOf(dir: string, name: string): string {
@@ -23,7 +28,7 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
   try {
     names = await readdir(dir);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if (errnoCode(e) === "ENOENT") return [];
     throw e;
   }
   // Reads run together: one slow file no longer holds up the rest, and sorted names keep the result order.
@@ -46,7 +51,7 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
         }
         return { name: f.slice(0, -EXT.length), path: join(dir, f), script };
       } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+        if (errnoCode(e) === "ENOENT") return null;
         throw e;
       }
     }),

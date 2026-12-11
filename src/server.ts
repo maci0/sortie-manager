@@ -11,7 +11,7 @@ import { parseProbe, probeScript, redact } from "./probes.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
-import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
+import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { SESSION_ID } from "./session.ts";
 import { Collector, componentsScript, type StatsData } from "./collector.ts";
@@ -1109,7 +1109,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return finish(await api(req, url));
         } catch (e) {
           if (e instanceof LaunchError || e instanceof ProfileError) return finish(bad(e.message));
-          if ((e as NodeJS.ErrnoException).code === "ENOENT") return finish(bad("not found", 404));
+          if (errnoCode(e) === "ENOENT") return finish(bad("not found", 404));
           return failApi500("request failed", e);
         }
       }

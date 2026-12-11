@@ -5,6 +5,7 @@
     "module": "Preserve",
     "moduleDetection": "force",
     "types": ["bun", "@webgpu/types"],
+    "isolatedModules": true,
     "moduleResolution": "bundler",
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,

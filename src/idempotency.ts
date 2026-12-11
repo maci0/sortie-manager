@@ -101,14 +101,16 @@ export class DedupLedger<T> {
       entry.settled = true;
       if (this.entries.get(key) === entry) this.entries.delete(key);
     };
-    if (evictOnSettle) void promise.then(cleanup, cleanup);
-    else
+    if (evictOnSettle) {
+      void promise.then(cleanup, cleanup);
+    } else {
       void promise.then(
         () => {
           entry.settled = true;
         },
         cleanup,
       );
+    }
     return { kind: "ran", value: await promise };
   }
 
