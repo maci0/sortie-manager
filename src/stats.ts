@@ -108,7 +108,7 @@ export function parseInfo(s: Sections): Info | null {
     cpus: cpuinfo.filter((x) => x.startsWith("processor")).length,
     cpuModel: model ? model.replace(/^model name\s*:\s*/, "") : null,
     os: os ? os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "") : null,
-    pageKiB: page ? Number(page[1]) : null,
+    pageKiB: page && Number.isFinite(Number(page[1])) ? Number(page[1]) : null,
   };
 }
 
@@ -148,10 +148,11 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     // Same pid with another start time is a new process: all its ticks fall inside the window.
     const base = before?.start === p.start ? before.ticks : p.start / USER_HZ >= prev.at ? 0 : null;
     if (base === null || p.ticks < base) continue;
+    // `+ 0` folds the -0 a negative-tick reading rounds to into the 0 the wire form carries.
     rows.push({
       pid,
-      cpu: Math.round(((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 1000) / 10,
-      mem: pageKiB !== null && memTotalKiB ? Math.round((p.rssPages * pageKiB * 1000) / memTotalKiB) / 10 : null,
+      cpu: Math.round(((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 1000) / 10 + 0,
+      mem: pageKiB !== null && memTotalKiB ? Math.round((p.rssPages * pageKiB * 1000) / memTotalKiB) / 10 + 0 : null,
       elapsedS: Math.max(0, Math.round(cur.at - p.start / USER_HZ)),
       comm: p.comm,
     });
@@ -161,7 +162,12 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
 
 function cpuTimes(fields: string[]): CpuTimes {
   // user nice system idle iowait irq softirq steal (guest time is already inside user/nice)
-  const [user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0] = fields.map(Number);
+  // Non-numeric or overflowing fields count as 0: a malformed counter must not poison rates with NaN or Infinity.
+  const n = (v: string | undefined): number => {
+    const x = Number(v);
+    return Number.isFinite(x) ? x : 0;
+  };
+  const [user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0] = fields.map(n);
   const total = user + nice + system + idle + iowait + irq + softirq + steal;
   return { busy: total - idle - iowait, total, iowait, steal };
 }
@@ -169,7 +175,8 @@ function cpuTimes(fields: string[]): CpuTimes {
 function psiAvg10(lines: string[] | undefined, kind: "some" | "full"): number | null {
   const line = lines?.find((l) => l.startsWith(kind + " "));
   const m = line?.match(/avg10=([\d.]+)/);
-  return m ? Number(m[1]) : null;
+  const v = m ? Number(m[1]) : NaN;
+  return Number.isFinite(v) ? v : null;
 }
 
 /** `prev` supplies the filesystems and processes on the samples that skip them; `pageKiB` is `Info.pageKiB`. */
@@ -178,15 +185,19 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const load = s.get("loadavg")?.[0]?.split(/\s+/);
   if (!up || !load || load.length < 4) return null;
   const [running = "0", total = "0"] = (load[3] ?? "0/0").split("/");
+  const num = (v: unknown): number => {
+    const x = Number(v);
+    return Number.isFinite(x) ? x : 0;
+  };
   const sample: Sample = {
-    uptime: Number(up.split(/\s+/)[0]),
-    load: [Number(load[0]), Number(load[1]), Number(load[2])],
-    procsRunning: Number(running),
-    procsTotal: Number(total),
+    uptime: num(up.split(/\s+/)[0]),
+    load: [num(load[0]), num(load[1]), num(load[2])],
+    procsRunning: num(running),
+    procsTotal: num(total),
     cpu: null,
     cores: [],
     ctxt: 0,
-    mem: {},
+    mem: Object.create(null),
     oomKills: null,
     net: new Map(),
     disk: new Map(),
@@ -202,52 +213,52 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     top: prev?.top ?? [],
   };
   const oom = s.get("vmstat")?.find((l) => l.startsWith("oom_kill "));
-  if (oom) sample.oomKills = Number(oom.split(" ")[1]);
+  if (oom && Number.isFinite(Number(oom.split(" ")[1]))) sample.oomKills = Number(oom.split(" ")[1]);
   for (const line of s.get("stat") ?? []) {
     const f = line.split(/\s+/);
     if (f[0] === "cpu") sample.cpu = cpuTimes(f.slice(1));
     else if (/^cpu\d+$/.test(f[0] ?? "")) sample.cores.push(cpuTimes(f.slice(1)));
-    else if (f[0] === "ctxt") sample.ctxt = Number(f[1]);
+    else if (f[0] === "ctxt") sample.ctxt = num(f[1]);
   }
   for (const line of s.get("meminfo") ?? []) {
     const m = line.match(/^(\w+(?:\(\w+\))?):\s+(\d+)/);
-    if (m?.[1] && m[2]) sample.mem[m[1]] = Number(m[2]);
+    if (m?.[1] && m[2]) sample.mem[m[1]] = num(m[2]);
   }
   for (const line of s.get("netdev") ?? []) {
     const m = line.match(/^\s*([^:\s]+):\s*(.*)$/);
     if (!m?.[1] || !m[2] || m[1] === "lo") continue;
-    const f = m[2].trim().split(/\s+/).map(Number);
+    const f = m[2].trim().split(/\s+/).map(num);
     sample.net.set(m[1], { rx: f[0] ?? 0, tx: f[8] ?? 0, bad: (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0) });
   }
   for (const line of s.get("diskstats") ?? []) {
     const f = line.trim().split(/\s+/);
     const name = f[2] ?? "";
     if (!name || VIRTUAL_DISK.test(name) || PARTITION.test(name)) continue;
-    sample.disk.set(name, { read: Number(f[5]) * SECTOR_BYTES, written: Number(f[9]) * SECTOR_BYTES, busyMs: Number(f[12]) });
+    sample.disk.set(name, { read: num(f[5]) * SECTOR_BYTES, written: num(f[9]) * SECTOR_BYTES, busyMs: num(f[12]) });
   }
   const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)/);
-  if (tcp) sample.tcpInUse = Number(tcp[1]);
+  if (tcp && Number.isFinite(Number(tcp[1]))) sample.tcpInUse = Number(tcp[1]);
   // /proc/net/snmp gives a line of names and a line of values per protocol.
   const [names, values] = (s.get("snmp") ?? []).map((l) => l.split(" "));
   const at = names?.indexOf("RetransSegs") ?? -1;
-  if (at > 0 && values?.[at] !== undefined) sample.tcpRetrans = Number(values[at]);
+  if (at > 0 && values?.[at] !== undefined && Number.isFinite(Number(values[at]))) sample.tcpRetrans = Number(values[at]);
   const seen = new Set<string>();
   for (const line of (s.get("df") ?? []).slice(1)) {
     const f = line.trim().split(/\s+/);
     const [dev = "", type = "", size = "", used = "", , , mount = ""] = f;
     if (PSEUDO_FS.has(type) || seen.has(dev)) continue;
     seen.add(dev);
-    sample.fs.push({ mount, type, sizeKiB: Number(size), usedKiB: Number(used) });
+    sample.fs.push({ mount, type, sizeKiB: num(size), usedKiB: num(used) });
   }
   const pids = s.get("pids");
   if (pids) {
     const byPid = new Map<number, Proc>();
     for (const line of pids) {
       const [pid = "", utime = "", stime = "", start = "", rss = "", ...comm] = line.split(" ");
-      byPid.set(Number(pid), { ticks: Number(utime) + Number(stime), start: Number(start), rssPages: Number(rss), comm: comm.join(" ") });
+      byPid.set(num(pid), { ticks: num(utime) + num(stime), start: num(start), rssPages: num(rss), comm: comm.join(" ") });
     }
     sample.procs = { at: sample.uptime, byPid };
-    sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB);
+    sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null);
   }
   return sample;
 }
@@ -286,12 +297,16 @@ export type Metrics = {
 };
 
 function pct(part: number, whole: number): number | null {
-  return whole > 0 ? (100 * part) / whole : null;
+  if (!(whole > 0) || !Number.isFinite(part) || !Number.isFinite(whole)) return null;
+  const v = (100 * part) / whole;
+  return Number.isFinite(v) ? v : null;
 }
 
 function rate(cur: number, prev: number | undefined, dt: number): number | null {
   // A falling counter (interface reset or wrap) invalidates this window's rate.
-  return prev === undefined || dt <= 0 || cur < prev ? null : (cur - prev) / dt;
+  if (prev === undefined || !(dt > 0) || !Number.isFinite(cur) || !Number.isFinite(prev) || !Number.isFinite(dt) || cur < prev) return null;
+  const v = (cur - prev) / dt;
+  return Number.isFinite(v) && v >= 0 ? v : null;
 }
 
 function sum(values: (number | null)[]): number | null {
@@ -331,9 +346,9 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     }),
     ctxtPerS: prev ? rate(cur.ctxt, prev.ctxt, dt) : null,
     memTotalKiB: total,
-    memUsedKiB: total !== null && avail !== null ? total - avail : null,
+    memUsedKiB: total !== null && avail !== null && Number.isFinite(total - avail) ? total - avail : null,
     memCachedKiB: m.Cached ?? null,
-    swapUsedKiB: m.SwapTotal !== undefined && m.SwapFree !== undefined ? m.SwapTotal - m.SwapFree : null,
+    swapUsedKiB: m.SwapTotal !== undefined && m.SwapFree !== undefined && Number.isFinite(m.SwapTotal - m.SwapFree) ? m.SwapTotal - m.SwapFree : null,
     netRxBps: prev ? sum(ifaces.map((i) => i.rxBps)) : null,
     netTxBps: prev ? sum(ifaces.map((i) => i.txBps)) : null,
     ifaces,

@@ -66,7 +66,8 @@ type SchemaCommand = { name?: unknown; args?: SchemaArg[] };
 type SchemaDoc = { version?: unknown; commands?: SchemaCommand[] };
 
 function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
-  const values = doc.commands?.find((c) => c.name === command)?.args?.find((a) => a.name === name)?.enum;
+  if (!Array.isArray(doc.commands)) throw new Error(`sortie schema: ${command} has no ${name} enum`);
+  const values = doc.commands.find((c) => c?.name === command)?.args?.find((a) => a?.name === name)?.enum;
   if (!Array.isArray(values) || !values.every((v) => typeof v === "string")) {
     throw new Error(`sortie schema: ${command} has no ${name} enum`);
   }
@@ -84,8 +85,7 @@ export function parseSchema(doc: unknown): Schema {
   if (typeof doc !== "object" || doc === null) throw new Error("sortie schema: no version");
   const d = doc as SchemaDoc;
   if (typeof d.version !== "string") throw new Error("sortie schema: no version");
-  if (!Array.isArray(d.commands)) d.commands = [];
-  const has = (name: string) => d.commands?.some((c) => c !== null && typeof c === "object" && c.name === name) === true;
+  const has = (name: string) => Array.isArray(d.commands) && d.commands.some((c) => c !== null && typeof c === "object" && c.name === name);
   if (has("run")) return { version: d.version, launch: "run", profiles: enumOf(d, "doctor", "--profile"), backends: enumOf(d, "run", "--backend") };
   if (has("up")) return { version: d.version, launch: "up", profiles: enumOf(d, "up", "--profile"), backends: enumOf(d, "up", "--backend") };
   throw new Error("sortie schema: no run or up command");

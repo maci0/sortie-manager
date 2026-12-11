@@ -111,16 +111,18 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
   try {
     const a = JSON.parse(agentJSON) as NomadSelf;
     const c = a.stats?.client ?? {};
+    // Remote JSON fields are untrusted types; only strings render, the rest say n/a.
+    const s = (v: unknown): string => (typeof v === "string" && v ? v : "n/a");
     cards.push({
       kind: "kv",
       title: "Nomad client",
       rows: [
-        ["Node", a.member?.Name ?? "n/a"],
-        ["Datacenter", a.config?.Datacenter ?? "n/a"],
-        ["Node class", a.config?.Client?.NodeClass || "n/a"],
-        ["Known servers", c.known_servers ?? "n/a"],
-        ["Allocations", c.num_allocations ?? "n/a"],
-        ["Last heartbeat", c.last_heartbeat ?? "n/a"],
+        ["Node", s(a.member?.Name)],
+        ["Datacenter", s(a.config?.Datacenter)],
+        ["Node class", s(a.config?.Client?.NodeClass)],
+        ["Known servers", s(c.known_servers)],
+        ["Allocations", s(c.num_allocations)],
+        ["Last heartbeat", s(c.last_heartbeat)],
       ],
     });
   } catch {
@@ -134,20 +136,23 @@ type TailscalePeer = { HostName?: string; Online?: boolean; Active?: boolean; Cu
 
 /** How packets reach a peer: a peer relay ahead of a direct address, DERP when neither is set. */
 function peerPath(p: TailscalePeer): string {
+  const str = (v: unknown): string => (typeof v === "string" ? v : "");
   if (p.Online === false) return "offline";
-  if (p.PeerRelay) return `peer relay ${p.PeerRelay}`;
-  if (p.CurAddr) return `direct ${p.CurAddr}`;
+  if (str(p.PeerRelay)) return `peer relay ${p.PeerRelay}`;
+  if (str(p.CurAddr)) return `direct ${p.CurAddr}`;
   // tailscaled records a path only for a peer it exchanged packets with in the last two minutes.
-  if (p.Active !== true) return `idle${p.Relay ? `, home DERP ${p.Relay}` : ""}`;
-  return p.Relay ? `DERP ${p.Relay}` : "n/a";
+  if (p.Active !== true) return `idle${str(p.Relay) ? `, home DERP ${p.Relay}` : ""}`;
+  return str(p.Relay) ? `DERP ${p.Relay}` : "n/a";
 }
 
 /** One row per tailnet peer with its current path, so a worker that fell back from a peer relay to DERP shows. */
 function tailscaleCard(statusJSON: string | undefined): Card | null {
   if (!statusJSON) return null; // no tailscaled on the machine
   try {
-    const peers = Object.values((JSON.parse(statusJSON) as { Peer?: Record<string, TailscalePeer> | null }).Peer ?? {});
-    const rows = peers.map((p): [string, string] => [p.HostName ?? "n/a", peerPath(p)]).sort((a, b) => a[0].localeCompare(b[0]));
+    const doc = JSON.parse(statusJSON) as { Peer?: Record<string, TailscalePeer> | null };
+    // A null or non-object peer is one bad entry, not a reason to drop the card.
+    const peers = Object.values(doc.Peer ?? {}).filter((p): p is TailscalePeer => typeof p === "object" && p !== null);
+    const rows = peers.map((p): [string, string] => [typeof p.HostName === "string" && p.HostName ? p.HostName : "n/a", peerPath(p)]).sort((a, b) => a[0].localeCompare(b[0]));
     return rows.length ? { kind: "kv", title: "Tailscale paths", rows } : { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
   } catch {
     // not JSON: tailscale printed an error (stopped daemon, no permission), shown as it came
@@ -166,7 +171,8 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
     const m = l.match(/\bFra:(\d+)/);
     if (m) current = Number(m[1]);
   }
-  const total = last - first + 1;
+  if (!Number.isFinite(first) || !Number.isFinite(last) || (current !== null && !Number.isFinite(current))) return null;
+  const total = Math.max(0, last - first + 1);
   const done = current === null ? 0 : Math.min(total, Math.max(0, current - first));
   return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first}..${last}` };
 }
