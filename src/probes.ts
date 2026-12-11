@@ -248,7 +248,17 @@ export function parseProbe(profile: string, output: string): Card[] {
   // redact() as text first, then resultCard filters to scalar fields.
   // Remote JSON (result fields, tailscale/nomad names) can carry a lone surrogate via "\ud800":
   // clean it at this one ingestion point so no card field reaches the wire with an unpaired half.
-  const get = (k: string) => (s.get(k) ?? []).map((l) => (k === "processes" ? headChars(redact(l), psLimit) : redact(replaceLoneSurrogates(l))));
+  // Memoized per section: `worktree`/`runlog` are read twice below (length check then card,
+  // blender progress then card), and each re-read re-ran 8 regex redactions per line.
+  const memo = new Map<string, string[]>();
+  const get = (k: string): string[] => {
+    let hit = memo.get(k);
+    if (!hit) {
+      hit = (s.get(k) ?? []).map((l) => (k === "processes" ? headChars(redact(l), psLimit) : redact(replaceLoneSurrogates(l))));
+      memo.set(k, hit);
+    }
+    return hit;
+  };
   const cards: Card[] = [];
   const exit = get("exit")[0];
   if (s.has("exit")) {

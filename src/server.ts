@@ -173,13 +173,11 @@ function bad(message: string, status = 400): Response {
   return json({ error: { kind: "usage", message } }, status);
 }
 
-function safeEqual(a: string, b: string): boolean {
-  // Hash both sides first: timingSafeEqual requires equal lengths, and a length short-circuit
-  // leaks the token length through timing. SHA-256 digests are fixed-length, so the compare
-  // itself is constant-time for every input length (an empty candidate included).
-  const x = createHash("sha256").update(a).digest();
-  const y = createHash("sha256").update(b).digest();
-  return timingSafeEqual(x, y);
+/** Digest of a presented credential, compared against the server token's precomputed digest.
+ * Hashing first keeps the compare constant-time at every input length: timingSafeEqual
+ * needs equal lengths, and a length short-circuit would leak the token length by timing. */
+function digestOf(a: string): Buffer {
+  return createHash("sha256").update(a).digest();
 }
 
 function cookieOf(req: Request, name: string): string | undefined {
@@ -294,12 +292,13 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
   // the build, not silently ship inline base64: the handler below throws on a miss.
   const fontFiles: Record<number, string> = { 21160: "b612-latin-400-normal.woff2", 13244: "b612-latin-700-normal.woff2", 19048: "b612-mono-latin-400-normal.woff2" };
   const fontBase = (name: string): string | null => {
-    for (const file of Object.values(fontFiles)) {
-      const stem = file.replace(/\.woff2$/, "");
-      if (name === file || name.startsWith(`${stem}-`)) return file;
+    // Hoisted out of the loop below: Object.values/regex per output instead of once per build.
+    for (const file of fontFileList) {
+      if (name === file || name.startsWith(`${file.slice(0, -6)}-`)) return file;
     }
     return null;
   };
+  const fontFileList = Object.values(fontFiles);
   const raw = new Map<string, string>();
   const fonts = new Map<string, Uint8Array>();
   for (const out of result.outputs) {
@@ -372,14 +371,18 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
   // Font outputs never enter `raw`/`names` (served byte-exact from `fonts` above),
   // so seed their original hashed names here: the html rewrite below then matches
   // the Bun-emitted preload hrefs, and the pinned-font check below sees every font.
+  const canonicalFonts = new Set(fontCanonical.values());
   for (const out of result.outputs) {
     const name = basename(out.path);
     if (!name.endsWith(".woff2")) continue;
     const file = fontBase(name);
-    if (file && ![...fontCanonical.values()].includes(file)) fontCanonical.set(name, file);
+    if (file && !canonicalFonts.has(file)) {
+      fontCanonical.set(name, file);
+      canonicalFonts.add(file);
+    }
   }
   for (const file of fontFilesByBase.values()) {
-    if (![...fontCanonical.values()].includes(file)) throw new Error(`page build: no chunk output for pinned font ${file}; update fontFiles in buildPage`);
+    if (!canonicalFonts.has(file)) throw new Error(`page build: no chunk output for pinned font ${file}; update fontFiles in buildPage`);
   }
   const rewrite = (text: string): string => {
     let t = text;
@@ -418,6 +421,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = serverClock(cfg);
   const ts = wallClock(cfg);
+  // The token's digest is fixed for the server's life: precompute it once instead of
+  // re-hashing the token on every authed request (denied/hasSession/login all compare
+  // against it). The candidate still hashes per request, so the compare stays constant-time.
+  const tokenDigest = digestOf(token);
   const reg = regIn ?? new Registry(now);
   // A caller-supplied registry with no clock of its own reads this server's clock too:
   // uptime must not run on a second real clock a test's injected `cfg.now` cannot advance.
@@ -651,7 +658,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** True only for a valid session cookie (Host is checked separately by the caller). */
   function hasSession(req: Request): boolean {
     const c = cookieOf(req, COOKIE);
-    return !!c && safeEqual(c, token);
+    return !!c && timingSafeEqual(digestOf(c), tokenDigest);
   }
 
   async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
@@ -703,6 +710,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Static files read once: xterm.css ships with the checkout, noVNC's version is pinned by bun.lock.
   let xtermCss: Buffer | null = null;
   let novncVersion: string | null = null;
+  // noVNC module bytes by captured module path: the allowlist regex bounds the key set to the
+  // package's own modules, and serving from memory avoids an exists()+read() pair per request.
+  const novncBytes = new Map<string, Uint8Array>();
 
   let pageHtmlCache: string | null = null;
   let pageHtmlBytes: Uint8Array | null = null;
@@ -739,7 +749,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
     if (acts && !allowedOrigins.has(req.headers.get("origin") ?? "")) return bad("cross-origin request refused", 403);
     const c = cookieOf(req, COOKIE);
-    if (!c || !safeEqual(c, token)) return json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401);
+    if (!c || !timingSafeEqual(digestOf(c), tokenDigest)) return json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401);
     return null;
   }
 
@@ -1015,7 +1025,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             }
             throw e;
           }
-          if (typeof presented !== "string" || !safeEqual(presented, token)) {
+          if (typeof presented !== "string" || !timingSafeEqual(digestOf(presented), tokenDigest)) {
             // A refused sign-in is the one auth event an operator needs in the log: a token-guessing
             // burst is otherwise invisible. The presented value is never logged — only that it failed.
             logLine("warn", "login refused", { rid }, undefined, ts);
@@ -1085,19 +1095,24 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (novnc && req.method === "GET") {
         const no = denied(req, false);
         if (no) return no;
-        const file = Bun.file(join(NOVNC_ROOT, ...novnc[1]!.split("/")));
-        if (!(await file.exists())) return bad("not found", 404);
-        try {
-          novncVersion ??= readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
-        } catch (e) {
-          return fail500(`cannot read noVNC version for ${novnc[1]}`, e, "novnc_version");
+        const mod = novnc[1]!;
+        let bytes = novncBytes.get(mod);
+        if (!bytes) {
+          const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
+          if (!(await file.exists())) return bad("not found", 404);
+          try {
+            novncVersion ??= readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+          } catch (e) {
+            return fail500(`cannot read noVNC version for ${mod}`, e, "novnc_version");
+          }
+          try {
+            bytes = await file.bytes();
+          } catch (e) {
+            return fail500(`cannot read noVNC module ${mod}`, e, "novnc_module");
+          }
+          novncBytes.set(mod, bytes);
         }
-        const version = novncVersion;
-        try {
-          return assetResponse(assetCache, req, await file.bytes(), "text/javascript; charset=utf-8", IMMUTABLE_CC, 9, `novnc@${version}:${novnc[1]}`);
-        } catch (e) {
-          return fail500(`cannot read noVNC module ${novnc[1]}`, e, "novnc_module");
-        }
+        return assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", IMMUTABLE_CC, 9, `novnc@${novncVersion}:${mod}`);
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);

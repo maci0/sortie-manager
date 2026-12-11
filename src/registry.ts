@@ -17,6 +17,9 @@ type Histogram = { buckets: number[]; sum: number; count: number };
 // Bounded probe kinds: which worker asked. Anything else folds to other,
 // so a caller cannot mint a series per script.
 const SSH_KINDS = new Set(["journal", "scrape", "probe", "components", "kill"]);
+// ssh outcome labels validated per `sshDone` (compiled once here, not per call).
+const SSH_OUTCOME = /^(ok|timeout|spawn|error)$/;
+const SSH_EXIT = /^exit_\d{1,3}$/;
 
 // Bounded sortie/stream/page-failure labels, same folding rule: the label is
 // argv[0] or the socket kind, never a caller-supplied string.
@@ -196,7 +199,7 @@ export class Registry {
     // Bounded label: the caller already buckets to ok/timeout/spawn/error/exit_<code>, but an
     // exit code is only ever a small ssh status; anything else folds to `error` so a future
     // caller cannot mint a series per distinct string.
-    const label = /^(ok|timeout|spawn|error)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
+    const label = SSH_OUTCOME.test(outcome) || SSH_EXIT.test(outcome) ? outcome : "error";
     const totalKey = `${k}\x00${label}`;
     this.sshTotal.set(totalKey, (this.sshTotal.get(totalKey) ?? 0) + 1);
     this.observe(this.sshDur, k, seconds);

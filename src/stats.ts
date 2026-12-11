@@ -68,7 +68,13 @@ export function parseInfo(s: Sections): Info | null {
   if (!s.has("info")) return null;
   const one = (name: string) => s.get(name)?.[0] ?? "";
   const cpuinfo = s.get("cpuinfo") ?? [];
-  const model = cpuinfo.find((x) => x.startsWith("model name"));
+  // One pass: model is the first "model name" line, cpus counts "processor" lines.
+  let model: string | undefined;
+  let cpus = 0;
+  for (const x of cpuinfo) {
+    if (model === undefined && x.startsWith("model name")) model = x;
+    if (x.startsWith("processor")) cpus++;
+  }
   const os = s.get("os-release")?.[0];
   const page = s.get("smaps")?.[0]?.match(/(\d+) kB/);
   return {
@@ -77,7 +83,7 @@ export function parseInfo(s: Sections): Info | null {
     // reaches the wire as an unpaired half.
     kernel: replaceLoneSurrogates([one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" ")),
     hostname: replaceLoneSurrogates(one("hostname")),
-    cpus: cpuinfo.filter((x) => x.startsWith("processor")).length,
+    cpus,
     cpuModel: model ? replaceLoneSurrogates(model.replace(/^model name\s*:\s*/, "")) : null,
     os: os ? replaceLoneSurrogates(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")) : null,
     pageKiB: page?.[1] ? numField(page[1], NaN) || null : null,

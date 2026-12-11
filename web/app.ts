@@ -574,10 +574,12 @@ async function refreshFleet() {
     return;
   }
   $("fleet-count").textContent = `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}`;
-  for (const id of checked) if (!items.some((i) => i.id === id)) checked.delete(id);
+  // One id set per poll: membership per checked id was O(checked x fleet) on every 15 s poll.
+  const present = new Set(items.map((i) => i.id));
+  for (const id of checked) if (!present.has(id)) checked.delete(id);
   // A failed release keeps its submit key for the retry; once the machine leaves
   // the fleet there is nothing left to retry, so its entry goes with it.
-  for (const id of releaseSubmits.keys()) if (!items.some((i) => i.id === id)) releaseSubmits.delete(id);
+  for (const id of releaseSubmits.keys()) if (!present.has(id)) releaseSubmits.delete(id);
   activity.update(items.map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })));
   if (selected && !current()) {
     deselect();
