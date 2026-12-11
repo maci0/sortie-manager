@@ -548,7 +548,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const decoded = num(b.decoded);
       const type = b.type === "cache" || b.type === "http" || b.type === "h2" || b.type === "h3" ? b.type : "http";
       const saveData = b.saveData === true;
-      if (ttfb === null || domContentLoaded === null || loadMs === null) return bad("perf sample needs ttfb, domContentLoaded and load timings");
+      // Order matters: an inverted sample (ttfb past load) is a clock that never reached
+      // the work, not a fast load. Refuse it so it cannot be averaged into a verdict.
+      if (ttfb === null || domContentLoaded === null || loadMs === null || domContentLoaded < ttfb || loadMs < domContentLoaded) return bad("perf sample needs non-decreasing ttfb, domContentLoaded and load timings");
       logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData });
       return json({ ok: true });
     }

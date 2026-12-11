@@ -141,7 +141,9 @@ function reportLoadTiming(): void {
   const run = () => {
     try {
       const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
-      if (!nav) return;
+      // No response, or load not yet fired (end 0 falls through to start 0): the sample
+      // never reached the work, so sending the starts would pass an unloaded page as fast.
+      if (!nav || !nav.responseStart || !nav.loadEventEnd) return;
       const sample = {
         ttfb: Math.round(nav.responseStart),
         domContentLoaded: Math.round(nav.domContentLoadedEventEnd || nav.domContentLoadedEventStart),

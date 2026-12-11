@@ -102,10 +102,13 @@ export class Registry {
     const key = `${route}\x00${cls}`;
     this.http.set(key, (this.http.get(key) ?? 0) + 1);
     if (status >= 500) this.httpErr.set(key, (this.httpErr.get(key) ?? 0) + 1);
+    // A non-finite or negative duration is no sample at all: recording it as 0 would
+    // land it in the fastest bucket and pass a broken clock off as a fast request.
+    // The request counter above still counts the request itself.
+    if (!Number.isFinite(seconds) || seconds < 0) return;
     let h = this.lat.get(route);
     if (!h) this.lat.set(route, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
-    // Drop non-finite and negative durations from the histogram: one would poison `_sum` to NaN forever.
-    const s = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
+    const s = seconds;
     h.sum += s;
     h.count++;
     // Cumulative buckets: binary search for the first bound >= s, then bump the suffix. Same counts as the per-bucket scan.
@@ -138,9 +141,11 @@ export class Registry {
     // caller cannot mint a series per distinct string.
     const label = /^(ok|timeout|spawn|error)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
     this.sshTotal.set(label, (this.sshTotal.get(label) ?? 0) + 1);
+    // Same as observeHttp: an invalid duration is no sample, never a 0 s fast probe.
+    if (!Number.isFinite(seconds) || seconds < 0) return;
     if (!this.sshDur) this.sshDur = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 };
     const h = this.sshDur;
-    const s = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
+    const s = seconds;
     h.sum += s;
     h.count++;
     // Cumulative buckets: binary search for the first bound >= s, then bump the suffix. Same counts as the per-bucket scan.

@@ -485,6 +485,13 @@ test("perf samples are validated, log-only, and refuse unauthenticated or cross-
   const badSample = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ttfb: "soon" }) });
   expect(badSample.status).toBe(400);
   await badSample.arrayBuffer();
+  // Timings that go backwards never reached the load: refused, not logged as a fast one.
+  const inverted = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ttfb: 500, domContentLoaded: 90, load: 140 }) });
+  expect(inverted.status).toBe(400);
+  await inverted.arrayBuffer();
+  const invertedLoad = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, load: 10 }) });
+  expect(invertedLoad.status).toBe(400);
+  await invertedLoad.arrayBuffer();
   // Extra fields are dropped by validation, never echoed or retained.
   const extra = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ua: "must-not-leak" }) });
   expect(extra.status).toBe(200);

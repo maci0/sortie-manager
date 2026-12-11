@@ -99,7 +99,12 @@ test("Registry histogram sums stay finite for NaN, negative and infinite duratio
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
-  expect(text).toContain('sortie_manager_http_request_duration_seconds_sum{route="/api/sessions"} 0');
+  // Invalid durations are no samples: the histogram series is absent, not zeroed.
+  // The request counter still counts the requests.
+  expect(text).not.toContain("sortie_manager_http_request_duration_seconds");
+  expect(text).not.toContain("sortie_manager_ssh_probe_duration_seconds");
+  expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="2xx"} 3');
+  expect(text).toContain('sortie_manager_ssh_probes_total{outcome="ok"} 1');
   expect(text).not.toContain("NaN");
   expect(text).not.toContain("Infinity");
   expect(statusClass(NaN)).toBe("0xx");
