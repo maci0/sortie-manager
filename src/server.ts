@@ -195,10 +195,21 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
     let text = await out.text();
     if (name.endsWith(".css")) {
       // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
+      // @fontsource also ships a woff fallback per face (142 KB inlined base64 no woff2-capable
+      // browser ever reads) and web/fonts.css duplicates the same three faces woff2-only:
+      // drop both, leaving one woff2-only @font-face per family/weight.
       text = text.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (m, b64: string) => {
         const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
         const file = fontFiles[Math.ceil((b64.length * 3) / 4) - padding];
         return file ? `url(/fonts/${file})` : m;
+      });
+      text = text.replace(/,url\(data:font\/woff;base64,[A-Za-z0-9+/=]+\)format\(woff\)/g, "");
+      const seenFaces = new Set<string>();
+      text = text.replace(/@font-face\{[^}]+\}/g, (face) => {
+        const key = face.replace(/src:[^;]+;/, "");
+        if (seenFaces.has(key)) return "";
+        seenFaces.add(key);
+        return face;
       });
     }
     raw.set(name, text);
@@ -428,13 +439,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     "/fonts/b612-mono-latin-400-normal.woff2": "b612-mono-latin-400-normal.woff2",
   };
   // Bun rewrites a bundled url() to a hashed asset path; accept those too, by file name.
+  // Hashed names look like "b612-latin-400-normal-<hash>.woff2": strip the hash to match.
   const fontByName = new Map(Object.values(FONTS).map((f) => [f, f]));
+  const fontBaseOf = (base: string): string | null => {
+    if (fontByName.has(base)) return base;
+    const m = /^(.+)-[A-Za-z0-9_-]+\.woff2$/.exec(base);
+    return m && fontByName.has(`${m[1]}.woff2`) ? `${m[1]}.woff2` : null;
+  };
   const fontBytes = new Map<string, Uint8Array>();
   function fontFile(pathname: string): Uint8Array | null {
     const cached = fontBytes.get(pathname);
     if (cached) return cached;
     const base = pathname.split("/").pop() ?? "";
-    const file = fontByName.get(base) ?? (FONTS[pathname] ? FONTS[pathname]!.split("/").pop()! : null);
+    const file = fontBaseOf(base) ?? (FONTS[pathname] ? FONTS[pathname]!.split("/").pop()! : null);
     if (!file) return null;
     const dir = file.includes("mono") ? "b612-mono" : "b612";
     try {
@@ -452,7 +469,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   }
   async function pageHtml(): Promise<string> {
     // Bundle HTML references chunks relatively ("./chunk-x.js"); the page is served at "/", so make them absolute.
-    return (await bundle()).html.replaceAll('href="./chunk-', 'href="/chunk-').replaceAll('src="./chunk-', 'src="/chunk-');
+    // In source the font preloads carry "./" hrefs Bun cannot bundle (it would resolve them at
+    // build time); rewriting them here keeps them on the critical path without a build-time file.
+    return (await bundle()).html
+      .replaceAll('href="./chunk-', 'href="/chunk-')
+      .replaceAll('src="./chunk-', 'src="/chunk-')
+      .replaceAll('href="./fonts/', 'href="/fonts/')
+      .replaceAll('href="./b612-', 'href="/b612-');
   }
 
   const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
@@ -645,7 +668,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
         return assetResponse(req, bytes, type, IMMUTABLE_CC, 9, name);
       }
-      if (req.method === "GET" && (FONTS[url.pathname] || fontByName.has(url.pathname.split("/").pop() ?? ""))) {
+      if (req.method === "GET" && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
         if (no) return no;
         const bytes = fontFile(url.pathname);

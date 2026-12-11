@@ -2,7 +2,6 @@ import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
 import { breakdown, head, type Breakdown } from "./dashboard.ts";
-import { distroIcon } from "./distro.ts";
 import type { Dock } from "./term.ts";
 import { Activity, troubles } from "./alerts.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
@@ -255,6 +254,16 @@ const gpuAllowed = () => mode() === "auto" && (topo?.renderer ?? "") !== "Canvas
 /** Bumped on every mountGraphics call: a mount superseded while awaiting the GPU module must not publish over its successor. */
 let graphicsGen = 0;
 
+/** Paints the topology/scope with the always-available Canvas 2D renderers. */
+function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement) {
+  topo ??= new PotatoTopology(topoHost);
+  scope ??= new PotatoScope(scopeHost);
+  topo.onPick((id) => select(id));
+  $("renderer").textContent = topo.renderer;
+  drawTopology();
+  drawScope();
+}
+
 async function mountGraphics() {
   const gen = ++graphicsGen;
   topo?.dispose();
@@ -264,6 +273,9 @@ async function mountGraphics() {
   document.body.classList.toggle("potato", mode() === "potato");
   const topoHost = $("topology");
   const scopeHost = $("scope");
+  // Potato first so the map paints without waiting on the GPU chunk; the GPU
+  // path below replaces it in place on success (or leaves it on failure).
+  if (mode() === "auto") mountPotato(topoHost, scopeHost);
   if (mode() === "auto") {
     try {
       const gpu = await import("./viz/gpu.ts");
@@ -279,31 +291,33 @@ async function mountGraphics() {
         newTopo.dispose();
         return;
       }
-      topo = newTopo;
+      // GPU replaces the interim potato paint only once both views exist, so a
+      // half-mounted GPU never blanks the map potato already drew.
       const newScope = await gpu.createGpuScope(scopeHost, lost);
       if (gen !== graphicsGen) {
         newScope.dispose();
-        topo.dispose();
-        topo = null;
+        newTopo.dispose();
         return;
       }
+      const oldTopo = topo as TopologyView | null;
+      const oldScope = scope as ScopeView | null;
+      oldTopo?.dispose();
+      oldScope?.dispose();
+      topo = newTopo;
       scope = newScope;
+      topo.onPick((id) => select(id));
+      $("renderer").textContent = topo.renderer;
+      drawTopology();
+      drawScope();
+      return;
     } catch (e) {
       console.warn("GPU renderer unavailable, using Canvas 2D", e);
-      topo?.dispose();
-      topo = null;
-      scope?.dispose();
-      scope = null;
       if (gen !== graphicsGen) return;
+      // Potato already painted above; fall through to the final mount, which is a no-op redraw.
     }
   }
   if (gen !== graphicsGen) return;
-  topo ??= new PotatoTopology(topoHost);
-  scope ??= new PotatoScope(scopeHost);
-  topo.onPick((id) => select(id));
-  $("renderer").textContent = topo.renderer;
-  drawTopology();
-  drawScope();
+  mountPotato(topoHost, scopeHost);
 }
 
 function syncModeRadios() {
@@ -828,7 +842,7 @@ function select(id: string) {
   watchStats(id);
   void probe(id, i.profile);
   if (probeTimer) clearInterval(probeTimer);
-  probeTimer = setInterval(() => selected === id && void probe(id, i.profile), PROBE_POLL_MS);
+  probeTimer = setInterval(() => selected === id && !document.hidden && void probe(id, i.profile), PROBE_POLL_MS);
 }
 
 function deselect() {
@@ -874,16 +888,28 @@ function watchStats(id: string) {
 }
 
 function renderInfo(i: Info) {
+  const osCell = el("dd", {}, ...(i.os ? [i.os] : [na]));
   $("kernel").replaceChildren(
     el("dt", {}, "Host"),
     el("dd", {}, i.hostname),
     el("dt", {}, "Kernel"),
     el("dd", {}, i.kernel),
     el("dt", {}, "OS"),
-    el("dd", {}, ...(i.os ? [distroIcon(i.os), i.os] : [na])),
+    osCell,
     el("dt", {}, "CPU"),
     el("dd", {}, `${i.cpus} x ${i.cpuModel ?? "unknown model"}`),
   );
+  // The distro mark table (~23 KB) loads only when a machine's detail first needs it;
+  // the OS name is already on screen, and the icon swaps in beside it on arrival.
+  if (i.os) {
+    const os = i.os;
+    void import("./distro.ts").then(
+      ({ distroIcon }) => {
+        if (osCell.isConnected) osCell.prepend(distroIcon(os));
+      },
+      () => {},
+    );
+  }
 }
 
 /** A load bar: amber past 75 %, red past 90 %. */
@@ -1419,7 +1445,11 @@ async function boot() {
       void mountGraphics();
     });
   }
-  await mountGraphics();
+  // Fleet first: the GPU chunk (three.js, ~208 KB brotli) must not hold the fleet list
+  // hostage. Paint potato immediately, then upgrade in place when (if) the GPU chunk lands;
+  // renderFleet also draws the topology against whatever renderer is mounted.
+  const graphics = mountGraphics();
+  void graphics;
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void act(b.dataset.act ?? ""));
   const filter = $<HTMLInputElement>("fleet-filter");
   filter.addEventListener("input", () => {
@@ -1523,9 +1553,22 @@ async function boot() {
   });
   await refreshFleet();
   if (items.some((i) => i.id === location.hash.slice(1))) select(location.hash.slice(1)); // a reload keeps the machine
-  setInterval(() => void refreshFleet(), FLEET_POLL_MS);
+  // Hidden tabs do not poll or re-render: ticks check visibility, and returning
+  // refreshes at once so a long-hidden page never shows a stale fleet.
+  setInterval(() => {
+    if (!document.hidden) void refreshFleet();
+  }, FLEET_POLL_MS);
   void refreshGauntlet();
-  setInterval(() => void refreshGauntlet(), GAUNTLET_POLL_MS);
+  setInterval(() => {
+    if (!document.hidden) void refreshGauntlet();
+  }, GAUNTLET_POLL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) return;
+    void refreshFleet();
+    void refreshGauntlet();
+    const curProfile = selected ? current()?.profile : undefined;
+    if (selected && curProfile) void probe(selected, curProfile);
+  });
 }
 
 /** Event-handler promises: a rejection they do not handle themselves is shown, not dropped as an unhandled rejection. */
