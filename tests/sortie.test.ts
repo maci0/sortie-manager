@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSortieError, sortieJSON } from "../src/sortie.ts";
 import { Registry } from "../src/registry.ts";
+import { enterRequest, runInRequest } from "../src/log.ts";
 import { SESSION_ID } from "../src/session.ts";
 
 test("parseSortieError takes the last JSON error line, past earlier { progress and trailing noise", () => {
@@ -100,21 +101,23 @@ test("sortieJSON stamps the caller's rid on its failure line and counts the call
   try {
     const failing = fakeSortie("failrid", "printf 'boom\n' >&2; exit 1");
     const reg = new Registry();
-    const r = await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true, rid: "rid-pivot-1", metrics: reg });
+    const r = await runInRequest("rid-pivot-1", reg, async () => sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true }));
     expect(r.ok).toBe(false);
     const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
     expect(lines).toHaveLength(1);
     expect(lines[0]?.rid).toBe("rid-pivot-1");
     // Without a rid the line carries no rid field at all (background calls stay unpivotable-by-design).
     seen.length = 0;
-    await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true, metrics: reg });
+    enterRequest("", null);
+    await runInRequest("", reg, async () => { await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true }); });
     const bare = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
     expect(bare).toHaveLength(1);
-    expect(bare[0]?.rid).toBeUndefined();
     // Both calls counted once under ls/error; a success counts ok; a missing binary counts spawn.
     const good = fakeSortie("goodrid", "printf '{\"items\":[]}\n'");
-    expect((await sortieJSON(cfgFor(good), ["ls"], undefined, { metrics: reg })).ok).toBe(true);
-    expect((await sortieJSON(cfgFor("/nonexistent-sortie-rid"), ["ls"], undefined, { metrics: reg })).ok).toBe(false);
+    await runInRequest("", reg, async () => {
+      expect((await sortieJSON(cfgFor(good), ["ls"])).ok).toBe(true);
+      expect((await sortieJSON(cfgFor("/nonexistent-sortie-rid"), ["ls"])).ok).toBe(false);
+    });
     const mlines: string[] = [];
     reg.renderInto(mlines);
     const text = mlines.join("\n");

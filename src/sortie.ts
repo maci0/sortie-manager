@@ -46,11 +46,9 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
  * since the HTTP layer only logs the response, never why sortie failed.
  */
 
-export function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now(), rid?: string): void {
+export function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
   if (r.ok || r.kind === "usage") return;
-  // Explicit rid wins, else the bound request id (log.ts): the failure line then pivots
-  // on the response's `x-request-id` like the access line. Null outside a request (startup schema).
-  const bound = rid ?? currentRequestId();
+  const bound = currentRequestId();
   const fields: Record<string, LogField> = {
     ...(bound !== null ? { rid: bound } : {}),
     cmd: args[0] ?? null,
@@ -62,19 +60,19 @@ export function logSortieFailure(started: number, args: string[], r: SortieResul
   logLine("warn", "sortie command failed", fields, undefined, ts);
 }
 
-export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean; rid?: string; metrics?: { sortieEnd(kind: string, outcome: string, seconds: number): void } }): Promise<SortieResult> {
+export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean }): Promise<SortieResult> {
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
   const started = now();
-  // The serving server's registry, bound by `runInRequest` (log.ts): every finished call counts
+  // The serving server's registry, bound by `enterRequest` (log.ts): every finished call counts
   // here, on success and failure alike, so a `ls`/`rm` outage shows in the counters even when
-  // the HTTP layer only logs the 502 it answered. Null outside a server (startup, tests).
+  // the HTTP layer only logs the 502 it answered. Null outside a server (startup, tests). The ALS
+  // rid likewise supplies failure-log correlation, so neither is threaded through opts.
   const reg = currentRegistry();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
-  // ALS registry counts only when no explicit metrics sink was passed (server passes both
-  // `reg` explicitly and via ALS; counting both would double-count one call).
-  const observe = (r: SortieResult): SortieResult => {
-    if (!opts?.metrics) reg?.sortieEnd(args[0] ?? "", r.ok ? "ok" : r.kind, (now() - started) / 1000);
+  const observe = (r: SortieResult, outcome: string): SortieResult => {
+    reg?.sortieEnd(args[0] ?? "", outcome, (now() - started) / 1000);
+    if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
     return r;
   };
   try {
@@ -87,24 +85,14 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
     });
   } catch (e) {
     const r: SortieResult = { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
-    opts?.metrics?.sortieEnd(args[0] ?? "other", "spawn", (now() - started) / 1000);
-    if (opts?.logFailure) logSortieFailure(started, args, r, now, ts, opts.rid);
-    return observe(r);
+    return observe(r, "spawn");
   }
   const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs: CALL_TIMEOUT_MS, maxBytes: STDOUT_KEEP_BYTES });
-  const done = (r: SortieResult): SortieResult => {
-    opts?.metrics?.sortieEnd(args[0] ?? "other", r.ok ? "ok" : timedOut ? "timeout" : r.kind, (now() - started) / 1000);
-    if (opts?.logFailure) logSortieFailure(started, args, r, now, ts, opts.rid);
-    return observe(r);
-  };
+  const done = (r: SortieResult): SortieResult => observe(r, r.ok ? "ok" : timedOut ? "timeout" : r.kind);
   if (timedOut) {
     // A deadline kill, named for the counter: kind "error" would fold to the generic outcome
     // and a timeout storm would read as ordinary failures.
-    const r: SortieResult = { ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 };
-    opts?.metrics?.sortieEnd(args[0] ?? "other", "timeout", (now() - started) / 1000);
-    if (opts?.logFailure) logSortieFailure(started, args, r, now, ts, opts.rid);
-    if (!opts?.metrics) reg?.sortieEnd(args[0] ?? "", "timeout", (now() - started) / 1000);
-    return r;
+    return observe({ ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 }, "timeout");
   }
   if (exitCode !== 0) {
     const err = parseSortieError(stderr, exitCode);

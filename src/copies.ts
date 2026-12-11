@@ -23,24 +23,21 @@ export function detachedArgv(argv: string[]): string[] {
   return [...argv.slice(0, 1), "--detach", ...argv.slice(1)];
 }
 
-/** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. */
-export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number, opts?: { rid?: string; metrics?: { sortieEnd(kind: string, outcome: string, seconds: number): void } }): Promise<SortieResult[]> {
+/** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. Rid and registry come from the ALS request context (`enterRequest`), as for every other sortie call. */
+export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
   const detached = detachedArgv(argv);
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
   return bounded(count, COPIES_PARALLEL, async (i) => {
     const started = now();
-    // The bound request id (log.ts), when this batch runs inside one: every copy's failure line
-    // pivots on the launch response's `x-request-id`. Null outside a request (tests).
     const rid = currentRequestId();
     const ridField: Record<string, LogField> = rid !== null ? { rid } : {};
     try {
-      const r = await sortieJSON(cfg, detached, cwd, { ...(opts?.rid ? { rid: opts.rid } : {}), ...(opts?.metrics ? { metrics: opts.metrics } : {}) });
+      const r = await sortieJSON(cfg, detached, cwd);
       if (!r.ok && r.kind !== "usage") {
         const msg = lastLines(r.message, 1);
         logLine("warn", "launch copy failed", {
           ...ridField,
-          ...(opts?.rid ? { rid: opts.rid } : {}),
           copy: i,
           cmd: detached[0] ?? null,
           kind: r.kind,
@@ -54,7 +51,6 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
       const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
       logLine("warn", "launch copy failed", {
         ...ridField,
-        ...(opts?.rid ? { rid: opts.rid } : {}),
         copy: i,
         cmd: detached[0] ?? null,
         kind: "spawn",

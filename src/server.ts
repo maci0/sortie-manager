@@ -332,11 +332,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let sshFree = SSH_PARALLEL;
   const sshWaiting: (() => void)[] = [];
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
-  async function sshProbe(id: string, script: string, kind = "probe", rid?: string): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
-    // Explicit rid wins, else the bound request id (log.ts): the failure line then pivots on the
-    // response's `x-request-id` like the access line. Null outside a request (a WebSocket-driven
-    // probe, a test), where the machine id is the pivot instead.
-    const effRid = rid ?? currentRequestId();
+  async function sshProbe(id: string, script: string, kind = "probe"): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
+    // The bound request id (log.ts): the failure line pivots on the response's `x-request-id`.
+    // Null outside a request (a WebSocket-driven probe, a test), where the id is the pivot.
+    const effRid = currentRequestId();
     const ridField = effRid !== null ? { rid: effRid } : {};
     if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
     else if (sshWaiting.length >= SSH_MAX_WAITING) {
@@ -452,9 +451,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
 
   /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
-  function journal(id: string, rid?: string): Promise<RunStats | { error: string; spawn?: boolean }> {
+  function journal(id: string): Promise<RunStats | { error: string; spawn?: boolean }> {
     return ttlCached(journals, id, JOURNAL_TTL_MS, async () => {
-      const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal", rid);
+      const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal");
       const stats = parseJournal(out);
       if (stats) return stats;
       const error = redact(lastLines(err, 1)) || `journal probe exited ${code}`;
@@ -467,14 +466,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const readings = new Map<string, Reading[]>();
 
   /** One machine's gauntlet Prometheus page over `sortie ssh`; concurrent and recent asks share one call. */
-  function scrape(id: string, rid?: string): Promise<Scrape> {
+  function scrape(id: string): Promise<Scrape> {
     return ttlCached(scrapes, id, SCRAPE_TTL_MS, async (current) => {
       const at = now();
       // Sweep expired readings only when the map outgrows the fleet bound: a full scan on every
       // cache miss made each scrape O(fleet). Per-machine lists stay bounded by addReading's
       // keepMs filter, and release deletes a gone machine's entry, so the cap is a backstop.
       if (readings.size > MAX_FLEET_IDS) for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
-      const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape", rid);
+      const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape");
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
       // The reading is stamped when the probe answered, not when its make() started: the counter was
       // read remotely during the probe, after any queue wait in sshProbe, and ratePerS divides the
@@ -496,8 +495,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const liveRate = (id: string) => ratePerS(readings.get(id) ?? [], RATE_SPAN_MS);
 
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
-  function lsCached(rid?: string): Promise<SortieResult> {
-    return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"], undefined, { logFailure: true, metrics: reg, ...(rid ? { rid } : {}) }), (r) => !r.ok && r.kind === "spawn");
+  function lsCached(): Promise<SortieResult> {
+    return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"], undefined, { logFailure: true }), (r) => !r.ok && r.kind === "spawn");
   }
   /** A fleet change must show on the next poll, not a TTL later: drop the cached `ls` after any mutating fleet call. */
   const lsBust = (): void => {
@@ -510,12 +509,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // though the inputs had not changed (measured ~100ms CPU for a 20-machine fleet).
   let fleetMemo: { texts: string[]; up: number[]; ids: string[]; repos: string[]; body: string } | null = null;
   /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
-  async function fleetMetrics(rid?: string): Promise<string> {
-    const ls = await lsCached(rid);
+  async function fleetMetrics(): Promise<string> {
+    const ls = await lsCached();
     if (!ls.ok) throw new Error(`sortie ls: ${ls.message}`);
     type LsItem = { id: string; profile: string; machine: string; repo: string | null };
     const items = ((ls.data as { items?: LsItem[] }).items ?? []).filter((i) => i.profile === "gauntlet" && i.machine === "running");
-    const pages = await Promise.all(items.map((i) => scrape(i.id, rid)));
+    const pages = await Promise.all(items.map((i) => scrape(i.id)));
     const texts = pages.map((p) => (p?.ok ? p.text : ""));
     const up = pages.map((p) => (p?.ok ? 1 : 0));
     const ids = items.map((i) => i.id);
@@ -695,20 +694,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData }, undefined, ts);
       return json({ ok: true });
     }
-    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached(rid));
-    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true, metrics: reg, rid }));
+    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached());
+    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true }));
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
       const profile = url.searchParams.get("profile") ?? "";
       const script = probeScript(profile, id);
       if (script === null) return json({ cards: [] });
-      const { out, err, code } = await sshProbe(id, script, "probe", rid);
+      const { out, err, code } = await sshProbe(id, script, "probe");
       if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redact(tailChars(err.trim(), 500)) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
       // Overlapping pulls of one machine (double-click, lost response retried) run once:
       // the second `sortie pull` would re-fetch into the same checkout while the first runs.
-      const pullRes = await fleetActions.coalesce(`pull:${id}`, `pull:${id}`, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true, metrics: reg, rid }));
+      const pullRes = await fleetActions.coalesce(`pull:${id}`, `pull:${id}`, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
       if (pullRes.kind === "mismatch") return bad("pull already in progress for this machine", 409);
       lsBust();
       return fromSortie(pullRes.value);
@@ -726,7 +725,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         journals.delete(id);
         scrapes.delete(id);
         readings.delete(id);
-        const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true, metrics: reg, rid });
+        const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true });
         lsBust();
         return r;
       };
@@ -745,7 +744,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const mode = ((await body(req)) as { mode?: unknown }).mode;
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
       const run = async () => {
-        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components", rid);
+        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components");
         // Bytes, not code units, and never a split character at the cut.
         const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
         return JSON.stringify({ ok: code === 0, output });
@@ -775,7 +774,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // the check and the signal: /proc/<pid>/stat field 22 is that same starttime.
       const done = await killActions.coalesce(killKey, killKey, async () => {
         const script = started === undefined ? `kill ${pid}` : `s=$(awk '{print $22}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
-        const { err, code } = await sshProbe(id, script, "kill", rid);
+        const { err, code } = await sshProbe(id, script, "kill");
         return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
       });
       if (done.kind === "mismatch") return bad("kill already in progress for this process", 409);
@@ -783,7 +782,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     if (m === "POST" && p.join("/") === "prune") {
       // Overlapping prunes run once; a later deliberate prune runs again.
-      const done = await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true, metrics: reg, rid }));
+      const done = await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
       if (done.kind === "mismatch") return bad("prune already in progress", 409);
       lsBust();
       return fromSortie(done.value);
@@ -791,7 +790,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "GET" && p.join("/") === "gauntlet") {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
-      const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x, rid))), Promise.all(ids.map((x) => scrape(x, rid)))]);
+      const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
       // A missing sortie binary is not a per-machine answer: when every journal probe failed to spawn, say so as 502.
       // The spawn error already names the binary (`cannot run <sortie>: …`); fall back to the bare form if it ever does not.
       const spawnRun = runs.find((r): r is { error: string; spawn: true } => "error" in r && r.spawn === true);
@@ -851,7 +850,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (dirIn !== undefined && dir === undefined) {
         return bad("dir must be an existing absolute directory");
       }
-      const r = await sortieJSON(cfg, args, dir, { logFailure: true, metrics: reg, rid });
+      const r = await sortieJSON(cfg, args, dir, { logFailure: true });
       // doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
       if (r.ok) return json(r.data);
       if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
@@ -875,12 +874,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // in flight) instead of launching a second fleet.
       const key = idempotencyKey(req.headers);
       if (!key) {
-        const r = json({ results: await launchCopies(cfg, argv, cwd, count, { rid, metrics: reg }) });
+        const r = json({ results: await launchCopies(cfg, argv, cwd, count) });
         lsBust();
         return r;
       }
       const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
-      const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count, { rid, metrics: reg }) }));
+      const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count) }));
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
       lsBust();
       return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
@@ -1165,7 +1164,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         srv.timeout(req, 0);
         try {
-          return finish(new Response(await fleetMetrics(rid), { headers: metricsHeaders }));
+          return finish(new Response(await fleetMetrics(), { headers: metricsHeaders }));
         } catch (e) {
           return fail500("fleet metrics failed", e, "fleet_metrics");
         }

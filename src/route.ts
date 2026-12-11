@@ -12,23 +12,13 @@
  */
 const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill))?$/;
 const PROFILE_ROUTE = /^\/api\/profiles\/([a-z0-9][a-z0-9-]{0,39})$/;
-// Fixed single-segment routes, answered by one `Map` lookup instead of testing every
-// pattern against every request path (routeOf runs once per /api + /metrics request).
-const FIXED_ROUTES = new Map([
-  ["/api/meta", "/api/meta"],
-  ["/api/perf", "/api/perf"],
-  ["/api/sessions", "/api/sessions"],
-  ["/api/prune", "/api/prune"],
-  ["/api/gauntlet", "/api/gauntlet"],
-  ["/api/doctor", "/api/doctor"],
-  ["/api/launch", "/api/launch"],
-  ["/api/profiles", "/api/profiles"],
-]);
+// Fixed single-segment routes: the label is the path itself, one `Set` lookup
+// instead of testing every pattern against every request path.
+const FIXED_ROUTES = new Set(["/api/meta", "/api/perf", "/api/sessions", "/api/prune", "/api/gauntlet", "/api/doctor", "/api/launch", "/api/profiles"]);
 
 export function routeOf(pathname: string): string {
   if (pathname === "/metrics") return "/metrics";
-  const fixed = FIXED_ROUTES.get(pathname);
-  if (fixed) return fixed;
+  if (FIXED_ROUTES.has(pathname)) return pathname;
   const session = SESSION_ROUTE.exec(pathname);
   if (session) return session[1] ? `/api/sessions/:id/${session[1]}` : "/api/sessions/:id";
   if (PROFILE_ROUTE.test(pathname)) return "/api/profiles/:name";

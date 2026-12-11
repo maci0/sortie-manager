@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { copyCount, detachedArgv, launchCopies } from "../src/copies.ts";
 import { bounded } from "../src/spawn.ts";
 import { sortieJSON } from "../src/sortie.ts";
-import { runInRequest } from "../src/log.ts";
+import { enterRequest, runInRequest } from "../src/log.ts";
 import { Registry } from "../src/registry.ts";
 
 test("bounded runs every copy in order and never more than the limit at once", async () => {
@@ -182,7 +182,7 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
     return true;
   }) as typeof process.stderr.write;
   try {
-    const results = await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2, { rid: "rid-copy-1" });
+    const results = await runInRequest("rid-copy-1", null, async () => launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2));
     expect(results.every((r) => !r.ok)).toBe(true);
     const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
     expect(lines).toHaveLength(2);
@@ -190,17 +190,12 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
     expect(lines.map((l) => l.copy).sort()).toEqual([0, 1]);
     expect(lines.every((l) => l.kind === "error" && l.exitCode === 1 && l.cmd === "run")).toBe(true);
     expect(lines.every((l) => String(l.error).includes("backend refused"))).toBe(true);
-    // The bound request id (no explicit opts.rid) stamps the same pivot.
-    seen.length = 0;
-    await runInRequest("rid-bound-1", null, async () => {
-      await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 1);
-    });
-    const bound = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
-    expect(bound).toHaveLength(1);
-    expect(bound[0]?.rid).toBe("rid-bound-1");
-    // One registry counts both copies (per-copy attempts), not the batch.
+    // Counting comes from the ALS-bound registry, not a passed-in sink.
     const reg = new Registry();
-    await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2, { metrics: reg });
+    await runInRequest("rid-count", reg, async () => {
+      await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
+    });
+    enterRequest("", null);
     const mlines: string[] = [];
     reg.renderInto(mlines);
     expect(mlines.join("\n")).toContain('sortie_manager_sortie_commands_total{cmd="run",outcome="error"} 2');
