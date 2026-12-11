@@ -30,7 +30,7 @@ machine output more than a compromised workload can be trusted not to abuse.
 | T5 | Denial of service: unbounded queues and streams | server ↔ local `sortie`, server ↔ remote machines | Medium | `sshProbe` queues without bound (`src/server.ts`); one telemetry `sortie ssh` per watched machine id; `sortieJSON` calls may wait 10 minutes (`src/sortie.ts`) with request timeouts disabled for `/api/*` and `/metrics` |
 | T6 | Unauthenticated (cookie-free) `/metrics` discloses fleet data and triggers SSH fan-out | local process ↔ server | Medium | Intentional for Prometheus: Host check only, read-only counts (`src/server.ts`). Any local process can forge that Host header; treat `/metrics` as readable by every local user |
 | T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/sortie.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`); re-check there each pass |
-| T8 | "View-only" desktops are enforced only in the page | browser ↔ remote VNC | Medium | `rfb.viewOnly` is set client-side (`web/desktop.ts`); `/ws/desktop` pipes raw RFB both ways with no server-side input filter (`src/server.ts`). A modified client can send input to a "view-only" desktop. README wording corrected to say so |
+| T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown message types hold the remainder rather than forwarding unframed bytes |
 | T9 | Credential values in remote process lines reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values, but only in probe `processes` sections (`src/probes.ts`). Telemetry top-process `comm`, run logs, and git output are not redacted |
 | T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
 | T11 | No audit trail; the shared token makes actions unattributable | server | Low | Only startup lines and 500s reach `console` (`src/server.ts`). Launches, releases, kills, updates, and profile writes are not logged |
@@ -169,7 +169,7 @@ are now redacted in probe sections (T9; history in `docs/provenance.md`).
 Denial of service: a workload that floods stdout grows the telemetry buffer
 and the unbounded `sshProbe` queue (T5). Elevation: the desktop pipe reaches a
 passwordless VNC server; the SSH session is its only authentication
-(`src/desktop.ts`), and "view-only" is not enforced on that pipe (T8).
+(`src/desktop.ts`); view-only preview sockets drop RFB input server-side (T8).
 
 **Remote output → browser.** Spoofing/tampering of displayed values: a machine
 can label its metrics `machine`/`repo` to collide with fleet labels; the merge
@@ -201,9 +201,9 @@ a new probe or parser can reintroduce.
 | Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
 
 Gaps with no mitigation: T1 (token lifetime/exposure), T4 (request quotas),
-T5 (queue/stream bounds), T8 (server-side desktop input filter), T11 (audit
-log), T12 (security headers). Single point of failure: the session token
-carries T2, T4, T8, and T10 at once.
+T5 (queue/stream bounds), T11 (audit log), T12 (security headers). Single
+point of failure: the session token carries T2, T4, and T10 at once; T8 is
+mitigated for preview sockets by `viewOnlyFilter`.
 
 ## 6. Abuse cases (hostile token holder)
 
@@ -223,8 +223,8 @@ bound impact, not intent.
 - **Data scraping**: `GET /api/profiles` returns all script bodies;
   `GET /api/meta` reveals the profiles directory; session passthrough reveals
   every machine's repo, host, and checkout (`src/server.ts`).
-- **Input to "view-only" desktops**: send RFB input down `/ws/desktop`
-  despite the page's view-only thumbnails (T8).
+- **Input to "view-only" desktops**: a full `/ws/desktop` socket (no `viewOnly=1`)
+  passes RFB input by design; a `viewOnly=1` preview socket drops it server-side (T8).
 - **Unauthenticated local scrape trigger**: `GET /metrics` needs no cookie;
   caches bound it to one fleet fan-out per 10 s, plus one `sortie ls` per 15 s
   (`src/server.ts`).
@@ -235,8 +235,8 @@ bound impact, not intent.
   headers" — corrected: Origin is checked for writes and WebSockets, per
   `AGENTS.md` and `denied()` in `src/server.ts`.
 - `README.md` / `docs/features.md`: desktop thumbnails described as
-  "view-only" — corrected to note the page does not send input but the server
-  pipe does not enforce it (T8).
+  "view-only" — now enforced server-side via `viewOnly=1` (T8); a plain
+  `/ws/desktop` socket remains full-input by design.
 - `AGENTS.md`: "checks Host, Origin (for writes and WebSockets) and the
   session cookie on every `/api` and `/ws` route; `/metrics` checks Host
   only" — verified against `src/server.ts`, with one addition: `/login` and

@@ -83,7 +83,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     (import(NOVNC_URL) as Promise<{ default: typeof RFB }>).then(
       ({ default: Client }) => {
         if (disposed || mine !== attempt) return;
-        const client = new Client(screen, `${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}`, { shared: true });
+        const client = new Client(screen, `${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}${thumbnail ? "&viewOnly=1" : ""}`, { shared: true });
         rfb = client;
         client.scaleViewport = true;
         client.background = COLORS.night;

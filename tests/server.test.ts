@@ -168,6 +168,64 @@ test("desktop socket carries raw bytes both ways and refuses a bad id or a missi
   expect(got.slice(12)).toEqual([0, 255, 10, 13]);
 }, 5000);
 
+test("a view-only desktop socket drops RFB input server-side; a full socket passes it", async () => {
+  // RFB KeyEvent (type 4) and FramebufferUpdateRequest (type 3); the fake VNC server echoes both.
+  const keyEvent = [4, 1, 0, 0, 0, 0, 0, 0x61];
+  const fbReq = [3, 1, 0, 0, 0, 0, 0, 10, 0, 10];
+  const openDesktop = (suffix: string) =>
+    new Promise<{ ws: WebSocket; ready: Promise<number[]> }>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/desktop?id=20261211-122115${suffix}`, { headers: { ...authed, origin: base } } as unknown as string[]);
+      ws.binaryType = "arraybuffer";
+      const got: number[] = [];
+      const timer = setTimeout(() => reject(new Error("desktop round-trip timed out")), 5000);
+      ws.onerror = () => {
+        clearTimeout(timer);
+        reject(new Error("desktop socket failed"));
+      };
+      ws.onmessage = (e) => {
+        got.push(...new Uint8Array(e.data as ArrayBuffer));
+        if (got.length === 12) resolve({ ws, ready: (async () => got)() });
+      };
+    });
+  // Full desktop: input reaches the VNC server (echoed back by the fake).
+  {
+    const { ws } = await openDesktop("");
+    const got = await new Promise<number[]>((resolve, reject) => {
+      const seen: number[] = [];
+      const timer = setTimeout(() => reject(new Error("full desktop echo timed out")), 5000);
+      ws.onmessage = (e) => {
+        seen.push(...new Uint8Array(e.data as ArrayBuffer));
+        if (seen.length >= keyEvent.length) {
+          clearTimeout(timer);
+          resolve(seen.slice(0, keyEvent.length));
+        }
+      };
+      ws.send(new Uint8Array(keyEvent));
+    });
+    expect(got).toEqual(keyEvent);
+    ws.close();
+  }
+  // View-only: the KeyEvent is dropped before the pipe, so only the display request echoes.
+  {
+    const { ws } = await openDesktop("&viewOnly=1");
+    const got = await new Promise<number[]>((resolve, reject) => {
+      const seen: number[] = [];
+      const timer = setTimeout(() => reject(new Error("view-only echo timed out")), 5000);
+      ws.onmessage = (e) => {
+        seen.push(...new Uint8Array(e.data as ArrayBuffer));
+        if (seen.length >= fbReq.length) {
+          clearTimeout(timer);
+          resolve(seen.slice(0, fbReq.length));
+        }
+      };
+      ws.send(new Uint8Array(keyEvent));
+      ws.send(new Uint8Array(fbReq));
+    });
+    expect(got).toEqual(fbReq);
+    ws.close();
+  }
+}, 10000);
+
 test("noVNC modules are served to the session only, and nothing else under that path", async () => {
   const ok = await fetch(`${base}/novnc/core/rfb.js`, { headers: authed });
   expect(ok.status).toBe(200);
@@ -411,4 +469,56 @@ test("noVNC modules are compressed and cache for a year under the pinned version
   expect(r.headers.get("cache-control")).toContain("max-age=31536000");
   expect(r.headers.get("etag")).toStartWith('"');
   await r.arrayBuffer();
+});
+
+test("the deny side: every api and ws route refuses a missing cookie, and writes refuse a cross origin", async () => {
+  // One shared token authorises everything, so the matrix is binary: no cookie gets nothing
+  // on any route, a foreign Origin gets nothing on any acting route. Enumerate the surface here
+  // so a new route cannot ship unprotected by default.
+  const getRoutes = [
+    "/api/meta",
+    "/api/sessions",
+    "/api/sessions/20261211-122115",
+    "/api/sessions/20261211-122115/probe?profile=gauntlet",
+    "/api/gauntlet?ids=20261211-122115",
+    "/api/doctor",
+    "/api/profiles",
+  ];
+  for (const path of getRoutes) {
+    expect((await fetch(`${base}${path}`)).status, path).toBe(401);
+    expect((await fetch(`${base}${path}`, { headers: { cookie: "sortie_manager=wrong" } })).status, path).toBe(401);
+  }
+  const writeRoutes: [string, string][] = [
+    ["POST", "/api/sessions/20261211-122115/pull"],
+    ["POST", "/api/sessions/20261211-122115/release"],
+    ["POST", "/api/sessions/20261211-122115/components"],
+    ["POST", "/api/sessions/20261211-122115/kill"],
+    ["POST", "/api/prune"],
+    ["POST", "/api/launch"],
+    ["PUT", "/api/profiles/demo"],
+    ["DELETE", "/api/profiles/demo"],
+  ];
+  for (const [method, path] of writeRoutes) {
+    expect((await fetch(`${base}${path}`, { method, headers: { origin: base }, body: "{}" })).status, `${method} ${path}`).toBe(401);
+    expect((await fetch(`${base}${path}`, { method, headers: { ...authed, origin: "http://evil.example" }, body: "{}" })).status, `${method} ${path}`).toBe(403);
+    expect((await fetch(`${base}${path}`, { method, headers: { ...authed, host: "evil.example:80", origin: base }, body: "{}" })).status, `${method} ${path}`).toBe(421);
+  }
+  const wsHeaders = { upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+  const wsRoutes = [
+    "/ws/stats?id=20261211-122115",
+    "/ws/desktop?id=20261211-122115",
+    "/ws/term?kind=shell&id=20261211-122115",
+    "/ws/launch?spec=%7B%22dir%22%3A%22%2Ftmp%22%2C%22profile%22%3A%22shell%22%7D",
+  ];
+  for (const path of wsRoutes) {
+    expect((await fetch(`${base}${path}`, { headers: { ...wsHeaders, origin: base } })).status, path).toBe(401);
+    expect((await fetch(`${base}${path}`, { headers: { ...authed, ...wsHeaders, origin: "http://evil.example" } })).status, path).toBe(403);
+  }
+  // Read-only GETs under /api do not check Origin (documented in SECURITY.md), but still need the cookie.
+  // The fake sortie answers some routes with its own error status; what matters is that Origin alone never refuses them.
+  for (const path of getRoutes) {
+    const status = (await fetch(`${base}${path}`, { headers: { ...authed, origin: "http://evil.example" } })).status;
+    expect(status, path).not.toBe(401);
+    expect(status, path).not.toBe(403);
+  }
 });

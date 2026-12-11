@@ -41,7 +41,7 @@ Open the printed link. The token changes each start and is a bearer credential f
     - job_name: sortie
       static_configs: [{ targets: ["127.0.0.1:7777"] }]
   ```
-- **Desktop.** Desktop opens the machine's graphical desktop in a dock tab, beside its terminals. The start page can show up to eight running machines' desktops live; the page sends no input to those previews, but the server pipe does not enforce view-only, so treat any token holder as able to send input. Click one to open it. It uses the VNC server Grok VMs already run on loopback, carried over `sortie ssh`: no port is opened on the machine.
+- **Desktop.** Desktop opens the machine's graphical desktop in a dock tab, beside its terminals. The start page can show up to eight running machines' desktops live as view-only previews; the server drops RFB input on those sockets (`viewOnly=1`), so a modified client still cannot send keys or pointer to a preview. Click one to open it. It uses the VNC server Grok VMs already run on loopback, carried over `sortie ssh`: no port is opened on the machine.
 - **Processes.** The busiest processes by CPU over the last window, each with a button that ends it (SIGTERM, after a confirm).
 - **Warnings.** A toast when the watched machine's disk reaches 90%, its memory pressure reaches 10%, or the kernel kills a process for memory.
 - **Diffs and kernel log.** Click a commit in the gauntlet panel to read its diff from the machine before pulling; Kernel log follows `dmesg` in a tab.

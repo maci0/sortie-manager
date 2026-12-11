@@ -9,6 +9,77 @@ export const NOVNC_ROOT = dirname(dirname(Bun.resolveSync("@novnc/novnc", import
 /** The only paths `/novnc/` serves: noVNC's own modules and the pako it vendors. */
 export const NOVNC_MODULE = /^\/novnc\/((?:core|vendor)(?:\/[\w-]+)+\.js)$/;
 
+/**
+ * RFB client-to-server messages a view-only desktop may send. Every other type is input and is
+ * dropped server-side, so a modified client cannot inject keys, pointer, clipboard, or desktop
+ * control into a thumbnail. Message lengths follow the RFB spec: types 0, 2, 3 and 150 are
+ * fixed or count-prefixed display requests; 4 (KeyEvent), 5 (PointerEvent), 6 (ClientCutText),
+ * 248 (ClientFence), 250 (XVP) and 255 (QEMUExtendedKeyEvent) are input or control; 251
+ * (SetDesktopSize) is allowed only as a display resize request, never as pointer input.
+ * ClientFence (248) is a barrier with a payload, not input to the desktop session.
+ */
+const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
+  0: 20, // SetPixelFormat
+  3: 10, // FramebufferUpdateRequest
+  4: 8, // KeyEvent
+  250: 4, // XVP operation
+  251: 24, // SetDesktopSize
+  150: 10, // EnableContinuousUpdates
+  255: 12, // QEMUExtendedKeyEvent
+};
+
+/** Length in bytes of the client message starting at `type` in `buf`, or 0 when more bytes are needed. */
+export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
+  if (type === 2) {
+    if (buf.length < 4) return 0;
+    const n = ((buf[2] ?? 0) << 8) | (buf[3] ?? 0);
+    return 4 + n * 4;
+  }
+  if (type === 6) {
+    // ClientCutText: 3 padding + uint32 length (signed for extended clipboard) + payload.
+    if (buf.length < 8) return 0;
+    const len = ((buf[4] ?? 0) << 24) | ((buf[5] ?? 0) << 16) | ((buf[6] ?? 0) << 8) | (buf[7] ?? 0);
+    const payload = len < 0 ? -len : len;
+    return 8 + payload;
+  }
+  if (type === 248) {
+    if (buf.length < 9) return 0;
+    return 9 + (buf[8] ?? 0);
+  }
+  if (type === 5) {
+    // Extended pointer events set the marker bit (0x80) in the button mask and carry one extra byte.
+    if (buf.length < 2) return 0;
+    return (buf[1] ?? 0) & 0x80 ? 7 : 6;
+  }
+  const fixed = VIEW_ONLY_FIXED[type];
+  if (fixed === undefined) return 0;
+  return buf.length >= fixed ? fixed : 0;
+}
+
+/**
+ * Drops input messages (keys, pointer, clipboard, XVP, QEMUExtendedKeyEvent) from RFB
+ * client-to-server bytes for a view-only desktop. Display messages pass through. A chunk that
+ * ends mid-message holds its tail in `carry` for the next chunk; an unknown type holds the
+ * whole remainder (it cannot be framed). Returns the bytes to forward.
+ */
+export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uint8Array; carry: Uint8Array } {
+  const buf = new Uint8Array(carry.length + chunk.length);
+  buf.set(carry, 0);
+  buf.set(chunk, carry.length);
+  let off = 0;
+  const out: number[] = [];
+  while (off < buf.length) {
+    const type = buf[off] ?? 0;
+    const len = viewOnlyMessageLen(buf.subarray(off), type);
+    if (!len) break; // incomplete or unknown: hold the remainder
+    const msg = buf.subarray(off, off + len);
+    const allowed = type === 0 || type === 2 || type === 3 || type === 248 || type === 150 || type === 251;
+    if (allowed) for (const b of msg) out.push(b);
+    off += len;
+  }
+  return { fwd: Uint8Array.from(out), carry: buf.subarray(off) };
+}
+
 /** TigerVNC's port for display :1, used when no VNC server names its port on its command line. */
 const DEFAULT_RFB_PORT = 5901;
 

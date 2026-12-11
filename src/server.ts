@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
-import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT } from "./desktop.ts";
+import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { copyCount, launchCopies } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
@@ -96,7 +96,7 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
 }
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
 type StatsData = { kind: "stats"; id: string };
-type DesktopData = { kind: "desktop"; id: string; proc?: Subprocess<"pipe", "pipe", "pipe"> };
+type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe"> };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
@@ -400,14 +400,16 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
   }
 
   /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
-  function journal(id: string): Promise<RunStats | { error: string }> {
+  function journal(id: string): Promise<RunStats | { error: string; spawn?: boolean }> {
     const hit = journals.get(id);
     if (hit && now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
     pruneExpired(journals, JOURNAL_TTL_MS);
-    const answer = (async () => {
+    const answer = (async (): Promise<RunStats | { error: string; spawn?: boolean }> => {
       const { out, err, code } = await sshProbe(id, journalScript(id));
       const stats = parseJournal(out);
-      return stats ?? { error: err.trim().split("\n").at(-1) || `journal probe exited ${code}` };
+      if (stats) return stats;
+      const error = err.trim().split("\n").at(-1) || `journal probe exited ${code}`;
+      return code === -1 ? { error, spawn: true } : { error };
     })();
     const entry = { at: now(), answer };
     journals.set(id, entry);
@@ -423,7 +425,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     );
     return answer;
   }
-  type Scrape = { ok: true; text: string } | { ok: false; error: string };
+  type Scrape = { ok: true; text: string } | { ok: false; error: string; spawn?: boolean };
   const scrapes = new Map<string, { at: number; answer: Promise<Scrape> }>();
   /** Output tokens per machine at each scrape, oldest first. */
   const readings = new Map<string, Reading[]>();
@@ -444,7 +446,10 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         if (next.length) readings.set(id, next);
         else readings.delete(id);
       }
-      if (code !== 0) return { ok: false, error: err.trim().split("\n").at(-1) || `metrics scrape exited ${code}` };
+      if (code !== 0) {
+        const error = err.trim().split("\n").at(-1) || `metrics scrape exited ${code}`;
+        return code === -1 ? { ok: false, error, spawn: true } : { ok: false, error };
+      }
       return { ok: true, text: out };
     })();
     const entry = { at, answer };
@@ -643,10 +648,15 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
       const [runs] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
+      // The sortie binary itself missing is a server failure, not per-machine data: answer 502 so callers show unavailable, not empty totals.
+      const firstSpawnErr = runs.find((r): r is { error: string; spawn?: boolean } => "error" in r && r.spawn === true);
+      if (ids.length && runs.every((r) => "error" in r && r.spawn) && firstSpawnErr) {
+        return json({ error: { kind: "spawn", message: firstSpawnErr.error } }, 502);
+      }
       const machines: Record<string, (RunStats & { live: number | null }) | { error: string }> = {};
       ids.forEach((x, i) => {
         const r = runs[i] ?? { error: "no answer" };
-        machines[x] = "error" in r ? r : { ...r, live: liveRate(x) };
+        machines[x] = "error" in r ? { error: r.error } : { ...r, live: liveRate(x) };
       });
       // No machine answered (e.g. sortie itself will not spawn): a 503, not an empty fleet total. Partial answers stay 200.
       if (ids.length && runs.every((r) => !r || "error" in r)) return bad("no gauntlet journal answered", 503);
@@ -796,7 +806,8 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           data = { kind: "stats", id };
         } else if (url.pathname === "/ws/desktop") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
-          data = { kind: "desktop", id };
+          // viewOnly=1 (thumbnails) drops RFB input server-side; absent means full input.
+          data = { kind: "desktop", id, viewOnly: url.searchParams.get("viewOnly") === "1", carry: new Uint8Array(0) };
         } else if (url.pathname === "/ws/launch") {
           // WebSocket upgrades have no body, so the query carries the spec.
           let spec: { argv: string[]; cwd: string };
@@ -922,7 +933,15 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         const d = ws.data;
         if (d.kind === "desktop") {
           if (typeof msg === "string" || !d.proc) return;
-          d.proc.stdin.write(msg);
+          if (d.viewOnly) {
+            // Thumbnails are view-only: drop RFB input (keys, pointer, clipboard) before the pipe.
+            const { fwd, carry } = viewOnlyFilter(msg, d.carry);
+            d.carry = carry;
+            if (!fwd.length) return;
+            d.proc.stdin.write(fwd);
+          } else {
+            d.proc.stdin.write(msg);
+          }
           d.proc.stdin.flush();
           return;
         }
