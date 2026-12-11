@@ -295,7 +295,11 @@ export class Registry {
         lines.push(`sortie_manager_page_failures_total{label="${esc(label)}"} ${n}`);
       }
     }
-    const uptime = (this.clock() - this.startedAt) / 1000;
+    const uptimeRaw = (this.clock() - this.startedAt) / 1000;
+    // A stepped or faulty clock (an injected test clock run backwards, NaN) must not emit a
+    // negative or NaN gauge: Prometheus gauges are non-negative durations here, and -5 s reads
+    // as a broken scraper rather than an uptime. Production's monotonic clock never does this.
+    const uptime = Number.isFinite(uptimeRaw) && uptimeRaw > 0 ? uptimeRaw : 0;
     lines.push(
       `# HELP sortie_manager_ssh_probes_waiting sortie ssh probes queued behind the concurrency bound.`,
       `# TYPE sortie_manager_ssh_probes_waiting gauge`,
@@ -309,7 +313,7 @@ export class Registry {
       // Uptime is this process's own lifetime, not a fleet signal: always present so a scraper alerting on a missing series pages on a dead process instead of going quiet.
       `# HELP sortie_manager_process_uptime_seconds Seconds since this process started.`,
       `# TYPE sortie_manager_process_uptime_seconds gauge`,
-      `sortie_manager_process_uptime_seconds ${Number.isFinite(uptime) ? Number(uptime.toFixed(6)) : 0}`,
+      `sortie_manager_process_uptime_seconds ${Number(uptime.toFixed(6))}`,
     );
     if (this.sortieTotal.size) {
       lines.push(`# HELP sortie_manager_sortie_commands_total Local sortie -o json calls finished, by command and outcome.`, `# TYPE sortie_manager_sortie_commands_total counter`);

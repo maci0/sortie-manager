@@ -189,8 +189,11 @@ function cookieOf(req: Request, name: string): string | undefined {
 }
 
 function dim(v: string | null, fallback: number): number {
+  // Decimal digits only: Number() also reads hex (`0x10` → 16), binary and exponent forms the
+  // page never sends, so a crafted value would size the terminal instead of falling back.
+  if (v === null || !/^\d+$/.test(v)) return fallback;
   const n = Number(v);
-  return Number.isInteger(n) && n > 0 && n <= MAX_DIM ? n : fallback;
+  return n > 0 && n <= MAX_DIM ? n : fallback;
 }
 
 async function body(req: Request): Promise<unknown> {

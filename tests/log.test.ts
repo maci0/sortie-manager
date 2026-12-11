@@ -235,6 +235,20 @@ test("Registry uptime follows an injected clock, and reset re-bases it on that c
   expect(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(later.join("\n"))?.[1]).toBe("0");
 });
 
+test("Registry uptime never goes negative or NaN when the clock steps backwards", () => {
+  let t = 10_000;
+  const r = new Registry(() => t);
+  const up = () => {
+    const lines: string[] = [];
+    r.renderInto(lines);
+    return /^sortie_manager_process_uptime_seconds (\S+)$/m.exec(lines.join("\n"))?.[1];
+  };
+  t = 5_000; // stepped backwards: no negative gauge
+  expect(up()).toBe("0");
+  t = Number.NaN; // faulty clock: no NaN series Prometheus would reject
+  expect(up()).toBe("0");
+});
+
 test("logLine replaces lone surrogates but keeps valid astral pairs", () => {
   const lines: string[] = [];
   logLine("warn", "a\ud800b\u{1f600}c", { stderr: "x\udc00y", n: 3 }, (l) => lines.push(l));

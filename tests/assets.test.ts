@@ -60,6 +60,11 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   const brOnly = await call(new Request("http://x/", { headers: { "accept-encoding": "br" } }), big, CT, CC, 9, k);
   expect(brOnly.headers.get("content-encoding")).toBe("br");
   expect(await unbrotli(new Uint8Array(await brOnly.arrayBuffer()))).toBe(new TextDecoder().decode(big));
+  // RFC 9110 qvalues are 0..1: q=2 against gzip;q=1: clamped to a tie at 1, br rank still wins;
+  // unclamped, q=2 would win by magnitude over every legitimate q=1 offer.
+  const clamped = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=1, br;q=2" } }), big, CT, CC, 9, k);
+  expect(clamped.headers.get("content-encoding")).toBe("br");
+  await clamped.arrayBuffer();
   // A higher q wins over rank.
   const ranked = await call(new Request("http://x/", { headers: { "accept-encoding": "zstd;q=0.1, gzip;q=0.9" } }), big, CT, CC, 9, k);
   expect(ranked.headers.get("content-encoding")).toBe("gzip");

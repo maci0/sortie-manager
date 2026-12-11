@@ -34,7 +34,9 @@ function acceptedEncodings(req: Request): string[] {
       const [k, v] = param.split("=").map((s) => s.trim());
       if (k?.toLowerCase() === "q") q = Number(v);
     }
-    if (Number.isFinite(q) && q > 0) offered.push([n, q]);
+    // RFC 9110: qvalue is 0..1. Out-of-range spellings (`q=2`) must not outrank a legitimate
+    // `q=1`, so clamp finite values into range; non-numeric (NaN) stays excluded below.
+    if (Number.isFinite(q) && q > 0) offered.push([n, Math.min(1, Math.max(0, q))]);
   }
   const rank: Record<string, number> = { zstd: 3, br: 2, gzip: 1 };
   return offered.sort((a, b) => b[1] - a[1] || (rank[b[0]] ?? 0) - (rank[a[0]] ?? 0)).map(([n]) => n);
