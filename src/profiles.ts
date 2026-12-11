@@ -41,7 +41,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-export async function listProfiles(dir: string): Promise<CustomProfile[]> {
+export async function listProfiles(dir: string, now: () => number = () => Date.now()): Promise<CustomProfile[]> {
   let names: string[];
   try {
     names = await readdir(dir);
@@ -86,7 +86,7 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
         // so a silently-missing profile is diagnosable. log.ts imports nothing from
         // here, so no cycle; outside a request the line carries no rid (startup/tests).
         if (errnoCode(e) === "ENOENT") return null;
-        logLine("warn", "custom profile skipped: unreadable", { file: f, ...errFields(e) });
+        logLine("warn", "custom profile skipped: unreadable", { file: f, ...errFields(e) }, undefined, now);
         return null;
       }
     }),
@@ -94,12 +94,12 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
   return found.filter((p): p is CustomProfile => p !== null);
 }
 
-export async function saveProfile(dir: string, name: string, script: unknown): Promise<CustomProfile> {
+export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string): Promise<CustomProfile> {
   const path = pathOf(dir, name);
-  return serialize(path, () => saveProfileLocked(dir, name, script));
+  return serialize(path, () => saveProfileLocked(dir, name, script, mintTmp));
 }
 
-async function saveProfileLocked(dir: string, name: string, script: unknown): Promise<CustomProfile> {
+async function saveProfileLocked(dir: string, name: string, script: unknown, mintTmp?: () => string): Promise<CustomProfile> {
   const path = pathOf(dir, name);
   if (typeof script !== "string") throw new ProfileError("script must be text");
   // A leading U+FEFF (a BOM in the source text) fails this check: it is not "#!" at byte 0.
@@ -114,7 +114,11 @@ async function saveProfileLocked(dir: string, name: string, script: unknown): Pr
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // Write then rename, so a crash never leaves a half-written script for the next launch.
   // Unique per call, not per process: concurrent saves of one name must not share a tmp path (and rename away) one tmp file.
-  const tmp = `${path}.tmp-${process.pid}-${crypto.randomUUID()}`;
+  // `mintTmp` is the injectable uniqueness seam: a test or simulation passes a
+  // deterministic source so a replay leaves no pid/UUID in the tmp path an error
+  // can name; production mints from `crypto.randomUUID` (never a credential, the
+  // name is transient) so concurrent processes still cannot collide.
+  const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${crypto.randomUUID()}`}`;
   try {
     await writeFile(tmp, lf, { mode: 0o700 });
     await rename(tmp, path);

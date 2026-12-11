@@ -188,7 +188,7 @@ case ${1:-} in
     for a in "$@"; do
       [[ $a == --detach ]] && detached=true
     done
-    printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "$PWD" "$detached"
+    printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "${DEMO_CWD:-$PWD}" "$detached"
     ;;
   doctor)
     printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"pass","message":"disk ok"},{"name":"network","status":"pass","message":"network ok"}]}'

@@ -16,7 +16,7 @@ case ${1:-} in
       [[ $a == --message=fail ]] && { printf '%s\n' '{"error":{"kind":"internal","message":"backend refused the machine"}}' >&2; exit 1; }
       [[ $a == --detach ]] && detached=true
     done
-    printf '{"id":"20261212-000000","cwd":"%s","detached":%s}\n' "$PWD" "$detached"
+    printf '{"id":"20261212-000000","cwd":"%s","detached":%s}\n' "${FAKE_SORTIE_CWD:-/fake-cwd}" "$detached"
     ;;
   rm)
     printf 'releasing\n%s\n' '{"error":{"kind":"remote","message":"machine did not answer"}}' >&2

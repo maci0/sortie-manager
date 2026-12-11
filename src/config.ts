@@ -36,6 +36,8 @@ export type Config = {
   now?: () => number;
   /** Fresh request-id source for `x-request-id` minting and log correlation. Crypto UUIDs by default (server.ts); a test or simulation passes a counter so a replay carries the same ids. Never a credential: the session token is always minted from `crypto.getRandomValues` in `main`. */
   requestId?: () => string;
+  /** Profile-save temp-name source (`src/profiles.ts`): production `pid-<uuid>` by default; a test or simulation passes a counter so a replay names the same tmp path. Never a credential. */
+  tmpName?: () => string;
   /** Custom profile script directory. */
   profilesDir: string;
   /** Telemetry stall watchdog (ms) for `Collector`: a stream with no parsed sample for this long is killed and retried. Production default derived from intervalS (collector.ts: at least 60 s, two intervals plus 30 s); a test passes a short value to fire the watchdog in real time. */

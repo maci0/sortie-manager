@@ -1007,9 +1007,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
     }
     if (p[0] === "profiles") {
-      if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir) });
+      if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir, ts) });
       const name = p[1] ?? "";
-      if (m === "PUT" && p.length === 2) return json(await saveProfile(cfg.profilesDir, name, ((await body(req)) as { script?: unknown }).script));
+      if (m === "PUT" && p.length === 2) return json(await saveProfile(cfg.profilesDir, name, ((await body(req)) as { script?: unknown }).script, cfg.tmpName));
       if (m === "DELETE" && p.length === 2) {
         await deleteProfile(cfg.profilesDir, name);
         return json({ deleted: name });

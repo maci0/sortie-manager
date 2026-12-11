@@ -54,7 +54,7 @@ test("launchCopies passes --detach as the second argv element (after run/up) to 
   writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${join(import.meta.dir, "fixtures", "fake-sortie")}" "$@"\n`, { mode: 0o755 });
   const cfg = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: "" };
   const results = await launchCopies(cfg, ["run", "--backend=ssh", "shell", "--labels", "a=b"], ".", 3);
-  expect(results).toEqual(Array(3).fill({ ok: true, data: { id: "20261212-000000", cwd: process.cwd(), detached: true } }));
+  expect(results).toEqual(Array(3).fill({ ok: true, data: { id: "20261212-000000", cwd: "/fake-cwd", detached: true } }));
   const lines = readFileSync(log, "utf8").split("\n").filter(Boolean);
   expect(lines).toEqual(Array(3).fill("-o json run --detach --backend=ssh shell --labels a=b"));
 });

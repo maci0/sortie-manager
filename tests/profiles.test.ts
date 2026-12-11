@@ -120,3 +120,38 @@ test("a BOM-led profile file on disk is skipped, like a script saveProfile could
   expect(listed.map((p) => p.name)).toEqual(["good"]);
   await expect(saveProfile(d, "bom2", "\uFEFF#!/bin/sh\necho hi\n")).rejects.toThrow("must start with a #!");
 });
+
+test("listProfiles unreadable-skip log stamps the injected clock, so a replay reads byte-for-byte", async () => {
+  const d = dir();
+  await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
+  const { writeFileSync: wf, chmodSync: cf } = await import("node:fs");
+  wf(join(d, "locked.sh"), "#!/bin/sh\necho locked\n");
+  cf(join(d, "locked.sh"), 0o000);
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  const run = async () => {
+    seen.length = 0;
+    await listProfiles(d, () => Date.parse("2026-12-11T13:40:00Z"));
+    return seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "custom profile skipped: unreadable");
+  };
+  try {
+    const a = await run();
+    const b = await run();
+    expect(a).toHaveLength(1);
+    expect(a[0]?.ts).toBe("2026-12-11T13:40:00.000Z");
+    expect(a).toEqual(b);
+    // The injected tmp mint names the same save path on replay; production still mints pid-uuid.
+    let n = 0;
+    const mint = () => `replay-${++n}`;
+    await saveProfile(d, "minted", "#!/bin/sh\necho minted\n", mint);
+    expect(readFileSync(join(d, "minted.sh"), "utf8")).toBe("#!/bin/sh\necho minted\n");
+    expect(readdirSync(d).filter((f) => f.includes(".tmp-"))).toEqual([]);
+  } finally {
+    cf(join(d, "locked.sh"), 0o644);
+    process.stderr.write = orig;
+  }
+});
