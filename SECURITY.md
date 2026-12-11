@@ -49,10 +49,12 @@ moving to a current release. There is no backport promise.
   (`src/server.ts`).
 - "Documents, API JSON, and assets carry CSP/security headers" —
   `securityHeaders(port)` in `src/server.ts` (`default-src 'none'`,
-  `script-src 'self'`, loopback-only `connect-src`, `nosniff`, `DENY`,
-  `no-referrer`) on documents/API/assets (unknown endpoints and 503s
-  included), and on the `POST /login` reply and its errors. The bare
-  `GET /login` page alone carries a relaxed CSP (`LOGIN_HEADERS`,
+  `script-src 'self'`, loopback-only `connect-src` at this server's bound port —
+  `ws://127.0.0.1:<port>`/`ws://localhost:<port>`/`ws://[::1]:<port>` (7777 by default, and
+  7777 additionally when bound elsewhere), never a wildcard, `nosniff`, `DENY`,
+  `no-referrer`) on documents/API/assets (unknown endpoints and 503s included), and on
+  the `POST /login` reply and its errors. The bare `GET /login` page alone carries a
+  relaxed CSP (`loginHeaders`/`LOGIN_HEADERS`,
   `script-src 'unsafe-inline'`) for its inline fragment script; it still
   forbids framing and defaults to `'none'`. `/metrics` carries `nosniff`
   + `DENY` + `referrer-policy` only (no CSP). No HSTS: loopback HTTP. See
@@ -70,7 +72,8 @@ moving to a current release. There is no backport promise.
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
   2 KiB (`src/collector.ts`), telemetry parser rejects negative
   uptime/load/OOM and psi `avg10` over 100 as missing
-  (`src/stats.ts`), and credential flag values (quoted values,
+  (`src/stats.ts`; other counters still accept negative readings — display
+  integrity only, threat-model T3 residual), and credential flag values (quoted values,
   URL passwords and `curl -u` passwords included) are redacted from
   displayed probe/component lines, probe/component/journal/scrape/
   kill error tails, the `sortieJSON` error envelope (`fromSortie`),

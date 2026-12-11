@@ -99,8 +99,8 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
  * Document policy for one server: same-origin scripts, styles and fonts only; no framing or
  * objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch
  * and the stats, terminal and desktop sockets, which the page opens only on its own origin over
- * loopback ws — the explicit loopback hosts at this server's port, not bare `ws:`/`wss:`, so
- * injected or compromised page code cannot exfiltrate over an arbitrary socket. A hardcoded
+ * loopback ws — the explicit loopback hosts at this server's bound port, not bare `ws:`/`wss:`,
+ * so injected or compromised page code cannot exfiltrate over an arbitrary socket. A hardcoded
  * default port would block every socket on a server run on any other port (`'self'` covers
  * fetch but not the `ws://` URLs the page builds from `location.origin`). The page has no
  * inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles
