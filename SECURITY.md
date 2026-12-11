@@ -46,12 +46,20 @@ moving to a current release. There is no backport promise.
 - "Documents, API JSON, and assets carry CSP/security headers" —
   `SECURITY_HEADERS`/`CSP` in `src/server.ts` (`default-src 'none'`,
   `script-src 'self'`, `nosniff`, `DENY`, `no-referrer`) on
-  documents/API/assets/login; `/metrics` carries `nosniff` + `DENY` +
-  `referrer-policy` only (no CSP). No HSTS: loopback HTTP.
+  documents/API/assets/login (unknown endpoints and 503s included);
+  `/metrics` carries `nosniff` + `DENY` + `referrer-policy` only (no CSP).
+  No HSTS: loopback HTTP. See the threat model, T12.
 - "Requests are logged" — one structured JSON stderr line per `/api/*` and
   `/metrics` request (`src/log.ts`) logging route/status/duration under
-  `x-request-id`; WebSocket opens and the *intent* of acting routes are not
+  `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
+  failure lines; WebSocket opens and the *intent* of acting routes are not
   logged. No actor identity exists and no shipped rotation: the shared
   token makes actions unattributable. No rate limiting, no per-user
   authorisation: one token authorises everything. Named gaps in
   `docs/THREAT_MODEL.md` (T11, T4), not features.
+- "Remote output is bounded before it reaches the page" — probe output is
+  capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
+  `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
+  2 KiB (`src/collector.ts`), and credential flag values (quoted included)
+  are redacted from displayed probe/component lines (`src/probes.ts`).
+  Terminal/desktops are the deliberate exception (T9).

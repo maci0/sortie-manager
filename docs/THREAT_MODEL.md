@@ -1,10 +1,10 @@
 # Threat model: sortie-manager
 
-Last reviewed: 2026-12-11 (drift-correction pass against the code at release 0.4.0: security
-headers/CSP, the structured stderr log, redaction widening, and launch
-idempotency already ship — T11/T12 corrected). Owner and review cadence:
-none named in this repository; assign both before relying on this document.
-`SECURITY.md` makes no claim beyond this document.
+Last reviewed: 2026-12-11 (sync pass against the code at release 0.4.0: corrections
+in every section from commits after the previous pass — bounded telemetry/view-only
+buffers, claim-before-run dedup, hardened remote-script trust, ssh-by-kind metrics).
+Owner and review cadence: none named in this repository; assign both before
+relying on this document. `SECURITY.md` makes no claim beyond this document.
 
 This is a living, risk-ranked map, not a vulnerability list. Point fixes belong
 to sec-review; this document records where they belong. Every entry point,
@@ -30,13 +30,13 @@ machine output more than a compromised workload can be trusted not to abuse.
 | T3 | Remote machine output (telemetry, journal, `run.log`, `ps` args, metrics page) is parsed by the server and rendered in the browser | remote machine → server → browser | High | Browser renders sampled text via `textContent` only; no HTML sinks found in `web/`. Server parsers coerce numbers and cap sizes (`src/stats.ts`, `src/gauntlet.ts`, `src/metrics.ts`, `src/probes.ts`). A hostile workload still controls every string and can flood the telemetry stream; see T5. Terminal output is the exception: remote bytes go to xterm (`web/term.ts`), so terminal escape sequences from a hostile workload run in the page's terminal renderer, not as HTML |
 | T4b | Launch retry duplicates billed machines | browser ↔ server | Medium | Mitigated for `POST /api/launch` and, when it carries `idem`, `/ws/launch`: optional bounded `Idempotency-Key` + payload hash replays the first result within 10 min / 512 entries, mismatch is 409 (`src/idempotency.ts`, `src/server.ts`). No key means the launch runs unguarded, as before; a `/ws/launch` socket without `idem` is a new launch on reconnect |
 | T4 | No rate limiting or quota on token-authenticated actions | browser ↔ server | High | Per-request caps exist (20 launch copies, 512 gauntlet ids, 512 KiB body, 16 parallel SSH probes), but nothing bounds repeated requests: unbounded VM launches, terminals, and telemetry streams |
-| T5 | Denial of service: unbounded queues and streams | server ↔ local `sortie`, server ↔ remote machines | Medium | `sshProbe` semaphore (16 running, ≤512 waiting; past that a probe is refused at once, `src/server.ts`); one telemetry `sortie ssh` per watched machine id; `sortieJSON` calls may wait 10 minutes (`src/sortie.ts`) with request timeouts disabled for `/api/*` and `/metrics` |
+| T5 | Denial of service: unbounded queues and streams | server ↔ local `sortie`, server ↔ remote machines | Medium | `sshProbe` semaphore (16 running, ≤512 waiting; past that a probe is refused at once, `src/server.ts`); one telemetry `sortie ssh` per watched machine id, its unframed tail capped at 2 MiB (`src/collector.ts`); view-only RFB hold capped (`src/desktop.ts`); `sortieJSON` calls may wait 10 minutes (`src/sortie.ts`) with request timeouts disabled for `/api/*` and `/metrics` |
 | T6 | Unauthenticated (cookie-free) `/metrics` served fleet data and triggered SSH fan-out | local process ↔ server | Medium | Fixed: cookie-free `/metrics` serves only this process's `sortie_manager_*` series (`selfMetrics`, `src/server.ts`); the fleet page requires the session cookie. Any local process can still forge the Host header for the self series; treat those counts as readable by every local user |
-| T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/session.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/collector.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`); re-check there each pass |
-| T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown message types hold the remainder rather than forwarding unframed bytes (the page also sets `rfb.viewOnly` client-side, `web/desktop.ts`, but enforcement is server-side) |
-| T9 | Credential values in remote output reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values in every displayed probe line (processes, run log, result, commits/worktree), before grapheme cuts, plus probe/component error tails (`src/probes.ts`, `src/server.ts`). Not redacted: telemetry top-process `comm` (`src/stats.ts`, 15-char kernel name, low risk), terminal output, `sortieJSON` error/stdout passthrough, and git `show` in terminals — a workload printing its own secret there still shows it to the token holder |
+| T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/session.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/collector.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`): the socket is confined to a plain absolute path and the beside-daemon client runs only when owned by the probe user or root; a same-uid plant gains nothing the probe user could not already do. Re-check there each pass |
+| T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown or oversized messages hold the remainder (trimmed to the 4 KiB cap, `VIEW_ONLY_MAX_MESSAGE_BYTES`) rather than forwarding unframed bytes (the page also sets `rfb.viewOnly` client-side, `web/desktop.ts`, but enforcement is server-side) |
+| T9 | Credential values in remote output reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values (including quoted values) in every displayed probe line (processes, run log, result, commits/worktree), before grapheme cuts, plus probe/component error tails (`src/probes.ts`, `src/server.ts`). Not redacted: telemetry top-process `comm` (`src/stats.ts`, 15-char kernel name, low risk), terminal output, `sortieJSON` error/stdout passthrough, and git `show` in terminals — a workload printing its own secret there still shows it to the token holder |
 | T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
-| T11 | Repudiation: actions unattributable beyond the shared token; log retention unbounded | server | Low | Structured JSON lines on stderr (`src/log.ts`): every `/api/*` and `/metrics` request logs route/status/duration with `x-request-id` (`src/server.ts` fetch wrapper), plus startup and SSH/telemetry/desktop failures; no actor identity exists (one token), no rotation shipped. WebSocket opens and acting-route *intent* (which machine, pid, launch spec) are not logged, so the shared token still makes actions unattributable |
+| T11 | Repudiation: actions unattributable beyond the shared token; log retention unbounded | server | Low | Structured JSON lines on stderr (`src/log.ts`): every `/api/*` and `/metrics` request logs route/status/duration with `x-request-id` (`src/server.ts` fetch wrapper), plus startup, sortie-launch failures (`src/copies.ts`) and SSH/telemetry/desktop failures; ssh probes split by kind on `/metrics` (`src/log.ts`); no actor identity exists (one token), no rotation shipped. WebSocket opens and acting-route *intent* (which machine, pid, launch spec) are not logged, so the shared token still makes actions unattributable |
 | T12 | Browser hardening residual: no HSTS (loopback HTTP, nothing to upgrade); headers do not stop same-UID readers | browser ↔ server | Low | Fixed: document/API/asset/login/503 replies carry CSP (`default-src 'none'`, `script-src 'self'`, same-origin styles/fonts, `frame-ancestors 'none'`), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (`SECURITY_HEADERS`/`CSP`, `src/server.ts`); `/metrics` carries the last three without CSP (not a document). `GET /` and its chunks require the cookie via `denied()`; see T1 for same-UID residual |
 
 ## 1. Attack surface inventory
@@ -62,7 +62,7 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 | `POST /api/perf` | cookie + Host + Origin | Navigation Timing sample (timings, byte counts, protocol, save-data); validated numbers only, logged, never retained or returned | `src/server.ts`, `web/app.ts` `reportLoadTiming` |
 | `POST /api/sessions/:id/pull` | cookie + Host + Origin | `sortie pull` | `src/server.ts` |
 | `POST /api/sessions/:id/release` `{force}` | cookie + Host + Origin | Stops telemetry, `sortie rm` (deletes the deploy key, per UI text) | `src/server.ts`, `web/app.ts` |
-| `POST /api/sessions/:id/components` `{mode}` | cookie + Host + Origin | Remote `gauntlet update` / `microagent update` (check or update), output tail returned; overlapping same-mode calls for one machine coalesce to one run | `src/server.ts`, `src/idempotency.ts` |
+| `POST /api/sessions/:id/components` `{mode}` | cookie + Host + Origin | Remote `gauntlet update` / `microagent update` (check or update), output tail returned; overlapping same-mode calls for one machine coalesce to one run; unknown modes refused | `src/server.ts`, `src/idempotency.ts` |
 | `POST /api/sessions/:id/kill` `{pid}` | cookie + Host + Origin | `kill <pid>` on the machine, pid 2..4194304 | `src/server.ts` |
 | `POST /api/prune` | cookie + Host + Origin | `sortie prune` | `src/server.ts` |
 | `POST /api/launch` `{spec, count}` (+ optional `Idempotency-Key`) | cookie + Host + Origin | Validated spec launched detached, 1..20 copies, 4 at a time; a keyed retry with the same payload replays within 10 min (bounded ledger, T4b), a key reused with a different payload is 409 | `src/server.ts`, `src/launch.ts`, `src/copies.ts`, `src/idempotency.ts` |
@@ -90,7 +90,11 @@ output, which defines the accepted backends and profiles at startup
 
 Scheduled work: none on the server. The page polls (fleet 15 s, probe 30 s,
 gauntlet 60 s; `web/app.ts`); the server retries dead telemetry streams every
-5 s and expires its caches (`src/server.ts`, `src/collector.ts`).
+5 s and expires its caches (`src/server.ts`, `src/collector.ts`). Telemetry
+and desktop stderr tails are capped at 2 KiB kept text (`src/collector.ts`,
+`src/server.ts`); in-flight cache/dedup entries outlive their TTL until they
+settle, so a slow probe cannot be duplicated by an early expiry
+(`src/server.ts` `ttlCached`, `src/idempotency.ts`).
 Browser-side durable state: `localStorage` presets (re-validated on read,
 `web/presets.ts`) and the notify preference (`web/alerts.ts`); no server-side
 session store beyond the per-start token in memory.
@@ -129,11 +133,18 @@ session store beyond the per-start token in memory.
    are trusted to be the services they claim to be; their responses are parsed
    defensively in `src/metrics.ts` and `src/probes.ts`. Env file *values* are
    never returned: the metrics scrape reads only the port, the journal probe
-   only the names `GAUNTLET_HOME`/`XDG_STATE_HOME` (`src/gauntlet.ts`).
+   only the names `GAUNTLET_HOME`/`XDG_STATE_HOME` (`src/gauntlet.ts`). The k0s
+   Tailscale probe runs a beside-daemon `tailscale` client only when remote
+   `ps` names an absolute daemon path, that client file is owned by the probe
+   user or root, and the `--socket` value is a plain absolute path; otherwise
+   PATH lookup decides (`src/probes.ts`, T7).
 5. **Build → runtime.** Dependencies are exact-pinned with a lockfile
    (`package.json`, `bun.lock`); no CI configuration exists in this repo.
    `scripts/demo-sortie` and `tests/fixtures/fake-sortie` are stand-ins that
-   must never be pointed at real backends.
+   must never be pointed at real backends. The one `SORTIE_MANAGER_SORTIE`
+   override also selects these stand-ins: pointing it at a script in a
+   writable directory treats that script as the trusted `sortie` binary
+   (boundary 2), so the demo is safe only as an unprivileged local stand-in.
 
 Secrets flow: the session token enters at process start, lives only in memory
 and the cookie, and is printed once to stdout (`src/server.ts`). Cloud and SSH
@@ -182,7 +193,8 @@ that same trust.
 disclosure: credential flag values in process lines reached the UI once and
 are now redacted in displayed probe/component output (T9; history in `docs/provenance.md`).
 Denial of service: a workload that floods stdout grows the telemetry buffer
-and the unbounded `sshProbe` queue (T5). Elevation: the desktop pipe reaches a
+(capped: unframed tail 2 MiB, `src/collector.ts`; view-only hold trimmed,
+`src/desktop.ts`) and presses the bounded `sshProbe` queue (T5). Elevation: the desktop pipe reaches a
 passwordless VNC server; the SSH session is its only authentication
 (`src/desktop.ts`); view-only preview sockets drop RFB input server-side (T8).
 
@@ -211,13 +223,13 @@ a new probe or parser can reintroduce.
 | `SESSION_ID` gate before every remote-script splice; integer pid; hex commit id | Remote shell injection | `src/session.ts`, `src/server.ts`, `src/probes.ts`, `src/gauntlet.ts`, `src/metrics.ts` |
 | Body ≤512 KiB (counted as bytes arrive, fatal UTF-8); script ≤256 KiB, `#!` required, `0o700`, atomic rename, name regex + reserved device names | Oversized/traversal profile writes | `src/server.ts`, `src/profiles.ts` |
 | `SECURITY_HEADERS` on documents/API/assets/login (CSP, `nosniff`, `X-Frame-Options: DENY`, `no-referrer`); subset without CSP on `/metrics` | Framing, sniffing, referrer leakage of the token URL | `src/server.ts` |
-| Bounded `collectOutput` + `GROUP_SPAWN` on every spawn: capped stdout/stderr, timeout kills the process group | A child/grandchild buffering without bound or surviving its timeout | `src/spawn.ts`, `src/sortie.ts`, `src/server.ts`, `src/collector.ts` |
-| Launch `Idempotency-Key` dedup ledger (10 min / 512 keys, payload-hash mismatch 409) | Retried `POST /api/launch` double-launching billed machines | `src/idempotency.ts`, `src/server.ts` |
-| `x-request-id` echo/mint + structured access/error log lines (`src/log.ts`) | Uninvestigable failures; unbounded header flooding the log | `src/log.ts`, `src/server.ts` |
+| Bounded `collectOutput` + `GROUP_SPAWN` on every spawn: capped stdout/stderr (drained past cap), timeout kills the process group; telemetry unframed tail ≤2 MiB and stderr tails ≤2 KiB; view-only RFB hold ≤4 KiB | A child/grandchild buffering without bound or surviving its timeout | `src/spawn.ts`, `src/sortie.ts`, `src/server.ts`, `src/collector.ts`, `src/desktop.ts` |
+| Launch/component dedup ledgers claim before running (10 min / 512–1024 keys, payload-hash mismatch 409; in-flight entries outlive TTL until settled; claims released only by their hash) | Retried `POST /api/launch` / `/ws/launch` double-launching billed machines; overlapping component updates racing renames | `src/idempotency.ts`, `src/server.ts` |
+| `x-request-id` echo/mint + structured access/error log lines (`src/log.ts`), probe kinds split on `/metrics` | Uninvestigable failures; unbounded header flooding the log; a journal storm hidden behind a scrape storm | `src/log.ts`, `src/server.ts`, `src/copies.ts` |
 | noVNC path allowlist, cookie required | Serving arbitrary package files | `src/desktop.ts`, `src/server.ts` |
 | `sshProbe` semaphore (16 running, ≤512 waiting, refused past that), journal/scrape/ls caches, launch copies ≤20 at 4-parallel, metrics page ≤2 MiB with 5 s curl and `pipefail` | SSH fan-out amplification | `src/server.ts`, `src/copies.ts`, `src/metrics.ts` |
 | Metrics parser drops invalid lines, escapes labels, renames collisions | One machine poisoning the fleet page | `src/metrics.ts` |
-| Credential-flag redaction in all displayed probe lines + probe/component error tails | Secret display | `src/probes.ts`, `src/server.ts` |
+| Credential-flag redaction (quoted values included) in all displayed probe lines + probe/component error tails | Secret display | `src/probes.ts`, `src/server.ts` |
 | `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |
 | Config validated at startup (ports, ranges, absolute paths, trim/empty handling, whitespace-free sortie name, unknown `SORTIE_MANAGER_*` keys rejected, `XDG_CONFIG_HOME` validated only when the default profiles dir uses it); invalid values abort, effective values logged on `ready`; a taken port names itself | Environment accidents, stray `.env` files | `src/config.ts`, `src/server.ts` `main` |
 | Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
@@ -292,3 +304,10 @@ bound impact, not intent.
   redaction limited to probe `processes` (T9 — widened to every displayed
   probe line plus error tails). All three corrected above; none left as a
   mitigation claim.
+- This pass corrected, against the code: the unbounded `sshProbe` queue and
+  telemetry buffer (§4/T5 - now bounded and capped), view-only holds as
+  uncapped (T8 - now trimmed to `VIEW_ONLY_MAX_MESSAGE_BYTES`), redaction as
+  unquoted-only (T9 - quoted values now masked), the Tailscale probe as
+  unqualified `ps` trust (T7/boundary 4 - absolute path, ownership, plain
+  socket), and log coverage as access-only (T11/section 5 - launch-copy
+  failures and per-kind ssh series now logged/counted).
