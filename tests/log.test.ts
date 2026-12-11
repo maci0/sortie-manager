@@ -70,6 +70,15 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf("/api/sessions")).toBe("/api/sessions");
   expect(routeOf("/api/gauntlet")).toBe("/api/gauntlet");
   expect(routeOf("/api/perf")).toBe("/api/perf");
+  expect(routeOf("/api/meta")).toBe("/api/meta");
+  expect(routeOf("/api/prune")).toBe("/api/prune");
+  expect(routeOf("/api/doctor")).toBe("/api/doctor");
+  expect(routeOf("/api/launch")).toBe("/api/launch");
+  expect(routeOf("/api/profiles")).toBe("/api/profiles");
+  // Legacy session ids collapse too; a trailing slash or unknown sub-action is no route.
+  expect(routeOf("/api/sessions/1211-122115/components")).toBe("/api/sessions/:id/components");
+  expect(routeOf("/api/sessions/20261211-122115/")).toBe("other");
+  expect(routeOf("/api/sessions/20261211-122115/evil")).toBe("other");
   expect(routeOf("/api/profiles/demo")).toBe("/api/profiles/:name");
   // Profile names are 1-40 chars (PROFILE_NAME in profiles.ts); a 41-char name is a
   // validation failure the server still answers on this route, so it labels the same.

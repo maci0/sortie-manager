@@ -818,7 +818,14 @@ test("a launch websocket carries the validated spec with --detach second, and re
     expect(badStatus).toBe(400); // a bad spec is a client error, never a 5xx and never an open socket (200)
     const ws = wsOf({ dir: import.meta.dir, profile: "shell" });
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("launch socket failed")); });
-    await new Promise<void>((resolve) => { ws.onmessage = () => resolve(); setTimeout(resolve, 2000); });
+    // Wait for the launch frame, not merely 2 s: resolving on a timeout passed
+    // even when the server never ran the spec, as long as the log check below
+    // happened to race ahead of a slow spawn.
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("launch socket never sent its frame")), 2000);
+      ws.onmessage = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = () => { clearTimeout(timer); reject(new Error("launch socket errored before its frame")); };
+    });
     ws.close();
     const lines = readFileSync(log, "utf8").split("\n").filter((l) => l.trim().startsWith("run --detach") || l.trim().startsWith("up --detach"));
     expect(lines).toEqual(["run --detach shell"]);
@@ -1106,8 +1113,11 @@ test("hashed font variants serve the same bytes for any attacker-chosen suffix",
   expect(a.status).toBe(200);
   expect(b.status).toBe(200);
   const [ab, bb] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]);
-  expect(ab.byteLength).toBe(bb.byteLength);
-  expect(new Uint8Array(ab).subarray(0, 16)).toEqual(new Uint8Array(bb).subarray(0, 16));
+  // Byte-identical, not same length + shared header: two different font files
+  // share the woff2 magic and often a length class, so a hashed-variant route
+  // resolving to the wrong face would pass a prefix check.
+  expect(new Uint8Array(ab)).toEqual(new Uint8Array(bb));
+  expect(ab.byteLength).toBeGreaterThan(0);
 });
 
 test("a terminal socket closed mid-stream does not wedge the server: the close still kills its proc and the slot frees", async () => {
@@ -1133,8 +1143,8 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
     // Desktop: connect, receive the fake VNC greeting, then vanish abruptly.
     const desk = await open("/ws/desktop?id=20261211-122115");
     desk.binaryType = "arraybuffer";
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 5000);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("desktop greeting never arrived")), 5000);
       desk.onmessage = () => { clearTimeout(timer); resolve(); };
     });
     desk.close();

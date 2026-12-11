@@ -1,8 +1,39 @@
 import { expect, test } from "bun:test";
-import { GROUP_SPAWN, collectOutput, killGroup } from "../src/spawn.ts";
+import { GROUP_SPAWN, bounded, collectOutput, killGroup } from "../src/spawn.ts";
 
 const sh = (script: string) =>
   Bun.spawn(["sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
+
+test("bounded validates count and parallel instead of hanging or running unbounded", async () => {
+  await expect(bounded(-1, 1, async (): Promise<number> => 0)).rejects.toThrow("count must be a non-negative integer");
+  await expect(bounded(1.5, 1, async (): Promise<number> => 0)).rejects.toThrow("count must be a non-negative integer");
+  await expect(bounded(1, 0, async (): Promise<number> => 0)).rejects.toThrow("parallel must be a positive integer");
+  await expect(bounded(1, Infinity, async (): Promise<number> => 0)).rejects.toThrow("parallel must be a positive integer");
+  expect(await bounded(0, 4, async (): Promise<number> => 1)).toEqual([]);
+});
+
+test("bounded caps concurrency, keeps index order, and starts no new item after the first failure", async () => {
+  let live = 0;
+  let peak = 0;
+  const ordered = await bounded(6, 2, async (i) => {
+    live++;
+    peak = Math.max(peak, live);
+    await Bun.sleep(i === 0 ? 30 : 1);
+    live--;
+    return i * 10;
+  });
+  expect(ordered).toEqual([0, 10, 20, 30, 40, 50]);
+  expect(peak).toBe(2);
+  const started: number[] = [];
+  await expect(
+    bounded(6, 1, async (i) => {
+      started.push(i);
+      if (i === 1) throw new Error("boom");
+      return i;
+    }),
+  ).rejects.toThrow("boom");
+  expect(started).toEqual([0, 1]);
+});
 
 test("collectOutput returns both streams and the exit code", async () => {
   const r = await collectOutput(sh("echo out; echo err 1>&2; exit 3"), { timeoutMs: 5_000, maxBytes: 1 << 20 });

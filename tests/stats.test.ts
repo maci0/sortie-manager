@@ -195,10 +195,21 @@ for (const shell of hasProc ? ["bash", "zsh"].filter((s) => Bun.which(s)) : []) 
     expect(await new Response(proc.stderr).text()).toBe("");
     const [info, f1, f2] = frames;
     const i = parseInfo(info!)!;
+    // The live host's exact values are not the contract; that the script read
+    // /proc at all is — an empty parse (missing info section) yields cpus 0,
+    // no hostname and a null page size, which these would catch. Pin the
+    // fields the fixture parse above cannot: kernel/hostname/pageKiB come
+    // from real uname/smaps reads, not the canned frame.
     expect(i.cpus).toBeGreaterThan(0);
     expect(i.hostname).not.toBe("");
     expect(i.kernel).toStartWith("Linux ");
+    expect(i.pageKiB).not.toBeNull();
     expect(i.pageKiB).toBeGreaterThan(0);
+    // Cross-check against independent reads of the same host, not the script's
+    // own output: a collector emitting a constant pageKiB or a stale hostname
+    // would pass the checks above.
+    expect(i.pageKiB).toBe(Number((await Bun.$`getconf PAGESIZE`.text()).trim()) / 1024);
+    expect(i.hostname).toBe((await Bun.$`hostname`.text()).trim());
     expect(f1!.get("stat")!.every((l) => /^(cpu|ctxt )/.test(l))).toBe(true);
     expect(f1!.get("meminfo")!.length).toBe(5);
     expect(f1!.has("df") && f1!.has("pids") && f2!.has("pids")).toBe(true);

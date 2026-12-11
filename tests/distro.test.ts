@@ -83,13 +83,21 @@ test("distroIcon gives each known OS its own mark, openSUSE before SUSE, Linux a
     got.push(`${want}:${os}`);
     byMark.set(path.attrs.d!, got);
   }
-  // Every recognised family owns a distinct path; only the fallbacks share one.
-  for (const [os, want] of named) {
-    const hits = byMark.get(mark(os).path.attrs.d!)!;
-    // The mark this OS received must be the mark of its want-group.
-    const group = hits.filter((h) => h.startsWith(`${want}:`));
-    expect(group.length, os).toBeGreaterThan(0);
+  // Each OS must land on its own want-group's mark, never another family's:
+  // grouping by the received mark and asking whether the OS's own entry is in
+  // it is tautological (it always is), so a dropped pattern that collapses,
+  // say, Rocky onto the fallback would pass. Compare against the mark the
+  // want-group's first member received — a collapse then mismatches.
+  const wantMark = new Map<string, string>();
+  for (const [path, hits] of byMark) {
+    for (const h of hits) wantMark.set(h.split(":")[0]!, path);
   }
+  for (const [os, want] of named) {
+    expect(mark(os).path.attrs.d, os).toBe(wantMark.get(want));
+  }
+  // One distinct mark per want-group: two families collapsing onto one path
+  // (Ubuntu onto Debian, not just onto the fallback) shrinks byMark.size.
+  expect(byMark.size, "distinct marks").toBe(new Set(named.map(([, w]) => w)).size);
   const fallbackMarks = [...byMark.entries()].filter(([, hits]) => hits.every((h) => h.startsWith("fallback:")));
   expect(fallbackMarks).toHaveLength(1);
   // openSUSE must not collapse onto the SUSE mark (table order: openSUSE first).
