@@ -1,6 +1,8 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
 import { COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
+/** Full-circle end angle for ctx.arc, hoisted out of the per-dot calls. */
+const TAU = 2 * Math.PI;
 
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
   const dpr = window.devicePixelRatio || 1;
@@ -95,14 +97,14 @@ export class PotatoTopology implements TopologyView {
         }
         ctx.fillStyle = LAMP_COLOR[m.lamp];
         ctx.beginPath();
-        ctx.arc(mp.x, mp.y, sel ? dot * 1.3 : dot, 0, 2 * Math.PI);
+        ctx.arc(mp.x, mp.y, sel ? dot * 1.3 : dot, 0, TAU);
         ctx.fill();
         if (m.id === this.focused) {
           ctx.strokeStyle = COLORS.amber;
           ctx.lineWidth = 2;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
-          ctx.arc(mp.x, mp.y, dot * 2.2 + 4, 0, 2 * Math.PI);
+          ctx.arc(mp.x, mp.y, dot * 2.2 + 4, 0, TAU);
           ctx.stroke();
           ctx.setLineDash([]);
         }
@@ -110,7 +112,7 @@ export class PotatoTopology implements TopologyView {
           ctx.strokeStyle = COLORS.magenta;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.arc(mp.x, mp.y, dot * 2.2, 0, 2 * Math.PI);
+          ctx.arc(mp.x, mp.y, dot * 2.2, 0, TAU);
           ctx.stroke();
         }
         if (dense) continue; // Show names on hover to save grid space.
@@ -124,7 +126,7 @@ export class PotatoTopology implements TopologyView {
       ctx.fillStyle = COLORS.night;
       ctx.strokeStyle = COLORS.cyan;
       ctx.beginPath();
-      ctx.arc(b.x, b.y, 9, 0, 2 * Math.PI);
+      ctx.arc(b.x, b.y, 9, 0, TAU);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = COLORS.cyan;
@@ -140,7 +142,7 @@ export class PotatoTopology implements TopologyView {
     }
     ctx.fillStyle = COLORS.magenta;
     ctx.beginPath();
-    ctx.arc(L.local.x, L.local.y, 7, 0, 2 * Math.PI);
+    ctx.arc(L.local.x, L.local.y, 7, 0, TAU);
     ctx.fill();
     ctx.fillStyle = COLORS.text;
     ctx.textAlign = "center";
@@ -196,6 +198,9 @@ export class PotatoScope implements ScopeView {
       for (const s of chart.series) {
         const n = s.values.length;
         const chartMax = chart.max;
+        // y0 + ch hoisted per series: the per-sample form already evaluated left-to-right
+        // as (y0 + ch) - term, so the precomputed base is the same add, done once.
+        const yBase = y0 + ch;
         const xs = warpRow(n); // one warp per sample per draw; dots and both strokes below share it
         // A run of one finite sample draws nothing as a stroke; it still gets its dot, as the
         // GPU scope flushes a lone run to a disc. Per run, not per array: pad() front-pads a
@@ -209,7 +214,7 @@ export class PotatoScope implements ScopeView {
             ctx.fillStyle = s.color;
             ctx.globalAlpha = 1;
             ctx.beginPath();
-            ctx.arc(x0 + cw * xs[j]!, y0 + ch - (ch * Math.min(Math.max(v, 0), scale)) / scale, 2.5, 0, 2 * Math.PI);
+            ctx.arc(x0 + cw * xs[j]!, yBase - (ch * Math.min(Math.max(v, 0), scale)) / scale, 2.5, 0, TAU);
             ctx.fill();
           }
         }
@@ -230,7 +235,7 @@ export class PotatoScope implements ScopeView {
               continue;
             }
             const x = x0 + cw * xs[j]!;
-            const y = y0 + ch - (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax;
+            const y = yBase - (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax;
             if (pen) ctx.lineTo(x, y);
             else ctx.moveTo(x, y);
             pen = true;

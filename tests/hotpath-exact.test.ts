@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { groupByBackend, layout, pickMachine, type Graph } from "../web/viz/model.ts";
 
 /** Pre-cut labelled layout: flat order, per-group ys array and reduce mean. Kept as reference. */
@@ -113,4 +114,29 @@ test("dense grid layout stays bit-exact against the closure form", () => {
     expect([...L.machines]).toEqual([...ref.machines]);
     expect([...L.backends]).toEqual([...ref.backends]);
   }
+});
+
+test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
+  // ribbon() builds three.js geometries needing a WebGPU host, so no unit can call it
+  // headless; pin the source shape instead: one scratch Vector2 per ribbon, reused
+  // via set/copy, and the previous tangent copied (not aliased) into it.
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).not.toContain("new Vector2(b.x - a.x, b.y - a.y)");
+  expect(gpu).toContain("const t = new Vector2();");
+  expect(gpu).toContain("t.set(b.x - a.x, b.y - a.y);");
+  expect(gpu).toContain("prevT.copy(t.normalize())");
+  expect(gpu).toContain("t.copy(prevT)");
+  // Per-sample scope y bases are hoisted per series in both renderers; the division
+  // itself stays verbatim (a reciprocal multiply is not bit-exact).
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  expect(potato).toContain("const yBase = y0 + ch;");
+  expect(gpu).toContain("const yBase = y0 + ch;");
+  expect(potato).toContain("yBase - (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax");
+  expect(gpu).toContain("yBase + (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax");
+  expect(potato).not.toContain("invChartMax");
+  expect(gpu).not.toContain("invChartMax");
+  // arc end angle is the module TAU constant, same value as the verbatim 2 * Math.PI.
+  expect(potato).toContain("const TAU = 2 * Math.PI;");
+  expect(potato.match(/0, TAU\)/g)?.length).toBe(6);
+  expect(2 * Math.PI).toBe(6.283185307179586);
 });

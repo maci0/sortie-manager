@@ -301,15 +301,19 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   const idx: number[] = [];
   const half = widthPx / 2;
   const last = points.length - 1;
-  let prevT = new Vector2(1, 0);
   // Plain index loop, not forEach: no per-point closure call in this per-sample loop.
   // Neighbour indices clamp exactly as Math.max(i - 1, 0) / Math.min(i + 1, last) did.
+  // Tangent state and scratch are invariant-sized locals reused across points: one allocation
+  // per ribbon, not one Vector2 per point. Vector2.normalize leaves a zero vector finite
+  // (divideScalar(1 / length || 1)), and the length check below still guards every use.
+  const prevT = new Vector2(1, 0);
+  const t = new Vector2();
   for (let i = 0; i < points.length; i++) {
     const p = points[i]!;
     const a = i > 0 ? points[i - 1]! : p;
     const b = i < last ? points[i + 1]! : p;
-    const t = new Vector2(b.x - a.x, b.y - a.y);
-    if (t.lengthSq() > 0 && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT = t.normalize();
+    t.set(b.x - a.x, b.y - a.y);
+    if (t.lengthSq() > 0 && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT.copy(t.normalize());
     else t.copy(prevT);
     const nx = -t.y * half;
     const ny = t.x * half;
@@ -388,6 +392,9 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       for (const s of chart.series) {
         const n = s.values.length;
         const chartMax = chart.max;
+        // y0 + ch hoisted per series: the per-sample form already evaluated left-to-right
+        // as (y0 + ch) - term, so the precomputed base is the same add, done once.
+        const yBase = y0 + ch;
         const ageDenom = Math.max(n - 1, 1);
         const xs = warpRow(n);
         let run: TracePoint[] = [];
@@ -414,7 +421,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
             continue;
           }
           const u = j / ageDenom; // true age for the shader's old-to-new fade
-          run.push({ x: x0 + cw * xs[j]!, y: y0 + (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax, u });
+          run.push({ x: x0 + cw * xs[j]!, y: yBase + (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax, u });
         }
         flush();
       }
