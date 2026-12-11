@@ -526,6 +526,31 @@ test("streaming spawns are capped: past the cap a desktop socket is closed, not 
   }
 }, 30_000);
 
+test("stopAll kills live desktop stream processes instead of orphaning them", async () => {
+  const probe3 = startServer(cfg, parseSchema(schemaDoc.data), token);
+  const p3 = probe3.port;
+  if (p3 === undefined) throw new Error("stopAll probe has no port");
+  await probe3.stop(true);
+  const srv = startServer({ ...cfg, port: p3 }, parseSchema(schemaDoc.data), token);
+  const b3 = "http://127.0.0.1:" + p3;
+  const ws = new WebSocket("ws://127.0.0.1:" + p3 + "/ws/desktop?id=20261211-122115", { headers: { ...authed, origin: b3 } } as unknown as string[]);
+  ws.binaryType = "arraybuffer";
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("desktop socket never opened")), 5000);
+      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed to open")); };
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    const closed = new Promise<void>((resolve) => { ws.onclose = () => resolve(); });
+    srv.stopAll();
+    await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(new Error("desktop socket stayed open after stopAll")), 5000))]);
+  } finally {
+    try { ws.close(); } catch { }
+    try { srv.stop(true); } catch { }
+  }
+}, 15_000);
+
 test("a missing sortie binary answers spawn errors instead of crashing the server", async () => {
   const probe2 = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123" }, parseSchema(schemaDoc.data), token);
   const ghostPort = probe2.port;

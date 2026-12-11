@@ -89,6 +89,9 @@ export class Collector {
       try {
         ws.send(s);
       } catch (e) {
+        // Named, not silent: a persistently failing send is a dead socket the
+        // close event never delivered, and the operator needs its cause here
+        // (it otherwise reads as a stream that simply stopped).
         logLine("warn", "telemetry subscriber send failed, dropping it", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
         this.subs.delete(ws);
         dropped = true;

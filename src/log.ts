@@ -55,7 +55,13 @@ export function logLine(level: "info" | "warn" | "error", msg: string, fields: R
   // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
   // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way
   // any UTF-8 encoding of the line would.
-  sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(redact(v)) : v])) }));
+  // Logging never masks the operation it reports: a failing sink (broken pipe, throwing
+  // injected sink) must not turn a handled 502/503 into an unhandled throw mid-handler.
+  try {
+    sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(redact(v)) : v])) }));
+  } catch {
+    // best effort: the failure path's own answer stands
+  }
 }
 
 /** `err` as log fields: message always, stack only for errors (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. */

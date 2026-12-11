@@ -440,6 +440,10 @@ test("the streams_live gauge is always present, like uptime", () => {
   expect(lines.join("\n")).toContain("sortie_manager_streams_live 0");
 });
 
+test("a throwing log sink never masks the operation it reports", () => {
+  expect(() => logLine("error", "probe failed", { id: "x" }, () => { throw new Error("sink boom"); })).not.toThrow();
+});
+
 test("logLine and errFields redact credential-shaped remote text in fields", () => {
   // Remote stderr tails reach log fields verbatim from probe and collector failures;
   // a credential-shaped value there must not persist into the stderr log.

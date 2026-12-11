@@ -256,6 +256,7 @@ async function body(req: Request): Promise<unknown> {
     try {
       text += decoder.decode();
     } catch {
+      await reader.cancel().catch(() => {});
       throw new LaunchError("request body is not valid UTF-8");
     }
   } finally {
@@ -481,6 +482,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
   let streamingLive = 0;
+  /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors (see stopAll). */
+  const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void }>();
   // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
@@ -911,7 +914,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const rates = ids.map((x) => liveRate(x));
       ids.forEach((x, i) => {
         const r = runs[i] ?? { error: "no answer" };
-        machines[x] = "error" in r ? { error: r.error } : { ...r, live: rates[i] ?? null };
+        if ("error" in r) {
+          logLine("warn", "gauntlet journal probe failed", { rid, id: x, error: tailChars(r.error, 1000) || null }, undefined, ts);
+          machines[x] = { error: r.error };
+        } else {
+          machines[x] = { ...r, live: rates[i] ?? null };
+        }
       });
       // A fleet live rate only when every machine has one: a partial sum reads as a slow fleet.
       const liveSum = ids.length && rates.every((r) => r !== null && Number.isFinite(r)) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
@@ -960,8 +968,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
         try {
           return json(JSON.parse(r.stdout) as unknown);
-        } catch {
-          // No report on stdout: fall through to the error envelope.
+        } catch (e) {
+          // No report on stdout: fall through to the error envelope, naming why
+          // the printed report was unusable instead of discarding it silently.
+          logLine("warn", "doctor report unparseable", { rid, exitCode: r.exitCode, stdoutTail: tailChars(r.stdout, 500) || null, ...errFields(e) }, undefined, ts);
         }
       }
       return fromSortie(r);
@@ -1326,6 +1336,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             return;
           }
           d.proc = vnc;
+          streamProcs.add(d);
           reg.streamStart("desktop");
           let stderr = "";
           void (async () => {
@@ -1359,6 +1370,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
             const code = await vnc.exited;
+            streamProcs.delete(d);
             reg.streamEnd("desktop", code === 0 ? "ok" : "error");
             streamDone();
             // EOF on the child's stdin: the DESKTOP_SCRIPT's `cat >&3` then sees the
@@ -1410,8 +1422,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         d.proc = proc;
+        streamProcs.add(d);
         reg.streamStart("terminal");
         void proc.exited.then((code) => {
+          streamProcs.delete(d);
           reg.streamEnd("terminal", code === 0 ? "ok" : "error");
           if (code !== 0) logLine("warn", "terminal exited nonzero", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code }, undefined, ts);
           else logLine("info", "terminal stream ended", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code }, undefined, ts);
@@ -1478,6 +1492,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         if (d.kind === "desktop") {
+          streamProcs.delete(d);
           // Cancel the stdout reader first: the child's pipes outlive the group kill
           // when a grandchild holds them, and a reader left pending pins its stream.
           d.stopStdout?.();
@@ -1487,18 +1502,30 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           return;
         }
+        streamProcs.delete(d);
         // attach/logs/shell end with their tab (the remote run keeps going in tmux).
         if (!d.keepOnClose && d.proc) killGroup(d.proc);
       },
     },
   });
   const managerServer = server as ManagerServer;
-  // Graceful shutdown seam: stop every telemetry collector (kills its process
-  // group) and close the listener. `main` wires SIGTERM/SIGINT to this; tests
-  // call `server.stop(true)` directly and never install signal handlers.
+  // Graceful shutdown seam: stop every telemetry collector and every live
+  // terminal/desktop process group, then close the listener. Without the
+  // stream kill, SIGTERM would orphan detached `sortie` children (desktop
+  // VNC pipes, non-keepOnClose terminals) holding fds past the exit; a
+  // keepOnClose launch is detached by design (its run continues in tmux),
+  // so only its local client process is stopped. `main` wires SIGTERM/SIGINT
+  // to this; tests call `server.stop(true)` directly and never install
+  // signal handlers.
   managerServer.stopAll = () => {
     for (const c of collectors.values()) c.stop();
     collectors.clear();
+    // Snapshot: killGroup/exited callbacks mutate the set as procs die.
+    for (const d of [...streamProcs]) {
+      d.stopStdout?.();
+      if (d.proc) killGroup(d.proc);
+    }
+    streamProcs.clear();
     server.stop(true);
   };
   return managerServer;
