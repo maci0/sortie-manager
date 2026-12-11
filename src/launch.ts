@@ -1,6 +1,7 @@
 /**
- * Browser launch form -> `sortie up` argv. The form is untrusted input: every field is checked
- * here and passed as one argv element (no shell), so no value can add a flag of its own.
+ * Browser launch form -> `sortie run` (0.17 on) or `sortie up` argv, as `Schema.launch` says. The
+ * form is untrusted input: every field is checked here and passed as one argv element (no shell),
+ * so no value can add a flag of its own.
  */
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -13,7 +14,7 @@ const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 export type LaunchSpec = {
-  /** Local checkout `sortie up` runs in; it picks the repo and branch. */
+  /** Local checkout the launch runs in; it picks the repo and branch. */
   dir: string;
   backend?: string;
   host?: string;
@@ -68,7 +69,7 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
   const r = raw as Record<string, unknown>;
   const cwd = existing("dir", text("dir", r.dir), "dir");
   if (!cwd) throw new LaunchError("dir is required: the local checkout to launch from");
-  const argv = ["up"];
+  const argv: string[] = [];
   const backend = text("backend", r.backend);
   if (backend !== undefined) {
     if (!schema.backends.includes(backend)) throw new LaunchError(`backend must be one of ${schema.backends.join(", ")}`);
@@ -91,11 +92,11 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
   const profile = text("profile", r.profile);
   const profileFile = existing("profileFile", text("profileFile", r.profileFile), "file");
   if (profile !== undefined && profileFile !== undefined) throw new LaunchError("choose a profile or a profile file, not both");
-  if (profile !== undefined) {
-    if (!schema.profiles.includes(profile)) throw new LaunchError(`profile must be one of ${schema.profiles.join(", ")}`);
-    argv.push(`--profile=${profile}`);
+  if (profile !== undefined && !schema.profiles.includes(profile)) throw new LaunchError(`profile must be one of ${schema.profiles.join(", ")}`);
+  if (schema.launch === "up") {
+    if (profile !== undefined) argv.push(`--profile=${profile}`);
+    if (profileFile !== undefined) argv.push(`--profile-file=${profileFile}`);
   }
-  if (profileFile !== undefined) argv.push(`--profile-file=${profileFile}`);
   const envFile = existing("envFile", text("envFile", r.envFile), "file");
   if (envFile !== undefined) argv.push(`--env-file=${envFile}`);
   const image = text("image", r.image);
@@ -105,6 +106,10 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
   if (r.keep === true) argv.push("--keep");
   if (r.detach === true) argv.push("--detach");
   const args = list("args", r.args);
-  if (args.length) argv.push("--", ...args);
-  return { argv, cwd };
+  if (schema.launch === "up") return { argv: ["up", ...argv, ...(args.length ? ["--", ...args] : [])], cwd };
+  // run: options, then PROFILE, then the profile's arguments verbatim. sortie takes a PROFILE
+  // containing / as a script; profileFile is absolute, so it always has one.
+  const positional = profile ?? profileFile;
+  if (positional === undefined) throw new LaunchError("choose a profile or a profile file");
+  return { argv: ["run", ...argv, positional, ...args], cwd };
 }

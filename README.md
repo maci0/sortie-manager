@@ -41,7 +41,7 @@ Open the printed link. The token changes on every start; the server listens on 1
   ```
 - **Telemetry.** CPU busy, iowait and steal, per-core load, memory and swap, network and disk throughput, PSI pressure, load, context switches, TCP sockets, filesystems, busiest processes, interfaces, kernel and OS. A missing reading shows `n/a`, never a zero.
 - **Terminals.** Attach to the run, follow its log, open a shell, or watch a launch, in tabs.
-- **Launch.** A form over `sortie up --detach` with backend, profile, env file, image and arguments; it can attach when the machine starts.
+- **Launch.** A form over `sortie run --detach` (sortie 0.17 on; `sortie up --detach` on 0.15 and 0.16, picked from `sortie schema`) with backend, profile, env file, image and arguments; it can attach when the machine starts.
 - **Profile panels.** gauntlet: commits and uncommitted work on the machine, running agents, Pull work. k0s: kubelet health and processes. nomad: client health, servers, allocations. bench and geekbench: the result JSON. blender: render progress. Script profiles: exit status and run log.
 - **Component updates.** Check or update gauntlet and microagent on a machine; a running gauntlet loop hot-reloads the new binary.
 - **Profiles.** Write and keep your own launch scripts, then launch them with `--profile-file`.
@@ -66,7 +66,7 @@ A bad value stops the server at startup with the variable named.
 
 ## Status
 
-Works against sortie 0.15 and later. The checkout column and per-host SSH hubs need `dir` and `host` in `sortie -o json ls`, which no sortie release has yet; without them the page shows `n/a` and one SSH hub. Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and `/metrics` need a gauntlet that serves Prometheus metrics on loopback, which no gauntlet release has yet; until then the page uses the journal and `/metrics` reports `sortie_manager_scrape_up 0`. Planned work is in [docs/features.md](docs/features.md).
+Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH hubs need `dir` and `host` in `sortie -o json ls`, which sortie 0.17 added; without them the page shows `n/a` and one SSH hub. Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and `/metrics` need a gauntlet that serves Prometheus metrics on loopback, which no gauntlet release has yet; until then the page uses the journal and `/metrics` reports `sortie_manager_scrape_up 0`. Planned work is in [docs/features.md](docs/features.md).
 
 ## Develop
 
