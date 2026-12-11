@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics } from "../src/stats.ts";
 
 // Captured from a Grok VM (2026-12-11), trimmed; the second frame advances the counters.
-function frame(o: { uptime: string; cpu: string; cpu0: string; rx: number; tx: number; vdaRead: number; vdaWritten: number; ctxt: number }) {
+function frame(o: { uptime: string; cpu: string; cpu0: string; rx: number; tx: number; vdaRead: number; vdaWritten: number; ctxt: number; utime: number }) {
   return `@@uptime
 ${o.uptime} 9000.00
 @@loadavg
@@ -45,15 +45,15 @@ Filesystem     Type  1024-blocks     Used Available Capacity Mounted on
 /dev/vdc       ext4    265591976 15172676 250402916       6% /
 shm            tmpfs     1048576        4   1048572       1% /dev/shm
 /dev/vdc       ext4    265591976 15172676 250402916       6% /workspace
-@@ps
-    PID %CPU %MEM ELAPSED COMMAND
-   4242 97.5  1.2    3600 gauntlet
+@@pids
+4242 ${o.utime} 50 6000 30000 gauntlet
+77 5 5 500 100 (sd-pam) x
 @@end
 `;
 }
 
-const first = frame({ uptime: "100.00", cpu: "1000 0 200 800 0 0 0 0 0 0", cpu0: "500 0 100 400 0 0 0 0 0 0", rx: 1000, tx: 500, vdaRead: 10, vdaWritten: 20, ctxt: 5000 });
-const second = frame({ uptime: "102.00", cpu: "1150 0 250 900 100 0 0 0 0 0", cpu0: "560 0 120 420 0 0 0 0 0 0", rx: 3000, tx: 1500, vdaRead: 30, vdaWritten: 60, ctxt: 7000 });
+const first = frame({ uptime: "100.00", cpu: "1000 0 200 800 0 0 0 0 0 0", cpu0: "500 0 100 400 0 0 0 0 0 0", rx: 1000, tx: 500, vdaRead: 10, vdaWritten: 20, ctxt: 5000, utime: 950 });
+const second = frame({ uptime: "102.00", cpu: "1150 0 250 900 100 0 0 0 0 0", cpu0: "560 0 120 420 0 0 0 0 0 0", rx: 3000, tx: 1500, vdaRead: 30, vdaWritten: 60, ctxt: 7000, utime: 1100 });
 
 test("frames split on @@end and keep a partial tail for the next read", () => {
   const cut = second.length - 40;
@@ -63,7 +63,9 @@ test("frames split on @@end and keep a partial tail for the next read", () => {
 });
 
 test("first sample has no rates; the second has them from counter deltas", () => {
-  const [a, b] = splitFrames(first + second).frames.map((f) => parseSample(f, null));
+  const [fa, fb] = splitFrames(first + second).frames;
+  const a = parseSample(fa!, null, 4);
+  const b = parseSample(fb!, a, 4);
   const m0 = toMetrics(a!, null);
   expect(m0.cpuPct).toBeNull();
   expect(m0.netRxBps).toBeNull();
@@ -75,7 +77,7 @@ test("first sample has no rates; the second has them from counter deltas", () =>
   expect(m.corePct[0]).toBeCloseTo(80); // busy +80 of total +100
   expect(m.netRxBps).toBe(1000); // lo is skipped: (3000-1000)/2s
   expect(m.netTxBps).toBe(500);
-  expect(m.diskReadBps).toBe((20 * 512) / 2); // vda only: loop0, the vda1 partition and the md0 array over it are skipped
+  expect(m.diskReadBps).toBe((20 * 512) / 2); // vda only. Exclude loop0, partition vda1 and its md0 array.
   expect(m.diskWriteBps).toBe((40 * 512) / 2);
   expect(m.ctxtPerS).toBe(1000);
   expect(m.memUsedKiB).toBe(16387320 - 15243684);
@@ -83,19 +85,25 @@ test("first sample has no rates; the second has them from counter deltas", () =>
   expect(m.tcpInUse).toBe(19);
   expect(m.psi).toEqual({ cpu: 1.5, memory: null, io: 0 });
   expect(m.fs).toEqual([{ mount: "/", type: "ext4", sizeKiB: 265591976, usedKiB: 15172676 }]); // tmpfs and the bind of the same device dropped
-  expect(m.top[0]).toEqual({ pid: 4242, cpu: 97.5, mem: 1.2, elapsedS: 3600, comm: "gauntlet" });
+  expect(m0.top).toEqual([]); // process CPU needs two walks
+  // 150 ticks in 2 s is 75% of a core; 30000 pages of 4 KiB in 16387320 KiB; started at tick 6000 (60 s), read at 102 s
+  expect(m.top).toEqual([
+    { pid: 4242, cpu: 75, mem: 0.7, elapsedS: 42, comm: "gauntlet" },
+    { pid: 77, cpu: 0, mem: 0, elapsedS: 97, comm: "(sd-pam) x" },
+  ]);
 });
 
 test("a counter that went backwards reports no rate instead of a negative one", () => {
-  const [a, b] = splitFrames(second + first.replace("100.00 9000", "104.00 9000")).frames.map((f) => parseSample(f, null));
+  const [a, b] = splitFrames(second + first.replace("100.00 9000", "104.00 9000")).frames.map((f) => parseSample(f, null, 4));
   const m = toMetrics(b!, a!);
   expect(m.netRxBps).toBeNull();
   expect(m.cpuPct).toBeNull();
 });
 
 test("info frame", () => {
-  const [f] = splitFrames("@@info\nLinux 6.12.115+ x86_64\nvm-1\n4\nmodel name\t: AMD EPYC 7B13\nPRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\n@@end\n").frames;
-  expect(parseInfo(f!)).toEqual({ kernel: "Linux 6.12.115+ x86_64", hostname: "vm-1", cpus: 4, cpuModel: "AMD EPYC 7B13", os: "Ubuntu 24.04.1 LTS" });
+  const [f] = splitFrames('@@info\n@@ostype\nLinux\n@@osrelease\n6.12.115+\n@@arch\nx86_64\n@@hostname\nvm-1\n@@cpuinfo\nprocessor\t: 0\nmodel name\t: AMD EPYC 7B13\nprocessor\t: 1\n@@os-release\nPRETTY_NAME="Ubuntu 24.04.1 LTS"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n').frames;
+  expect(parseInfo(f!)).toEqual({ kernel: "Linux 6.12.115+ x86_64", hostname: "vm-1", cpus: 2, cpuModel: "AMD EPYC 7B13", os: "Ubuntu 24.04.1 LTS", pageKiB: 4 });
+  expect(parseInfo(splitFrames(first).frames[0]!)).toBeNull();
 });
 
 test("collector script refuses a non-integer interval", () => {
@@ -107,18 +115,18 @@ test("collector script refuses a non-integer interval", () => {
 test("new readings: disk busy, packet loss and OOM kills", () => {
   const withOom = (s: string, busyMs: number, drop: number) =>
     s.replace("@@netdev", "@@vmstat\noom_kill 3\n@@netdev").replace(/(vda .*) 0 30 40/, `$1 0 ${busyMs} 40`).replace(/(enp0s3:\d+\s+\d+\s+0\s+)0/, `$1${drop}`);
-  const [a, b] = splitFrames(withOom(first, 30, 0) + withOom(second, 1030, 8)).frames.map((f) => parseSample(f, null));
+  const [a, b] = splitFrames(withOom(first, 30, 0) + withOom(second, 1030, 8)).frames.map((f) => parseSample(f, null, 4));
   expect(toMetrics(a!, null).diskBusyPct).toBeNull();
   const m = toMetrics(b!, a!);
   expect(m.diskBusyPct).toBeCloseTo(50); // 1000 ms of I/O in a 2 s window
   expect(m.netBadPerS).toBe(4);
   expect(m.oomKills).toBe(3);
-  expect(toMetrics(parseSample(splitFrames(first).frames[0]!, null)!, null).oomKills).toBeNull(); // no vmstat section
+  expect(toMetrics(parseSample(splitFrames(first).frames[0]!, null, 4)!, null).oomKills).toBeNull(); // no vmstat section
 });
 
 // The real script against this computer's /proc, in both login shells a machine may have.
 for (const shell of ["bash", "zsh"].filter((s) => Bun.which(s))) {
-  test(`collector under ${shell}: one awk per sample, df and ps only on the slow samples`, async () => {
+  test(`collector under ${shell}: /proc reads only, df and the process walk on the first two samples`, async () => {
     const proc = Bun.spawn([shell, "-c", collectorScript(1)], { stdout: "pipe", stderr: "pipe" });
     let buf = "";
     const frames = [];
@@ -131,19 +139,25 @@ for (const shell of ["bash", "zsh"].filter((s) => Bun.which(s))) {
     proc.kill();
     expect(await new Response(proc.stderr).text()).toBe("");
     const [info, f1, f2] = frames;
-    expect(parseInfo(info!)?.cpus).toBeGreaterThan(0);
+    const i = parseInfo(info!)!;
+    expect(i.cpus).toBeGreaterThan(0);
+    expect(i.hostname).not.toBe("");
+    expect(i.kernel).toStartWith("Linux ");
+    expect(i.pageKiB).toBeGreaterThan(0);
     expect(f1!.get("stat")!.every((l) => /^(cpu|ctxt )/.test(l))).toBe(true);
     expect(f1!.get("meminfo")!.length).toBe(5);
-    expect(f1!.has("df") && f1!.has("ps")).toBe(true);
-    expect(f2!.has("df") || f2!.has("ps")).toBe(false);
-    const a = parseSample(f1!, null)!;
-    const b = parseSample(f2!, a)!;
-    expect(b.fs).toBe(a.fs);
+    expect(f1!.has("df") && f1!.has("pids") && f2!.has("pids")).toBe(true);
+    expect(f1!.get("pids")!.every((l) => /^\d+ \d+ \d+ \d+ -?\d+ ./.test(l))).toBe(true);
+    const a = parseSample(f1!, null, i.pageKiB)!;
+    const b = parseSample(f2!, a, i.pageKiB)!;
+    expect(a.top).toEqual([]);
     expect(b.top.length).toBeGreaterThan(0);
+    expect(b.top[0]!.mem).not.toBeNull();
+    expect(parseSample(splitFrames("@@uptime\n9 9\n@@loadavg\n1 1 1 1/1 1\n@@end\n").frames[0]!, b, 4)!.top).toBe(b.top); // carried over a sample without the walk
     const m = toMetrics(b, a);
     expect(m.cpuPct).not.toBeNull();
     expect(m.memTotalKiB).toBeGreaterThan(0);
-    expect(m.netRxBps).not.toBeNull();
+    expect(m.ifaces.length).toBeGreaterThan(0);
     expect(m.oomKills).not.toBeNull();
   }, 10_000);
 }

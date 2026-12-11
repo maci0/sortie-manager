@@ -15,31 +15,31 @@ import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type I
 
 const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
-/** Wait before restarting a telemetry stream that died while someone still watches it. */
+/** Restart delay for failed telemetry streams with active watchers. */
 const STATS_RETRY_MS = 5_000;
 const STDERR_KEEP = 2048;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
 const MAX_DIM = 1000;
 const MAX_BODY_BYTES = 512 * 1024;
-/** gauntlet journal answers are reused this long, so several open pages share one SSH call per machine. */
+/** Journal cache lifetime. Open pages share one SSH call per machine. */
 const JOURNAL_TTL_MS = 45_000;
 const MAX_FLEET_IDS = 512;
 /** `sortie ssh` probes running at once: a 200-machine fleet asks for 400 per refresh, and each is an SSH handshake. */
 const SSH_PARALLEL = 16;
-/** Tail of a non-interactive component update's output kept for the page. */
+/** Output tail shown for non-interactive component updates. */
 const COMPONENTS_LINES = 20;
 const COMPONENTS_BYTES = 4096;
-/** A machine's gauntlet Prometheus page is reused this long, so the page and a Prometheus scraping /metrics share SSH calls. */
+/** Per-machine gauntlet metrics cache lifetime. The UI and Prometheus scrapes of /metrics share SSH calls. */
 const SCRAPE_TTL_MS = 10_000;
 /** `sortie ls` is reused this long by /metrics, which must not probe the whole fleet on every scrape. */
 const LS_TTL_MS = 15_000;
-/** Live tok/s spans at least this much time between two scrapes. */
+/** Minimum interval between scrapes for live tok/s. */
 const RATE_SPAN_MS = 60_000;
 /** Token readings older than this are dropped. */
 const RATE_KEEP_MS = 10 * 60_000;
 const TOKENS_METRIC = "gauntlet_tokens_total";
-/** Output tokens only: gauntlet's thinking series is a share of output, so summing both counts it twice. */
+/** Count output only. It already includes thinking tokens. */
 const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
@@ -89,7 +89,7 @@ async function body(req: Request): Promise<unknown> {
   }
 }
 
-/** One `sortie ssh` telemetry stream per watched machine, shared by every browser watching it. */
+/** All browsers watching a machine share one `sortie ssh` telemetry stream. */
 class Collector {
   readonly subs = new Set<ServerWebSocket<WSData>>();
   info: Info | null = null;
@@ -134,7 +134,7 @@ class Collector {
             this.send({ t: "info", info });
             continue;
           }
-          const sample = parseSample(f, this.prev);
+          const sample = parseSample(f, this.prev, this.info?.pageKiB ?? null);
           if (!sample) continue;
           this.last = toMetrics(sample, this.prev);
           this.prev = sample;
@@ -156,7 +156,7 @@ class Collector {
   }
 }
 
-/** What a terminal tab may run: the server builds every argv, the browser only names the kind. */
+/** Terminal tabs supply only the kind. The server builds every argv. */
 function termArgv(kind: string, id: string, mode: string | null): string[] | null {
   switch (kind) {
     case "attach":
@@ -385,7 +385,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           if (!SESSION_ID.test(id)) return bad("invalid session id");
           data = { kind: "stats", id };
         } else if (url.pathname === "/ws/launch") {
-          // The spec rides in the query (a WebSocket upgrade carries no body).
+          // WebSocket upgrades have no body, so the query carries the spec.
           let spec: { argv: string[]; cwd: string };
           try {
             spec = launchArgv(JSON.parse(url.searchParams.get("spec") ?? "null") as unknown, schema);

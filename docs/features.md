@@ -1,24 +1,24 @@
 # Features
 
-What is built, and what could be. Planned items name the sortie or kernel source they would read, so none needs a guess at data the machine does not expose.
+Planned features use the named sortie or kernel sources without inferring unavailable data.
 
 ## Built
 
-- Fleet list, one line per machine: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and the selected machine kept in the URL hash.
-- Start page (`web/dashboard.ts`): fleet summary cards in the detail panel while no machine is picked; the text filter also matches the gauntlet version.
-- Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. A bulk release never forces; a forced release is per machine.
-- Bulk update check and update of gauntlet and microagent on ticked running gauntlet machines (`POST /api/sessions/:id/components`, the terminal tab's remote command run without a terminal), four at a time; a check counts machines whose output has a `New release:` line.
+- Fleet list, one line per machine: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and selection in the URL hash.
+- Start page (`web/dashboard.ts`): fleet summary cards in the detail panel when nothing is selected. The text filter also matches the gauntlet version.
+- Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. Only individual releases allow force.
+- Bulk update check and update of gauntlet and microagent on ticked running gauntlet machines (`POST /api/sessions/:id/components`, the terminal tab's remote command without a terminal), four at a time; a check counts machines whose output has a `New release:` line.
 - Left-to-right topology diagram (this computer, backend or SSH host, machines), state lamps from sortie's machine states. Past one labelled row per machine, each backend's machines pack into a dot grid, named on hover (`web/viz/model.ts` `layout`).
 - The server runs at most 16 `sortie ssh` probes at once (`SSH_PARALLEL`), so a 200-machine gauntlet refresh queues instead of opening 400 SSH connections.
-- Process command lines on profile cards have credential flag values replaced with `[redacted]`; the gauntlet card lists processes by command name.
+- Profile cards replace credential flag values in process command lines with `[redacted]`; the gauntlet card lists processes by command name.
 - Distro mark beside the OS name (simple-icons, CC0), Linux mark for a distro not in the list.
 - Fleet activity: each poll diffed with the last (lamp changes, machines appearing and disappearing) into a collapsible Activity strip, last 200 events in memory; toasts for machines going to failed or from running to caution, collapsed to one count past three; opt-in browser notifications (Notify, remembered in localStorage); failed count in the tab title.
 - gauntlet totals from each machine's run journal (`~/.local/state/gauntlet/runs/DAY/RUN.jsonl`, latest run): fleet and per-machine tok/s (live from gauntlet's Prometheus output-token counter, else over reviews finished in the last 10 minutes), tokens, thinking share, reviews by outcome, in flight, lines changed, tokens per agent. Newest 5000 review events per journal; a run whose env file moves gauntlet's state root is reported, not read.
 - Fleet Prometheus page at `/metrics`: every running gauntlet's loopback metrics (port 9464, or the env file's `OTEL_EXPORTER_PROMETHEUS_PORT`) read over `sortie ssh`, labelled `machine` and `repo` (a clashing machine label becomes `exported_*`), with `sortie_manager_scrape_up`.
-- Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/vmstat` (OOM kills), `/proc/net/dev` (throughput, errors and drops), `/proc/diskstats` (throughput, busy time), `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `df`, `ps`, `uname`, `/etc/os-release`. Each sample is one `awk` over the `/proc` files, keeping only the parsed lines; `df` and `ps` run on every fifth sample.
+- Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/vmstat` (OOM kills), `/proc/net/dev` (throughput, errors and drops), `/proc/diskstats` (throughput, busy time), `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `/proc/<pid>/stat` (busiest processes, CPU as the tick delta between two reads), `/proc/sys/kernel/*`, `/proc/cpuinfo`, `/etc/os-release`. The server parses the raw files; the machine runs only `awk` and `cat` to print them, and `df`, because filesystem usage comes from `statfs(2)` and no `/proc` file reports it. `df` and the process walk run on the first two samples, then every fifth.
 - Terminal tabs: attach, logs, shell, launch, component update.
 - Launch form over `sortie run --detach` (0.17 on) or `sortie up --detach` (0.15, 0.16), whichever `sortie schema` lists; custom profile scripts with an editor.
-- Launch presets: the whole launch form saved under a name in this browser's localStorage; a corrupt or wrong-shaped stored value reads as no presets (`web/presets.ts`).
+- Launch presets: the whole launch form saved under a name in this browser's localStorage; corrupt or wrong-shaped data yields no presets (`web/presets.ts`).
 - Launch copies: 1 to 20 machines from one spec through `POST /api/launch`, which runs the server-built argv with `--detach` four at a time (`COPIES_PARALLEL`, `src/copies.ts`) and reports each result; one machine keeps its terminal tab.
 - Profile panels: gauntlet, k0s, nomad, bench, geekbench, blender, custom scripts.
 - gauntlet and microagent update check and update on a machine.
@@ -30,7 +30,7 @@ What is built, and what could be. Planned items name the sortie or kernel source
 ### Telemetry
 
 - Fleet-wide overview: one stream per running machine at a slower interval, so the topology colours every node by load, not just the selected one.
-- History beyond the 150-sample window: keep samples in `bun:sqlite` per session for a run's whole life, with export to CSV.
+- Beyond the 150-sample window, retain each session's samples in `bun:sqlite` for the full run, with CSV export.
 - Per-process detail from `/proc/<pid>/status`, `io` and `fd` counts; a kill button through `sortie ssh`.
 - cgroup v2 view (`/sys/fs/cgroup/*/cpu.stat`, `memory.current`, `io.stat`) for docker `--image` runs.
 - Network detail: `/proc/net/snmp` retransmits, `ss -s`, and tailcat relay latency (a timed `sortie ssh ID true`).
@@ -41,8 +41,8 @@ What is built, and what could be. Planned items name the sortie or kernel source
 ### Fleet and topology
 
 - Cluster edges: k0s workers joined to the same controller (`k0s kubectl get nodes` on a controller the user names), nomad clients to the same servers (`/v1/agent/members`).
-- A hub per relay in the diagram. sortie has no relay option and `ls -o json` reports none (a tailcat address is a credential, so `host` is `null`): every cloud machine shows under its backend as "tailcat relay" until sortie reports which relay a machine uses.
-- Cost and age: VM hours per backend and a reminder for machines idle longer than a set time.
+- One diagram hub per relay once sortie reports relay identity. Until then, cloud machines appear under their backend as "tailcat relay". sortie has no relay option, and `ls -o json` omits relay identity (`host` is `null` because a tailcat address is a credential).
+- Cost and age: VM hours per backend and a reminder when idle time exceeds a set duration.
 
 ### gauntlet
 
@@ -59,10 +59,10 @@ What is built, and what could be. Planned items name the sortie or kernel source
 
 ### Access
 
-- Read-only share link for a second person, scoped to telemetry with no terminals.
+- Read-only share link for a second person, limited to telemetry and excluding terminals.
 - Phone layout with telemetry and release only.
 
 ## Not built, and why
 
-- **Agent on the machine.** Every reading comes over `sortie ssh` from files the kernel already exposes; an agent would be one more binary to install, update and trust.
+- **Agent on the machine.** Every reading comes over `sortie ssh` from files the kernel already exposes; an agent adds a binary to install, update and trust.
 - **Remote access to the manager.** It binds 127.0.0.1 only: its routes open shells on every machine in the fleet. Use an SSH tunnel to reach it from elsewhere.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# A stand-in sortie with an invented fleet, for screenshots and demos without real machines:
+# Synthetic sortie fleet for screenshots and demos:
 #   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
-# DEMO_FLEET_SIZE=200 invents that many machines, with mixed backends, profiles and states.
-# Every name, number and commit here is made up. Telemetry, journals and metrics are synthetic.
+# DEMO_FLEET_SIZE=200 generates 200 machines with mixed backends, profiles and states.
+# Names, numbers, commits, telemetry, journals and metrics are synthetic.
 set -euo pipefail
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
 
@@ -56,7 +56,9 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
   local n=$1 cores=8 t=0 c rx=0 tx=0 rd=0 wr=0
   local -a user idle io
   for ((c = 0; c < cores; c++)); do user[c]=0 idle[c]=0 io[c]=0; done
-  printf '@@info\nLinux 6.8.0-1021-gcp x86_64\ndemo-%s\n%s\nmodel name\t: AMD EPYC 7B13\nPRETTY_NAME="Ubuntu 24.04.2 LTS"\n@@end\n' "${repos[n]#acme/}" "$cores"
+  printf '@@info\n@@ostype\nLinux\n@@osrelease\n6.8.0-1021-gcp\n@@arch\nx86_64\n@@hostname\ndemo-%s\n@@cpuinfo\n' "${repos[n]#acme/}"
+  for ((c = 0; c < cores; c++)); do printf 'processor\t: %s\n' "$c"; done
+  printf 'model name\t: AMD EPYC 7B13\n@@os-release\nPRETTY_NAME="Ubuntu 24.04.2 LTS"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n'
   while :; do
     local su=0 si=0 sw=0 stat=""
     for ((c = 0; c < cores; c++)); do
@@ -76,7 +78,9 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
     printf '@@sockstat\nTCP: inuse %s orphan 0 tw 3 alloc 40 mem 2\n' $((30 + RANDOM % 8))
     printf '@@psi_cpu\nsome avg10=%s.%02d avg60=9.00 avg300=8.00 total=1\n@@psi_memory\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=1\n@@psi_io\nsome avg10=1.%02d avg60=1.00 avg300=1.00 total=1\n' $((8 + RANDOM % 6)) $((RANDOM % 100)) $((RANDOM % 100))
     printf '@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 101430960 %s 0 0%% /\n/dev/sdb ext4 206292664 81234567 0 0%% /workspace\n' $((41000000 + n * 3000000))
-    printf '@@ps\n    PID %%CPU %%MEM ELAPSED COMMAND\n  31201 %s.1  1.2  40 pytest\n  31188 88.4  0.9  52 cargo\n  30770 61.0  2.3  95 node\n   7191  1.5  0.2 5400 gauntlet\n  30912  0.8  0.4 130 microagent\n' $((90 + RANDOM % 40))
+    # pid utime stime starttime rss comm: ticks rise by a share of the 2 s window (200 ticks per core)
+    printf '@@pids\n31201 %s 0 %s 98000 pytest\n31188 %s 0 %s 74000 cargo\n30770 %s 0 %s 189000 node\n7191 %s 0 0 16000 gauntlet\n30912 %s 0 %s 33000 microagent\n' \
+      $((t * 95 + RANDOM % 20)) $(((5400 + t - 40) * 100)) $((t * 88)) $(((5400 + t - 52) * 100)) $((t * 61)) $(((5400 + t - 95) * 100)) $((t * 3 / 2)) $((t * 4 / 5)) $(((5400 + t - 130) * 100))
     echo @@end
     t=$((t + 2))
     sleep 2

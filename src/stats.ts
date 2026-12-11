@@ -1,12 +1,12 @@
 /**
- * Kernel telemetry read over one long-lived `sortie ssh ID SCRIPT` per machine (a new SSH
- * connection costs ~4s on a Grok VM, so polling with one call per sample is not viable).
- * The script prints sections headed `@@name`; each sample ends with `@@end`.
+ * Stream kernel telemetry over one persistent `sortie ssh ID SCRIPT` per machine.
+ * A new Grok VM connection costs ~4 s, ruling out per-sample SSH. Each sample
+ * contains `@@name` sections and ends with `@@end`.
  */
 
-/** Rows of `ps` kept per sample. */
+/** Processes kept per sample, busiest first. */
 const TOP_PROCESSES = 8;
-/** `df` and `ps` run on every Nth sample: both fork, `ps` walks every /proc/<pid>, and neither changes fast. */
+/** `df` and the /proc/<pid>/stat walk run on the first two samples (process CPU needs two readings), then every Nth. */
 const SLOW_EVERY = 5;
 /** Read each sample, in section order; the PSI files come last because a kernel with PSI off fails the read. */
 const PROC_FILES = ["uptime", "loadavg", "stat", "meminfo", "vmstat", "net/dev", "diskstats", "net/sockstat", "pressure/cpu", "pressure/memory", "pressure/io"].map((f) => `/proc/${f}`);
@@ -19,6 +19,20 @@ const PROC_FILTER = [
   "{print}",
 ].join(" ");
 const MS_PER_S = 1000;
+/** Clock ticks per second in /proc/<pid>/stat: fixed at 100 by the kernel ABI on every architecture. */
+const USER_HZ = 100;
+/** Read once per connection, in place of uname, hostname, nproc and grep. `arch` exists from Linux 6.1. */
+const INFO_FILES = ["/proc/sys/kernel/ostype", "/proc/sys/kernel/osrelease", "/proc/sys/kernel/arch", "/proc/sys/kernel/hostname", "/proc/cpuinfo", "/etc/os-release", "/proc/self/smaps"];
+/** Sections named by file name; keeps every `processor` line, the first `model name` and `KernelPageSize`, and `PRETTY_NAME`. */
+const INFO_FILTER = [
+  'FNR==1{s=FILENAME; sub(".*/","",s); print "@@" s}',
+  's=="cpuinfo"&&!/^processor/&&!(/^model name/&&!m++){next}',
+  's=="os-release"&&!/^PRETTY_NAME=/{next}',
+  's=="smaps"&&!(/^KernelPageSize/&&!k++){next}',
+  "{print}",
+].join(" ");
+/** /proc/<pid>/stat to `pid utime stime starttime rss comm`; comm sits in parentheses and may itself hold spaces and parentheses. */
+const PID_FILTER = '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); c=$0; sub(/^[0-9]+ \\(/,"",c); sub(/\\) [^)]*$/,"",c); print $1, f[12], f[13], f[20], f[22], c}';
 const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 /** df types that are not storage the workload fills. */
 const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "proc", "sysfs", "overlay", "efivarfs", "ramfs"]);
@@ -31,21 +45,23 @@ const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 export function collectorScript(intervalS: number): string {
   if (!Number.isInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
   return [
-    "echo @@info; uname -srm; hostname; nproc; grep -m1 'model name' /proc/cpuinfo; grep -m1 '^PRETTY_NAME=' /etc/os-release; echo @@end;",
-    // Only files this kernel has: PSI and sockstat can be absent, and awk stops at an unreadable operand.
+    // Only files this kernel has: awk stops at an unreadable operand.
+    `echo @@info; set --; for f in ${INFO_FILES.join(" ")}; do [ -r $f ] && set -- "$@" $f; done; awk '${INFO_FILTER}' "$@" 2>/dev/null; echo @@end;`,
     `set --; for f in ${PROC_FILES.join(" ")}; do [ -r $f ] && set -- "$@" $f; done;`,
     "n=0; while :; do",
-    // One awk per sample reads every /proc file and drops the lines parseSample never reads.
+    // One awk per sample reads all selected /proc files and emits only lines parseSample uses.
     `awk '${PROC_FILTER}' "$@" 2>/dev/null;`,
-    `if [ $((n % ${SLOW_EVERY})) -eq 0 ]; then echo @@df; df -kPT 2>/dev/null;`,
-    `echo @@ps; ps -eo pid,pcpu,pmem,etimes,comm --sort=-pcpu 2>/dev/null | head -n ${TOP_PROCESSES + 1}; fi;`,
+    // df stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
+    `if [ $n -lt 2 ] || [ $((n % ${SLOW_EVERY})) -eq 0 ]; then echo @@df; df -kPT 2>/dev/null;`,
+    // cat, not awk, opens the stat files: a process that exited after the glob must not end the read.
+    `echo @@pids; cat /proc/[0-9]*/stat 2>/dev/null | awk '${PID_FILTER}'; fi;`,
     `n=$((n + 1)); echo @@end; sleep ${intervalS}; done`,
   ].join(" ");
 }
 
 export type Sections = Map<string, string[]>;
 
-/** Splits collector output into frames; returns complete frames and the unconsumed tail. */
+/** Splits collector output into complete frames and the unconsumed tail. */
 export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
   const frames: Sections[] = [];
   let start = 0;
@@ -68,19 +84,22 @@ export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
   return { frames, rest: buf.slice(start) };
 }
 
-export type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null };
+export type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 
 export function parseInfo(s: Sections): Info | null {
-  const l = s.get("info");
-  if (!l || l.length < 3) return null;
-  const model = l.find((x) => x.startsWith("model name"));
-  const os = l.find((x) => x.startsWith("PRETTY_NAME="));
+  if (!s.has("info")) return null;
+  const one = (name: string) => s.get(name)?.[0] ?? "";
+  const cpuinfo = s.get("cpuinfo") ?? [];
+  const model = cpuinfo.find((x) => x.startsWith("model name"));
+  const os = s.get("os-release")?.[0];
+  const page = s.get("smaps")?.[0]?.match(/(\d+) kB/);
   return {
-    kernel: l[0] ?? "",
-    hostname: l[1] ?? "",
-    cpus: Number(l[2]) || 0,
+    kernel: [one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" "),
+    hostname: one("hostname"),
+    cpus: cpuinfo.filter((x) => x.startsWith("processor")).length,
     cpuModel: model ? model.replace(/^model name\s*:\s*/, "") : null,
     os: os ? os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "") : null,
+    pageKiB: page ? Number(page[1]) : null,
   };
 }
 
@@ -103,8 +122,31 @@ export type Sample = {
   tcpInUse: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
-  top: { pid: number; cpu: number; mem: number; elapsedS: number; comm: string }[];
+  /** The last /proc/<pid>/stat walk and the uptime it was read at. */
+  procs: { at: number; byPid: Map<number, Proc> } | null;
+  /** `cpu` is the share of one core over the window between two walks; `mem` is null without a page size. */
+  top: { pid: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
+type Proc = { ticks: number; start: number; rssPages: number; comm: string };
+
+function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null): Sample["top"] {
+  if (!prev || cur.at <= prev.at) return [];
+  const rows: Sample["top"] = [];
+  for (const [pid, p] of cur.byPid) {
+    const before = prev.byPid.get(pid);
+    // Same pid with another start time is a new process: all its ticks fall inside the window.
+    const base = before?.start === p.start ? before.ticks : p.start / USER_HZ >= prev.at ? 0 : null;
+    if (base === null || p.ticks < base) continue;
+    rows.push({
+      pid,
+      cpu: Math.round(((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 1000) / 10,
+      mem: pageKiB !== null && memTotalKiB ? Math.round((p.rssPages * pageKiB * 1000) / memTotalKiB) / 10 : null,
+      elapsedS: Math.max(0, Math.round(cur.at - p.start / USER_HZ)),
+      comm: p.comm,
+    });
+  }
+  return rows.sort((a, b) => b.cpu - a.cpu).slice(0, TOP_PROCESSES);
+}
 
 function cpuTimes(fields: string[]): CpuTimes {
   // user nice system idle iowait irq softirq steal (guest time is already inside user/nice)
@@ -119,8 +161,8 @@ function psiAvg10(lines: string[] | undefined, kind: "some" | "full"): number | 
   return m ? Number(m[1]) : null;
 }
 
-/** `prev` supplies the filesystems and processes on the samples that skip `df` and `ps`. */
-export function parseSample(s: Sections, prev: Sample | null): Sample | null {
+/** `prev` supplies the filesystems and processes on the samples that skip them; `pageKiB` is `Info.pageKiB`. */
+export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | null): Sample | null {
   const up = s.get("uptime")?.[0];
   const load = s.get("loadavg")?.[0]?.split(/\s+/);
   if (!up || !load || load.length < 4) return null;
@@ -144,7 +186,8 @@ export function parseSample(s: Sections, prev: Sample | null): Sample | null {
       io: psiAvg10(s.get("psi_io"), "some"),
     },
     fs: s.has("df") ? [] : (prev?.fs ?? []),
-    top: s.has("ps") ? [] : (prev?.top ?? []),
+    procs: prev?.procs ?? null,
+    top: prev?.top ?? [],
   };
   const oom = s.get("vmstat")?.find((l) => l.startsWith("oom_kill "));
   if (oom) sample.oomKills = Number(oom.split(" ")[1]);
@@ -180,10 +223,15 @@ export function parseSample(s: Sections, prev: Sample | null): Sample | null {
     seen.add(dev);
     sample.fs.push({ mount, type, sizeKiB: Number(size), usedKiB: Number(used) });
   }
-  for (const line of (s.get("ps") ?? []).slice(1)) {
-    const f = line.trim().split(/\s+/);
-    const [pid = "", cpu = "", mem = "", el = "", ...comm] = f;
-    sample.top.push({ pid: Number(pid), cpu: Number(cpu), mem: Number(mem), elapsedS: Number(el), comm: comm.join(" ") });
+  const pids = s.get("pids");
+  if (pids) {
+    const byPid = new Map<number, Proc>();
+    for (const line of pids) {
+      const [pid = "", utime = "", stime = "", start = "", rss = "", ...comm] = line.split(" ");
+      byPid.set(Number(pid), { ticks: Number(utime) + Number(stime), start: Number(start), rssPages: Number(rss), comm: comm.join(" ") });
+    }
+    sample.procs = { at: sample.uptime, byPid };
+    sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB);
   }
   return sample;
 }
@@ -225,7 +273,7 @@ function pct(part: number, whole: number): number | null {
 }
 
 function rate(cur: number, prev: number | undefined, dt: number): number | null {
-  // A counter that fell (interface reset, wrap) has no honest rate for this window.
+  // A falling counter (interface reset or wrap) invalidates this window's rate.
   return prev === undefined || dt <= 0 || cur < prev ? null : (cur - prev) / dt;
 }
 

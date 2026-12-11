@@ -12,7 +12,7 @@ import type { FleetStats, RunStats } from "../src/gauntlet.ts";
 
 const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;
-/** The server caches each journal for 45 s, so polling faster only re-reads the cache. */
+/** Faster polls reread the server's 45 s journal cache. */
 const GAUNTLET_POLL_MS = 60_000;
 const NET_FLOOR_BPS = 64 * 1024;
 const DISK_FLOOR_BPS = 1024 * 1024;
@@ -77,7 +77,7 @@ type Metrics = {
   tcpInUse: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
-  top: { pid: number; cpu: number; mem: number; elapsedS: number; comm: string }[];
+  top: { pid: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
 type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null };
 
@@ -135,7 +135,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLEl
   return e;
 }
 
-/** A styled yes/no question in place of the browser's confirm box. */
+/** Styled yes/no replacement for browser confirm. */
 function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
   const d = $<HTMLDialogElement>("confirm");
   $("confirm-title").textContent = title;
@@ -380,7 +380,7 @@ function fleetRow(i: Item): HTMLLIElement {
   b.append(
     el("span", { className: `lamp ${lamp}` }),
     el("span", { className: "repo" }, shortName(i)),
-    // A machine that is not running says so where its rate would be.
+    // Show state in place of rate unless running.
     el("span", { className: lamp === "running" ? "rate" : `rate ${lamp}` }, lamp === "running" ? (rate === null ? "" : `${tok(rate)} tok/s`) : i.machine),
     el("span", { className: "profile" }, i.profile),
     el("span", { className: "age" }, since(i.created)),
@@ -414,7 +414,7 @@ function renderFleet() {
       if (!collapsed.has(name)) rows.push(...ms.map(fleetRow));
     }
   }
-  // The list is rebuilt on every refresh: put keyboard focus back where it was.
+  // Restore keyboard focus after each list rebuild.
   const focus = document.activeElement instanceof HTMLElement && $("fleet").contains(document.activeElement) ? document.activeElement.dataset : null;
   $("fleet").replaceChildren(...(rows.length ? rows : [el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter." : "No machines. Launch one to start.")]));
   if (focus?.id) $("fleet").querySelector<HTMLElement>(`.pick[data-id="${focus.id}"]`)?.focus();
@@ -431,7 +431,7 @@ function setFilter(text: string) {
   renderFleet();
 }
 
-/** One breakdown row: its name, a bar split by state, and the count. Clicking it filters the fleet to that group. */
+/** Group name, bar split by state and count. Click to filter the fleet by group. */
 function breakdownRow(r: Breakdown, filterText: string): HTMLElement {
   const bar = el("span", { className: "stack" });
   for (const lamp of LAMP_ORDER) {
@@ -454,7 +454,7 @@ function breakdownCard(title: string, rows: Breakdown[], filterOf: (key: string)
   return dashCard(title, el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key))), ...(h.restGroups ? [el("li", { className: "hint" }, `and ${h.restGroups} more with ${h.restMachines} machines`)] : [])));
 }
 
-/** A machine as a start-page row: lamp, name, a figure, and where it runs. Clicking it opens the machine. */
+/** Start-page machine row with lamp, name, figure and location. Click to open. */
 function machineRow(i: Item, figure: string): HTMLElement {
   const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: `lamp ${lampOf(i.machine)}` }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
   b.addEventListener("click", () => select(i.id));
@@ -545,7 +545,7 @@ function tok(n: number): string {
   return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}k` : n.toFixed(0);
 }
 
-/** "X ok, Y failed, …", listing only the outcomes that happened (a zero category is omitted, not shown as 0). */
+/** "X ok, Y failed, …" omits zero counts. */
 function outcomes(s: { ok: number; failed: number; timeouts: number; skipped: number; other: number }): string {
   const parts = [["ok", s.ok], ["failed", s.failed], ["timed out", s.timeouts], ["skipped", s.skipped], ["other", s.other]] as const;
   return parts.filter(([, n]) => n > 0).map(([label, n]) => `${n} ${label}`).join(", ");
@@ -712,7 +712,7 @@ const DISTROS: [RegExp, SimpleIcon][] = [
 ];
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-/** The distro's mark in its brand colour; a distro without one here gets the Linux mark. */
+/** Brand-coloured distro mark with Linux fallback. */
 function distroIcon(os: string): SVGSVGElement {
   const icon = DISTROS.find(([re]) => re.test(os))?.[1] ?? siLinux;
   const svg = document.createElementNS(SVG_NS, "svg");
@@ -806,7 +806,7 @@ function renderMetrics(m: Metrics) {
   );
   $("processes").querySelector("tbody")!.replaceChildren(
     ...m.top.map((p) =>
-      el("tr", {}, el("td", { className: "num" }, String(p.pid)), el("td", {}, p.comm), el("td", { className: "num" }, `${p.cpu}%`), el("td", { className: "num" }, `${p.mem}%`), el("td", { className: "num" }, duration(p.elapsedS))),
+      el("tr", {}, el("td", { className: "num" }, String(p.pid)), el("td", {}, p.comm), el("td", { className: "num" }, `${p.cpu}%`), el("td", { className: "num" }, p.mem === null ? na : `${p.mem}%`), el("td", { className: "num" }, duration(p.elapsedS))),
     ),
   );
   $("ifaces").querySelector("tbody")!.replaceChildren(
