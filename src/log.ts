@@ -47,6 +47,7 @@ export function statusClass(status: number): string {
  */
 const ROUTES: [RegExp, string][] = [
   [/^\/api\/meta$/, "/api/meta"],
+  [/^\/api\/perf$/, "/api/perf"],
   [/^\/api\/sessions$/, "/api/sessions"],
   [/^\/api\/sessions\/:id$/, "/api/sessions/:id"],
   [/^\/api\/sessions\/:id\/probe$/, "/api/sessions/:id/probe"],
@@ -75,6 +76,15 @@ export function routeOf(pathname: string): string {
 const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 const LE = [...BUCKETS.map(String), "+Inf"];
 
+
+// Bounded probe kinds: which worker asked. Anything else folds to other,
+// so a caller cannot mint a series per script.
+const SSH_KINDS = new Set(["journal", "scrape", "probe", "components", "kill"]);
+
+export function sshKind(kind: string): string {
+  return SSH_KINDS.has(kind) ? kind : "other";
+}
+
 /** RED counters and latency histograms, plus SSH probe gauges. Bounded labels: route, status class, outcome. One instance per server: tests start several servers in one process and must not read each other's counts. */
 export class Registry {
   private http = new Map<string, number>();
@@ -82,8 +92,14 @@ export class Registry {
   private lat = new Map<string, { buckets: number[]; sum: number; count: number }>();
   private sshInFlight = 0;
   private sshWait = 0;
+  // Per-kind in-flight, same accounting as the total. So an operator can tell a journal storm queued behind the bound from a scrape storm without a machine label.
+  private sshInFlightByKind = new Map<string, number>();
   private sshTotal = new Map<string, number>();
-  private sshDur: { buckets: number[]; sum: number; count: number } | null = null;
+  private sshDur = new Map<string, { buckets: number[]; sum: number; count: number }>();
+  // Seconds since construction, for sortie_manager_process_uptime_seconds.
+  private readonly startedAt = performance.now();
+  // Test hook: seconds to add to a reading. reset zeroes it.
+  uptimeSkewS = 0;
 
   /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */
   reset(): void {
@@ -92,8 +108,10 @@ export class Registry {
     this.lat.clear();
     this.sshInFlight = 0;
     this.sshWait = 0;
+    this.sshInFlightByKind.clear();
     this.sshTotal.clear();
-    this.sshDur = null;
+    this.sshDur.clear();
+    this.uptimeSkewS = 0;
   }
 
   /** One finished HTTP request. `seconds` is its duration. */
@@ -122,8 +140,10 @@ export class Registry {
     for (let i = lo; i < BUCKETS.length; i++) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
   }
 
-  sshStart(): void {
+  sshStart(kind = "other"): void {
     this.sshInFlight++;
+    const k = sshKind(kind);
+    this.sshInFlightByKind.set(k, (this.sshInFlightByKind.get(k) ?? 0) + 1);
   }
 
   sshQueued(): void {
@@ -134,17 +154,20 @@ export class Registry {
     this.sshWait = Math.max(0, this.sshWait - 1);
   }
 
-  sshEnd(outcome: string, seconds: number): void {
+  sshEnd(outcome: string, seconds: number, kind = "other"): void {
     this.sshInFlight = Math.max(0, this.sshInFlight - 1);
+    const k = sshKind(kind);
+    this.sshInFlightByKind.set(k, Math.max(0, (this.sshInFlightByKind.get(k) ?? 0) - 1));
     // Bounded label: the caller already buckets to ok/timeout/spawn/error/exit_<code>, but an
     // exit code is only ever a small ssh status; anything else folds to `error` so a future
     // caller cannot mint a series per distinct string.
     const label = /^(ok|timeout|spawn|error)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
-    this.sshTotal.set(label, (this.sshTotal.get(label) ?? 0) + 1);
+    const totalKey = `${k}\x00${label}`;
+    this.sshTotal.set(totalKey, (this.sshTotal.get(totalKey) ?? 0) + 1);
     // Same as observeHttp: an invalid duration is no sample, never a 0 s fast probe.
     if (!Number.isFinite(seconds) || seconds < 0) return;
-    if (!this.sshDur) this.sshDur = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 };
-    const h = this.sshDur;
+    let h = this.sshDur.get(k);
+    if (!h) this.sshDur.set(k, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
     const s = seconds;
     h.sum += s;
     h.count++;
@@ -196,21 +219,39 @@ export class Registry {
         if (h) lines.push(...this.histLines("sortie_manager_http_request_duration_seconds", `route="${esc(route)}"`, h));
       }
     }
-    if (this.sshTotal.size || this.sshDur) {
-      lines.push(`# HELP sortie_manager_ssh_probes_total sortie ssh probes finished, by outcome.`, `# TYPE sortie_manager_ssh_probes_total counter`);
-      for (const [outcome, n] of [...this.sshTotal].sort()) lines.push(`sortie_manager_ssh_probes_total{outcome="${esc(outcome)}"} ${n}`);
+    if (this.sshTotal.size) {
+      lines.push(`# HELP sortie_manager_ssh_probes_total sortie ssh probes finished, by kind and outcome.`, `# TYPE sortie_manager_ssh_probes_total counter`);
+      for (const [key, n] of [...this.sshTotal].sort()) {
+        const [kind = "", outcome = ""] = key.split("\x00");
+        lines.push(`sortie_manager_ssh_probes_total{kind="${esc(kind)}",outcome="${esc(outcome)}"} ${n}`);
+      }
     }
-    if (this.sshDur) {
-      lines.push(`# HELP sortie_manager_ssh_probe_duration_seconds sortie ssh probe duration.`, `# TYPE sortie_manager_ssh_probe_duration_seconds histogram`);
-      lines.push(...this.histLines("sortie_manager_ssh_probe_duration_seconds", "", this.sshDur));
+    if (this.sshDur.size) {
+      lines.push(`# HELP sortie_manager_ssh_probe_duration_seconds sortie ssh probe duration, by kind.`, `# TYPE sortie_manager_ssh_probe_duration_seconds histogram`);
+      for (const kind of [...this.sshDur.keys()].sort()) {
+        const h = this.sshDur.get(kind);
+        if (h) lines.push(...this.histLines("sortie_manager_ssh_probe_duration_seconds", `kind="${esc(kind)}"`, h));
+      }
     }
     lines.push(
       `# HELP sortie_manager_ssh_probes_in_flight sortie ssh probes running now.`,
       `# TYPE sortie_manager_ssh_probes_in_flight gauge`,
       `sortie_manager_ssh_probes_in_flight ${this.sshInFlight}`,
+    );
+    // Per-kind in-flight only for kinds in flight: a zero series per kind would be five idle gauges. Sorted for a stable page.
+    for (const kind of [...this.sshInFlightByKind.keys()].sort()) {
+      const n = this.sshInFlightByKind.get(kind) ?? 0;
+      if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${esc(kind)}"} ${n}`);
+    }
+    const uptime = (performance.now() - this.startedAt) / 1000 + this.uptimeSkewS;
+    lines.push(
       `# HELP sortie_manager_ssh_probes_waiting sortie ssh probes queued behind the concurrency bound.`,
       `# TYPE sortie_manager_ssh_probes_waiting gauge`,
       `sortie_manager_ssh_probes_waiting ${this.sshWait}`,
+      // Uptime is this process's own lifetime, not a fleet signal: always present so a scraper alerting on a missing series pages on a dead process instead of going quiet.
+      `# HELP sortie_manager_process_uptime_seconds Seconds since this process started.`,
+      `# TYPE sortie_manager_process_uptime_seconds gauge`,
+      `sortie_manager_process_uptime_seconds ${Number(uptime.toFixed(6))}`,
     );
   }
 }

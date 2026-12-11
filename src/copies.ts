@@ -4,7 +4,9 @@
  */
 import type { Config } from "./config.ts";
 import { LaunchError } from "./launch.ts";
+import { errFields, logLine } from "./log.ts";
 import { sortieJSON, type SortieResult } from "./sortie.ts";
+import { lastLines, tailChars } from "./text.ts";
 
 export const MAX_COPIES = 20;
 /** Concurrent starts. Each copy occupies a local sortie process awaiting its backend. */
@@ -56,7 +58,33 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
 /** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. */
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
   const detached = detachedArgv(argv);
-  return bounded(count, COPIES_PARALLEL, () =>
-    sortieJSON(cfg, detached, cwd).catch((e: unknown): SortieResult => ({ ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 })),
-  );
+  return bounded(count, COPIES_PARALLEL, async (i) => {
+    const started = performance.now();
+    try {
+      const r = await sortieJSON(cfg, detached, cwd);
+      if (!r.ok && r.kind !== "usage") {
+        const msg = lastLines(r.message, 1);
+        logLine("warn", "launch copy failed", {
+          copy: i,
+          cmd: detached[0] ?? null,
+          kind: r.kind,
+          exitCode: r.exitCode,
+          durationMs: Math.round(performance.now() - started),
+          error: tailChars(msg, 1000) || null,
+        });
+      }
+      return r;
+    } catch (e) {
+      const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
+      logLine("warn", "launch copy failed", {
+        copy: i,
+        cmd: detached[0] ?? null,
+        kind: "spawn",
+        exitCode: -1,
+        durationMs: Math.round(performance.now() - started),
+        ...errFields(e),
+      });
+      return { ok: false, kind: "spawn", message, exitCode: -1 } satisfies SortieResult;
+    }
+  });
 }

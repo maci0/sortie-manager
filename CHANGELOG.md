@@ -33,6 +33,17 @@ releases may contain breaking changes, which are marked **Breaking** below.
   binary renames; a later deliberate update runs again.
 - Fixed the broken `bun run check` gate: a missing `SESSION_ID` import in
   `src/sortie.ts` and stale `assetResponse` call signatures in the tests.
+- Observability: SSH probe series now split by kind (`journal`, `scrape`,
+  `probe`, `components`, `kill`) — `sortie_manager_ssh_probes_total`,
+  `sortie_manager_ssh_probe_duration_seconds` and the in-flight gauge carry a
+  `kind` label (anything else folds to `other`), so a journal storm reads apart
+  from a scrape storm. A spawn failure in `sshProbe` now logs like every other
+  probe failure. `sortie -o json` failures log one `sortie command failed` line
+  (command, kind, exit code, duration, error; `usage` stays silent) and each
+  failed launch copy logs `launch copy failed` with its copy index and stderr.
+  Telemetry retries carry an incrementing `attempt`. `/api/perf` is its own
+  metric route instead of `other`, and `sortie_manager_process_uptime_seconds`
+  is always present on `/metrics`.
 
 Add entries here in the same change that ships them; move the
 section under a new version heading at release time, and bump `package.json`

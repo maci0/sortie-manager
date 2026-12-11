@@ -122,6 +122,7 @@ test("/metrics without the cookie serves only this process's series; with it, th
   expect(anonBody).not.toContain("gauntlet_tokens_total");
   expect(anonBody).not.toContain("sortie_manager_scrape_up");
   expect(anonBody).toContain("sortie_manager_ssh_probes_in_flight");
+  expect(anonBody).toContain("sortie_manager_process_uptime_seconds ");
   const r = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
   expect(r.status).toBe(200);
   expect(r.headers.get("content-type")).toStartWith("text/plain; version=0.0.4");
@@ -296,6 +297,18 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
   // An inbound id outside the bounded charset is replaced, never reflected into the log line.
   const junk = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": "has spaces/and slashes" } });
   expect(junk.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+});
+
+test("ssh probes record their kind: a gauntlet page splits journal from scrape failures", async () => {
+  const r = await fetch(`${base}/api/gauntlet?ids=20261211-130000`, { headers: authed });
+  expect(r.status).toBe(200);
+  const lines: string[] = [];
+  serverRegistry.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_ssh_probes_total{kind="journal",outcome="exit_255"}');
+  expect(text).toContain('sortie_manager_ssh_probes_total{kind="scrape",outcome="exit_255"}');
+  expect(text).toContain('sortie_manager_ssh_probe_duration_seconds_count{kind="journal"} 1');
+  expect(text).toContain('sortie_manager_ssh_probe_duration_seconds_count{kind="scrape"} 1');
 });
 
 test("doctor answers a failed-check report instead of an error envelope", async () => {

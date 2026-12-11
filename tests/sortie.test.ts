@@ -37,6 +37,34 @@ test("sortieJSON reports a non-JSON or empty success as a protocol error, not a 
   expect(await sortieJSON(cfgFor(empty), ["ls"])).toEqual({ ok: false, kind: "protocol", message: "sortie printed no JSON document: (empty output)", exitCode: 0 });
 });
 
+test("sortieJSON logs a non-usage failure once per opt-in call, not on success or usage", async () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    const failing = fakeSortie("fail1", "printf 'boom\n' >&2; exit 1");
+    const usage = fakeSortie("usage1", "printf '{\"error\":{\"kind\":\"usage\",\"message\":\"bad arg\"}}\n' >&2; exit 2");
+    const good = fakeSortie("good1", "printf '{\"items\":[]}\n'");
+    expect((await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true })).ok).toBe(false);
+    expect((await sortieJSON(cfgFor(usage), ["ls"], undefined, { logFailure: true })).ok).toBe(false);
+    expect((await sortieJSON(cfgFor(good), ["ls"], undefined, { logFailure: true })).ok).toBe(true);
+    // Without the opt-in the same failure stays silent: other callers log their own line.
+    expect((await sortieJSON(cfgFor(failing), ["ls"])).ok).toBe(false);
+    const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.cmd).toBe("ls");
+    expect(lines[0]?.kind).toBe("error");
+    expect(lines[0]?.exitCode).toBe(1);
+    expect(typeof lines[0]?.durationMs).toBe("number");
+    expect(String(lines[0]?.error)).toContain("boom");
+  } finally {
+    process.stderr.write = orig;
+  }
+});
+
 test("SESSION_ID accepts the legacy MMDD form and rejects near-miss ids", () => {
   expect(SESSION_ID.test("20261211-122115")).toBe(true);
   expect(SESSION_ID.test("1211-122115")).toBe(true);

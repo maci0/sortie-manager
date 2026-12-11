@@ -29,6 +29,10 @@ export class Collector {
   private proc: Subprocess<"ignore", "pipe", "pipe"> | null = null;
   private retry: Timer | null = null;
   private stopped = false;
+  // Consecutive failures since the stream last went healthy, so a flapping machine reads as
+  // attempt N in the log instead of N identical "telemetry stream ended" lines. Reset on the
+  // first parsed sample: a stream that ran fine and later died is a new incident, not attempt 9.
+  private failures = 0;
 
   constructor(
     private readonly cfg: Config,
@@ -71,7 +75,8 @@ export class Collector {
       });
     } catch (e) {
       // A spawn failure must not crash open(), which has already registered the watcher.
-      logLine("error", "telemetry spawn failed", { id: this.id, ...errFields(e) });
+      this.failures++;
+      logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) });
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${(e as Error).message}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       return;
@@ -104,6 +109,7 @@ export class Collector {
             }
             const sample = parseSample(f, this.prev, this.info?.pageKiB ?? null);
             if (!sample) continue;
+            this.failures = 0;
             this.last = toMetrics(sample, this.prev);
             this.prev = sample;
             this.send({ t: "m", m: this.last });
@@ -121,7 +127,8 @@ export class Collector {
       if (this.proc === proc) this.proc = null;
       else return;
       const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: tail || null });
+      this.failures++;
+      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null });
       this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       this.retry = setTimeout(() => {

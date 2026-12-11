@@ -1,6 +1,7 @@
 import type { Config } from "./config.ts";
 import { SESSION_ID } from "./session.ts";
 import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
+import { logLine } from "./log.ts";
 import { headChars, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
@@ -37,7 +38,27 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
 }
 
 /** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
-export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Promise<SortieResult> {
+/**
+ * Failure log for one sortie -o json call: which command, its exit code and how long it took,
+ * so a spike in 5xx has a line that names the dependency. Success logs nothing: ls runs every
+ * poll and a success line per poll would drown real failures. usage is the caller's fault and
+ * is already answered 400 to the page, so it stays unlogged; everything else is warned once here,
+ * since the HTTP layer only logs the response, never why sortie failed.
+ */
+
+export function logSortieFailure(started: number, args: string[], r: SortieResult): void {
+  if (r.ok || r.kind === "usage") return;
+  logLine("warn", "sortie command failed", {
+    cmd: args[0] ?? null,
+    kind: r.kind,
+    exitCode: r.exitCode,
+    durationMs: Math.round(performance.now() - started),
+    error: tailChars(r.message, 1000) || null,
+  });
+}
+
+export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean }): Promise<SortieResult> {
+  const started = performance.now();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   try {
     proc = Bun.spawn([cfg.sortie, "-o", "json", ...args], {
@@ -48,20 +69,26 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
       ...GROUP_SPAWN,
     });
   } catch (e) {
-    return { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
+    const r: SortieResult = { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
+    if (opts?.logFailure) logSortieFailure(started, args, r);
+    return r;
   }
   const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs: CALL_TIMEOUT_MS, maxBytes: STDOUT_KEEP_BYTES });
+  const done = (r: SortieResult): SortieResult => {
+    if (opts?.logFailure) logSortieFailure(started, args, r);
+    return r;
+  };
   if (timedOut) {
-    return { ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 };
+    return done({ ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 });
   }
   if (exitCode !== 0) {
     const err = parseSortieError(stderr, exitCode);
-    return stdout ? { ...err, stdout } : err;
+    return stdout ? done({ ...err, stdout }) : done(err);
   }
   try {
     return { ok: true, data: JSON.parse(stdout) as unknown };
   } catch {
-    return { ok: false, kind: "protocol", message: `sortie printed no JSON document: ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode };
+    return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document: ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode });
   }
 }
 

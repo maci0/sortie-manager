@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { errFields, logLine, Registry, requestId, routeOf, statusClass } from "../src/log.ts";
+import { errFields, logLine, Registry, requestId, routeOf, sshKind, statusClass } from "../src/log.ts";
 
 test("logLine writes one JSON object with ts, level, msg and fields", () => {
   const lines: string[] = [];
@@ -33,6 +33,7 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf("/api/sessions/20261211-122115")).toBe("/api/sessions/:id");
   expect(routeOf("/api/sessions")).toBe("/api/sessions");
   expect(routeOf("/api/gauntlet")).toBe("/api/gauntlet");
+  expect(routeOf("/api/perf")).toBe("/api/perf");
   expect(routeOf("/api/profiles/demo")).toBe("/api/profiles/:name");
   expect(routeOf("/metrics")).toBe("/metrics");
   expect(routeOf("/ws/term")).toBe("other");
@@ -54,9 +55,9 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
   r.observeHttp("/api/sessions", 200, 0.01);
   r.observeHttp("/api/sessions", 200, 0.02);
   r.observeHttp("/api/sessions/:id/probe", 502, 1.5);
-  r.sshStart();
+  r.sshStart("journal");
   r.sshQueued();
-  r.sshEnd("ok", 0.5);
+  r.sshEnd("ok", 0.5, "journal");
   r.sshDequeued();
   const lines: string[] = [];
   r.renderInto(lines);
@@ -67,7 +68,8 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
   expect(text).toContain('sortie_manager_http_request_duration_seconds_bucket{route="/api/sessions",le="0.01"} 1');
   expect(text).toContain('sortie_manager_http_request_duration_seconds_bucket{route="/api/sessions",le="+Inf"} 2');
   expect(text).toContain('sortie_manager_http_request_duration_seconds_count{route="/api/sessions"} 2');
-  expect(text).toContain('sortie_manager_ssh_probes_total{outcome="ok"} 1');
+  expect(text).toContain('sortie_manager_ssh_probes_total{kind="journal",outcome="ok"} 1');
+  expect(text).toContain('sortie_manager_ssh_probe_duration_seconds_count{kind="journal"} 1');
   expect(text).toContain("sortie_manager_ssh_probes_in_flight 0");
   expect(text).toContain("sortie_manager_ssh_probes_waiting 0");
   // No fleet label leaks onto this process's own series.
@@ -76,18 +78,26 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
 
 test("Registry ssh outcomes stay a bounded label set: an unlisted outcome folds to error", () => {
   const r = new Registry();
-  r.sshStart();
-  r.sshEnd("exit_255", 0.1);
-  r.sshStart();
-  r.sshEnd("exit_" + "9".repeat(40), 0.1);
-  r.sshStart();
-  r.sshEnd("machine-20261211-122115", 0.1);
+  r.sshStart("journal");
+  r.sshEnd("exit_255", 0.1, "journal");
+  r.sshStart("scrape");
+  r.sshEnd("exit_" + "9".repeat(40), 0.1, "scrape");
+  r.sshStart("machine-20261211-122115");
+  r.sshEnd("machine-20261211-122115", 0.1, "machine-20261211-122115");
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
-  expect(text).toContain('sortie_manager_ssh_probes_total{outcome="exit_255"} 1');
-  expect(text).toContain('sortie_manager_ssh_probes_total{outcome="error"} 2');
+  expect(text).toContain('sortie_manager_ssh_probes_total{kind="journal",outcome="exit_255"} 1');
+  expect(text).toContain('sortie_manager_ssh_probes_total{kind="scrape",outcome="error"} 1');
+  expect(text).toContain('sortie_manager_ssh_probes_total{kind="other",outcome="error"} 1');
   expect(text).not.toContain("20261211-122115");
+  expect(sshKind("journal")).toBe("journal");
+  expect(sshKind("scrape")).toBe("scrape");
+  expect(sshKind("probe")).toBe("probe");
+  expect(sshKind("components")).toBe("components");
+  expect(sshKind("kill")).toBe("kill");
+  expect(sshKind("machine-20261211-122115")).toBe("other");
+  expect(sshKind("")).toBe("other");
 });
 
 test("Registry histogram sums stay finite for NaN, negative and infinite durations", () => {
@@ -95,7 +105,7 @@ test("Registry histogram sums stay finite for NaN, negative and infinite duratio
   r.observeHttp("/api/sessions", 200, NaN);
   r.observeHttp("/api/sessions", 200, -1);
   r.observeHttp("/api/sessions", 200, Infinity);
-  r.sshEnd("ok", NaN);
+  r.sshEnd("ok", NaN, "journal");
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
@@ -104,10 +114,53 @@ test("Registry histogram sums stay finite for NaN, negative and infinite duratio
   expect(text).not.toContain("sortie_manager_http_request_duration_seconds");
   expect(text).not.toContain("sortie_manager_ssh_probe_duration_seconds");
   expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="2xx"} 3');
-  expect(text).toContain('sortie_manager_ssh_probes_total{outcome="ok"} 1');
+  expect(text).toContain('sortie_manager_ssh_probes_total{kind="journal",outcome="ok"} 1');
   expect(text).not.toContain("NaN");
   expect(text).not.toContain("Infinity");
   expect(statusClass(NaN)).toBe("0xx");
+});
+
+test("ssh in-flight splits by kind while running, and the total stays", () => {
+  const r = new Registry();
+  r.sshStart("journal");
+  r.sshStart("journal");
+  r.sshStart("scrape");
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain("sortie_manager_ssh_probes_in_flight 3");
+  expect(text).toContain('sortie_manager_ssh_probes_in_flight{kind="journal"} 2');
+  expect(text).toContain('sortie_manager_ssh_probes_in_flight{kind="scrape"} 1');
+  r.sshEnd("ok", 0.1, "journal");
+  const after: string[] = [];
+  r.renderInto(after);
+  const afterText = after.join("\n");
+  expect(afterText).not.toContain('sortie_manager_ssh_probes_in_flight{kind="journal"} 2');
+  // An end for a kind with nothing running clamps at zero instead of going negative.
+  r.sshEnd("ok", 0.1, "journal");
+  r.sshEnd("ok", 0.1, "journal");
+  const settled: string[] = [];
+  r.renderInto(settled);
+  expect(settled.join("\n")).toContain("sortie_manager_ssh_probes_in_flight{kind=\"scrape\"} 1");
+});
+
+test("process uptime is always present and reflects the skew hook", () => {
+  const r = new Registry();
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain("sortie_manager_process_uptime_seconds ");
+  expect(text).toContain('sortie_manager_process_uptime_seconds ');
+  r.uptimeSkewS = 3600;
+  const later: string[] = [];
+  r.renderInto(later);
+  const m = /sortie_manager_process_uptime_seconds (\d+\.\d+)/.exec(later.join("\n"));
+  expect(Number(m?.[1])).toBeGreaterThan(3599);
+  r.reset();
+  const cleared: string[] = [];
+  r.renderInto(cleared);
+  const c = /sortie_manager_process_uptime_seconds (\d+\.\d+)/.exec(cleared.join("\n"));
+  expect(Number(c?.[1])).toBeLessThan(60);
 });
 
 test("logLine replaces lone surrogates but keeps valid astral pairs", () => {

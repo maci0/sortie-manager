@@ -290,7 +290,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   let sshFree = SSH_PARALLEL;
   const sshWaiting: (() => void)[] = [];
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
-  async function sshProbe(id: string, script: string): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
+  async function sshProbe(id: string, script: string, kind = "probe"): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
     if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
     else if (sshWaiting.length >= SSH_MAX_WAITING) {
       // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
@@ -306,24 +306,29 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       reg.sshDequeued();
     }
     const started = performance.now();
-    reg.sshStart();
+    reg.sshStart(kind);
     try {
       let proc: Subprocess<"ignore", "pipe", "pipe">;
       try {
         proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
       } catch (e) {
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
-        reg.sshEnd("spawn", (performance.now() - started) / 1000);
+        // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
+        // cached per-machine errors, and a TTL-evicted answer retries on every poll with no trace.
+        reg.sshEnd("spawn", (performance.now() - started) / 1000, kind);
+        logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) });
         return spawnFail(cfg, e);
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
-      reg.sshEnd(outcome, (performance.now() - started) / 1000);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: tailChars(lastLines(err, 1), 500) || null });
+      const secs = (performance.now() - started) / 1000;
+      reg.sshEnd(outcome, secs, kind);
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null });
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
-      reg.sshEnd("error", (performance.now() - started) / 1000);
-      logLine("warn", "ssh probe failed", { id, exitCode: -1, ...errFields(e) });
+      const secs = (performance.now() - started) / 1000;
+      reg.sshEnd("error", secs, kind);
+      logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) });
       return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
     } finally {
       const next = sshWaiting.shift(); // hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale
@@ -372,7 +377,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
   function journal(id: string): Promise<RunStats | { error: string; spawn?: boolean }> {
     return ttlCached(journals, id, JOURNAL_TTL_MS, async () => {
-      const { out, err, code, spawn } = await sshProbe(id, journalScript(id));
+      const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal");
       const stats = parseJournal(out);
       if (stats) return stats;
       const error = lastLines(err, 1) || `journal probe exited ${code}`;
@@ -392,7 +397,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       // cache miss made each scrape O(fleet). Per-machine lists stay bounded by addReading's
       // keepMs filter, and release deletes a gone machine's entry, so the cap is a backstop.
       if (readings.size > MAX_FLEET_IDS) for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
-      const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id));
+      const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape");
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
       if (current()) {
         const next = addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
@@ -411,7 +416,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
 
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
   function lsCached(): Promise<SortieResult> {
-    return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"]), (r) => !r.ok && r.kind === "spawn");
+    return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"], undefined, { logFailure: true }), (r) => !r.ok && r.kind === "spawn");
   }
   /** A fleet change must show on the next poll, not a TTL later: drop the cached `ls` after any mutating fleet call. */
   const lsBust = (): void => {
@@ -555,7 +560,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       return json({ ok: true });
     }
     if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached());
-    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id]));
+    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true }));
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
       const profile = url.searchParams.get("profile") ?? "";
       const script = probeScript(profile, id);
@@ -565,7 +570,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       return json({ cards: parseProbe(profile, out) });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
-      const r = fromSortie(await sortieJSON(cfg, ["pull", id]));
+      const r = fromSortie(await sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
       lsBust();
       return r;
     }
@@ -577,7 +582,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       journals.delete(id);
       scrapes.delete(id);
       readings.delete(id);
-      const r = fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id]));
+      const r = fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true }));
       lsBust();
       return r;
     }
@@ -585,7 +590,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const mode = ((await body(req)) as { mode?: unknown }).mode;
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
       const run = async () => {
-        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"));
+        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components");
         // Bytes, not code units, and never a split character at the cut.
         const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
         return JSON.stringify({ ok: code === 0, output });
@@ -602,11 +607,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const pid = ((await body(req)) as { pid?: unknown }).pid;
       // pid 1 is init; the kernel's ceiling for pid_max is 2^22.
       if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 2 || pid > PID_MAX) return bad(`pid must be an integer from 2 to ${PID_MAX}`);
-      const { err, code } = await sshProbe(id, `kill ${pid}`);
+      const { err, code } = await sshProbe(id, `kill ${pid}`, "kill");
       return code === 0 ? json({ ok: true }) : bad(lastLines(err, 1) || `kill exited ${code}`, 502);
     }
     if (m === "POST" && p.join("/") === "prune") {
-      const r = fromSortie(await sortieJSON(cfg, ["prune"]));
+      const r = fromSortie(await sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
       lsBust();
       return r;
     }
@@ -650,7 +655,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (dir !== undefined && (!isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory())) {
         return bad("dir must be an existing absolute directory");
       }
-      const r = await sortieJSON(cfg, args, dir);
+      const r = await sortieJSON(cfg, args, dir, { logFailure: true });
       // doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
       if (r.ok) return json(r.data);
       if (r.exitCode === 1 && r.kind === "error" && r.stdout) {

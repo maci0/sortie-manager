@@ -58,6 +58,36 @@ test("launchCopies passes --detach as the second argv element (after run/up) to 
   expect(lines).toEqual(Array(3).fill("-o json run --detach --backend=ssh shell --labels a=b"));
 });
 
+test("launchCopies logs each failed copy once with its index, kind and stderr, and logs nothing on success", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "copies-log");
+  mkdirSync(dir, { recursive: true });
+  const failing = join(dir, "fail-sortie");
+  writeFileSync(failing, "#!/bin/sh\nprintf 'backend refused\\n' >&2\nexit 1\n", { mode: 0o755 });
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    const bad = await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
+    expect(bad.every((r) => !r.ok)).toBe(true);
+    const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
+    expect(lines).toHaveLength(2);
+    expect(lines.map((l) => l.copy).sort()).toEqual([0, 1]);
+    expect(lines[0]?.kind).toBe("error");
+    expect(lines[0]?.exitCode).toBe(1);
+    expect(String(lines[0]?.error)).toContain("backend refused");
+    seen.length = 0;
+    const good = await launchCopies({ port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
+    expect(good.every((r) => r.ok)).toBe(true);
+    const quiet = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
+    expect(quiet).toHaveLength(0);
+  } finally {
+    process.stderr.write = orig;
+  }
+});
+
 test("a missing sortie binary is a per-call result, not a throw, so every copy still reports", async () => {
   const cfg = { port: 0, sortie: "/nonexistent-sortie-manager", intervalS: 2, profilesDir: "" };
   const one = await sortieJSON(cfg, ["ls"]);
