@@ -172,7 +172,9 @@ function termArgv(kind: string, id: string, mode: string | null): string[] | nul
     case "shell":
       return ["ssh", id];
     case "components":
-      return ["ssh", id, componentsScript(id, mode === "check")];
+      // Only check and update exist (the HTTP twin at `POST .../components` refuses the rest):
+      // any other mode would silently run an update.
+      return mode === "check" || mode === "update" ? ["ssh", id, componentsScript(id, mode === "check")] : null;
     case "dmesg":
       return ["ssh", id, "dmesg --follow"];
     case "show":

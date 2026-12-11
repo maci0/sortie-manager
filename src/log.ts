@@ -60,6 +60,7 @@ const ROUTES: [RegExp, string][] = [
   [/^\/api\/launch$/, "/api/launch"],
   [/^\/api\/profiles$/, "/api/profiles"],
   [/^\/api\/profiles\/:name$/, "/api/profiles/:name"],
+  [/^\/api\/perf$/, "/api/perf"],
 ];
 
 export function routeOf(pathname: string): string {
