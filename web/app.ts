@@ -567,8 +567,8 @@ function fleetRow(i: Item): HTMLLIElement {
   b.dataset.id = i.id;
   if (i.id === selected) b.setAttribute("aria-current", "true");
   const state = el("span", { className: "visually-hidden" }, ` (${i.machine})`);
-  b.append(state, 
-    el("span", { className: `lamp ${lamp}` }),
+  b.append(state,
+    el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }),
     el("span", { className: "repo" }, shortName(i)),
     // Show state in place of rate unless running.
     el("span", { className: lamp === "running" ? "rate" : `rate ${lamp}` }, lamp === "running" ? (rate === null ? "" : `${tok(rate)} tok/s`) : i.machine),
@@ -671,7 +671,7 @@ function breakdownCard(title: string, rows: Breakdown[], filterOf: (key: string)
 /** Start-page machine row with lamp, name, figure and location. Click to open. */
 function machineRow(i: Item, figure: string): HTMLElement {
   const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
-  b.addEventListener("click", () => select(i.id));
+  b.addEventListener("click", (e) => select(i.id, e.detail === 0));
   return el("li", {}, b);
 }
 
@@ -703,10 +703,11 @@ function wallCard(): HTMLElement {
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items.filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
     for (const i of running.slice(0, WALL_MAX)) {
-      const screen = el("div", { className: "wall-screen", role: "img", "aria-label": `Live desktop preview of ${shortName(i)}` });
+      const screen = el("div", { className: "wall-screen", "aria-hidden": "true" });
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
-      open.addEventListener("click", () => {
-        select(i.id);
+      open.setAttribute("aria-label", `Open desktop of ${shortName(i)}`);
+      open.addEventListener("click", (e) => {
+        select(i.id, e.detail === 0);
         openDesktop(`desktop ${shortName(i)}`, i.id);
       });
       grid.append(el("div", { className: "wall-tile" }, screen, open));
@@ -928,12 +929,15 @@ function renderFacts(status?: Status) {
   $("facts").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
 }
 
-function select(id: string) {
+function select(id: string, focusDetail = false) {
   if (id === selected) { deselect(); return; }
   selected = id;
   const i = current();
   if (!i) return;
   $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
+  // Keyboard selection (map Enter, dashboard/launch flows) moves focus to the detail heading so the
+  // new content is in reading order; a plain fleet-row click keeps focus on the row the user is on (WCAG 2.4.3).
+  if (focusDetail) $("machine-title").focus();
   $("machine-hint").textContent = [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   $("machine-body").hidden = false;
   $("machine-actions").hidden = false;
@@ -1440,7 +1444,7 @@ async function launchOnce(f: HTMLFormElement) {
   if (code !== 0) return;
   const fresh = items.find((i) => !before.has(i.id));
   if (fresh) {
-    select(fresh.id);
+    select(fresh.id, true);
     if (attach) void term("attach");
   }
 }
@@ -1692,9 +1696,12 @@ async function boot() {
     const i = id ? items.find((x) => x.id === id) : undefined;
     const tip = $("topo-tip");
     tip.hidden = !i;
-    if (!i) return;
+    if (!i) { $("topo-live").textContent = ""; return; }
     const rate = tokRate(i.id);
-    tip.textContent = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" \u00b7 ");
+    const name = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" \u00b7 ");
+    tip.textContent = name;
+    // The tip is visual hover text (aria-hidden); the live region carries the same focused machine to a screen reader (WCAG 4.1.3).
+    $("topo-live").textContent = name;
     const box = topoHost.getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(box.width / 2 - tip.offsetWidth / 2, box.width - tip.offsetWidth))}px`;
     tip.style.top = "0.5rem";
@@ -1711,9 +1718,9 @@ async function boot() {
   topoHost.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); topoStep(1); }
     else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); topoStep(-1); }
-    else if (e.key === "Enter" && topoFocus) { e.preventDefault(); select(topoFocus); }
+    else if (e.key === "Enter" && topoFocus) { e.preventDefault(); select(topoFocus, true); }
   });
-  topoHost.addEventListener("focusout", () => { topoFocus = null; topo?.onFocus?.(null); $("topo-tip").hidden = true; });
+  topoHost.addEventListener("focusout", () => { topoFocus = null; topo?.onFocus?.(null); $("topo-tip").hidden = true; $("topo-live").textContent = ""; });
   topoHost.addEventListener("focus", () => { if (topoFocus) topo?.onFocus?.(topoFocus); });
   $("topology").addEventListener("mousemove", hoverTopology);
   $("topology").addEventListener("mouseleave", () => ($("topo-tip").hidden = true));

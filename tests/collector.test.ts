@@ -33,6 +33,7 @@ test("componentsScript exit plumbing: gauntlet failure survives microagent succe
     chmodSync(join(bin, "gauntlet"), 0o755);
     chmodSync(join(bin, "microagent"), 0o755);
     // "~" in the script is the login home of the ssh user; HOME points it at the fixture tree.
+    // A valid session id: componentsScript refuses any id it cannot splice into the remote shell.
     return componentsScript(id, name === "check");
   };
   const run = async (name: string, gauntlet: number, micro: number) => {

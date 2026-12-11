@@ -16,11 +16,18 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   const note = document.createElement("p");
   note.className = "desktop-note";
   note.setAttribute("role", "status");
+  note.id = `desktop-note-${id}`;
   note.textContent = "connecting";
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
-  screen.setAttribute("role", "img");
-  screen.setAttribute("aria-label", thumbnail ? `Live desktop preview of machine ${id}; open it for control` : `Desktop of machine ${id}`);
+  // A thumbnail is a silent preview: its tile button names it, and the stream carries no text alternative.
+  // The full pane holds noVNC's keyboard-operable canvas, so it is a labelled group, never role=img (WCAG 4.1.2).
+  if (thumbnail) screen.setAttribute("aria-hidden", "true");
+  else {
+    screen.setAttribute("role", "group");
+    screen.setAttribute("aria-label", `Desktop of machine ${id}`);
+    screen.setAttribute("aria-describedby", note.id);
+  }
   let rfb: RFB | null = null;
   let disposed = false;
   // Bumped on every connect and on dispose: a late import or a stale client's events belong to a dead attempt.

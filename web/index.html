@@ -34,10 +34,10 @@
   <section class="fleet" aria-labelledby="fleet-title">
     <h2 id="fleet-title" class="visually-hidden">Fleet</h2>
     <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
-      <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running"></span><span class="n">0</span> running</button>
-      <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution"></span><span class="n">0</span> finished or unknown</button>
-      <button type="button" data-lamp="failed" aria-pressed="false" title="Failed, or the provider refused to start it"><span class="lamp failed"></span><span class="n">0</span> failed</button>
-      <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle"></span><span class="n">0</span> stopped</button>
+      <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">0</span> running</button>
+      <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished or unknown</button>
+      <button type="button" data-lamp="failed" aria-pressed="false" title="Failed, or the provider refused to start it"><span class="lamp failed" aria-hidden="true"></span><span class="n">0</span> failed</button>
+      <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle" aria-hidden="true"></span><span class="n">0</span> stopped</button>
     </div>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
     <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over repo, profile, backend, branch, host and id. Press slash to jump here, Escape to clear.</span>
@@ -88,7 +88,8 @@
     </div>
     <p class="status-line" id="totals-note" role="status"></p>
     <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Enter to select. Every machine is also in the fleet list."></div>
-    <p class="topo-tip" id="topo-tip" hidden></p>
+    <p class="topo-tip" id="topo-tip" hidden aria-hidden="true"></p>
+    <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
   </section>
 
   <section class="machine" id="machine" aria-labelledby="machine-title">
@@ -119,7 +120,7 @@
       <div class="kpis run-card" id="run-card" hidden></div>
       <div class="cards" id="profile-cards"></div>
 
-      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state" role="status">connecting</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
+      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state">connecting</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
       <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart">
         <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
         <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>

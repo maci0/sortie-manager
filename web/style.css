@@ -81,6 +81,8 @@ button {
   background: var(--panel-raised);
   border: 1px solid var(--rule);
   border-radius: var(--radius-control);
+  /* WCAG 2.5.8 target floor: every button at least 24x24 CSS px (padding alone does not guarantee it). */
+  min-height: 1.5rem; min-width: 1.5rem;
   padding: 0.3125rem 0.75rem;
   font-size: var(--step--1);
   cursor: pointer;
@@ -97,7 +99,10 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   :focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
   .lamp, .stack > span, .bar-meter > span, .progress > span, .core > span, .stack { forced-color-adjust: none; }
   .lamp.running { background: Highlight; }
+  .lamp.caution { background: Highlight; animation: none; }
   .lamp.failed { background: Mark; }
+  /* Selected tab / pressed chip / current row must survive forced colors, not color alone. */
+  .tab-select[aria-selected="true"], .state-chips button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .fleet-list .row:has([aria-current="true"]) { box-shadow: inset 2px 0 0 Highlight; }
 }
 
@@ -326,6 +331,8 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--m
 .tab .close { border: 0; background: transparent; padding: 0 0.375rem; min-width: 1.5rem; min-height: 1.5rem; color: var(--dim); }
 .panes { height: 34vh; padding: 0 0.75rem 0.5rem; }
 .pane { height: 100%; }
+/* xterm.css removes its focus outline; the pane ring replaces it so keyboard focus is visible (WCAG 2.4.7). */
+.pane:focus-within { outline: 2px solid var(--amber); outline-offset: -2px; }
 .pane[hidden] { display: none; }
 
 dialog {
@@ -389,8 +396,7 @@ dialog label[hidden] { display: none; }
 .potato .lamp.caution { animation: none; }
 .potato button { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  * { scroll-behavior: auto; transition: none; }
-  .lamp.caution { animation: none; }
+  *, *::before, *::after { scroll-behavior: auto; transition: none; animation: none; }
 }
 
 /* Below the flex-filling fleet list, activity expands from one line to a short scroller. */
