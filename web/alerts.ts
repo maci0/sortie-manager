@@ -119,7 +119,7 @@ export class Activity {
     this.log = [...events.map((event) => ({ at, event })), ...this.log].slice(0, LOG_MAX);
     if (this.list.hidden) this.unseen += events.length;
     this.renderHead();
-    this.renderList(new Set(fleet.map((m) => m.id)));
+    this.renderList(new Set(fleet.map((m) => m.id.normalize("NFC"))));
     const lines = attentionLines(events);
     for (const line of lines) this.toast(line);
     if (lines.length && this.notify.checked && Notification.permission === "granted") {
@@ -161,7 +161,7 @@ export class Activity {
         const b = document.createElement("button");
         b.type = "button";
         b.append(...entry(l));
-        b.disabled = !present.has(l.event.id);
+        b.disabled = !present.has(l.event.id.normalize("NFC"));
         if (b.disabled) b.setAttribute("aria-label", `${l.event.name}: ${describe(l.event)}, no longer in the fleet`);
         b.addEventListener("click", () => this.select(l.event.id));
         const li = document.createElement("li");
