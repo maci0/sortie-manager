@@ -466,7 +466,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
             continue;
           }
           const u = j / ageDenom; // true age for the shader's old-to-new fade
-          run.push({ x: x0 + cw * xs[j]!, y: yBase + (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax, u });
+          // Share first: ch * clamped overflows to Infinity for a chartMax past ~1e307.
+          run.push({ x: x0 + cw * xs[j]!, y: yBase + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax), u });
         }
         flush();
       }

@@ -226,7 +226,7 @@ export class PotatoScope implements ScopeView {
             ctx.fillStyle = s.color;
             ctx.globalAlpha = 1;
             ctx.beginPath();
-            ctx.arc(x0 + cw * xs[j]!, yBase - (ch * Math.min(Math.max(v, 0), scale)) / scale, 2.5, 0, TAU);
+            ctx.arc(x0 + cw * xs[j]!, yBase - ch * (Math.min(Math.max(v, 0), scale) / scale), 2.5, 0, TAU);
             ctx.fill();
           }
         }
@@ -247,7 +247,7 @@ export class PotatoScope implements ScopeView {
               continue;
             }
             const x = x0 + cw * xs[j]!;
-            const y = yBase - (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax;
+            const y = yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax);
             if (pen) ctx.lineTo(x, y);
             else ctx.moveTo(x, y);
             pen = true;

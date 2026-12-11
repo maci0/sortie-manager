@@ -131,8 +131,10 @@ test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
   const potato = readFileSync("web/viz/potato.ts", "utf8");
   expect(potato).toContain("const yBase = y0 + ch;");
   expect(gpu).toContain("const yBase = y0 + ch;");
-  expect(potato).toContain("yBase - (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax");
-  expect(gpu).toContain("yBase + (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax");
+  // Share first (`ch * (clamped / max)`): the old `ch * clamped / max` overflowed to Infinity
+  // for a chart max past ~1e307, putting the trace point off-canvas despite a finite sample.
+  expect(potato).toContain("yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
+  expect(gpu).toContain("yBase + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
   expect(potato).not.toContain("invChartMax");
   expect(gpu).not.toContain("invChartMax");
   // arc end angle is the module TAU constant, same value as the verbatim 2 * Math.PI.

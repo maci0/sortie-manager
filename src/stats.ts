@@ -147,7 +147,7 @@ function keepTop(rows: TopRow[], row: TopRow): void {
   if (rows.length > TOP_PROCESSES) rows.pop();
 }
 
-function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null): Sample["top"] {
+function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null, cpuCap: number): Sample["top"] {
   if (!prev || !(cur.at > prev.at)) return [];
   const rows: Sample["top"] = [];
   let floor = -Infinity; // cpu of the last kept row once the list is full: cheaper rows never enter
@@ -156,9 +156,11 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     // Same pid with another start time is a new process: all its ticks fall inside the window.
     const base = before?.start === p.start ? before.ticks : p.start / USER_HZ >= prev.at ? 0 : null;
     if (base === null || p.ticks < base) continue;
-    // `+ 0` folds the -0 a negative-tick reading rounds to into the 0 the wire form carries.
+    // A process cannot burn more CPU than every core together: cap at 100% per core. The cap
+    // also folds an infinite share (a huge tick delta in a tiny window) to the cap instead of
+    // round1's 0. `+ 0` folds the -0 a negative-tick reading rounds to into the wire 0.
     const cpuPct = ((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 100;
-    const cpu = round1(cpuPct);
+    const cpu = round1(Math.min(cpuPct, cpuCap));
     if (rows.length >= TOP_PROCESSES && !(cpu > floor)) continue; // cannot displace the weakest kept row
     // Ratio first, then the page factor, then *100: rssPages/memTotalKiB is the share, and forming
     // rss*page first overflows a finite share at the top of the range into Infinity (handled below).
@@ -220,14 +222,14 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   // Uptime and load averages are non-negative counters: a negative read is malformed, not a quiet machine.
   if (!Number.isFinite(uptimeS) || uptimeS < 0 || loads.some((v) => !Number.isFinite(v) || v < 0)) return null;
   const [running = "0", total = "0"] = (load[3] ?? "0/0").split("/");
-  // Counts are non-negative; a negative read is malformed and stays null (missing, never negative).
+  // Counts are non-negative integers; a negative or fractional read is malformed and stays null.
   const runningN = numField(running, NaN);
   const totalN = numField(total, NaN);
   const sample: Sample = {
     uptime: uptimeS,
     load: [loads[0]!, loads[1]!, loads[2]!],
-    procsRunning: Number.isFinite(runningN) && runningN >= 0 ? runningN : null,
-    procsTotal: Number.isFinite(totalN) && totalN >= 0 ? totalN : null,
+    procsRunning: Number.isSafeInteger(runningN) && runningN >= 0 ? runningN : null,
+    procsTotal: Number.isSafeInteger(totalN) && totalN >= 0 ? totalN : null,
     cpu: null,
     cores: [],
     ctxt: null,
@@ -249,7 +251,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const oom = s.get("vmstat")?.find((l) => l.startsWith("oom_kill "));
   if (oom) {
     const v = numField(oom.split(" ")[1], NaN);
-    sample.oomKills = Number.isFinite(v) && v >= 0 ? v : null;
+    // A kill count is a whole number: a fractional read is malformed, never "2.9 since boot".
+    sample.oomKills = Number.isSafeInteger(v) && v >= 0 ? v : null;
   }
   for (const line of s.get("stat") ?? []) {
     const f = line.split(/\s+/);
@@ -266,7 +269,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     }
   }
   for (const line of s.get("meminfo") ?? []) {
-    const m = line.match(/^(\w+(?:\(\w+\))?):\s+(\d+)/);
+    // The digit run must end the value: "1000.9 kB" is malformed, never a silently truncated 1000.
+    const m = line.match(/^(\w+(?:\(\w+\))?):\s+(\d+)(?=\s|$)/);
     // A digit run past the float range overflows to Infinity, which numField's 0 fallback would
     // store as a fabricated "0 kB" total (displayed as a real zero, and a 0 denominator for shares):
     // the field is missing instead, like every other unmeasured counter.
@@ -299,7 +303,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     if (!Number.isFinite(read) || !Number.isFinite(written)) continue; // a sector count past ~3.5e305 overflows the byte product
     sample.disk.set(replaceLoneSurrogates(name).normalize("NFC"), { read, written, busyMs });
   }
-  const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)/);
+  // Same whole-count rule as meminfo: "inuse 19.9" is malformed, never a truncated 19.
+  const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)(?=\s|$)/);
   // Same overflow as meminfo: a digit run past the float range is missing, never a fabricated 0 sockets.
   const tcpInUse = tcp?.[1] ? numField(tcp[1], NaN) : NaN;
   if (Number.isFinite(tcpInUse)) sample.tcpInUse = tcpInUse;
@@ -327,8 +332,9 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     seen.add(dev);
     const sizeKiB = numField(size, NaN);
     const usedKiB = numField(used, NaN);
-    // Sizes are non-negative: a negative read is malformed, so the filesystem is missing this sample.
-    if (!Number.isFinite(sizeKiB) || !Number.isFinite(usedKiB) || sizeKiB < 0 || usedKiB < 0) continue;
+    // Sizes are non-negative whole KiB with used within size: a negative, fractional, or
+    // over-full read is malformed, so the filesystem is missing this sample.
+    if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || usedKiB > sizeKiB) continue;
     sample.fs.push({ mount: replaceLoneSurrogates(mount).normalize("NFC"), type: replaceLoneSurrogates(type).normalize("NFC"), sizeKiB, usedKiB });
   }
   const pids = s.get("pids");
@@ -414,10 +420,14 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // refused there too, so they must not reach `top` as rows whose end button 400s.
       // Negative ticks/RSS stay: `busiest` already skips ticks below base and clamps RSS share.
       if (!Number.isSafeInteger(pid) || pid < 2 || pid > 4194304) continue;
+      // Starttime is the kill guard's second half: the kill endpoint requires a non-negative
+      // safe integer, so a row carrying any other start could never be ended from its button.
+      if (!Number.isSafeInteger(start) || start < 0) continue;
       byPid.set(pid, { ticks, start, rssPages, comm });
     }
     sample.procs = { at: sample.uptime, byPid };
-    sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null);
+    // Per-process CPU cap: 100% per core this sample reported; no per-core lines leaves it uncapped.
+    sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null, sample.cores.length ? sample.cores.length * 100 : Number.POSITIVE_INFINITY);
   }
   return sample;
 }

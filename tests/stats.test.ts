@@ -395,3 +395,43 @@ test("df without a type column (BSD/BusyBox fallback) still parses, pseudo files
   const s = parseSample(splitFrames(noType).frames[0]!, null, 4)!;
   expect(s.fs).toEqual([{ mount: "/mnt/my disk", type: "", sizeKiB: 265591976, usedKiB: 15172676 }]);
 });
+
+test("fractional whole-count reads are missing, never truncated or shown as fractions", () => {
+  const fr = (load: string, extra: string) =>
+    `@@uptime\n100 0\n@@loadavg\n${load}\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: 1000 kB\n${extra}@@end\n`;
+  const one = (txt: string) => parseSample(splitFrames(txt).frames[0]!, null, null)!;
+  const frac = one(fr("0 0 0 1.9/2.9 1", "@@vmstat\noom_kill 2.9\n"));
+  expect([frac.procsRunning, frac.procsTotal, frac.oomKills]).toEqual([null, null, null]);
+  const mf = one(fr("0 0 0 1/2 1", "@@sockstat\nTCP: inuse 19.9 orphan 0\n").replace("1000 kB", "1000.9 kB"));
+  expect(toMetrics(mf, null).memTotalKiB).toBeNull();
+  expect(mf.tcpInUse).toBeNull();
+  const whole = one(fr("0 0 0 6/450 1", "@@vmstat\noom_kill 3\n@@sockstat\nTCP: inuse 19 orphan 0\n"));
+  expect([whole.procsRunning, whole.procsTotal, whole.oomKills, whole.tcpInUse]).toEqual([6, 450, 3, 19]);
+});
+
+test("filesystem rows with fractional sizes or used past size are missing rows", () => {
+  const fr = (row: string) =>
+    `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: 1000 kB\n@@df\nFilesystem Type 1024-blocks\n${row}\n@@end\n`;
+  const fsOf = (row: string) => parseSample(splitFrames(fr(row)).frames[0]!, null, null)!.fs;
+  expect(fsOf("/dev/x ext4 100.9 50 0 50% /")).toEqual([]);
+  expect(fsOf("/dev/x ext4 100 200 0 200% /")).toEqual([]);
+  expect(fsOf("/dev/x ext4 100 50 0 50% /")).toEqual([{ mount: "/", type: "ext4", sizeKiB: 100, usedKiB: 50 }]);
+});
+
+test("per-process CPU caps at 100% per reported core, and unkillable starttimes hold no top row", () => {
+  const fr = (up: string, ut: string, start: string, cores: string) =>
+    `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n${cores}@@meminfo\nMemTotal: 100000 kB\n@@pids\n5 ${ut} 0 ${start} 100 proc\n@@end\n`;
+  const oneCore = "cpu0 0 0 0 1000 0 0 0 0\n";
+  const a = parseSample(splitFrames(fr("100", "0", "1000", oneCore)).frames[0]!, null, 4)!;
+  const b = parseSample(splitFrames(fr("102", "1e308", "1000", oneCore)).frames[0]!, a, 4)!;
+  expect(b.top[0]?.cpu).toBe(100);
+  const four = "cpu0 0 0 0 0 0 0 0 0\ncpu1 0 0 0 0 0 0 0 0\ncpu2 0 0 0 0 0 0 0 0\ncpu3 0 0 0 0 0 0 0 0\n";
+  const c1 = parseSample(splitFrames(fr("100", "0", "1000", four)).frames[0]!, null, 4)!;
+  const c2 = parseSample(splitFrames(fr("102", "400", "1000", four)).frames[0]!, c1, 4)!;
+  expect(c2.top[0]?.cpu).toBe(200);
+  for (const start of ["-500", "100.5", "1e21"]) {
+    const s1 = parseSample(splitFrames(fr("100", "0", start, oneCore)).frames[0]!, null, 4)!;
+    const s2 = parseSample(splitFrames(fr("102", "100", start, oneCore)).frames[0]!, s1, 4)!;
+    expect(s2.top, start).toEqual([]);
+  }
+});
