@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, IMMUTABLE_CC, REVALIDATE_CC, type AssetCache } from "./assets.ts";
-import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
+import { BIND_HOST, ConfigError, loadConfig, monoClock, sessionEnv, wallClock, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { copyCount, detachedArgv, launchCopies } from "./copies.ts";
@@ -70,21 +70,6 @@ const FLEET_ACTION_DEDUP_MAX = 512;
  * holds its upgrade and a wedged fleet would pile them up.
  */
 const STREAMING_MAX = 256;
-
-/** Default clock for a server's elapsed-time reads: monotonic, and the one Registry uptime is built on when no `reg` is passed. See `wallClock` for the log-stamp instant. */
-function serverClock(cfg: Config): () => number {
-  return cfg.now ?? (() => performance.now());
-}
-
-/**
- * Clock for log-line `ts` stamps: an instant, not an elapsed read. An injected `cfg.now` is
- * read as that instant (a test's fixed epoch-ms), while the production default stays the real
- * wall clock: the monotonic default above counts ms since process start and is no instant
- * `Date` can stamp. Passing the monotonic clock here would stamp every production line 1970.
- */
-function wallClock(cfg: Config): () => number {
-  return cfg.now ?? (() => Date.now());
-}
 
 /**
  * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can show.
@@ -455,7 +440,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
-  const now = serverClock(cfg);
+  const now = monoClock(cfg);
   const ts = wallClock(cfg);
   // This server's security headers: the CSP `connect-src` must name the port this process
   // actually binds. `cfg.port` is the configured port (0 = ephemeral, resolved at bind below,
@@ -1393,7 +1378,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           d.proc = vnc;
           streamProcs.add(d);
-          reg.streamStart("desktop");
+          reg.streamStart();
           let stderr = "";
           void (async () => {
             for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
@@ -1479,7 +1464,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         d.proc = proc;
         streamProcs.add(d);
-        reg.streamStart("terminal");
+        reg.streamStart();
         void proc.exited.then((code) => {
           streamProcs.delete(d);
           reg.streamEnd("terminal", code === 0 ? "ok" : "error");

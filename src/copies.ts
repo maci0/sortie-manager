@@ -2,7 +2,7 @@
  * Launch copies: one validated launch argv run N times without a terminal, a few at a time.
  * Each copy is its own `sortie -o json ... --detach`, so one failure never stops the others.
  */
-import type { Config } from "./config.ts";
+import { monoClock, wallClock, type Config } from "./config.ts";
 import { LaunchError } from "./launch.ts";
 import { currentRequestId, errFields, logLine, type LogField } from "./log.ts";
 import { sortieJSON, type SortieResult } from "./sortie.ts";
@@ -26,8 +26,8 @@ export function detachedArgv(argv: string[]): string[] {
 /** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. */
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number, opts?: { rid?: string; metrics?: { sortieEnd(kind: string, outcome: string, seconds: number): void } }): Promise<SortieResult[]> {
   const detached = detachedArgv(argv);
-  const now = cfg.now ?? (() => performance.now());
-  const ts = cfg.now ?? (() => Date.now());
+  const now = monoClock(cfg);
+  const ts = wallClock(cfg);
   return bounded(count, COPIES_PARALLEL, async (i) => {
     const started = now();
     // The bound request id (log.ts), when this batch runs inside one: every copy's failure line

@@ -145,17 +145,6 @@ export class Registry {
     this.sshOutcome(sshKind(kind), "error", NaN);
   }
 
-  /**
-   * One finished local `sortie -o json` call (the server's own `ls`/`rm`/`run`… spawns, as
-   * opposed to `sortie ssh` probes): the counter always moves, the histogram only for a real
-   * duration sample. `outcome` is already bucketed by the caller (`ok`/`usage`/the error
-   * `kind`, folded to `error` here), so a refusal-shaped spawn lands under its command, never
-   * a minted series per distinct string.
-   */
-  observeSortie(cmd: string, outcome: string, seconds: number): void {
-    this.sortieEnd(cmd, outcome, seconds);
-  }
-
   /* One finished non-ssh sortie call (ls/status/pull/rm/prune/doctor/run/up/schema). Same bounded outcome rule as SSH probes; a launch's copies each count once, so a 20-copy storm reads as 20 attempts. */
   sortieEnd(kind: string, outcome: string, seconds: number): void {
     const k = sortieKind(kind);
@@ -165,7 +154,7 @@ export class Registry {
     this.observe(this.sortieDur, k, seconds);
   }
 
-  streamStart(_kind = "other"): void {
+  streamStart(): void {
     this.streamingLive++;
   }
 

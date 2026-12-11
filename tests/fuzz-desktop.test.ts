@@ -11,33 +11,14 @@
  */
 import { expect, test } from "bun:test";
 import { viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
+import { fuzzEnv, pick, seededRng as rng } from "./fuzz-seed.ts";
 
-/** FUZZ_SEED/FUZZ_ITERS parsed once here: anything else (non-numeric, negative, empty, or past safe-integer range) fails loudly instead of silently running zero or unbounded iterations. */
-function fuzzEnv(name: string, fallback: number): number {
-  const raw = process.env[name]?.trim();
-  if (raw === undefined || raw === "") return fallback;
-  if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(process.env[name])}`);
-  const n = Number(raw);
-  if (!Number.isSafeInteger(n)) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(process.env[name])}`);
-  return n;
-}
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 600);
 /** Mirrors VIEW_ONLY_MAX_MESSAGE_BYTES in src/desktop.ts (not exported). */
 const MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
 /** The display messages a view-only socket may forward (src/desktop.ts). */
 const ALLOWED = new Set([0, 2, 3, 248, 150, 251]);
-
-function rng(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-const pick = <T,>(rand: () => number, xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
 
 /** One RFB client message (often truncated or byte-mutated), as the wire would carry it. */
 function fuzzMessage(rand: () => number): number[] {

@@ -326,16 +326,16 @@ test("runInRequest binds rid and registry for one async handling, and nothing ou
 
 test("Registry counts local sortie calls by command and outcome, labels stay bounded", () => {
   const r = new Registry();
-  r.observeSortie("ls", "ok", 0.01);
-  r.observeSortie("rm", "remote", 0.2);
-  r.observeSortie("run", "spawn", 0.001);
-  r.observeSortie("ls", "timeout", 60);
+  r.sortieEnd("ls", "ok", 0.01);
+  r.sortieEnd("rm", "remote", 0.2);
+  r.sortieEnd("run", "spawn", 0.001);
+  r.sortieEnd("ls", "timeout", 60);
   // A machine id or a hostile outcome in command position folds, never mints a series.
-  r.observeSortie("machine-20261211-122115", "ok", 0.1);
-  r.observeSortie("ls", "machine-20261211-122115", 0.1);
-  r.observeSortie("ls", "exit_" + "9".repeat(40), 0.1);
+  r.sortieEnd("machine-20261211-122115", "ok", 0.1);
+  r.sortieEnd("ls", "machine-20261211-122115", 0.1);
+  r.sortieEnd("ls", "exit_" + "9".repeat(40), 0.1);
   // A no-sample outcome still moves the counter, not the histogram.
-  r.observeSortie("prune", "error", NaN);
+  r.sortieEnd("prune", "error", NaN);
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
@@ -358,8 +358,8 @@ test("Registry streams gauge tracks live claims and refusals by bounded kind", (
   r.renderInto(lines);
   // Always present, like the ssh gauges: a dead process must read as a missing series.
   expect(lines.join("\n")).toContain("sortie_manager_streams_live 0");
-  r.streamStart("term");
-  r.streamStart("desktop");
+  r.streamStart();
+  r.streamStart();
   r.streamEnd("term");
   r.streamRefused("term");
   r.streamRefused("stats");
@@ -401,9 +401,9 @@ test("Registry counts sortie calls, streams and page failures under bounded labe
   r.sortieEnd("run", "spawn", 0.001);
   r.sortieEnd("machine-20261211-122115", "machine-20261211-122115", 0.01);
   r.streamRefused("desktop");
-  r.streamStart("terminal");
+  r.streamStart();
   r.streamEnd("terminal", "ok");
-  r.streamStart("telemetry");
+  r.streamStart();
   r.streamEnd("telemetry", "spawn");
   r.pageFailure("page_build");
   r.pageFailure("caller-minted-label");

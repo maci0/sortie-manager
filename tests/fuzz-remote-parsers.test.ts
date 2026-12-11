@@ -17,30 +17,10 @@ import { parseInfo, parseSample, toMetrics } from "../src/stats.ts";
 import { splitFrames, type Sections } from "../src/frames.ts";
 import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
 import { parseInstantMs } from "../src/time.ts";
+import { fuzzEnv, pick, seededRng as rng } from "./fuzz-seed.ts";
 
-/** FUZZ_SEED/FUZZ_ITERS parsed once here: anything else (non-numeric, negative, empty, or past safe-integer range) fails loudly instead of silently running zero or unbounded iterations. */
-function fuzzEnv(name: string, fallback: number): number {
-  const raw = process.env[name]?.trim();
-  if (raw === undefined || raw === "") return fallback;
-  if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(process.env[name])}`);
-  const n = Number(raw);
-  if (!Number.isSafeInteger(n)) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(process.env[name])}`);
-  return n;
-}
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 400);
-
-function rng(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-const pick = <T,>(rand: () => number, xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
 
 function assertFiniteWire(value: unknown, where: string): void {
   const walk = (v: unknown, path: string): void => {
@@ -60,7 +40,7 @@ function assertNoPollution(where: string): void {
 
 const NOW = Date.parse("2026-12-11T13:40:00Z") / 1000;
 
-// --- Journal fuzz -----------------------------------------------------------
+// Journal fuzz
 
 const JOURNAL_AGENTS = ["microagent", "codex", "__proto__", "constructor", "toString", "", 42, null, ["x"], { nested: 1 }] as const;
 const JOURNAL_NUMBERS = [0, 1, -1, 30000, 1e21, "100", "abc", null, true, [1], { x: 1 }, 0.5] as const;
@@ -154,7 +134,7 @@ test("fuzz: aggregate tolerates crafted records with polluted or mistyped fields
   }
 });
 
-// --- Probe cards fuzz -------------------------------------------------------
+// Probe cards fuzz
 
 const PROBE_PROFILES = ["bench", "gauntlet", "k0s", "nomad", "blender", "shell", "unknown"] as const;
 const PROBE_JSON_VALUES: unknown[] = [
@@ -232,7 +212,7 @@ test("fuzz: probe card parser never throws and only emits string rows", () => {
   }
 });
 
-// --- Stats / telemetry fuzz -------------------------------------------------
+// Stats / telemetry fuzz
 
 const STAT_NUMBERS = ["0", "100", "-5", "1e3", "abc", "", "9".repeat(400), "999999999999999999999", "0.5"] as const;
 
@@ -321,7 +301,7 @@ test("fuzz: splitFrames and parseInfo survive arbitrary byte soup", () => {
   }
 });
 
-// --- Prometheus page fuzz ---------------------------------------------------
+// Prometheus page fuzz
 
 const PROM_LABEL_VALUES = ["a", '__proto__', 'a"b', "a\\b", "with space", "", "+Inf", "9".repeat(400)] as const;
 const PROM_VALUES = ["1", "0", "-1", "1.5e3", "+Inf", "-Inf", "NaN", "notanumber", "9".repeat(400), ""] as const;
@@ -378,7 +358,7 @@ test("fuzz: Prometheus page merge never throws, never pollutes, and renders pars
   }
 });
 
-// --- Schema fuzz --------------------------------------------------------------
+// Schema fuzz
 
 test("fuzz: parseSchema fails with its own error, never a TypeError, on junk documents", () => {
   const rand = rng(SEED ^ 0x5c4e);
@@ -403,7 +383,7 @@ test("fuzz: parseSchema fails with its own error, never a TypeError, on junk doc
   }
 });
 
-// --- Text cuts fuzz -----------------------------------------------------------
+// Text cuts fuzz
 
 const TEXT_UNITS = ["a", "Z", "0", " ", "\n", "\r\n", "\u0301", "\u200D", "\u{1F600}", "\u{1F468}", "\u{1F1FA}", "\u{1F1F8}", "\uD83D", "\uDE00", "\uD800", "\uDC00", "\u00e9", "e", "\uFFFD", "\u2028"] as const;
 
@@ -473,7 +453,7 @@ test("fuzz: text cuts never split a cluster or pair, never exceed the limit, and
   }
 });
 
-// --- Instant fuzz -----------------------------------------------------------------
+// Instant fuzz
 
 test("fuzz: parseInstantMs accepts only zone-bearing stamps that round-trip to themselves", () => {
   const rand = rng(SEED ^ 0x71e5);

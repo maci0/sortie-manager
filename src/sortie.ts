@@ -1,4 +1,4 @@
-import type { Config } from "./config.ts";
+import { monoClock, wallClock, type Config } from "./config.ts";
 import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
 import { currentRegistry, currentRequestId, logLine, type LogField } from "./log.ts";
 import { headChars, tailChars } from "./text.ts";
@@ -60,8 +60,8 @@ export function logSortieFailure(started: number, args: string[], r: SortieResul
 }
 
 export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean; rid?: string; metrics?: { sortieEnd(kind: string, outcome: string, seconds: number): void } }): Promise<SortieResult> {
-  const now = cfg.now ?? (() => performance.now());
-  const ts = cfg.now ?? (() => Date.now());
+  const now = monoClock(cfg);
+  const ts = wallClock(cfg);
   const started = now();
   // The serving server's registry, bound by `runInRequest` (log.ts): every finished call counts
   // here, on success and failure alike, so a `ls`/`rm` outage shows in the counters even when
@@ -71,7 +71,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
   // ALS registry counts only when no explicit metrics sink was passed (server passes both
   // `reg` explicitly and via ALS; counting both would double-count one call).
   const observe = (r: SortieResult): SortieResult => {
-    if (!opts?.metrics) reg?.observeSortie(args[0] ?? "", r.ok ? "ok" : r.kind, (now() - started) / 1000);
+    if (!opts?.metrics) reg?.sortieEnd(args[0] ?? "", r.ok ? "ok" : r.kind, (now() - started) / 1000);
     return r;
   };
   try {
@@ -100,7 +100,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
     const r: SortieResult = { ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 };
     opts?.metrics?.sortieEnd(args[0] ?? "other", "timeout", (now() - started) / 1000);
     if (opts?.logFailure) logSortieFailure(started, args, r, now, ts, opts.rid);
-    if (!opts?.metrics) reg?.observeSortie(args[0] ?? "", "timeout", (now() - started) / 1000);
+    if (!opts?.metrics) reg?.sortieEnd(args[0] ?? "", "timeout", (now() - started) / 1000);
     return r;
   }
   if (exitCode !== 0) {

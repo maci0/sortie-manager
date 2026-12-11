@@ -4,7 +4,7 @@
  * `src/server.ts` owns the WebSocket that feeds it; this module owns the stream lifecycle.
  */
 import type { Subprocess } from "bun";
-import type { Config } from "./config.ts";
+import { wallClock, type Config } from "./config.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, errMessage, logLine } from "./log.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
@@ -56,14 +56,14 @@ export class Collector {
   private readonly onRelease: ((c: Collector) => void) | null;
   // Declared here, not as a parameter property: parameter properties are not erasable
   // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.
-  private readonly metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void } | undefined;
+  private readonly metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void } | undefined;
   readonly id: string;
 
   constructor(
     cfg: Config,
     id: string,
     onRelease?: (c: Collector) => void,
-    metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void },
+    metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void },
   ) {
     this.cfg = cfg;
     this.id = id;
@@ -94,7 +94,7 @@ export class Collector {
         // Named, not silent: a persistently failing send is a dead socket the
         // close event never delivered, and the operator needs its cause here
         // (it otherwise reads as a stream that simply stopped).
-        logLine("warn", "telemetry subscriber send failed, dropping it", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
+        logLine("warn", "telemetry subscriber send failed, dropping it", { id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
         this.subs.delete(ws);
         dropped = true;
       }
@@ -127,7 +127,7 @@ export class Collector {
       // A spawn failure must not crash open(), which has already registered the watcher.
       this.metrics?.streamEnd("telemetry", "spawn");
       this.failures++;
-      logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
+      logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, wallClock(this.cfg));
       // No stream ever started: nothing fresh to replay to a watcher joining in the retry window.
       this.info = null;
       this.last = null;
@@ -138,7 +138,7 @@ export class Collector {
       return;
     }
     this.proc = proc;
-    this.metrics?.streamStart("telemetry");
+    this.metrics?.streamStart();
     this.prev = null;
     // A restarted stream must not replay the previous stream's info/last to a new watcher
     // (server open() sends c.info/c.last on subscribe): clear both until fresh frames arrive.
@@ -158,7 +158,7 @@ export class Collector {
         if (this.stallProc === proc) this.stall = null;
         if (this.proc !== proc || this.stopped) return;
         stalled = true;
-        logLine("error", "telemetry stream stalled", { id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS) }, undefined, this.cfg.now ?? (() => Date.now()));
+        logLine("error", "telemetry stream stalled", { id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS) }, undefined, wallClock(this.cfg));
         killGroup(proc);
       }, this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS));
     };
@@ -169,7 +169,7 @@ export class Collector {
         for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
-        if (this.proc === proc) logLine("error", "telemetry stderr read failed", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
+        if (this.proc === proc) logLine("error", "telemetry stderr read failed", { id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
       }
     })();
     void (async () => {
@@ -204,7 +204,7 @@ export class Collector {
         }
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; the exited path below decides whether to retry.
-        if (this.proc === proc) logLine("error", "telemetry stream read failed", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
+        if (this.proc === proc) logLine("error", "telemetry stream read failed", { id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
       }
       const code = await proc.exited;
       // Only this stream's own watchdog is cleared here: a successor's (stop()+start()
@@ -234,7 +234,7 @@ export class Collector {
       this.last = null;
       this.prev = null;
       if (!stalled) this.failures++;
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, this.cfg.now ?? (() => Date.now()));
+      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       if (this.subs.size && !this.stopped) {

@@ -12,6 +12,6 @@ export function componentsScript(id: string, check: boolean): string {
   // rather than trusting every caller to have validated it first.
   if (!SESSION_ID.test(id)) throw new Error("invalid session id");
   const c = check ? " --check" : "";
-  const d = `~/.sortie/${id}/bin`;
-  return `${d}/gauntlet update${c}; g=$?; ${d}/microagent update${c} && exit $g`;
+  const bin = `~/.sortie/${id}/bin`;
+  return `${bin}/gauntlet update${c}; g=$?; ${bin}/microagent update${c} && exit $g`;
 }

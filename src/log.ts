@@ -70,7 +70,7 @@ export function logLine(level: "info" | "warn" | "error", msg: string, fields: R
 }
 
 /** `err` as log fields: message always, stack only for errors (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. */
-export function errFields(e: unknown): Record<string, LogField> {
+export function errFields(e: unknown): { error: string; stack?: string | null } {
   if (e instanceof Error) return { error: redact(e.message), stack: e.stack ? redact(e.stack) : null };
   return { error: redact(String(e)) };
 }

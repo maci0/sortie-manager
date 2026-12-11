@@ -1372,7 +1372,6 @@ async function probe(id: string, profile: string) {
   }
 }
 
-// ---- actions ----
 // Terminals and desktops load on first use: xterm and noVNC are heavy, and most visits only watch the fleet.
 let dockPromise: Promise<Dock> | null = null;
 function dock(): Promise<Dock> {
