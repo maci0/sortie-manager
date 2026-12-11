@@ -13,7 +13,7 @@
     "typecheck": "LC_ALL=C TZ=UTC NODE_ENV=test BUN_ENV=test SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} tsc --noEmit",
     "test": "LC_ALL=C TZ=UTC NODE_ENV=test BUN_ENV=test SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} bun test",
     "check": "LC_ALL=C TZ=UTC NODE_ENV=test BUN_ENV=test SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} tsc --noEmit && LC_ALL=C TZ=UTC NODE_ENV=test BUN_ENV=test SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} bun test && LC_ALL=C TZ=UTC bun audit && bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie && { if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/demo-sortie tests/fixtures/fake-sortie; else echo \"check: shellcheck not installed, skipping shell lint (CI installs 0.10.0-2 and runs it blocking)\" >&2; fi; }",
-    "validate": "LC_ALL=C TZ=UTC test -n \"$VNU_JAR\" && test -f \"$VNU_JAR\" || { echo \"validate: set VNU_JAR to the path of vnu.jar (see README Develop)\" >&2; exit 2; }; command -v java >/dev/null 2>&1 || { echo \"validate: java not found on PATH; install a JRE (see README Develop)\" >&2; exit 2; }; LC_ALL=C TZ=UTC java -jar \"$VNU_JAR\" --format text --also-check-css web/index.html web/style.css"
+    "validate": "VNU_JAR=${VNU_JAR:-.scratch/vnu.jar}; LC_ALL=C TZ=UTC test -f \"$VNU_JAR\" || { echo \"validate: $VNU_JAR not found; run 'make fetch-vnu' or set VNU_JAR (see README Develop)\" >&2; exit 2; }; command -v java >/dev/null 2>&1 || { echo \"validate: java not found on PATH; install a JRE (see README Develop)\" >&2; exit 2; }; LC_ALL=C TZ=UTC java -jar \"$VNU_JAR\" --format text --also-check-css web/index.html web/style.css"
   },
   "dependencies": {
     "@fontsource/b612": "5.3.1",

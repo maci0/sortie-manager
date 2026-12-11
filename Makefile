@@ -28,7 +28,8 @@ VNU_SHA256 := 92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191
 VNU_URL := https://github.com/validator/validator/releases/download/latest/vnu.jar
 define check_bun_recipe
 @test -n "$(PINNED_BUN)" || { echo "check-bun: .bun-version missing or empty" >&2; exit 2; }
-@test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; see .tool-versions" >&2; exit 2; }
+@command -v bun >/dev/null 2>&1 || { echo "check-bun: bun not found on PATH; install bun $(PINNED_BUN) (https://bun.sh, or mise/asdf via .tool-versions), then re-run" >&2; exit 2; }
+@test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; install bun $(PINNED_BUN) (https://bun.sh, or mise/asdf via .tool-versions)" >&2; exit 2; }
 endef
 
 .PHONY: help check-bun check-deps check-vnu fetch-vnu install run check verify test test-one typecheck validate demo shellcheck
@@ -57,6 +58,8 @@ check-vnu:
 # fetched: validate/check-vnu name it separately so a missing JRE fails fast
 # without a download.
 fetch-vnu:
+	@command -v curl >/dev/null 2>&1 || { echo "fetch-vnu: curl not found on PATH; install curl (or fetch $(VNU_URL) to $${VNU_JAR:-.scratch/vnu.jar} and verify sha256 $(VNU_SHA256))" >&2; exit 2; }
+	@command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || { echo "fetch-vnu: sha256sum or shasum required to verify downloaded vnu.jar" >&2; exit 2; }
 	@mkdir -p "$$(dirname "$${VNU_JAR:-.scratch/vnu.jar}")"
 	@curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors "$(VNU_URL)" -o "$${VNU_JAR:-.scratch/vnu.jar}"
 	@if command -v sha256sum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $${VNU_JAR:-.scratch/vnu.jar}" | sha256sum -c -; elif command -v shasum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $${VNU_JAR:-.scratch/vnu.jar}" | shasum -a 256 -c -; else echo "fetch-vnu: sha256sum or shasum required" >&2; exit 2; fi
@@ -97,6 +100,7 @@ test: check-bun
 
 test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
+	@case "$(FILE)" in */*) test -f "$(FILE)" || { echo "test-one: no such test file: $(FILE) (patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac
 	NODE_ENV=test BUN_ENV=test bun test $(FILE)
 
 typecheck: check-bun check-deps

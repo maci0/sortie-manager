@@ -224,6 +224,19 @@ test("vnu.jar fetch is shared: Makefile pins the hash, CI runs make fetch-vnu", 
   expect(make).toContain("check: check-bun check-deps");
   expect(make).toContain("typecheck: check-bun check-deps");
   expect(make).toContain("validate: check-bun check-deps check-vnu");
+  // Clean-clone preflights name the missing tool and how to get it, instead of
+  // `found ''` / curl Error 127: bun via https://bun.sh or mise/asdf, curl for
+  // the vnu.jar fetch.
+  expect(make).toContain("bun not found on PATH; install bun");
+  expect(make).toContain("https://bun.sh");
+  expect(make).toContain("fetch-vnu: curl not found on PATH");
+  // `bun run validate` must default VNU_JAR like make/CI (see the locale pin
+  // test below), or the AGENTS.md gate command fails unset on a clean clone.
+  const validateScript = (JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.validate ?? "";
+  expect(validateScript).toContain("VNU_JAR=${VNU_JAR:-.scratch/vnu.jar}");
+  expect(read("README.md")).toContain("`curl` plus `sha256sum`/`shasum`");
+  // test-one names a path-like FILE that does not exist instead of bun's note.
+  expect(make).toContain("test-one: no such test file:");
   expect(read("README.md")).toContain(".scratch/vnu.jar");
   expect(read("CONTRIBUTING.md")).toContain("make fetch-vnu");
 });
