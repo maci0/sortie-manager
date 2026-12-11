@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 // of a11y.test.ts / alerts.test.ts.
 
 const app = readFileSync("web/app.ts", "utf8");
+const html = readFileSync("web/index.html", "utf8");
 
 test("byte sizes name PiB past TiB and huge KiB counters never overflow through v * 1024", () => {
   expect(app).toContain('"PiB"');
@@ -61,4 +62,26 @@ test("closing the launch dialog keeps the half-typed spec", () => {
   expect(app).toContain("LAUNCH_DRAFT_KEY");
   expect(app).toContain("function storeLaunchDraft()");
   expect(app).toContain('addEventListener("close", storeLaunchDraft)');
+});
+
+test("action failures land outside the hidden machine body, so they are visible with no machine picked", () => {
+  // #action-status serves early/post-deselection failures (meta still loading,
+  // a dialog that never opened, the terminal chunk): inside #machine-body[hidden]
+  // those writes were invisible dead ends.
+  const status = html.indexOf('id="action-status"');
+  const body = html.indexOf('id="machine-body"');
+  expect(status).toBeGreaterThan(-1);
+  expect(body).toBeGreaterThan(status);
+  expect(app).toContain('setStatus("action-status", "still loading; try again in a moment", "bad")');
+});
+
+test("a bare telemetry close says how to reopen, and never overwrites a retrying down frame", () => {
+  const close = app.slice(app.indexOf('ws.addEventListener("close"'));
+  expect(close).toContain('startsWith("stream lost")');
+  expect(close).toContain("telemetry stream closed; pick the machine again to reopen it");
+});
+
+test("selecting a machine scrolls its detail into view only on the stacked small-viewport layout", () => {
+  expect(app).toContain('matchMedia("(max-width: 60rem)")');
+  expect(app).toContain('scrollIntoView({ behavior: "smooth", block: "start" })');
 });

@@ -1116,6 +1116,10 @@ function select(id: string, focusDetail = false) {
   $("machine-hint").textContent = [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   $("machine-body").hidden = false;
   $("machine-actions").hidden = false;
+  // On a stacked (small-viewport) page the detail sits below the fleet/map: a tap
+  // that changes nothing visible reads as a missed tap. Bring it into view; on
+  // desktop the panels are side by side and the page never scrolls, so stay put.
+  if (window.matchMedia("(max-width: 60rem)").matches) $("machine").scrollIntoView({ behavior: "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
   $("dashboard").hidden = true;
   history.replaceState(null, "", `#${id}`);
@@ -1188,7 +1192,10 @@ function watchStats(id: string) {
     }
   });
   ws.addEventListener("close", () => {
-    if (ws === statsWS) $("telemetry-state").textContent = "telemetry stream closed";
+    // A "down" frame already named a retry; a bare close (server closed the
+    // socket with no retry pending) must not read as "it will come back".
+    if (ws !== statsWS || $("telemetry-state").textContent.startsWith("stream lost")) return;
+    $("telemetry-state").textContent = "telemetry stream closed; pick the machine again to reopen it";
   });
 }
 
