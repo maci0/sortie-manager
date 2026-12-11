@@ -7,6 +7,7 @@ import { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
+import { showDesktop } from "./desktop.ts";
 import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, savePreset, type PresetForm } from "./presets.ts";
 import type { FleetStats, RunStats } from "../src/gauntlet.ts";
 
@@ -466,10 +467,50 @@ function machineCard(title: string, list: Item[], figure: (i: Item) => string, e
   return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(i, figure(i))), ...(more > 0 ? [el("li", { className: "hint" }, `and ${more} more`)] : [])) : el("p", { className: "status-line good" }, empty));
 }
 
+/** Desktops shown at once on the start page: each is its own `sortie ssh` stream and a full-size framebuffer. */
+const WALL_MAX = 8;
+const wall = { card: null as HTMLElement | null, ends: [] as (() => void)[] };
+
+function hideWall() {
+  for (const end of wall.ends.splice(0)) end();
+  wall.card?.querySelector(".wall")?.replaceChildren();
+  const b = wall.card?.querySelector("button");
+  if (b) b.textContent = "Show";
+}
+
+/** Live view-only desktops of the first running machines the fleet list shows. Click one to open it. */
+function wallCard(): HTMLElement {
+  if (wall.card) return wall.card;
+  const grid = el("div", { className: "wall" });
+  const toggle = el("button", { type: "button" }, "Show");
+  toggle.addEventListener("click", () => {
+    if (wall.ends.length) return hideWall();
+    const running = visibleItems().filter((i) => i.machine === "running");
+    for (const i of running.slice(0, WALL_MAX)) {
+      const screen = el("div", { className: "wall-screen" });
+      const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
+      open.addEventListener("click", () => {
+        select(i.id);
+        dock.desktop(`desktop ${shortName(i)}`, i.id);
+      });
+      grid.append(el("div", { className: "wall-tile" }, screen, open));
+      wall.ends.push(showDesktop(screen, i.id, true));
+    }
+    if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list."));
+    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; filter the fleet to choose others`));
+    toggle.textContent = "Hide";
+    if (!running.length) wall.ends.push(() => {});
+  });
+  wall.card = dashCard("Desktops", grid);
+  wall.card.classList.add("wide");
+  wall.card.querySelector("h4")?.after(toggle);
+  return wall.card;
+}
+
 function renderDashboard() {
   const box = $("dashboard");
   box.hidden = selected !== null || items.length === 0;
-  if (box.hidden) return;
+  if (box.hidden) return hideWall();
   const attention = items.filter((i) => lampRank(i) < LAMP_ORDER.indexOf("running")).sort(SORTERS.state);
   const fastest = items.filter((i) => tokRate(i.id) !== null).sort(SORTERS.rate);
   const oldest = [...items].sort((a, b) => a.created.localeCompare(b.created));
@@ -481,6 +522,7 @@ function renderDashboard() {
     machineCard("Top throughput", fastest, (i) => `${tok(tokRate(i.id) ?? 0)} tok/s`, "No gauntlet rates yet."),
     breakdownCard("gauntlet versions", breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? na)),
     machineCard("Longest running", oldest, (i) => since(i.created), "No machines."),
+    wallCard(),
   );
 }
 
@@ -877,6 +919,16 @@ async function act(what: string) {
     case "shell":
       void term(what);
       return;
+    case "desktop":
+      dock.desktop(`desktop ${shortName(i)}`, i.id);
+      return;
+    case "clone": {
+      await openLaunch();
+      const form = $<HTMLFormElement>("launch-form");
+      for (const [k, v] of Object.entries({ dir: i.dir ?? "", backend: i.backend, host: i.host ?? "", profile: i.profile })) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement).value = v;
+      syncLaunchFields();
+      return;
+    }
     case "check":
       void term("components", { mode: "check" });
       return;

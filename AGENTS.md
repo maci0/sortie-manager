@@ -1,6 +1,6 @@
 # sortie-manager
 
-Browser cockpit for sortie. Bun server (`src/`) over `sortie -o json`; page (`web/`) bundled by Bun's HTML import. `CLAUDE.md` symlinks here; edit `AGENTS.md` only. Ledger: [docs/provenance.md](docs/provenance.md).
+Browser cockpit for sortie. The Bun server (`src/`) wraps `sortie -o json` and bundles `web/` via HTML import. `CLAUDE.md` symlinks here; edit `AGENTS.md` only. Ledger: [docs/provenance.md](docs/provenance.md).
 
 ## Layout
 
@@ -11,22 +11,27 @@ Browser cockpit for sortie. Bun server (`src/`) over `sortie -o json`; page (`we
 - `src/gauntlet.ts`: gauntlet run journal script, per-machine stats and fleet totals (`/api/gauntlet`).
 - `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge (`/metrics`), live token rate.
 - `src/launch.ts`: launch form validation to `sortie run` (or, before 0.17, `sortie up`) argv.
-- `src/copies.ts`: launch copies, one argv run N times detached with bounded concurrency (`/api/launch`).
+- `src/copies.ts`: N detached copies of one argv with bounded concurrency (`/api/launch`).
+- `src/desktop.ts`: remote command joining `sortie ssh` stdio to the machine's VNC port (`/ws/desktop`), noVNC module path (`/novnc/`).
 - `src/profiles.ts`: custom profile scripts.
 - `web/dashboard.ts`: start page figures (`breakdown`).
-- `web/app.ts`: page logic; `web/presets.ts`: launch preset storage and validation; `web/term.ts`: terminal dock; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
+- `web/app.ts`: page logic; `web/presets.ts`: launch preset storage and validation; `web/term.ts`: dock of terminal and desktop tabs; `web/desktop.ts`: noVNC desktop view; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
 - `web/alerts.ts`: fleet change diff, Activity strip, toasts, notifications, title count.
 - `tests/`: `bun test`; `tests/fixtures/fake-sortie` stands in for sortie.
 
 ## Gates
 
 - `bun run check` (tsc, tests) and `bun run validate` (VNU, zero errors and warnings) before every commit.
-- A new sortie call goes through `sortieJSON` or a server-built argv; the browser never supplies argv.
+- Use `sortieJSON` or server-built argv for new sortie calls. Never accept browser-supplied argv.
 
 ## Rules
 
 - The server binds 127.0.0.1 only and checks Host, Origin (for writes and WebSockets) and the session cookie on every `/api` and `/ws` route. `/metrics` checks Host only, so Prometheus can scrape it: keep it read-only counts.
-- Values spliced into a remote command are validated first (`SESSION_ID`); everything else is an argv element.
+- Validate interpolated remote command values first (`SESSION_ID`). Pass all others as argv elements.
 - Missing telemetry is `null` end to end and `n/a` on screen.
 - Both renderers implement `TopologyView` and `ScopeView` (`web/viz/model.ts`): a visual change lands in both.
 - Remote paths follow sortie's layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`); `src/probes.ts` names them, except `env`, which `src/metrics.ts` and `src/gauntlet.ts` read.
+
+## Documentation
+
+Whenever editing documentation or code comments, remove redundancy and unnecessary qualifiers. Combine overlapping rules only when meaning, intent, technical precision, scope and precedence remain exact. Prefer compact, unambiguous wording. Preserve constraints, invariants, requirements, prohibitions, exceptions, verification steps, paths, commands, references, statuses and decisions. Keep machine-readable directives and functional code unchanged. Introduce no assumptions or loss of actionable detail.

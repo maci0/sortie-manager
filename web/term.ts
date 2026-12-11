@@ -2,6 +2,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
+import { showDesktop } from "./desktop.ts";
 import { COLORS } from "./viz/model.ts";
 
 const THEME = {
@@ -16,7 +17,8 @@ const THEME = {
   green: COLORS.green,
 };
 
-type Tab = { tab: HTMLElement; pane: HTMLElement; term: Terminal; ws: WebSocket; fit: FitAddon; ro: ResizeObserver };
+/** `shown` runs when the tab comes to the front; `dispose` ends its connection. */
+type Tab = { tab: HTMLElement; pane: HTMLElement; shown: () => void; dispose: () => void };
 
 export class Dock {
   private readonly tabs = new Map<number, Tab>();
@@ -26,7 +28,7 @@ export class Dock {
     private readonly root: HTMLElement,
     private readonly tablist: HTMLElement,
     private readonly panes: HTMLElement,
-    /** Folds the open terminals down to their tab strip. */
+    /** Folds the open tabs down to their tab strip. */
     private readonly toggle: HTMLButtonElement,
     /** false in potato mode: terminals use xterm's DOM renderer. */
     private readonly gpu: () => boolean,
@@ -40,8 +42,7 @@ export class Dock {
     this.toggle.setAttribute("aria-expanded", String(!on));
   }
 
-  /** Opens a terminal on a server WebSocket path; resolves with the process exit code. */
-  open(title: string, path: string, params: Record<string, string>): Promise<number | null> {
+  private addTab(title: string, dispose: () => void): { n: number; pane: HTMLElement; entry: Tab } {
     const n = ++this.seq;
     const pane = document.createElement("div");
     pane.className = "pane";
@@ -65,6 +66,26 @@ export class Dock {
     this.panes.append(pane);
     this.root.classList.add("open");
     this.fold(false);
+    const entry: Tab = { tab, pane, shown: () => {}, dispose };
+    this.tabs.set(n, entry);
+    select.addEventListener("click", () => this.activate(n));
+    close.addEventListener("click", () => this.close(n));
+    return { n, pane, entry };
+  }
+
+  /** Opens machine `id`'s desktop in a tab. */
+  desktop(title: string, id: string) {
+    let end = () => {};
+    const { n, pane } = this.addTab(title, () => end());
+    pane.classList.add("desktop");
+    end = showDesktop(pane, id, false);
+    this.activate(n);
+  }
+
+  /** Opens a terminal on a server WebSocket path; resolves with the process exit code. */
+  open(title: string, path: string, params: Record<string, string>): Promise<number | null> {
+    let dispose = () => {};
+    const { n, pane, entry } = this.addTab(title, () => dispose());
 
     const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000 });
     const fit = new FitAddon();
@@ -76,10 +97,14 @@ export class Dock {
         webgl.onContextLoss(() => webgl.dispose()); // back to the DOM renderer, same session
         term.loadAddon(webgl);
       } catch {
-        // no WebGL2: the DOM renderer xterm started with stays in place
+        // Without WebGL2, keep xterm's initial DOM renderer.
       }
     }
-    this.activate(n, select, pane);
+    entry.shown = () => {
+      fit.fit();
+      term.focus();
+    };
+    this.activate(n);
     fit.fit();
     const q = new URLSearchParams({ ...params, cols: String(term.cols), rows: String(term.rows) });
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
@@ -90,11 +115,12 @@ export class Dock {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
     });
     ro.observe(pane);
-    const entry: Tab = { tab, pane, term, ws, fit, ro };
-    this.tabs.set(n, entry);
+    dispose = () => {
+      ro.disconnect();
+      ws.close();
+      term.dispose();
+    };
     term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "i", d })));
-    select.addEventListener("click", () => this.activate(n, select, pane));
-    close.addEventListener("click", () => this.close(n));
 
     return new Promise((resolve) => {
       let code: number | null = null;
@@ -113,32 +139,23 @@ export class Dock {
     });
   }
 
-  private activate(n: number, select: HTMLElement, pane: HTMLElement) {
+  private activate(n: number) {
     for (const [k, t] of this.tabs) {
       t.pane.hidden = k !== n;
       t.tab.querySelector(".tab-select")?.setAttribute("aria-selected", String(k === n));
     }
-    pane.hidden = false;
-    select.setAttribute("aria-selected", "true");
-    requestAnimationFrame(() => this.tabs.get(n)?.fit.fit());
-    this.tabs.get(n)?.term.focus();
+    requestAnimationFrame(() => this.tabs.get(n)?.shown());
   }
 
   private close(n: number) {
     const t = this.tabs.get(n);
     if (!t) return;
-    t.ro.disconnect();
-    t.ws.close();
-    t.term.dispose();
+    t.dispose();
     t.tab.remove();
     t.pane.remove();
     this.tabs.delete(n);
     const next = [...this.tabs.keys()].pop();
     if (next === undefined) this.root.classList.remove("open");
-    else {
-      const nt = this.tabs.get(next);
-      const sel = nt?.tab.querySelector<HTMLElement>(".tab-select");
-      if (nt && sel) this.activate(next, sel, nt.pane);
-    }
+    else this.activate(next);
   }
 }

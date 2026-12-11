@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import index from "../web/index.html";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
+import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { copyCount, launchCopies } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
@@ -44,7 +45,10 @@ const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
 type StatsData = { kind: "stats"; id: string };
-type WSData = TermData | StatsData;
+type DesktopData = { kind: "desktop"; id: string; proc?: Subprocess<"pipe", "pipe", "pipe"> };
+type WSData = TermData | StatsData | DesktopData;
+/** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
+const CLOSE_REASON_MAX = 123;
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -374,6 +378,14 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/` },
         });
       }
+      // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
+      const novnc = NOVNC_MODULE.exec(url.pathname);
+      if (novnc && req.method === "GET") {
+        const no = denied(req, false);
+        if (no) return no;
+        const file = Bun.file(`${NOVNC_ROOT}/${novnc[1]}`);
+        return (await file.exists()) ? new Response(file, { headers: { "content-type": "text/javascript; charset=utf-8" } }) : bad("not found", 404);
+      }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);
         if (no) return no;
@@ -384,6 +396,9 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         if (url.pathname === "/ws/stats") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
           data = { kind: "stats", id };
+        } else if (url.pathname === "/ws/desktop") {
+          if (!SESSION_ID.test(id)) return bad("invalid session id");
+          data = { kind: "desktop", id };
         } else if (url.pathname === "/ws/launch") {
           // WebSocket upgrades have no body, so the query carries the spec.
           let spec: { argv: string[]; cwd: string };
@@ -447,6 +462,20 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           if (c.last) ws.send(JSON.stringify({ t: "m", m: c.last }));
           return;
         }
+        if (d.kind === "desktop") {
+          // Raw RFB both ways: the page's VNC client talks to the machine's server through this pipe.
+          const vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+          d.proc = vnc;
+          void (async () => {
+            for await (const chunk of vnc.stdout) if (ws.readyState === WebSocket.OPEN) ws.sendBinary(chunk);
+          })();
+          void (async () => {
+            const last = (await new Response(vnc.stderr).text()).trim().split("\n").at(-1) ?? "";
+            await vnc.exited;
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, new TextDecoder().decode(new TextEncoder().encode(last).slice(0, CLOSE_REASON_MAX)) || "desktop stream ended");
+          })();
+          return;
+        }
         const proc = Bun.spawn([cfg.sortie, ...d.argv], {
           cwd: d.cwd,
           env: { ...process.env, TERM: "xterm-256color" },
@@ -467,6 +496,12 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       },
       message(ws, msg) {
         const d = ws.data;
+        if (d.kind === "desktop") {
+          if (typeof msg === "string" || !d.proc) return;
+          d.proc.stdin.write(msg);
+          d.proc.stdin.flush();
+          return;
+        }
         if (d.kind !== "term" || !d.proc?.terminal || typeof msg !== "string") return;
         let m: { t?: unknown; d?: unknown; c?: unknown; r?: unknown };
         try {
@@ -486,6 +521,10 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
             c.stop();
             collectors.delete(d.id);
           }
+          return;
+        }
+        if (d.kind === "desktop") {
+          d.proc?.kill();
           return;
         }
         // attach/logs/shell end with their tab (the remote run keeps going in tmux).

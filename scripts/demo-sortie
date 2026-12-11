@@ -161,6 +161,7 @@ case ${1:-} in
   ssh)
     n=$(index_of "${2:-}")
     case ${3:-} in
+      */dev/tcp/*) echo "no VNC server on port 5901" >&2; exit 1 ;; # the demo has no desktops
       *@@info*) collector "$n" ;;
       *@@journal*) journal "$n" ;;
       */metrics*) metrics "$n" ;;

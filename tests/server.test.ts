@@ -80,7 +80,7 @@ test("gauntlet totals cover the machines that answered and name the ones that di
   expect(body.machines[ok]?.tokens).toBe(1200);
   expect(body.machines[down]?.error).toBe("ssh: connect to host: Connection refused");
   expect([body.fleet.machines, body.fleet.tokens]).toEqual([1, 1200]);
-  expect(body.fleet.live).toBeNull(); // one scrape so far: no span to measure a rate over
+  expect(body.fleet.live).toBeNull(); // One scrape gives no rate interval.
   expect(body.fleet.tokPerS).toBeCloseTo(1200 / 600); // ended a minute before the journal's clock
   expect((await fetch(`${base}/api/gauntlet?ids=${ok},x;reboot`, { headers: authed })).status).toBe(400);
 });
@@ -130,4 +130,35 @@ test("launch copies run the validated spec detached N times and report each resu
   expect(((await ok.json()) as { results: unknown[] }).results).toEqual(Array(3).fill({ ok: true, data: { id: "20261212-000000", cwd: dir, detached: true } }));
   const failed = (await (await post({ spec: { dir, profile: "shell", message: "fail" }, count: 2 })).json()) as { results: unknown[] };
   expect(failed.results).toEqual(Array(2).fill({ ok: false, kind: "internal", message: "backend refused the machine", exitCode: 1 }));
+});
+
+test("desktop socket carries raw bytes both ways and refuses a bad id or a missing cookie", async () => {
+  expect((await fetch(`${base}/ws/desktop?id=x`, { headers: { ...authed, origin: base } })).status).toBe(400);
+  expect((await fetch(`${base}/ws/desktop?id=20261211-122115`, { headers: { origin: base } })).status).toBe(401);
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/desktop?id=20261211-122115`, { headers: { ...authed, origin: base } } as unknown as string[]);
+  ws.binaryType = "arraybuffer";
+  const got: number[] = [];
+  const done = new Promise<void>((resolve, reject) => {
+    ws.onerror = () => reject(new Error("desktop socket failed"));
+    ws.onmessage = (e) => {
+      got.push(...new Uint8Array(e.data as ArrayBuffer));
+      if (got.length === 12) ws.send(new Uint8Array([0, 255, 10, 13]));
+      if (got.length >= 16) resolve();
+    };
+  });
+  await done;
+  ws.close();
+  expect(new TextDecoder().decode(new Uint8Array(got.slice(0, 12)))).toBe("RFB 003.008\n");
+  expect(got.slice(12)).toEqual([0, 255, 10, 13]);
+}, 5000);
+
+test("noVNC modules are served to the session only, and nothing else under that path", async () => {
+  const ok = await fetch(`${base}/novnc/core/rfb.js`, { headers: authed });
+  expect(ok.status).toBe(200);
+  expect(ok.headers.get("content-type")).toStartWith("text/javascript");
+  expect(await ok.text()).toContain("export default class RFB");
+  expect((await fetch(`${base}/novnc/core/rfb.js`)).status).toBe(401);
+  for (const p of ["/novnc/package.json", "/novnc/core/../package.json", "/novnc/core/%2e%2e/package.json", "/novnc/docs/API.md", "/novnc/core/nope.js"]) {
+    expect((await fetch(`${base}${p}`, { headers: authed })).status).toBe(404);
+  }
 });

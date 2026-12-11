@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stands in for sortie in the server tests: answers the -o json calls the server makes.
+# Answers the server tests' sortie -o json calls.
 set -euo pipefail
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
 case ${1:-} in
@@ -27,8 +27,12 @@ case ${1:-} in
     exit 2
     ;;
   ssh)
-    # One journal answer for the gauntlet route; any other id is a machine that does not answer.
-    if [[ ${2:-} == 20261211-122115 && ${3:-} == *"gauntlet update"* ]]; then
+    # The desktop pipe: a VNC server's greeting, then an echo of what the client sends.
+    if [[ ${3:-} == */dev/tcp/* ]]; then
+      printf 'RFB 003.008\n'
+      cat
+    # Only one machine id answers the gauntlet journal probe.
+    elif [[ ${2:-} == 20261211-122115 && ${3:-} == *"gauntlet update"* ]]; then
       echo 'New release: v1.1 (running v1)'
       echo 'microagent v2 is current (latest release: v2)' >&2
     elif [[ ${2:-} == 20261211-122115 && ${3:-} == */metrics* ]]; then

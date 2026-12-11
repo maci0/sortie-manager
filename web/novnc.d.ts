@@ -1,0 +1,11 @@
+// noVNC ships no types; these are the members web/desktop.ts uses (node_modules/@novnc/novnc/core/rfb.js).
+export declare class RFB extends EventTarget {
+  constructor(target: HTMLElement, url: string, options?: { shared?: boolean });
+  viewOnly: boolean;
+  scaleViewport: boolean;
+  background: string;
+  qualityLevel: number;
+  compressionLevel: number;
+  disconnect(): void;
+  focus(): void;
+}
