@@ -33,7 +33,12 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
   if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;
   if (typeof v !== "string") throw new LaunchError(`${name} must be text`);
   // Code points, not UTF-16 units: an astral character is one character, counted once.
-  if ([...v].length > MAX_FIELD) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
+  if (v.length > MAX_FIELD) {
+    let count = 0;
+    for (const _ch of v) {
+      if (++count > MAX_FIELD) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
+    }
+  }
   if (hasControlOrLoneSurrogate(v)) throw new LaunchError(`${name} contains control or invisible characters`);
   return v;
 }

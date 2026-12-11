@@ -36,6 +36,19 @@ export function replaceLoneSurrogates(s: string): string {
   return out;
 }
 
+/**
+ * Window starting `margin` before `at`, aligned to a code-point boundary (never
+ * inside a surrogate pair). Grapheme segmentation needs the preceding context
+ * only for clusters spanning the cut; a margin larger than any cluster that can
+ * span it keeps the boundaries identical to segmenting the whole string, while
+ * the scan stays O(margin) instead of O(s.length) on an 8 MB probe tail.
+ */
+function windowStart(s: string, at: number, margin: number): number {
+  const start = Math.max(0, at - margin);
+  const c = s.charCodeAt(start);
+  return start > 0 && c >= 0xdc00 && c <= 0xdfff ? start + 1 : start;
+}
+
 /** Largest grapheme boundary at or before `end`, so `s.slice(0, bound)` splits no cluster or pair. */
 function headBound(s: string, end: number): number {
   if (end <= 0) return 0;
@@ -44,11 +57,13 @@ function headBound(s: string, end: number): number {
     const c = s.charCodeAt(end - 1);
     return c >= 0xd800 && c <= 0xdbff ? end - 1 : end;
   }
-  for (const { index, segment } of graphemes.segment(s)) {
-    if (end < index + segment.length) return index; // the cut lands inside this cluster: drop it whole
-    if (end === index + segment.length) return end;
+  const from = windowStart(s, end, 4096);
+  for (const { index, segment } of graphemes.segment(s.slice(from, Math.min(s.length, end + 4096)))) {
+    const idx = from + index;
+    if (end < idx + segment.length) return idx; // the cut lands inside this cluster: drop it whole
+    if (end === idx + segment.length) return end;
   }
-  return s.length;
+  return end;
 }
 
 /** Smallest grapheme boundary at or after `start`, so `s.slice(bound)` splits no cluster or pair. */
@@ -59,8 +74,10 @@ function tailBound(s: string, start: number): number {
     const c = s.charCodeAt(start);
     return c >= 0xdc00 && c <= 0xdfff ? start + 1 : start;
   }
-  for (const { index, segment } of graphemes.segment(s)) {
-    if (start < index + segment.length) return start <= index ? index : index + segment.length;
+  const from = windowStart(s, start, 4096);
+  for (const { index, segment } of graphemes.segment(s.slice(from))) {
+    const idx = from + index;
+    if (start < idx + segment.length) return start <= idx ? idx : idx + segment.length;
   }
   return s.length;
 }
@@ -83,13 +100,19 @@ export function headChars(s: string, max: number): string {
   return s.slice(0, headBound(s, max));
 }
 
-/** Last `lines` lines of trimmed `s`, joined by "\n"; "" when none. Non-positive or non-finite `lines` is 0, never `slice(-0)` (all lines). */
+/** Last `lines` lines of trimmed `s`, joined by "\n"; "" when none. Non-positive or non-finite `lines` is 0, never `slice(-0)` (all lines). Scans backwards so an 8 MB stderr tail costs O(tail), not O(split) over every line. */
 export function lastLines(s: string, lines: number): string {
   const t = s.trim();
-  if (!t) return "";
-  const n = Number.isFinite(lines) ? Math.max(0, Math.floor(lines)) : 0;
-  if (n === 0) return "";
-  return t.split("\n").slice(-n).join("\n");
+  const want = clampMax(lines);
+  if (!t || want === 0) return "";
+  let cut = t.length;
+  for (let i = 0; i < want; i++) {
+    const nl = t.lastIndexOf("\n", cut - 1);
+    if (nl < 0) return t;
+    cut = nl;
+    if (i === want - 1) return t.slice(cut + 1);
+  }
+  return t.slice(cut + 1);
 }
 
 /** `s` cut to at most `maxBytes` of UTF-8, dropping an incomplete trailing sequence and any lone surrogates. */

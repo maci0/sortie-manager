@@ -461,19 +461,28 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     }
   }
 
+  // Static files read once: xterm.css ships with the checkout, noVNC's version is pinned by bun.lock.
+  let xtermCss: Buffer | null = null;
+  let novncVersion: string | null = null;
+
   /** Built page assets by URL name, from the in-memory bundle. */
   async function pageAssets(): Promise<Map<string, Uint8Array>> {
     return (await bundle()).assets;
   }
+  let pageHtmlCache: string | null = null;
+  let pageHtmlBytes: Uint8Array | null = null;
   async function pageHtml(): Promise<string> {
+    if (pageHtmlCache !== null) return pageHtmlCache;
     // Bundle HTML references chunks relatively ("./chunk-x.js"); the page is served at "/", so make them absolute.
     // In source the font preloads carry "./" hrefs Bun cannot bundle (it would resolve them at
     // build time); rewriting them here keeps them on the critical path without a build-time file.
-    return (await bundle()).html
+    pageHtmlCache = (await bundle()).html
       .replaceAll('href="./chunk-', 'href="/chunk-')
       .replaceAll('src="./chunk-', 'src="/chunk-')
       .replaceAll('href="./fonts/', 'href="/fonts/')
       .replaceAll('href="./b612-', 'href="/b612-');
+    pageHtmlBytes = new TextEncoder().encode(pageHtmlCache);
+    return pageHtmlCache;
   }
 
   const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
@@ -545,11 +554,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         return json({ error: { kind: "spawn", message: spawnError } }, 502);
       }
       const machines: Record<string, (RunStats & { live: number | null }) | { error: string }> = {};
+      const rates = ids.map((x) => liveRate(x));
       ids.forEach((x, i) => {
         const r = runs[i] ?? { error: "no answer" };
-        machines[x] = "error" in r ? { error: r.error } : { ...r, live: liveRate(x) };
+        machines[x] = "error" in r ? { error: r.error } : { ...r, live: rates[i] ?? null };
       });
-      const rates = ids.map((x) => liveRate(x));
       // A fleet live rate only when every machine has one: a partial sum reads as a slow fleet.
       const liveSum = ids.length && rates.every((r) => r !== null && Number.isFinite(r)) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
       // A sum of finite rates can still overflow to Infinity, which JSON renders as null (no rate); clamp like gauntlet.ts.
@@ -654,15 +663,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (url.pathname === "/" && req.method === "GET") {
         const no = denied(req, false);
         if (no) return no;
-        const html = await pageHtml();
-        return assetResponse(assetCache, req, new TextEncoder().encode(html), "text/html; charset=utf-8", "no-cache", 6, "document");
+        await pageHtml();
+        return assetResponse(assetCache, req, pageHtmlBytes!, "text/html; charset=utf-8", "no-cache", 6, "document");
       }
       if (req.method === "GET" && url.pathname === "/xterm.css") {
         const no = denied(req, false);
         if (no) return no;
         try {
-          const css = readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
-          return assetResponse(assetCache, req, css, "text/css; charset=utf-8", "public, max-age=31536000", 9, "xterm.css");
+          xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
+          return assetResponse(assetCache, req, xtermCss, "text/css; charset=utf-8", "public, max-age=31536000", 9, "xterm.css");
         } catch {
           return bad("not found", 404);
         }
@@ -690,7 +699,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         if (no) return no;
         const file = Bun.file(`${NOVNC_ROOT}/${novnc[1]}`);
         if (!(await file.exists())) return bad("not found", 404);
-        const version = readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+        novncVersion ??= readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+        const version = novncVersion;
         return assetResponse(assetCache, req, await file.bytes(), "text/javascript; charset=utf-8", NOVNC_CC, 9, `novnc@${version}:${novnc[1]}`);
       }
       if (url.pathname.startsWith("/ws/")) {

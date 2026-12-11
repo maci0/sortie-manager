@@ -9,7 +9,7 @@ export type Sections = Map<string, string[]>;
 /** Splits collector output into complete frames and the unconsumed tail. */
 export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
   // Normalize CRLF pairs only: a lone CR is content (progress overwrites), not a line break.
-  buf = buf.replaceAll("\r\n", "\n");
+  if (buf.includes("\r")) buf = buf.replaceAll("\r\n", "\n");
   const frames: Sections[] = [];
   let start = 0;
   for (;;) {

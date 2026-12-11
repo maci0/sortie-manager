@@ -105,7 +105,12 @@ export function counterSum(text: string, name: string, where: Record<string, str
   let sum: number | null = null;
   const pairs = Object.entries(where);
   // Match the name only at a line start, so a longer metric name ending in `name` cannot match.
+  // Cheap prefilter: most lines are other metrics (a 2 MB page is ~10k lines); only lines that can
+  // be this sample skip the full label parse.
+  const needle = `${name}{`;
+  const needleBare = `${name} `;
   for (const line of text.split("\n")) {
+    if (!line.startsWith(needle) && !line.startsWith(needleBare)) continue;
     const s = parseSample(line);
     if (!s || s.name !== name) continue;
     if (!pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;

@@ -59,6 +59,10 @@ test("lastLines trims and keeps only the trailing lines", () => {
   expect(lastLines("a\nb", 1)).toBe("b");
   expect(lastLines("", 3)).toBe("");
   expect(lastLines("  \n ", 1)).toBe("");
+  expect(lastLines("a\nb", 20)).toBe("a\nb");
+  const big = `${"x".repeat(100_000)}\nlast line here`;
+  expect(lastLines(big, 1)).toBe("last line here");
+  expect(tailChars(big, 5)).toBe(" here");
 });
 
 test("lastLines with zero/negative/non-finite count is empty (slice(-0) bug)", () => {
