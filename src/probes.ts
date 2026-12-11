@@ -61,7 +61,9 @@ export function probeScript(profile: string, id: string): string | null {
         `echo @@commits; git log --oneline -n ${GIT_LOG_LINES} 2>/dev/null;`,
         `echo @@worktree; git status --short 2>/dev/null | head -n ${GIT_STATUS_LINES};`,
         // Match command names. Searching args also matched paths containing "gauntlet".
-        `echo @@processes; ps -o pid,etimes,args -C gauntlet,microagent 2>/dev/null | tail -n +2 | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
+        // No `ps -C` (procps-only; BSD/BusyBox ps have no -C and would print usage
+        // or nothing): list all, keep rows whose command word is exactly the agent.
+        `echo @@processes; ps -eo pid,etimes,args 2>/dev/null | awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
         // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headChars in parseProbe).
       ].join(" ");
       break;

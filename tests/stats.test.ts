@@ -310,3 +310,13 @@ test("a df mount point containing a space is kept whole", () => {
   const s = parseSample(splitFrames(spaced).frames[0]!, null, 4)!;
   expect(s.fs.some((f) => f.mount === "/mnt/my disk")).toBe(true);
 });
+
+test("df without a type column (BSD/BusyBox fallback) still parses, pseudo filesystems dropped", () => {
+  const noType = first
+    .replace("Filesystem     Type  1024-blocks", "Filesystem 1024-blocks")
+    .replace("/dev/vdc       ext4    265591976 15172676 250402916       6% /\n", "/dev/vdc 265591976 15172676 250402916 6% /mnt/my disk\n")
+    .replace("shm            tmpfs     1048576        4   1048572       1% /dev/shm\n", "shm 1048576 4 1048572 1% /dev/shm\n")
+    .replace("/dev/vdc       ext4    265591976 15172676 250402916       6% /workspace\n", "");
+  const s = parseSample(splitFrames(noType).frames[0]!, null, 4)!;
+  expect(s.fs).toEqual([{ mount: "/mnt/my disk", type: "", sizeKiB: 265591976, usedKiB: 15172676 }]);
+});

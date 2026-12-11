@@ -8,7 +8,7 @@ With the sortie CLI, six gauntlet VMs mean six terminals, `watch sortie ls` and 
 
 ## Run it
 
-Needs `bun` 1.4.5 ([bun](https://bun.sh); `packageManager` in package.json, `.tool-versions` for mise/asdf, `make install` refuses any other version) and `sortie` on `PATH`. The server host is Linux or macOS (POSIX process groups); Windows is not supported. Watched machines are Linux (`/proc` telemetry).
+Needs `bun` 1.4.5 ([bun](https://bun.sh); `packageManager` in package.json, `.tool-versions` for mise/asdf, `make install` refuses any other version) and `sortie` on `PATH`. The server host is Linux or macOS (POSIX process groups, POSIX `sh` scripts); Windows is not supported. Watched machines are Linux (`/proc` telemetry).
 
 ```sh
 make install         # bun install --frozen-lockfile, after the version check

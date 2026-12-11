@@ -55,7 +55,10 @@ export function collectorScript(intervalS: number): string {
     // One awk per sample reads all selected /proc files and emits only lines parseSample uses.
     `awk '${PROC_FILTER}' "$@" 2>/dev/null;`,
     // df stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
-    `if [ $n -lt 2 ] || [ $((n % ${SLOW_EVERY})) -eq 0 ]; then echo @@df; df -kPT 2>/dev/null;`,
+    // `-T` (print the type) is GNU-only: BSD/BusyBox df reject it and print
+    // nothing, so fall back to plain `df -k` (no type column; the parser
+    // below detects the missing column from the shifted numeric fields).
+    `if [ $n -lt 2 ] || [ $((n % ${SLOW_EVERY})) -eq 0 ]; then echo @@df; df -kPT 2>/dev/null || df -kP 2>/dev/null || df -k 2>/dev/null;`,
     // cat, not awk, opens the stat files: a process that exited after the glob must not end the read.
     `echo @@pids; cat /proc/[0-9]*/stat 2>/dev/null | awk '${PID_FILTER}'; fi;`,
     `n=$((n + 1)); echo @@end; sleep ${intervalS}; done`,
@@ -291,10 +294,17 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const seen = new Set<string>();
   for (const line of (s.get("df") ?? []).slice(1)) {
     const f = line.trim().split(/\s+/);
-    const [dev = "", type = "", size = "", used = ""] = f;
-    // Mount points may contain spaces; every field from index 6 on is the mount.
-    const mount = f.slice(6).join(" ");
-    if (PSEUDO_FS.has(type) || seen.has(dev)) continue;
+    // With `-T` the row is dev type size used avail cap mount; without it (BSD/BusyBox
+    // fallback) type is absent and the mount starts one field earlier. The capacity
+    // token (`6%`) sits at index 5 with a type, 4 without — that, not numeric shape
+    // (both rows are numeric there), distinguishes the two.
+    const capAt = f.findIndex((t) => /^\d+%$/.test(t));
+    const hasType = capAt === 5;
+    const [dev = "", type = hasType ? (f[1] ?? "") : "", size = "", used = ""] = hasType ? f : [f[0] ?? "", "", f[1] ?? "", f[2] ?? ""];
+    const mount = f.slice(hasType ? 6 : 5).join(" ");
+    // No type column: a pseudo filesystem shows its name as the device (or the
+    // mount, for a tmpfs under /dev/shm whose device column reads `shm`).
+    if (PSEUDO_FS.has(type) || PSEUDO_FS.has(dev) || mount === "/dev/shm" || mount === "/dev" || seen.has(dev)) continue;
     seen.add(dev);
     const sizeKiB = numField(size, NaN);
     const usedKiB = numField(used, NaN);

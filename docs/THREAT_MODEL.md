@@ -237,7 +237,7 @@ Terminal tabs are the deliberate exception: remote bytes render in xterm
 is the renderer's, not this app's.
 
 Recurrence watch, from `docs/provenance.md`: secrets in displayed process
-lines or a new error/log/label path, failed scrapes reported as success (`pipefail` in `src/metrics.ts`), and
+lines or a new error/log/label path, failed scrapes reported as success (curl exit status in `src/metrics.ts`), and
 invalid metric lines poisoning a whole Prometheus page. All three are classes
 a new probe or parser can reintroduce.
 
@@ -257,7 +257,7 @@ a new probe or parser can reintroduce.
 | `x-request-id` echo/mint + structured access/error log lines (`src/log.ts`), probe kinds split on `/metrics` | Uninvestigable failures; unbounded header flooding the log; a journal storm hidden behind a scrape storm | `src/log.ts`, `src/registry.ts`, `src/server.ts`, `src/copies.ts` |
 | Request-scoped ALS binding (`enterRequest`/`runInRequest`, `src/log.ts`): dependency failure lines (`sshProbe`, `sortieJSON`, launch copies) carry the response rid, finished local calls land on the serving Registry, and a refused login logs only its rid, never the presented value | A 502 whose cause cannot be found in the log; one request failure attributed to another; a token-guessing burst invisible to the operator | `src/log.ts`, `src/registry.ts`, `src/server.ts`, `src/sortie.ts`, `src/copies.ts` |
 | noVNC path allowlist, cookie required | Serving arbitrary package files | `src/desktop.ts`, `src/server.ts` |
-| `sshProbe` semaphore (16 running, ≤512 waiting, refused past that), journal/scrape/ls caches, launch copies ≤20 at 4-parallel, metrics page ≤2 MiB with 5 s curl and `pipefail` | SSH fan-out amplification | `src/server.ts`, `src/copies.ts`, `src/metrics.ts` |
+| `sshProbe` semaphore (16 running, ≤512 waiting, refused past that), journal/scrape/ls caches, launch copies ≤20 at 4-parallel, metrics page ≤2 MiB with 5 s curl and `--max-filesize` | SSH fan-out amplification | `src/server.ts`, `src/copies.ts`, `src/metrics.ts` |
 | Metrics parser drops invalid lines, escapes labels, renames collisions | One machine poisoning the fleet page | `src/metrics.ts` |
 | Credential-flag redaction (quoted values, URL passwords and `curl -u` passwords included) in all displayed probe lines, probe/component/journal/scrape/kill error tails, the `sortieJSON` error envelope (`fromSortie`), structured log string fields and error messages/stacks, and fleet-page label values and HELP text; launch-copy results and the doctor report from stdout are not passed through it (T9) | Secret display | `src/redact.ts`, `src/probes.ts`, `src/server.ts`, `src/log.ts`, `src/metrics.ts` |
 | `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |

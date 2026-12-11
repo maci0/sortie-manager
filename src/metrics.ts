@@ -15,12 +15,14 @@ const SCRAPE_TIMEOUT_S = 5;
 
 /**
  * Use the last OTEL_EXPORTER_PROMETHEUS_PORT in ~/.sortie/<id>/env (exported to gauntlet)
- * or the default. pipefail rejects refused, failed or oversized transfers, including partial pages.
+ * or the default. POSIX sh (the machines' login shell may be dash, on a musl
+ * image bash may be absent): no pipefail, no pipe into `head` — curl's own exit
+ * is the script's, and `--max-filesize` rejects an oversized transfer whole
+ * instead of truncating it into a silently partial page.
  */
 export function scrapeScript(id: string): string {
   if (!SESSION_ID.test(id)) throw new Error("invalid session id");
-  // Name bash: `set -o pipefail` is not POSIX (dash rejects it and nothing runs).
-  return `bash -c 'set -o pipefail; p=$(sed -n "s/^OTEL_EXPORTER_PROMETHEUS_PORT=//p" ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d " \\t"); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; curl -fsS --max-time ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" | head -c ${MAX_PAGE_BYTES}'`;
+  return `p=$(sed -n "s/^OTEL_EXPORTER_PROMETHEUS_PORT=//p" ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d " \\t"); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; exec curl -fsS --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"`;
 }
 
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);

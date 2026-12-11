@@ -82,7 +82,10 @@ test("process lines never show a credential flag's value", () => {
 });
 
 test("the gauntlet probe lists agents by command name, with bounded command lines", () => {
-  expect(probeScript("gauntlet", "20261211-122115")).toContain("ps -o pid,etimes,args -C gauntlet,microagent");
+  // Portable ps: BSD/BusyBox ps have no procps `-C`; the filter is awk on the
+  // basename of the command word, so it runs wherever `ps -eo pid,etimes,args` does.
+  expect(probeScript("gauntlet", "20261211-122115")).toContain("ps -eo pid,etimes,args");
+  expect(probeScript("gauntlet", "20261211-122115")).not.toContain("-C gauntlet");
 });
 
 test("k0s: tailscale peers show their path, a peer relay ahead of a direct address", () => {

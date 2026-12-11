@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Requires bash (arrays, RANDOM seeding): macOS ships bash 3.2, which this
+# script stays compatible with (no bash-4 constructs); on a host without
+# bash it fails at the shebang instead of half-running under sh.
 # Synthetic sortie fleet for screenshots and demos:
 #   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
 # DEMO_FLEET_SIZE=200 generates 200 machines with mixed backends, profiles and states.
