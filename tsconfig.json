@@ -22,7 +22,9 @@
     "allowUnreachableCode": false,
     "allowUnusedLabels": false,
     "noUncheckedSideEffectImports": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "strictBuiltinIteratorReturn": true,
+    "erasableSyntaxOnly": true
   },
   "include": ["src", "web", "tests"]
 }

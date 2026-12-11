@@ -6,7 +6,7 @@
 import type { Subprocess } from "bun";
 import type { Config } from "./config.ts";
 import { splitFrames } from "./frames.ts";
-import { errFields, logLine } from "./log.ts";
+import { errFields, errMessage, logLine } from "./log.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
 import { lastLines, tailChars } from "./text.ts";
@@ -45,13 +45,17 @@ export class Collector {
   // first parsed sample: a stream that ran fine and later died is a new incident, not attempt 9.
   private failures = 0;
   private slots = 0;
+  private readonly cfg: Config;
   private readonly onRelease: ((c: Collector) => void) | null;
+  readonly id: string;
 
   constructor(
-    private readonly cfg: Config,
-    readonly id: string,
+    cfg: Config,
+    id: string,
     onRelease?: (c: Collector) => void,
   ) {
+    this.cfg = cfg;
+    this.id = id;
     this.onRelease = onRelease ?? null;
   }
 
@@ -107,7 +111,7 @@ export class Collector {
       // A spawn failure must not crash open(), which has already registered the watcher.
       this.failures++;
       logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
-      this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${(e as Error).message}`, retryMs: STATS_RETRY_MS });
+      this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${errMessage(e)}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       else this.dropSlot();
       return;

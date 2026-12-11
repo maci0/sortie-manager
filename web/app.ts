@@ -89,13 +89,15 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => {
 };
 
 class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly kind: string,
-  ) {
+  readonly kind: string;
+  constructor(message: string, kind: string) {
     super(message);
+    this.kind = kind;
   }
 }
+
+/** `e` as a displayable message without trusting its shape: Error message, else String(e). */
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 const serverClock = new ServerClock();
 
@@ -108,7 +110,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // whenever this device is skewed or stepped (see ServerClock in time.ts).
     serverClock.observe(Date.parse(res.headers.get("date") ?? "") || null, performance.now());
   } catch (e) {
-    throw new ApiError(`${path}: ${(e as Error).message}`, "network");
+    throw new ApiError(`${path}: ${errMessage(e)}`, "network");
   }
   let body: T & { error?: { kind: string; message: string } };
   try {
@@ -568,7 +570,7 @@ async function refreshFleet() {
     items = fresh;
   } catch (e) {
     if (gen !== fleetGen) return;
-    $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${(e as Error).message}`;
+    $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)}`;
     return;
   }
   $("fleet-count").textContent = `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}`;
@@ -888,7 +890,7 @@ async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
           if (verb === "update") doneNames.push(shortName(i));
           if (verb === "release") checked.delete(i.id);
         } catch (e) {
-          failed.push(`${shortName(i)} ${i.id}: ${(e as Error).message}`);
+          failed.push(`${shortName(i)} ${i.id}: ${errMessage(e)}`);
         }
         progress();
       }
@@ -939,7 +941,7 @@ async function refreshGauntlet() {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
     if (gen !== gauntletGen) return;
-    setStatus("totals-note", `gauntlet stats unavailable: ${(e as Error).message}`, "bad");
+    setStatus("totals-note", `gauntlet stats unavailable: ${errMessage(e)}`, "bad");
     return;
   }
   if (gen !== gauntletGen) return;
@@ -1159,7 +1161,7 @@ async function endProcess(pid: number, comm: string) {
     await api(`sessions/${i.id}/kill`, { method: "POST", body: JSON.stringify({ pid }) });
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
-    setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${(e as Error).message}`, "bad");
+    setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${errMessage(e)}`, "bad");
   }
 }
 
@@ -1316,7 +1318,7 @@ async function probe(id: string, profile: string) {
     );
     refocus(probeFocus, box);
   } catch (e) {
-    if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `profile probe: ${(e as Error).message}`));
+    if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `profile probe: ${errMessage(e)}`));
   }
 }
 
@@ -1409,7 +1411,7 @@ async function act(what: string) {
         const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${i.id}/pull`, { method: "POST" });
         if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
-        if (selected === i.id) setStatus("action-status", `Pull failed: ${(e as Error).message}`, "bad");
+        if (selected === i.id) setStatus("action-status", `Pull failed: ${errMessage(e)}`, "bad");
       }
       return;
     case "release": {
@@ -1423,7 +1425,7 @@ async function act(what: string) {
         await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
         clearSubmitKey(releaseSubmits, i.id);
       } catch (e) {
-        const msg = (e as Error).message;
+        const msg = errMessage(e);
         if (!(await ask("Release failed. Force it?", `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
           setStatus("action-status", `Release failed: ${msg}`, "bad");
           return;
@@ -1433,7 +1435,7 @@ async function act(what: string) {
           await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
           clearSubmitKey(releaseSubmits, i.id);
         } catch (e2) {
-          setStatus("action-status", `Forced release failed: ${(e2 as Error).message}`, "bad");
+          setStatus("action-status", `Forced release failed: ${errMessage(e2)}`, "bad");
           return;
         }
       }
@@ -1623,7 +1625,7 @@ async function launchCopies(spec: Record<string, unknown>, count: number) {
     const more = failed.length - BULK_FAILURES_SHOWN;
     setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
   } catch (e) {
-    setStatus("bulk-status", `Launch failed: ${(e as Error).message}`, "bad");
+    setStatus("bulk-status", `Launch failed: ${errMessage(e)}`, "bad");
   }
   await refreshFleet();
 }
@@ -1659,7 +1661,7 @@ function savePresetAs() {
   try {
     if (!storeSet(PRESETS_KEY, JSON.stringify(savePreset(parsePresets(storeGet(PRESETS_KEY)), name, presetForm())))) throw new Error("could not save the preset: browser storage is unavailable");
   } catch (e) {
-    setStatus("launch-status", (e as Error).message, "bad");
+    setStatus("launch-status", errMessage(e), "bad");
     return;
   }
   fillPresets(name);
@@ -1738,7 +1740,7 @@ async function saveProfile(remove: boolean) {
       setStatus("profile-status", `Saved ${p.path}`, "good");
     }
   } catch (e) {
-    setStatus("profile-status", (e as Error).message, "bad");
+    setStatus("profile-status", errMessage(e), "bad");
     saveBtn.disabled = false;
     delBtn.disabled = !name;
     return;
@@ -1784,7 +1786,7 @@ async function runDoctor() {
       ),
     );
   } catch (e) {
-    list.replaceChildren(el("li", { className: "status-line bad" }, (e as Error).message));
+    list.replaceChildren(el("li", { className: "status-line bad" }, errMessage(e)));
   } finally {
     doctorRunning = false;
     runBtn.disabled = false;
@@ -1797,7 +1799,7 @@ async function boot() {
   try {
     meta = await api<Meta>("meta");
   } catch (e) {
-    $("fleet-count").textContent = (e as Error).message;
+    $("fleet-count").textContent = errMessage(e);
     return;
   }
   syncModeRadios();
@@ -1972,11 +1974,11 @@ async function boot() {
       const r = await api<{ removed: string[] }>("prune", { method: "POST" });
       setStatus("bulk-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "Pruned 0 sessions: nothing archived or cancelled to forget", "good");
     } catch (e) {
-      setStatus("bulk-status", `Prune failed: ${(e as Error).message}`, "bad");
+      setStatus("bulk-status", `Prune failed: ${errMessage(e)}`, "bad");
     }
     } catch (e) {
       console.error("sortie-manager: prune action failed", e);
-      setStatus("bulk-status", `Prune failed: ${(e as Error).message}`, "bad");
+      setStatus("bulk-status", `Prune failed: ${errMessage(e)}`, "bad");
     }
     void refreshFleet();
   });
@@ -2007,16 +2009,16 @@ async function guard(p: Promise<unknown>, statusId?: string) {
   } catch (e) {
     console.error("sortie-manager: action failed", e);
     if (statusId === "doctor-checks") {
-      $("doctor-status").textContent = (e as Error).message;
-      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad" }, (e as Error).message));
+      $("doctor-status").textContent = errMessage(e);
+      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, errMessage(e)));
     }
-    else if (statusId) setStatus(statusId, (e as Error).message, "bad");
+    else if (statusId) setStatus(statusId, errMessage(e), "bad");
   }
 }
 
 void boot().catch((e: unknown) => {
   console.error("sortie-manager: startup failed", e);
-  $("fleet-count").textContent = `startup failed: ${(e as Error).message}`;
+  $("fleet-count").textContent = `startup failed: ${errMessage(e)}`;
 });
 
 function bindDialogKey(dialog: HTMLDialogElement, primaryId: string) {

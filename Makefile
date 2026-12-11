@@ -63,4 +63,4 @@ demo: check-bun
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
 
 shellcheck:
-	bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie && { ! command -v shellcheck >/dev/null 2>&1 || shellcheck scripts/demo-sortie tests/fixtures/fake-sortie; }
+	bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie && { if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/demo-sortie tests/fixtures/fake-sortie; else echo "make shellcheck: shellcheck not installed, skipping shell lint (CI installs 0.10.0-2 and runs it blocking)" >&2; fi; }

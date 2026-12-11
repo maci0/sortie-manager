@@ -52,16 +52,26 @@ type Tab = { tab: HTMLElement; pane: HTMLElement; shown: () => void; dispose: ()
 export class Dock {
   private readonly tabs = new Map<number, Tab>();
   private seq = 0;
+  private readonly root: HTMLElement;
+  private readonly tablist: HTMLElement;
+  private readonly panes: HTMLElement;
+  /** Folds the open tabs down to their tab strip. */
+  private readonly toggle: HTMLButtonElement;
+  /** False in potato mode: terminals use xterm's DOM renderer. */
+  private readonly gpu: () => boolean;
 
   constructor(
-    private readonly root: HTMLElement,
-    private readonly tablist: HTMLElement,
-    private readonly panes: HTMLElement,
-    /** Folds the open tabs down to their tab strip. */
-    private readonly toggle: HTMLButtonElement,
-    /** False in potato mode: terminals use xterm's DOM renderer. */
-    private readonly gpu: () => boolean,
+    root: HTMLElement,
+    tablist: HTMLElement,
+    panes: HTMLElement,
+    toggle: HTMLButtonElement,
+    gpu: () => boolean,
   ) {
+    this.root = root;
+    this.tablist = tablist;
+    this.panes = panes;
+    this.toggle = toggle;
+    this.gpu = gpu;
     loadXtermCss();
     toggle.addEventListener("click", () => this.fold(!root.classList.contains("folded")));
     // APG tabs: arrows/Home/End move focus; Enter/Space activate (a button's native keys).

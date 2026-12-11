@@ -17,7 +17,7 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
-import { currentRequestId, enterRequest, errFields, logLine, requestId, routeOf, withRequestId } from "./log.ts";
+import { currentRequestId, enterRequest, errFields, errMessage, logLine, requestId, routeOf, withRequestId } from "./log.ts";
 import { Registry } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
@@ -492,7 +492,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const secs = (now() - started) / 1000;
       reg.sshEnd("error", secs, kind);
       logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
-      return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
+      return { out: "", err: `ssh probe for ${id} failed: ${errMessage(e)}`, code: -1 };
     } finally {
       const next = sshWaiting.shift(); // hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale
       if (next) next();

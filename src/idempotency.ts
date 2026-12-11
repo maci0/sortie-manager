@@ -13,11 +13,19 @@ type Entry<T> = { hash: string; at: number; promise: Promise<T>; claim?: boolean
 export class DedupLedger<T> {
   private readonly entries = new Map<string, Entry<T>>();
 
+  private readonly ttlMs: number;
+  private readonly maxEntries: number;
+  private readonly now: () => number;
+
   constructor(
-    private readonly ttlMs: number,
-    private readonly maxEntries: number,
-    private readonly now: () => number = () => performance.now(),
-  ) {}
+    ttlMs: number,
+    maxEntries: number,
+    now: () => number = () => performance.now(),
+  ) {
+    this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
+    this.now = now;
+  }
 
   private prune(t: number): void {
     // An in-flight entry joins concurrent duplicates, so it outlives the retention TTL until

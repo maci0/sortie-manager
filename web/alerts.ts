@@ -67,6 +67,7 @@ export function troubles(m: Health, prevOomKills: number | null): Map<string, st
 }
 
 export class Activity {
+  private readonly select: (id: string) => void;
   private prev: FleetEntry[] | null = null;
   private log: Logged[] = [];
   private unseen = 0;
@@ -74,7 +75,8 @@ export class Activity {
   private readonly list = byId<HTMLOListElement>("activity-list");
   private readonly notify = byId<HTMLInputElement>("activity-notify");
 
-  constructor(private readonly select: (id: string) => void) {
+  constructor(select: (id: string) => void) {
+    this.select = select;
     this.toggle.addEventListener("click", () => {
       const open = this.toggle.getAttribute("aria-expanded") !== "true";
       this.toggle.setAttribute("aria-expanded", String(open));

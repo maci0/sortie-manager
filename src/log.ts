@@ -74,6 +74,11 @@ export function requestId(headers: Headers, mint: () => string = () => crypto.ra
   return /^[A-Za-z0-9._-]{1,64}$/.test(inbound) ? inbound : mint();
 }
 
+/** `e` as a displayable message without trusting its shape: Error message, else String(e). */
+export function errMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 export function withRequestId(res: Response, id: string): Response {
   res.headers.set("x-request-id", id);
   return res;
