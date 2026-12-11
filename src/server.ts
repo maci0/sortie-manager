@@ -974,12 +974,25 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // browser history and Referer headers, for no gain — the fragment POST is the login.
         if (req.method === "POST") {
           if (!allowedOrigins.has(req.headers.get("origin") ?? "")) return bad("cross-origin request refused", 403);
+          // Throttle first, no await in between: prune, then refuse while the window is full.
+          // The full-window refusal is the same 401 as a wrong token, so a guesser learns nothing
+          // (not even that the throttle tripped); a success clears the window. Claiming before
+          // `body()` suspends is what makes the cap hold under concurrent guesses: every attempt
+          // is counted before another handler can read the same below-cap length (see below).
+          const cutoff = now() - LOGIN_WINDOW_MS;
+          while (loginFailures.length && loginFailures[0]! < cutoff) loginFailures.shift();
+          if (loginFailures.length >= LOGIN_MAX_FAILURES) {
+            logLine("warn", "login refused", { rid }, undefined, ts);
+            return bad("wrong or missing token", 401);
+          }
+          loginFailures.push(now());
           // Same malformed-body answer as /api: a bad login body is a refused sign-in (401), not an uncaught 500.
           let presented: unknown;
           try {
             presented = ((await body(req)) as { t?: unknown }).t;
           } catch (e) {
             if (e instanceof LaunchError) {
+              // The attempt was already claimed above, so a malformed body stays counted.
               logLine("warn", "login refused", { rid }, undefined, ts);
               return bad("wrong or missing token", 401);
             }
@@ -987,19 +1000,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // handler unlogged to Bun's stack page: name it and answer 503, like fail500.
             return fail500("login body read failed", e, "other");
           }
-          // Throttle: prune failures outside the window, then refuse while the window is full.
-          // The full-window refusal is the same 401 as a wrong token, so a guesser learns nothing
-          // (not even that the throttle tripped); a success clears the window.
-          const cutoff = now() - LOGIN_WINDOW_MS;
-          while (loginFailures.length && loginFailures[0]! < cutoff) loginFailures.shift();
-          if (loginFailures.length >= LOGIN_MAX_FAILURES) {
-            logLine("warn", "login refused", { rid }, undefined, ts);
-            return bad("wrong or missing token", 401);
-          }
           if (typeof presented !== "string" || !timingSafeEqual(digestOf(presented), tokenDigest)) {
             // A refused sign-in is the one auth event an operator needs in the log: a token-guessing
             // burst is otherwise invisible. The presented value is never logged — only that it failed.
-            loginFailures.push(now());
+            // (Already counted at claim time above; no second record.)
             logLine("warn", "login refused", { rid }, undefined, ts);
             return bad("wrong or missing token", 401);
           }

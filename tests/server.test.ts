@@ -129,6 +129,57 @@ test("a burst of refused logins throttles further sign-ins, right token included
   }
 });
 
+test("a concurrent login burst cannot slip past the throttle between its check and its record", async () => {
+  // The throttle check and the failure record must be one synchronous step: if any handler can
+  // suspend (reading its body) between reading "below cap" and recording its failure, a burst of
+  // concurrent guesses all read below-cap and each is evaluated.
+  const probeR = startServer({ ...cfg, port: 0 }, parseSchema(schemaDoc.data), token);
+  const pR = probeR.port;
+  if (pR === undefined) throw new Error("login race test server has no port");
+  await probeR.stop(true);
+  const srv = startServer({ ...cfg, port: pR }, parseSchema(schemaDoc.data), token);
+  try {
+    const bR = `http://127.0.0.1:${pR}`;
+    const slowLogin = (t: string, ms: number) => {
+      const body = JSON.stringify({ t });
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(body.slice(0, 5)));
+          setTimeout(() => {
+            if (cancelled) return; // the throttled refusal cancels the upload stream
+            try {
+              c.enqueue(new TextEncoder().encode(body.slice(5)));
+              c.close();
+            } catch {
+              // Already closed by the refusal's cancel: nothing left to send.
+            }
+          }, ms);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return fetch(`${bR}/login`, { method: "POST", redirect: "manual", headers: { origin: bR, "content-type": "application/json" }, body: stream, duplex: "half" } as RequestInit);
+    };
+    const burst = await Promise.all([
+      ...Array.from({ length: 40 }, (_, i) => slowLogin(`guess-${i}`, 60 + i)),
+      slowLogin(token, 30),
+    ]);
+    const statuses = await Promise.all(
+      burst.map(async (r) => {
+        const s = r.status;
+        const cookie = r.headers.get("set-cookie") !== null;
+        await r.text();
+        return { s, cookie };
+      }),
+    );
+    expect(statuses.every((x) => x.s === 401 && !x.cookie)).toBe(true);
+  } finally {
+    await srv.stop(true);
+  }
+});
+
 test("fragment login: the bare page posts the fragment token; only that exchange sets the cookie", async () => {
   const page = await fetch(`${base}/login`);
   expect(page.status).toBe(200);
