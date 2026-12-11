@@ -2,15 +2,24 @@
 export LC_ALL := C
 export TZ := UTC
 export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
-# Sole bun version source is packageManager in package.json. Fail before installing with any other bun.
+# Sole bun version source is .bun-version (bun/mise/asdf read it natively). package.json
+# packageManager must agree — tests/release.test.ts fails when they drift. No python3/jq
+# needed to read a one-line file. Every bun-running target gates on it via check-bun.
+PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
-PINNED_BUN := $(shell sed -n 's/.*"packageManager": *"bun@\([^"]*\)".*/\1/p' package.json | head -n 1)
+define check_bun_recipe
+@test -n "$(PINNED_BUN)" || { echo "check-bun: .bun-version missing or empty" >&2; exit 2; }
+@test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; see .tool-versions" >&2; exit 2; }
+endef
 
-.PHONY: help install run check verify test test-one typecheck validate demo shellcheck
+.PHONY: help check-bun install run check verify test test-one typecheck validate demo shellcheck
+
+check-bun:
+	$(check_bun_recipe)
 
 help:
 	@printf '%s\n' \
-	  'make install     bun install --frozen-lockfile (pinned by packageManager/.bun-version)' \
+	  'make install     bun install --frozen-lockfile (bun pinned in .bun-version)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests)' \
@@ -21,32 +30,31 @@ help:
 	  'make validate    VNU on web/index.html + web/style.css (needs VNU_JAR and java; see README Develop)' \
 	  'make shellcheck  bash -n on the shell scripts (name only; no shellcheck binary needed)'
 
-install:
-	@test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "install: need bun $(PINNED_BUN) (packageManager), found '$(BUN_VERSION)'; see .tool-versions" >&2; exit 2; }
+install: check-bun
 	bun install --frozen-lockfile
 
-run:
+run: check-bun
 	bun start
 
-check:
+check: check-bun
 	bun run check
 
 verify: check validate
 
-test:
+test: check-bun
 	bun test $(TEST_ARGS)
 
-test-one:
+test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
 	bun test $(FILE)
 
-typecheck:
+typecheck: check-bun
 	bun run typecheck
 
-validate:
+validate: check-bun
 	bun run validate
 
-demo:
+demo: check-bun
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
 
 shellcheck:

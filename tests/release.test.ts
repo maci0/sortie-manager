@@ -31,6 +31,18 @@ test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });
 
+// The bun toolchain pin: .bun-version is the single source the Makefile gates
+// on; packageManager, engines.bun and .tool-versions must agree exactly or a
+// clean install builds/tests under a different bun than the one pinned.
+test("bun pins agree: .bun-version, packageManager, engines, .tool-versions", () => {
+  const pkg = JSON.parse(read("package.json")) as { packageManager?: string; engines?: { bun?: string } };
+  const pinned = read(".bun-version").trim();
+  expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
+  expect(pkg.packageManager).toBe(`bun@${pinned}`);
+  expect(pkg.engines?.bun).toBe(pinned);
+  expect(read(".tool-versions").trim()).toBe(`bun ${pinned}`);
+});
+
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but
 // 2026-12-11 in UTC; the changelog records the UTC date the tag was cut.
 test("changelog release dates descend with the versions (same-day releases share a date)", () => {

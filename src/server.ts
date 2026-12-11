@@ -201,6 +201,9 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
     splitting: true,
   });
   if (!result.success) throw new Error(`page build failed: ${result.logs.map((l) => l.message).join("; ")}`);
+  // Keyed by decoded byte length of the pinned @fontsource woff2 files (web/fonts/*.woff2,
+  // byte-identical to node_modules copies). A size miss after a fontsource bump must fail
+  // the build, not silently ship inline base64: the handler below throws on a miss.
   const fontFiles: Record<number, string> = { 21160: "b612-latin-400-normal.woff2", 13244: "b612-latin-700-normal.woff2", 19048: "b612-mono-latin-400-normal.woff2" };
   const raw = new Map<string, string>();
   for (const out of result.outputs) {
@@ -211,10 +214,12 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
       // @fontsource also ships a woff fallback per face (142 KB inlined base64 no woff2-capable
       // browser ever reads) and web/fonts.css duplicates the same three faces woff2-only:
       // drop both, leaving one woff2-only @font-face per family/weight.
-      text = text.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (m, b64: string) => {
+      text = text.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (_m, b64: string) => {
         const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
-        const file = fontFiles[Math.ceil((b64.length * 3) / 4) - padding];
-        return file ? `url(/fonts/${file})` : m;
+        const size = Math.ceil((b64.length * 3) / 4) - padding;
+        const file = fontFiles[size];
+        if (!file) throw new Error(`page build: inlined woff2 of ${size} bytes has no web/fonts file; update fontFiles in buildPage`);
+        return `url(/fonts/${file})`;
       });
       text = text.replace(/,url\(data:font\/woff;base64,[A-Za-z0-9+/=]+\)format\(woff\)/g, "");
       const seenFaces = new Set<string>();
