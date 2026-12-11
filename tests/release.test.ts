@@ -283,8 +283,8 @@ test("changelog release dates descend with the versions (same-day releases share
 });
 
 // CI is the merge gate, so its own pins are part of the release contract: the
-// runner label must not float (ubuntu-latest moves to the next LTS under the
-// noble-only shellcheck pin and breaks the install), the checkout token must
+// runner label must not float (ubuntu-latest moves to the next LTS and
+// macos-latest moved OS majors under the gate with no commit here), the checkout token must
 // not persist into steps that download and run third-party code, a wedged
 // job must fail in minutes, a superseded push must cancel, and the vnu.jar
 // download must verify its hash and survive a transient reset. Relaxing any
@@ -305,8 +305,7 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // itself carries no curl/hash copy to drift.
   expect(ci).toContain("make fetch-vnu");
   expect(ci).not.toContain("92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191");
-  // Apt lists pruned in-step, step timeouts bounded, bun cache keyed on lockfile.
-  expect(ci).toContain("rm -rf /var/lib/apt/lists/*");
+  // Step timeouts bounded, bun cache keyed on lockfile.
   expect(ci).toContain("timeout-minutes: 5");
   expect(ci).toContain("~/.bun/install/cache");
   expect(ci).toContain("hashFiles('bun.lock')");
@@ -314,13 +313,22 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("bun install --frozen-lockfile");
   expect(ci).toContain("bun run check");
   expect(ci).toContain("bun run validate");
-  expect(ci).toContain("shellcheck=0.10.0-2");
-  // Shellcheck must run on both matrix legs: the macOS job previously had no
-  // install step, so `bun run check` on macOS silently skipped the shell
-  // lint and green-macOS hid what red-Linux caught. The Linux apt pin stays
-  // exact; Homebrew has no exact pin, so the macOS step floats by design.
-  expect(ci).toContain("brew install shellcheck");
-  expect(ci).toContain("if: runner.os == 'macOS'");
+  // Shellcheck 0.10.0 is one sha256-pinned tarball on both legs: the noble
+  // apt pin (0.10.0-2) vanished when its pocket rotated, and the Homebrew
+  // install floated, so the legs linted different versions and either could
+  // break with no commit here. Relaxing to apt/brew again must fail here.
+  // The tarball names are built by the step's OS expression, so pin its two
+  // platform fragments and (load-bearing) both sha256 digests: swapping a
+  // hash or a platform asset fails here, not at download-verify time.
+  expect(ci).toContain("shellcheck-v0.10.0.${{ runner.os == 'Linux' && 'linux.x86_64' || 'darwin.aarch64' }}.tar.xz");
+  expect(ci).toContain("6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87");
+  expect(ci).toContain("bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81");
+  expect(ci).toContain("releases/download/v0.10.0/");
+  expect(ci).toContain("sha256sum -c -");
+  expect(ci).toContain("shasum -a 256 -c -");
+  expect(ci).not.toContain("apt-get");
+  expect(ci).not.toContain("brew install");
+  expect(ci).not.toContain("shellcheck=0.10.0-2");
   // The VNU gate's JVM must not float either: a major-only java-version ("21")
   // resolves to whatever 21.x patch setup-java finds newest at run time, so
   // the checker drifts between runs and from the local JRE with no commit

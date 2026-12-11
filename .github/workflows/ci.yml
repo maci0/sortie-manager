@@ -16,12 +16,10 @@ concurrency:
 jobs:
   check:
     # README claims Linux or macOS server hosts; test both, or the claim is untested.
-    # Pin both runner releases, not the floating latest labels: shellcheck below is
-    # pinned to the noble (24.04) apt version, which the floating label
-    # stops carrying once it moves to the next LTS — install then fails.
-    # macos-latest likewise floats between OS majors (15 to 26 in 2026), moving the
-    # BSD-userland leg under the gate without a commit here; pin macos-26, the arm64
-    # image macos-latest currently resolves to, and bump it deliberately.
+    # Pin both runner releases, not the floating latest labels: a floating label
+    # moves OS majors (ubuntu-latest to the next LTS, macos-latest 15 to 26 in
+    # 2026) under the gate without a commit here. Pin ubuntu-24.04 and macos-26
+    # (the arm64 image macos-latest currently resolves to), bump deliberately.
     strategy:
       fail-fast: false
       matrix:
@@ -46,19 +44,25 @@ jobs:
         with:
           bun-version-file: .bun-version
       - name: Install shellcheck
-        if: runner.os == 'Linux'
+        if: runner.os != 'Windows'
         timeout-minutes: 5
-        # Lists are pruned in the same step (the runner discards them, and a
-        # stale pin install against shipped lists is the failure this avoids).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck=0.10.0-2 && sudo rm -rf /var/lib/apt/lists/*
-      - name: Install shellcheck (macOS)
-        if: runner.os == 'macOS'
-        timeout-minutes: 5
-        # Homebrew has no exact-version pin, so the macOS leg floats to the
-        # current shellcheck release (recorded here, not hidden): both legs
-        # now lint, where macOS previously skipped the install entirely and
-        # `bun run check` silently skipped shell lint on that OS.
-        run: brew install shellcheck
+        # One pinned 0.10.0 tarball on both legs, sha256-checked like
+        # vnu.jar below: the old Linux leg pinned the noble apt build
+        # (0.10.0-2, gone once its pocket rotates) and the macOS leg floated
+        # on Homebrew, so the two legs linted different shellcheck versions
+        # and either could break or drift with no commit here. Bump the
+        # version and both hashes together.
+        env:
+          SHELLCHECK_TARBALL: shellcheck-v0.10.0.${{ runner.os == 'Linux' && 'linux.x86_64' || 'darwin.aarch64' }}.tar.xz
+          SHELLCHECK_SHA256: ${{ runner.os == 'Linux' && '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87' || 'bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81' }}
+        run: |
+          curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors "https://github.com/koalaman/shellcheck/releases/download/v0.10.0/$SHELLCHECK_TARBALL" -o "$RUNNER_TEMP/$SHELLCHECK_TARBALL"
+          if command -v sha256sum >/dev/null 2>&1; then echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | sha256sum -c -; else echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | shasum -a 256 -c -; fi
+          tar -xJf "$RUNNER_TEMP/$SHELLCHECK_TARBALL" -C "$RUNNER_TEMP"
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$HOME/.local/bin/shellcheck"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          shellcheck --version
       - name: Install vnu.jar
         timeout-minutes: 5
         # One fetch everywhere: Makefile fetch-vnu owns the URL, retries and

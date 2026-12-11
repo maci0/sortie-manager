@@ -83,6 +83,10 @@ cut on this tree without moving these entries under that new heading.
   (`trustedDependencies: []` in `package.json`, recorded in `bun.lock`), the
   registry is pinned in-tree (`bunfig.toml`), and `bun run check` now runs
   `bun audit`. No dependency versions changed.
+- CI shellcheck is one sha256-pinned 0.10.0 tarball on both legs instead of
+  the noble apt pin (`0.10.0-2`, gone once its pocket rotates) on Linux and
+  a floating Homebrew install on macOS, so both legs lint the same version
+  and neither can break with no commit here.
 
 ## [0.4.0] - 2026-12-11
 
