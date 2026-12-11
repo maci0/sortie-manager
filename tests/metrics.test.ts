@@ -19,6 +19,9 @@ test("the in-place sample scan decides exactly what the full parse decides", () 
   expect(render1('x{a="-uuser:hunter2"} 5\n')).not.toContain("hunter2");
   expect(render1('x{a="1",a="2"} 5\n', { machine: "m" })).toBe("");
   expect(render1('x{a="1"} 5 1.5\n', { machine: "m" })).toBe("");
+  // A colon is valid inside a sample name (Prometheus allows it): `x:foo` renders on
+  // both paths, never as a bare `x` with the `:foo` tail dropped by the fast scan.
+  expect(render1('x:foo{a="1"} 5\n', { machine: "m" })).toContain('x:foo{machine="m",a="1"} 5');
 });
 
 // Trimmed gauntlet scrape format.

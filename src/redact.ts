@@ -41,7 +41,7 @@ const SECRET_BARE = /(?:\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,255
  * Prefilter: most remote lines carry no credential shape, so skip all scans on those.
  * Every alternative must subsume its pattern: SECRET_CURL_USER also matches the attached
  * `-uuser:pass` spelling, so the hint is `-u` after whitespace/start, not `-u` + space/end.
- * Bare credential prefixes (`ghp_`, `sk-`, …) carry no name word, so they are hinted too.
+ * Bare credential prefixes (`ghp_`, `gho_`, …, `sk-`, …) carry no name word, so they are hinted too: every `SECRET_BARE` prefix must have a hint alternative or its line skips the scans and leaks whole.
  */
 const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
 

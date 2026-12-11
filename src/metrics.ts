@@ -38,7 +38,7 @@ const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)
 /** Prometheus sample value (float, ±Inf or NaN). */
 const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
 const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/;
-/** A NAME starting at `pos` when the line opens with one; see fastSeries. */
+/** A NAME starting at `pos` when the line opens with one; see fastSeries. Same language as SAMPLE's name (`[a-zA-Z_:][a-zA-Z0-9_:]*`: a colon is valid inside a name). */
 const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
 /** A label name at `pos`; see fastSeries. */
 const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;

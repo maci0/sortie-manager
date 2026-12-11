@@ -272,6 +272,9 @@ test("non-decimal and empty remote fields are malformed, not hex or zero counter
   ]);
   expect([...pidsOf("12  5 1000 10 A").entries()]).toEqual([[12, { ticks: 5, start: 1000, rssPages: 10, comm: "A" }]]);
   expect([...pidsOf("12 0x10 0 1000 10 A").entries()]).toEqual([[12, { ticks: 0, start: 1000, rssPages: 10, comm: "A" }]]);
+  // A negative or fractional pid is a malformed row, dropped — never a killable `top` row.
+  expect([...pidsOf("-5 5 5 1000 10 A\n7 0 0 1000 10 B").entries()]).toEqual([[7, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }]]);
+  expect([...pidsOf("1.5 5 5 1000 10 A\n7 0 0 1000 10 B").entries()]).toEqual([[7, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }]]);
 });
 
 test("negative cpu fields, ctxt reads, and pid rows are malformed readings, never fabricated percentages or pids", () => {
