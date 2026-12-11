@@ -321,6 +321,16 @@ async function mountGraphics() {
   if (mode() === "auto") mountPotato(topoHost, scopeHost);
   if (mode() === "auto") {
     try {
+      // The GPU chunk is the largest lazy transfer (~209 KB brotli); potato already
+      // painted, so fetch it at idle instead of competing with the fleet poll and
+      // font/CSS downloads for the first interactive moment. Fallback timers keep
+      // it arriving in browsers without requestIdleCallback (timeout caps the wait).
+      await new Promise<void>((done) => {
+        const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+        if (ric) ric.call(window, done, { timeout: 2000 });
+        else setTimeout(done, 0);
+      });
+      if (gen !== graphicsGen) return;
       const gpu = await import("./viz/gpu.ts");
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
