@@ -39,6 +39,11 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
     expect(() => launchArgv({ dir, backend: "ssh", host: "a\u00ADb", profile: "shell" }, s)).toThrow("control or invisible characters"); // soft hyphen
     // ZWJ/ZWNJ stay allowed: scripts that need them inside a word are not controls.
     expect(launchArgv({ dir, profile: "shell", message: "a\u200db" }, s).argv.join(" ")).toContain("a\u200db");
+    // At a host's edge ZWJ/ZWNJ join nothing and render as nothing, so the shown host would
+    // differ from the host sortie receives; interior ones stay.
+    expect(() => launchArgv({ dir, backend: "ssh", host: "\u200dbox.example", profile: "shell" }, s)).toThrow("zero-width joiner");
+    expect(() => launchArgv({ dir, backend: "ssh", host: "box.example\u200c", profile: "shell" }, s)).toThrow("zero-width joiner");
+    expect(launchArgv({ dir, backend: "ssh", host: "bo\u200dx.example", profile: "shell" }, s).argv.join(" ")).toContain("bo\u200dx.example");
     expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");
     expect(() => launchArgv(null, s)).toThrow("JSON object");
   }

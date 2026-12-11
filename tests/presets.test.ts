@@ -93,6 +93,16 @@ test("invisible or lone-surrogate preset names are refused: they render as anoth
   expect(() => savePreset([], "a\u200bb", form)).toThrow("preset name");
   expect(parsePresets(JSON.stringify([{ name: "a\u200bb", form }]))).toEqual([]);
   expect(validName("a\u200db")).toBe(true); // ZWJ inside a word stays allowed
+  expect(validName("a\u200cb")).toBe(true); // ZWNJ inside a word stays allowed
+});
+
+test("ZWJ/ZWNJ at a preset name's edge are refused: they join nothing and render as nothing", () => {
+  // Interior ZWJ/ZWNJ stay (scripts need them), but at either edge they are invisible, so
+  // "\u200Dabc" would read as "abc" while staying a distinct stored identity.
+  for (const bad of ["\u200dabc", "abc\u200d", "\u200cabc", "abc\u200c", "\u200d"]) expect(validName(bad)).toBe(false);
+  expect(() => savePreset([], "\u200dabc", form)).toThrow("preset name");
+  expect(parsePresets(JSON.stringify([{ name: "\u200dabc", form }]))).toEqual([]);
+  expect(parsePresets(JSON.stringify([{ name: "abc\u200c", form }]))).toEqual([]);
 });
 
 test("a blank or padded name is refused", () => {

@@ -99,7 +99,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // lower- or mixed-case spelling (`sortie_manager_port=9999` in a hand-written
     // .env) matches no known key above and would otherwise be silently ignored
     // while the server runs on defaults the operator thinks they overrode.
-    if (!k.startsWith("SORTIE_MANAGER_") && k.toUpperCase().startsWith("SORTIE_MANAGER_") && trimmed(env[k]) !== undefined) {
+    // Fold the Turkish dotted capital İ (U+0130, and its NFC composition from I + U+0307) and
+    // the dotless ı to I before uppercasing: `toUpperCase()` maps ı to I but leaves İ as itself,
+    // so `SORTİE_MANAGER_PORT=9999` would otherwise match neither branch and silently run on
+    // defaults. NFC first so the decomposed spelling folds the same way.
+    const foldedKey = k.normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
+    if (!k.startsWith("SORTIE_MANAGER_") && foldedKey.startsWith("SORTIE_MANAGER_") && trimmed(env[k]) !== undefined) {
       throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort().join(", ")}; variable names are case-sensitive)`);
     }
   }

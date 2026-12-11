@@ -106,6 +106,10 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
   if (host !== undefined) {
     if (backend !== "ssh") throw new LaunchError("host applies to the ssh backend only");
     if (/\s/.test(host)) throw new LaunchError("host must not contain spaces");
+    // ZWJ/ZWNJ are allowed inside a value (scripts that need them), but at a host's edge they
+    // join nothing and render as nothing: a leading one shows as no host at all while sortie
+    // receives a different host string. Interior ones stay.
+    if (host.startsWith("\u200C") || host.startsWith("\u200D") || host.endsWith("\u200C") || host.endsWith("\u200D")) throw new LaunchError("host must not start or end with a zero-width joiner");
     argv.push(`--host=${host}`);
   }
   if (backend === "ssh" && host === undefined) throw new LaunchError("the ssh backend needs a host");

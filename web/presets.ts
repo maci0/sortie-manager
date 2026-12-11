@@ -48,6 +48,10 @@ function hasInvisibleOrLone(name: string): boolean {
 export function validName(name: string): boolean {
   // Length counts code points, not UTF-16 units: an astral character is one character.
   const n = [...name.normalize("NFC")].length;
+  // ZWJ/ZWNJ are allowed inside a word for scripts that need them, but at either edge they
+  // join nothing, render as nothing, and make visibly identical names distinct stored values:
+  // `"\u200Dabc"` and `"abc"` would coexist. Trimming cannot catch them (not whitespace).
+  if (name.startsWith("\u200C") || name.startsWith("\u200D") || name.endsWith("\u200C") || name.endsWith("\u200D")) return false;
   return name.trim() === name && n > 0 && n <= MAX_PRESET_NAME && !hasInvisibleOrLone(name);
 }
 

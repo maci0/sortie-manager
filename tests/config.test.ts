@@ -107,6 +107,16 @@ test("loadConfig rejects a case-variant of a known key instead of silently ignor
   expect(loadConfig({ sortie_manager_port: undefined }).port).toBe(7777);
 });
 
+test("loadConfig rejects a Turkish-İ case-variant of a known key instead of silently ignoring it", () => {
+  // `toUpperCase()` maps ı to I but leaves İ (U+0130) as itself, so a key spelled with
+  // Turkish dotted capitals (`SORTİE_MANAGER_PORT=9999`, precomposed or I + U+0307)
+  // matched neither the exact prefix nor the uppercase fold and ran on defaults.
+  for (const k of ["SORT\u0130E_MANAGER_PORT", "SORTI\u0307E_MANAGER_PORT", "sort\u0131e_manager_port"]) {
+    expect(() => loadConfig({ [k]: "9999" })).toThrow("is not a known configuration variable");
+  }
+  expect(loadConfig({ "SORT\u0130E_MANAGER_PORT": "  " }).port).toBe(7777);
+});
+
 test("loadConfig validates XDG_CONFIG_HOME only when the default profiles dir uses it", () => {
   expect(loadConfig({ XDG_CONFIG_HOME: "relative", SORTIE_MANAGER_PROFILES_DIR: "/abs/profiles" }).profilesDir).toBe("/abs/profiles");
   expect(() => loadConfig({ XDG_CONFIG_HOME: "relative" })).toThrow("XDG_CONFIG_HOME must be an absolute path");
