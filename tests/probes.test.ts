@@ -199,6 +199,8 @@ test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordi
   expect(redact("curl -u admin:hunter2 https://internal/")).toBe("curl -u admin:[redacted] https://internal/");
   // The attached and long spellings of the same curl credential carry the same password.
   expect(redact("curl -uadmin:hunter2 https://internal/")).toBe("curl -uadmin:[redacted] https://internal/");
+  // The attached spelling at line start (not after a space) takes the same path.
+  expect(redact("-uadmin:hunter2 run")).toBe("-uadmin:[redacted] run");
   expect(redact("curl --user admin:hunter2 https://internal/")).toBe("curl --user admin:[redacted] https://internal/");
   expect(redact("curl --user=admin:hunter2 https://internal/")).toBe("curl --user=admin:[redacted] https://internal/");
   expect(redact("-u admin:hunter2 run")).toBe("-u admin:[redacted] run");

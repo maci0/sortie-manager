@@ -3,6 +3,24 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 
+test("the in-place sample scan decides exactly what the full parse decides", () => {
+  // fastSeries must accept precisely SAMPLE's language and render precisely the slow
+  // path's series: a separator is required, braces always render, and CR/NUL take the
+  // escaping path instead of leaking raw into the fleet page.
+  const render1 = (text: string, labels: Record<string, string> = {}) => {
+    const page: Page = new Map();
+    addPage(page, text, labels);
+    return render(page);
+  };
+  expect(render1('x{a="1"}5\n', { machine: "m" })).toBe("");
+  expect(render1('x{a="a\rb"} 5\n', { machine: "m" })).toBe('# TYPE x untyped\nx{machine="m",a="a\\rb"} 5\n');
+  expect(render1('x{a="a\x00b"} 5\n', { machine: "m" })).toBe('# TYPE x untyped\nx{machine="m",a="a\\\\b"} 5\n');
+  expect(render1("x 5\n")).toBe("# TYPE x untyped\nx{} 5\n");
+  expect(render1('x{a="-uuser:hunter2"} 5\n')).not.toContain("hunter2");
+  expect(render1('x{a="1",a="2"} 5\n', { machine: "m" })).toBe("");
+  expect(render1('x{a="1"} 5 1.5\n', { machine: "m" })).toBe("");
+});
+
 // Trimmed gauntlet scrape format.
 const machineA = `# HELP gauntlet_tokens_total Tokens the review agents reported.
 # TYPE gauntlet_tokens_total counter

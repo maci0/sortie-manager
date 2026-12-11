@@ -64,8 +64,12 @@ const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
  */
 const SECRET_JSON = /("(?:[\w-]*(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]*)"\s*:\s*")(?:[^"\\]|\\.)*(")/gi;
 
-/** Prefilter: most remote lines carry no credential shape, so skip all eight scans on those. */
-const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u(?:\s|$)/i;
+/**
+ * Prefilter: most remote lines carry no credential shape, so skip all eight scans on those.
+ * Every alternative must subsume its pattern: SECRET_CURL_USER also matches the attached
+ * `-uuser:pass` spelling, so the hint is `-u` after whitespace/start, not `-u` + space/end.
+ */
+const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u/i;
 
 /** Redact credential values before displaying process command lines and run logs. */
 export function redact(line: string): string {

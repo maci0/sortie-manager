@@ -42,9 +42,14 @@ const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/;
 const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
 /** A label name at `pos`; see fastSeries. */
 const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
-/** Label values needing the full parseSample path (unescape+escapeLabel), not the verbatim scan.
- * A credential-shaped value (`--api-key=x`) also needs it: verbatim would leak past redact. */
-const NEEDS_REESCAPE = /\\|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u(?:\s|$)/iu;
+/**
+ * Label values needing the full parseSample path (unescape+escapeLabel), not the verbatim scan.
+ * A credential-shaped value (`--api-key=x`) also needs it: verbatim would leak past redact.
+ * `\r` and NUL need it too: escapeLabel renders CR as `\r` and folds a literal NUL to `\`
+ * (the unescape placeholder), so copying them verbatim would emit raw control bytes the
+ * slow path never emits. The `-u` hint subsumes the attached `-uuser:pass` spelling.
+ */
+const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
 const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[ \t]+-?\d+)?$/y;
 
@@ -91,14 +96,18 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
       return null;
     }
   }
+  // SAMPLE requires separator whitespace before the value: `x{a="1"}5` is no sample.
+  const sepStart = pos;
   while (line[pos] === " " || line[pos] === "\t") pos++;
+  if (pos === sepStart) return null;
   VALUE_AT.lastIndex = pos;
   const vt = VALUE_AT.exec(line)?.[0];
   if (!vt || VALUE_AT.lastIndex !== line.length) return null;
   const cut = Math.max(vt.lastIndexOf(" "), vt.lastIndexOf("\t"));
   const value = cut >= 0 ? vt.slice(0, cut) : vt;
   const ts = cut >= 0 ? vt.slice(cut) : "";
-  const series = extra.length || own.length ? `${name}{${[...extra, ...own].join(",")}}` : name;
+  // The slow path always renders braces (`x{...}`), even with no labels at all.
+  const series = `${name}{${[...extra, ...own].join(",")}}`;
   return { series, value, ts };
 }
 
