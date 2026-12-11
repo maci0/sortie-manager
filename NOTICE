@@ -30,10 +30,11 @@ Production dependencies (bundled or served as-is):
   (https://github.com/polarsys/b612). Bundled through the `@fontsource`
   stylesheets imported in `web/app.ts`.
 
-- Distro marks in `web/app.ts`: 14 SVG paths and brand colours copied
+- Distro marks in `web/distro.ts`: 14 SVG paths copied
   from Simple Icons 16.40.0 (Ubuntu, Debian, Fedora, Arch Linux, Alpine
   Linux, NixOS, Rocky Linux, AlmaLinux, CentOS, openSUSE, SUSE, Red Hat,
-  Gentoo and the Linux fallback). Simple Icons is CC0-1.0 — the icons
+  Gentoo and the Linux fallback), drawn in this page's `--dim` colour.
+  Simple Icons is CC0-1.0 — the icons
   are dedicated to the public domain, so no attribution is required;
   this note records the origin anyway. The `simple-icons` package is
   no longer a dependency: only these 14 of its 3,477 icons were used.

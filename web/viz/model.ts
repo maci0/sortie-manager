@@ -18,7 +18,10 @@ export function lampOf(machine: string): Lamp {
   }
 }
 
-/** Same values as the `--night` etc. custom properties in web/style.css; keep them in step. */
+/** Same values as the `--night` etc. custom properties in web/style.css; keep them in step.
+ *  Magenta is reserved for the selected machine and the primary key: series colours are
+ *  `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace), so a magenta
+ *  or amber trace cannot be mistaken for the selected route or a caution. */
 export const COLORS = {
   night: "#0a1424",
   panel: "#12203a",
@@ -33,6 +36,8 @@ export const COLORS = {
   red: "#ff6b6b",
   green: "#5ad98f",
   idle: "#7189a5",
+  trace: "#4fd8e8",
+  trace2: "#d7e2f0",
 } as const;
 
 /** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { breakdown, head } from "../web/dashboard.ts";
 
 const fleet = [
@@ -23,4 +24,10 @@ test("head keeps the first rows and counts what it left out", () => {
   const rows = breakdown(fleet, (i) => i.backend);
   expect(head(rows, 1)).toEqual({ shown: [rows[0]!], restGroups: 2, restMachines: 3 });
   expect(head(rows, 9)).toEqual({ shown: rows, restGroups: 0, restMachines: 0 });
+});
+
+test("distro marks carry no foreign brand colour", () => {
+  const src = readFileSync("web/distro.ts", "utf8");
+  expect(src).not.toMatch(/hex:/);
+  expect(src).toContain("var(--dim)");
 });

@@ -420,11 +420,11 @@ function hoverTopology(e: MouseEvent) {
 
 function drawScope() {
   const s = (label: string, color: string, values: (number | null)[]): Series => ({ label, color, values: pad(values) });
-  const net = [s("in", COLORS.cyan, hist.rx), s("out", COLORS.magenta, hist.tx)];
-  const disk = [s("read", COLORS.cyan, hist.rd), s("write", COLORS.amber, hist.wr)];
+  const net = [s("in", COLORS.trace, hist.rx), s("out", COLORS.trace2, hist.tx)];
+  const disk = [s("read", COLORS.trace, hist.rd), s("write", COLORS.trace2, hist.wr)];
   const charts: Chart[] = [
-    { key: "cpu", max: 100, series: [s("busy", COLORS.cyan, hist.cpu), s("iowait", COLORS.amber, hist.iowait)] },
-    { key: "mem", max: 100, series: [s("used", COLORS.magenta, hist.mem)] },
+    { key: "cpu", max: 100, series: [s("busy", COLORS.trace, hist.cpu), s("iowait", COLORS.trace2, hist.iowait)] },
+    { key: "mem", max: 100, series: [s("used", COLORS.trace, hist.mem)] },
     { key: "net", max: autoscale(net, NET_FLOOR_BPS), series: net },
     { key: "disk", max: autoscale(disk, DISK_FLOOR_BPS), series: disk },
   ];
@@ -596,7 +596,7 @@ function renderFleet() {
   const focusIsCheckbox = focusEl?.getAttribute("type") === "checkbox";
   const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id ?? (focusIsCheckbox ? focusEl?.parentElement?.querySelector<HTMLElement>(".pick")?.dataset.id : undefined);
   const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
-  const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : "No machines. Launch one to start.");
+  const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : "sortie ls returned no machines. Launch one to start.");
   if (items.length) {
     const clearFilter = el("button", { type: "button", className: "mini" }, "Clear filter");
     clearFilter.addEventListener("click", () => {
@@ -734,7 +734,7 @@ function renderDashboard() {
       (i) => since(i.created),
       "Every running gauntlet machine has a review in flight or recent tokens.",
     ),
-    machineCard("Longest running", oldest, (i) => since(i.created), "No machines."),
+    machineCard("Longest running", oldest, (i) => since(i.created), "sortie ls returned no machines."),
     wallCard(),
   );
 }

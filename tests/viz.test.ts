@@ -54,15 +54,29 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
     ["--magenta", COLORS.magenta],
     ["--amber", COLORS.amber],
     ["--red", COLORS.red],
+    ["--idle", COLORS.idle],
     ["--green", COLORS.green],
     ["--green", LAMP_COLOR.running],
     ["--amber", LAMP_COLOR.caution],
     ["--red", LAMP_COLOR.failed],
   ];
   for (const [name, hex] of pairs) expect(vars.get(name), name).toBe(hex.toLowerCase());
-  expect(css).toContain(`.lamp.idle { background: ${COLORS.idle}; }`);
+  expect(css).toContain(`.lamp.idle { background: var(--idle); }`);
+  expect(css).toContain(`.stack .idle { background: var(--idle); }`);
+  expect(css).not.toContain(`background: ${COLORS.idle};`);
+  expect(css).not.toMatch(/#fff\b/);
+  expect(COLORS.trace).toBe(COLORS.cyan);
+  expect(COLORS.trace2).toBe(COLORS.text);
   expect(vars.get("--selection")).toBe(COLORS.selection.toLowerCase());
   expect(vars.get("--grid")).toBe(COLORS.grid.toLowerCase());
+});
+
+test("scope series use the trace colours, never the state or selection colours", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  const drawScope = app.slice(app.indexOf("function drawScope"), app.indexOf("const GROUPINGS"));
+  expect(drawScope).toContain("COLORS.trace");
+  expect(drawScope).toContain("COLORS.trace2");
+  expect(drawScope).not.toMatch(/COLORS\.(magenta|amber|red|green)/);
 });
 
 test("chartScale rejects non-finite and non-positive maxima so a bad max cannot invert a trace", () => {

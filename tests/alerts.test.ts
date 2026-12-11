@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { attentionLines, describe, diffFleet, fleetTitle, needsAttention, type FleetEntry, troubles } from "../web/alerts.ts";
 
 const m = (id: string, machine: string): FleetEntry => ({ id, name: `repo-${id}`, machine });
@@ -49,6 +50,12 @@ test("up to three attention events toast one each; a larger burst collapses into
   const ids = ["a", "b", "c", "d", "e"];
   const burst = diffFleet(ids.map((id) => m(id, "running")), ids.map((id, n) => m(id, n ? "failed" : "finished")));
   expect(attentionLines(burst)).toEqual(["5 machines need attention, 4 failed"]);
+});
+
+test("empty fleet copy names its source, not a bare greeting", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  expect(app).toContain("sortie ls returned no machines");
+  expect(app).not.toContain('"No machines.');
 });
 
 test("the title counts failed machines", () => {
