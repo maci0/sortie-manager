@@ -219,3 +219,29 @@ test("the ETag follows the bytes, not the buffer: equal bytes in a fresh buffer 
   expect(reval.headers.get("etag")).not.toBe(etag);
   expect(await gunzip(new Uint8Array(await reval.arrayBuffer()))).toBe(new TextDecoder().decode(other));
 });
+
+// The fleet list is the first useful paint, so the head preloads /api/sessions beside
+// meta: boot first poll reuses it instead of waiting for the entry chunk to parse before
+// the request starts. Reuse needs the bodyless-GET shape pinned above, and the server
+// answers concurrent asks from one 15 s ls flight, so preload + first poll never run
+// sortie twice. Pin those facts.
+test("the head preloads the first fleet poll, reusing the bodyless-GET shape", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
+  expect(src).toContain(String.raw`api<{ items: Item[] }>("sessions")`);
+  const { buildPage } = await import("../src/page.ts");
+  const built = await buildPage();
+  expect(built.html).toContain(String.raw`<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">`);
+});
+
+// Telemetry samples keep arriving over the stats stream while the tab is hidden, but
+// rebuilding cores/tables/charts per sample unseen is main-thread waste. Defer the
+// visible redraw to the newest pending sample on return; trouble notices still fire
+// per sample while hidden. Pin the deferral wiring in the entry.
+test("hidden-tab telemetry defers the redraw, not the samples or notices", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
+  expect(src).toContain("if (document.hidden) {");
+  expect(src).toContain("pendingSample = m;");
+  expect(src).toContain("if (pendingSample) {");
+});

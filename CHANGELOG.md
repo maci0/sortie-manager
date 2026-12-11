@@ -141,6 +141,7 @@ also change this file in the same commit (enforced by
   conflict) and still excludes `noPropertyAccessFromIndexSignature`, which
   the tree does not pass (254 errors), and the fold uses strict null checks.
   No runtime behaviour changes.
+- The head preloads the first fleet poll (`/api/sessions`) beside meta, so the fleet list starts downloading with the HTML instead of waiting for the entry chunk to parse; and telemetry samples arriving while the tab is hidden no longer rebuild the detail DOM per sample, their redraw deferred to the return. No payload, timing or visible value changes.
 - Sortie JSON responses are credential-redacted before they reach the browser (doctor reports, launch-copy results, and every `fromSortie` success: sessions list/status, pull, rm, prune), and document/login responses carry `object-src 'none'` plus a `Permissions-Policy` denying camera/microphone/geolocation/payment/usb/serial/bluetooth (the login page's relaxed CSP gains `connect-src 'self'`). Before: a credential sortie printed in a failed-check message or launch result was served verbatim, and the headers left plugin embedding and powerful features to browser defaults. After: every string in those payloads passes the same `redactDeep`/`redact` walk as probe/journal/scrape lines, and the headers name the denial explicitly. Consumers must tolerate `[redacted]` in place of a credential-shaped value in doctor/launch/session payloads.
 
 - Gauntlet `byAgent` maps now serialize in agent-name order on the wire

@@ -1175,6 +1175,7 @@ function select(id: string, focusDetail = false) {
 }
 
 function deselect() {
+  pendingSample = null;
   statsWS?.close();
   if (probeTimer) clearInterval(probeTimer);
   selected = null;
@@ -1190,6 +1191,7 @@ function deselect() {
 }
 
 function watchStats(id: string) {
+  pendingSample = null;
   statsWS?.close();
   resetHistory();
   drawScope();
@@ -1253,6 +1255,27 @@ function renderInfo(i: Info) {
 }
 
 /** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
+/** Newest sample received while the tab was hidden; its visible redraw waits for the tab to return. */
+let pendingSample: Metrics | null = null;
+
+/** Folds one sample into the chart history and the network peak the topology activity reads. */
+function pushSample(m: Metrics) {
+  const memPct = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB) ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100)) : null;
+  push(hist.cpu, m.cpuPct);
+  push(hist.iowait, m.iowaitPct);
+  push(hist.mem, memPct);
+  push(hist.rx, m.netRxBps);
+  push(hist.tx, m.netTxBps);
+  push(hist.rd, m.diskReadBps);
+  push(hist.wr, m.diskWriteBps);
+  let peak = NET_FLOOR_BPS;
+  for (const v of hist.rx) if (v !== null && v > peak) peak = v;
+  for (const v of hist.tx) if (v !== null && v > peak) peak = v;
+  netPeak = peak;
+}
+
+/** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
+
 function meter(fraction: number): HTMLElement {
   const f = Number.isFinite(fraction) ? fraction : 0;
   return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
@@ -1326,23 +1349,22 @@ function refocus(before: HTMLElement | null, container: HTMLElement): void {
   container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus();
 }
 
-function renderMetrics(m: Metrics) {
+function renderMetrics(m: Metrics, counted = false) {
+  // A hidden tab still receives every sample over the stats stream, but nobody
+  // sees the DOM rebuilds. Keep the history (and the trouble notices) current
+  // and remember only the newest sample; the visible redraw lands when the
+  // tab returns, instead of rebuilding cores/tables/charts per sample unseen.
+  if (document.hidden) {
+    pendingSample = m;
+    reportTroubles(m);
+    pushSample(m);
+    return;
+  }
+  pendingSample = null;
   const statsFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  reportTroubles(m);
+  if (!counted) reportTroubles(m);
   $("telemetry-state").textContent = meta ? `live, every ${meta.intervalS}s` : "live";
-  const memPct = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB) ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100)) : null;
-  push(hist.cpu, m.cpuPct);
-  push(hist.iowait, m.iowaitPct);
-  push(hist.mem, memPct);
-  push(hist.rx, m.netRxBps);
-  push(hist.tx, m.netTxBps);
-  push(hist.rd, m.diskReadBps);
-  push(hist.wr, m.diskWriteBps);
-  // Loop max over both rings: spread copies 300 slots and a filter array per sample, and would overflow on a longer history.
-  let peak = NET_FLOOR_BPS;
-  for (const v of hist.rx) if (v !== null && v > peak) peak = v;
-  for (const v of hist.tx) if (v !== null && v > peak) peak = v;
-  netPeak = peak;
+  if (!counted) pushSample(m);
   $("v-cpu").textContent = `${pct(m.cpuPct)} busy, ${pct(m.iowaitPct)} iowait, ${pct(m.stealPct)} steal`;
   $("v-mem").textContent = `${kib(m.memUsedKiB)} of ${kib(m.memTotalKiB)}, cache ${kib(m.memCachedKiB)}, swap ${kib(m.swapUsedKiB)}`;
   $("v-net").textContent = `in ${bytes(m.netRxBps, "/s")}, out ${bytes(m.netTxBps, "/s")}, TCP ${m.tcpInUse ?? na}`;
@@ -2049,7 +2071,7 @@ async function runDoctor() {
 async function boot() {
   // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
   activity = new Activity(select, () => serverClock.now(Date.now(), performance.now()));
-  // Meta and the fleet fetch in parallel: the head preloads meta, but boot used to await it before
+  // Meta and the fleet fetch in parallel: the head preloads both, but boot used to await meta before
   // the first sessions poll below, waterfalling the fleet behind a response it does not need.
   // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that
   // read meta await this promise first. A failed meta is fatal only here: no later poll refetches
@@ -2307,6 +2329,12 @@ async function boot() {
   }, GAUNTLET_POLL_MS);
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) return;
+    // Redraw the newest sample that arrived unseen; its history is already folded in.
+    if (pendingSample) {
+      const sample = pendingSample;
+      pendingSample = null;
+      renderMetrics(sample, true);
+    }
     void refreshFleet();
     void refreshGauntlet();
     const curProfile = selected ? current()?.profile : undefined;

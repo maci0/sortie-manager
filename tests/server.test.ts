@@ -1037,6 +1037,9 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   // prefetch: `as="fetch"` is only valid on preload).
   expect(html).toContain(`<link rel="modulepreload" href="/${entry}" fetchpriority="high">`);
   expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="high">');
+  // The first fleet poll preloads beside meta, so the list need not wait for the entry
+  // chunk to parse before its request starts; boot reuses it as a bodyless GET.
+  expect(html).toContain('<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">');
   expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
   const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => m[1]!);
   expect(preloadFonts.length).toBe(3);
