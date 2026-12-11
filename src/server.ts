@@ -399,8 +399,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (readings.size > MAX_FLEET_IDS) for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
       const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape");
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
+      // The reading is stamped when the probe answered, not when its make() started: the counter was
+      // read remotely during the probe, after any queue wait in sshProbe, and ratePerS divides the
+      // counter gain by the span between stamps, so a start stamp understates/overstates the span
+      // by the variable queue-plus-probe latency (up to the 60 s probe deadline against a 60 s span).
       if (current()) {
-        const next = addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
+        const next = addReading(readings.get(id) ?? [], now(), code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
         if (next.length) readings.set(id, next);
         else readings.delete(id);
       }

@@ -42,6 +42,49 @@ const probes = (needle: string) =>
 const journalProbes = () => probes("@@journal");
 const scrapeProbes = () => probes("/metrics");
 
+test("a token reading is stamped when its scrape answers, not when the scrape started", async () => {
+  // A wrapper whose /metrics answer takes real time, so the test can move the
+  // injected clock while a scrape is in flight (the queue-plus-probe latency a
+  // live fleet scrape waits through). The live rate divides the counter gain by
+  // the span between reading stamps, so a start stamp misstates that span by the
+  // latency. Timeline on the injected clock (scrape TTL 10 s, rate span 60 s):
+  // scrape 1 starts at T and answers at T+9 s; scrape 2 starts at T+10 s and
+  // answers at T+70 s. Completion stamps span 61 s, so the constant counter reads
+  // a 0 live rate; start stamps span only 10 s and would read no rate at all.
+  const slowLog = join(scratch, "slow-calls.log");
+  writeFileSync(slowLog, "");
+  const slowWrapper = join(scratch, "fake-sortie-slow");
+  writeFileSync(
+    slowWrapper,
+    `#!/bin/sh\necho "$@" >> "${slowLog}"\ncase "$*" in *"/metrics"*) sleep 0.5 ;; esac\nexec "${fake}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  let slowNow = Date.parse("2026-12-11T13:40:00Z");
+  const slowCfg = { port: 0, sortie: slowWrapper, intervalS: 2, profilesDir: join(scratch, "profiles"), now: () => slowNow };
+  const slowProbe = startServer(slowCfg, schema, token);
+  const slowPort = slowProbe.port;
+  if (slowPort === undefined) throw new Error("test server has no port");
+  await slowProbe.stop(true);
+  const slowServer = startServer({ ...slowCfg, port: slowPort }, schema, token);
+  try {
+    const slowUrl = `http://127.0.0.1:${slowPort}/api/gauntlet?ids=20261211-122115`;
+    const first = fetch(slowUrl, { headers: authed });
+    await new Promise((r) => setTimeout(r, 150)); // the /metrics probe is sleeping in the wrapper
+    slowNow += 9_000;
+    expect((await first).status).toBe(200);
+    slowNow += 1_000; // past the 10 s scrape TTL from the first scrape's start: it probes again
+    const second = fetch(slowUrl, { headers: authed });
+    await new Promise((r) => setTimeout(r, 150));
+    slowNow += 60_000;
+    const res2 = await second;
+    expect(res2.status).toBe(200);
+    const body2 = (await res2.json()) as { machines: Record<string, { live: number | null }> };
+    expect(body2.machines["20261211-122115"]?.live).toBe(0);
+  } finally {
+    await slowServer.stop(true);
+  }
+});
+
 test("caches work on the default (monotonic) clock with no injected now", async () => {
   // No `now` in cfg: server.ts falls back to `performance.now()`, which an NTP
   // step cannot move backwards to stretch a TTL (Date.now() could).

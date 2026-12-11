@@ -12,6 +12,16 @@ test("parseInstantMs accepts zone-bearing stamps at their instant", () => {
   expect(parseInstantMs("2026-11-01T01:30:00-05:00")).toBe(Date.parse("2026-11-01T06:30:00Z"));
   // Leap day is a real date in a leap year.
   expect(parseInstantMs("2024-02-29T00:00:00Z")).toBe(Date.parse("2024-02-29T00:00:00Z"));
+  // Forms ECMAScript leaves implementation-defined for Date.parse (space separator,
+  // lowercase t/z, >3 fraction digits) must still parse: the server (Bun) and the
+  // browser may disagree, so the instant is computed from the fields instead.
+  expect(parseInstantMs("2026-12-11 13:39:00Z")).toBe(Date.parse("2026-12-11T13:39:00Z"));
+  expect(parseInstantMs("2026-12-11t13:39:00z")).toBe(Date.parse("2026-12-11T13:39:00Z"));
+  expect(parseInstantMs("2026-12-11T13:39:00.123456789Z")).toBe(Date.parse("2026-12-11T13:39:00.123Z"));
+  expect(parseInstantMs("2026-12-11T13:39:00.1Z")).toBe(Date.parse("2026-12-11T13:39:00.100Z"));
+  // Years 0-99 are themselves, not 1900+y.
+  expect(parseInstantMs("0001-01-01T00:00:00Z")).toBe(Date.parse("0001-01-01T00:00:00Z"));
+  expect(parseInstantMs("0099-06-15T12:00:00Z")).toBe(Date.parse("0099-06-15T12:00:00Z"));
 });
 
 test("parseInstantMs rejects stamps that name no instant in any zone", () => {
