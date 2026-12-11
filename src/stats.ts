@@ -224,7 +224,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   // /proc/net/snmp gives a line of names and a line of values per protocol.
   const [names, values] = (s.get("snmp") ?? []).map((l) => l.split(" "));
   const at = names?.indexOf("RetransSegs") ?? -1;
-  if (at > 0 && values?.[at] !== undefined) {
+  if (at >= 0 && values?.[at] !== undefined) {
     const v = numField(values[at], NaN);
     sample.tcpRetrans = Number.isFinite(v) ? v : null;
   }
