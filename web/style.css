@@ -355,3 +355,38 @@ dialog label[hidden] { display: none; }
   * { scroll-behavior: auto; transition: none; }
   .lamp.caution { animation: none; }
 }
+
+/* Activity strip: below the fleet list (which keeps the flex space), one line collapsed, a short scroller open. */
+.activity { flex: none; border-top: 1px solid var(--hair); padding: 0.25rem 0 0.375rem; font-size: var(--step--1); }
+.activity-head { display: flex; align-items: center; gap: 0.5rem; }
+#activity-toggle {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.5rem;
+  background: transparent; border-color: transparent; padding: 0.1875rem 0.375rem; text-align: left;
+}
+.activity-label { font-size: var(--step--2); letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
+.activity-newest { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-newest > * + * { margin-left: 0.375rem; }
+.activity-unseen { color: var(--night); background: var(--amber); border-radius: 0.5rem; padding: 0 0.375rem; font-family: var(--num); white-space: nowrap; }
+.activity-notify { display: flex; align-items: center; gap: 0.25rem; color: var(--dim); white-space: nowrap; }
+.activity-list { list-style: none; margin: 0.25rem 0 0; padding: 0; max-height: 12rem; overflow: auto; border-top: 1px solid var(--hair); }
+.activity-list button { width: 100%; display: flex; align-items: center; gap: 0.375rem; background: transparent; border-color: transparent; padding: 0.125rem 0.375rem; text-align: left; }
+.activity time { font-family: var(--num); color: var(--dim); }
+.activity .lamp { margin-right: 0; flex: none; }
+.activity-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.activity-what { color: var(--dim); white-space: nowrap; }
+
+.toasts {
+  position: fixed; top: 4rem; right: 1rem; z-index: 10;
+  display: grid; gap: 0.5rem; width: min(22rem, 90vw); pointer-events: none;
+}
+.toast {
+  margin: 0; padding: 0.5rem 0.75rem;
+  background: var(--panel-raised); border: 1px solid var(--red); border-left-width: 0.25rem;
+  border-radius: var(--radius-control); overflow-wrap: anywhere;
+  animation: toast-in 0.2s ease-out;
+}
+@keyframes toast-in { from { opacity: 0; transform: translateY(-0.5rem); } }
+.potato .toast { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation: none; }
+}

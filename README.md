@@ -25,6 +25,7 @@ Open the printed link. The token changes on every start; the server listens on 1
 ## What it does
 
 - **Fleet.** Every session from `sortie ls` on one line: state lamp, repo, tok/s (or the state, when it is not running), profile and age. Count chips filter by state, a search box filters by repo, profile, backend, host or id, and the list groups by repo, backend, profile or state and sorts by age, name, state or tok/s. `/` jumps to the search box and the arrow keys walk the list. Tick machines (or "Select shown") to pull or release them together, four at a time, with each failure named.
+- **Fleet activity.** Each `sortie ls` poll is compared with the last: a lamp change, a new machine or a gone one goes into an Activity strip under the fleet list (newest first, last 200 in memory, one line until opened; click an entry to select the machine). A machine that fails, or goes from running to finished or unknown, also raises a toast, and a browser notification once you tick Notify. The tab title counts failed machines.
 - **Topology.** A network diagram from this computer through each backend (and each SSH host) to its machines. A small fleet gets one labelled row per machine; a fleet too large for that is packed into a grid of state-coloured dots per backend, named on hover. In full graphics, pulses on the selected route move at its measured network rate.
 
   ![200 machines grouped by repo, failures first](docs/fleet.png)

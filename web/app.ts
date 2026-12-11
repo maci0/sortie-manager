@@ -3,6 +3,7 @@ import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
 import { siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, siGentoo, siLinux, siNixos, siOpensuse, siRedhat, siRockylinux, siSuse, siUbuntu, type SimpleIcon } from "simple-icons";
 import { Dock } from "./term.ts";
+import { Activity } from "./alerts.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import type { FleetStats, RunStats } from "../src/gauntlet.ts";
@@ -293,6 +294,7 @@ let sortBy = stored(SORT_KEY, SORTS);
 /** Group names folded shut, and machines ticked for a bulk action. */
 const collapsed = new Set<string>();
 const checked = new Set<string>();
+let activity: Activity;
 
 const shortName = (i: Item) => (i.repo ? (i.repo.split("/").pop() ?? i.repo) : i.id);
 const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
@@ -346,6 +348,7 @@ async function refreshFleet() {
   }
   $("fleet-count").textContent = `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}`;
   for (const id of checked) if (!items.some((i) => i.id === id)) checked.delete(id);
+  activity.update(items.map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })));
   if (selected && !current()) deselect();
   renderFleet();
   if (selected) renderFacts(lastStatus);
@@ -988,6 +991,7 @@ async function runDoctor() {
 // ---- boot ----
 async function boot() {
   dock = new Dock(document.querySelector(".dock")!, $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed);
+  activity = new Activity(select);
   try {
     meta = await api<Meta>("meta");
   } catch (e) {

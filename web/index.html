@@ -59,6 +59,17 @@
     </div>
     <p class="status-line" id="bulk-status" role="status"></p>
     <ul id="fleet" class="fleet-list"></ul>
+    <div class="activity">
+      <div class="activity-head">
+        <button type="button" id="activity-toggle" aria-expanded="false" aria-controls="activity-list">
+          <span class="activity-label">Activity</span>
+          <span class="activity-newest"></span>
+          <span class="activity-unseen" hidden></span>
+        </button>
+        <label class="activity-notify"><input type="checkbox" id="activity-notify"> Notify</label>
+      </div>
+      <ol id="activity-list" class="activity-list" aria-label="Fleet changes, newest first" hidden></ol>
+    </div>
   </section>
 
   <section class="map" aria-labelledby="map-title">
@@ -137,6 +148,8 @@
   </div>
   <div class="panes" id="panes"></div>
 </section>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
 
 <dialog id="confirm" aria-labelledby="confirm-title">
   <form method="dialog">
