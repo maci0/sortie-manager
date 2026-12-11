@@ -47,6 +47,7 @@ Development-only dependencies (never bundled or served):
 - typescript 7.0.2 — Apache-2.0.
 - @types/bun 1.4.5 — MIT. @webgpu/types 0.1.74 — BSD-3-Clause. Type
   declarations only; they also pull type-only transitive packages that
-  no runtime code loads. three 0.187.0 ships its own types, so no
-  @types/three is needed (it dragged in unused runtime packages:
-  rapier3d-compat, tween.js, fflate, meshoptimizer).
+  no runtime code loads. @types/three 0.187.0 — MIT. Type declarations
+  only: three 0.187.0 ships no types of its own, so `tsc` needs them
+  (its runtime transitives — rapier3d-compat, tween.js, fflate,
+  meshoptimizer — are never loaded by page code).

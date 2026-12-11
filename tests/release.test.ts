@@ -138,7 +138,9 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).not.toContain("export BUN_ENV");
   expect(make).toContain("NODE_ENV=test BUN_ENV=test bun test");
   expect(make).toContain("SOURCE_DATE_EPOCH");
-  expect(make).toContain("verify: check-bun check validate");
+  expect(make).toContain("verify: check-bun check-vnu check validate");
+  expect(make).toContain("check-vnu:");
+  expect(make).toContain("VNU_JAR");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
   for (const name of ["start", "typecheck", "test", "check"] as const) {
     const script = pkg.scripts?.[name] ?? "";

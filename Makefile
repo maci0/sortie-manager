@@ -17,17 +17,23 @@ define check_bun_recipe
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; see .tool-versions" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun install run check verify test test-one typecheck validate demo shellcheck
+.PHONY: help check-bun check-vnu install run check verify test test-one typecheck validate demo shellcheck
 
 check-bun:
 	$(check_bun_recipe)
+
+# Fail fast in verify/validate: name a missing jar or java before the test run,
+# instead of after it (validate recipe itself checks again under `bun run validate`).
+check-vnu:
+	@test -n "$$VNU_JAR" && test -f "$$VNU_JAR" || { echo "check-vnu: set VNU_JAR to the path of vnu.jar (see README Develop)" >&2; exit 2; }
+	@command -v java >/dev/null 2>&1 || { echo "check-vnu: java not found on PATH; install a JRE (see README Develop)" >&2; exit 2; }
 
 help:
 	@printf '%s\n' \
 	  'make install     bun install --frozen-lockfile (bun pinned in .bun-version)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
-	  'make test        bun test (all tests)' \
+	  'make test        bun test (all tests; TEST_ARGS=-t <name-regex> runs matching tests only)' \
 	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text)' \
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
@@ -44,7 +50,7 @@ run: check-bun
 check: check-bun
 	bun run check
 
-verify: check-bun check validate
+verify: check-bun check-vnu check validate
 
 test: check-bun
 	NODE_ENV=test BUN_ENV=test bun test $(TEST_ARGS)
@@ -56,7 +62,7 @@ test-one: check-bun
 typecheck: check-bun
 	NODE_ENV=test BUN_ENV=test bun run typecheck
 
-validate: check-bun
+validate: check-bun check-vnu
 	bun run validate
 
 demo: check-bun

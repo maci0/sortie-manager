@@ -17,6 +17,7 @@ make install   # bun install --frozen-lockfile, after the bun version check
 ```sh
 make test-one FILE=tests/text.test.ts   # one file; FILE=text also matches by name
 make test                                # all tests
+make test TEST_ARGS="-t <name-regex>"   # only tests whose name matches (e.g. -t tails)
 make typecheck                           # tsc --noEmit
 make demo                                # run the UI against scripts/demo-sortie (no sortie needed)
 ```
