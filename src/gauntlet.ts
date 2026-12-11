@@ -125,7 +125,10 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
     if (e.ev === "run_start") {
       // Only a zone-bearing stamp names an instant; a naive one would be read in the browser's zone downstream.
-      st.started ??= parseInstantMs(e.ts) === null ? null : (e.ts as string);
+      // Store the trimmed stamp parseInstantMs accepted: it trims before matching, so the raw value
+      // (padding included) is not the instant it proved, and Date.parse downstream would read the pad as-is.
+      const ts = typeof e.ts === "string" ? e.ts.trim() : null;
+      st.started ??= ts !== null && parseInstantMs(ts) !== null ? ts : null;
     } else if (e.ev === "review_start") {
       open.set(key, Math.max(open.get(key) ?? 0, attempt));
     } else if (e.ev === "review_end") {

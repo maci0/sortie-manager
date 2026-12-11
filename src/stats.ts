@@ -164,7 +164,8 @@ function psiAvg10(lines: string[] | undefined, kind: "some" | "full"): number | 
   const m = line?.match(/avg10=([\d]+(?:\.[\d]*)?|\.[\d]+)/);
   if (!m) return null;
   const v = Number(m[1]);
-  return Number.isFinite(v) ? v : null;
+  // avg10 is a percentage (0-100 by construction): a larger finite read is malformed, not a real stall share.
+  return Number.isFinite(v) && v <= 100 ? v : null;
 }
 
 function numField(v: string | undefined, fallback = 0): number {
@@ -179,7 +180,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   if (!up || !load || load.length < 4) return null;
   const uptimeS = numField(up.split(/\s+/)[0], NaN);
   const loads = [numField(load[0], NaN), numField(load[1], NaN), numField(load[2], NaN)];
-  if (!Number.isFinite(uptimeS) || loads.some((v) => !Number.isFinite(v))) return null;
+  // Uptime and load averages are non-negative counters: a negative read is malformed, not a quiet machine.
+  if (!Number.isFinite(uptimeS) || uptimeS < 0 || loads.some((v) => !Number.isFinite(v) || v < 0)) return null;
   const [running = "0", total = "0"] = (load[3] ?? "0/0").split("/");
   const sample: Sample = {
     uptime: uptimeS,
@@ -207,7 +209,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const oom = s.get("vmstat")?.find((l) => l.startsWith("oom_kill "));
   if (oom) {
     const v = numField(oom.split(" ")[1], NaN);
-    sample.oomKills = Number.isFinite(v) ? v : null;
+    sample.oomKills = Number.isFinite(v) && v >= 0 ? v : null;
   }
   for (const line of s.get("stat") ?? []) {
     const f = line.split(/\s+/);
