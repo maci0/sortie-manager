@@ -1,7 +1,7 @@
 import type { Server, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, IMMUTABLE_CC, NOVNC_CC, type AssetCache } from "./assets.ts";
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
@@ -210,7 +210,7 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
   const fontFiles: Record<number, string> = { 21160: "b612-latin-400-normal.woff2", 13244: "b612-latin-700-normal.woff2", 19048: "b612-mono-latin-400-normal.woff2" };
   const raw = new Map<string, string>();
   for (const out of result.outputs) {
-    const name = out.path.split("/").pop()!;
+    const name = basename(out.path);
     let text = await out.text();
     if (name.endsWith(".css")) {
       // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
@@ -790,7 +790,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (novnc && req.method === "GET") {
         const no = denied(req, false);
         if (no) return no;
-        const file = Bun.file(`${NOVNC_ROOT}/${novnc[1]}`);
+        const file = Bun.file(join(NOVNC_ROOT, ...novnc[1]!.split("/")));
         if (!(await file.exists())) return bad("not found", 404);
         try {
           novncVersion ??= readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";

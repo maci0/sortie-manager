@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { collectorScript, parseInfo, parseSample, toMetrics } from "../src/stats.ts";
 import { splitFrames } from "../src/frames.ts";
 
@@ -148,7 +149,10 @@ test("new readings: disk busy, packet loss and OOM kills", () => {
 });
 
 // The real script against this computer's /proc, in both login shells a machine may have.
-for (const shell of ["bash", "zsh"].filter((s) => Bun.which(s))) {
+// The collector itself is Linux-only by design (it reads /proc on the remote machine);
+// on a macOS server host there is no /proc to run it against, so skip rather than fail.
+const hasProc = existsSync("/proc/stat");
+for (const shell of hasProc ? ["bash", "zsh"].filter((s) => Bun.which(s)) : []) {
   test(`collector under ${shell}: /proc reads only, df and the process walk on the first two samples`, async () => {
     const proc = Bun.spawn([shell, "-c", collectorScript(1)], { stdout: "pipe", stderr: "pipe" });
     let buf = "";
