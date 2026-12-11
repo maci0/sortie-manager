@@ -170,6 +170,8 @@ export class Activity {
     let timer = setTimeout(() => t.remove(), TOAST_MS);
     const pause = () => { clearTimeout(timer); };
     const resume = () => { timer = setTimeout(() => t.remove(), TOAST_MS); };
+    t.title = "Click to dismiss";
+    t.addEventListener("click", () => t.remove());
     t.addEventListener("mouseenter", pause);
     t.addEventListener("mouseleave", resume);
     t.addEventListener("focusin", pause);

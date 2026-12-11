@@ -386,6 +386,10 @@ dialog label[hidden] { display: none; }
   body { overflow: auto; }
   .deck, .deck:has(#machine-body[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
   .fleet { grid-row: auto; max-height: 60vh; }
+  .fleet-list .row { min-height: 2.75rem; }
+  .bulk button { min-height: 2.75rem; }
+  .panes { height: 60vh; }
+  .toasts { top: auto; bottom: 1rem; }
   .map { min-height: 20rem; }
   .machine { overflow: visible; }
   .profiles-split { grid-template-columns: 1fr; }

@@ -659,7 +659,7 @@ function renderFleet() {
   const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
   const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : "sortie ls returned no machines. Launch one to start.");
   if (items.length) {
-    const clearFilter = el("button", { type: "button", className: "mini" }, "Clear filter");
+    const clearFilter = el("button", { type: "button", className: "mini" }, stateFilter ? "Clear filters" : "Clear filter");
     clearFilter.addEventListener("click", () => {
       stateFilter = null;
       setFilter("");
@@ -846,6 +846,9 @@ async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
   const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];
   let done = 0;
   let behind = 0;
+  const behindNames: string[] = [];
+  const doneNames: string[] = [];
+  const currentNames: string[] = [];
   const failed: string[] = [];
   const queue = [...targets];
   const progress = () => setStatus("bulk-status", `${doing}: ${done + failed.length} of ${targets.length}`);
@@ -858,13 +861,14 @@ async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
             const r = await api<{ ok: boolean; output: string }>(`sessions/${i.id}/components`, { method: "POST", body: JSON.stringify({ mode: verb }) });
             if (!r.ok) throw new Error(r.output.split("\n").at(-1) || "update command failed");
             // Both tools print "New release: <tag> (running <version>)" when they are behind.
-            if (r.output.includes("New release:")) behind++;
+            if (r.output.includes("New release:")) { behind++; behindNames.push(shortName(i)); } else if (verb === "check") currentNames.push(shortName(i));
           } else if (verb === "release") {
             const relPayload = "{}";
             await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
             clearSubmitKey(releaseSubmits, i.id);
           } else await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
           done++;
+          if (verb === "update") doneNames.push(shortName(i));
           if (verb === "release") checked.delete(i.id);
         } catch (e) {
           failed.push(`${shortName(i)} ${i.id}: ${(e as Error).message}`);
@@ -874,7 +878,7 @@ async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
     }),
   );
   const more = failed.length - BULK_FAILURES_SHOWN;
-  const found = verb === "check" ? `, ${behind} with an update available` : "";
+  const found = verb === "check" ? `${behind ? `, ${behind} with an update available: ${behindNames.join(", ")}` : ""}${currentNames.length ? `, ${currentNames.length} up to date: ${currentNames.join(", ")}` : ""}` : verb === "update" ? ` Updated: ${doneNames.join(", ") || "none"}` : "";
   setStatus("bulk-status", `${did} ${done} of ${targets.length}${found}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
   await refreshFleet();
 }
@@ -1631,7 +1635,9 @@ async function deleteChosenPreset() {
 
 function syncLaunchCount() {
   // attaching follows one machine's terminal tab; copies have none
-  $<HTMLInputElement>("launch-attach").disabled = Number($<HTMLInputElement>("launch-count").value) > 1;
+  const many = Number($<HTMLInputElement>("launch-count").value) > 1;
+  $<HTMLInputElement>("launch-attach").disabled = many;
+  $<HTMLParagraphElement>("launch-attach-hint").hidden = !many;
 }
 
 async function openProfiles(keepEdit = false) {
@@ -1858,10 +1864,19 @@ async function boot() {
     }
   });
   $("open-launch").addEventListener("click", () => void guard(openLaunch()));
-  $("launch-backend").addEventListener("change", syncLaunchFields);
-  $("launch-profile").addEventListener("change", syncLaunchFields);
   $("launch-count").addEventListener("input", syncLaunchCount);
   $<HTMLSelectElement>("launch-preset").addEventListener("change", (e) => applyPreset((e.target as HTMLSelectElement).value));
+  // A backend-only field left filled when the backend changes is silently dropped by launchSpec:
+  // name it, or clearing it is the only way the error ever surfaces (at launch time, server-side).
+  for (const f of ["launch-backend", "launch-profile"] as const) $(f).addEventListener("change", () => {
+    syncLaunchFields();
+    const stale = (["host", "provider", "envFile", "image", "message"] as const).filter((k) => {
+      const el = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
+      return el?.closest("label")?.hidden && (el as HTMLInputElement).value.trim();
+    });
+    const shown = { host: "SSH host", provider: "Provider", envFile: "Env file", image: "Container image", message: "Instructions" } as const;
+    if (stale.length) setStatus("launch-status", `Not sent on launch (hidden for this choice): ${stale.map((k) => shown[k]).join(", ")}. Clear them to drop them.`, "bad");
+  });
   $("preset-save").addEventListener("click", () => {
     $("preset-name-row").hidden = false;
     const input = $<HTMLInputElement>("preset-name");

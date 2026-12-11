@@ -238,10 +238,13 @@ set -euo pipefail
 <dialog id="doctor" aria-labelledby="doctor-title">
   <form method="dialog">
     <h2 id="doctor-title">Preflight</h2>
-    <label>Checkout to check <input id="doctor-dir" placeholder="optional, e.g. /home/you/src/project" autocomplete="off"></label>
+    <label>Checkout to check <span class="hint">(optional; blank checks the manager's own checkout)</span> <input id="doctor-dir" placeholder="optional, e.g. /home/you/src/project" autocomplete="off"></label>
     <div class="row">
       <label>Backend <select id="doctor-backend"></select></label>
       <label>Profile <select id="doctor-profile"></select></label>
+    </div>
+    <p class="hint">Custom profiles are not checked here; launch one from the Launch form to run it.</p>
+    <div class="row">
       <button type="button" id="doctor-run" class="primary">Run checks</button>
     </div>
     <p class="visually-hidden" id="doctor-status" role="status"></p>
