@@ -202,3 +202,14 @@ test("a refused probe counts once under its kind and never touches in-flight", (
   expect(text).toContain("sortie_manager_ssh_probes_in_flight 1");
   expect(text).toContain(`sortie_manager_ssh_probes_in_flight{kind="journal"} 1`);
 });
+
+test("Registry histogram sum stays finite when durations overflow the sum", () => {
+  const r = new Registry();
+  for (let i = 0; i < 5; i++) r.observeHttp("/x", 200, 1e308);
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).not.toContain("Infinity");
+  expect(text).not.toContain("NaN");
+  expect(text).toContain('sortie_manager_http_request_duration_seconds_count{route="/x"} 5');
+});

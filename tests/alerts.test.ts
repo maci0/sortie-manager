@@ -97,3 +97,8 @@ test("describe states appeared, disappeared and changed in the words the activit
   expect(describe({ kind: "disappeared", id: "a", name: "a", from: "running" })).toBe("gone, was running");
   expect(describe({ kind: "changed", id: "a", name: "a", from: "running", to: "caution" })).toBe("running to caution");
 });
+
+test("troubles does not miss a full disk at huge counters (ratio before x100)", () => {
+  expect([...troubles({ fs: [{ mount: "/", sizeKiB: 1e306, usedKiB: 1e308 }], psiMemory: null, oomKills: null }, null)]).toEqual([["disk:/", "/ is 10000% full"]]);
+  expect(troubles({ fs: [{ mount: "/", sizeKiB: 1e308, usedKiB: 1e308 }], psiMemory: null, oomKills: null }, null).get("disk:/")).toBe("/ is 100% full");
+});

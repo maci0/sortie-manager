@@ -205,7 +205,9 @@ export class Registry {
       const v = le === "+Inf" ? h.count : (h.buckets[i] ?? 0);
       out.push(`${name}_bucket{${labels}${labels ? "," : ""}le="${le}"} ${v}`);
     });
-    out.push(`${name}_sum{${labels}} ${Number(h.sum.toFixed(6))}`, `${name}_count{${labels}} ${h.count}`);
+    // An overflowed sum renders "Infinity" without the guard, which Prometheus rejects; durations are wall time, so this is unreachable in practice, but the page must stay parseable.
+    const sum = Number.isFinite(h.sum) ? Number(h.sum.toFixed(6)) : 0;
+    out.push(`${name}_sum{${labels}} ${sum}`, `${name}_count{${labels}} ${h.count}`);
     return out;
   }
 
@@ -264,7 +266,7 @@ export class Registry {
       // Uptime is this process's own lifetime, not a fleet signal: always present so a scraper alerting on a missing series pages on a dead process instead of going quiet.
       `# HELP sortie_manager_process_uptime_seconds Seconds since this process started.`,
       `# TYPE sortie_manager_process_uptime_seconds gauge`,
-      `sortie_manager_process_uptime_seconds ${Number(uptime.toFixed(6))}`,
+      `sortie_manager_process_uptime_seconds ${Number.isFinite(uptime) ? Number(uptime.toFixed(6)) : 0}`,
     );
   }
 }

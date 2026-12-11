@@ -19,15 +19,25 @@ export function parseInstantMs(s: unknown): number | null {
   const trimmed = s.trim();
   const m = ISO_INSTANT.exec(trimmed);
   if (!m) return null;
-  const [, y, mo, d, h, mi, sec] = m;
-  // Engines differ on a space separator; the `T` form is the portable one.
-  const ms = Date.parse(trimmed[10] === " " ? `${trimmed.slice(0, 10)}T${trimmed.slice(11)}` : trimmed);
-  if (!Number.isFinite(ms)) return null;
-  // Reject rollovers Date.parse allows (Feb 30, hour 24): the parsed instant, in its own offset, must name the same wall fields.
+  const [, y, mo, d, h, mi, sec, frac] = m;
+  // Compute the instant from the fields, never via Date.parse: the regex also admits forms
+  // (space separator, `+0100`, lowercase `t`/`z`, more than 3 fraction digits) that ECMAScript
+  // leaves implementation-defined, so Date.parse may reject or misread them in another engine
+  // (Bun's JSCore accepts them; a strict engine returns NaN) and the same journal would age
+  // differently on the server and in the browser. Field arithmetic is specified everywhere.
   const zone: string | undefined = m[8];
   const offMs = zone === undefined || zone === "Z" || zone === "z" ? 0 : offsetMs(zone);
   if (offMs === null) return null;
-  const wall = new Date(ms + offMs);
+  // Sub-second digits beyond milliseconds truncate, as every JS Date does.
+  const fracMs = frac ? Number(frac.slice(0, 3).padEnd(3, "0")) : 0;
+  // Date.UTC maps years 0-99 onto 1900+y; setUTCFullYear does not, so year 0001 stays year 1.
+  const wallDate = new Date(0);
+  wallDate.setUTCFullYear(Number(y), Number(mo) - 1, Number(d));
+  wallDate.setUTCHours(Number(h), Number(mi), Number(sec), fracMs);
+  const wallMs = wallDate.getTime();
+  if (!Number.isFinite(wallMs)) return null;
+  // Reject rollovers the setters allow (Feb 30, hour 24): the wall fields must name the same date.
+  const wall = new Date(wallMs);
   if (
     wall.getUTCFullYear() !== Number(y) ||
     wall.getUTCMonth() + 1 !== Number(mo) ||
@@ -38,7 +48,7 @@ export function parseInstantMs(s: unknown): number | null {
   ) {
     return null;
   }
-  return ms;
+  return wallMs - offMs;
 }
 
 function offsetMs(zone: string): number | null {

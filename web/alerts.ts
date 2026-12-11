@@ -57,7 +57,8 @@ export function troubles(m: Health, prevOomKills: number | null): Map<string, st
   const out = new Map<string, string>();
   for (const f of m.fs) {
     if (!Number.isFinite(f.sizeKiB) || !Number.isFinite(f.usedKiB)) continue;
-    const pct = f.sizeKiB > 0 ? (100 * f.usedKiB) / f.sizeKiB : 0;
+    // Ratio first: `100 * usedKiB` overflows to Infinity near 1e308 (malformed df counters), which the guard below drops, silencing a full disk.
+    const pct = f.sizeKiB > 0 ? (f.usedKiB / f.sizeKiB) * 100 : 0;
     if (Number.isFinite(pct) && pct >= DISK_FULL_PCT) out.set(`disk:${f.mount}`, `${f.mount} is ${Math.floor(pct)}% full`);
   }
   if (m.psiMemory !== null && Number.isFinite(m.psiMemory) && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);

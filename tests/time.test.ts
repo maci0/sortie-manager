@@ -74,3 +74,15 @@ test("fleet order by instant, not by string (offsets and fractional seconds diff
   expect(parseInstantMs(c)!).toBeLessThan(parseInstantMs("2026-12-11T12:21:15Z")!);
   expect(b.localeCompare("2026-12-11T12:21:15Z")).toBeLessThan(0);
 });
+
+import { parseInstantMs as parseWebInstantMs } from "../web/time.ts";
+
+test("browser time twin computes instants from fields, not Date.parse", () => {
+  // Forms Date.parse leaves implementation-defined (space, lowercase, +0100, >3 frac digits) and years 0-99 must agree with the server twin.
+  for (const s of ["2026-12-11T13:39:00Z", "2026-12-11 13:39:00Z", "2026-12-11t13:39:00z", "2026-12-11T13:39:00+0100", "2026-12-11T13:39:00.123456789Z", "0001-01-01T00:00:00Z", "0099-06-15T12:00:00Z", "2026-12-11T14:39:00+01:00"]) {
+    expect(parseWebInstantMs(s), s).toBe(parseInstantMs(s));
+  }
+  for (const s of ["2026-02-29T00:00:00Z", "2026-12-11T25:00:00Z", "2026-12-11T13:39:00", "2026-12-11T13:39:00+24:00"]) {
+    expect(parseWebInstantMs(s), s).toBeNull();
+  }
+});

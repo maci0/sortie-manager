@@ -913,7 +913,7 @@ async function refreshGauntlet() {
   const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
   setStatus("totals-note", `${note}${f.truncated ? "; a long journal counts only its newest reviews" : ""}`, failedMachines.length ? "bad" : "");
   $("totals-list").replaceChildren(
-    kpi(tok(f.tokens), "tokens", `${f.tokens ? Math.round((100 * f.thinking) / f.tokens) : 0}% thinking`),
+    kpi(tok(f.tokens), "tokens", `${f.tokens ? Math.round((f.thinking / f.tokens) * 100) : 0}% thinking`),
     kpi(String(f.reviews), "reviews done", outcomes(f)),
     kpi(String(f.inFlight), "in flight"),
     kpi(f.linesAdded === null ? na : `+${f.linesAdded} / -${f.linesRemoved ?? 0}`, "lines changed"),
@@ -1130,7 +1130,7 @@ function endButton(pid: number, comm: string): HTMLElement {
 function renderMetrics(m: Metrics) {
   reportTroubles(m);
   $("telemetry-state").textContent = `live, every ${meta.intervalS}s`;
-  const memPct = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB) ? Math.min(100, Math.max(0, (100 * m.memUsedKiB) / m.memTotalKiB)) : null;
+  const memPct = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB) ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100)) : null;
   push(hist.cpu, m.cpuPct);
   push(hist.iowait, m.iowaitPct);
   push(hist.mem, memPct);
@@ -1242,7 +1242,7 @@ async function probe(id: string, profile: string) {
               bar.setAttribute("aria-valuenow", String(c.done));
               bar.setAttribute("aria-label", c.label);
               const fill = el("span", { "aria-hidden": "true" });
-              fill.style.width = `${((100 * c.done) / Math.max(c.total, 1)).toFixed(1)}%`;
+              fill.style.width = `${((c.done / Math.max(c.total, 1)) * 100).toFixed(1)}%`;
               bar.append(fill);
               card.append(bar, el("p", { className: "hint" }, c.label));
             }
