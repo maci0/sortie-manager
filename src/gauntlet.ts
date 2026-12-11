@@ -1,0 +1,159 @@
+/**
+ * gauntlet run statistics from the run journal on each machine
+ * (~/.local/state/gauntlet/runs/DAY/RUN.jsonl; sortie leaves GAUNTLET_HOME unset). The journal
+ * records each review's outcome with its token count when it ends; live token ticks are not
+ * journaled, so every rate here is over finished reviews.
+ */
+import { splitFrames } from "./stats.ts";
+
+/** Newest review events kept per machine: bounds one probe's transfer. */
+const MAX_EVENTS = 5000;
+/** Window for the wall-clock token rate. */
+export const RATE_WINDOW_S = 600;
+
+export const JOURNAL_SCRIPT = [
+  "echo @@now; date -u +%s;",
+  "echo @@journal; f=$(ls -t ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | head -n 1);",
+  `[ -n "$f" ] && grep -E '"ev":"(run_start|review_start|review_end)"' "$f" | tail -n ${MAX_EVENTS};`,
+  "echo @@end",
+].join(" ");
+
+type Event = {
+  ev?: string;
+  ts?: string;
+  dir?: string;
+  review?: string;
+  agent?: string;
+  loop?: number;
+  attempt?: number;
+  status?: string;
+  elapsed_s?: number;
+  tokens?: number;
+  thinking?: number;
+  ins?: number;
+  del?: number;
+};
+
+export type RunStats = {
+  /** null when the machine has no gauntlet journal yet. */
+  started: string | null;
+  reviews: number;
+  ok: number;
+  failed: number;
+  timeouts: number;
+  skipped: number;
+  other: number;
+  inFlight: number;
+  tokens: number;
+  thinking: number;
+  /** Tokens of reviews that ended in the last RATE_WINDOW_S, per second of wall clock. */
+  tokPerS: number;
+  /** Tokens per second of agent time, over every finished review that reported tokens. */
+  tokPerAgentS: number | null;
+  linesAdded: number | null;
+  linesRemoved: number | null;
+  byAgent: Record<string, { reviews: number; tokens: number }>;
+};
+
+export function parseJournal(output: string): RunStats | null {
+  const s = splitFrames(output).frames[0];
+  if (!s) return null;
+  const now = Number(s.get("now")?.[0]);
+  const lines = s.get("journal") ?? [];
+  const st: RunStats = {
+    started: null,
+    reviews: 0,
+    ok: 0,
+    failed: 0,
+    timeouts: 0,
+    skipped: 0,
+    other: 0,
+    inFlight: 0,
+    tokens: 0,
+    thinking: 0,
+    tokPerS: 0,
+    tokPerAgentS: null,
+    linesAdded: null,
+    linesRemoved: null,
+    byAgent: {},
+  };
+  // A retried attempt starts again without an end, so only a review's latest start can be open.
+  const open = new Map<string, number>();
+  let recent = 0;
+  let agentSeconds = 0;
+  let tokensTimed = 0;
+  for (const line of lines) {
+    let e: Event;
+    try {
+      e = JSON.parse(line) as Event;
+    } catch {
+      continue; // a line cut by tail or a concurrent write
+    }
+    const key = `${e.dir}|${e.loop}|${e.review}`;
+    const attempt = e.attempt ?? 1;
+    if (e.ev === "run_start") {
+      st.started ??= e.ts ?? null;
+    } else if (e.ev === "review_start") {
+      open.set(key, Math.max(open.get(key) ?? 0, attempt));
+    } else if (e.ev === "review_end") {
+      if ((open.get(key) ?? 0) <= attempt) open.delete(key);
+      st.reviews++;
+      if (e.status === "ok") st.ok++;
+      else if (e.status === "fail") st.failed++;
+      else if (e.status === "timeout") st.timeouts++;
+      else if (e.status === "skipped") st.skipped++;
+      else st.other++;
+      const t = e.tokens ?? 0;
+      st.tokens += t;
+      st.thinking += e.thinking ?? 0;
+      if (t > 0 && (e.elapsed_s ?? 0) > 0) {
+        tokensTimed += t;
+        agentSeconds += e.elapsed_s ?? 0;
+      }
+      if (e.ins !== undefined) st.linesAdded = (st.linesAdded ?? 0) + e.ins;
+      if (e.del !== undefined) st.linesRemoved = (st.linesRemoved ?? 0) + e.del;
+      const a = (st.byAgent[e.agent ?? "unknown"] ??= { reviews: 0, tokens: 0 });
+      a.reviews++;
+      a.tokens += t;
+      const at = Date.parse(e.ts ?? "") / 1000;
+      if (Number.isFinite(now) && Number.isFinite(at) && now - at <= RATE_WINDOW_S) recent += t;
+    }
+  }
+  st.inFlight = open.size;
+  st.tokPerS = recent / RATE_WINDOW_S;
+  st.tokPerAgentS = agentSeconds > 0 ? tokensTimed / agentSeconds : null;
+  return st;
+}
+
+export type FleetStats = Omit<RunStats, "started" | "tokPerAgentS"> & { machines: number };
+
+/** Sums every machine's stats; lines stay null unless some machine measured them. */
+export function aggregate(runs: RunStats[]): FleetStats {
+  const f: FleetStats = {
+    machines: runs.length,
+    reviews: 0,
+    ok: 0,
+    failed: 0,
+    timeouts: 0,
+    skipped: 0,
+    other: 0,
+    inFlight: 0,
+    tokens: 0,
+    thinking: 0,
+    tokPerS: 0,
+    linesAdded: null,
+    linesRemoved: null,
+    byAgent: {},
+  };
+  for (const r of runs) {
+    for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] += r[k];
+    if (r.linesAdded !== null) f.linesAdded = (f.linesAdded ?? 0) + r.linesAdded;
+    if (r.linesRemoved !== null) f.linesRemoved = (f.linesRemoved ?? 0) + r.linesRemoved;
+    for (const [agent, a] of Object.entries(r.byAgent)) {
+      const t = (f.byAgent[agent] ??= { reviews: 0, tokens: 0 });
+      t.reviews += a.reviews;
+      t.tokens += a.tokens;
+    }
+  }
+  return f;
+}

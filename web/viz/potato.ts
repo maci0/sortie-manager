@@ -1,7 +1,6 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, LINK_OF, layout, type Chart, type Graph, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, LINK_OF, layout, pickMachine, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
-const PICK_RADIUS_PX = 14;
 
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } {
   const dpr = window.devicePixelRatio || 1;
@@ -22,7 +21,7 @@ export class PotatoTopology implements TopologyView {
   private readonly canvas = document.createElement("canvas");
   private readonly ro: ResizeObserver;
   private graph: Graph | null = null;
-  private screen = new Map<string, Point>();
+  private layout: Layout | null = null;
   private pick: ((id: string) => void) | null = null;
 
   constructor(host: HTMLElement) {
@@ -31,9 +30,8 @@ export class PotatoTopology implements TopologyView {
     this.ro.observe(host);
     this.canvas.addEventListener("click", (e) => {
       const r = this.canvas.getBoundingClientRect();
-      for (const [id, p] of this.screen) {
-        if (Math.hypot(p.x - (e.clientX - r.left), p.y - (e.clientY - r.top)) < PICK_RADIUS_PX) this.pick?.(id);
-      }
+      const id = this.layout && pickMachine(this.layout, e.clientX - r.left, e.clientY - r.top);
+      if (id) this.pick?.(id);
     });
   }
 
@@ -44,58 +42,50 @@ export class PotatoTopology implements TopologyView {
   render(g: Graph) {
     this.graph = g;
     const { ctx, w, h } = fit(this.canvas);
-    const cx = w / 2;
-    const cy = h / 2;
-    const s = Math.min(w, h) / 2 - 28;
-    const at = (p: Point): Point => ({ x: cx + p.x * s * Math.min(1.6, w / h), y: cy + p.y * s });
-    const L = layout(g);
+    const L = layout(g, w, h);
+    this.layout = L;
     ctx.clearRect(0, 0, w, h);
-    // Range rings, the scope's only ornament.
-    ctx.strokeStyle = COLORS.rule;
-    ctx.lineWidth = 1;
-    for (const r of [0.42, 0.88]) {
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, r * s * Math.min(1.6, w / h), r * s, 0, 0, 2 * Math.PI);
-      ctx.stroke();
-    }
-    const local = at(L.local);
-    this.screen.clear();
     ctx.font = "12px 'B612 Mono', monospace";
     ctx.textBaseline = "middle";
-    for (const [name, bp] of L.backends) {
-      const b = at(bp);
-      ctx.strokeStyle = COLORS.dim;
-      ctx.setLineDash([4, 4]);
+    const curve = (a: Point, b: Point) => {
       ctx.beginPath();
-      ctx.moveTo(local.x, local.y);
-      ctx.lineTo(b.x, b.y);
+      ctx.moveTo(a.x, a.y);
+      const mx = (a.x + b.x) / 2;
+      ctx.bezierCurveTo(mx, a.y, mx, b.y, b.x, b.y);
       ctx.stroke();
-      ctx.setLineDash([]);
+    };
+    for (const [name, b] of L.backends) {
+      const onRoute = g.machines.some((m) => m.backend === name && m.id === g.selected);
+      ctx.strokeStyle = onRoute ? COLORS.magenta : COLORS.cyan;
+      ctx.globalAlpha = onRoute ? 1 : 0.5;
+      ctx.lineWidth = onRoute ? 2 : 1.25;
+      curve(L.local, b);
       for (const m of g.machines.filter((x) => x.backend === name)) {
-        const mp = at(L.machines.get(m.id) ?? bp);
+        const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
         ctx.strokeStyle = sel ? COLORS.magenta : COLORS.rule;
-        ctx.lineWidth = sel ? 2 : 1;
-        ctx.beginPath();
-        ctx.moveTo(b.x, b.y);
-        ctx.lineTo(mp.x, mp.y);
-        ctx.stroke();
-        ctx.lineWidth = 1;
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = sel ? 2 : 1.25;
+        curve(b, mp);
         ctx.fillStyle = LAMP_COLOR[m.lamp];
         ctx.beginPath();
         ctx.arc(mp.x, mp.y, sel ? 7 : 5, 0, 2 * Math.PI);
         ctx.fill();
         if (sel) {
           ctx.strokeStyle = COLORS.magenta;
+          ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(mp.x, mp.y, 11, 0, 2 * Math.PI);
           ctx.stroke();
         }
         ctx.fillStyle = sel ? COLORS.magenta : COLORS.text;
-        ctx.textAlign = mp.x >= cx ? "left" : "right";
-        ctx.fillText(m.label, mp.x + (mp.x >= cx ? 12 : -12), mp.y);
-        this.screen.set(m.id, mp);
+        ctx.textAlign = "left";
+        ctx.fillText(m.label, mp.x + 16, mp.y);
+        ctx.fillStyle = COLORS.dim;
+        ctx.fillText(m.detail, mp.x + 16 + ctx.measureText(`${m.label} `).width, mp.y);
       }
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 1.5;
       ctx.fillStyle = COLORS.night;
       ctx.strokeStyle = COLORS.cyan;
       ctx.beginPath();
@@ -104,15 +94,17 @@ export class PotatoTopology implements TopologyView {
       ctx.stroke();
       ctx.fillStyle = COLORS.cyan;
       ctx.textAlign = "center";
-      ctx.fillText(`${name} (${LINK_OF[name.split(" ")[0] ?? name] ?? "link"})`, (local.x + b.x) / 2, (local.y + b.y) / 2 - 10); // on its spoke
+      ctx.fillText(name, b.x, b.y - 20);
+      ctx.fillStyle = COLORS.dim;
+      ctx.fillText(LINK_OF[name.split(" ")[0] ?? name] ?? "link", b.x, b.y + 21);
     }
     ctx.fillStyle = COLORS.magenta;
     ctx.beginPath();
-    ctx.arc(local.x, local.y, 6, 0, 2 * Math.PI);
+    ctx.arc(L.local.x, L.local.y, 7, 0, 2 * Math.PI);
     ctx.fill();
     ctx.fillStyle = COLORS.text;
     ctx.textAlign = "center";
-    ctx.fillText("this computer", local.x, local.y + 18);
+    ctx.fillText("this computer", L.local.x, L.local.y + 22);
   }
 
   dispose() {

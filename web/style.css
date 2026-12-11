@@ -135,6 +135,8 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--m
   pointer-events: none; white-space: nowrap;
 }
 .topo-label.selected { color: var(--magenta); }
+.topo-label.dim { color: var(--dim); background: transparent; }
+.topo-label .detail { color: var(--dim); }
 .legend { display: flex; flex-wrap: wrap; gap: 1rem; list-style: none; margin: 0.5rem 0 0; padding: 0; color: var(--dim); font-size: var(--step--1); }
 
 .hint { color: var(--dim); margin: 0.375rem 0; }
@@ -225,3 +227,13 @@ dialog label { display: grid; gap: 0.25rem; color: var(--dim); }
 @media (prefers-reduced-motion: reduce) {
   * { scroll-behavior: auto; }
 }
+
+.totals { border-top: 1px solid var(--rule); margin-top: 1rem; padding-top: 0.5rem; }
+.totals .headline { margin: 0.25rem 0; font-size: var(--step-2); font-weight: 700; color: var(--cyan); font-variant-numeric: tabular-nums; }
+.totals .unit { font-size: var(--step--1); font-weight: 400; color: var(--dim); }
+.agent-tokens { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; font-size: var(--step--1); }
+.agent-tokens li { display: grid; grid-template-columns: minmax(0, 6rem) 1fr auto; align-items: center; gap: 0.375rem; }
+.agent-tokens .bar-meter { width: 100%; margin: 0; }
+.agent-tokens .agent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-tokens .num { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.run-card { margin-bottom: var(--gap); }

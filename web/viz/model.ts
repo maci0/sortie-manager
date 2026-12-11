@@ -57,30 +57,63 @@ export type Graph = {
 
 export type Point = { x: number; y: number };
 
-/** Angle between neighbouring machines on the outer ring, wide enough that labels do not collide. */
-const MACHINE_GAP_RAD = 0.75;
+/** Vertical room per machine row, in pixels; rows spread wider when the panel has space. */
+const MIN_ROW_PX = 30;
+const MAX_ROW_PX = 64;
+/** Margins: room for "this computer" on the left and machine labels on the right. */
+const PAD_LEFT_PX = 70;
+const PAD_RIGHT_PX = 280;
+const PAD_Y_PX = 24;
+/** Column positions as a fraction of the width between the margins. */
+const BACKEND_COLUMN = 0.42;
+
+export type Layout = { local: Point; backends: Map<string, Point>; machines: Map<string, Point> };
 
 /**
- * Hub-and-spoke layout in unit space (-1..1): this computer in the centre, one spoke per
- * backend, that backend's machines fanned out on the outer ring around the spoke.
+ * Left-to-right network diagram in pixels, y down: this computer, then one node per backend
+ * (or SSH host) centred on its machines, then every machine in one column grouped by backend.
  */
-export function layout(g: Graph): { local: Point; backends: Map<string, Point>; machines: Map<string, Point> } {
+export function layout(g: Graph, w: number, h: number): Layout {
   const names = [...new Set(g.machines.map((m) => m.backend))].sort();
-  const backends = new Map<string, Point>();
+  const ordered = names.flatMap((n) => g.machines.filter((m) => m.backend === n));
+  const row = Math.max(MIN_ROW_PX, Math.min(MAX_ROW_PX, (h - 2 * PAD_Y_PX) / Math.max(ordered.length, 1)));
+  const top = h / 2 - (row * (ordered.length - 1)) / 2;
+  const x0 = PAD_LEFT_PX;
+  const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX);
   const machines = new Map<string, Point>();
-  const sector = (2 * Math.PI) / Math.max(names.length, 1);
-  names.forEach((name, i) => {
-    const a = -Math.PI / 2 + i * sector;
-    backends.set(name, { x: 0.42 * Math.cos(a), y: 0.42 * Math.sin(a) });
-    const ms = g.machines.filter((m) => m.backend === name);
-    const spread = Math.min(sector * 0.85, (ms.length - 1) * MACHINE_GAP_RAD);
-    ms.forEach((m, j) => {
-      const t = ms.length === 1 ? 0 : j / (ms.length - 1) - 0.5;
-      const b = a + t * spread;
-      machines.set(m.id, { x: 0.88 * Math.cos(b), y: 0.88 * Math.sin(b) });
+  ordered.forEach((m, k) => machines.set(m.id, { x: x1, y: top + k * row }));
+  const backends = new Map<string, Point>();
+  for (const n of names) {
+    const ys = g.machines.filter((m) => m.backend === n).map((m) => machines.get(m.id)?.y ?? h / 2);
+    backends.set(n, { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: ys.reduce((a, b) => a + b, 0) / ys.length });
+  }
+  return { local: { x: x0, y: h / 2 }, backends, machines };
+}
+
+const PICK_HALF_ROW_PX = 14;
+const LABEL_REACH_PX = 280;
+
+/** The machine whose dot or label is under (x, y), if any. */
+export function pickMachine(L: Layout, x: number, y: number): string | null {
+  for (const [id, p] of L.machines) {
+    if (Math.abs(y - p.y) < PICK_HALF_ROW_PX && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX) return id;
+  }
+  return null;
+}
+
+/** Cubic link with horizontal tangents at both ends, sampled into `steps + 1` points. */
+export function link(a: Point, b: Point, steps: number): Point[] {
+  const mx = (a.x + b.x) / 2;
+  const pts: Point[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const u = 1 - t;
+    pts.push({
+      x: u * u * u * a.x + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * b.x,
+      y: u * u * u * a.y + 3 * u * u * t * a.y + 3 * u * t * t * b.y + t * t * t * b.y,
     });
-  });
-  return { local: { x: 0, y: 0 }, backends, machines };
+  }
+  return pts;
 }
 
 export const HISTORY = 150;

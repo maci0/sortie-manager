@@ -17,6 +17,18 @@ case ${1:-} in
     printf '%s\n' '{"error":{"kind":"usage","message":"invalid session id"}}' >&2
     exit 2
     ;;
+  ssh)
+    # One journal answer for the gauntlet route; any other id is a machine that does not answer.
+    if [[ ${2:-} == 20261211-122115 ]]; then
+      printf '%s\n' @@now 1796996400 @@journal \
+        '{"ev":"run_start","ts":"2026-12-11T13:00:00Z","dir":"/w","loop":1}' \
+        '{"ev":"review_end","ts":"2026-12-11T13:39:00Z","dir":"/w","loop":1,"review":"r","agent":"microagent","attempt":1,"status":"ok","elapsed_s":60,"tokens":1200}' \
+        @@end
+    else
+      echo "ssh: connect to host: Connection refused" >&2
+      exit 255
+    fi
+    ;;
   *)
     echo "fake-sortie: unexpected $*" >&2
     exit 1

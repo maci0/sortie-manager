@@ -8,6 +8,7 @@ Browser cockpit for sortie. Bun server (`src/`) over `sortie -o json`; page (`we
 - `src/sortie.ts`: runs `sortie -o json`, parses its error line and `schema`.
 - `src/stats.ts`: telemetry collector script, `/proc` parser, rates.
 - `src/probes.ts`: per-profile probe scripts and cards.
+- `src/gauntlet.ts`: gauntlet run journal script, per-machine stats and fleet totals (`/api/gauntlet`).
 - `src/launch.ts`: launch form validation to `sortie up` argv.
 - `src/profiles.ts`: custom profile scripts.
 - `web/app.ts`: page logic; `web/term.ts`: terminal dock; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).

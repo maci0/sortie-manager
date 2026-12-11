@@ -4,9 +4,12 @@ import "@fontsource/b612-mono/400.css";
 import { Dock } from "./term.ts";
 import { COLORS, HISTORY, autoscale, lampOf, type Chart, type Graph, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
+import type { FleetStats, RunStats } from "../src/gauntlet.ts";
 
 const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;
+/** The server caches each journal for 45 s, so polling faster only re-reads the cache. */
+const GAUNTLET_POLL_MS = 60_000;
 const NET_FLOOR_BPS = 64 * 1024;
 const DISK_FLOOR_BPS = 1024 * 1024;
 const MODE_KEY = "sortie-manager.graphics";
@@ -127,6 +130,8 @@ let lastStatus: Status | undefined;
 let statsWS: WebSocket | null = null;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
 let netPeak = NET_FLOOR_BPS;
+/** Last gauntlet journal answer per running gauntlet machine. */
+let runs: Record<string, RunStats | { error: string }> = {};
 const hist = {
   cpu: [] as (number | null)[],
   iowait: [] as (number | null)[],
@@ -193,13 +198,16 @@ function drawTopology() {
   const last = hist.rx.at(-1) ?? null;
   const lastTx = hist.tx.at(-1) ?? null;
   const g: Graph = {
-    machines: items.map((i) => ({
-      id: i.id,
-      label: i.repo ? i.repo.split("/").pop() ?? i.repo : i.id,
-      detail: i.profile,
-      lamp: lampOf(i.machine),
-      backend: i.host ? `${i.backend} ${i.host}` : i.backend, // one hub per SSH host
-    })),
+    machines: items.map((i) => {
+      const rate = tokRate(i.id);
+      return {
+        id: i.id,
+        label: i.repo ? i.repo.split("/").pop() ?? i.repo : i.id,
+        detail: rate === null ? i.profile : `${tok(rate)} tok/s`,
+        lamp: lampOf(i.machine),
+        backend: i.host ? `${i.backend} ${i.host}` : i.backend, // one hub per SSH host
+      };
+    }),
     selected,
     activity: last === null || lastTx === null ? null : Math.min(1, (last + lastTx) / netPeak),
   };
@@ -229,18 +237,23 @@ async function refreshFleet() {
   }
   const running = items.filter((i) => i.machine === "running").length;
   $("fleet-count").textContent = `${running} running of ${items.length} machines, sortie ${meta.version}`;
-  const list = $("fleet");
-  list.replaceChildren(
+  renderFleet();
+  if (selected) renderFacts(lastStatus);
+}
+
+function renderFleet() {
+  $("fleet").replaceChildren(
     ...(items.length
       ? items.map((i) => {
           const b = el("button", { type: "button" });
           b.dataset.id = i.id;
           b.setAttribute("aria-current", String(i.id === selected));
+          const rate = tokRate(i.id);
           b.append(
             el("span", { className: `lamp ${lampOf(i.machine)}`, title: i.machine }),
             el("span", { className: "repo", title: i.repo ?? i.id }, i.repo ? (i.repo.split("/").pop() ?? i.repo) : i.id),
             el("span", { className: "profile" }, i.profile),
-            el("span", { className: "meta" }, [i.branch, i.backend, i.machine, age(i.created)].filter(Boolean).join(", ")),
+            el("span", { className: "meta" }, [rate === null ? "" : `${tok(rate)} tok/s`, i.branch, i.backend, i.machine, age(i.created)].filter(Boolean).join(", ")),
           );
           b.addEventListener("click", () => select(i.id));
           return el("li", {}, b);
@@ -248,7 +261,69 @@ async function refreshFleet() {
       : [el("li", { className: "fleet-empty" }, "No machines. Launch one to start.")]),
   );
   drawTopology();
-  if (selected) renderFacts(lastStatus);
+}
+
+// ---- gauntlet across the fleet: from each machine's run journal, finished reviews only ----
+function tokRate(id: string): number | null {
+  const r = runs[id];
+  return r && !("error" in r) ? r.tokPerS : null;
+}
+
+function tok(n: number): string {
+  return n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}k` : n.toFixed(0);
+}
+
+async function refreshGauntlet() {
+  const ids = items.filter((i) => i.profile === "gauntlet" && i.machine === "running").map((i) => i.id);
+  const box = $("totals");
+  box.hidden = ids.length === 0;
+  if (!ids.length) return;
+  let r: { machines: Record<string, RunStats | { error: string }>; fleet: FleetStats };
+  try {
+    r = await api(`gauntlet?ids=${ids.join(",")}`);
+  } catch (e) {
+    setStatus("totals-note", `gauntlet stats unavailable: ${(e as Error).message}`, "bad");
+    return;
+  }
+  runs = r.machines;
+  const f = r.fleet;
+  $("totals-rate").textContent = tok(f.tokPerS);
+  const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
+  setStatus("totals-note", failedMachines.length ? `${failedMachines.length} of ${ids.length} machines did not answer; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; rates count reviews that finished in the last 10 minutes`, failedMachines.length ? "bad" : "");
+  const rows: [string, string][] = [
+    ["Tokens", `${tok(f.tokens)}, ${f.tokens ? Math.round((100 * f.thinking) / f.tokens) : 0}% thinking`],
+    ["Reviews", `${f.reviews} done: ${f.ok} ok, ${f.failed} failed, ${f.timeouts} timed out, ${f.skipped} skipped`],
+    ["In flight", String(f.inFlight)],
+    ["Lines", f.linesAdded === null ? na : `+${f.linesAdded} / -${f.linesRemoved ?? 0}`],
+  ];
+  $("totals-list").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+  const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens);
+  const top = agents[0]?.[1].tokens || 1;
+  $("agent-tokens").replaceChildren(
+    ...agents.map(([name, a]) => el("li", {}, el("span", { className: "agent" }, name), share(a.tokens / top), el("span", { className: "num" }, `${tok(a.tokens)}, ${a.reviews} reviews`))),
+  );
+  renderFleet();
+  if (selected) renderRunCard();
+}
+
+function renderRunCard() {
+  const r = selected ? runs[selected] : undefined;
+  const box = $("run-card");
+  box.hidden = !r;
+  if (!r) return;
+  if ("error" in r) {
+    box.replaceChildren(el("h4", {}, "This run"), el("p", { className: "status-line bad" }, r.error));
+    return;
+  }
+  const rows: [string, string][] = [
+    ["Started", r.started ? `${new Date(r.started).toLocaleString()} (${age(r.started)})` : "no run yet"],
+    ["Throughput", `${tok(r.tokPerS)} tok/s, ${r.tokPerAgentS === null ? na : `${tok(r.tokPerAgentS)} tok/s per agent`}`],
+    ["Tokens", `${tok(r.tokens)}, ${tok(r.thinking)} thinking`],
+    ["Reviews", `${r.reviews} done (${r.ok} ok, ${r.failed} failed, ${r.timeouts} timed out), ${r.inFlight} in flight`],
+    ["Lines", r.linesAdded === null ? na : `+${r.linesAdded} / -${r.linesRemoved ?? 0}`],
+    ["Agents", Object.entries(r.byAgent).map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", ") || na],
+  ];
+  box.replaceChildren(el("h4", {}, "This run"), el("dl", { className: "facts" }, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
 }
 
 function current(): Item | undefined {
@@ -294,6 +369,7 @@ function select(id: string) {
     },
     (e: Error) => id === selected && setStatus("action-status", `status: ${e.message}`, "bad"),
   );
+  renderRunCard();
   watchStats(id);
   void probe(id, i.profile);
   if (probeTimer) clearInterval(probeTimer);
@@ -331,8 +407,13 @@ function renderInfo(i: Info) {
   $("kernel").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
 }
 
+/** A load bar: amber past 75 %, red past 90 %. */
 function meter(fraction: number): HTMLElement {
-  const tone = fraction > 0.9 ? "failed" : fraction > 0.75 ? "caution" : "";
+  return share(fraction, fraction > 0.9 ? "failed" : fraction > 0.75 ? "caution" : "");
+}
+
+/** A plain proportion bar; `tone` is a `.bar-meter` modifier class. */
+function share(fraction: number, tone = ""): HTMLElement {
   const m = el("span", { className: `bar-meter ${tone}` });
   const fill = el("span");
   fill.style.width = `${Math.min(100, Math.max(0, fraction * 100)).toFixed(1)}%`;
@@ -670,6 +751,8 @@ async function boot() {
   });
   await refreshFleet();
   setInterval(() => void refreshFleet(), FLEET_POLL_MS);
+  void refreshGauntlet();
+  setInterval(() => void refreshGauntlet(), GAUNTLET_POLL_MS);
 }
 
 void boot();

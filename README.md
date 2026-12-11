@@ -24,7 +24,8 @@ Open the printed link. The token changes on every start; the server listens on 1
 
 ## What it does
 
-- **Fleet and topology.** Every session from `sortie ls`, with state lamps; a map from this computer through each backend (and each SSH host) to its machines. Packets on the selected route move at its measured network rate.
+- **Fleet and topology.** Every session from `sortie ls`, with state lamps; a network diagram from this computer through each backend (and each SSH host) to its machines, each labelled with its gauntlet tok/s or its profile. In full graphics, pulses on the selected route move at its measured network rate.
+- **gauntlet totals.** Read from each running gauntlet machine's run journal: fleet tok/s, tokens and their thinking share, reviews by outcome, reviews in flight, lines changed when the journal records them, and tokens per agent; per machine in its fleet row, on the diagram and in a run card. tok/s counts reviews that finished in the last 10 minutes, because gauntlet journals a review's tokens only when it ends.
 - **Telemetry.** CPU busy, iowait and steal, per-core load, memory and swap, network and disk throughput, PSI pressure, load, context switches, TCP sockets, filesystems, busiest processes, interfaces, kernel and OS. A missing reading shows `n/a`, never a zero.
 - **Terminals.** Attach to the run, follow its log, open a shell, or watch a launch, in tabs.
 - **Launch.** A form over `sortie up --detach` with backend, profile, env file, image and arguments; it can attach when the machine starts.
@@ -35,7 +36,7 @@ Open the printed link. The token changes on every start; the server listens on 1
 
 ## Graphics
 
-**Full** draws the topology and charts with three.js on WebGPU, falling back to WebGL2, using TSL shaders for the radar sweep, node glow and phosphor traces; terminals use xterm's WebGL renderer. **Potato** skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same palette and layout. Full falls back to potato when neither GPU API starts or the GPU device is lost.
+**Full** draws the topology and charts with three.js on WebGPU, falling back to WebGL2, using TSL shaders for link pulses, node glow and phosphor traces; terminals use xterm's WebGL renderer. **Potato** skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same palette and layout. Full falls back to potato when neither GPU API starts or the GPU device is lost.
 
 ![Potato graphics](docs/potato.png)
 
@@ -52,7 +53,7 @@ A bad value stops the server at startup with the variable named.
 
 ## Status
 
-Works against sortie 0.15 and later. The checkout column and per-host SSH hubs need `dir` and `host` in `sortie -o json ls`, added after 0.16.0; older sortie shows `n/a` and one SSH hub. Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`), so a sortie that moves those breaks the profile panels, not the rest. Planned work is in [docs/features.md](docs/features.md).
+Works against sortie 0.15 and later. The checkout column and per-host SSH hubs need `dir` and `host` in `sortie -o json ls`, which no sortie release has yet; without them the page shows `n/a` and one SSH hub. Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`), so a sortie that moves those breaks the profile panels, not the rest. Planned work is in [docs/features.md](docs/features.md).
 
 ## Develop
 

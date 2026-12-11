@@ -30,6 +30,13 @@
   <section class="fleet" aria-labelledby="fleet-title">
     <h2 id="fleet-title">Fleet</h2>
     <ul id="fleet" class="fleet-list"></ul>
+    <section class="totals" id="totals" aria-labelledby="totals-title" hidden>
+      <h3 id="totals-title">Gauntlet across the fleet</h3>
+      <p class="headline"><span id="totals-rate">n/a</span> <span class="unit">tok/s</span></p>
+      <dl class="facts" id="totals-list"></dl>
+      <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
+      <p class="status-line" id="totals-note" role="status"></p>
+    </section>
   </section>
 
   <section class="map" aria-labelledby="map-title">
@@ -93,6 +100,7 @@
       </div>
 
       <h3 id="profile-title">Profile</h3>
+      <div class="card run-card" id="run-card" hidden></div>
       <div class="cards" id="profile-cards"></div>
     </div>
   </section>

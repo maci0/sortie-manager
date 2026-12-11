@@ -6,6 +6,7 @@ import index from "../web/index.html";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { parseProbe, probeScript } from "./probes.ts";
+import { aggregate, JOURNAL_SCRIPT, parseJournal, type RunStats } from "./gauntlet.ts";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { parseSchema, SESSION_ID, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
@@ -19,6 +20,9 @@ const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
 const MAX_DIM = 1000;
 const MAX_BODY_BYTES = 512 * 1024;
+/** gauntlet journal answers are reused this long, so several open pages share one SSH call per machine. */
+const JOURNAL_TTL_MS = 45_000;
+const MAX_FLEET_IDS = 64;
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
 type StatsData = { kind: "stats"; id: string };
@@ -157,6 +161,21 @@ function termArgv(kind: string, id: string, mode: string | null): string[] | nul
 
 export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
   const collectors = new Map<string, Collector>();
+  const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
+
+  /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
+  function journal(id: string): Promise<RunStats | { error: string }> {
+    const hit = journals.get(id);
+    if (hit && Date.now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
+    const answer = (async () => {
+      const proc = Bun.spawn([cfg.sortie, "ssh", id, JOURNAL_SCRIPT], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      const stats = parseJournal(out);
+      return stats ?? { error: err.trim().split("\n").at(-1) || `journal probe exited ${code}` };
+    })();
+    journals.set(id, { at: Date.now(), answer });
+    return answer;
+  }
   const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
   const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
@@ -196,6 +215,14 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       return fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id]));
     }
     if (m === "POST" && p.join("/") === "prune") return fromSortie(await sortieJSON(cfg, ["prune"]));
+    if (m === "GET" && p.join("/") === "gauntlet") {
+      const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
+      if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
+      const runs = await Promise.all(ids.map((x) => journal(x)));
+      const machines: Record<string, RunStats | { error: string }> = {};
+      ids.forEach((x, i) => (machines[x] = runs[i] ?? { error: "no answer" }));
+      return json({ machines, fleet: aggregate(runs.filter((r): r is RunStats => !("error" in r))) });
+    }
     if (m === "GET" && p.join("/") === "doctor") {
       const args = ["doctor"];
       const backend = url.searchParams.get("backend");

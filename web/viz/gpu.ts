@@ -4,42 +4,40 @@
  * to the potato renderers.
  */
 import {
+  AdditiveBlending,
   BufferGeometry,
   CircleGeometry,
   Color,
   Float32BufferAttribute,
-  Group,
-  Line,
   LineBasicNodeMaterial,
   LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
   OrthographicCamera,
-  PerspectiveCamera,
-  Raycaster,
   Scene,
-  SphereGeometry,
   Sprite,
   SpriteNodeMaterial,
   Vector2,
-  Vector3,
   WebGPURenderer,
-  AdditiveBlending,
+  type Material,
+  type Object3D,
 } from "three/webgpu";
-import { abs, atan, color, exp, float, fract, length, mix, pow, smoothstep, time, TWO_PI, uniform, uv } from "three/tsl";
+import { abs, color, exp, float, fract, length, mix, pow, smoothstep, time, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { COLORS, LAMP_COLOR, LINK_OF, layout, type Chart, type Graph, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, LINK_OF, layout, link, pickMachine, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
-const WORLD = 10; // unit layout -> world units
-const SWEEP_TURNS_PER_S = 0.06;
-const PACKETS_PER_LINK = 3;
-const IDLE_PACKET_SPEED = 0.06;
-const BUSY_PACKET_SPEED = 0.6;
 const TRACE_WIDTH_PX = 10;
-const CAMERA_ELEVATION = (74 * Math.PI) / 180; // near top-down: far-side labels stay apart
+const LINK_WIDTH_PX = 9;
+const LINK_STEPS = 48;
+/** Traffic pulses visible on one link at a time. */
+const PULSES_PER_LINK = 3;
+/** Pulse speed in link lengths per second: idle links, and the selected route at full traffic. */
+const IDLE_FLOW = 0.12;
+const BUSY_FLOW = 1.2;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const flowUniform = (v: number) => uniform(v);
+type Flow = ReturnType<typeof flowUniform>;
 
 async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string }> {
   const r = new WebGPURenderer({ antialias: true, alpha: true });
@@ -47,6 +45,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   r.setPixelRatio(window.devicePixelRatio);
   r.setClearColor(0x000000, 0);
   r.onDeviceLost = () => onLost();
+  for (const [k, v] of Object.entries({ position: "absolute", inset: "0", width: "100%", height: "100%" })) r.domElement.style.setProperty(k, v);
   canvasHost.prepend(r.domElement);
   const backend = r.backend as { isWebGPUBackend?: boolean };
   return { r, name: backend.isWebGPUBackend ? "WebGPU" : "WebGL2" };
@@ -61,160 +60,125 @@ function glowMaterial(hex: string, strength: number): SpriteNodeMaterial {
   return m;
 }
 
+/**
+ * A link as a glowing line; with `flow`, bright pulses travel from source (uv.x 0) to target
+ * (uv.x 1) at `flow` link lengths per second, so the selected route shows its traffic.
+ */
+function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNodeMaterial {
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
+  const d = abs(uv().y.sub(0.5)).mul(2);
+  const line = exp(d.mul(d).mul(-14));
+  m.colorNode = color(hex);
+  if (!flow) {
+    m.opacityNode = line.mul(base);
+    return m;
+  }
+  const phase = fract(uv().x.mul(PULSES_PER_LINK).sub(time.mul(flow).mul(PULSES_PER_LINK)));
+  const pulse = smoothstep(0.62, 0.92, phase).mul(smoothstep(1.0, 0.94, phase)); // short head, sharp tail
+  m.opacityNode = line.mul(float(base).add(pulse.mul(1.4)));
+  return m;
+}
+
 export async function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
   const { r, name } = await makeRenderer(host, onLost);
   const labels = new CSS2DRenderer();
-  labels.domElement.style.position = "absolute";
-  labels.domElement.style.inset = "0";
-  labels.domElement.style.pointerEvents = "none";
+  for (const [k, v] of Object.entries({ position: "absolute", inset: "0", "pointer-events": "none" })) labels.domElement.style.setProperty(k, v);
   host.append(labels.domElement);
 
+  // Pixel space, y up: world (x, -y) is pixel (x, y).
   const scene = new Scene();
-  const camera = new PerspectiveCamera(40, 1, 0.1, 200);
-
-  const controls = new OrbitControls(camera, r.domElement);
-  controls.enableDamping = true;
-  controls.maxPolarAngle = Math.PI * 0.45;
-  controls.minDistance = 8;
-  controls.maxDistance = 80;
-
-  // Radar floor: range rings at the two layout radii and a slow sweep.
-  const sweepSpeed = uniform(reducedMotion() ? 0 : SWEEP_TURNS_PER_S);
-  const floor = new Mesh(new CircleGeometry(WORLD * 1.05, 128), new MeshBasicNodeMaterial({ transparent: true, depthWrite: false }));
-  floor.rotation.x = -Math.PI / 2;
-  {
-    const p = uv().sub(0.5).mul(2);
-    const rr = length(p).mul(1.05);
-    const ring = (k: number) => smoothstep(0.012, 0, abs(rr.sub(k)));
-    const angle = fract(atan(p.y, p.x).div(TWO_PI).sub(time.mul(sweepSpeed)));
-    const trail = pow(angle, float(10)).mul(smoothstep(1.02, 0.9, rr));
-    const m = floor.material as MeshBasicNodeMaterial;
-    m.colorNode = mix(color(COLORS.rule), color(COLORS.cyan), trail);
-    m.opacityNode = ring(0.42).add(ring(0.88)).mul(0.8).add(trail.mul(0.22)).add(smoothstep(1.02, 0.0, rr).mul(0.05));
-  }
-  scene.add(floor);
-
-  const dyn = new Group();
-  scene.add(dyn);
-  const picks: Mesh[] = [];
-  const packets: { sprite: Sprite; from: Vector3; mid: Vector3; to: Vector3; phase: number; selected: boolean }[] = [];
+  const camera = new OrthographicCamera(0, 1, 0, -1, -10, 10);
+  const routeFlow = flowUniform(IDLE_FLOW);
+  const idleFlow = flowUniform(IDLE_FLOW);
   let graph: Graph | null = null;
+  let L: Layout | null = null;
   let pick: ((id: string) => void) | null = null;
 
-  const label = (text: string, cls: string) => {
+  const at = (p: Point, z = 0): [number, number, number] => [p.x, -p.y, z];
+  const label = (text: string, cls: string, p: Point, cx: number, cy: number, detail = "") => {
     const el = document.createElement("div");
     el.className = `topo-label ${cls}`;
     el.textContent = text;
-    return new CSS2DObject(el);
+    if (detail) el.append(" ", Object.assign(document.createElement("span"), { className: "detail", textContent: detail }));
+    const o = new CSS2DObject(el);
+    o.center.set(cx, cy);
+    o.position.set(...at(p, 1));
+    scene.add(o);
   };
-  const line = (a: Vector3, b: Vector3, hex: string, opacity: number) => {
-    const g = new BufferGeometry().setFromPoints([a, b]);
-    const m = new LineBasicNodeMaterial({ color: new Color(hex), transparent: true, opacity });
-    return new Line(g, m);
+  const disc = (p: Point, radius: number, hex: string, z: number) => {
+    const m = new Mesh(new CircleGeometry(radius, 32), new MeshBasicNodeMaterial({ color: new Color(hex) }));
+    m.position.set(...at(p, z));
+    scene.add(m);
+  };
+  const glow = (p: Point, sizePx: number, hex: string, strength: number) => {
+    const s = new Sprite(glowMaterial(hex, strength));
+    s.scale.set(sizePx, sizePx, 1);
+    s.position.set(...at(p, 0.5));
+    scene.add(s);
+  };
+  const wire = (a: Point, b: Point, mat: MeshBasicNodeMaterial) => {
+    const pts = link(a, b, LINK_STEPS).map((p, i) => ({ x: p.x, y: -p.y, u: i / LINK_STEPS }));
+    scene.add(new Mesh(ribbon(pts, LINK_WIDTH_PX), mat));
   };
 
-  function rebuild(g: Graph) {
-    for (const o of [...dyn.children]) {
-      o.traverse((c) => {
-        if (c instanceof CSS2DObject) c.element.remove();
-        const mesh = c as Mesh;
-        mesh.geometry?.dispose?.();
-      });
-      dyn.remove(o);
-    }
-    picks.length = 0;
-    packets.length = 0;
-    const L = layout(g);
-    const w = (p: { x: number; y: number }, y = 0) => new Vector3(p.x * WORLD, y, p.y * WORLD);
-    const local = w(L.local, 0.3);
-    const core = new Mesh(new SphereGeometry(0.35, 24, 16), new MeshBasicNodeMaterial({ color: new Color(COLORS.magenta) }));
-    core.position.copy(local);
-    const coreGlow = new Sprite(glowMaterial(COLORS.magenta, 0.9));
-    coreGlow.scale.setScalar(2.4);
-    coreGlow.position.copy(local);
-    const coreLabel = label("this computer", "");
-    coreLabel.position.set(local.x, local.y - 0.9, local.z);
-    dyn.add(core, coreGlow, coreLabel);
-    for (const [bname, bp] of L.backends) {
-      const b = w(bp, 0.3);
-      dyn.add(line(local, b, COLORS.cyan, 0.45));
-      const node = new Mesh(new SphereGeometry(0.28, 20, 12), new MeshBasicNodeMaterial({ color: new Color(COLORS.cyan) }));
-      node.position.copy(b);
-      const bl = label(`${bname} (${LINK_OF[bname.split(" ")[0] ?? bname] ?? "link"})`, "");
-      bl.position.lerpVectors(local, b, 0.5); // on its spoke, clear of the machine ring
-      dyn.add(node, bl);
-      for (const m of g.machines.filter((x) => x.backend === bname)) {
-        const mp = w(L.machines.get(m.id) ?? bp, 0.3);
-        const sel = m.id === g.selected;
-        dyn.add(line(b, mp, sel ? COLORS.magenta : COLORS.rule, sel ? 1 : 0.7));
-        const hex = LAMP_COLOR[m.lamp];
-        const ball = new Mesh(new SphereGeometry(sel ? 0.34 : 0.24, 20, 12), new MeshBasicNodeMaterial({ color: new Color(hex) }));
-        ball.position.copy(mp);
-        ball.userData.id = m.id;
-        picks.push(ball);
-        const halo = new Sprite(glowMaterial(sel ? COLORS.magenta : hex, sel ? 1 : 0.55));
-        halo.scale.setScalar(sel ? 2.6 : 1.6);
-        halo.position.copy(mp);
-        const ml = label(m.label, sel ? "selected" : "");
-        ml.position.set(mp.x, mp.y + 0.75, mp.z);
-        dyn.add(ball, halo, ml);
-        if (m.lamp !== "running") continue;
-        // Packets ride this computer -> backend -> machine; the selected machine's speed follows its traffic.
-        for (let k = 0; k < PACKETS_PER_LINK; k++) {
-          const sprite = new Sprite(glowMaterial(sel ? COLORS.magenta : COLORS.cyan, 0.9));
-          sprite.scale.setScalar(sel ? 0.55 : 0.4);
-          dyn.add(sprite);
-          packets.push({ sprite, from: local, mid: b, to: mp, phase: k / PACKETS_PER_LINK, selected: sel });
-        }
-      }
+  function clear() {
+    for (const o of [...scene.children]) {
+      if (o instanceof CSS2DObject) o.element.remove();
+      const m = o as Object3D & { geometry?: BufferGeometry; material?: Material };
+      m.geometry?.dispose();
+      m.material?.dispose();
+      scene.remove(o);
     }
   }
 
-  const ro = new ResizeObserver(() => {
-    const { clientWidth: cw, clientHeight: ch } = host;
-    if (!cw || !ch) return;
-    r.setSize(cw, ch, false);
-    r.domElement.style.width = "100%";
-    r.domElement.style.height = "100%";
-    labels.setSize(cw, ch);
-    camera.aspect = cw / ch;
+  function rebuild() {
+    clear();
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (!graph || !w || !h) return;
+    r.setSize(w, h, false);
+    labels.setSize(w, h);
+    camera.right = w;
+    camera.bottom = -h;
     camera.updateProjectionMatrix();
-    // Frame the whole radar disc: the tighter of the vertical (foreshortened) and horizontal fits.
-    const half = (camera.fov * Math.PI) / 360;
-    const radius = WORLD * 1.1;
-    const fitV = (radius * Math.sin(CAMERA_ELEVATION)) / Math.tan(half);
-    const fitH = radius / Math.tan(Math.atan(Math.tan(half) * camera.aspect));
-    const d = Math.max(fitV, fitH) * 1.12;
-    camera.position.set(0, d * Math.sin(CAMERA_ELEVATION), d * Math.cos(CAMERA_ELEVATION));
-    camera.lookAt(0, 0, 0);
-    controls.update();
-  });
-  ro.observe(host);
+    const g = graph;
+    L = layout(g, w, h);
+    for (const [bname, b] of L.backends) {
+      const ms = g.machines.filter((m) => m.backend === bname);
+      const onRoute = ms.some((m) => m.id === g.selected);
+      const live = ms.some((m) => m.lamp === "running");
+      wire(L.local, b, linkMaterial(onRoute ? COLORS.magenta : COLORS.cyan, onRoute ? 0.9 : 0.45, live ? (onRoute ? routeFlow : idleFlow) : null));
+      for (const m of ms) {
+        const mp = L.machines.get(m.id) ?? b;
+        const sel = m.id === g.selected;
+        const hex = LAMP_COLOR[m.lamp];
+        wire(b, mp, linkMaterial(sel ? COLORS.magenta : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? routeFlow : idleFlow) : null));
+        glow(mp, sel ? 46 : 30, sel ? COLORS.magenta : hex, sel ? 0.9 : 0.6);
+        disc(mp, sel ? 6.5 : 5, hex, 1);
+        label(m.label, sel ? "selected" : "", { x: mp.x + 16, y: mp.y }, 0, 0.5, m.detail);
+      }
+      glow(b, 40, COLORS.cyan, 0.5);
+      disc(b, 9, COLORS.cyan, 1);
+      disc(b, 7.5, COLORS.night, 2);
+      label(bname, "", { x: b.x, y: b.y - 16 }, 0.5, 1);
+      label(LINK_OF[bname.split(" ")[0] ?? bname] ?? "link", "dim", { x: b.x, y: b.y + 16 }, 0.5, 0);
+    }
+    glow(L.local, 48, COLORS.magenta, 0.9);
+    disc(L.local, 7, COLORS.magenta, 1);
+    label("this computer", "", { x: L.local.x, y: L.local.y + 16 }, 0.5, 0);
+  }
 
-  const ray = new Raycaster();
+  const ro = new ResizeObserver(() => rebuild());
+  ro.observe(host);
   r.domElement.addEventListener("click", (e) => {
     const b = r.domElement.getBoundingClientRect();
-    ray.setFromCamera(new Vector2(((e.clientX - b.left) / b.width) * 2 - 1, -((e.clientY - b.top) / b.height) * 2 + 1), camera);
-    const hit = ray.intersectObjects(picks)[0];
-    if (hit) pick?.(hit.object.userData.id as string);
+    const id = L && pickMachine(L, e.clientX - b.left, e.clientY - b.top);
+    if (id) pick?.(id);
   });
-
-  let last = performance.now();
-  const travel = new Vector3();
-  r.setAnimationLoop((now: number) => {
-    const dt = Math.min((now - last) / 1000, 0.1);
-    last = now;
-    controls.update();
+  r.setAnimationLoop(() => {
     const still = reducedMotion();
-    sweepSpeed.value = still ? 0 : SWEEP_TURNS_PER_S;
-    const busy = graph?.activity ?? 0;
-    for (const p of packets) {
-      if (!still) p.phase = (p.phase + dt * (p.selected ? IDLE_PACKET_SPEED + busy * BUSY_PACKET_SPEED : IDLE_PACKET_SPEED)) % 1;
-      const t = p.phase * 2;
-      if (t < 1) travel.lerpVectors(p.from, p.mid, t);
-      else travel.lerpVectors(p.mid, p.to, t - 1);
-      p.sprite.position.copy(travel);
-    }
+    idleFlow.value = still ? 0 : IDLE_FLOW;
+    routeFlow.value = still ? 0 : IDLE_FLOW + (graph?.activity ?? 0) * BUSY_FLOW;
     r.render(scene, camera);
     labels.render(scene, camera);
   });
@@ -223,7 +187,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     renderer: name,
     render(g) {
       graph = g;
-      rebuild(g);
+      rebuild();
     },
     onPick(cb) {
       pick = cb;
@@ -231,7 +195,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     dispose() {
       r.setAnimationLoop(null);
       ro.disconnect();
-      controls.dispose();
+      clear();
       r.dispose();
       r.domElement.remove();
       labels.domElement.remove();
@@ -239,14 +203,14 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   };
 }
 
-/** Trace ribbon: a quad strip TRACE_WIDTH_PX wide; the shader turns it into a glowing line. */
+/** u runs 0..1 along the ribbon; shaders read it as uv.x. */
 type TracePoint = { x: number; y: number; u: number };
 
-function ribbon(points: TracePoint[]): BufferGeometry {
+function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   const pos: number[] = [];
   const uvs: number[] = [];
   const idx: number[] = [];
-  const half = TRACE_WIDTH_PX / 2;
+  const half = widthPx / 2;
   points.forEach((p, i) => {
     const a = points[Math.max(i - 1, 0)] ?? p;
     const b = points[Math.min(i + 1, points.length - 1)] ?? p;
@@ -321,7 +285,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
         const n = s.values.length;
         let run: TracePoint[] = [];
         const flush = () => {
-          if (run.length > 1) scene.add(new Mesh(ribbon(run), traceMaterial(s.color)));
+          if (run.length > 1) scene.add(new Mesh(ribbon(run, TRACE_WIDTH_PX), traceMaterial(s.color)));
           run = [];
         };
         s.values.forEach((v, j) => {

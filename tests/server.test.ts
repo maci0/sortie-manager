@@ -69,3 +69,16 @@ test("a terminal websocket needs a known kind and a valid id", async () => {
   expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(400);
   expect((await fetch(`${base}/ws/term?kind=shell&id=x`, { headers: h })).status).toBe(400);
 });
+
+test("gauntlet totals cover the machines that answered and name the ones that did not", async () => {
+  const ok = "20261211-122115";
+  const down = "20261211-130000";
+  const r = await fetch(`${base}/api/gauntlet?ids=${ok},${down}`, { headers: authed });
+  expect(r.status).toBe(200);
+  const body = (await r.json()) as { machines: Record<string, { tokens?: number; error?: string }>; fleet: { machines: number; tokens: number; tokPerS: number } };
+  expect(body.machines[ok]?.tokens).toBe(1200);
+  expect(body.machines[down]?.error).toBe("ssh: connect to host: Connection refused");
+  expect([body.fleet.machines, body.fleet.tokens]).toEqual([1, 1200]);
+  expect(body.fleet.tokPerS).toBeCloseTo(1200 / 600); // ended a minute before the journal's clock
+  expect((await fetch(`${base}/api/gauntlet?ids=${ok},x;reboot`, { headers: authed })).status).toBe(400);
+});
