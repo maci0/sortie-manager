@@ -22,6 +22,23 @@ function sshKind(kind: string): string {
   return SSH_KINDS.has(kind) ? kind : "other";
 }
 
+// Bounded local sortie commands: argv[0] of every `sortie -o json` call the server itself runs
+// (never the remote script). Anything else folds to `other`, so a caller cannot mint a series
+// per distinct string — the same bound as the ssh kinds above.
+const SORTIE_CMDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema"]);
+
+function sortieCmd(cmd: string): string {
+  return SORTIE_CMDS.has(cmd) ? cmd : "other";
+}
+
+// Bounded streaming kinds for the live gauge and the refusal counter: the three `/ws` stream
+// shapes. Anything else folds to `other`.
+const STREAM_KINDS = new Set(["term", "desktop", "stats"]);
+
+function streamKind(kind: string): string {
+  return STREAM_KINDS.has(kind) ? kind : "other";
+}
+
 /**
  * RED counters and latency histograms, plus SSH probe gauges. Bounded labels: route, status class, outcome. One instance per server: tests start several servers in one process and must not read each other's counts.
  * The uptime clock is bound once here (`bindClock`): a registry handed to `startServer` with no
@@ -67,6 +84,10 @@ export class Registry {
   private sshInFlightByKind = new Map<string, number>();
   private sshTotal = new Map<string, number>();
   private sshDur = new Map<string, Histogram>();
+  private sortieTotal = new Map<string, number>();
+  private sortieDur = new Map<string, Histogram>();
+  private streamingLive = 0;
+  private streamingRefused = new Map<string, number>();
   // Seconds since construction, for sortie_manager_process_uptime_seconds.
   private startedAt: number;
 
@@ -81,6 +102,10 @@ export class Registry {
     this.sshInFlightByKind.clear();
     this.sshTotal.clear();
     this.sshDur.clear();
+    this.sortieTotal.clear();
+    this.sortieDur.clear();
+    this.streamingLive = 0;
+    this.streamingRefused.clear();
   }
 
   /** One finished HTTP request. `seconds` is its duration. */
@@ -117,6 +142,37 @@ export class Registry {
   /** Counts a probe that never started (queue-full refusal): no in-flight decrement for a start that never happened, and no duration sample: 0 s would land in the fastest bucket and a refusal storm would read as a fleet of instant probes. The counter still moves; `NaN` is the existing no-sample sentinel in `sshOutcome`. */
   sshRefused(kind = "other"): void {
     this.sshOutcome(sshKind(kind), "error", NaN);
+  }
+
+  /**
+   * One finished local `sortie -o json` call (the server's own `ls`/`rm`/`run`… spawns, as
+   * opposed to `sortie ssh` probes): the counter always moves, the histogram only for a real
+   * duration sample. `outcome` is already bucketed by the caller (`ok`/`usage`/the error
+   * `kind`, folded to `error` here), so a refusal-shaped spawn lands under its command, never
+   * a minted series per distinct string.
+   */
+  observeSortie(cmd: string, outcome: string, seconds: number): void {
+    const c = sortieCmd(cmd);
+    const label = /^(ok|usage)$/.test(outcome) || /^(spawn|protocol|timeout|remote|internal)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
+    const key = `${c}\x00${label}`;
+    this.sortieTotal.set(key, (this.sortieTotal.get(key) ?? 0) + 1);
+    this.observe(this.sortieDur, c, seconds);
+  }
+
+  /** One streaming spawn (`/ws/term`, `/ws/desktop`, one collector stream) claimed. */
+  streamStart(_kind = "other"): void {
+    this.streamingLive++;
+  }
+
+  /** One streaming spawn released (exit, close, or stop). Clamps at zero, like the ssh in-flight gauges. */
+  streamEnd(_kind = "other"): void {
+    this.streamingLive = Math.max(0, this.streamingLive - 1);
+  }
+
+  /** One streaming spawn refused at the cap (`STREAMING_MAX`): no live claim, only the counter moves. */
+  streamRefused(kind = "other"): void {
+    const k = streamKind(kind);
+    this.streamingRefused.set(k, (this.streamingRefused.get(k) ?? 0) + 1);
   }
 
   private sshOutcome(k: string, outcome: string, seconds: number): void {
@@ -197,10 +253,36 @@ export class Registry {
       `# HELP sortie_manager_ssh_probes_waiting sortie ssh probes queued behind the concurrency bound.`,
       `# TYPE sortie_manager_ssh_probes_waiting gauge`,
       `sortie_manager_ssh_probes_waiting ${this.sshWait}`,
+      // Streaming spawns alive now (`/ws/term`, `/ws/desktop`, collector streams): the saturation
+      // gauge behind the 256 cap, always present like the ssh gauges so a scraper alerting on a
+      // missing series pages instead of going quiet.
+      `# HELP sortie_manager_streams_live Streaming spawns (terminal, desktop, telemetry) alive now.`,
+      `# TYPE sortie_manager_streams_live gauge`,
+      `sortie_manager_streams_live ${this.streamingLive}`,
       // Uptime is this process's own lifetime, not a fleet signal: always present so a scraper alerting on a missing series pages on a dead process instead of going quiet.
       `# HELP sortie_manager_process_uptime_seconds Seconds since this process started.`,
       `# TYPE sortie_manager_process_uptime_seconds gauge`,
       `sortie_manager_process_uptime_seconds ${Number.isFinite(uptime) ? Number(uptime.toFixed(6)) : 0}`,
     );
+    if (this.sortieTotal.size) {
+      lines.push(`# HELP sortie_manager_sortie_commands_total Local sortie -o json calls finished, by command and outcome.`, `# TYPE sortie_manager_sortie_commands_total counter`);
+      for (const [key, n] of [...this.sortieTotal].sort()) {
+        const [cmd = "", outcome = ""] = key.split("\x00");
+        lines.push(`sortie_manager_sortie_commands_total{cmd="${esc(cmd)}",outcome="${esc(outcome)}"} ${n}`);
+      }
+    }
+    if (this.sortieDur.size) {
+      lines.push(`# HELP sortie_manager_sortie_command_duration_seconds Local sortie -o json call duration, by command.`, `# TYPE sortie_manager_sortie_command_duration_seconds histogram`);
+      for (const cmd of [...this.sortieDur.keys()].sort()) {
+        const h = this.sortieDur.get(cmd);
+        if (h) lines.push(...this.histLines("sortie_manager_sortie_command_duration_seconds", `cmd="${esc(cmd)}"`, h));
+      }
+    }
+    if (this.streamingRefused.size) {
+      lines.push(`# HELP sortie_manager_streams_refused_total Streaming spawns refused at the live cap, by kind.`, `# TYPE sortie_manager_streams_refused_total counter`);
+      for (const [kind, n] of [...this.streamingRefused].sort()) {
+        lines.push(`sortie_manager_streams_refused_total{kind="${esc(kind)}"} ${n}`);
+      }
+    }
   }
 }

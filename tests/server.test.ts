@@ -25,6 +25,72 @@ const authed = { cookie: `sortie_manager=${token}` };
 // This server's own registry: other test files' scrapes must not inflate the exact counts asserted below.
 beforeEach(() => serverRegistry.reset());
 
+test("a dependency failure line carries the response request id, so the 502 pivots to its cause", async () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    // release runs the failing rm: the sortie-command line must carry this request id.
+    const res = await fetch(base + "/api/sessions/20261211-122115/release", {
+      method: "POST",
+      headers: { ...authed, origin: base, "x-request-id": "rid-release-1" },
+      body: "{}",
+    });
+    expect(res.status).toBe(502);
+    expect(res.headers.get("x-request-id")).toBe("rid-release-1");
+    await res.text();
+    // A down machine journal + scrape: both ssh failure lines carry this request id.
+    const g = await fetch(base + "/api/gauntlet?ids=20261211-130000", { headers: { ...authed, "x-request-id": "rid-gauntlet-1" } });
+    expect(g.headers.get("x-request-id")).toBe("rid-gauntlet-1");
+    await g.text();
+  } finally {
+    process.stderr.write = orig;
+  }
+  const objs = seen.map((l) => { try { return JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const sortieLine = objs.find((o) => o.msg === "sortie command failed");
+  expect(sortieLine?.rid).toBe("rid-release-1");
+  const sshLines = objs.filter((o) => o.msg === "ssh probe failed");
+  expect(sshLines.length).toBeGreaterThan(0);
+  for (const o of sshLines) expect(o.rid).toBe("rid-gauntlet-1");
+  // And the finished local calls landed on this server registry counters.
+  const self: string[] = [];
+  serverRegistry.renderInto(self);
+  const text = self.join("\n");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"rm\",outcome=\"remote\"} 1");
+  expect(text).toContain("sortie_manager_sortie_command_duration_seconds_count{cmd=\"rm\"} 1");
+  expect(text).toContain("sortie_manager_streams_live 0");
+});
+
+test("a refused login leaves one warn line naming only the request id", async () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    const res = await fetch(base + "/login", {
+      method: "POST",
+      redirect: "manual",
+      headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-1" },
+      body: JSON.stringify({ t: "guess-the-token" }),
+    });
+    expect(res.status).toBe(401);
+    await res.text();
+  } finally {
+    process.stderr.write = orig;
+  }
+  const objs = seen.map((l) => { try { return JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "login refused");
+  expect(objs).toHaveLength(1);
+  expect(objs[0]?.rid).toBe("rid-login-1");
+  expect(objs[0]?.level).toBe("warn");
+  // The presented credential never reaches the log.
+  expect(seen.join("")).not.toContain("guess-the-token");
+});
+
 test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {
   // A query token is refused even when correct: it would land in logs, history and Referer.
   expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);

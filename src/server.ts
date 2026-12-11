@@ -17,7 +17,7 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
-import { errFields, logLine, requestId, routeOf, withRequestId } from "./log.ts";
+import { currentRequestId, enterRequest, errFields, logLine, requestId, routeOf, withRequestId } from "./log.ts";
 import { Registry } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
@@ -149,7 +149,7 @@ const LOGIN_HEADERS = {
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
 };
 
-type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess };
+type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -434,21 +434,33 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const streamSlot = (): boolean => {
     if (streamingLive >= STREAMING_MAX) return false;
     streamingLive++;
+    // The saturation gauge's twin (log.ts `sortie_manager_streams_live`): the count above is the
+    // cap's own accounting; the gauge lets a scraper alert on approach to the cap. Kind is not
+    // split per claim — the release paths do not all know it — so the gauge is the total only.
+    reg.streamStart("other");
     return true;
   };
-  const streamDone = (): void => { streamingLive = Math.max(0, streamingLive - 1); };
+  const streamDone = (): void => {
+    streamingLive = Math.max(0, streamingLive - 1);
+    reg.streamEnd("other");
+  };
 
   let sshFree = SSH_PARALLEL;
   const sshWaiting: (() => void)[] = [];
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
   async function sshProbe(id: string, script: string, kind = "probe"): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
+    // The bound request id (log.ts), when this probe runs inside one: the failure line then
+    // pivots on the response's `x-request-id` like the access line. Null outside a request
+    // (a WebSocket-driven probe, a test), where the machine id is the pivot instead.
+    const rid = currentRequestId();
+    const ridField = rid !== null ? { rid } : {};
     if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
     else if (sshWaiting.length >= SSH_MAX_WAITING) {
       // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
       // and no handler is held for a wedged fleet's backlog. Spawn-shaped so TTL caches evict it
       // and the next ask retries promptly instead of caching the refusal.
       reg.sshRefused(kind);
-      logLine("warn", "ssh probe refused: queue full", { id, waiting: sshWaiting.length }, undefined, ts);
+      logLine("warn", "ssh probe refused: queue full", { ...ridField, id, waiting: sshWaiting.length }, undefined, ts);
       return { out: "", err: `cannot run ${cfg.sortie}: ssh probe queue full (${sshWaiting.length} waiting)`, code: -1, spawn: true };
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
@@ -467,19 +479,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
         // cached per-machine errors, and a TTL-evicted answer retries on every poll with no trace.
         reg.sshEnd("spawn", (now() - started) / 1000, kind);
-        logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
+        logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
         return spawnFail(cfg, e);
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       const secs = (now() - started) / 1000;
       reg.sshEnd(outcome, secs, kind);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       const secs = (now() - started) / 1000;
       reg.sshEnd("error", secs, kind);
-      logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
+      logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
       return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
     } finally {
       const next = sshWaiting.shift(); // hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale
@@ -948,6 +960,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // page bundle are not requests in that sense and stay unlogged.
       const started = now();
       const rid = requestId(req.headers, cfg.requestId);
+      // Bind rid + this server's registry for the whole handling (log.ts `enterRequest`): the
+      // dependency log lines (`sshProbe`, `sortieJSON`, launch copies) and its counters then
+      // pivot on this request and land on this registry without threading either through.
+      enterRequest(rid, reg);
       let url: URL;
       try {
         url = new URL(req.url);
@@ -988,10 +1004,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           try {
             presented = ((await body(req)) as { t?: unknown }).t;
           } catch (e) {
-            if (e instanceof LaunchError) return bad("wrong or missing token", 401);
+            if (e instanceof LaunchError) {
+              logLine("warn", "login refused", { rid }, undefined, ts);
+              return bad("wrong or missing token", 401);
+            }
             throw e;
           }
-          if (typeof presented !== "string" || !safeEqual(presented, token)) return bad("wrong or missing token", 401);
+          if (typeof presented !== "string" || !safeEqual(presented, token)) {
+            // A refused sign-in is the one auth event an operator needs in the log: a token-guessing
+            // burst is otherwise invisible. The presented value is never logged — only that it failed.
+            logLine("warn", "login refused", { rid }, undefined, ts);
+            return bad("wrong or missing token", 401);
+          }
           return new Response(null, {
             status: 303,
             headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...SECURITY_HEADERS },
@@ -1118,7 +1142,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const coalesceKey = kind === "components" ? `components:${id}:${url.searchParams.get("mode") === "check" ? "check" : "update"}` : undefined;
           const cc = coalesceKey ? componentUpdates.claim(coalesceKey, coalesceKey) : undefined;
           if (cc && cc.verdict !== "claimed") return bad("component update already in progress for this machine", 409);
-          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey, coalesceToken: cc?.verdict === "claimed" ? cc.token : undefined };
+          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey, coalesceToken: cc?.verdict === "claimed" ? cc.token : undefined, id };
         } else {
           return bad("no such endpoint", 404);
         }
@@ -1171,6 +1195,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (!c) {
             if (!streamSlot()) {
               logLine("warn", "telemetry stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
+              reg.streamRefused("stats");
               if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
               return;
             }
@@ -1204,6 +1229,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (d.kind === "desktop") {
           if (!streamSlot()) {
             logLine("warn", "desktop stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
+            reg.streamRefused("desktop");
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
             return;
           }
@@ -1266,6 +1292,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           logLine("warn", "terminal stream refused: streaming cap reached", { argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
+          reg.streamRefused("term");
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, "too many live streams");
@@ -1291,7 +1318,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // The launch never started, so its key is free for the caller's retry.
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-          logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...errFields(e) }, undefined, ts);
+          logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, `cannot run ${cfg.sortie}`);
@@ -1300,6 +1327,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         d.proc = proc;
         void proc.exited.then((code) => {
+          if (code !== 0) logLine("warn", "terminal exited nonzero", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code }, undefined, ts);
           streamDone();
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           // The launch ran (or the backend refused it): keep the launch claim for the dedup

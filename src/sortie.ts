@@ -1,6 +1,6 @@
 import type { Config } from "./config.ts";
 import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
-import { logLine } from "./log.ts";
+import { currentRegistry, currentRequestId, logLine, type LogField } from "./log.ts";
 import { headChars, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
@@ -44,20 +44,33 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
 
 export function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
   if (r.ok || r.kind === "usage") return;
-  logLine("warn", "sortie command failed", {
+  // The bound request id (log.ts), when this call runs inside one: the failure line then pivots
+  // on the response's `x-request-id` like the access line. Null outside a request (startup schema).
+  const rid = currentRequestId();
+  const fields: Record<string, LogField> = {
+    ...(rid !== null ? { rid } : {}),
     cmd: args[0] ?? null,
     kind: r.kind,
     exitCode: r.exitCode,
     durationMs: Math.round(now() - started),
     error: tailChars(r.message, 1000) || null,
-  }, undefined, ts);
+  };
+  logLine("warn", "sortie command failed", fields, undefined, ts);
 }
 
 export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean }): Promise<SortieResult> {
   const now = cfg.now ?? (() => performance.now());
   const ts = cfg.now ?? (() => Date.now());
   const started = now();
+  // The serving server's registry, bound by `runInRequest` (log.ts): every finished call counts
+  // here, on success and failure alike, so a `ls`/`rm` outage shows in the counters even when
+  // the HTTP layer only logs the 502 it answered. Null outside a server (startup, tests).
+  const reg = currentRegistry();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
+  const observe = (r: SortieResult): SortieResult => {
+    reg?.observeSortie(args[0] ?? "", r.ok ? "ok" : r.kind, (now() - started) / 1000);
+    return r;
+  };
   try {
     proc = Bun.spawn([cfg.sortie, "-o", "json", ...args], {
       ...(cwd !== undefined ? { cwd } : {}),
@@ -69,22 +82,27 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
   } catch (e) {
     const r: SortieResult = { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
     if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
-    return r;
+    return observe(r);
   }
   const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs: CALL_TIMEOUT_MS, maxBytes: STDOUT_KEEP_BYTES });
   const done = (r: SortieResult): SortieResult => {
     if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
-    return r;
+    return observe(r);
   };
   if (timedOut) {
-    return done({ ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 });
+    // A deadline kill, named for the counter: kind "error" would fold to the generic outcome
+    // and a timeout storm would read as ordinary failures.
+    const r: SortieResult = { ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 };
+    if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
+    reg?.observeSortie(args[0] ?? "", "timeout", (now() - started) / 1000);
+    return r;
   }
   if (exitCode !== 0) {
     const err = parseSortieError(stderr, exitCode);
     return stdout ? done({ ...err, stdout }) : done(err);
   }
   try {
-    return { ok: true, data: JSON.parse(stdout) as unknown };
+    return observe({ ok: true, data: JSON.parse(stdout) as unknown });
   } catch {
     return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document: ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode });
   }

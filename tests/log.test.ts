@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { errFields, logLine, requestId, routeOf } from "../src/log.ts";
+import { currentRegistry, currentRequestId, errFields, logLine, requestId, routeOf, runInRequest } from "../src/log.ts";
 import { Registry } from "../src/registry.ts";
 
 test("logLine writes one JSON object with ts, level, msg and fields", () => {
@@ -285,6 +285,89 @@ test("a refused probe counts once under its kind and never touches in-flight", (
   expect(text).not.toContain(`kind="other"`);
   expect(text).toContain("sortie_manager_ssh_probes_in_flight 1");
   expect(text).toContain(`sortie_manager_ssh_probes_in_flight{kind="journal"} 1`);
+});
+
+test("runInRequest binds rid and registry for one async handling, and nothing outside it", async () => {
+  const reg = new Registry();
+  expect(currentRequestId()).toBeNull();
+  expect(currentRegistry()).toBeNull();
+  const seen = await runInRequest("rid-1", reg, async () => {
+    await new Promise((r) => setTimeout(r, 1));
+    return { rid: currentRequestId(), same: currentRegistry() === reg };
+  });
+  expect(seen).toEqual({ rid: "rid-1", same: true });
+  expect(currentRequestId()).toBeNull();
+  // Concurrent requests keep their own ids: no cross-request bleed through the shared store.
+  const both = await Promise.all([
+    runInRequest("slow", reg, async () => { await new Promise((r) => setTimeout(r, 15)); return currentRequestId(); }),
+    runInRequest("fast", reg, async () => currentRequestId()),
+  ]);
+  expect(both).toEqual(["slow", "fast"]);
+  // enterWith (the fetch handler binding) reads the same way.
+  await runInRequest("entered", reg, async () => {
+    expect(currentRequestId()).toBe("entered");
+    expect(currentRegistry()).toBe(reg);
+  });
+});
+
+test("Registry counts local sortie calls by command and outcome, labels stay bounded", () => {
+  const r = new Registry();
+  r.observeSortie("ls", "ok", 0.01);
+  r.observeSortie("rm", "remote", 0.2);
+  r.observeSortie("run", "spawn", 0.001);
+  r.observeSortie("ls", "timeout", 60);
+  // A machine id or a hostile outcome in command position folds, never mints a series.
+  r.observeSortie("machine-20261211-122115", "ok", 0.1);
+  r.observeSortie("ls", "machine-20261211-122115", 0.1);
+  r.observeSortie("ls", "exit_" + "9".repeat(40), 0.1);
+  // A no-sample outcome still moves the counter, not the histogram.
+  r.observeSortie("prune", "error", NaN);
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"ls\",outcome=\"ok\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"rm\",outcome=\"remote\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"run\",outcome=\"spawn\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"ls\",outcome=\"timeout\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"other\",outcome=\"ok\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"ls\",outcome=\"error\"} 2");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"prune\",outcome=\"error\"} 1");
+  expect(text).toContain("sortie_manager_sortie_command_duration_seconds_count{cmd=\"ls\"} 4");
+  expect(text).toContain("sortie_manager_sortie_command_duration_seconds_count{cmd=\"rm\"} 1");
+  expect(text).not.toContain("20261211-122115");
+  expect(text).not.toContain("NaN");
+});
+
+test("Registry streams gauge tracks live claims and refusals by bounded kind", () => {
+  const r = new Registry();
+  const lines: string[] = [];
+  r.renderInto(lines);
+  // Always present, like the ssh gauges: a dead process must read as a missing series.
+  expect(lines.join("\n")).toContain("sortie_manager_streams_live 0");
+  r.streamStart("term");
+  r.streamStart("desktop");
+  r.streamEnd("term");
+  r.streamRefused("term");
+  r.streamRefused("stats");
+  r.streamRefused("machine-20261211-122115");
+  const after: string[] = [];
+  r.renderInto(after);
+  const text = after.join("\n");
+  expect(text).toContain("sortie_manager_streams_live 1");
+  expect(text).toContain("sortie_manager_streams_refused_total{kind=\"term\"} 1");
+  expect(text).toContain("sortie_manager_streams_refused_total{kind=\"stats\"} 1");
+  expect(text).toContain("sortie_manager_streams_refused_total{kind=\"other\"} 1");
+  expect(text).not.toContain("20261211-122115");
+  // Ends clamp at zero; reset drops every new series too.
+  r.streamEnd("term");
+  r.streamEnd("term");
+  r.reset();
+  const settled: string[] = [];
+  r.renderInto(settled);
+  const settledText = settled.join("\n");
+  expect(settledText).toContain("sortie_manager_streams_live 0");
+  expect(settledText).not.toContain("sortie_manager_streams_refused_total");
+  expect(settledText).not.toContain("sortie_manager_sortie_commands_total");
 });
 
 test("Registry histogram sum stays finite when durations overflow the sum", () => {

@@ -4,7 +4,7 @@
  */
 import type { Config } from "./config.ts";
 import { LaunchError } from "./launch.ts";
-import { errFields, logLine } from "./log.ts";
+import { currentRequestId, errFields, logLine, type LogField } from "./log.ts";
 import { sortieJSON, type SortieResult } from "./sortie.ts";
 import { bounded } from "./spawn.ts";
 import { lastLines, tailChars } from "./text.ts";
@@ -30,11 +30,16 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
   const ts = cfg.now ?? (() => Date.now());
   return bounded(count, COPIES_PARALLEL, async (i) => {
     const started = now();
+    // The bound request id (log.ts), when this batch runs inside one: every copy's failure line
+    // pivots on the launch response's `x-request-id`. Null outside a request (tests).
+    const rid = currentRequestId();
+    const ridField: Record<string, LogField> = rid !== null ? { rid } : {};
     try {
       const r = await sortieJSON(cfg, detached, cwd);
       if (!r.ok && r.kind !== "usage") {
         const msg = lastLines(r.message, 1);
         logLine("warn", "launch copy failed", {
+          ...ridField,
           copy: i,
           cmd: detached[0] ?? null,
           kind: r.kind,
@@ -47,6 +52,7 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
     } catch (e) {
       const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
       logLine("warn", "launch copy failed", {
+        ...ridField,
         copy: i,
         cmd: detached[0] ?? null,
         kind: "spawn",
