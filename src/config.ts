@@ -7,13 +7,17 @@ const DEFAULT_PORT = 7777;
 const DEFAULT_INTERVAL_S = 2;
 const MAX_INTERVAL_S = 60;
 
-/** A child (terminal sortie) must not inherit the manager's own SORTIE_MANAGER_* settings. */
-export const SESSION_ENV_DENY = ["SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_PORT", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"] as const;
-
+/**
+ * A child (terminal sortie) must not inherit the manager's own settings.
+ * The whole SORTIE_MANAGER_* prefix is stripped, not a name list: a variable
+ * added to loadConfig later must not leak to terminals by omission. The
+ * session token is then stamped fresh (any inherited value is dropped).
+ * XDG_CONFIG_HOME goes too: it only relocates this manager's profiles dir.
+ */
 export function sessionEnv(env: Record<string, string | undefined>, token: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
-    if (v !== undefined && !(SESSION_ENV_DENY as readonly string[]).includes(k)) out[k] = v;
+    if (v !== undefined && k !== "XDG_CONFIG_HOME" && !k.startsWith("SORTIE_MANAGER_")) out[k] = v;
   }
   out.TERM = "xterm-256color";
   out.SORTIE_MANAGER_SESSION_TOKEN = token;
@@ -34,25 +38,42 @@ export type Config = {
 
 export class ConfigError extends Error {}
 
+/** Values arrive from the shell or a `.env` file, where padding is common: trim once here so every key treats it the same way. */
+function trimmed(raw: string | undefined): string | undefined {
+  const v = raw?.trim();
+  return v === "" ? undefined : v;
+}
+
 function intIn(name: string, raw: string | undefined, fallback: number, min: number, max: number): number {
-  if (raw === undefined || raw === "") return fallback;
-  if (!/^\d+$/.test(raw)) throw new ConfigError(`${name} must be an integer, got ${JSON.stringify(raw)}`);
-  const n = Number(raw);
+  const v = trimmed(raw);
+  if (v === undefined) return fallback;
+  if (!/^\d+$/.test(v)) throw new ConfigError(`${name} must be an integer, got ${JSON.stringify(raw)}`);
+  const n = Number(v);
   if (n < min || n > max) throw new ConfigError(`${name} must be in ${min}..${max}, got ${n}`);
   return n;
 }
 
 function absDir(name: string, raw: string | undefined, fallback: string): string {
-  if (raw === undefined || raw === "") return fallback;
-  if (!isAbsolute(raw)) throw new ConfigError(`${name} must be an absolute path, got ${JSON.stringify(raw)}`);
-  return raw;
+  const v = trimmed(raw);
+  if (v === undefined) return fallback;
+  if (!isAbsolute(v)) throw new ConfigError(`${name} must be an absolute path, got ${JSON.stringify(raw)}`);
+  return v;
 }
 
+/**
+ * The only configuration source is the environment `main` passes in
+ * (`process.env`); there is no config file. Bun auto-loads `.env` files
+ * into `process.env` before this runs (real environment wins), so a stray
+ * `.env` beside the checkout silently sets these variables: see README.
+ */
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const configHome = absDir("XDG_CONFIG_HOME", env.XDG_CONFIG_HOME, join(homedir(), ".config"));
-  const sortie = env.SORTIE_MANAGER_SORTIE || "sortie";
+  const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
+  if (/\s/.test(sortie)) {
+    throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
+  }
   if (sortie.includes(sep) && !isAbsolute(sortie)) {
-    throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(sortie)}`);
+    throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
   return {
     port: intIn("SORTIE_MANAGER_PORT", env.SORTIE_MANAGER_PORT, DEFAULT_PORT, 1, 65535),

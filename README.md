@@ -67,8 +67,11 @@ Open the printed link. The token changes each start and is a bearer credential f
 | `SORTIE_MANAGER_SORTIE` | `sortie` | sortie executable, a `PATH` name or absolute path |
 | `SORTIE_MANAGER_INTERVAL` | `2` | seconds between telemetry samples, 1 to 60 |
 | `SORTIE_MANAGER_PROFILES_DIR` | `$XDG_CONFIG_HOME/sortie-manager/profiles` | your launch scripts |
+| `XDG_CONFIG_HOME` | `$HOME/.config` | only relocates the default profiles dir above |
 
-Invalid values stop startup and name the variable.
+Invalid values stop startup and name the variable. Unset and empty both mean the default; surrounding whitespace is ignored. There is no config file: these variables are the whole configuration, validated once at startup (`src/config.ts`, `loadConfig`) before anything binds or spawns. The effective values (port, sortie, interval, profiles dir; never the session token) are in the `ready` line of the startup log.
+
+Precedence: the real environment wins, but Bun auto-loads `.env` files (`.env`, `.env.production`, …) from the working directory into `process.env` before the server starts, and `.env` is git-ignored here. A `.env` left beside the checkout therefore sets these variables silently — check for one when the port, sortie or profiles dir is not what you exported. No variable is a secret: the session token is minted per start and never read from the environment.
 
 ## Status
 

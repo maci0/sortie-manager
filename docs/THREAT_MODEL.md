@@ -72,8 +72,12 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 Inputs from outside the trust boundary: every query parameter and JSON body
 above; environment variables `SORTIE_MANAGER_PORT`, `SORTIE_MANAGER_SORTIE`,
 `SORTIE_MANAGER_INTERVAL`, `SORTIE_MANAGER_PROFILES_DIR`, `XDG_CONFIG_HOME`
-(`src/config.ts`); local filesystem paths named by `dir`, `envFile`,
-`profileFile` (existence and type checked in `src/launch.ts`); `sortie schema`
+(`src/config.ts`), plus — because Bun auto-loads `.env` files from the working
+directory into `process.env` before startup (real environment wins, `.env`
+git-ignored) — any such file beside the checkout silently setting the same
+variables (a misconfiguration, not a bypass: validation still fail-fasts);
+local filesystem paths named by `dir`, `envFile`, `profileFile` (existence
+and type checked in `src/launch.ts`); `sortie schema`
 output, which defines the accepted backends and profiles at startup
 (`src/sortie.ts`); and all remote output listed under T3. Browser
 `localStorage` presets are re-validated before use (`web/presets.ts`).
@@ -193,7 +197,7 @@ a new probe or parser can reintroduce.
 | Metrics parser drops invalid lines, escapes labels, renames collisions | One machine poisoning the fleet page | `src/metrics.ts` |
 | Credential-flag redaction in probe process lines | Secret display | `src/probes.ts` |
 | `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |
-| Config validated at startup (ports, ranges, absolute paths); invalid values abort | Environment tampering accidents | `src/config.ts` |
+| Config validated at startup (ports, ranges, absolute paths, trim/empty handling, whitespace-free sortie name); invalid values abort, effective values logged on `ready`; a taken port names itself | Environment accidents, stray `.env` files | `src/config.ts`, `src/server.ts` `main` |
 | Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
 
 Gaps with no mitigation: T1 (token lifetime/exposure), T4 (request quotas),

@@ -767,9 +767,18 @@ async function main() {
     process.exit(1);
   }
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString("base64url");
-  const server = startServer(cfg, schema, token);
+  let server: Server<WSData>;
+  try {
+    server = startServer(cfg, schema, token);
+  } catch (e) {
+    // A taken port is the common start failure: name the configured port, not just Bun's EADDRINUSE.
+    logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) });
+    process.exit(1);
+  }
   // The login link stays a bare stdout line: it is the operator's entry point, not a log record.
-  logLine("info", "ready", { version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port });
+  // The ready line carries the full effective config (token excluded) so a misconfigured
+  // start — wrong sortie, unexpected profiles dir — is visible in the log, not downstream.
+  logLine("info", "ready", { version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port, sortie: cfg.sortie, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
   console.log(`open http://${BIND_HOST}:${server.port}/login?t=${token}`);
 }
 
