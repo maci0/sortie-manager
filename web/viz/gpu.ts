@@ -49,7 +49,7 @@ const reducedMotion = () => reducedMotionQuery?.matches ?? false;
 const flowUniform = (v: number) => uniform(v);
 type Flow = ReturnType<typeof flowUniform>;
 
-async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string; dispose: () => void }> {
+async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string; dispose: () => void; fireLost: () => void }> {
   // Alpha stays off: the hosts are opaque panels, and an alpha:true canvas composites premultiplied by
   // default, which would double-blend an AdditiveBlending frame whose alpha channel is never written.
   const r = new WebGPURenderer({ antialias: true, alpha: false });
@@ -67,12 +67,23 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   // both views share one callback, so a disposed or successor renderer must not switch the page to potato again.
   let lostFired = false;
   let disposed = false;
-  const threeLost = r.onDeviceLost;
-  r.onDeviceLost = (info) => {
-    threeLost(info);
+  const fireLost = () => {
     if (disposed || lostFired) return;
     lostFired = true;
     onLost();
+  };
+  const threeLost = r.onDeviceLost;
+  r.onDeviceLost = (info) => {
+    threeLost(info);
+    fireLost();
+  };
+  // A link/compile failure on one material variant leaves that variant drawing nothing (WebGL2) or a
+  // validation error per frame (WebGPU): never present it — drop to the potato path, which draws correctly.
+  r.debug.onShaderError = () => fireLost();
+  const threeError = r.onError;
+  r.onError = (info) => {
+    threeError(info);
+    fireLost();
   };
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", width: "100%", height: "100%" })) r.domElement.style.setProperty(k, v);
   canvasHost.prepend(r.domElement);
@@ -83,7 +94,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
     disposed = true;
     r.dispose();
   };
-  return { r, name, dispose };
+  return { r, name, dispose, fireLost };
 }
 
 
@@ -110,7 +121,7 @@ function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNo
 }
 
 export async function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
-  const { r, name, dispose: disposeRenderer } = await makeRenderer(host, onLost);
+  const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost);
   const labels = new CSS2DRenderer();
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", "pointer-events": "none" })) labels.domElement.style.setProperty(k, v);
   host.append(labels.domElement);
@@ -221,9 +232,10 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   const ro = new ResizeObserver(() => rebuild());
   ro.observe(host);
   r.domElement.addEventListener("click", (e) => {
+    // Layout points are CSS pixels (layout() runs on clientWidth/Height): pick in the same unit the
+    // hover/keyboard paths use. Scaling by the capped drawing-buffer ratio would miss on DPR > 2 displays.
     const b = r.domElement.getBoundingClientRect();
-    const k = b.width > 0 && r.domElement.width > 0 ? r.domElement.width / b.width : 1;
-    const id = L && pickMachine(L, (e.clientX - b.left) * k, (e.clientY - b.top) * k);
+    const id = L && pickMachine(L, e.clientX - b.left, e.clientY - b.top);
     if (id) pick?.(id);
   });
   let drawn = "";
@@ -243,7 +255,11 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     const w = host.clientWidth;
     const h = host.clientHeight;
     if (!w || !h) return; // minimized or detached: hold the last frame instead of sizing targets to zero
-    r.render(scene, camera);
+    try {
+      r.render(scene, camera);
+    } catch {
+      fireLost(); // a failed frame must not present as a stale picture or kill the loop silently
+    }
   });
 
   return {
@@ -312,7 +328,7 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
 }
 
 export async function createGpuScope(host: HTMLElement, onLost: () => void): Promise<ScopeView> {
-  const { r, name, dispose: disposeRenderer } = await makeRenderer(host, onLost);
+  const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost);
   r.domElement.style.position = "absolute";
   r.domElement.style.inset = "0";
   r.domElement.style.width = "100%";
@@ -406,7 +422,11 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     const g = new BufferGeometry();
     g.setAttribute("position", new Float32BufferAttribute(grid, 3));
     scene.add(new LineSegments(g, gridMaterial));
-    r.render(scene, camera);
+    try {
+      r.render(scene, camera);
+    } catch {
+      fireLost(); // drop the failed frame to potato instead of leaving a stale scope picture
+    }
   };
   const ro = new ResizeObserver(() => last && draw(last.charts, last.rows));
   ro.observe(host);

@@ -120,11 +120,23 @@ test("GPU canvas is opaque, discs and ribbons are double-sided, labels sweep the
   expect(gpu).toContain("replaceChildren()");
 });
 
-test("hit testing converts CSS pixels to device pixels in both topology paths", () => {
+test("hit testing picks in CSS pixels, the unit layout() runs in, in both topology paths", () => {
   const potato = readFileSync("web/viz/potato.ts", "utf8");
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(potato).toContain("this.canvas.width / r.width");
-  expect(gpu).toContain("r.domElement.width / b.width");
+  // Potato redraws on every render, so its layout points are CSS pixels under the dpr transform.
+  expect(potato).toContain("ctx.setTransform(dpr, 0, 0, dpr, 0, 0)");
+  // The GPU loop's pixel ratio is capped for fill rate, so scaling a click by the drawing-buffer
+  // ratio would aim it at the wrong machine on DPR > 2 displays; the click must stay in CSS pixels.
+  expect(gpu).toContain("pickMachine(L, e.clientX - b.left, e.clientY - b.top)");
+  expect(gpu).not.toContain("r.domElement.width / b.width");
+});
+
+test("GPU shader and backend errors drop to the potato fallback instead of presenting a broken frame", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("r.debug.onShaderError = () => fireLost();");
+  expect(gpu).toContain("r.onError = (info) => {");
+  expect(gpu.match(/catch \{\s*\n\s*fireLost\(\)/g)?.length).toBe(2); // loop + scope draws both guard the render call
+  expect(gpu).toContain("if (disposed || lostFired) return;"); // the fallback still fires exactly once
 });
 
 test("the GPU scope lone-sample dot sits on its sample and draws at full brightness", () => {
