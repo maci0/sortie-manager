@@ -211,14 +211,20 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
   }
 }
 
-/** Renders a merged page in exposition format 0.0.4. */
+/** Renders a merged page in exposition format 0.0.4. Families and samples are sorted so the
+ *  bytes are a pure function of the merged sample set: `addPage` insertion order follows the
+ *  fleet's scrape/`ls` order (and HELP/TYPE first-wins still follows it — a fleet whose machines
+ *  disagree on HELP text gets whichever came first, but every sample line is canonical), so a
+ *  replay with the same inputs in a different order renders byte-identically (modulo that HELP
+ *  pick, which only differs when machines disagree on HELP for one family). */
 export function render(page: Page): string {
   const out: string[] = [];
-  for (const [name, f] of page) {
+  for (const name of [...page.keys()].sort()) {
+    const f = page.get(name)!;
     if (!f.samples.length) continue;
     if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ")}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
-    out.push(...f.samples);
+    out.push(...[...f.samples].sort());
   }
   return out.length ? `${out.join("\n")}\n` : "";
 }

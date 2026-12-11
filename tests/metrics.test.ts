@@ -46,17 +46,21 @@ test("pages from several machines merge into one family each, labelled by machin
   const page: Page = new Map();
   addPage(page, machineA, { machine: "20261211-122115", repo: "o/a" });
   addPage(page, machineB, { machine: "20261211-130000", repo: 'o/"b"' });
-  expect(render(page)).toBe(`# HELP gauntlet_tokens_total Tokens the review agents reported.
+  // Families (by owner name) and samples within a family render sorted, not in merge order:
+  // `gauntlet_review_duration_seconds` sorts before `gauntlet_tokens_total` ('r' < 't'), and
+  // `_count` < `_sum` < `_bucket` would be the sample order — but here bucket/le="+Inf" is the
+  // only bucket line, so sorted samples put bucket, count, sum.
+  expect(render(page)).toBe(`# TYPE gauntlet_review_duration_seconds histogram
+gauntlet_review_duration_seconds_bucket{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review",le="+Inf"} 2
+gauntlet_review_duration_seconds_count{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review"} 2
+gauntlet_review_duration_seconds_sum{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review"} 90.5
+# TYPE gauntlet_reviews_in_flight gauge
+gauntlet_reviews_in_flight{machine="20261211-122115",repo="o/a"} 3
+# HELP gauntlet_tokens_total Tokens the review agents reported.
 # TYPE gauntlet_tokens_total counter
 gauntlet_tokens_total{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review",gauntlet_token_type="output"} 1200
 gauntlet_tokens_total{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review",gauntlet_token_type="thinking"} 300
 gauntlet_tokens_total{machine="20261211-130000",repo="o/\\"b\\"",gen_ai_agent_name="codex",gauntlet_review="perf-review",gauntlet_token_type="output"} 50
-# TYPE gauntlet_review_duration_seconds histogram
-gauntlet_review_duration_seconds_bucket{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review",le="+Inf"} 2
-gauntlet_review_duration_seconds_sum{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review"} 90.5
-gauntlet_review_duration_seconds_count{machine="20261211-122115",repo="o/a",gen_ai_agent_name="microagent",gauntlet_review="doc-review"} 2
-# TYPE gauntlet_reviews_in_flight gauge
-gauntlet_reviews_in_flight{machine="20261211-122115",repo="o/a"} 3
 `);
 });
 
@@ -132,6 +136,21 @@ test("a repeated series in one machine's page renders once: duplicates would inv
   addPage(two, "m{x=\"1\"} 5\n", { machine: "a" });
   addPage(two, "m{x=\"1\"} 5\n", { machine: "b" });
   expect(render(two)).toBe("# TYPE m untyped\nm{machine=\"a\",x=\"1\"} 5\nm{machine=\"b\",x=\"1\"} 5\n");
+});
+
+test("render is order-independent: the same machines merged in either order render byte-identically", () => {
+  // Replay invariant: fleet page bytes must not depend on ls/scrape completion order.
+  // HELP text is pinned identical here (machines agreeing); disagreeing HELP stays first-wins.
+  const build = (order: string[]): string => {
+    const page: Page = new Map([["sortie_manager_scrape_up", { help: "Whether the machine's gauntlet metrics answered the last scrape.", type: "gauge", samples: [] }]]);
+    for (const id of order) {
+      const labels = { machine: id, repo: id === "a" ? "o/a" : "o/b" };
+      addPage(page, "# TYPE sortie_manager_scrape_up gauge\nsortie_manager_scrape_up 1\n", labels);
+      addPage(page, `# HELP m Tokens.\n# TYPE m gauge\nm{x="1"} ${id === "a" ? 1 : 2}\n`, labels);
+    }
+    return render(page);
+  };
+  expect(build(["a", "b"])).toBe(build(["b", "a"]));
 });
 
 test("label values escape CR, fold to NFC, and replace lone surrogates: one spelling per repo", () => {

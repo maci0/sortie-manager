@@ -1503,16 +1503,19 @@ async function main() {
     }
     throw e;
   }
+  // Startup logs before the server exists still carry this process's injected wall clock
+  // (`cfg.now`, the same seam `startServer` uses), so a replay fixes their timestamps too.
+  const ts = wallClock(cfg);
   const r = await sortieJSON(cfg, ["schema"]);
   if (!r.ok) {
-    logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)`, stack: null });
+    logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)`, stack: null }, undefined, ts);
     process.exit(1);
   }
   let schema: Schema;
   try {
     schema = parseSchema(r.data);
   } catch (e) {
-    logLine("error", "cannot read sortie schema", { sortie: cfg.sortie, ...errFields(e) });
+    logLine("error", "cannot read sortie schema", { sortie: cfg.sortie, ...errFields(e) }, undefined, ts);
     process.exit(1);
   }
   const token = Buffer.from(crypto.getRandomValues(new Uint8Array(TOKEN_BYTES))).toString("base64url");
@@ -1521,7 +1524,7 @@ async function main() {
     server = startServer(cfg, schema, token);
   } catch (e) {
     // A taken port is the common start failure: name the configured port, not just Bun's EADDRINUSE.
-    logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) });
+    logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) }, undefined, ts);
     process.exit(1);
   }
   // Graceful shutdown: SIGTERM/SIGINT from systemd/launchd/Ctrl-C must
@@ -1532,7 +1535,7 @@ async function main() {
   const onSignal = (sig: string) => {
     if (shuttingDown) process.exit(1);
     shuttingDown = true;
-    logLine("info", "shutdown signal", { signal: sig });
+    logLine("info", "shutdown signal", { signal: sig }, undefined, ts);
     try { server.stopAll(); } catch { /* best effort: exit below still ends the listener */ }
     process.exit(0);
   };
@@ -1541,7 +1544,7 @@ async function main() {
   // The login link stays a bare stdout line: it is the operator's entry point, not a log record.
   // The ready line carries the full effective config (token excluded) so a misconfigured
   // start (wrong sortie, unexpected profiles dir) is visible in the log, not downstream.
-  logLine("info", "ready", { sortie_version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port, sortie: cfg.sortie, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
+  logLine("info", "ready", { sortie_version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port, sortie: cfg.sortie, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir }, undefined, ts);
   console.log(`open http://${BIND_HOST}:${server.port}/login#${token}`);
 }
 
