@@ -115,7 +115,7 @@ test("both scope paths guard zero-size hosts, bad maxima and non-finite samples"
 test("GPU canvas is opaque, discs and ribbons are double-sided, labels sweep the layer", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("alpha: false");
-  expect(gpu).toContain("setClearColor(0x000000, 1)");
+  expect(gpu).toContain("setClearColor(`#${COLORS.night.slice(1)}`, 1)");
   expect(gpu).toContain("DoubleSide");
   expect(gpu).toContain("replaceChildren()");
 });

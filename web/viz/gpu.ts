@@ -59,7 +59,9 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   r.toneMapping = NoToneMapping;
   r.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
   // The canvas is opaque (alpha:false): a transparent clear would composite unpredictably over the panel.
-  r.setClearColor(0x000000, 1);
+  // Clear to the panel token, not pure black: the potato canvas leaves the panel showing through, so
+  // either renderer must read as the same night plate inside the map panel.
+  r.setClearColor(`#${COLORS.night.slice(1)}`, 1);
   // Keep three's handler: it sets the lost flag that makes later renders no-ops. Replacing it left renders submitting to a dead device.
   // Fire the caller's fallback once: a dispose destroys the device, which reports 'destroyed' as a loss on WebGPU, and
   // both views share one callback, so a disposed or successor renderer must not switch the page to potato again.

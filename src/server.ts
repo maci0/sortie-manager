@@ -119,6 +119,14 @@ const LOGIN_PAGE = `<!doctype html>
 <meta charset="utf-8">
 <title>sortie-manager sign-in</title>
 <meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0a1424">
+<style>
+  /* Sign-in carries the cockpit palette (web/style.css :root) without loading it: one line, no font
+     fetch, same night plate as the app it opens onto. Flat: no shadow, no gradient, no radius. */
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a1424; color: #d7e2f0; font: 15px/1.4 system-ui, sans-serif; }
+  p { margin: 0; padding: 0 1rem; text-align: center; color: #8fa4bf; }
+  p::before { content: "sortie manager — "; color: #e26ad4; }
+</style>
 </head>
 <body>
 <p id="signin-status" role="status" aria-live="polite">Signing in…</p>
