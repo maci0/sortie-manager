@@ -62,6 +62,49 @@ test("current version is the newest released heading; a tagged HEAD carries no U
   expect(unreleased, "[Unreleased] must be empty at a tagged HEAD").not.toContain("###");
 });
 
+// Every consumer-visible commit since the last changelog reconciliation
+// must carry its own entry: the fixes after 3d51033 shipped src/web
+// changes (perf refusal, case-variant config keys, bound-port CSP,
+// deny-by-default, killable-pid/launch guards, ZWJ-edge refusals) with no
+// entry, so [Unreleased] silently stopped describing the tree. Pin the
+// rule, not the prose: walk from HEAD back to the newest commit that
+// touched CHANGELOG.md (the stop commit, exempt); every newer commit
+// that touches src/ or web/ must also touch CHANGELOG.md. Older history
+// was reconciled under [0.4.0] (heading test above). Skip cleanly where
+// git or history is unavailable (packed export, shallow clone).
+test("every src/web commit since the last changelog touch also touched CHANGELOG.md", () => {
+  const { execFileSync } = require("node:child_process") as typeof import("node:child_process");
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  let log: string;
+  try {
+    log = git("log", "--format=%H", "--name-only", "HEAD");
+  } catch {
+    return;
+  }
+  if (!log) return;
+  // `%H` lines start a commit; following non-blank lines are its files.
+  // (git emits one blank line before each hash, so blocks split on "\n\n"
+  // would glue the next hash onto the previous block's file list.)
+  const commits: { hash: string; files: string[] }[] = [];
+  for (const line of log.split("\n")) {
+    if (/^[0-9a-f]{40}$/.test(line)) {
+      commits.push({ hash: line, files: [] });
+    } else if (line && commits.length) {
+      commits[commits.length - 1]!.files.push(line);
+    }
+  }
+  // Stop at (including) the newest commit that touched CHANGELOG.md.
+  const stopAt = commits.findIndex((c) => c.files.includes("CHANGELOG.md"));
+  if (stopAt >= 0) commits.length = stopAt + 1;
+  if (commits.length === 0) return;
+  for (const c of commits.slice(0, -1)) {
+    const touchesCode = c.files.some((f) => f.startsWith("src/") || f.startsWith("web/"));
+    if (touchesCode && !c.files.includes("CHANGELOG.md")) {
+      throw new Error(`commit ${c.hash.slice(0, 7)} touched src/web without CHANGELOG.md (files: ${c.files.join(", ")}); add an [Unreleased] entry in the same commit`);
+    }
+  }
+});
+
 // Tags are the release record consumers fetch (`git tag`, release pages): a
 // tag with no matching heading is a release with no notes (0.2.0 and 0.3.0
 // shipped with no changelog at all). The reverse — a v<version> tag

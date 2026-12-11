@@ -15,12 +15,57 @@ commit so the manifest, the tag, and this file cannot drift.
 release commit (a test fails when they drift). Entries parked here are not
 in any released version: the [0.4.0] heading below names the manifest
 version at the time it was written, and the changes since that
-reconciliation (26 commits at the time of writing, including the fixes
-below) ship only under the next version bump — tag `v0.4.0` must not be
+reconciliation (including the fixes below) ship only under the next
+version bump — tag `v0.4.0` must not be
 cut on this tree without moving these entries under that new heading.
+Every commit since that reconciliation that changes `src/` or `web/` must
+also change this file in the same commit (enforced by
+`tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
 
 ### Breaking changes
 
+- **Unknown perf samples are refused instead of relabelled, and unreached
+  timings are refused instead of logged.** Before: an unknown
+  `POST /api/perf` transfer `type` was silently logged as `http`, and an
+  all-zero `ttfb`/`load` sample (a clock that never reached the work)
+  passed the non-decreasing check and was logged. After: an unknown
+  `type` is a 400, and `ttfb === 0` or `load === 0` is a 400. Callers
+  averaging perf samples must not send unknown protocols or zero timings
+  expecting them to be recorded.
+- **Case-variant `SORTIE_MANAGER_*` keys now stop startup.** Before: a
+  lower- or mixed-case spelling (`sortie_manager_port=9999`, including the
+  Turkish dotted/dotless-I foldings) matched no known key and was silently
+  ignored while the server ran on defaults. After: startup aborts naming
+  the variable (`variable names are case-sensitive`). Remove every
+  case-variant spelling; the exact `SORTIE_MANAGER_*` names are unchanged.
+  Empty values still count as unset.
+- **The CSP `connect-src` no longer names the default port 7777.**
+  Before: a server bound on any other port also allowed page sockets to
+  `ws://127.0.0.1:7777` (and localhost/`[::1]` at 7777). After: only the
+  bound port is named. Page code that (unusually) opened sockets to a
+  second sortie-manager on 7777 from a page served on another port is now
+  refused by the browser; the normal same-origin page is unaffected.
+- **Unmatched routes are denied before they are 404s.** Before: a path
+  matching no handler answered 404 to anyone. After: the fall-through runs
+  the same `denied()` check as matched routes (cookie always; acting verbs
+  also Origin), so an unauthenticated or cross-origin request to an
+  unknown path is 401/403/421, not 404. Authenticated same-origin callers
+  still get 404.
+- **`top` rows carry only killable pids, and launch `envFile`/`image`
+  refuse the gauntlet and shell profiles under both launch forms.**
+  Before: pid 0 and pids past the kill cap (4194304) appeared in `top`
+  with an end button that could only 400, and `envFile`/`image` were
+  accepted with the `gauntlet`/`shell` profiles. After: such pids never
+  reach `top`, and `envFile`/`image` with those profiles are a 400
+  (`script profiles only`). Consumers reading `top` must tolerate the
+  missing rows; launch callers must drop `envFile`/`image` for those
+  profiles.
+- **A host or preset name starting or ending with ZWJ/ZWNJ is refused.**
+  Before: `host: "\u200dbox.example"` was accepted and shown as
+  `box.example` while sortie received the joined string, and a preset
+  named `"\u200dabc"` coexisted invisibly with `"abc"`. After:
+  `launchArgv` refuses such a host (400) and `validName` refuses such a
+  preset (the preset is dropped on load). Interior ZWJ/ZWNJ stay allowed.
 - **A stale process kill is refused instead of signalling a recycled
   pid.** Before: `POST /api/sessions/:id/kill` took only `pid` and sent
   SIGTERM to whatever owned that pid when the kill ran. After: the
@@ -32,6 +77,11 @@ cut on this tree without moving these entries under that new heading.
   pid-only kill, so existing API callers keep working — but such a kill
   no longer has the recycled-pid guard. Telemetry consumers must
   tolerate the new `top[].started` field.
+- **Check and update are blocked on a stopped machine.** Before: the
+  buttons were hidden for non-running machines, but a machine that stopped
+  after selection kept a clickable action until the next poll. After:
+  `act()` refuses `check`/`update` with the state named, like every other
+  ssh-backed kind. (Page-only; no API change.)
 
 ### Added
 
@@ -59,7 +109,8 @@ cut on this tree without moving these entries under that new heading.
   `make install`) instead of dying `tsc: command not found`, and
   `make verify`/`validate` default `VNU_JAR` to `.scratch/vnu.jar` (the
   `make fetch-vnu` destination) instead of requiring a manual export.
-  `bun run validate` itself still exits 2 naming `VNU_JAR` when unset.
+  `bun run validate` defaults `VNU_JAR` the same way (see below) and still
+  exits 2 naming it when the jar file is missing.
 - The topology hover tip is hidden by `display:none` (`.topo-tip[hidden]`)
   alone instead of a redundant `aria-hidden`: VNU warns on the combination
   with `hidden`, so `make validate` now passes with zero warnings.
@@ -83,11 +134,37 @@ cut on this tree without moving these entries under that new heading.
 - Percent readings saturate instead of overflowing, and non-decimal
   telemetry counters are treated as missing (`null`/`n/a`) instead of
   being parsed loosely. Missing telemetry is still never coerced to zero.
+- Malformed telemetry and fleet counters clamp or read as missing instead
+  of fabricating values: a negative CPU field makes that CPU read missing
+  (no fabricated 100%), a malformed `ctxt` makes `ctxtPerS` missing, a
+  negative/fractional pid row is dropped from `top`, fleet totals floor
+  and clamp counts at zero, and a torn network line (cut before field 11)
+  is missing instead of a fabricated `tx=0` rate. A mid-line `@@end` in
+  remote content is data, not framing. Missing telemetry is still
+  `null`/`n/a`, never zero.
+- Remote probe scripts are POSIX `sh` only (no `pipefail`, `head` pipe,
+  `ps -C`, or GNU `df -T`): they now run on dash/BusyBox/BSD watched
+  hosts. A failed or oversized Prometheus scrape is rejected whole by
+  `curl --max-filesize` instead of truncated into a partial page, and the
+  gauntlet process list and `df` fallback work where procps/GNU df are
+  absent. Page behavior on Linux hosts is unchanged.
+- Unhashed asset URLs (`/xterm.css`, fonts, `/novnc/`) now revalidate on
+  every use (`max-age=0` + `must-revalidate`, ETag 304 when unchanged)
+  instead of a year-long `max-age`: changed bytes after an upgrade are
+  never served stale. Hashed chunks stay immutable.
+- The merged `/metrics` page renders canonically (families and samples
+  sorted): the same sample set renders byte-identically regardless of
+  scrape/`ls` order. Prometheus queries are unaffected.
+- `bun run validate` defaults `VNU_JAR` to `.scratch/vnu.jar` (the
+  `make fetch-vnu` destination) like `make validate`, instead of exiting
+  2 unset on a clean clone. With `VNU_JAR` set or the jar present it is
+  unchanged; a missing jar or java still exits 2 naming the path/tool.
 
 ### Security fixes
 
 - Login throttling and port-scoped CSP above; spaced-credential redaction
-  above.
+  above; deny-by-default on unmatched routes and the bound-port-only CSP
+  `connect-src` above.
 - Installs no longer trust Bun's built-in lifecycle-script allowlist
   (`trustedDependencies: []` in `package.json`, recorded in `bun.lock`), the
   registry is pinned in-tree (`bunfig.toml`), and `bun run check` now runs
