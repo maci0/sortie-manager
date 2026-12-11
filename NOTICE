@@ -27,11 +27,14 @@ Production dependencies (bundled or served as-is):
 
 - @fontsource/b612 5.3.1 and @fontsource/b612-mono 5.3.1 — SIL Open
   Font License 1.1. Copyright 2012 The B612 Project Authors
-  (https://github.com/polarsys/b612). Development-only: `web/app.ts`
-  imports their stylesheets so Bun inlines the faces, but the server
-  strips the inlined fonts and serves the checked-in `web/fonts/*.woff2`
-  copies (byte-identical, enforced by `tests/release.test.ts`), so no
-  font bytes or CSS from these packages reach the page at runtime.
+  (https://github.com/polarsys/b612). `web/app.ts` imports their
+  stylesheets so Bun inlines the faces when the server builds the page at
+  request time, but the server strips the inlined fonts and serves the
+  checked-in `web/fonts/*.woff2` copies (byte-identical, enforced by
+  `tests/release.test.ts`), so no font bytes or CSS from these packages
+  reach the page at runtime. They are production dependencies regardless:
+  the page is built by the running server, so a production-only install
+  must still resolve them (and `fontFile()` reads their `files/`).
 
 - Distro marks in `web/distro.ts`: 14 SVG paths copied
   from Simple Icons 16.40.0 (Ubuntu, Debian, Fedora, Arch Linux, Alpine
