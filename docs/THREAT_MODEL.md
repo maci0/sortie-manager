@@ -1,0 +1,246 @@
+# Threat model: sortie-manager
+
+Last reviewed: 2026-12-11 (against the code at release 0.3.0). Owner and review
+cadence: none named in this repository; assign both before relying on this
+document.
+
+This is a living, risk-ranked map, not a vulnerability list. Point fixes belong
+to sec-review; this document records where they belong. Every entry point,
+boundary, and mitigation below names the file that implements it, so the next
+pass can re-verify each line against the code.
+
+## Summary, risk-ranked
+
+sortie-manager is a single-operator, loopback-only web app whose every route
+can open a shell on every remote machine in the fleet (`src/config.ts`,
+`src/server.ts`). Possession of the one session token is therefore equivalent
+to shell access on all machines, a launch budget on the operator's cloud
+backends, and write access to profile scripts. The design defends that token
+well against browsers (Host, Origin, `SameSite=Strict`) and defends remote
+shell commands well against injection (server-built argv, validated IDs). It
+does not distinguish local processes from the operator, and it trusts remote
+machine output more than a compromised workload can be trusted not to abuse.
+
+| # | Threat | Boundary | Risk | Status |
+|---|--------|----------|------|--------|
+| T1 | Session token theft or local-process impersonation gives shell on the whole fleet | browser ↔ server | High | Token is 256-bit, per-start, timing-safe compared, `HttpOnly` (`src/server.ts`); but it never expires within a run, travels in the `/login` URL, and is printed to stdout. Host checks stop browsers, not local processes that can set headers freely. Fix → sec-review |
+| T2 | One shared principal: any token holder can launch, kill, release, prune, update components fleet-wide, and write profile scripts | browser ↔ server | High | By design (single operator). No per-action authorization exists to restrict. Recorded, not a defect to "fix" without a multi-user design |
+| T3 | Remote machine output (telemetry, journal, `run.log`, `ps` args, metrics page) is parsed by the server and rendered in the browser | remote machine → server → browser | High | Browser renders sampled text via `textContent` only; no HTML sinks found in `web/`. Server parsers coerce numbers and cap sizes (`src/stats.ts`, `src/gauntlet.ts`, `src/metrics.ts`, `src/probes.ts`). A hostile workload still controls every string and can flood the telemetry stream; see T5 |
+| T4 | No rate limiting or quota on token-authenticated actions | browser ↔ server | High | Per-request caps exist (20 launch copies, 512 gauntlet ids, 512 KiB body, 16 parallel SSH probes), but nothing bounds repeated requests: unbounded VM launches, terminals, and telemetry streams |
+| T5 | Denial of service: unbounded queues and streams | server ↔ local `sortie`, server ↔ remote machines | Medium | `sshProbe` queues without bound (`src/server.ts`); one telemetry `sortie ssh` per watched machine id; `sortieJSON` calls may wait 10 minutes (`src/sortie.ts`) with request timeouts disabled for `/api/*` and `/metrics` |
+| T6 | Unauthenticated (cookie-free) `/metrics` discloses fleet data and triggers SSH fan-out | local process ↔ server | Medium | Intentional for Prometheus: Host check only, read-only counts (`src/server.ts`). Any local process can forge that Host header; treat `/metrics` as readable by every local user |
+| T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/sortie.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`); re-check there each pass |
+| T8 | "View-only" desktops are enforced only in the page | browser ↔ remote VNC | Medium | `rfb.viewOnly` is set client-side (`web/desktop.ts`); `/ws/desktop` pipes raw RFB both ways with no server-side input filter (`src/server.ts`). A modified client can send input to a "view-only" desktop. README wording corrected to say so |
+| T9 | Credential values in remote process lines reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values, but only in probe `processes` sections (`src/probes.ts`). Telemetry top-process `comm`, run logs, and git output are not redacted |
+| T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
+| T11 | No audit trail; the shared token makes actions unattributable | server | Low | Only startup lines and 500s reach `console` (`src/server.ts`). Launches, releases, kills, updates, and profile writes are not logged |
+| T12 | Missing browser hardening headers; app shell served without the cookie | browser ↔ server | Low | No CSP, framing, or referrer headers anywhere (`src/server.ts`); `GET /` is served by the Bun route without `denied()` (`src/server.ts`). Exposure is the static bundle only; `/api/*`, `/ws/*`, `/novnc/*` all require the cookie |
+
+## 1. Attack surface inventory
+
+One listener: Bun serving `127.0.0.1:<port>` (default 7777), `Bun.serve` in
+`src/server.ts`, host from `BIND_HOST` in `src/config.ts`. No other listener,
+no admin or debug port. Remote loopback services (gauntlet metrics on 9464,
+Nomad on 4646, kubelet healthz on 10248, VNC on 5901+) are reachable only
+through `sortie ssh`, never opened by this app (`src/metrics.ts`,
+`src/probes.ts`, `src/desktop.ts`).
+
+| Entry point | Auth | Effect | Ref |
+|---|---|---|---|
+| `GET /` | none (static bundle) | App shell | `src/server.ts` routes |
+| `GET /login?t=<token>` | token in query, Host check | Sets session cookie, redirects to `/` | `src/server.ts` |
+| `GET /novnc/(core\|vendor)/**/*.js` | cookie + Host | noVNC modules from the pinned package | `src/server.ts`, `src/desktop.ts` |
+| `GET /api/meta` | cookie + Host | Sortie schema, interval, **profiles directory path** | `src/server.ts` |
+| `GET /api/sessions`, `/api/sessions/:id` | cookie + Host | `sortie ls` / `status` passthrough | `src/server.ts`, `src/sortie.ts` |
+| `GET /api/sessions/:id/probe?profile=` | cookie + Host | One probe script over `sortie ssh`, cards parsed from output | `src/server.ts`, `src/probes.ts` |
+| `GET /api/gauntlet?ids=` (≤512) | cookie + Host | Journal + scrape per machine (45 s / 10 s caches) | `src/server.ts`, `src/gauntlet.ts` |
+| `GET /api/doctor?backend&profile&dir` | cookie + Host | `sortie doctor`; `dir` must be an existing absolute directory | `src/server.ts` |
+| `GET /api/profiles` | cookie + Host | Built-ins plus every custom script body | `src/server.ts`, `src/profiles.ts` |
+| `POST /api/sessions/:id/pull` | cookie + Host + Origin | `sortie pull` | `src/server.ts` |
+| `POST /api/sessions/:id/release` `{force}` | cookie + Host + Origin | Stops telemetry, `sortie rm` (deletes the deploy key, per UI text) | `src/server.ts`, `web/app.ts` |
+| `POST /api/sessions/:id/components` `{mode}` | cookie + Host + Origin | Remote `gauntlet update` / `microagent update` (check or update), output tail returned | `src/server.ts` |
+| `POST /api/sessions/:id/kill` `{pid}` | cookie + Host + Origin | `kill <pid>` on the machine, pid 2..4194304 | `src/server.ts` |
+| `POST /api/prune` | cookie + Host + Origin | `sortie prune` | `src/server.ts` |
+| `POST /api/launch` `{spec, count}` | cookie + Host + Origin | Validated spec launched detached, 1..20 copies, 4 at a time | `src/server.ts`, `src/launch.ts`, `src/copies.ts` |
+| `PUT`/`DELETE /api/profiles/:name` | cookie + Host + Origin | Write/delete a launch script in the profiles dir | `src/profiles.ts` |
+| `GET /metrics` | **Host only, no cookie** | Merged Prometheus page; triggers fleet scrape fan-out | `src/server.ts`, `src/metrics.ts` |
+| `/ws/stats?id=` | cookie + Host + Origin | Persistent telemetry stream; one shared `sortie ssh` per machine id | `src/server.ts`, `src/stats.ts` |
+| `/ws/term?kind=&id=&mode=` | cookie + Host + Origin | Terminal: attach, logs, shell, components, dmesg, git show | `src/server.ts` |
+| `/ws/launch?spec=` (query JSON) | cookie + Host + Origin | Detached launch with terminal; spec validated like `POST /api/launch` | `src/server.ts`, `src/launch.ts` |
+| `/ws/desktop?id=` | cookie + Host + Origin | Raw RFB pipe to the machine's VNC server | `src/server.ts`, `src/desktop.ts` |
+
+Inputs from outside the trust boundary: every query parameter and JSON body
+above; environment variables `SORTIE_MANAGER_PORT`, `SORTIE_MANAGER_SORTIE`,
+`SORTIE_MANAGER_INTERVAL`, `SORTIE_MANAGER_PROFILES_DIR`, `XDG_CONFIG_HOME`
+(`src/config.ts`); local filesystem paths named by `dir`, `envFile`,
+`profileFile` (existence and type checked in `src/launch.ts`); `sortie schema`
+output, which defines the accepted backends and profiles at startup
+(`src/sortie.ts`); and all remote output listed under T3. Browser
+`localStorage` presets are re-validated before use (`web/presets.ts`).
+
+Scheduled work: none on the server. The page polls (fleet 15 s, probe 30 s,
+gauntlet 60 s; `web/app.ts`); the server retries dead telemetry streams every
+5 s and expires its caches (`src/server.ts`).
+
+## 2. Trust boundaries and data flow
+
+1. **Browser ↔ server (loopback HTTP/WebSocket).** The only authentication
+   point is `/login`: a 256-bit random token generated per start
+   (`crypto.getRandomValues`, `src/server.ts`), compared with
+   `timingSafeEqual`, stored in an `HttpOnly; SameSite=Strict` cookie. Every
+   `/api` and `/ws` request then passes `denied()`: Host allowlist always,
+   Origin allowlist for writes and WebSockets, cookie always. There is no TLS;
+   on loopback the boundary is the operating system's user separation, which
+   the Host check does not strengthen against non-browser local clients.
+2. **Server ↔ local `sortie` binary (privilege transition).** The server user
+   gains whatever `sortie` can do: cloud backends, SSH, deploy keys. The
+   browser never supplies argv (repository rule in `AGENTS.md`); the server
+   builds every command (`launchArgv`, `termArgv`, `componentsScript`,
+   `sortieJSON` in `src/launch.ts`, `src/server.ts`, `src/sortie.ts`). The
+   binary itself is trusted: `SORTIE_MANAGER_SORTIE` may name a `PATH` entry
+   or absolute path (`src/config.ts`), and terminal spawns inherit the full
+   server environment (`src/server.ts`).
+3. **Server ↔ remote machines via `sortie ssh` (privilege transition).**
+   Server-built scripts run as the machine user. Values spliced into them are
+   limited to validated session ids, integer pids, a hex commit id, and fixed
+   strings; everything else travels as argv elements (`src/server.ts`,
+   `src/probes.ts`, `src/gauntlet.ts`, `src/metrics.ts`, `src/desktop.ts`).
+   Return traffic crosses back as untrusted data (T3).
+4. **Remote loopback services.** Gauntlet's metrics port (from the last
+   `OTEL_EXPORTER_PROMETHEUS_PORT` in `~/.sortie/<id>/env`, digits only, else
+   9464), Nomad's client API, kubelet healthz, and the passwordless VNC server
+   are trusted to be the services they claim to be; their responses are parsed
+   defensively in `src/metrics.ts` and `src/probes.ts`. Env file *values* are
+   never returned: the metrics scrape reads only the port, the journal probe
+   only the names `GAUNTLET_HOME`/`XDG_STATE_HOME` (`src/gauntlet.ts`).
+5. **Build → runtime.** Dependencies are exact-pinned with a lockfile
+   (`package.json`, `bun.lock`); no CI configuration exists in this repo.
+   `scripts/demo-sortie` and `tests/fixtures/fake-sortie` are stand-ins that
+   must never be pointed at real backends.
+
+Secrets flow: the session token enters at process start, lives only in memory
+and the cookie, and is printed once to stdout (`src/server.ts`). Cloud and SSH
+credentials never enter this app; `sortie` holds and uses them. Custom profile
+scripts may embed secrets and are stored as plain files under the profiles
+dir (`src/profiles.ts`). Launch `message` text is sent to the cloud agent; the
+form warns "no secrets: the provider reads this" (`web/index.html`).
+
+## 3. Assets and impact
+
+- **Remote shells on every fleet machine** — the asset all others hang from.
+  Theft of the token (T1) is remote code execution as the machine user on each
+  machine, plus reading any checkout, run log, or desktop it can reach.
+- **Machine contents**: pulled work and uncommitted diffs, `run.log` result
+  JSON, process lists, desktop screens and clipboard (`src/probes.ts`,
+  `src/desktop.ts`, `web/desktop.ts`).
+- **Spend and lifecycle**: launches create billed machines; release and prune
+  destroy machines and their deploy keys (T2, T4).
+- **Local checkout and profile scripts**: launch runs a chosen local directory
+  and an uploaded script on remote machines (`src/launch.ts`,
+  `src/profiles.ts`).
+- **Availability** of the page and of each machine's telemetry stream (T5).
+- **Fleet metadata**: machine ids, repos, hosts, and token counts, readable
+  without the cookie through `/metrics` (T6).
+
+## 4. Threats per boundary (STRIDE)
+
+**Browser ↔ server.** Spoofing: any local process that learns the token, or
+reaches the server with forged Host/Origin headers and no cookie against
+`/metrics` only (T1, T6). Tampering: cross-site writes are refused by the
+Origin check and `SameSite=Strict`; a token holder needs no bypass. Repudiation:
+shared token, no audit log (T11). Information disclosure: `/api/meta` reveals
+the profiles path; error messages pass sortie's and ssh's stderr tails to the
+token holder (`src/server.ts`, `src/sortie.ts`). Elevation of privilege: the
+token is the whole privilege set (T2). Denial of service: T4/T5.
+
+**Server ↔ local `sortie`.** Tampering: a hostile `SORTIE_MANAGER_SORTIE` or
+`PATH` entry replaces the trusted binary (`src/config.ts`); this is operator
+configuration, so the threat is a compromised environment, not the browser.
+Spoofing of `sortie schema` output widens accepted backends/profiles within
+that same trust.
+
+**Server ↔ remote machines.** Tampering/injection: T7. Information
+disclosure: credential flag values in process lines reached the UI once and
+are now redacted in probe sections (T9; history in `docs/provenance.md`).
+Denial of service: a workload that floods stdout grows the telemetry buffer
+and the unbounded `sshProbe` queue (T5). Elevation: the desktop pipe reaches a
+passwordless VNC server; the SSH session is its only authentication
+(`src/desktop.ts`), and "view-only" is not enforced on that pipe (T8).
+
+**Remote output → browser.** Spoofing/tampering of displayed values: a machine
+can label its metrics `machine`/`repo` to collide with fleet labels; the merge
+renames clashing labels to `exported_*` and drops lines Prometheus would reject
+(`src/metrics.ts`). Script injection through displayed strings: no HTML sinks
+were found; rendering is `textContent`-based (`web/`) — keep it that way.
+
+Recurrence watch, from `docs/provenance.md`: secrets in displayed process
+lines, failed scrapes reported as success (`pipefail` in `src/metrics.ts`), and
+invalid metric lines poisoning a whole Prometheus page. All three are classes
+a new probe or parser can reintroduce.
+
+## 5. Mitigations mapping
+
+| Control | Covers | Where |
+|---|---|---|
+| Bind `127.0.0.1` only | Network reachability of every route | `src/config.ts`, `src/server.ts` |
+| Host allowlist (421), Origin allowlist for writes/WS (403), cookie for `/api`+`/ws` (401) | DNS rebinding, CSRF, unauthenticated API/WS | `denied()` in `src/server.ts` |
+| 256-bit per-start token, `timingSafeEqual`, `HttpOnly; SameSite=Strict` cookie | Token guessing, browser theft of cookie | `src/server.ts` (`main`, `/login`) |
+| Server-built argv only; launch fields enum/path/length/control checked | Flag injection from the browser | `src/launch.ts`, `src/server.ts`, `src/sortie.ts` |
+| `SESSION_ID` gate before every remote-script splice; integer pid; hex commit id | Remote shell injection | `src/sortie.ts`, `src/server.ts`, `src/probes.ts`, `src/gauntlet.ts`, `src/metrics.ts` |
+| Body ≤512 KiB; script ≤256 KiB, `#!` required, `0o700`, atomic rename, name regex | Oversized/traversal profile writes | `src/server.ts`, `src/profiles.ts` |
+| noVNC path allowlist, cookie required | Serving arbitrary package files | `src/desktop.ts`, `src/server.ts` |
+| `sshProbe` semaphore (16), journal/scrape/ls caches, launch copies ≤20 at 4-parallel, metrics page ≤2 MiB with 5 s curl and `pipefail` | SSH fan-out amplification | `src/server.ts`, `src/copies.ts`, `src/metrics.ts` |
+| Metrics parser drops invalid lines, escapes labels, renames collisions | One machine poisoning the fleet page | `src/metrics.ts` |
+| Credential-flag redaction in probe process lines | Secret display | `src/probes.ts` |
+| `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |
+| Config validated at startup (ports, ranges, absolute paths); invalid values abort | Environment tampering accidents | `src/config.ts` |
+| Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
+
+Gaps with no mitigation: T1 (token lifetime/exposure), T4 (request quotas),
+T5 (queue/stream bounds), T8 (server-side desktop input filter), T11 (audit
+log), T12 (security headers). Single point of failure: the session token
+carries T2, T4, T8, and T10 at once.
+
+## 6. Abuse cases (hostile token holder)
+
+Documented from code paths only; the token holder is the operator, so these
+bound impact, not intent.
+
+- **Unbounded spend**: repeat `POST /api/launch` with `count: 20`, or open
+  `/ws/launch` repeatedly. Per-request caps exist; no cumulative quota
+  (`src/copies.ts`, `src/server.ts`).
+- **Fleet destruction**: `release` (with `force`), `prune`, and `kill` on
+  arbitrary pids, at fleet scale from the bulk bar. Confirm dialogs are
+  client-side (`web/app.ts` `ask()`); direct API calls skip them because the
+  server has no confirm step.
+- **Resource exhaustion**: open `/ws/stats` for hundreds of ids (one SSH
+  process each), many `/ws/term` shells, or repeated `/api/gauntlet?ids=`
+  just inside the 45 s cache window (`src/server.ts`).
+- **Data scraping**: `GET /api/profiles` returns all script bodies;
+  `GET /api/meta` reveals the profiles directory; session passthrough reveals
+  every machine's repo, host, and checkout (`src/server.ts`).
+- **Input to "view-only" desktops**: send RFB input down `/ws/desktop`
+  despite the page's view-only thumbnails (T8).
+- **Unauthenticated local scrape trigger**: `GET /metrics` needs no cookie;
+  caches bound it to one fleet fan-out per 10 s, plus one `sortie ls` per 15 s
+  (`src/server.ts`).
+
+## 7. Documentation claims checked
+
+- `README.md`: "binds only 127.0.0.1 and rejects other Host and Origin
+  headers" — corrected: Origin is checked for writes and WebSockets, per
+  `AGENTS.md` and `denied()` in `src/server.ts`.
+- `README.md` / `docs/features.md`: desktop thumbnails described as
+  "view-only" — corrected to note the page does not send input but the server
+  pipe does not enforce it (T8).
+- `AGENTS.md`: "checks Host, Origin (for writes and WebSockets) and the
+  session cookie on every `/api` and `/ws` route; `/metrics` checks Host
+  only" — verified against `src/server.ts`, with one addition: `GET /`,
+  `/login`, and `/metrics` do not require the cookie (bundle, login, and
+  counts respectively).
+- `SECURITY.md` did not exist; the new file states only what the code does,
+  names no disclosure address (none is published in this repo), and points
+  here for the model.
+- Component updates are described in `src/server.ts` as checksum-verified and
+  atomic; that verification lives in gauntlet/microagent, not in this repo,
+  and is not re-checked here.

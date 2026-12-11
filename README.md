@@ -20,7 +20,7 @@ sortie-manager: sortie 0.15.1+dirty, profiles bench, gauntlet, geekbench, k0s, n
 open http://127.0.0.1:7777/login?t=<token>
 ```
 
-Open the printed link. The token changes each start. Every route can open a remote shell, so the server binds only 127.0.0.1 and rejects other Host and Origin headers.
+Open the printed link. The token changes each start. Every route can open a remote shell, so the server binds only 127.0.0.1, rejects other Host headers, rejects cross-origin writes and WebSockets, and requires the session cookie on `/api`, `/ws` and `/novnc` (`/metrics` is the exception: Host check only, read-only counts). See [SECURITY.md](SECURITY.md) and the [threat model](docs/THREAT_MODEL.md).
 
 ## What it does
 
@@ -40,7 +40,7 @@ Open the printed link. The token changes each start. Every route can open a remo
     - job_name: sortie
       static_configs: [{ targets: ["127.0.0.1:7777"] }]
   ```
-- **Desktop.** Desktop opens the machine's graphical desktop in a dock tab, beside its terminals. The start page can show up to eight running machines' desktops live, view-only; click one to open it. It uses the VNC server Grok VMs already run on loopback, carried over `sortie ssh`: no port is opened on the machine.
+- **Desktop.** Desktop opens the machine's graphical desktop in a dock tab, beside its terminals. The start page can show up to eight running machines' desktops live; the page sends no input to those previews, but the server pipe does not enforce view-only, so treat any token holder as able to send input. Click one to open it. It uses the VNC server Grok VMs already run on loopback, carried over `sortie ssh`: no port is opened on the machine.
 - **Processes.** The busiest processes by CPU over the last window, each with a button that ends it (SIGTERM, after a confirm).
 - **Warnings.** A toast when the watched machine's disk reaches 90%, its memory pressure reaches 10%, or the kernel kills a process for memory.
 - **Diffs and kernel log.** Click a commit in the gauntlet panel to read its diff from the machine before pulling; Kernel log follows `dmesg` in a tab.
