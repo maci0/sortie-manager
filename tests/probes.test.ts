@@ -158,3 +158,12 @@ test("a lone surrogate in remote text is replacement-char data, never a wire hal
   const runlog = cards.find((c) => c.title === "Run log");
   expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["line with \uFFFD lone"]);
 });
+
+test("quoted credential values are redacted whole, not just their first word", () => {
+  const out = '@@runlog\nwave --token "abc def" done\nwave --api-key=\'x y z\' done\n@@end\n';
+  const cards = parseProbe("gauntlet", out);
+  const runlog = cards.find((c) => c.title === "Run log");
+  expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["wave --token [redacted] done", "wave --api-key=[redacted] done"]);
+  expect(JSON.stringify(cards)).not.toContain("abc");
+  expect(JSON.stringify(cards)).not.toContain("x y z");
+});

@@ -37,12 +37,12 @@ const TAILSCALE_STATUS = [
   '"$ts" ${sock:+--socket="$sock"} status --json 2>&1 | head -c ' + TAILSCALE_JSON_BYTES + " | tr -d '\\n'; echo;",
   "fi;",
 ].join(" ");
-/** Credential flag and value, identified by flag name (`--auth-token X`, `--api-key=X`). */
-const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(=|\s+)\S+/gi;
+/** Credential flag and value, identified by flag name (`--auth-token X`, `--api-key=X`, `--token "a b"`). */
+const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(=|\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 
 /** Redact credential flag values before displaying process command lines. */
 export function redact(line: string): string {
-  return line.replace(SECRET_FLAG, "$1$2[redacted]");
+  return line.replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`);
 }
 
 function scriptRunLog(id: string): string {

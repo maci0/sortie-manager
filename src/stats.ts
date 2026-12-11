@@ -231,7 +231,9 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const seen = new Set<string>();
   for (const line of (s.get("df") ?? []).slice(1)) {
     const f = line.trim().split(/\s+/);
-    const [dev = "", type = "", size = "", used = "", , , mount = ""] = f;
+    const [dev = "", type = "", size = "", used = ""] = f;
+    // Mount points may contain spaces; every field from index 6 on is the mount.
+    const mount = f.slice(6).join(" ");
     if (PSEUDO_FS.has(type) || seen.has(dev)) continue;
     seen.add(dev);
     sample.fs.push({ mount, type, sizeKiB: numField(size), usedKiB: numField(used) });

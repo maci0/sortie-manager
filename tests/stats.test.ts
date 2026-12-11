@@ -230,3 +230,9 @@ test("malformed counters never yield negative used memory or >100% CPU", () => {
   expect(m.swapUsedKiB).toBeNull();
   expect(m.cpuPct).toBe(100); // busy delta 500 of total delta 100 clamps, never 500%
 });
+
+test("a df mount point containing a space is kept whole", () => {
+  const spaced = first.replace("6% /\n", "6% /mnt/my disk\n");
+  const s = parseSample(splitFrames(spaced).frames[0]!, null, 4)!;
+  expect(s.fs.some((f) => f.mount === "/mnt/my disk")).toBe(true);
+});
