@@ -63,9 +63,12 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
   // xterm.css), whose bytes change across upgrades while the URL does not. Entry identity
   // from the first caller's bytes would serve that caller's etag (a false 304 for a client
   // holding the old tag) and its compressed variants for different bytes under the same URL.
-  const contentKey = `${key}\x00${etagOf(bytes)}`;
+  // One hash per call: the content key and the entry's etag are the same digest,
+  // and this path runs per asset request (220 KB chunks cost ~0.14 ms per hash).
+  const etag = etagOf(bytes);
+  const contentKey = `${key}\x00${etag}`;
   let entry = cache.get(contentKey);
-  if (!entry) cache.set(contentKey, (entry = { etag: etagOf(bytes), byEncoding: new Map([["identity", bytes]]), building: new Map() }));
+  if (!entry) cache.set(contentKey, (entry = { etag, byEncoding: new Map([["identity", bytes]]), building: new Map() }));
   const hit = entry.byEncoding.get(enc);
   if (hit) return hit;
   // Concurrent asks for one cold variant join the first build instead of each

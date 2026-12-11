@@ -336,6 +336,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // allowlists below) are re-scoped to the bound port after the listen call, or every
   // request bearing the real port's Host would 421.
   let secHeaders = securityHeaders(cfg.port);
+  // Pairs for the per-asset-request loop below: enumerating the record per request allocates.
+  let secHeaderPairs: [string, string][] = Object.entries(secHeaders);
   const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
   const fromSortie = (r: SortieResult): Response => {
     if (r.ok) return json(r.data);
@@ -614,7 +616,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
     const res = await assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key);
-    for (const [k, v] of Object.entries(secHeaders)) res.headers.set(k, v);
+    for (const [k, v] of secHeaderPairs) res.headers.set(k, v);
     return res;
   }
 
@@ -715,15 +717,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   async function api(req: Request, url: URL, rid: string): Promise<Response> {
     const p = url.pathname.split("/").filter(Boolean).slice(1); // after "api"
+    // Joined once per request: the route chain below compares it against six literals.
+    const route = p.join("/");
     const m = req.method;
     const id = p[1] ?? "";
     if (p[0] === "sessions" && p.length >= 2 && !SESSION_ID.test(id)) return bad("invalid session id");
-    if (m === "GET" && p.join("/") === "meta") {
+    if (m === "GET" && route === "meta") {
       return json({ ...schema, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
     }
     // Field load sample (web/app.ts reportLoadTiming): log-only, no retention, no fan-out.
     // A malformed sample is a 400 the page ignores; nothing here reaches a client identifier.
-    if (m === "POST" && p.join("/") === "perf") {
+    if (m === "POST" && route === "perf") {
       const b = (await body(req)) as { ttfb?: unknown; domContentLoaded?: unknown; load?: unknown; transfer?: unknown; encoded?: unknown; decoded?: unknown; type?: unknown; saveData?: unknown };
       const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 3_600_000 ? Math.round(v) : null);
       const ttfb = num(b.ttfb);
@@ -831,14 +835,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (done.kind === "mismatch") return bad("kill already in progress for this process", 409);
       return done.value.ok ? json({ ok: true }) : bad(done.value.message, 502);
     }
-    if (m === "POST" && p.join("/") === "prune") {
+    if (m === "POST" && route === "prune") {
       // Overlapping prunes run once; a later deliberate prune runs again.
       const done = await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
       if (done.kind === "mismatch") return bad("prune already in progress", 409);
       lsBust();
       return fromSortie(done.value);
     }
-    if (m === "GET" && p.join("/") === "gauntlet") {
+    if (m === "GET" && route === "gauntlet") {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
       const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
@@ -867,7 +871,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const live = liveSum !== null && Number.isFinite(liveSum) ? liveSum : liveSum !== null ? Number.MAX_SAFE_INTEGER : null;
       return json({ machines, fleet: { ...aggregate(runs.filter((r): r is RunStats => !("error" in r))), live } });
     }
-    if (m === "GET" && p.join("/") === "doctor") {
+    if (m === "GET" && route === "doctor") {
       const args = ["doctor"];
       const backend = url.searchParams.get("backend");
       if (backend) {
@@ -916,7 +920,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       return fromSortie(r);
     }
-    if (m === "POST" && p.join("/") === "launch") {
+    if (m === "POST" && route === "launch") {
       // N copies of one spec without terminals; a single launch keeps its terminal on /ws/launch.
       const b = ((await body(req)) ?? {}) as { spec?: unknown; count?: unknown };
       const count = copyCount(b.count);
@@ -1545,6 +1549,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const serverPort: number = server.port ?? cfg.port;
   if (serverPort !== cfg.port) {
     secHeaders = securityHeaders(serverPort);
+    secHeaderPairs = Object.entries(secHeaders);
     allowedHosts = new Set([`${BIND_HOST}:${serverPort}`, `localhost:${serverPort}`]);
     allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
   }
