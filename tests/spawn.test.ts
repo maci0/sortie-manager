@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { GROUP_SPAWN, collectOutput } from "../src/spawn.ts";
+import { GROUP_SPAWN, collectOutput, killGroup } from "../src/spawn.ts";
 
 const sh = (script: string) =>
   Bun.spawn(["sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
@@ -30,4 +30,23 @@ test("collectOutput kills the whole group at the deadline", async () => {
   expect(r.timedOut).toBe(true);
   expect(r.out).toBe("MAIN\n");
   expect(Date.now() - t0).toBeLessThan(5_000);
+});
+
+test("collectOutput keeps read output when a detached grandchild holds the pipes past the grace", async () => {
+  // setsid puts the grandchild outside the child's process group, so the group
+  // kill cannot close its pipe: the grace expiry must settle with what was read,
+  // not discard it (the old settle returned empty strings here).
+  const t0 = Date.now();
+  const r = await collectOutput(sh("setsid sh -c 'sleep 30' & echo MAIN; echo oops 1>&2; exit 5"), { timeoutMs: 60_000, maxBytes: 1 << 20 });
+  expect(r.out).toBe("MAIN\n");
+  expect(r.err).toBe("oops\n");
+  expect(r.code).toBe(5);
+  expect(r.timedOut).toBe(false);
+  expect(Date.now() - t0).toBeLessThan(5_000);
+});
+
+test("killGroup on an already-exited child does not throw", async () => {
+  const p = sh("exit 0");
+  await p.exited;
+  expect(() => killGroup(p)).not.toThrow();
 });

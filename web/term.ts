@@ -170,6 +170,11 @@ export class Dock {
         }
         term.write(new Uint8Array(e.data as ArrayBuffer));
       });
+      ws.addEventListener("error", () => {
+        // The close event that follows already reports the failure in the pane;
+        // this handler only keeps the browser from logging an unhandled ws error.
+        console.warn("sortie-manager: terminal websocket error");
+      });
       ws.addEventListener("close", (e) => {
         term.write(`\r\n\x1b[2m[${code === null ? `connection closed: ${e.reason || e.code}` : `exited ${code}`}]\x1b[0m\r\n`);
         resolve(code);

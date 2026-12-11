@@ -59,8 +59,12 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
     try {
       const cs = new CompressionStream("brotli" as CompressionFormat); // @types/web has no brotli, Bun does
       const w = cs.writable.getWriter();
-      void w.write(bytes as BufferSource);
-      void w.close();
+      // Fire-and-forget is load-bearing here: awaiting the write before draining the
+      // readable deadlocks under Bun.serve backpressure (the writer waits for a reader
+      // the response has not attached yet). The catch handles rejection so it cannot
+      // surface as an unhandled rejection, and aborts the readable so the await below
+      // fails into the outer catch (fallback to gzip/zstd) instead of hanging.
+      void w.write(bytes as BufferSource).then(() => w.close()).catch(() => void cs.readable.cancel().catch(() => {}));
       made = new Uint8Array(await new Response(cs.readable).arrayBuffer());
     } catch {
       return undefined; // No brotli here: another accepted encoding or identity still covers the client.

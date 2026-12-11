@@ -52,7 +52,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
   }
   const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs: CALL_TIMEOUT_MS, maxBytes: STDOUT_KEEP_BYTES });
   if (timedOut) {
-    return { ok: false, kind: "error", message: `sortie timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 };
+    return { ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 };
   }
   if (exitCode !== 0) {
     const err = parseSortieError(stderr, exitCode);

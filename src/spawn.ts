@@ -14,7 +14,14 @@ export function killGroup(proc: { pid: number; kill(signal?: "SIGKILL"): void })
   try {
     process.kill(-proc.pid, "SIGKILL");
   } catch {
-    proc.kill("SIGKILL");
+    // The group is already gone (the common case once the child has exited):
+    // killing the lone child then is a no-op error Bun may still raise,
+    // and a timer firing after exit must not crash the server.
+    try {
+      proc.kill("SIGKILL");
+    } catch {
+      // already dead
+    }
   }
 }
 
@@ -40,39 +47,49 @@ export async function collectOutput(
   proc: Subprocess<"ignore", "pipe", "pipe">,
   opts: { timeoutMs?: number; maxBytes: number },
 ): Promise<{ out: string; err: string; code: number; timedOut: boolean }> {
-  const read = async (stream: ReadableStream<Uint8Array> | null, cap: number): Promise<string> => {
-    if (!stream) return "";
-    const reader = stream.getReader();
+  // Each reader owns its kept text, so a grace-expiry settle can return what was
+  // read instead of discarding it when a grandchild keeps a pipe open past the kill.
+  const makeReader = (stream: ReadableStream<Uint8Array> | null, cap: number) => {
+    const state = { text: "", kept: 0, done: false };
     const decoder = new TextDecoder("utf-8"); // explicit: sortie/ssh output is UTF-8; invalid bytes become U+FFFD
-    let text = "";
-    let kept = 0;
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (kept < cap) {
-          const take = Math.min(value.byteLength, cap - kept);
-          // The cap cuts bytes, not characters: decoding a part keeps a cut sequence whole.
-          text += decoder.decode(value.subarray(0, take), { stream: true });
-          kept += take;
-        }
-        // Past the cap the stream is still drained, so the child never blocks on a full pipe.
+    const run = async (): Promise<void> => {
+      if (!stream) {
+        state.done = true;
+        return;
       }
-    } catch {
-      // A failed read ends collection; what was kept is the answer.
-    }
-    text += decoder.decode();
-    return text;
+      const reader = stream.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (state.kept < cap) {
+            const take = Math.min(value.byteLength, cap - state.kept);
+            // The cap cuts bytes, not characters: decoding a part keeps a cut sequence whole.
+            state.text += decoder.decode(value.subarray(0, take), { stream: true });
+            state.kept += take;
+          }
+          // Past the cap the stream is still drained, so the child never blocks on a full pipe.
+        }
+      } catch {
+        // A failed read ends collection; what was kept is the answer.
+      }
+      state.text += decoder.decode();
+      state.done = true;
+    };
+    const snapshot = (): string => state.text;
+    return { run, snapshot, isDone: () => state.done };
   };
 
-  const outP = read(proc.stdout, opts.maxBytes);
-  const errP = read(proc.stderr, opts.maxBytes);
+  const outR = makeReader(proc.stdout, opts.maxBytes);
+  const errR = makeReader(proc.stderr, opts.maxBytes);
+  const outP = outR.run();
+  const errP = errR.run();
   let settle!: (v: { out: string; err: string }) => void;
   const settled = new Promise<{ out: string; err: string }>((res) => (settle = res));
   let pipesDone = false;
-  void Promise.all([outP, errP]).then(([out, err]) => {
+  void Promise.all([outP, errP]).then(() => {
     pipesDone = true;
-    settle({ out, err });
+    settle({ out: outR.snapshot(), err: errR.snapshot() });
   });
 
   let timedOut = false;
@@ -83,7 +100,7 @@ export async function collectOutput(
       if (pipesDone) return;
       killGroup(proc); // closing the pipes is the point; the reads then finish with what they kept
       later(PIPE_GRACE_MS, () => {
-        if (!pipesDone) settle({ out: "", err: "" });
+        if (!pipesDone) settle({ out: outR.snapshot(), err: errR.snapshot() });
       });
     });
 

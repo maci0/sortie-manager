@@ -57,6 +57,6 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
   const detached = detachedArgv(argv);
   return bounded(count, COPIES_PARALLEL, () =>
-    sortieJSON(cfg, detached, cwd).catch((e: unknown): SortieResult => ({ ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${(e as Error).message}`, exitCode: -1 })),
+    sortieJSON(cfg, detached, cwd).catch((e: unknown): SortieResult => ({ ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 })),
   );
 }

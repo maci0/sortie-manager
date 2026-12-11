@@ -477,7 +477,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const bytes = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", dir, "files", file));
       fontBytes.set(file, bytes);
       return bytes;
-    } catch {
+    } catch (e) {
+      // A pinned-package font missing at runtime is a broken install, not a missing URL:
+      // log it (once per file, since successes cache and failures do not) so the 404 is diagnosable.
+      logLine("error", "font file unavailable", { file, ...errFields(e) });
       return null;
     }
   }
@@ -682,7 +685,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   // The page is built once, in memory, with code splitting: the entry chunk paints, terminals and GPU load on demand.
   // Building is async, so it runs lazily on the first page request and is shared by every later one.
   let bundlePromise: Promise<{ html: string; assets: Map<string, Uint8Array> }> | null = null;
-  const bundle = (): Promise<{ html: string; assets: Map<string, Uint8Array> }> => (bundlePromise ??= buildPage());
+  const bundle = (): Promise<{ html: string; assets: Map<string, Uint8Array> }> => {
+    // A failed build must not be cached forever: drop the rejected promise so the next
+    // request retries (a transient Bun.build failure would otherwise brick the page
+    // until restart, with the error logged only on the first request).
+    bundlePromise ??= buildPage().catch((e: unknown) => {
+      bundlePromise = null;
+      throw e;
+    });
+    return bundlePromise;
+  };
   const server = Bun.serve<WSData>({
     hostname: BIND_HOST,
     port: cfg.port,
@@ -721,7 +733,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (url.pathname === "/" && req.method === "GET") {
         const no = denied(req, false);
         if (no) return no;
-        await pageHtml();
+        try {
+          await pageHtml();
+        } catch (e) {
+          return fail500("page build failed", e);
+        }
         return assetResponse(assetCache, req, pageHtmlBytes!, "text/html; charset=utf-8", "no-cache", 6, "document");
       }
       if (req.method === "GET" && url.pathname === "/xterm.css") {
@@ -731,15 +747,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
           // Hashed like every other asset name: the pin in bun.lock is the filename version, so it never changes under this URL.
           return assetResponse(assetCache, req, xtermCss, "text/css; charset=utf-8", IMMUTABLE_CC, 9, "xterm.css");
-        } catch {
-          return bad("not found", 404);
+        } catch (e) {
+          // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
+          return fail500("xterm.css unavailable", e);
         }
       }
       if (req.method === "GET" && /^\/(?:chunk-[A-Za-z0-9_-]+\.(?:js|css)|fonts\/[^/]+\.woff2)$/.test(url.pathname)) {
         const no = denied(req, false);
         if (no) return no;
         const name = url.pathname.slice(1);
-        const bytes = (await bundle()).assets.get(name) ?? fontFile(url.pathname);
+        let bytes: Uint8Array | undefined;
+        try {
+          bytes = (await bundle()).assets.get(name) ?? fontFile(url.pathname) ?? undefined;
+        } catch (e) {
+          return fail500("page build failed", e);
+        }
         if (!bytes) return bad("not found", 404);
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
         return assetResponse(assetCache, req, bytes, type, IMMUTABLE_CC, 9, name);
@@ -760,9 +782,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         if (no) return no;
         const file = Bun.file(`${NOVNC_ROOT}/${novnc[1]}`);
         if (!(await file.exists())) return bad("not found", 404);
-        novncVersion ??= readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+        try {
+          novncVersion ??= readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+        } catch (e) {
+          return fail500(`cannot read noVNC version for ${novnc[1]}`, e);
+        }
         const version = novncVersion;
-        return assetResponse(assetCache, req, await file.bytes(), "text/javascript; charset=utf-8", NOVNC_CC, 9, `novnc@${version}:${novnc[1]}`);
+        try {
+          return assetResponse(assetCache, req, await file.bytes(), "text/javascript; charset=utf-8", NOVNC_CC, 9, `novnc@${version}:${novnc[1]}`);
+        } catch (e) {
+          return fail500(`cannot read noVNC module ${novnc[1]}`, e);
+        }
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);
