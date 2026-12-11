@@ -180,6 +180,10 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   if (st.linesAdded !== null) st.linesAdded = fin(st.linesAdded);
   if (st.linesRemoved !== null) st.linesRemoved = fin(st.linesRemoved);
   for (const a of Object.values(st.byAgent)) a.tokens = fin(a.tokens);
+  // Emit agents in name order, not journal encounter order: concurrent reviews end in
+  // varying order, so encounter order would make one run's replay differ byte-for-byte
+  // (the browser sorts for display either way; the wire map is the replay surface).
+  st.byAgent = Object.fromEntries(Object.entries(st.byAgent).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) as RunStats["byAgent"];
   st.tokPerS = fin(recent / RATE_WINDOW_S);
   // Both sums must be finite: an overflowing agentSeconds (two 1e308 elapsed values) would otherwise read as a false 0 rate.
   st.tokPerAgentS = Number.isFinite(agentSeconds) && agentSeconds > 0 && Number.isFinite(tokensTimed) ? tokensTimed / agentSeconds : null;
@@ -230,5 +234,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     a.reviews = fin(Math.max(0, Math.floor(a.reviews)));
     a.tokens = fin(a.tokens);
   }
+  // Same wire-order rule as parseJournal: fleet totals must not depend on scrape/machine order.
+  f.byAgent = Object.fromEntries(Object.entries(f.byAgent).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) as FleetStats["byAgent"];
   return f;
 }

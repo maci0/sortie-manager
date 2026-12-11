@@ -75,6 +75,19 @@ test("NFC and NFD spellings of one agent total together; a lone surrogate agent 
   expect(Object.keys(lone.byAgent)).toEqual(["a\uFFFDb"]);
 });
 
+test("byAgent wire order is name-sorted, not encounter order: a replay replays byte-for-byte", () => {
+  // Concurrent reviews end in varying order; the same totals encountered zeta-first
+  // and alpha-first must serialize identically, in parseJournal and in the fleet
+  // aggregate over reversed machine order (display sorts either way; this is the wire).
+  const zeta = ev({ ev: "review_end", ts: iso(0), review: "r1", agent: "zeta", attempt: 1, status: "ok", elapsed_s: 10, tokens: 10 });
+  const alpha = ev({ ev: "review_end", ts: iso(0), review: "r2", agent: "alpha", attempt: 1, status: "ok", elapsed_s: 10, tokens: 20 });
+  const a = parseJournal(`@@now\n${now}\n@@journal\n${zeta}\n${alpha}\n@@end\n`) as RunStats;
+  const b = parseJournal(`@@now\n${now}\n@@journal\n${alpha}\n${zeta}\n@@end\n`) as RunStats;
+  expect(Object.keys(a.byAgent)).toEqual(["alpha", "zeta"]);
+  expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+  expect(JSON.stringify(aggregate([a, b]))).toBe(JSON.stringify(aggregate([b, a])));
+});
+
 test("a machine with no journal yet reports zero work and no agent rate", () => {
   const s = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`) as RunStats;
   expect([s.started, s.reviews, s.tokPerAgentS, s.linesAdded]).toEqual([null, 0, null, null]);
