@@ -68,6 +68,11 @@ moving to a current release. There is no backport promise.
 - "Remote output is bounded before it reaches the page" — probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
-  2 KiB (`src/collector.ts`), and credential flag values (quoted included)
-  are redacted from displayed probe/component lines (`src/probes.ts`).
-  Terminal/desktops are the deliberate exception (T9).
+  2 KiB (`src/collector.ts`), telemetry parser rejects negative
+  uptime/load/OOM and psi `avg10` over 100 as missing
+  (`src/stats.ts`), and credential flag values (quoted included)
+  are redacted from displayed probe/component lines, probe/component/
+  journal/scrape/kill error tails, `sortieJSON` browser errors, log
+  fields, and fleet metrics labels (`src/probes.ts`, `src/server.ts`,
+  `src/log.ts`, `src/metrics.ts`). Terminal/desktops and reachable
+  `sortieJSON` stdout passthrough payloads are the deliberate exception (T9).

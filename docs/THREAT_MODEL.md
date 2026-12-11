@@ -1,8 +1,9 @@
 # Threat model: sortie-manager
 
 Last reviewed: 2026-12-11 (sync pass against the code at release 0.4.0: fragment-only
-login and its relaxed page CSP, the CI build boundary, and the loopback-scoped
-`connect-src` — corrections after the query-token login was refused).
+login and its relaxed page CSP, the CI build boundary, the loopback-scoped
+`connect-src`, credential redaction on error/log/label paths, and bounded
+telemetry/journal counters — corrections after the query-token login was refused).
 Owner and review cadence: none named in this repository; assign both before
 relying on this document. `SECURITY.md` makes no claim beyond this document.
 
@@ -27,14 +28,14 @@ machine output more than a compromised workload can be trusted not to abuse.
 |---|--------|----------|------|--------|
 | T1 | Session token theft or local-process impersonation gives shell on the whole fleet | browser ↔ server | High | Token is 256-bit, per-start, timing-safe compared, `HttpOnly` (`src/server.ts`); but it never expires within a run. The printed link carries it in the URL fragment (`/login#<token>`), which browsers never send to the server, and `GET /login?t=` is refused (401) (`src/server.ts`); it is still printed to stdout. Host checks stop browsers, not local processes that can set headers freely. Fix → sec-review |
 | T2 | One shared principal: any token holder can launch, kill, release, prune, update components fleet-wide, and write profile scripts | browser ↔ server | High | By design (single operator). No per-action authorization exists to restrict. Recorded, not a defect to "fix" without a multi-user design |
-| T3 | Remote machine output (telemetry, journal, `run.log`, `ps` args, metrics page) is parsed by the server and rendered in the browser | remote machine → server → browser | High | Browser renders sampled text via `textContent` only; no HTML sinks found in `web/`. Server parsers coerce numbers and cap sizes (`src/stats.ts`, `src/gauntlet.ts`, `src/metrics.ts`, `src/probes.ts`). A hostile workload still controls every string and can flood the telemetry stream; see T5. Terminal output is the exception: remote bytes go to xterm (`web/term.ts`), so terminal escape sequences from a hostile workload run in the page's terminal renderer, not as HTML |
+| T3 | Remote machine output (telemetry, journal, `run.log`, `ps` args, metrics page) is parsed by the server and rendered in the browser | remote machine → server → browser | High | Browser renders sampled text via `textContent` only; no HTML sinks found in `web/`. Server parsers coerce numbers and cap sizes (`src/stats.ts`, `src/gauntlet.ts`, `src/metrics.ts`, `src/probes.ts`): negative uptime/load/OOM reads and psi `avg10` over 100 read as missing (`null`), never as quiet-machine values (`src/stats.ts`), and a journal `run_start` stamp is stored trimmed, as `parseInstantMs` accepted it (`src/gauntlet.ts`). A hostile workload still controls every string and can flood the telemetry stream; see T5. Terminal output is the exception: remote bytes go to xterm (`web/term.ts`), so terminal escape sequences from a hostile workload run in the page's terminal renderer, not as HTML |
 | T4b | Launch/release retry duplicates billed machines or re-runs `rm` | browser ↔ server | Medium | Mitigated for `POST /api/launch` and, when it carries `idem`, `/ws/launch`: optional bounded `Idempotency-Key` + payload hash replays the first result within 10 min / 512 entries, mismatch is 409 (`src/idempotency.ts`, `src/server.ts`). `POST /api/sessions/:id/release` with a key replays likewise; without one, overlapping releases/pulls/prunes/kills coalesce to one run. No key on a launch means it runs unguarded, as before; a `/ws/launch` socket without `idem` is a new launch on reconnect. The page holds one key per submit across retries (`web/app.ts` `submitKey`), so a lost-response retry replays instead of re-minting |
 | T4 | No rate limiting or quota on token-authenticated actions | browser ↔ server | High | Per-request caps exist (20 launch copies, 512 gauntlet ids, 512 KiB body, 16 parallel SSH probes), but nothing bounds repeated requests: unbounded VM launches, terminals, and telemetry streams |
 | T5 | Denial of service: unbounded queues and streams | server ↔ local `sortie`, server ↔ remote machines | Medium | `sshProbe` semaphore (16 running, ≤512 waiting; past that a probe is refused at once, `src/server.ts`); one telemetry `sortie ssh` per watched machine id, its unframed tail capped at 2 MiB (`src/collector.ts`); at most 256 live streaming spawns (`/ws/term`, `/ws/desktop`, collector streams), refused past the cap (`src/server.ts`); view-only RFB hold capped and copied out of the chunk buffer (`src/desktop.ts`); `sortieJSON` calls may wait 10 minutes (`src/sortie.ts`) with request timeouts disabled for `/api/*` and `/metrics` |
 | T6 | Unauthenticated (cookie-free) `/metrics` served fleet data and triggered SSH fan-out | local process ↔ server | Medium | Fixed: cookie-free `/metrics` serves only this process's `sortie_manager_*` series (`selfMetrics`, `src/server.ts`); the fleet page requires the session cookie. Any local process can still forge the Host header for the self series; treat those counts as readable by every local user |
 | T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/session.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/collector.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`): the socket is confined to a plain absolute path and the beside-daemon client runs only when owned by the probe user or root; a same-uid plant gains nothing the probe user could not already do. Re-check there each pass |
 | T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent including its extended form, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe and forwards only display messages (SetPixelFormat, FramebufferUpdateRequest, EnabledContinuousUpdates, ClientFence barrier, SetExtendedDesktopSize) (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown or oversized messages hold the remainder (trimmed to the 4 KiB cap, `VIEW_ONLY_MAX_MESSAGE_BYTES`) rather than forwarding unframed bytes (the page also sets `rfb.viewOnly` client-side, `web/desktop.ts`, but enforcement is server-side) |
-| T9 | Credential values in remote output reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values (including quoted values) in every displayed probe line (processes, run log, result, commits/worktree), before grapheme cuts, plus probe/component error tails (`src/probes.ts`, `src/server.ts`). Not redacted: telemetry top-process `comm` (`src/stats.ts`, 15-char kernel name, low risk), terminal output, `sortieJSON` error/stdout passthrough, and git `show` in terminals — a workload printing its own secret there still shows it to the token holder |
+| T9 | Credential values in remote output reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values (including quoted values) in every displayed probe line (processes, run log, result, commits/worktree), before grapheme cuts, plus probe/component/journal/scrape/kill error tails, `sortieJSON` error messages returned to the browser, structured log fields (`src/log.ts`), and fleet metrics label values re-emitted after escaping (`src/metrics.ts`) (`src/probes.ts`, `src/server.ts`). Not redacted: telemetry top-process `comm` (`src/stats.ts`, 15-char kernel name, low risk), terminal output, reachable `sortieJSON` stdout passthrough payloads (session/meta data, not error strings), and git `show` in terminals — a workload printing its own secret there still shows it to the token holder |
 | T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
 | T11 | Repudiation: actions unattributable beyond the shared token; log retention unbounded | server | Low | Structured JSON lines on stderr (`src/log.ts`): every `/api/*` and `/metrics` request logs route/status/duration with `x-request-id` (`src/server.ts` fetch wrapper), plus startup, sortie-launch failures (`src/copies.ts`) and SSH/telemetry/desktop/terminal failures, each HTTP-caused dependency line carrying the request's `rid`; ssh probes split by kind, sortie calls by command, streams by kind and outcome, and page-build failures by label on `/metrics` (`src/registry.ts`); no actor identity exists (one token), no rotation shipped. WebSocket opens and acting-route *intent* (which machine, pid, launch spec) are not logged, so the shared token still makes actions unattributable |
 | T12 | Browser hardening residual: no HSTS (loopback HTTP, nothing to upgrade); headers do not stop same-UID readers | browser ↔ server | Low | Fixed: document/API/asset/503 replies carry CSP (`default-src 'none'`, `script-src 'self'`, same-origin styles/fonts, loopback-only `connect-src`, `frame-ancestors 'none'`), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (`SECURITY_HEADERS`/`CSP`, `src/server.ts`). Exception: the bare `GET /login` page carries a relaxed CSP (`script-src 'unsafe-inline'`, `style-src 'unsafe-inline'`, still `default-src 'none'` and no framing, `LOGIN_HEADERS`, `src/server.ts`) because its inline fragment-reading script would otherwise be blocked; the `POST /login` reply and its errors carry the strict policy. `/metrics` carries the last three without CSP (not a document). `GET /` and its chunks require the cookie via `denied()`; see T1 for same-UID residual |
@@ -151,7 +152,9 @@ session store beyond the per-start token in memory.
    `.bun-version`, shellcheck 0.10.0-2, and the vnu.jar sha256; every action
    is pinned to a full commit SHA with its version named beside it
    (`actions/checkout` v4.2.2, `oven-sh/setup-bun` v2.2.0,
-   `actions/setup-java` v4.2.2), never a floating major tag.
+   `actions/setup-java` v4.2.2), never a floating major tag. The macOS
+   runner label itself floats (`macos-latest`; only the Ubuntu leg is
+   pinned, `ubuntu-24.04` -- boundary 5 in section 5).
    `scripts/demo-sortie` and `tests/fixtures/fake-sortie` are stand-ins that
    must never be pointed at real backends. The one `SORTIE_MANAGER_SORTIE`
    override also selects these stand-ins: pointing it at a script in a
@@ -203,7 +206,8 @@ that same trust.
 
 **Server ↔ remote machines.** Tampering/injection: T7. Information
 disclosure: credential flag values in process lines reached the UI once and
-are now redacted in displayed probe/component output (T9; history in `docs/provenance.md`).
+are now redacted on probe/component display, error, log, and metrics-label
+paths (T9; history in `docs/provenance.md`).
 Denial of service: a workload that floods stdout grows the telemetry buffer
 (capped: unframed tail 2 MiB, `src/collector.ts`; view-only hold trimmed,
 `src/desktop.ts`) and presses the bounded `sshProbe` queue (T5). Elevation: the desktop pipe reaches a
@@ -220,7 +224,7 @@ Terminal tabs are the deliberate exception: remote bytes render in xterm
 is the renderer's, not this app's.
 
 Recurrence watch, from `docs/provenance.md`: secrets in displayed process
-lines, failed scrapes reported as success (`pipefail` in `src/metrics.ts`), and
+lines or a new error/log/label path, failed scrapes reported as success (`pipefail` in `src/metrics.ts`), and
 invalid metric lines poisoning a whole Prometheus page. All three are classes
 a new probe or parser can reintroduce.
 
@@ -242,12 +246,12 @@ a new probe or parser can reintroduce.
 | noVNC path allowlist, cookie required | Serving arbitrary package files | `src/desktop.ts`, `src/server.ts` |
 | `sshProbe` semaphore (16 running, ≤512 waiting, refused past that), journal/scrape/ls caches, launch copies ≤20 at 4-parallel, metrics page ≤2 MiB with 5 s curl and `pipefail` | SSH fan-out amplification | `src/server.ts`, `src/copies.ts`, `src/metrics.ts` |
 | Metrics parser drops invalid lines, escapes labels, renames collisions | One machine poisoning the fleet page | `src/metrics.ts` |
-| Credential-flag redaction (quoted values included) in all displayed probe lines + probe/component error tails | Secret display | `src/probes.ts`, `src/server.ts` |
+| Credential-flag redaction (quoted values included) in all displayed probe lines, probe/component/journal/scrape/kill error tails, `sortieJSON` error messages, log fields, and metrics labels | Secret display | `src/probes.ts`, `src/server.ts`, `src/log.ts`, `src/metrics.ts` |
 | `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |
 | Config validated at startup (ports, ranges, absolute paths, trim/empty handling, whitespace-free sortie name, unknown `SORTIE_MANAGER_*` keys rejected, `XDG_CONFIG_HOME`/`HOME` validated only when the default profiles dir uses them); invalid values abort, effective values logged on `ready`; a taken port names itself; SIGTERM/SIGINT stops collectors and the listener instead of orphaning detached streaming groups; telemetry stall bound derives from the configured interval so a 60 s interval cannot race its own watchdog | Environment accidents, stray `.env` files | `src/config.ts`, `src/server.ts` `main` |
 | Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
-| CI pins runner release (`ubuntu-24.04`, not the floating latest label the noble-only `shellcheck=0.10.0-2` apt pin would break under), `permissions: contents: read` with `persist-credentials: false`, 15 min job timeout, per-ref concurrency cancel, sha256-verified retried `vnu.jar` download, every action pinned to a full commit SHA | Runner rollover breaking the gate; checkout token inherited by steps running downloaded third-party code; wedged job at the 6 h default; superseded pushes racing | `.github/workflows/ci.yml`; pinned in `tests/release.test.ts` |
-| CSP (`default-src 'none'`, `script-src 'self'`, no `unsafe-inline`/`unsafe-eval` on documents/API/assets; loopback-only `connect-src` `ws://127.0.0.1:7777`/`ws://[::1]:7777`/`ws://localhost:7777`), `nosniff`, `x-frame-options: DENY`, `referrer-policy: no-referrer` — the bare `GET /login` page is the one exception (`script-src 'unsafe-inline'` for its fragment script, `LOGIN_HEADERS`) | Clickjacking, MIME sniffing, script-injection narrowing, socket exfiltration to arbitrary hosts | `SECURITY_HEADERS`/`CSP`/`LOGIN_HEADERS` in `src/server.ts`; document policy pinned in `tests/server.test.ts` |
+| CI pins the Ubuntu runner release (`ubuntu-24.04`, not the floating latest label the noble-only `shellcheck=0.10.0-2` apt pin would break under; the macOS leg stays floating `macos-latest`, carrying no such pin), `permissions: contents: read` with `persist-credentials: false`, 15 min job timeout, per-ref concurrency cancel, sha256-verified retried `vnu.jar` download, every action pinned to a full commit SHA | Runner rollover breaking the gate; checkout token inherited by steps running downloaded third-party code; wedged job at the 6 h default; superseded pushes racing | `.github/workflows/ci.yml`; pinned in `tests/release.test.ts` |
+| CSP (`default-src 'none'`, `script-src 'self'`, `img-src 'self' blob: data:` for the desktop screenshot download, no `unsafe-inline`/`unsafe-eval` on documents/API/assets; loopback-only `connect-src` `ws://127.0.0.1:7777`/`ws://[::1]:7777`/`ws://localhost:7777`), `nosniff`, `x-frame-options: DENY`, `referrer-policy: no-referrer` — the bare `GET /login` page is the one exception (`script-src 'unsafe-inline'` for its fragment script, `LOGIN_HEADERS`) | Clickjacking, MIME sniffing, script-injection narrowing, socket exfiltration to arbitrary hosts | `SECURITY_HEADERS`/`CSP`/`LOGIN_HEADERS` in `src/server.ts`; document policy pinned in `tests/server.test.ts` |
 | Structured stderr log per `/api`+`/metrics` request (rid, route shape, status, duration) + error stacks; `x-request-id` on tracked replies | Repudiation partially; incident pivot | `src/log.ts`, fetch wrapper in `src/server.ts` |
 | Optional `Idempotency-Key` dedup on `POST /api/launch` and `POST /api/sessions/:id/release` (10 min TTL, ≤512 keys, payload-hash mismatch → 409); page holds one key per submit across retries | Duplicate launches/releases on retry | `src/idempotency.ts`, `src/server.ts` launch/release routes, `web/app.ts` |
 | Bounded spawns: `GROUP_SPAWN` + `collectOutput` drains past cap, kills process group on timeout (probe 60 s/8 MiB, `sortieJSON` 10 min/16 MiB) | Flooding/wedged machine holding server | `src/spawn.ts`, `src/server.ts`, `src/sortie.ts` |
@@ -333,6 +337,18 @@ bound impact, not intent.
   the relaxed `LOGIN_HEADERS` with `script-src 'unsafe-inline'` -- T12,
   section 5), and "no CI configuration exists" (`.github/workflows/ci.yml`
   runs the same `check`/`validate` gate on Ubuntu + macOS with
-  `contents: read`, pinned Bun/shellcheck/vnu.jar, and SHA-pinned actions
+  `contents: read`, pinned Bun/shellcheck/vnu.jar, pinned `ubuntu-24.04`
+  runner (the `macos-latest` leg floats), and SHA-pinned actions
   -- boundary 5). The strict CSP also scopes `connect-src` to loopback
-  `ws://` hosts, not bare `ws:`/`wss:` (`CSP`, `src/server.ts`).
+  `ws://` hosts, not bare `ws:`/`wss:` (`CSP`, `src/server.ts`). Its
+  `img-src 'self' blob: data:` (desktop screenshot download) is likewise
+  part of the document policy (T12, section 5).
+- This pass corrected, against the code: redaction as probe/component-only
+  (T9, section 4, section 5 -- now also journal/scrape/kill error tails,
+  `sortieJSON` browser error messages, log fields, and metrics labels;
+  reachable `sortieJSON` stdout passthrough payloads remain unredacted),
+  telemetry counters as merely finite-coerced (T3 -- negative uptime/load/OOM
+  and psi `avg10` over 100 now read as missing `null`, `src/stats.ts`), and
+  the journal `started` stamp as the raw remote string (now the trimmed
+  stamp `parseInstantMs` accepted, `src/gauntlet.ts`). No mitigation claim
+  was contradicted; these widen or narrow existing ones.
