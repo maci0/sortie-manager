@@ -31,6 +31,14 @@ test("head keeps the first rows and counts what it left out", () => {
   expect(head([], 6)).toEqual({ shown: [], restGroups: 0, restMachines: 0 });
 });
 
+test("breakdown folds NFC/NFD spellings of one key into one group", () => {
+  const nfc = "caf\u00e9";
+  const nfd = "cafe\u0301";
+  expect(breakdown([{ machine: "running", backend: nfd }, { machine: "failed", backend: nfc }], (i) => i.backend)).toEqual([
+    { key: nfc, total: 2, lamps: { running: 1, caution: 0, failed: 1, idle: 0 } },
+  ]);
+});
+
 test("distro marks carry no foreign brand colour", () => {
   const src = readFileSync("web/distro.ts", "utf8");
   expect(src).not.toMatch(/hex:/);

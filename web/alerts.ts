@@ -13,13 +13,14 @@ const TOASTS_MAX = 3;
 const NOTIFY_KEY = "sortie-manager.notify";
 const TITLE = "sortie manager";
 
-/** Changes from `prev` to `cur`. The first poll (`prev` null) emits nothing. */
+/** Changes from `prev` to `cur`. The first poll (`prev` null) emits nothing.
+ * Ids compare NFC-folded: one machine re-spelled NFD/NFC between polls is a change, not gone+appeared. */
 export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEvent[] {
   if (!prev) return [];
-  const before = new Map(prev.map((m) => [m.id, m]));
+  const before = new Map(prev.map((m) => [m.id.normalize("NFC"), m]));
   const events: FleetEvent[] = [];
   for (const m of cur) {
-    const was = before.get(m.id);
+    const was = before.get(m.id.normalize("NFC"));
     const to = lampOf(m.machine);
     if (!was) events.push({ kind: "appeared", id: m.id, name: m.name, to });
     else if (lampOf(was.machine) !== to) events.push({ kind: "changed", id: m.id, name: m.name, from: lampOf(was.machine), to });
@@ -60,9 +61,10 @@ export function troubles(m: Health, prevOomKills: number | null): Map<string, st
     // Ratio first: `100 * usedKiB` overflows to Infinity near 1e308 (malformed df counters), which the guard below drops, silencing a full disk.
     // The ratio itself can still overflow x100 past a ratio of ~1e306, so fullness is decided on the ratio and the
     // displayed percent saturates at MAX_SAFE_INTEGER there instead of reading "Infinity% full" or vanishing.
+    // Key folds NFC (one trouble per mount); the message keeps the mount as reported.
     const ratio = f.sizeKiB > 0 ? f.usedKiB / f.sizeKiB : 0;
     const pct = ratio * 100;
-    if (ratio >= DISK_FULL_PCT / 100) out.set(`disk:${f.mount}`, `${f.mount} is ${Number.isFinite(pct) ? Math.floor(pct) : Number.MAX_SAFE_INTEGER}% full`);
+    if (ratio >= DISK_FULL_PCT / 100) out.set(`disk:${f.mount.normalize("NFC")}`, `${f.mount} is ${Number.isFinite(pct) ? Math.floor(pct) : Number.MAX_SAFE_INTEGER}% full`);
   }
   if (m.psiMemory !== null && Number.isFinite(m.psiMemory) && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);
   if (m.oomKills !== null && prevOomKills !== null && Number.isFinite(m.oomKills) && Number.isFinite(prevOomKills) && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory (${m.oomKills} since boot)`);

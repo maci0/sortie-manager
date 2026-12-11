@@ -1,7 +1,7 @@
 import { monoClock, wallClock, type Config } from "./config.ts";
 import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
 import { currentRegistry, currentRequestId, logLine, type LogField } from "./log.ts";
-import { headChars, tailChars } from "./text.ts";
+import { headChars, replaceLoneSurrogates, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
 const CALL_TIMEOUT_MS = 10 * 60_000;
@@ -24,7 +24,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
     try {
       const e = (JSON.parse(line) as { error?: { kind?: unknown; message?: unknown } }).error;
       if (e && typeof e.message === "string") {
-        return { ok: false, kind: typeof e.kind === "string" ? e.kind : "error", message: e.message, exitCode };
+        return { ok: false, kind: typeof e.kind === "string" ? replaceLoneSurrogates(e.kind) : "error", message: replaceLoneSurrogates(e.message), exitCode };
       }
     } catch {
       // Earlier progress line beginning with "{", before the JSON error.
@@ -108,7 +108,10 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
     return stdout ? done({ ...err, stdout }) : done(err);
   }
   try {
-    return done({ ok: true, data: JSON.parse(stdout) as unknown });
+    // JSON text can carry a lone surrogate: it is not valid Unicode scalar text and no
+    // UTF-8 encoder can emit it, so it would become U+FFFD (or invalid bytes) on the wire.
+    // Clean at ingestion, the one boundary every sortie answer crosses.
+    return done({ ok: true, data: cleanLoneSurrogates(JSON.parse(stdout) as unknown) });
   } catch {
     return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document: ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode });
   }
@@ -120,6 +123,20 @@ export type Schema = { version: string; launch: "run" | "up"; profiles: string[]
 type SchemaArg = { name?: unknown; enum?: unknown };
 type SchemaCommand = { name?: unknown; args?: SchemaArg[] };
 type SchemaDoc = { version?: unknown; commands?: SchemaCommand[] };
+
+/** Replace lone surrogates in every string in a parsed JSON value (keys and values, recursively). */
+function cleanLoneSurrogates(v: unknown): unknown {
+  if (typeof v === "string") return replaceLoneSurrogates(v);
+  if (Array.isArray(v)) return v.map(cleanLoneSurrogates);
+  if (typeof v === "object" && v !== null) {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v)) {
+      out[replaceLoneSurrogates(k)] = cleanLoneSurrogates(val);
+    }
+    return out;
+  }
+  return v;
+}
 
 function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
   if (!Array.isArray(doc.commands)) throw new Error(`sortie schema: ${command} has no ${name} enum`);

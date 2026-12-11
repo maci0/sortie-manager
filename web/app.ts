@@ -579,13 +579,15 @@ function visibleItems(): Item[] {
 }
 
 function groupOf(i: Item): string {
+  // NFC-folded: one group per repo/host regardless of the spelling each machine reported.
+  // The returned value is the group heading and the `collapsed` key, never a path to open.
   switch (groupBy) {
     case "repo":
-      return i.repo ?? "no repo";
+      return (i.repo ?? "no repo").normalize("NFC");
     case "backend":
-      return hubOf(i);
+      return hubOf(i).normalize("NFC");
     case "profile":
-      return i.profile;
+      return i.profile.normalize("NFC");
     case "state":
       return LAMP_NAME[lampOf(i.machine)];
     default:

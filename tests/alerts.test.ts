@@ -74,6 +74,20 @@ test("the title counts failed machines", () => {
   expect(alerts).toContain("`(${failed} failed) ${TITLE}`");
 });
 
+test("an NFC/NFD re-spelling of one machine between polls is no fleet event", () => {
+  const nfc = "caf\u00e9";
+  const nfd = "cafe\u0301";
+  expect(diffFleet([{ id: nfd, name: nfd, machine: "running" }], [{ id: nfc, name: nfc, machine: "running" }])).toEqual([]);
+  expect(diffFleet([{ id: nfd, name: nfd, machine: "running" }], [{ id: nfc, name: nfc, machine: "failed" }]).map((e) => e.kind)).toEqual(["changed"]);
+});
+
+test("troubles folds NFC/NFD mounts to one disk trouble", () => {
+  const nfc = "caf\u00e9";
+  const nfd = "cafe\u0301";
+  const t = troubles({ fs: [{ mount: nfd, sizeKiB: 100, usedKiB: 95 }, { mount: nfc, sizeKiB: 100, usedKiB: 95 }], psiMemory: null, oomKills: null }, null);
+  expect([...t.keys()]).toEqual([`disk:${nfc}`]);
+});
+
 test("troubles: a full disk, memory pressure and a new OOM kill, each under a stable key", () => {
   const fs = [
     { mount: "/", sizeKiB: 1000, usedKiB: 899 },

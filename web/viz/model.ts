@@ -100,13 +100,15 @@ export type Layout = {
   cell: number | null;
 };
 
-/** Machines by backend, in one pass: filtering per backend is O(backends x machines) on each layout or draw. */
+/** Machines by backend, in one pass: filtering per backend is O(backends x machines) on each layout or draw.
+ * Keys fold to NFC: hub names spelled NFD and NFC are one hub. Callers look up by the returned keys. */
 export function groupByBackend<T extends { backend: string }>(machines: T[]): Map<string, T[]> {
   const byBackend = new Map<string, T[]>();
   for (const m of machines) {
-    const ms = byBackend.get(m.backend);
+    const backend = m.backend.normalize("NFC");
+    const ms = byBackend.get(backend);
     if (ms) ms.push(m);
-    else byBackend.set(m.backend, [m]);
+    else byBackend.set(backend, [m]);
   }
   return byBackend;
 }

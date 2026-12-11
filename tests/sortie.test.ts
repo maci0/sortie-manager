@@ -71,6 +71,17 @@ test("sortieJSON logs a non-usage failure once per opt-in call, not on success o
   }
 });
 
+test("sortieJSON replaces lone surrogates from JSON escapes before they reach the wire", async () => {
+  const lone = fakeSortie("lone1", "printf '{\"repo\":\"\\ud800x\",\"\u00e9\":[\"ok\",\"\\udc00\"]}'");
+  const r = await sortieJSON(cfgFor(lone), ["ls"]);
+  expect(r.ok).toBe(true);
+  if (!r.ok) return;
+  expect(r.data).toEqual({ repo: "\ufffdx", "\u00e9": ["ok", "\ufffd"] });
+  // The cleaned value re-encodes as valid UTF-8 with no lone half left.
+  expect(new TextDecoder("utf-8", { fatal: true }).decode(new TextEncoder().encode(JSON.stringify(r.data)))).toBe(JSON.stringify({ repo: "\ufffdx", "\u00e9": ["ok", "\ufffd"] }));
+  expect(parseSortieError('{"error":{"kind":"\\ud800","message":"bad \\ud800"}}\n', 1)).toEqual({ ok: false, kind: "\ufffd", message: "bad \ufffd", exitCode: 1 });
+});
+
 test("SESSION_ID accepts the legacy MMDD form and rejects near-miss ids", () => {
   expect(SESSION_ID.test("20261211-122115")).toBe(true);
   expect(SESSION_ID.test("1211-122115")).toBe(true);

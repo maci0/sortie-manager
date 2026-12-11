@@ -3,11 +3,12 @@ import { lampOf, type Lamp } from "./viz/model.ts";
 
 export type Breakdown = { key: string; total: number; lamps: Record<Lamp, number> };
 
-/** Machines counted per key with their states, largest group first, ties by name. */
+/** Machines counted per key with their states, largest group first, ties by name.
+ * Keys fold to NFC: the same repo/host spelled NFD by one machine and NFC by another is one group. */
 export function breakdown<T extends { machine: string }>(items: T[], keyOf: (i: T) => string): Breakdown[] {
   const rows = new Map<string, Breakdown>();
   for (const i of items) {
-    const key = keyOf(i);
+    const key = keyOf(i).normalize("NFC");
     const row = rows.get(key) ?? { key, total: 0, lamps: { running: 0, caution: 0, failed: 0, idle: 0 } };
     row.total++;
     row.lamps[lampOf(i.machine)]++;
