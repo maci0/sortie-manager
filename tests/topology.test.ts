@@ -47,6 +47,24 @@ test("many hubs in a short panel stay inside it", () => {
   }
 });
 
+test("a narrow panel keeps the packed grid on-canvas instead of past its right edge", () => {
+  // Short and narrow: rows no longer fit, so the grid branch runs. At the fixed gx=470 every dot
+  // sat outside a 200px panel and nothing drew; the grid now pulls left until one cell fits.
+  for (const [w, h] of [[200, 150], [320, 240], [480, 200]] as const) {
+    const L = layout(fleet(200), w, h);
+    expect(L.cell).not.toBeNull();
+    for (const [id, p] of L.machines) {
+      expect(p.x).toBeGreaterThan(0);
+      expect(p.x).toBeLessThan(w);
+      expect(pickMachine(L, p.x, p.y)).toBe(id);
+    }
+  }
+  // Wide panels keep the unclamped label room: the grid column and cell are unchanged at 900px.
+  const wide = layout(fleet(200), W, H);
+  expect(wide.cell).toBe(24);
+  expect(Math.min(...[...wide.machines.values()].map((p) => p.x))).toBe(482);
+});
+
 test("an empty fleet and a one-machine fleet lay out without NaN", () => {
   expect(layout(fleet(0), W, H).machines.size).toBe(0);
   const p = layout(fleet(1), W, H).machines.get("m0")!;

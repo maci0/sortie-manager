@@ -107,8 +107,12 @@ test("both scope paths guard zero-size hosts, bad maxima and non-finite samples"
     expect(src).toContain("chartScale");
     expect(src).toMatch(/Number\.isFinite\(v\)/);
   }
-  expect(potato).toContain("if (!scale || cw <= 0 || ch <= 0) return;");
+  expect(potato).toContain("if (cw <= 0 || ch <= 0) return;");
+  // Both paths keep the grid and skip only the trace on a bad max, so a broken scale never blanks the chart box in one renderer only.
+  expect(potato).toContain("if (!scale) return;");
   expect(gpu).toContain("if (!scale) return;");
+  // The GPU topology guards zero-size before clearing, so minimizing holds the last picture instead of blanking the scene.
+  expect(gpu.indexOf("if (!graph || !w || !h) return;")).toBeLessThan(gpu.indexOf("clear();", gpu.indexOf("function rebuild()")));
   expect(potato).toMatch(/if \(!w \|\| !h\) return null;/);
 });
 

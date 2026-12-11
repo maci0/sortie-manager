@@ -186,7 +186,7 @@ export class PotatoScope implements ScopeView {
       const cw = r.width - 2;
       const ch = r.height - 22;
       const scale = chartScale(chart.max);
-      if (!scale || cw <= 0 || ch <= 0) return;
+      if (cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
       ctx.strokeStyle = COLORS.grid;
       ctx.lineWidth = 1;
       for (const f of [0.25, 0.5, 0.75]) {
@@ -195,6 +195,7 @@ export class PotatoScope implements ScopeView {
         ctx.lineTo(x0 + cw, y0 + ch * f);
         ctx.stroke();
       }
+      if (!scale) return; // the grid stays, the trace is skipped: a bad max would invert it (as the GPU scope does)
       for (const s of chart.series) {
         const n = s.values.length;
         const chartMax = chart.max;

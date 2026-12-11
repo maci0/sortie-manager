@@ -180,10 +180,12 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   }
 
   function rebuild() {
-    clear();
     const w = host.clientWidth;
     const h = host.clientHeight;
-    if (!graph || !w || !h) return; // keep the old targets on a zero-size host; the next non-zero resize rebuilds them
+    // Guard before clear(): a zero-size resize holds the last picture (scene, labels and targets)
+    // instead of blanking it; the ResizeObserver rebuilds at the next non-zero size.
+    if (!graph || !w || !h) return;
+    clear();
     r.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     r.setSize(w, h, false);
     labels.setSize(w, h);

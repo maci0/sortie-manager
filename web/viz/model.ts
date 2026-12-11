@@ -153,7 +153,10 @@ export function layout(g: Graph, w: number, h: number): Layout {
     }
     return { local, backends, machines, cell: null };
   }
-  const gx = x0 + GRID_LABEL_PX;
+  // A panel narrower than the label room pulls the grid left until one minimum cell fits inside it:
+  // at the fixed gx every dot sat past the right edge (x=473 in a 200px panel) and nothing drew.
+  // Panels at least gx+PAD_GRID_RIGHT_PX+MIN_CELL_PX wide keep the unclamped gx and gw verbatim.
+  const gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, w - PAD_GRID_RIGHT_PX - MIN_CELL_PX));
   const gw = Math.max(MIN_CELL_PX, w - PAD_GRID_RIGHT_PX - gx);
   const gaps = (groups.length - 1) * GROUP_GAP_PX;
   const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / groups.length); // many hubs in a short panel share what there is
