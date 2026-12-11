@@ -139,9 +139,8 @@ test("wall toggle exposes expanded state and a descriptive name", () => {
 
 test("bulk prerequisites are visible text, not title-only on disabled buttons", () => {
   expect(html).toContain('id="bulk-hint"');
-  expect(html).toContain("Pull, Check and Update need ticked gauntlet machines");
-  expect(app).not.toContain("Pull work from the ticked");
-  expect(app).not.toContain("Check the ticked machines");
+  expect(html).toContain("Pull, Check and Update need gauntlet machines");
+  expect(html).toContain("Release works on any ticked machine");
 });
 
 test("desktop connect does not steal focus; failures use alert role", () => {

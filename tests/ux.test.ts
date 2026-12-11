@@ -87,12 +87,36 @@ test("action failures land outside the hidden machine body, so they are visible 
 
 test("a bare telemetry close says how to reopen, and never overwrites a retrying down frame", () => {
   const close = app.slice(app.indexOf('ws.addEventListener("close"'));
-  expect(close).toContain('startsWith("stream lost")');
-  expect(close).toContain("telemetry stream closed; pick the machine again to reopen it");
+  expect(close).toContain('startsWith("Stream lost")');
+  expect(close).toContain("Telemetry stream closed; pick the machine again to reopen it");
 });
 
 test("selecting a machine scrolls its detail into view only on the stacked small-viewport layout", () => {
   expect(app).toContain('matchMedia("(max-width: 60rem)")');
   // Reduced motion gets an instant jump, never the smooth scroll (WCAG 2.3.3).
   expect(app).toContain('behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"');
+});
+
+
+test("a typed value in a now-hidden launch field warns at typing time", () => {
+  expect(app).toContain("const syncLaunchStale");
+  expect(app).toContain('addEventListener("input", syncLaunchStale)');
+  expect(app).toContain("Switch back to send them, or clear them now");
+});
+
+test("editing a profile names its unsaved state", () => {
+  expect(html).toContain('id="profile-unsaved-row"');
+  expect(app).toContain("function syncProfileUnsaved()");
+  expect(app).toContain('addEventListener("input", syncProfileUnsaved)');
+});
+
+test("disabled bulk buttons and stopped-machine actions carry the live reason", () => {
+  expect(app).toContain("Tick machines first, then Pull");
+  expect(app).toContain("this needs a running machine");
+  expect(app).toContain("dataset.liveTitle");
+});
+
+test("preflight seeds from the launch choice and the selected machine", () => {
+  expect(html).toContain('id="doctor-close-top"');
+  expect(app).toContain("picked?.dir");
 });

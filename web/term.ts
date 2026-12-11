@@ -102,7 +102,7 @@ export class Dock {
 
   private fold(on: boolean) {
     this.root.classList.toggle("folded", on);
-    this.toggle.textContent = on ? "Show" : "Hide";
+    this.toggle.textContent = on ? "Show terminals" : "Hide terminals";
     this.toggle.setAttribute("aria-expanded", String(!on));
   }
 
@@ -205,7 +205,7 @@ export class Dock {
     };
     this.activate(n);
     fit.fit();
-    term.write("connecting...");
+    term.write("Connecting…");
     const q = new URLSearchParams({ ...params, cols: String(term.cols), rows: String(term.rows) });
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
     ws.binaryType = "arraybuffer";
@@ -250,7 +250,7 @@ export class Dock {
         // e.reason carries the server's refusal (e.g. "component update already in progress");
         // a bare numeric code tells the user nothing about what to do next.
         const why = code === null ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
-        const hint = code === null && e.reason ? " Close this tab and try again in a moment." : code !== null && code !== 0 ? " See the output above." : "";
+        const hint = code === null ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         term.write(`\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);
       });

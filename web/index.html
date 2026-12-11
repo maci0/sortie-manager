@@ -22,13 +22,13 @@
   <div class="bar-actions" role="group" aria-label="Fleet actions">
     <button type="button" class="primary" id="open-launch">Launch</button>
     <button type="button" id="open-profiles">Profiles</button>
-    <button type="button" id="open-doctor">Preflight</button>
-    <button type="button" id="prune">Prune</button>
+    <button type="button" id="open-doctor" title="Check a backend and profile can launch from a checkout">Preflight</button>
+    <button type="button" id="prune" title="Forget archived or cancelled sessions">Prune old sessions</button>
   </div>
   <fieldset class="render-mode">
     <legend>Graphics</legend>
-    <label><input type="radio" name="render" value="auto"> Full</label>
-    <label><input type="radio" name="render" value="potato"> Potato</label>
+    <label title="3D map and charts; falls back to plain if unavailable"><input type="radio" name="render" value="auto"> Full</label>
+    <label title="Plain 2D map and charts; lighter on this computer"><input type="radio" name="render" value="potato"> Plain</label>
     <output id="renderer" class="renderer"></output>
   </fieldset>
 </header>
@@ -38,7 +38,7 @@
     <h2 id="fleet-title" class="visually-hidden">Fleet</h2>
     <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
       <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">0</span> running</button>
-      <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished or unknown</button>
+      <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished / unknown</button>
       <button type="button" data-lamp="failed" aria-pressed="false" title="Failed, or the provider refused to start it"><span class="lamp failed" aria-hidden="true"></span><span class="n">0</span> failed</button>
       <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle" aria-hidden="true"></span><span class="n">0</span> stopped</button>
     </div>
@@ -62,13 +62,13 @@
       </select></label>
     </div>
     <div class="bulk">
-      <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">All shown</span></label>
-      <button type="button" id="bulk-pull" disabled title="Tick a gauntlet machine first">Pull</button>
-      <button type="button" id="bulk-check" disabled title="Tick a running gauntlet machine first">Check</button>
+      <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">None selected</span></label>
+      <button type="button" id="bulk-pull" disabled title="Tick a gauntlet machine first">Pull work</button>
+      <button type="button" id="bulk-check" disabled title="Tick a running gauntlet machine first">Check updates</button>
       <button type="button" id="bulk-update" disabled title="Tick a running gauntlet machine first">Update</button>
       <button type="button" id="bulk-release" class="danger" disabled title="Tick machines first">Release</button>
     </div>
-    <p class="hint" id="bulk-hint">Pull, Check and Update need ticked gauntlet machines; Release needs any ticked machine.</p>
+    <p class="hint" id="bulk-hint">Tick machines, then act on the ticked ones. Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.</p>
     <p class="status-line" id="bulk-status" role="status"></p>
     <ul id="fleet" class="fleet-list"></ul>
     <div class="activity">
@@ -105,15 +105,15 @@
         <button type="button" class="mini" id="back-to-summary" hidden>Back to summary</button>
       </div>
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
-        <button type="button" data-act="attach" class="primary">Attach</button>
+        <button type="button" data-act="attach" class="primary" title="Open a terminal attached to the run">Attach</button>
         <button type="button" data-act="logs">Logs</button>
-        <button type="button" data-act="shell">Shell</button>
+        <button type="button" data-act="shell" title="Open a shell on the machine">Shell</button>
         <button type="button" data-act="desktop" title="The machine's graphical desktop, over its VNC server">Desktop</button>
-        <button type="button" data-act="pull" data-profile="gauntlet">Pull work</button>
-        <button type="button" data-act="check" data-profile="gauntlet">Check updates</button>
+        <button type="button" data-act="pull" data-profile="gauntlet" title="Pull this machine's commits into your checkout">Pull work</button>
+        <button type="button" data-act="check" data-profile="gauntlet" title="Check gauntlet and microagent for updates on this running machine">Check updates</button>
         <button type="button" data-act="update" data-profile="gauntlet" title="Update gauntlet and microagent on this machine">Update</button>
         <button type="button" data-act="clone" title="Open the launch form with this machine's checkout, backend, host and profile">Clone</button>
-        <button type="button" data-act="release" class="danger">Release</button>
+        <button type="button" data-act="release" class="danger" title="Stop the run, release the machine and delete its deploy key">Release</button>
       </div>
     </header>
     <div class="dashboard" id="dashboard"></div>
@@ -125,7 +125,7 @@
       <div class="kpis run-card" id="run-card" hidden></div>
       <div class="cards" id="profile-cards"></div>
 
-      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state">connecting</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
+      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state">Connecting…</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
       <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart">
         <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
         <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>
@@ -189,9 +189,11 @@
     </div>
     <div class="row" id="preset-name-row" hidden>
       <label>Preset name <span class="hint">(1–64 characters, no leading or trailing spaces)</span> <input id="preset-name" autocomplete="off" placeholder="batch of scout machines"></label>
-      <button type="button" id="preset-name-save" class="primary">Save</button>
+      <button type="button" id="preset-name-save" class="primary">Save preset</button>
+      <button type="button" id="preset-name-cancel">Cancel</button>
     </div>
-    <label>Checkout on this computer <input name="dir" required placeholder="/home/you/src/project (absolute path)" autocomplete="off"></label>
+    <label>Checkout on this computer <input name="dir" required placeholder="/home/you/src/project" autocomplete="off"></label>
+    <p class="hint">Absolute path to the checkout this computer shares with the new machine.</p>
     <div class="row">
       <label>Backend <select name="backend" id="launch-backend"></select></label>
       <label>Profile <select name="profile" id="launch-profile"></select></label>
@@ -199,9 +201,9 @@
     </div>
     <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off"></label>
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
-    <label data-script-only>Env file <input name="envFile" placeholder="/home/you/project.env (optional)" autocomplete="off"></label>
-    <label data-script-only>Container image <input name="image" placeholder="optional, e.g. ghcr.io/you/dev:latest" autocomplete="off"></label>
-    <label data-cloud-only>Instructions for the cloud agent (no secrets: the provider reads this) <textarea name="message" rows="2" placeholder="no secrets: the provider reads this"></textarea></label>
+    <label data-script-only>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
+    <label data-script-only>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>
+    <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="What should the agent do?"></textarea><span class="hint">The provider reads this — do not put secrets here.</span></label>
     <label>Profile arguments, one per line <textarea name="args" rows="3" placeholder="one argument per line"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
@@ -223,7 +225,7 @@
 <dialog id="profiles" aria-labelledby="profiles-title">
   <form method="dialog" id="profiles-form">
     <h2 id="profiles-title">Profiles</h2>
-    <p class="hint">Built in: <span id="builtin-profiles"></span>. Your scripts launch as the profile path (sortie 0.17 on) or with <code>--profile-file</code> (0.15, 0.16).</p>
+    <p class="hint">Built in: <span id="builtin-profiles"></span>. Your scripts are offered in the Launch form; they launch as the profile path (sortie 0.17 on) or with <code>--profile-file</code> (0.15, 0.16).</p>
     <div class="profiles-split">
       <ul id="custom-profiles" class="profile-list"></ul>
       <div class="profile-edit">
@@ -232,9 +234,12 @@
 set -euo pipefail
 </textarea></label>
         <p class="status-line" id="profile-status" role="status"></p>
+        <div class="row" id="profile-unsaved-row" hidden>
+          <p class="hint" id="profile-unsaved">Unsaved edits — Save to keep them, or pick a profile on the left to discard them.</p>
+        </div>
         <div class="row end">
-          <button type="button" id="profile-delete" class="danger">Delete</button>
-          <button type="button" id="profile-save" class="primary">Save</button>
+          <button type="button" id="profile-delete" class="danger">Delete profile</button>
+          <button type="button" id="profile-save" class="primary">Save profile</button>
           <button type="button" id="profiles-close">Close</button>
         </div>
       </div>
@@ -245,14 +250,15 @@ set -euo pipefail
 <dialog id="doctor" aria-labelledby="doctor-title">
   <form method="dialog">
     <h2 id="doctor-title">Preflight</h2>
-    <label>Checkout to check <span class="hint">(optional; blank checks the manager's own checkout)</span> <input id="doctor-dir" placeholder="optional, e.g. /home/you/src/project" autocomplete="off"></label>
+    <label>Checkout to check <span class="hint">(optional; blank checks the manager's own checkout)</span> <input id="doctor-dir" placeholder="/home/you/src/project" autocomplete="off"></label>
     <div class="row">
       <label>Backend <select id="doctor-backend"></select></label>
       <label>Profile <select id="doctor-profile"></select></label>
     </div>
-    <p class="hint">Custom profiles are not checked here; launch one from the Launch form to run it.</p>
-    <div class="row">
+    <p class="hint">Custom profiles are not checked here; open the Launch form to run one.</p>
+    <div class="row end">
       <button type="button" id="doctor-run" class="primary">Run checks</button>
+      <button type="button" id="doctor-close-top">Close</button>
     </div>
     <p class="visually-hidden" id="doctor-status" role="status"></p>
     <ul id="doctor-checks" class="checks-list"></ul>

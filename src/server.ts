@@ -168,9 +168,9 @@ h1 span { color: #8fa4bf; font-weight: 400; }
     body: JSON.stringify({ t: t })
   }).then(function (r) {
     if (r.redirected || r.ok) { location.href = "/"; return; }
-    document.getElementById("signin-status").textContent = "Sign-in refused. Open the link sortie-manager printed at startup.";
+    document.getElementById("signin-status").textContent = "That sign-in link has expired or was mistyped. Use the link printed at startup, or restart sortie-manager and use its new link.";
   }).catch(function () {
-    document.getElementById("signin-status").textContent = "Sign-in refused. Open the link sortie-manager printed at startup.";
+    document.getElementById("signin-status").textContent = "That sign-in link has expired or was mistyped. Use the link printed at startup, or restart sortie-manager and use its new link.";
   });
 })();
 </script>

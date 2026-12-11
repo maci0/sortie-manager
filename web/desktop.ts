@@ -17,7 +17,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   note.className = "desktop-note";
   note.setAttribute("role", "status");
   note.id = `desktop-note-${id}`;
-  note.textContent = "connecting";
+  note.textContent = "Connecting…";
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
   // A thumbnail is a silent preview: its tile button names it, and the stream carries no text alternative.
@@ -87,7 +87,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     }),
     tool("Screenshot", "Save the desktop as a PNG", (c) =>
       c.toBlob((blob) => {
-        if (!blob) return;
+        if (!blob) { refused.textContent = "No screenshot: the desktop gave no image. Try again once connected."; return; }
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = `desktop-${id}.png`;
@@ -103,7 +103,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     if (disposed) return;
     const mine = ++attempt;
     note.hidden = false;
-    note.textContent = "connecting";
+    note.textContent = "Connecting…";
     setToolsEnabled(false);
     screen.replaceChildren();
     rfb?.disconnect();
@@ -131,17 +131,17 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         client.addEventListener("error", () => {
           if (mine !== attempt) return;
           setToolsEnabled(false);
-          ended(thumbnail ? "no desktop preview" : "no desktop: the machine's VNC server did not answer, or the connection ended. Press Reconnect to try again.");
+          ended(thumbnail ? "No desktop preview: the machine's VNC server did not answer." : "No desktop: the machine's VNC server did not answer, or the connection ended. Press Reconnect to try again.");
         });
         client.addEventListener("disconnect", () => {
           if (mine !== attempt) return;
           setToolsEnabled(false);
           if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
-          ended(thumbnail ? "preview ended" : "desktop disconnected. Press Reconnect to reconnect.");
+          ended(thumbnail ? "Preview ended." : "Desktop disconnected. Press Reconnect to reconnect.");
         });
       },
       () => {
-        if (mine === attempt) ended("the VNC client did not load");
+        if (mine === attempt) ended("The VNC client did not load. Reload the page to try again.");
       },
     );
   };
