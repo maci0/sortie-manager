@@ -176,7 +176,11 @@ export class Dock {
         console.warn("sortie-manager: terminal websocket error");
       });
       ws.addEventListener("close", (e) => {
-        term.write(`\r\n\x1b[2m[${code === null ? `connection closed: ${e.reason || e.code}` : `exited ${code}`}]\x1b[0m\r\n`);
+        // e.reason carries the server's refusal (e.g. "component update already in progress");
+        // a bare numeric code tells the user nothing about what to do next.
+        const why = code === null ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
+        const hint = code === null && e.reason ? " Close this tab and try again in a moment." : code !== null && code !== 0 ? " See the output above." : "";
+        term.write(`\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);
       });
     });

@@ -542,6 +542,7 @@ let gauntletGen = 0;
 
 async function refreshFleet() {
   const gen = ++fleetGen;
+  const goneName = selected ? shortName(items.find((i) => i.id === selected) ?? { repo: null, id: selected } as Item) : null;
   try {
     const fresh = (await api<{ items: Item[] }>("sessions")).items ?? [];
     if (gen !== fleetGen) return;
@@ -554,7 +555,13 @@ async function refreshFleet() {
   $("fleet-count").textContent = `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}`;
   for (const id of checked) if (!items.some((i) => i.id === id)) checked.delete(id);
   activity.update(items.map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })));
-  if (selected && !current()) deselect();
+  if (selected && !current()) {
+    deselect();
+    // The machine vanished mid-watch (released elsewhere, pruned, or a failed poll that dropped it):
+    // say so where the detail was, instead of silently landing on the summary.
+    activity.toast(`${goneName ?? "The selected machine"} is no longer in the fleet`);
+    $("machine-hint").textContent = `${goneName ?? "That machine"} is no longer in the fleet. Pick another machine, or launch one.`;
+  }
   renderFleet();
   if (selected) renderFacts(lastStatus);
 }
@@ -787,11 +794,21 @@ function syncBulk() {
   all.checked = shown.length > 0 && shown.every((i) => checked.has(i.id));
   all.indeterminate = shown.some((i) => checked.has(i.id)) && !all.checked;
   $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "All shown";
-  $<HTMLButtonElement>("bulk-release").disabled = checked.size === 0;
-  $<HTMLButtonElement>("bulk-pull").disabled = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet");
-  const noneRunning = !items.some((i) => checked.has(i.id) && i.profile === "gauntlet" && i.machine === "running");
-  $<HTMLButtonElement>("bulk-check").disabled = noneRunning;
-  $<HTMLButtonElement>("bulk-update").disabled = noneRunning;
+  const ticked = items.filter((i) => checked.has(i.id));
+  const gauntlet = ticked.filter((i) => i.profile === "gauntlet");
+  const runningGauntlet = gauntlet.filter((i) => i.machine === "running");
+  const pull = $<HTMLButtonElement>("bulk-pull");
+  const check = $<HTMLButtonElement>("bulk-check");
+  const update = $<HTMLButtonElement>("bulk-update");
+  const release = $<HTMLButtonElement>("bulk-release");
+  pull.disabled = gauntlet.length === 0;
+  pull.title = !ticked.length ? "Tick a gauntlet machine first" : gauntlet.length ? "Pull work from the ticked gauntlet machines" : "Pull needs a ticked gauntlet machine";
+  check.disabled = runningGauntlet.length === 0;
+  check.title = !ticked.length ? "Tick a running gauntlet machine first" : runningGauntlet.length ? "Check the ticked machines for gauntlet and microagent updates" : "Check needs a ticked running gauntlet machine";
+  update.disabled = runningGauntlet.length === 0;
+  update.title = !ticked.length ? "Tick a running gauntlet machine first" : runningGauntlet.length ? "Update gauntlet and microagent on the ticked machines" : "Update needs a ticked running gauntlet machine";
+  release.disabled = ticked.length === 0;
+  release.title = ticked.length ? "" : "Tick machines first";
 }
 
 /** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */
@@ -1009,7 +1026,8 @@ function watchStats(id: string) {
   for (const k of ["kernel", "pressure"]) $(k).replaceChildren();
   raised = new Set();
   lastOomKills = null;
-  $("telemetry-state").textContent = "opening a telemetry stream (one SSH connection)";
+  const picked = items.find((i) => i.id === id);
+  $("telemetry-state").textContent = picked && picked.machine !== "running" ? `machine is ${picked.machine}; telemetry needs a running machine` : "opening a telemetry stream (one SSH connection)";
   const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}`);
   statsWS = ws;
   ws.addEventListener("message", (e) => {
@@ -1200,6 +1218,12 @@ let probeGen = 0;
 async function probe(id: string, profile: string) {
   const gen = ++probeGen;
   const box = $("profile-cards");
+  const picked = items.find((i) => i.id === id);
+  if (picked && picked.machine !== "running" && id === selected) {
+    box.replaceChildren(el("p", { className: "hint" }, `This machine is ${picked.machine}, not running, so its ${profile} profile cannot be probed. Pull its work or release it.`));
+    return;
+  }
+  if (id === selected && !box.querySelector(".card")) box.replaceChildren(el("p", { className: "hint" }, `asking ${profile} on this machine…`));
   try {
     const { cards } = await api<{ cards: Card[] }>(`sessions/${id}/probe?profile=${encodeURIComponent(profile)}`);
     if (id !== selected || gen !== probeGen) return;
@@ -1222,7 +1246,7 @@ async function probe(id: string, profile: string) {
             }
             return card;
           })
-        : [el("p", { className: "hint" }, "This profile has nothing to show beyond telemetry. Open a shell to look around.")]),
+        : [el("p", { className: "hint" }, "This profile has nothing to show beyond telemetry. Open a shell to look around, or check its logs for output.")]),
     );
   } catch (e) {
     if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `profile probe: ${(e as Error).message}`));
@@ -1276,6 +1300,13 @@ function term(kind: string, extra: Record<string, string> = {}) {
 async function act(what: string) {
   const i = current();
   if (!i) return;
+  // Terminals, desktops and telemetry need a live machine; shelling into a stopped one
+  // only surfaces a raw ssh refusal minutes later. Block here with the state named.
+  const liveKinds = new Set(["attach", "logs", "shell", "desktop", "dmesg"]);
+  if (liveKinds.has(what) && i.machine !== "running") {
+    setStatus("action-status", `${shortName(i)} is ${i.machine}, not running; ${what === "desktop" ? "open " : ""}${what} needs a running machine. Pull its work or release it instead.`, "bad");
+    return;
+  }
   switch (what) {
     case "attach":
     case "logs":
@@ -1512,7 +1543,7 @@ function fillPresets(chosen: string) {
 function applyPreset(name: string) {
   $<HTMLButtonElement>("preset-delete").disabled = !name;
   const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => presetName(x.name) === presetName(name));
-  if (!p) return;
+  if (!name || !p) { setStatus("launch-status", ""); return; }
   const form = $<HTMLFormElement>("launch-form");
   for (const k of PRESET_TEXT_FIELDS) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value = p.form[k];
   (form.elements.namedItem("keep") as HTMLInputElement).checked = p.form.keep;

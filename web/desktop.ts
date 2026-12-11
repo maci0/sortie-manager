@@ -109,12 +109,12 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         });
         client.addEventListener("error", () => {
           if (mine !== attempt) return;
-          ended("no desktop: the machine's VNC server did not answer, or the connection ended");
+          ended(thumbnail ? "no desktop preview" : "no desktop: the machine's VNC server did not answer, or the connection ended. Press Reconnect to try again.");
         });
         client.addEventListener("disconnect", () => {
           if (mine !== attempt) return;
           if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
-          ended("no desktop: the machine's VNC server did not answer, or the connection ended");
+          ended(thumbnail ? "preview ended" : "desktop disconnected. Press Reconnect to reconnect.");
         });
       },
       () => {

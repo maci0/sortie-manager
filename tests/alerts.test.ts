@@ -58,6 +58,14 @@ test("empty fleet copy names its source, not a bare greeting", () => {
   expect(app).not.toContain('"No machines.');
 });
 
+test("toasts stay long enough to read and pause on hover or focus", () => {
+  const alerts = readFileSync("web/alerts.ts", "utf8");
+  expect(alerts).toContain("const TOAST_MS = 12_000;");
+  expect(alerts).toContain('"mouseenter"');
+  expect(alerts).toContain('"focusin"');
+  expect(alerts).toContain("t.tabIndex = -1;");
+});
+
 test("the title counts failed machines", () => {
   const alerts = readFileSync("web/alerts.ts", "utf8");
   expect(alerts).toContain('const TITLE = "sortie manager"');

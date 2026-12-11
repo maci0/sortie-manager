@@ -8,7 +8,7 @@ export type FleetEvent =
   | { kind: "disappeared"; id: string; name: string; from: Lamp };
 
 const LOG_MAX = 200;
-const TOAST_MS = 6_000;
+const TOAST_MS = 12_000;
 const TOASTS_MAX = 3;
 const NOTIFY_KEY = "sortie-manager.notify";
 const TITLE = "sortie manager";
@@ -161,9 +161,18 @@ export class Activity {
     while (box.children.length >= TOASTS_MAX) box.firstElementChild!.remove();
     const t = document.createElement("p");
     t.className = "toast";
+    t.tabIndex = -1;
     t.textContent = text;
     box.append(t);
-    setTimeout(() => t.remove(), TOAST_MS);
+    // Hold long enough to read a line that names a machine and a state change; hovering
+    // or focusing the toast pauses the clock (desktop-note/toast parity with other feedback).
+    let timer = setTimeout(() => t.remove(), TOAST_MS);
+    const pause = () => { clearTimeout(timer); };
+    const resume = () => { timer = setTimeout(() => t.remove(), TOAST_MS); };
+    t.addEventListener("mouseenter", pause);
+    t.addEventListener("mouseleave", resume);
+    t.addEventListener("focusin", pause);
+    t.addEventListener("focusout", resume);
   }
 }
 

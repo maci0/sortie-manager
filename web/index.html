@@ -60,10 +60,10 @@
     </div>
     <div class="bulk">
       <label><input type="checkbox" id="check-all"> <span id="bulk-count">All shown</span></label>
-      <button type="button" id="bulk-pull" disabled title="Pull work from the ticked machines">Pull</button>
-      <button type="button" id="bulk-check" disabled title="Check the ticked machines for gauntlet and microagent updates">Check</button>
-      <button type="button" id="bulk-update" disabled>Update</button>
-      <button type="button" id="bulk-release" class="danger" disabled>Release</button>
+      <button type="button" id="bulk-pull" disabled title="Tick a gauntlet machine first">Pull</button>
+      <button type="button" id="bulk-check" disabled title="Tick a running gauntlet machine first">Check</button>
+      <button type="button" id="bulk-update" disabled title="Tick a running gauntlet machine first">Update</button>
+      <button type="button" id="bulk-release" class="danger" disabled title="Tick machines first">Release</button>
     </div>
     <p class="status-line" id="bulk-status" role="status"></p>
     <ul id="fleet" class="fleet-list"></ul>
@@ -184,7 +184,7 @@
       <button type="button" id="preset-delete" class="danger">Delete preset</button>
     </div>
     <div class="row" id="preset-name-row" hidden>
-      <label>Preset name <input id="preset-name" maxlength="64" autocomplete="off" placeholder="batch of scout machines"></label>
+      <label>Preset name <span class="hint">(1–64 characters, no leading or trailing spaces)</span> <input id="preset-name" maxlength="64" autocomplete="off" placeholder="batch of scout machines"></label>
       <button type="button" id="preset-name-save" class="primary">Save</button>
     </div>
     <label>Checkout on this computer <input name="dir" required placeholder="/home/you/src/project (absolute path)" autocomplete="off"></label>

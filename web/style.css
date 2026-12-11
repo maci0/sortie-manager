@@ -424,6 +424,7 @@ dialog label[hidden] { display: none; }
   display: grid; gap: 0.5rem; width: min(22rem, 90vw); pointer-events: none;
 }
 .toast {
+  pointer-events: auto;
   margin: 0; padding: 0.5rem 0.75rem;
   background: var(--panel-raised); border: 1px solid var(--red); border-left-width: 0.25rem;
   border-radius: var(--radius-control); overflow-wrap: anywhere;
