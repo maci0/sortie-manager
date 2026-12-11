@@ -19,7 +19,6 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "../src/profiles.ts";
-import { fuzzEnv, pick, seededRng as rng } from "./fuzz-seed.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 300);

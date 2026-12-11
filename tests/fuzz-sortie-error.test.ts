@@ -12,7 +12,7 @@
 import { expect, test } from "bun:test";
 import { parseSortieError } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
-import { fuzzEnv, pick, seededRng as rng } from "./fuzz-seed.ts";
+import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 600);

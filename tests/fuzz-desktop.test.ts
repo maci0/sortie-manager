@@ -12,7 +12,6 @@
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
-import { fuzzEnv, pick, seededRng as rng } from "./fuzz-seed.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 600);
