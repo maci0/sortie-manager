@@ -1436,7 +1436,7 @@ function syncLaunchFields() {
   for (const l of document.querySelectorAll<HTMLElement>("[data-cloud-only]")) l.hidden = !cloudBackend(backend);
 }
 
-const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile"] as const;
+const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile", "image"] as const;
 
 async function openLaunch() {
   const gen = ++customsGen;
