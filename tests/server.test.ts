@@ -171,6 +171,13 @@ test("noVNC modules are served to the session only, and nothing else under that 
   }
 });
 
+test("a body over the byte limit is refused in bytes, not UTF-16 units", async () => {
+  const big = JSON.stringify({ script: "#!\n" + "\u00e9".repeat(300000) }); // 300k units, 600k bytes
+  const r = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: big });
+  expect(r.status).toBe(400);
+  expect(((await r.json()) as { error: { message: string } }).error.message).toBe("request body too large");
+});
+
 test("kill takes one validated pid and reports the machine's refusal", async () => {
   const kill = (b: unknown) => fetch(`${base}/api/sessions/20261211-122115/kill`, { method: "POST", headers: { ...authed, origin: base }, body: JSON.stringify(b) });
   for (const pid of [1, 0, -5, 1.5, "4242", "1; rm -rf /", 4194305, undefined]) expect((await kill({ pid })).status).toBe(400);

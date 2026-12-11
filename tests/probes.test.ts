@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseProbe, probeScript } from "../src/probes.ts";
+import { parseSortieError } from "../src/sortie.ts";
 
 test("probe scripts splice only a valid session id", () => {
   expect(() => probeScript("bench", "x; rm -rf ~")).toThrow("invalid session id");
@@ -38,6 +39,16 @@ test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
     title: "Nomad client",
     rows: [["Node", "vm-1"], ["Datacenter", "dc1"], ["Node class", "n/a"], ["Known servers", "10.0.0.1:4647"], ["Allocations", "3"], ["Last heartbeat", "n/a"]],
   });
+});
+
+test("error tails and card cuts never end in a lone surrogate", () => {
+  const tail = parseSortieError("x".repeat(4095) + "\u{1f600}" + "y".repeat(100), 1).message;
+  expect([...tail].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
+  const cards = parseProbe("nomad", `@@health\nok\n@@agent\n${"a".repeat(299)}\u{1f600}\n@@end\n`);
+  const card = cards.find((c) => c.title === "Nomad client");
+  const line = card && card.kind === "lines" ? card.lines[0]! : "";
+  expect(line.length).toBe(299);
+  expect([...line].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
 });
 
 test("an incomplete answer is named, not rendered as empty cards", () => {

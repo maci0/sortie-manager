@@ -13,6 +13,7 @@ import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type P
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { parseSchema, SESSION_ID, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
+import { tailChars, truncateUtf8 } from "./text.ts";
 
 const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
@@ -89,6 +90,7 @@ function dim(v: string | null, fallback: number): number {
 
 async function body(req: Request): Promise<unknown> {
   // Count bytes as they arrive: `req.text()` would buffer an unbounded body before any size check.
+  // Bytes, not UTF-16 units: "é" × 300k is 300k units but 600k bytes of body.
   const reader = req.body?.getReader();
   if (!reader) return {};
   const decoder = new TextDecoder();
@@ -153,7 +155,7 @@ class Collector {
     let stderr = "";
     void (async () => {
       try {
-        for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) stderr = (stderr + chunk).slice(-STDERR_KEEP);
+        for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) stderr = tailChars(stderr + chunk, STDERR_KEEP);
       } catch (e) {
         console.error(`sortie-manager: telemetry stderr for ${this.id}:`, e);
       }
@@ -352,7 +354,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const script = probeScript(profile, id);
       if (script === null) return json({ cards: [] });
       const { out, err, code } = await sshProbe(id, script);
-      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: err.trim().slice(-500) || `probe exited ${code}` } }, 502);
+      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: tailChars(err.trim(), 500) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") return fromSortie(await sortieJSON(cfg, ["pull", id]));
@@ -369,7 +371,8 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const mode = ((await body(req)) as { mode?: unknown }).mode;
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
       const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"));
-      const output = `${out}${err}`.trimEnd().split("\n").slice(-COMPONENTS_LINES).join("\n").slice(-COMPONENTS_BYTES);
+      // Bytes, not code units, and never a split character at the cut.
+      const output = truncateUtf8(`${out}${err}`.trimEnd().split("\n").slice(-COMPONENTS_LINES).join("\n"), COMPONENTS_BYTES);
       return json({ ok: code === 0, output });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
@@ -556,7 +559,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
             for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream())) tail = (tail + chunk).slice(-STDERR_KEEP);
             await vnc.exited;
             const last = tail.trim().split("\n").at(-1) ?? "";
-            if (ws.readyState === WebSocket.OPEN) ws.close(1011, new TextDecoder().decode(new TextEncoder().encode(last).slice(0, CLOSE_REASON_MAX)) || "desktop stream ended");
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
         }

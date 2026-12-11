@@ -10,7 +10,16 @@ const MAX_FIELD = 4096;
 const MAX_ARGS = 64;
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/; // sortie's provider name rule
 const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
-const CONTROL = /[\u0000-\u001f\u007f]/;
+/** C0/C1 controls and lone surrogates. Spawn encodes a lone surrogate as U+FFFD, silently
+ * rewriting the value validated here; JSON "\ud800" reaches this check as a lone surrogate,
+ * which for..of yields as a single code point in D800-DFFF. */
+function hasControlOrLoneSurrogate(v: string): boolean {
+  for (const ch of v) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff)) return true;
+  }
+  return false;
+}
 
 export type LaunchSpec = {
   /** Launch cwd determines repo and branch. */
@@ -34,8 +43,9 @@ export class LaunchError extends Error {}
 function text(name: string, v: unknown, allowEmpty = false): string | undefined {
   if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;
   if (typeof v !== "string") throw new LaunchError(`${name} must be text`);
-  if (v.length > MAX_FIELD) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
-  if (CONTROL.test(v)) throw new LaunchError(`${name} contains control characters`);
+  // Code points, not UTF-16 units: an astral character is one character, counted once.
+  if ([...v].length > MAX_FIELD) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
+  if (hasControlOrLoneSurrogate(v)) throw new LaunchError(`${name} contains control characters`);
   return v;
 }
 

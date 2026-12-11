@@ -91,7 +91,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     tokPerAgentS: null,
     linesAdded: null,
     linesRemoved: null,
-    byAgent: {},
+    // Null prototype: an agent named __proto__ or constructor is data, not a prototype to mutate.
+    byAgent: Object.create(null) as RunStats["byAgent"],
     truncated: Number(s.get("events")?.[0] ?? 0) > MAX_EVENTS,
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
@@ -160,7 +161,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     tokPerS: 0,
     linesAdded: null,
     linesRemoved: null,
-    byAgent: {},
+    byAgent: Object.create(null) as FleetStats["byAgent"],
     truncated: false,
   };
   for (const r of runs) {

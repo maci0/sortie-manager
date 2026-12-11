@@ -8,7 +8,7 @@ import { Activity, troubles } from "./alerts.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import { showDesktop } from "./desktop.ts";
-import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, savePreset, type PresetForm } from "./presets.ts";
+import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, presetName, savePreset, type PresetForm } from "./presets.ts";
 import type { FleetStats, RunStats } from "../src/gauntlet.ts";
 
 const FLEET_POLL_MS = 15_000;
@@ -344,11 +344,15 @@ const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
 const LAMP_NAME: Record<Lamp, string> = { failed: "failed", caution: "finished or unknown", running: "running", idle: "stopped" };
 const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
 
+/** Case-fold for matching: NFC (so NFD input matches NFC fields), full folding via upper+lower
+ * (ß folds to ss), and final sigma to σ. İ still folds to i̇, so ASCII "i" does not match it. */
+const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().replaceAll("ς", "σ");
+
 /** The text filter alone: a case-insensitive substring over the fields a row shows. */
 function queried(): Item[] {
-  const q = fleetQuery.trim().toLowerCase();
+  const q = fold(fleetQuery.trim());
   if (!q) return items;
-  return items.filter((i) => [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].some((f) => f?.toLowerCase().includes(q)));
+  return items.filter((i) => [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].some((f) => f != null && fold(f).includes(q)));
 }
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
@@ -1211,7 +1215,7 @@ function fillPresets(chosen: string) {
 
 function applyPreset(name: string) {
   $<HTMLButtonElement>("preset-delete").disabled = !name;
-  const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => x.name === name);
+  const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => presetName(x.name) === presetName(name));
   if (!p) return;
   const form = $<HTMLFormElement>("launch-form");
   for (const k of PRESET_TEXT_FIELDS) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value = p.form[k];

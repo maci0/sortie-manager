@@ -32,6 +32,14 @@ test("journal stats: outcomes, open reviews after a retry, token rates", () => {
   expect(s!.byAgent).toEqual({ microagent: { reviews: 1, tokens: 30000 }, claude: { reviews: 1, tokens: 6000 } });
 });
 
+test("an agent named __proto__ is counted, not a prototype", () => {
+  const line = ev({ ev: "review_end", ts: iso(0), review: "r", agent: "__proto__", attempt: 1, status: "ok", elapsed_s: 10, tokens: 100 });
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${line}\n@@end\n`) as RunStats;
+  expect(s.byAgent["__proto__"]).toEqual({ reviews: 1, tokens: 100 });
+  expect(JSON.parse(JSON.stringify(s.byAgent))["__proto__"]).toEqual({ reviews: 1, tokens: 100 });
+  expect(aggregate([s]).byAgent["__proto__"]).toEqual({ reviews: 1, tokens: 100 });
+});
+
 test("a machine with no journal yet reports zero work and no agent rate", () => {
   const s = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`) as RunStats;
   expect([s.started, s.reviews, s.tokPerAgentS, s.linesAdded]).toEqual([null, 0, null, null]);

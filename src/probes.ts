@@ -6,6 +6,7 @@
  * 127.0.0.1:4646 (profile_nomad.sh).
  */
 import { splitFrames } from "./stats.ts";
+import { headChars } from "./text.ts";
 import { SESSION_ID } from "./sortie.ts";
 
 const LOG_TAIL_LINES = 40;
@@ -123,7 +124,7 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
       ],
     });
   } catch {
-    cards.push({ kind: "lines", title: "Nomad client", lines: [agentJSON.slice(0, 300)] });
+    cards.push({ kind: "lines", title: "Nomad client", lines: [headChars(agentJSON, 300)] });
   }
   return cards;
 }
@@ -150,7 +151,7 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     return rows.length ? { kind: "kv", title: "Tailscale paths", rows } : { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
   } catch {
     // not JSON: tailscale printed an error (stopped daemon, no permission), shown as it came
-    return { kind: "lines", title: "Tailscale paths", lines: [statusJSON.slice(0, 300)] };
+    return { kind: "lines", title: "Tailscale paths", lines: [headChars(statusJSON, 300)] };
   }
 }
 

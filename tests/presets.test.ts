@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { deletePreset, parsePresets, savePreset, type PresetForm } from "../web/presets.ts";
+import { deletePreset, parsePresets, presetName, savePreset, validName, type PresetForm } from "../web/presets.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
 
@@ -49,6 +49,22 @@ test("saving an existing name overwrites it; delete removes only that name", () 
   ]);
   expect(deletePreset(all, "a").map((p) => p.name)).toEqual(["b"]);
   expect(deletePreset(all, "missing")).toEqual(all);
+});
+
+test("NFC and NFD spellings of one name are one preset", () => {
+  const nfc = "café";
+  const nfd = "café";
+  expect(presetName(nfd)).toBe(nfc);
+  const all = savePreset(savePreset([], nfc, form), nfd, { ...form, dir: "/other" });
+  expect(all).toEqual([{ name: nfc, form: { ...form, dir: "/other" } }]);
+  expect(deletePreset(all, nfd)).toEqual([]);
+  // A stored list holding both spellings is corrupt, not two presets.
+  expect(parsePresets(JSON.stringify([{ name: nfc, form }, { name: nfd, form }]))).toEqual([]);
+});
+
+test("preset name length counts code points, not UTF-16 units", () => {
+  expect(validName("\u{1f600}".repeat(64))).toBe(true);
+  expect(validName("\u{1f600}".repeat(65))).toBe(false);
 });
 
 test("a blank or padded name is refused", () => {

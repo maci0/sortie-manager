@@ -1,4 +1,5 @@
 import type { Config } from "./config.ts";
+import { tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
 const CALL_TIMEOUT_MS = 10 * 60_000;
@@ -26,7 +27,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
       // Earlier progress line beginning with "{", before the JSON error.
     }
   }
-  const tail = stderr.slice(-STDERR_TAIL_BYTES).trim();
+  const tail = tailChars(stderr, STDERR_TAIL_BYTES).trim();
   return { ok: false, kind: "error", message: tail || `sortie exited ${exitCode}`, exitCode };
 }
 

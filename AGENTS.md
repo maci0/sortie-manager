@@ -10,6 +10,7 @@ Browser cockpit for sortie. The Bun server (`src/`) wraps `sortie -o json` and b
 - `src/probes.ts`: per-profile probe scripts and cards.
 - `src/gauntlet.ts`: gauntlet run journal script, per-machine stats and fleet totals (`/api/gauntlet`).
 - `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge (`/metrics`), live token rate.
+- `src/text.ts`: surrogate-pair-safe tails/heads and UTF-8 byte truncation; use it for any cut of remote or user text.
 - `src/launch.ts`: launch form validation to `sortie run` (or, before 0.17, `sortie up`) argv.
 - `src/copies.ts`: N detached copies of one argv with bounded concurrency (`/api/launch`).
 - `src/desktop.ts`: remote command joining `sortie ssh` stdio to the machine's VNC port (`/ws/desktop`), noVNC module path (`/novnc/`).

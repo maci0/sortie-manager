@@ -27,6 +27,8 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
     expect(() => launchArgv({ dir, profile: "shell", profileFile: import.meta.path }, s)).toThrow("not both");
     expect(() => launchArgv({ dir, profileFile: "relative.sh" }, s)).toThrow("absolute");
     expect(() => launchArgv({ dir, message: "a\u001bb" }, s)).toThrow("control characters");
+    expect(() => launchArgv({ dir, message: "a\u0085b" }, s)).toThrow("control characters"); // C1 NEL
+    expect(() => launchArgv({ dir, message: "bad\ud800" }, s)).toThrow("control characters"); // lone surrogate from JSON "\ud800"
     expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");
     expect(() => launchArgv(null, s)).toThrow("JSON object");
   }
@@ -49,6 +51,12 @@ test("run puts options first, then the profile, then its arguments verbatim", ()
 test("run takes a profile file as the PROFILE positional", () => {
   const { argv } = launchArgv({ dir, backend: "provider", provider: "box-1", providerOpts: ["size=s"], profileFile: import.meta.path, image: "alpine", args: ["-o", "json"] }, runSchema);
   expect(argv).toEqual(["run", "--backend=provider", "--provider=box-1", "--provider-opt=size=s", "--image=alpine", import.meta.path, "-o", "json"]);
+});
+
+test("field length counts code points, not UTF-16 units", () => {
+  const message = "\u{1f600}".repeat(4096); // 8192 UTF-16 units, 4096 characters
+  expect(launchArgv({ dir, message }, schema).argv).toContain(`--message=${message}`);
+  expect(() => launchArgv({ dir, message: "\u{1f600}".repeat(4097) }, schema)).toThrow("longer than 4096 characters");
 });
 
 test("run needs a profile or a profile file", () => {
