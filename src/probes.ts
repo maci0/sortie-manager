@@ -207,7 +207,12 @@ export function parseProbe(profile: string, output: string): Card[] {
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];
   // Remote `cut -c` counts bytes under a C locale: re-cut here so no displayed line ends mid-character.
   const psLimit = profile === "blender" ? BLENDER_PS_ARGS_CHARS : PS_ARGS_CHARS;
-  const get = (k: string) => (k === "processes" ? (s.get(k) ?? []).map((l) => headChars(redact(l), psLimit)) : (s.get(k) ?? []));
+  // Credential-flag values are redacted from every displayed remote line (processes, run log,
+  // result, commits/worktree): a workload can print a flag-shaped secret anywhere it controls
+  // output, not only in `ps` args. Redaction runs before the grapheme cut so a cut cannot
+  // split a flag from its value and show the value alone. `result` JSON values pass through
+  // redact() as text first, then resultCard filters to scalar fields.
+  const get = (k: string) => (s.get(k) ?? []).map((l) => (k === "processes" ? headChars(redact(l), psLimit) : redact(l)));
   const cards: Card[] = [];
   const exit = get("exit")[0];
   if (s.has("exit")) {

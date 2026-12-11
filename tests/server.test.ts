@@ -561,3 +561,33 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(metrics.headers.get("x-content-type-options")).toBe("nosniff");
   expect(metrics.headers.get("content-security-policy")).toBeNull();
 });
+
+test("idempotent launch replays carry the same security headers as the first response", async () => {
+  const headers = { ...authed, origin: base, "idempotency-key": "header-regression-key" };
+  const body = JSON.stringify({ spec: { dir: import.meta.dir, profile: "shell" }, count: 1 });
+  for (let i = 0; i < 2; i++) {
+    const r = await fetch(`${base}/api/launch`, { method: "POST", headers, body });
+    expect(r.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(r.headers.get("x-frame-options")).toBe("DENY");
+    expect(r.headers.get("content-security-policy") ?? "").toContain("default-src 'none'");
+    await r.text();
+  }
+});
+
+test("metrics carries x-frame-options DENY with and without a session", async () => {
+  for (const h of [undefined, authed] as const) {
+    const r = await fetch(`${base}/metrics`, h ? { headers: h } : undefined);
+    expect(r.headers.get("x-frame-options")).toBe("DENY");
+    await r.text();
+  }
+});
+
+test("hashed font variants serve the same bytes for any attacker-chosen suffix", async () => {
+  const a = await fetch(`${base}/fonts/b612-latin-400-normal-abc123.woff2`, { headers: authed });
+  const b = await fetch(`${base}/fonts/b612-latin-400-normal-xyz999.woff2`, { headers: authed });
+  expect(a.status).toBe(200);
+  expect(b.status).toBe(200);
+  const [ab, bb] = await Promise.all([a.arrayBuffer(), b.arrayBuffer()]);
+  expect(ab.byteLength).toBe(bb.byteLength);
+  expect(new Uint8Array(ab).subarray(0, 16)).toEqual(new Uint8Array(bb).subarray(0, 16));
+});

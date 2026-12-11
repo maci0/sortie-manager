@@ -142,3 +142,11 @@ test("the tailscale probe trusts a beside-daemon client only when owned by this 
     rmSync(dir, { recursive: true });
   }
 });
+
+test("run-log lines never show a credential flag's value", () => {
+  const out = "@@runlog\nwave --auth-token abc123 done\n@@end\n";
+  const cards = parseProbe("gauntlet", out);
+  const runlog = cards.find((c) => c.title === "Run log");
+  expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["wave --auth-token [redacted] done"]);
+  expect(JSON.stringify(cards)).not.toContain("abc123");
+});

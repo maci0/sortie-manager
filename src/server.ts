@@ -7,7 +7,7 @@ import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./c
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { copyCount, detachedArgv, launchCopies } from "./copies.ts";
-import { parseProbe, probeScript } from "./probes.ts";
+import { parseProbe, probeScript, redact } from "./probes.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
@@ -101,9 +101,12 @@ function bad(message: string, status = 400): Response {
 }
 
 function safeEqual(a: string, b: string): boolean {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
+  // Hash both sides first: timingSafeEqual requires equal lengths, and a length short-circuit
+  // leaks the token length through timing. SHA-256 digests are fixed-length, so the compare
+  // itself is constant-time for every input length (an empty candidate included).
+  const x = createHash("sha256").update(a).digest();
+  const y = createHash("sha256").update(b).digest();
+  return timingSafeEqual(x, y);
 }
 
 function cookieOf(req: Request, name: string): string | undefined {
@@ -438,17 +441,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     const m = /^(.+)-[A-Za-z0-9_-]+\.woff2$/.exec(base);
     return m && fontByName.has(`${m[1]}.woff2`) ? `${m[1]}.woff2` : null;
   };
+  // Cache by resolved file name, never by request pathname: hashed-variant URLs are
+  // attacker-chosen (any suffix before .woff2 matches fontBaseOf), so a pathname key
+  // would hold one copy of the same bytes per distinct URL without bound.
   const fontBytes = new Map<string, Uint8Array>();
   function fontFile(pathname: string): Uint8Array | null {
-    const cached = fontBytes.get(pathname);
-    if (cached) return cached;
     const base = pathname.split("/").pop() ?? "";
     const file = fontBaseOf(base) ?? (FONTS[pathname] ? FONTS[pathname]!.split("/").pop()! : null);
     if (!file) return null;
     const dir = file.includes("mono") ? "b612-mono" : "b612";
+    const cached = fontBytes.get(file);
+    if (cached) return cached;
     try {
       const bytes = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", dir, "files", file));
-      fontBytes.set(pathname, bytes);
+      fontBytes.set(file, bytes);
       return bytes;
     } catch {
       return null;
@@ -506,7 +512,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const script = probeScript(profile, id);
       if (script === null) return json({ cards: [] });
       const { out, err, code } = await sshProbe(id, script);
-      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: tailChars(err.trim(), 500) || `probe exited ${code}` } }, 502);
+      if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redact(tailChars(err.trim(), 500)) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") return fromSortie(await sortieJSON(cfg, ["pull", id]));
@@ -525,7 +531,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
       const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"));
       // Bytes, not code units, and never a split character at the cut.
-      const output = truncateUtf8(lastLines(`${out}${err}`, COMPONENTS_LINES), COMPONENTS_BYTES);
+      const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
       return json({ ok: code === 0, output });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
@@ -601,7 +607,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
       const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count) }));
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
-      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
+      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
     }
     if (p[0] === "profiles") {
       if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir) });
@@ -738,7 +744,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (url.pathname === "/metrics" && req.method === "GET") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
         // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
-        const metricsHeaders = { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+        const metricsHeaders = { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer" };
         if (!hasSession(req)) {
           return finish(new Response(selfMetrics(), { headers: metricsHeaders }));
         }
