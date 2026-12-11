@@ -2,7 +2,7 @@ import type { Server, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import { assetResponse as assetResponseBase, IMMUTABLE_CC, type AssetCache } from "./assets.ts";
+import { assetResponse as assetResponseBase, IMMUTABLE_CC, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
@@ -1066,8 +1066,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (no) return no;
         try {
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
-          // Hashed like every other asset name: the pin in bun.lock is the filename version, so it never changes under this URL.
-          return assetResponse(assetCache, req, xtermCss, "text/css; charset=utf-8", IMMUTABLE_CC, 9, "xterm.css");
+          // Unhashed URL: long max-age with must-revalidate, so a changed file revalidates by ETag instead of serving stale for a year. Loaders use this stable URL (web/term.ts).
+          return assetResponse(assetCache, req, xtermCss, "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css");
         } catch (e) {
           // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
           return fail500("xterm.css unavailable", e, "xterm_css");
@@ -1084,8 +1084,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
+        // Content-hashed chunk names are immutable; canonical font names are not (the same /fonts/<file> URL serves new bytes after an upgrade), so fonts revalidate.
+        const cc = name.endsWith(".woff2") ? REVALIDATE_CC : IMMUTABLE_CC;
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
-        return assetResponse(assetCache, req, bytes, type, IMMUTABLE_CC, 9, name);
+        return assetResponse(assetCache, req, bytes, type, cc, 9, name);
       }
       if (req.method === "GET" && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
@@ -1099,7 +1101,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
-        return assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, `/fonts/${file}`);
+        return assetResponse(assetCache, req, bytes, "font/woff2", REVALIDATE_CC, 9, `/fonts/${file}`);
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
@@ -1123,7 +1125,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           novncBytes.set(mod, bytes);
         }
-        return assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", IMMUTABLE_CC, 9, `novnc@${novncVersion}:${mod}`);
+        // Unhashed module URLs (versioned only by the pinned package): revalidate by ETag after the long max-age, never stale-immutable across an upgrade.
+        return assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`);
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);

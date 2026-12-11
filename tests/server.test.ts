@@ -712,7 +712,8 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     expect(f).toMatch(/^\/fonts\/b612-(?:mono-)?latin-(?:400|700)-normal\.woff2$/);
     const fr = await fetch(`${base}${f}`, { headers: authed });
     expect(fr.status).toBe(200);
-    expect(fr.headers.get("cache-control")).toContain("immutable");
+    // Canonical font names are unhashed: long max-age with must-revalidate (ETag 304), never immutable across an upgrade.
+    expect(fr.headers.get("cache-control")).toBe("public, max-age=31536000, must-revalidate");
     expect((await fr.arrayBuffer()).byteLength).toBeGreaterThan(0);
   }
   const chunk = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip" } });
@@ -781,13 +782,17 @@ test("hashed font names serve the canonical file and share its identity", async 
   expect(new Uint8Array(await b.arrayBuffer())).toEqual(new Uint8Array(await a.arrayBuffer()));
 });
 
-test("noVNC modules are compressed and cache for a year under the pinned version", async () => {
+test("noVNC modules are compressed and revalidate by ETag under the pinned version (unhashed URLs are never immutable)", async () => {
   const r = await fetch(`${base}/novnc/core/rfb.js`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(r.status).toBe(200);
   expect(r.headers.get("content-encoding")).toBe("gzip");
-  expect(r.headers.get("cache-control")).toContain("max-age=31536000");
+  expect(r.headers.get("cache-control")).toBe("public, max-age=31536000, must-revalidate");
   expect(r.headers.get("etag")).toStartWith('"');
   await r.arrayBuffer();
+  const x = await fetch(`${base}/xterm.css`, { headers: authed });
+  expect(x.status).toBe(200);
+  expect(x.headers.get("cache-control")).toBe("public, max-age=31536000, must-revalidate");
+  await x.arrayBuffer();
 });
 
 test("the deny side: every api and ws route refuses a missing cookie, and writes refuse a cross origin", async () => {

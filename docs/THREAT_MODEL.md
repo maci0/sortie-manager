@@ -50,7 +50,7 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 
 | Entry point | Auth | Effect | Ref |
 |---|---|---|---|
-| `GET /`, `GET /chunk-*.js|css`, `GET /fonts/*.woff2`, `GET /xterm.css` | cookie + Host | App shell and its split bundle, precompressed with ETag/`Vary` | `src/server.ts` `buildPage`, `src/assets.ts` `assetResponse` |
+| `GET /`, `GET /chunk-*.js|css`, `GET /fonts/*.woff2`, `GET /xterm.css` | cookie + Host | App shell and its split bundle, precompressed with ETag/`Vary`; hashed chunks immutable, unhashed font/xterm URLs long max-age + must-revalidate | `src/server.ts` `buildPage`, `src/assets.ts` `assetResponse` |
 | `GET /login` (+ `POST /login` `{t}`) | Host check; `POST` also Origin check; no cookie required | Fragment page: reads the token from `#<token>` (never sent to the server), clears it from the address bar, and posts it back; `POST` sets the session cookie and redirects to `/`. A query `?t=` token is refused (401) even when correct | `src/server.ts` (`LOGIN_PAGE`, `/login` handler) |
 | `GET /novnc/(core\|vendor)/**/*.js` | cookie + Host | noVNC modules from the pinned package | `src/server.ts`, `src/desktop.ts` |
 | `GET /api/meta` | cookie + Host | Sortie schema, interval, **profiles directory path** | `src/server.ts` |

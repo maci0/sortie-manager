@@ -8,6 +8,8 @@ import { createHash } from "node:crypto";
 
 /** Cached assets compress at level 9; the document at 6. */
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
+/** Unhashed URLs (xterm.css, canonical font names, noVNC modules): a long max-age for cache hits, must-revalidate so changed bytes under the same URL revalidate by ETag (304) instead of serving stale for a year. `immutable` is only for content-hashed chunk names. */
+export const REVALIDATE_CC = "public, max-age=31536000, must-revalidate";
 
 /** Precompressed variants of one asset, built once and served per encoding. */
 export type Encoded = { etag: string; byEncoding: Map<string, Uint8Array>; building: Map<string, Promise<Uint8Array | undefined>> };
