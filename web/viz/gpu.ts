@@ -39,7 +39,13 @@ const FRAME_MS = 1000 / 30;
 /** Above this, extra device pixels cost fill rate and show no detail in lines. */
 const MAX_PIXEL_RATIO = 2;
 
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/**
+ * One MediaQueryList for the animation loop's lifetime: matchMedia() allocates a fresh list
+ * per call, and the loop called it every frame at 30 fps. `.matches` stays live, so a
+ * preference change is seen next frame exactly as before.
+ */
+const reducedMotionQuery: MediaQueryList | null = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
+const reducedMotion = () => reducedMotionQuery?.matches ?? false;
 const flowUniform = (v: number) => uniform(v);
 type Flow = ReturnType<typeof flowUniform>;
 
@@ -265,10 +271,14 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   const uvs: number[] = [];
   const idx: number[] = [];
   const half = widthPx / 2;
+  const last = points.length - 1;
   let prevT = new Vector2(1, 0);
-  points.forEach((p, i) => {
-    const a = points[Math.max(i - 1, 0)] ?? p;
-    const b = points[Math.min(i + 1, points.length - 1)] ?? p;
+  // Plain index loop, not forEach: no per-point closure call in this per-sample loop.
+  // Neighbour indices clamp exactly as Math.max(i - 1, 0) / Math.min(i + 1, last) did.
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!;
+    const a = i > 0 ? points[i - 1]! : p;
+    const b = i < last ? points[i + 1]! : p;
     const t = new Vector2(b.x - a.x, b.y - a.y);
     if (t.lengthSq() > 0 && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT = t.normalize();
     else t.copy(prevT);
@@ -280,7 +290,7 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
       const k = i * 2;
       idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
     }
-  });
+  }
   const g = new BufferGeometry();
   g.setAttribute("position", new Float32BufferAttribute(pos, 3));
   g.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
@@ -345,6 +355,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       if (!scale) return; // the grid stays, the trace is skipped: a bad max would invert it
       for (const s of chart.series) {
         const n = s.values.length;
+        const chartMax = chart.max;
+        const ageDenom = Math.max(n - 1, 1);
         let run: TracePoint[] = [];
         const flush = () => {
           if (run.length === 1) {
@@ -357,11 +369,17 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
           } else if (run.length > 1) scene.add(new Mesh(ribbon(run, TRACE_WIDTH_PX), traceMaterial(s.color)));
           run = [];
         };
-        s.values.forEach((v, j) => {
-          if (v === null || !Number.isFinite(v)) return flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
-          const u = j / Math.max(n - 1, 1); // true age for the shader's old-to-new fade
-          run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(Math.max(v, 0), scale)) / scale, u });
-        });
+        // Plain index loop, not forEach: no per-sample closure call in the scope's per-sample loop.
+        // Divisor expressions stay verbatim; only the per-series constants are hoisted.
+        for (let j = 0; j < n; j++) {
+          const v = s.values[j]!;
+          if (v === null || !Number.isFinite(v)) {
+            flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
+            continue;
+          }
+          const u = j / ageDenom; // true age for the shader's old-to-new fade
+          run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax, u });
+        }
         flush();
       }
     });

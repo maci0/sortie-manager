@@ -125,15 +125,22 @@ export function layout(g: Graph, w: number, h: number): Layout {
     const row = Math.min(MAX_ROW_PX, room / Math.max(count, 1));
     const top = h / 2 - (row * (count - 1)) / 2;
     const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX);
-    const ordered = groups.flat();
-    for (let k = 0; k < ordered.length; k++) {
-      const m = ordered[k]!;
-      machines.set(m.id, { x: x1, y: top + k * row });
+    // One pass over the groups in order: row index and each group's y-sum advance together,
+    // so the backend mean needs no second map walk, per-group array, or reduce closure.
+    // The sum adds the same y values in the same group order as before: bit-identical.
+    let k = 0;
+    for (let n = 0; n < groups.length; n++) {
+      const ms = groups[n]!;
+      let sum = 0;
+      for (let j = 0; j < ms.length; j++) {
+        const m = ms[j]!;
+        const y = top + k * row;
+        machines.set(m.id, { x: x1, y });
+        sum += y;
+        k++;
+      }
+      backends.set(names[n] ?? "", { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
     }
-    groups.forEach((ms, n) => {
-      const ys = ms.map((m) => machines.get(m.id)?.y ?? h / 2);
-      backends.set(names[n] ?? "", { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: ys.reduce((a, b) => a + b, 0) / ys.length });
-    });
     return { local, backends, machines, cell: null };
   }
   const gx = x0 + GRID_LABEL_PX;
@@ -178,9 +185,13 @@ const LABEL_REACH_PX = 280;
 /** The machine whose dot (or, in the labelled diagram, label) is under (x, y), if any. */
 export function pickMachine(L: Layout, x: number, y: number): string | null {
   const cell = L.cell;
+  // Hoist the grid half-cell out of the per-machine loop: same value, same comparison verbatim.
+  // The cell itself is always finite and positive (layout clamps it to >= MIN_CELL_PX), so the
+  // halving is exact and the test result cannot change.
+  const halfCell = cell === null ? 0 : cell / 2;
   for (const [id, p] of L.machines) {
     if (cell !== null) {
-      if (Math.abs(x - p.x) <= cell / 2 && Math.abs(y - p.y) <= cell / 2) return id;
+      if (Math.abs(x - p.x) <= halfCell && Math.abs(y - p.y) <= halfCell) return id;
     } else if (Math.abs(y - p.y) < PICK_HALF_ROW_PX && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX) return id;
   }
   return null;

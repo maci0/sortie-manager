@@ -336,6 +336,19 @@ function syncModeRadios() {
 }
 
 let lastGraph: Graph | null = null;
+/**
+ * Memo for layout(lastGraph, w, h): layout is a pure function of the graph object and the
+ * host size, and hover/keyboard stepping recomputed it on every mousemove while the graph
+ * and size stood still. Keyed by graph identity plus size, so a new draw (new graph object)
+ * or a resize can never return a stale layout; the cached value is the exact layout result.
+ */
+let lastLayout: { graph: Graph; w: number; h: number; layout: ReturnType<typeof layout> } | null = null;
+function layoutOf(g: Graph, w: number, h: number): ReturnType<typeof layout> {
+  if (lastLayout && lastLayout.graph === g && lastLayout.w === w && lastLayout.h === h) return lastLayout.layout;
+  const computed = layout(g, w, h);
+  lastLayout = { graph: g, w, h, layout: computed };
+  return computed;
+}
 
 function drawTopology() {
   const last = hist.rx.at(-1) ?? null;
@@ -363,7 +376,7 @@ function hoverTopology(e: MouseEvent) {
   const host = $("topology");
   const tip = $("topo-tip");
   const r = host.getBoundingClientRect();
-  const id = lastGraph && pickMachine(layout(lastGraph, r.width, r.height), e.clientX - r.left, e.clientY - r.top);
+  const id = lastGraph && pickMachine(layoutOf(lastGraph, r.width, r.height), e.clientX - r.left, e.clientY - r.top);
   const i = id ? items.find((x) => x.id === id) : undefined;
   host.style.cursor = i ? "pointer" : "";
   tip.hidden = !i;
@@ -1634,7 +1647,7 @@ async function boot() {
   const topoStep = (steps: number) => {
     const r = topoHost.getBoundingClientRect();
     if (!lastGraph) return;
-    const id = stepMachine(layout(lastGraph, r.width, r.height), topoFocus, steps);
+    const id = stepMachine(layoutOf(lastGraph, r.width, r.height), topoFocus, steps);
     if (!id) return;
     topoFocus = id;
     topo?.onFocus?.(id);

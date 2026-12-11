@@ -203,6 +203,7 @@ export class PotatoScope implements ScopeView {
           ctx.fill();
           continue;
         }
+        const chartMax = chart.max;
         // Two strokes, wide and faint under thin and bright, stand in for the GPU glow.
         for (const [width, alpha] of [[5, 0.18], [1.5, 1]] as const) {
           ctx.strokeStyle = s.color;
@@ -211,17 +212,20 @@ export class PotatoScope implements ScopeView {
           ctx.lineJoin = "round";
           ctx.beginPath();
           let pen = false;
-          s.values.forEach((v, j) => {
+          // Plain index loop, not forEach: no per-sample closure call in the scope's per-sample loop.
+          // x/y expressions stay verbatim; only the frame-constant chart.max load is hoisted.
+          for (let j = 0; j < n; j++) {
+            const v = s.values[j]!;
             if (v === null || !Number.isFinite(v)) {
               pen = false; // a gap stays a gap; a non-finite sample would put the pen at NaN and vanish the rest of the stroke
-              return;
+              continue;
             }
             const x = x0 + cw * warpX(j, n);
-            const y = y0 + ch - (ch * Math.min(Math.max(v, 0), scale)) / scale;
+            const y = y0 + ch - (ch * Math.min(Math.max(v, 0), chartMax)) / chartMax;
             if (pen) ctx.lineTo(x, y);
             else ctx.moveTo(x, y);
             pen = true;
-          });
+          }
           ctx.stroke();
         }
         ctx.globalAlpha = 1;
