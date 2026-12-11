@@ -288,7 +288,12 @@ function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
   s.className = `status-line ${tone}`;
 }
 
-let meta: Meta;
+/**
+ * Set by boot's meta fetch; `undefined` until it lands. Fleet rendering reads it
+ * only for the version suffix, so boot fetches meta and sessions in parallel
+ * (the head preloads meta) and the fleet paints without waiting on meta.
+ */
+let meta: Meta | undefined;
 let items: Item[] = [];
 /** False until the first successful fleet poll: an empty list before that means "not loaded yet", not "no machines". */
 let fleetLoaded = false;
@@ -603,6 +608,8 @@ function groupOf(i: Item): string {
 /** Bumped per poll: a slow earlier `sessions`/`gauntlet` answer must not overwrite a newer one once it lands. */
 let fleetGen = 0;
 let gauntletGen = 0;
+/** Set when boot's meta fetch fails: the startup-failed line owns #fleet-count, so fleet polls stop writing it. */
+let bootFailed = false;
 
 async function refreshFleet() {
   const gen = ++fleetGen;
@@ -614,10 +621,10 @@ async function refreshFleet() {
     fleetLoaded = true;
   } catch (e) {
     if (gen !== fleetGen) return;
-    $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)}`;
+    if (!bootFailed) $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)}`;
     return;
   }
-  $("fleet-count").textContent = `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}`;
+  if (!bootFailed) $("fleet-count").textContent = meta ? `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}` : `${items.length} machine${items.length === 1 ? "" : "s"}`;
   // One id set per poll: membership per checked id was O(checked x fleet) on every 15 s poll.
   const present = new Set(items.map((i) => i.id));
   for (const id of checked) if (!present.has(id)) checked.delete(id);
@@ -1281,7 +1288,7 @@ function refocus(before: HTMLElement | null, container: HTMLElement): void {
 function renderMetrics(m: Metrics) {
   const statsFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   reportTroubles(m);
-  $("telemetry-state").textContent = `live, every ${meta.intervalS}s`;
+  $("telemetry-state").textContent = meta ? `live, every ${meta.intervalS}s` : "live";
   const memPct = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB) ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100)) : null;
   push(hist.cpu, m.cpuPct);
   push(hist.iowait, m.iowaitPct);
@@ -1487,7 +1494,7 @@ async function act(what: string) {
     case "clone": {
       await openLaunch();
       const form = $<HTMLFormElement>("launch-form");
-      const custom = customs.find((c) => c.path === i.profile) ?? (meta.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile));
+      const custom = customs.find((c) => c.path === i.profile) ?? (meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile));
       const profile = custom ? `custom:${custom.name}` : i.profile;
       for (const [k, v] of Object.entries({ dir: i.dir ?? "", backend: i.backend, host: i.host ?? "", profile })) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement).value = v;
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
@@ -1547,6 +1554,11 @@ async function act(what: string) {
 let customs: Custom[] = [];
 /** Generation of the latest profiles fetch: a slow earlier answer must not overwrite a newer one (openLaunch and openProfiles both write `customs` after an await). */
 let customsGen = 0;
+/** Boot's meta fetch; dialogs read it through `needMeta()` so an early click awaits rather than crashing on unset meta. */
+let bootMeta: Promise<boolean> | null = null;
+async function needMeta(): Promise<boolean> {
+  return bootMeta !== null && (await bootMeta) && meta !== undefined;
+}
 
 function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?: string) {
   sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen }, label)));
@@ -1560,7 +1572,7 @@ function pickOption(values: readonly string[], saved: string | undefined, prefer
 }
 
 function launchProfiles(): [string, string][] {
-  return [...meta.profiles.map((p) => [p, p] as [string, string]), ...customs.map((c) => [`custom:${c.name}`, `${c.name} (yours)`] as [string, string])];
+  return [...(meta?.profiles ?? []).map((p) => [p, p] as [string, string]), ...customs.map((c) => [`custom:${c.name}`, `${c.name} (yours)`] as [string, string])];
 }
 
 // sortie rejects --env-file/--image for gauntlet and shell (internal/cli/cli.go), and --message
@@ -1612,6 +1624,7 @@ async function openLaunch() {
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
     console.warn("sortie-manager: saved launch choices unreadable, starting fresh", e);
   }
+  if (!(await needMeta()) || !meta) { setStatus("launch-status", "still loading; try again in a moment", "bad"); return; }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
   fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
   const form = $<HTMLFormElement>("launch-form");
@@ -1964,15 +1977,24 @@ async function runDoctor() {
 async function boot() {
   // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
   activity = new Activity(select, () => serverClock.now(Date.now(), performance.now()));
-  try {
-    meta = await api<Meta>("meta");
-  } catch (e) {
-    // A failed boot never installs the poll timers, so this is a dead end unless the page says how onward: reload (the startup link's cookie, if still valid, signs straight back in).
-    const retry = el("button", { type: "button", className: "mini" }, "Retry");
-    retry.addEventListener("click", () => location.reload());
-    $("fleet-count").replaceChildren(`startup failed: ${errMessage(e)} `, retry);
-    return;
-  }
+  // Meta and the fleet fetch in parallel: the head preloads meta, but boot used to await it before
+  // the first sessions poll below, waterfalling the fleet behind a response it does not need.
+  // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that
+  // read meta await this promise first. A failed meta is fatal only here: no later poll refetches
+  // it, so boot still stops with the retry rather than installing timers that would crash on read.
+  const metaReady = (bootMeta = (async (): Promise<boolean> => {
+    try {
+      meta = await api<Meta>("meta");
+      return true;
+    } catch (e) {
+      bootFailed = true;
+      // A failed boot never installs the poll timers, so this is a dead end unless the page says how onward: reload (the startup link's cookie, if still valid, signs straight back in).
+      const retry = el("button", { type: "button", className: "mini" }, "Retry");
+      retry.addEventListener("click", () => location.reload());
+      $("fleet-count").replaceChildren(`startup failed: ${errMessage(e)} `, retry);
+      return false;
+    }
+  })());
   syncModeRadios();
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) {
     r.addEventListener("change", () => {
@@ -2126,7 +2148,8 @@ async function boot() {
   $("open-profiles").addEventListener("click", () => void guard(openProfiles(), "action-status"));
   $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
   $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
-  $("open-doctor").addEventListener("click", () => {
+  $("open-doctor").addEventListener("click", async () => {
+    if (!(await needMeta()) || !meta) { setStatus("action-status", "still loading; try again in a moment", "bad"); return; }
     fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, $<HTMLSelectElement>("launch-backend").value || undefined, "grok"));
     fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), pickOption(meta.profiles, undefined, "gauntlet"));
     const dialog = $<HTMLDialogElement>("doctor");
@@ -2161,7 +2184,11 @@ async function boot() {
     }
     void refreshFleet();
   });
-  await refreshFleet();
+  // First fleet paint runs alongside meta (above); timers install only once meta lands, so a
+  // meta-less page never polls into a crashing render.
+  const fleetReady = refreshFleet();
+  if (!(await metaReady)) return;
+  await fleetReady;
   if (items.some((i) => i.id === location.hash.slice(1))) select(location.hash.slice(1)); // a reload keeps the machine
   // Hidden tabs do not poll or re-render: ticks check visibility, and returning
   // refreshes at once so a long-hidden page never shows a stale fleet.

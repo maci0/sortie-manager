@@ -19,6 +19,16 @@ test("a failed boot offers a retry instead of a dead end", () => {
   expect(boot).toContain("startup failed:");
 });
 
+test("boot fetches meta in parallel with the first fleet paint, not before it", () => {
+  const boot = app.slice(app.indexOf("async function boot"));
+  // The meta fetch is claimed (bootMeta) without awaiting it; the first fleet poll runs
+  // before `await metaReady` gates timer installation, so the fleet no longer waterfalls
+  // behind a response only dialogs and the version suffix need.
+  expect(boot).toContain("bootMeta = (async");
+  expect(boot.indexOf("await refreshFleet()")).toBeLessThan(boot.indexOf("await metaReady"));
+  expect(app).toContain("meta ? `${items.length} machine");
+});
+
 test("the fleet list loads before it claims the fleet is empty", () => {
   expect(app).toContain("let fleetLoaded = false");
   expect(app).toContain("fleetLoaded = true");
