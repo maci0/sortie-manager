@@ -49,7 +49,7 @@ const reducedMotion = () => reducedMotionQuery?.matches ?? false;
 const flowUniform = (v: number) => uniform(v);
 type Flow = ReturnType<typeof flowUniform>;
 
-async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string }> {
+async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string; dispose: () => void }> {
   // Alpha stays off: the hosts are opaque panels, and an alpha:true canvas composites premultiplied by
   // default, which would double-blend an AdditiveBlending frame whose alpha channel is never written.
   const r = new WebGPURenderer({ antialias: true, alpha: false });
@@ -57,20 +57,31 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   // Stored bytes end to end: sRGB hex decodes to linear working space in Color, the canvas encodes back.
   r.outputColorSpace = SRGBColorSpace;
   r.toneMapping = NoToneMapping;
-  r.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
+  r.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
   // The canvas is opaque (alpha:false): a transparent clear would composite unpredictably over the panel.
   r.setClearColor(0x000000, 1);
   // Keep three's handler: it sets the lost flag that makes later renders no-ops. Replacing it left renders submitting to a dead device.
+  // Fire the caller's fallback once: a dispose destroys the device, which reports 'destroyed' as a loss on WebGPU, and
+  // both views share one callback, so a disposed or successor renderer must not switch the page to potato again.
+  let lostFired = false;
+  let disposed = false;
   const threeLost = r.onDeviceLost;
   r.onDeviceLost = (info) => {
     threeLost(info);
+    if (disposed || lostFired) return;
+    lostFired = true;
     onLost();
   };
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", width: "100%", height: "100%" })) r.domElement.style.setProperty(k, v);
   canvasHost.prepend(r.domElement);
   const backend = r.backend as { isWebGPUBackend?: boolean; isWebGLBackend?: boolean };
   const name = backend.isWebGPUBackend === true ? "WebGPU" : backend.isWebGLBackend === true ? "WebGL2" : "GPU";
-  return { r, name };
+  // Views dispose through this so a later loss report from the destroyed device stays silent.
+  const dispose = () => {
+    disposed = true;
+    r.dispose();
+  };
+  return { r, name, dispose };
 }
 
 
@@ -97,7 +108,7 @@ function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNo
 }
 
 export async function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
-  const { r, name } = await makeRenderer(host, onLost);
+  const { r, name, dispose: disposeRenderer } = await makeRenderer(host, onLost);
   const labels = new CSS2DRenderer();
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", "pointer-events": "none" })) labels.domElement.style.setProperty(k, v);
   host.append(labels.domElement);
@@ -256,7 +267,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
       clear();
       for (const m of shared.values()) m.dispose();
       discGeometry.dispose();
-      r.dispose();
+      disposeRenderer();
       r.domElement.remove();
       labels.domElement.remove();
     },
@@ -299,7 +310,7 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
 }
 
 export async function createGpuScope(host: HTMLElement, onLost: () => void): Promise<ScopeView> {
-  const { r, name } = await makeRenderer(host, onLost);
+  const { r, name, dispose: disposeRenderer } = await makeRenderer(host, onLost);
   r.domElement.style.position = "absolute";
   r.domElement.style.inset = "0";
   r.domElement.style.width = "100%";
@@ -308,17 +319,20 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
   const scene = new Scene();
   const camera = new OrthographicCamera(0, 1, 1, 0, -1, 1);
   const materials = new Map<string, MeshBasicNodeMaterial>();
-  const traceMaterial = (hex: string) => {
-    let m = materials.get(hex);
+  // A lone-sample disc has uv.x 0.5 across its centre, so it needs its own variant pinned to the newest-sample
+  // brightness; sharing the ribbon material would paint it half-faded.
+  const traceMaterial = (hex: string, dot = false) => {
+    const key = dot ? `${hex} dot` : hex;
+    let m = materials.get(key);
     if (!m) {
       // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
       m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
       const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
-      const age = uv().x; // 0 oldest sample, 1 newest
+      const age = dot ? float(1) : uv().x; // ribbon: 0 oldest sample, 1 newest; dot: newest
       m.colorNode = mix(color(hex), color(COLORS.text), float(1).sub(smoothstep(0, 0.25, d)).mul(0.5));
       // Phosphor: a hot core, a soft halo, and older samples fading like a scope's afterglow.
       m.opacityNode = exp(d.mul(d).mul(-9)).add(float(1).sub(smoothstep(0, 0.18, d))).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
-      materials.set(hex, m);
+      materials.set(key, m);
     }
     return m;
   };
@@ -362,10 +376,13 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
         const flush = () => {
           if (run.length === 1) {
             // One finite sample is a dot, not a vanished point: a zero-length disc at the sample reads through the trace material.
+            // Scope points keep canvas y-down like potato's; only this disc is placed in GL y-up space, so it takes p.y
+            // unnegated. Its uv.x is 0.5 at the centre (CircleGeometry), which the trace material reads as sample age:
+            // keep the dot at full brightness like potato's lone dot, instead of the half-faded older-sample end.
             const p = run[0]!;
             const g = new CircleGeometry(TRACE_WIDTH_PX / 2, 12);
-            const m = new Mesh(g, traceMaterial(s.color));
-            m.position.set(p.x, -p.y, 0);
+            const m = new Mesh(g, traceMaterial(s.color, true));
+            m.position.set(p.x, p.y, 0);
             scene.add(m);
           } else if (run.length > 1) scene.add(new Mesh(ribbon(run, TRACE_WIDTH_PX), traceMaterial(s.color)));
           run = [];
@@ -406,7 +423,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       }
       for (const m of materials.values()) m.dispose();
       gridMaterial.dispose();
-      r.dispose();
+      disposeRenderer();
       r.domElement.remove();
     },
   };

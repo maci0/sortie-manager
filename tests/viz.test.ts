@@ -116,3 +116,26 @@ test("hit testing converts CSS pixels to device pixels in both topology paths", 
   expect(potato).toContain("this.canvas.width / r.width");
   expect(gpu).toContain("r.domElement.width / b.width");
 });
+
+test("the GPU scope lone-sample dot sits on its sample and draws at full brightness", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  // Scope points keep potato's canvas y-down; the ribbon already lands right at p.y, so the disc must too:
+  // negating it would mirror the dot to the opposite edge of the chart.
+  expect(gpu).toContain("m.position.set(p.x, p.y, 0)");
+  expect(gpu).not.toContain("m.position.set(p.x, -p.y, 0)");
+  // A circle's centre uv.x is 0.5, which the ribbon material reads as half-age: the dot variant pins age to newest.
+  expect(gpu).toContain("traceMaterial(s.color, true)");
+  expect(gpu).toContain("dot ? `${hex} dot` : hex");
+  expect(gpu).toContain("const age = dot ? float(1) : uv().x;");
+});
+
+test("the GPU device-loss fallback fires once and goes silent after dispose", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("let lostFired = false;");
+  expect(gpu).toContain("if (disposed || lostFired) return;");
+  expect(gpu).toContain("const dispose = () => {");
+  expect(gpu).toContain("disposed = true;");
+  expect(gpu).toContain("disposeRenderer();");
+  expect(gpu.match(/disposeRenderer\(\)/g)?.length).toBe(2); // both views dispose through the guarded path
+  expect(gpu.match(/\br\.dispose\(\)/g)?.length).toBe(1); // only the guarded dispose destroys the renderer
+});
