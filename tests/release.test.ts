@@ -122,6 +122,27 @@ test("dependencies are exact-pinned and the lockfile is integrity-checked", () =
 // moved to devDependencies (the page is built at request time by the running
 // server, so a production-only install must resolve them). Pin the manifest
 // and the prose to the same truth so the entry cannot drift again silently.
+// `@types/three` declares runtime dependencies (rapier3d-compat, tween.js,
+// fflate, meshoptimizer) that no project code imports: three ships no types,
+// so tsc needs the declarations, but nothing at runtime or typecheck time
+// loads those packages. `overrides` aliases each to the types-only
+// `@types/stats.js` already locked via `@types/three`, so a fresh
+// `bun install --frozen-lockfile` downloads declaration files only: no
+// 7.5 MB physics engine and no `prepare` script from tween.js. Dropping
+// the override (or a `@types/three` bump whose new runtime deps are not
+// aliased) must fail here, not silently restore the bloat.
+test("types-only transitives of @types/three are overridden to declaration files", () => {
+  const pkg = JSON.parse(read("package.json")) as { overrides?: Record<string, Record<string, string>> };
+  const three = pkg.overrides?.["@types/three"] ?? {};
+  for (const name of ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"]) {
+    expect(three[name], `@types/three override for ${name}`).toBe("npm:@types/stats.js@0.17.4");
+  }
+  const lock = read("bun.lock");
+  for (const name of ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"]) {
+    expect(lock, `${name} resolves to @types/stats.js in bun.lock`).toContain(`"${name}": ["@types/stats.js@0.17.4"`);
+  }
+});
+
 test("changelog dependency claims match package.json", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const md = read("CHANGELOG.md");

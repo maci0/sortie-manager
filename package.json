@@ -29,5 +29,13 @@
     "@types/three": "0.187.0",
     "@webgpu/types": "0.1.74",
     "typescript": "7.0.2"
+  },
+  "overrides": {
+    "@types/three": {
+      "@dimforge/rapier3d-compat": "npm:@types/stats.js@0.17.4",
+      "@tweenjs/tween.js": "npm:@types/stats.js@0.17.4",
+      "fflate": "npm:@types/stats.js@0.17.4",
+      "meshoptimizer": "npm:@types/stats.js@0.17.4"
+    }
   }
 }
