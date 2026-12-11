@@ -30,8 +30,9 @@ test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntle
   const metrics = () => fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
   const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
 
-  // Broken binary: metrics fails whole (503); gauntlet answers 200 with a
-  // per-machine error (sshProbe never rejects, so the run completes).
+  // Broken binary: probes fail. /metrics has no fleet to show (503); /api/gauntlet
+  // answers 200 with a per-machine error, as it does for one dead machine among
+  // live ones (sshProbe never rejects, so the run completes) — the failure must not be cached either way.
   expect((await metrics()).status).toBe(503);
   const broken = await gauntlet();
   expect(broken.status).toBe(200);

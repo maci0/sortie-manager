@@ -51,17 +51,20 @@ const TOKENS_METRIC = "gauntlet_tokens_total";
 /** Count output only. It already includes thinking tokens. */
 const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
 
-/** This process's RED and SSH series for `/metrics` (log.ts); kept module-level so tests can read it. */
-export const registry = new Registry();
+/**
+ * The registry of the most recently started server, kept module-level so
+ * tests that hold only a `Server` handle can read it. Each `startServer`
+ * installs its own; production runs one server per process.
+ */
+export let registry = new Registry();
 
 /** One `sortie ssh` spawn that failed to start (binary missing): an answer the page can still show. */
 function spawnFail(e: unknown): { out: string; err: string; code: number; spawn: boolean } {
   return { out: "", err: String(e), code: -1, spawn: true };
 }
 
-/** Precompressed variants of one asset, built once and served per encoding. Cached assets compress at level 9; the document at 6. */
+/** Precompressed variants of one asset, built once and served per encoding. Cached assets compress at level 9; the document at 6. Owned by `startServer`: keys are asset names, but a second server must not inherit another's variants. */
 type Encoded = { etag: string; byEncoding: Map<string, Uint8Array> };
-const encodedCache = new Map<string, Encoded>();
 /** Above this, compression pays for its CPU; below it, the handshake costs more than the bytes saved. */
 const COMPRESS_MIN_BYTES = 1024;
 const IMMUTABLE_CC = "public, max-age=31536000, immutable";
@@ -350,6 +353,8 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
 }
 
 export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
+  const reg = new Registry();
+  registry = reg;
   // Cache lifetimes and token-rate spans measure elapsed time, so the default clock is monotonic:
   // a wall-clock step (NTP, suspend, manual fix) would stretch a 45 s journal TTL by the step, or void it.
   const now = cfg.now ?? (() => performance.now());
@@ -363,28 +368,28 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
     else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
-      registry.sshQueued();
+      reg.sshQueued();
       await new Promise<void>((go) => sshWaiting.push(go));
-      registry.sshDequeued();
+      reg.sshDequeued();
     }
     const started = performance.now();
-    registry.sshStart();
+    reg.sshStart();
     try {
       let proc: Subprocess<"ignore", "pipe", "pipe">;
       try {
         proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
       } catch (e) {
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
-        registry.sshEnd("spawn", (performance.now() - started) / 1000);
+        reg.sshEnd("spawn", (performance.now() - started) / 1000);
         return spawnFail(e);
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
-      registry.sshEnd(outcome, (performance.now() - started) / 1000);
+      reg.sshEnd(outcome, (performance.now() - started) / 1000);
       if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: lastLines(err, 1).slice(-500) || null });
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
-      registry.sshEnd("error", (performance.now() - started) / 1000);
+      reg.sshEnd("error", (performance.now() - started) / 1000);
       logLine("warn", "ssh probe failed", { id, exitCode: -1, ...errFields(e) });
       return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
     } finally {
@@ -453,6 +458,9 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         else readings.delete(id);
       }
       if (code !== 0) {
+        // As in journal(): a failed probe answers this caller only; the next
+        // ask retries instead of serving the failure for the scrape TTL.
+        if (scrapes.get(id)?.answer === answer) scrapes.delete(id);
         const error = lastLines(err, 1) || `metrics scrape exited ${code}`;
         return code === -1 ? { ok: false, error, spawn: true } : { ok: false, error };
       }
@@ -477,8 +485,21 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
   let lsCache: { at: number; answer: Promise<SortieResult> } | null = null;
   function lsCached(): Promise<SortieResult> {
     if (!lsCache || now() - lsCache.at >= LS_TTL_MS) {
-      const entry = { at: now(), answer: sortieJSON(cfg, ["ls"]) };
+      let entry!: { at: number; answer: Promise<SortieResult> };
+      const answer = (async (): Promise<SortieResult> => {
+        const r = await sortieJSON(cfg, ["ls"]);
+        // A spawn failure is this caller's answer only: drop the cache entry
+        // so the next scrape retries at once. Other failures (nonzero exit,
+        // protocol) stay cached for the TTL, so a broken remote cannot turn
+        // every Prometheus scrape into a fresh `ls`.
+        if (!r.ok && r.kind === "spawn" && lsCache === entry) lsCache = null;
+        return r;
+      })();
+      entry = { at: now(), answer };
       lsCache = entry;
+      // Why an attached eviction handler, not only the in-function one above: the in-function check
+      // runs before `entry` is assigned (entry is set after the async fn starts), so a fast failure
+      // can miss it; the attached .then runs after lsCache is set.
       // A spawn failure is a resolved {ok:false} (sortieJSON never rejects): evict it at once so /metrics retries on the next scrape. A failed (nonzero) one retries after the TTL, not per scrape.
       void entry.answer.then(
         (r) => {
@@ -508,10 +529,11 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     });
     // This process's own series ride the same page, unlabelled: RED and SSH outcomes (log.ts).
     const self: string[] = [];
-    registry.renderInto(self);
+    reg.renderInto(self);
     return render(page) + self.join("\n") + (self.length ? "\n" : "");
   }
 
+  const encodedCache = new Map<string, Encoded>();
   /** One asset's precompressed variants; brotli is compressed once on first ask (its API is async) and then cached. */
   async function encoded(key: string, bytes: Uint8Array, level: number): Promise<Encoded> {
     const hit = encodedCache.get(key);
@@ -731,7 +753,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const finish = (res: Response): Response => {
         if (!tracked) return res;
         const seconds = (performance.now() - started) / 1000;
-        registry.observeHttp(route, res.status, seconds);
+        reg.observeHttp(route, res.status, seconds);
         logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) });
         return withRequestId(res, rid);
       };
