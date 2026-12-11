@@ -193,6 +193,11 @@ test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordi
   expect(redact("password: hunter2 rest")).toBe("password: [redacted] rest");
   expect(redact("x-api-key: secret123")).toBe("x-api-key: [redacted]");
   expect(redact("curl -u admin:hunter2 https://internal/")).toBe("curl -u admin:[redacted] https://internal/");
+  // The attached and long spellings of the same curl credential carry the same password.
+  expect(redact("curl -uadmin:hunter2 https://internal/")).toBe("curl -uadmin:[redacted] https://internal/");
+  expect(redact("curl --user admin:hunter2 https://internal/")).toBe("curl --user admin:[redacted] https://internal/");
+  expect(redact("curl --user=admin:hunter2 https://internal/")).toBe("curl --user=admin:[redacted] https://internal/");
+  expect(redact("-u admin:hunter2 run")).toBe("-u admin:[redacted] run");
   expect(redact("https://user:pass@host/path")).toBe("https://user:[redacted]@host/path");
   expect(redact("the authorize endpoint returned 200")).toBe("the authorize endpoint returned 200");
   expect(redact("time: 12:30 meeting")).toBe("time: 12:30 meeting");

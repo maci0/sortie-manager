@@ -54,8 +54,8 @@ const SECRET_COLON = /\b([\w-]*(?:token|secret|password|passwd|api[-_]?key|crede
 const SECRET_BEARER = /\b(Bearer\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /** Password in a URL authority (`scheme://user:pass@host`): the password is the only credential-shaped part. */
 const SECRET_URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/gi;
-/** `curl -u user:pass`: only the password half is a credential. */
-const SECRET_CURL_USER = /(\s-u\s+)([^\s:]+):(\S+)/g;
+/** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */
+const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
 
 /** Redact credential values before displaying process command lines and run logs. */
 export function redact(line: string): string {
@@ -67,7 +67,7 @@ export function redact(line: string): string {
     .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_BARE_HEADER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_BEARER, (_m, head: string) => `${head}[redacted]`)
-    .replace(SECRET_CURL_USER, (_m, flag: string, user: string) => `${flag}${user}:[redacted]`);
+    .replace(SECRET_CURL_USER, (_m, lead: string, flag: string, user: string) => `${lead}${flag}${user}:[redacted]`);
 }
 
 function scriptRunLog(id: string): string {

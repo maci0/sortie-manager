@@ -102,6 +102,17 @@ test("a remote page's own label values fold to NFC too: one spelling per agent a
   expect(render(escapedNl)).toBe("# TYPE m gauge\nm{machine=\"a\",agent=\"a\\n\u0302b\"} 1\n");
 });
 
+test("a repeated series in one machine's page renders once: duplicates would invalidate the fleet page", () => {
+  const page: Page = new Map();
+  addPage(page, "# TYPE m gauge\nm{x=\"1\"} 5\nm{x=\"1\"} 6\nm{x=\"1\"} 5 1000\nm{x=\"2\"} 7\n", { machine: "a" });
+  expect(render(page)).toBe("# TYPE m gauge\nm{machine=\"a\",x=\"1\"} 5\nm{machine=\"a\",x=\"2\"} 7\n");
+  // The same series from two machines stays two series (the injected labels differ).
+  const two: Page = new Map();
+  addPage(two, "m{x=\"1\"} 5\n", { machine: "a" });
+  addPage(two, "m{x=\"1\"} 5\n", { machine: "b" });
+  expect(render(two)).toBe("# TYPE m untyped\nm{machine=\"a\",x=\"1\"} 5\nm{machine=\"b\",x=\"1\"} 5\n");
+});
+
 test("label values escape CR, fold to NFC, and replace lone surrogates: one spelling per repo", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE m gauge\nm 1\n", { machine: "20261211-122115", repo: "cafe\u0301" });

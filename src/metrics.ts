@@ -58,7 +58,7 @@ function parseSample(line: string): Sample | null {
   return VALUE.test(value) ? { name, labels, value, ts } : null;
 }
 
-export type Family = { help?: string; type?: string; samples: string[] };
+export type Family = { help?: string; type?: string; samples: string[]; seen?: Set<string> };
 export type Page = Map<string, Family>;
 
 const escapeLabel = (v: string) => replaceLoneSurrogates(redact(v).normalize("NFC")).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
@@ -113,7 +113,16 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     // fold goes through unescape/escapeLabel: normalizing the still-escaped bytes would
     // compose an escape letter with a following combining mark and change the value.
     const own = s.labels.map(([k, v]) => `${Object.hasOwn(labels, k) ? `exported_${k}` : k}="${escapeLabel(unescapeLabel(v))}"`);
-    fam(owner).samples.push(`${s.name}{${[...extra, ...own].join(",")}} ${s.value}${s.ts}`);
+    const f = fam(owner);
+    // One sample per series: a repeated name+labelset in the merged page is a duplicate
+    // series, which Prometheus rejects outright — one broken page must not void the fleet
+    // page (the same reason HELP/TYPE above keep the first). The series identity is the
+    // rendered name and labelset, value and timestamp aside.
+    const series = `${s.name}{${[...extra, ...own].join(",")}}`;
+    f.seen ??= new Set();
+    if (f.seen.has(series)) continue;
+    f.seen.add(series);
+    f.samples.push(`${series} ${s.value}${s.ts}`);
   }
 }
 
