@@ -233,6 +233,9 @@ export class Dock {
             console.warn("sortie-manager: terminal frame is not JSON, ignored", e.data);
             return;
           }
+          // A JSON scalar/null frame carries no command; reading .t of null would throw
+          // out of the listener (the server twin guards this shape the same way).
+          if (typeof m !== "object" || m === null) return;
           if (m.t === "exit") code = m.code ?? null;
           return;
         }

@@ -1184,6 +1184,9 @@ function watchStats(id: string) {
       console.warn("sortie-manager: telemetry frame is not JSON, ignored", e.data);
       return;
     }
+    // A JSON scalar/null frame carries no command; reading .t of null would throw
+    // out of the listener (the server twin guards this shape the same way).
+    if (typeof msg !== "object" || msg === null) return;
     if (msg.t === "info" && msg.info) renderInfo(msg.info);
     if (msg.t === "m" && msg.m) renderMetrics(msg.m);
     if (msg.t === "down") {

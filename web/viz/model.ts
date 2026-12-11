@@ -52,8 +52,8 @@ export const LAMP_COLOR: Record<Lamp, string> = {
   idle: COLORS.idle,
 };
 
-/** Sortie transport per backend. */
-export const LINK_OF: Record<string, string> = {
+/** Sortie transport per backend. Module-private: `hubCaption` is the only reader. */
+const LINK_OF: Record<string, string> = {
   grok: "tailcat relay",
   agy: "tailcat relay",
   ssh: "SSH",
