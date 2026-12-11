@@ -206,9 +206,9 @@ export function pickMachine(L: Layout, x: number, y: number): string | null {
 export function stepMachine(L: Layout, current: string | null, steps: number): string | null {
   const ids = [...L.machines.keys()];
   if (!ids.length) return null;
-  // Whole steps only: a fractional or non-finite count names no machine, so it steps as
-  // one in its sign's direction (0 included, matching the from-null forward step).
-  const n = Number.isFinite(steps) ? Math.trunc(steps) : steps < 0 ? -1 : 1;
+  // Whole steps only: a fractional count truncates; NaN names no machine, so it
+  // holds position; an infinity steps as one in its sign's direction.
+  const n = Number.isFinite(steps) ? Math.trunc(steps) : Number.isNaN(steps) ? 0 : steps < 0 ? -1 : 1;
   const at = current ? ids.indexOf(current) : -1;
   // Double modulo: JS `%` keeps the dividend's sign, so a step back past the start needs the second wrap.
   const next = at < 0 ? (n < 0 ? ids.length - 1 : 0) : ((at + n) % ids.length + ids.length) % ids.length;

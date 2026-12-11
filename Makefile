@@ -6,7 +6,7 @@ export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 
 BUN_VERSION := $(shell bun --version 2>/dev/null)
 PINNED_BUN := $(shell python3 -c "import json;print(json.load(open('package.json'))['packageManager'].split('@')[1])" 2>/dev/null)
 
-.PHONY: help install run check test test-one typecheck validate demo shellcheck
+.PHONY: help install run check verify test test-one typecheck validate demo shellcheck
 
 help:
 	@printf '%s\n' \
@@ -17,6 +17,7 @@ help:
 	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text)' \
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
+	  'make verify      make check + make validate (the full pre-commit gate; needs VNU_JAR)' \
 	  'make validate    VNU on web/index.html + web/style.css (needs VNU_JAR and java; see README Develop)' \
 	  'make shellcheck  bash -n scripts/demo-sortie tests/fixtures/fake-sortie'
 
@@ -30,10 +31,13 @@ run:
 check:
 	bun run check
 
+verify: check validate
+
 test:
 	bun test $(TEST_ARGS)
 
 test-one:
+	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
 	bun test $(FILE)
 
 typecheck:

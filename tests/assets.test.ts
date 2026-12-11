@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { assetResponse } from "../src/assets.ts";
+import { assetResponse, type AssetCache } from "../src/assets.ts";
 
 // Goal: pin content negotiation and revalidation that server.test.ts can only
 // sample (gzip on the document, ETag on a chunk). The bugs that matter here
@@ -14,8 +14,8 @@ const big = enc.encode("sortie-manager asset payload ".repeat(200)); // > COMPRE
 const CT = "text/javascript; charset=utf-8";
 const CC = "public, max-age=31536000, immutable";
 let n = 0;
+const cache: AssetCache = new Map();
 const key = () => `assets-test-${n++}-${Math.random()}`;
-const cache = new Map<string, { etag: string; byEncoding: Map<string, Uint8Array> }>();
 // assetResponse(cache, req, bytes, ...) — shared cache so ETag/identity across calls is exercised.
 const call = (req: Request, bytes: Uint8Array, ct: string, cc: string, level: number, k: string) => assetResponse(cache, req, bytes, ct, cc, level, k);
 

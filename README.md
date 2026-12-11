@@ -84,7 +84,8 @@ Needs bun (pinned in `packageManager`, `engines.bun` and `.bun-version`: 1.4.5),
 
 ```sh
 make install       # bun install --frozen-lockfile
-make check         # tsc --noEmit, bun test, bash -n on the shell scripts (the full pre-commit gate with validate)
+make check         # tsc --noEmit, bun test, bash -n on the shell scripts
+make verify        # make check + VNU validate: the full pre-commit gate (needs VNU_JAR)
 make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states
