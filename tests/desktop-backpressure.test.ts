@@ -3,7 +3,7 @@ import { wsDesktopSend } from "../src/server.ts";
 
 type FakeWs = {
   readyState: number;
-  data: { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; resumeDesktop?: (() => void) | undefined };
+  data: { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; resumeDesktop?: Array<() => void> | undefined };
   sent: Uint8Array[];
   pauses: number;
   resumes: number;
@@ -47,8 +47,8 @@ test("wsDesktopSend pauses on a -1 (buffer full) send and resolves on drain via 
   let stalled = false;
   const pending = wsDesktopSend(ws, new Uint8Array([9]), () => { stalled = true; });
   expect(ws.pauses).toBe(1);
-  expect(typeof ws.data.resumeDesktop).toBe("function");
-  ws.data.resumeDesktop?.();
+  expect(ws.data.resumeDesktop).toHaveLength(1);
+  for (const finish of [...(ws.data.resumeDesktop ?? [])]) finish();
   await pending;
   expect(stalled).toBe(false);
   expect(ws.data.resumeDesktop).toBeUndefined();
@@ -77,13 +77,28 @@ test("wsDesktopSend tears down on stall only once, and a late drain is a no-op",
   let stalls = 0;
   const pending = wsDesktopSend(ws, new Uint8Array([1]), () => { stalls++; });
   const parked = ws.data.resumeDesktop;
-  expect(typeof parked).toBe("function");
-  // Close path: resumeDesktop clears the stall timer, so no teardown follows.
-  parked?.();
+  expect(parked).toHaveLength(1);
+  // Close path: releasing the parked waiter clears the stall timer, so no teardown follows.
+  for (const finish of [...(parked ?? [])]) finish();
   await pending;
   expect(stalls).toBe(0);
   expect(ws.data.resumeDesktop).toBeUndefined();
   // A second drain after resolution must not re-fire anything.
-  parked?.();
+  for (const finish of [...(parked ?? [])]) finish();
   expect(stalls).toBe(0);
+});
+
+test("wsDesktopSend parks concurrent stalled sends in a queue a drain releases together", async () => {
+  // The bug: a second stalled send overwrote the single resumeDesktop slot, so the
+  // drain released only the newest waiter and the first hung until its stall timer
+  // tore down a healthy stream.
+  const ws = fakeWs(() => -1);
+  let stalls = 0;
+  const first = wsDesktopSend(ws, new Uint8Array([1]), () => { stalls++; });
+  const second = wsDesktopSend(ws, new Uint8Array([2]), () => { stalls++; });
+  expect(ws.data.resumeDesktop).toHaveLength(2);
+  for (const finish of [...(ws.data.resumeDesktop ?? [])]) finish();
+  await Promise.all([first, second]);
+  expect(stalls).toBe(0);
+  expect(ws.data.resumeDesktop).toBeUndefined();
 });

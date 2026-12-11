@@ -187,7 +187,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
 }
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null };
-type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: (() => void) | undefined };
+type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type BoundWs = { readyState: number; send(data: string): number; sendBinary(data: Uint8Array): number; pause(): void; resume(): void; close(code?: number, reason?: string): void };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -240,9 +240,12 @@ function dim(v: string | null, fallback: number): number {
  * thumbnail reader pins unbounded loss behind a socket that reads as healthy.
  * Pausing stops the producer at the pipe (kernel backpressure on the child), `drain`
  * resumes it, and the stall timer bounds a reader that never drains at all — torn
- * down instead of holding a streaming slot and its fds forever. The waiter is parked
- * on the socket's `ws.data` (`d.resumeDesktop`), released by `drain` or by `close`
- * (which clears the timer), so no dangling resolve survives a socket close.
+ * down instead of holding a streaming slot and its fds forever. Waiters park in a
+ * FIFO queue on the socket's `ws.data` (`d.resumeDesktop`): a second stalled send
+ * must never overwrite the first waiter's slot, or the drain would release only the
+ * newest send and the earlier one would hang until its stall timer tore down a
+ * healthy stream. `drain` releases every parked waiter; `close` does the same, so
+ * no dangling resolve (or live stall timer) survives a socket close.
  */
 export function wsDesktopSend(ws: BoundWs & { data: DesktopData }, data: Uint8Array, onStall: () => void): Promise<void> {
   const d = ws.data;
@@ -256,21 +259,28 @@ export function wsDesktopSend(ws: BoundWs & { data: DesktopData }, data: Uint8Ar
   if (queued >= 0) return Promise.resolve();
   return new Promise<void>((resolve) => {
     let done = false;
+    const unpark = () => {
+      const q = d.resumeDesktop;
+      if (!q) return;
+      const at = q.indexOf(finish);
+      if (at >= 0) q.splice(at, 1);
+      if (q.length === 0) d.resumeDesktop = undefined;
+    };
     const finish = () => {
       if (done) return;
       done = true;
       clearTimeout(timer);
-      if (d.resumeDesktop === finish) d.resumeDesktop = undefined;
+      unpark();
       resolve();
     };
     const timer = setTimeout(() => {
       if (done) return;
       done = true;
-      if (d.resumeDesktop === finish) d.resumeDesktop = undefined;
+      unpark();
       onStall();
       resolve();
     }, DESKTOP_STALL_MS);
-    d.resumeDesktop = finish;
+    (d.resumeDesktop ??= []).push(finish);
     ws.pause();
   });
 }
@@ -1415,7 +1425,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               data(_t, bytes) {
                 if (ws.readyState !== WebSocket.OPEN) return;
                 try {
-                  ws.sendBinary(bytes);
+                  // Backpressure like the desktop path: sendBinary returns -1 once its
+                  // buffer is full (the frame is dropped, not queued). Ignoring that
+                  // silently discards PTY output for as long as a slow reader stalls, so
+                  // pause the socket and let `drain` resume it once the buffer empties.
+                  if (ws.sendBinary(bytes) < 0) ws.pause();
                 } catch (e) {
                   logLine("warn", "terminal send failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
                 }
@@ -1525,10 +1539,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         if (d.kind === "desktop") {
           streamProcs.delete(d);
-          // Release a backpressured pipe read parked in `wsDesktopSend`: its
+          // Release every backpressured pipe read parked in `wsDesktopSend`: its
           // stall timer would otherwise outlive the socket and fire on a dead
-          // child. `resumeDesktop` clears that timer and resolves the waiter.
-          d.resumeDesktop?.();
+          // child. Releasing a waiter clears its timer and resolves it.
+          for (const finish of [...(d.resumeDesktop ?? [])]) finish();
           // Cancel the stdout reader first: the child's pipes outlive the group kill
           // when a grandchild holds them, and a reader left pending pins its stream.
           d.stopStdout?.();
@@ -1549,10 +1563,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } else streamProcs.delete(d);
       },
       drain(ws) {
-        // A backpressured desktop read (`wsDesktopSend`) resumes here. Other
-        // kinds never pause, so this is a no-op for them.
+        // Backpressured sends resume here: desktop reads parked in `wsDesktopSend`,
+        // and a terminal paused when its PTY send buffer filled. Stats never pauses.
         const d = ws.data;
-        if (d.kind === "desktop") d.resumeDesktop?.();
+        if (d.kind === "desktop") for (const finish of [...(d.resumeDesktop ?? [])]) finish();
+        else if (d.kind === "term") ws.resume();
       },
     },
   });
