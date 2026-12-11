@@ -310,11 +310,17 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     for (const line of pids) {
       // Fields inlined, not a per-line `field()` closure over `pos`: a closure allocation per
       // process on every slow sample (measured ~20% of this loop). Digit tokens scan in place
-      // (no `slice`+`Number` per field: measured 1174µs -> 749µs per 5000-proc sample); any
-      // token that is not a short digit run keeps the exact `Number(slice)` fallback, so
-      // `0x10`, `1e3`, `-5`, spaces and over-safe-integer runs parse exactly as before. A
-      // factored helper measured slower (Bun deopts the tuple return), so the scans stay inline.
+      // (no `slice`+`Number` per field: measured 1174µs -> 749µs per 5000-proc sample, a sizing
+      // note — the input is not kept in the repo, so no rerunnable verdict is quoted); any token
+      // that is not a short digit run keeps the strict-decimal parse via `numField`, so `0x10`
+      // reads as the malformed fallback 0 (never 16), an empty field (adjacent spaces) reads as
+      // 0 without shifting later fields, and `1e3`, `-5` and over-safe-integer runs parse exactly
+      // as before. A factored helper measured slower (Bun deopts the tuple return), so the scans
+      // stay inline.
       let pos = 0;
+      // Five sequential field reads, inline (no per-line closure): [pos, next space),
+      // strict-decimal via numField, so empty (adjacent spaces) and hex read as the
+      // malformed fallback 0 and never shift the fields after them.
       let sp = line.indexOf(" ", pos);
       let end = sp < 0 ? line.length : sp;
       let v = 0;
@@ -325,7 +331,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
         v = v * 10 + (c - 48);
         if (v > 9007199254740991) { digits = false; break; }
       }
-      if (!digits) { const n = Number(line.slice(pos, end)); v = Number.isFinite(n) ? n : 0; }
+      if (!digits) v = numField(line.slice(pos, end));
       const pid = v;
       pos = sp < 0 ? line.length : sp + 1;
       sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
@@ -336,7 +342,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
         v = v * 10 + (c - 48);
         if (v > 9007199254740991) { digits = false; break; }
       }
-      if (!digits) { const n = Number(line.slice(pos, end)); v = Number.isFinite(n) ? n : 0; }
+      if (!digits) v = numField(line.slice(pos, end));
       const t1 = v;
       pos = sp < 0 ? line.length : sp + 1;
       sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
@@ -347,7 +353,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
         v = v * 10 + (c - 48);
         if (v > 9007199254740991) { digits = false; break; }
       }
-      if (!digits) { const n = Number(line.slice(pos, end)); v = Number.isFinite(n) ? n : 0; }
+      if (!digits) v = numField(line.slice(pos, end));
       const ticks = t1 + v;
       pos = sp < 0 ? line.length : sp + 1;
       sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
@@ -358,7 +364,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
         v = v * 10 + (c - 48);
         if (v > 9007199254740991) { digits = false; break; }
       }
-      if (!digits) { const n = Number(line.slice(pos, end)); v = Number.isFinite(n) ? n : 0; }
+      if (!digits) v = numField(line.slice(pos, end));
       const start = v;
       pos = sp < 0 ? line.length : sp + 1;
       sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
@@ -369,7 +375,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
         v = v * 10 + (c - 48);
         if (v > 9007199254740991) { digits = false; break; }
       }
-      if (!digits) { const n = Number(line.slice(pos, end)); v = Number.isFinite(n) ? n : 0; }
+      if (!digits) v = numField(line.slice(pos, end));
       const rssPages = v;
       pos = sp < 0 ? line.length : sp + 1;
       const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos));

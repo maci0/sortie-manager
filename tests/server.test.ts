@@ -838,6 +838,15 @@ test("perf samples are validated, log-only, and refuse unauthenticated or cross-
   const invertedLoad = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, load: 10 }) });
   expect(invertedLoad.status).toBe(400);
   await invertedLoad.arrayBuffer();
+  // All-zero passes the order check but never reached the load (the page refuses
+  // responseStart 0 / loadEventEnd 0 before sending): refused, not logged as instant.
+  const unreached = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ttfb: 0, domContentLoaded: 0, load: 0 }) });
+  expect(unreached.status).toBe(400);
+  await unreached.arrayBuffer();
+  // An unknown protocol is no sample, never relabelled "http" to pass as a verdict.
+  const wrongMode = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, type: "websocket" }) });
+  expect(wrongMode.status).toBe(400);
+  await wrongMode.arrayBuffer();
   // Extra fields are dropped by validation, never echoed or retained.
   const extra = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ua: "must-not-leak" }) });
   expect(extra.status).toBe(200);

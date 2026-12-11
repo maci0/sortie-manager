@@ -47,9 +47,11 @@ function acceptedEncodings(req: Request): string[] {
 function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Array {
   if (encoding === "gzip") return Bun.gzipSync(Buffer.from(bytes), { level: Math.max(0, Math.min(9, level)) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 });
   // Cached variants (level 9 from `server.ts`) build once and serve forever, so the caller's
-  // level is the floor: zstd 19 costs ~200 ms once on the 1 MB GPU chunk and saves ~22 KB
-  // (9%) on every request after. The document calls with 6 and stays at 6. Measured:
-  // entry 23,275 → 22,619 B; GPU 237,521 → 219,346 B; xterm 105,096 → 97,540 B (zstd 9→19).
+  // level is the floor: zstd 19 for those, the document's 6 stays 6. One recorded sizing
+  // (zstd 9→19, local build): entry 23,275 → 22,619 B; GPU 237,521 → 219,346 B; xterm
+  // 105,096 → 97,540 B. The input bytes are not kept in the repo, so those figures are a
+  // sizing note, not a rerunnable verdict; what tests pin is that every level round-trips
+  // byte-identically (tests/assets.test.ts).
   if (encoding === "zstd") return Bun.zstdCompressSync(Buffer.from(bytes), { level: level >= 9 ? 19 : Math.min(level, 19) });
   // Brotli has no Bun sync API; CompressionStream is async, so assetResponse avoids it on the hot path.
   return bytes;

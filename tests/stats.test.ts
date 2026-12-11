@@ -262,6 +262,16 @@ test("non-decimal and empty remote fields are malformed, not hex or zero counter
   expect(parseSample(splitFrames(fr(`${head}\nTcp: 1 42 0`)).frames[0]!, null, null)?.tcpRetrans).toBe(42);
   // An empty uptime token rejects the sample instead of reading as uptime 0.
   expect(parseSample(splitFrames("@@uptime\n 0\n@@loadavg\n0 0 0 1/1 1\n@@end\n").frames[0]!, null, null)).toBeNull();
+  // The in-place pids scan parses strictly like every other field: hex is not a counter
+  // (it reads as the malformed fallback 0, never 16), and a double space is an empty
+  // utime field, not a shift that misaligns stime/start/rss/comm.
+  const pidsOf = (pids: string) => parseSample(splitFrames(`@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@pids\n${pids}\n@@end\n`).frames[0]!, null, null)!.procs!.byPid;
+  expect([...pidsOf("0x10 5 5 1000 10 A\n11 0 0 1000 10 B").entries()]).toEqual([
+    [0, { ticks: 10, start: 1000, rssPages: 10, comm: "A" }],
+    [11, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }],
+  ]);
+  expect([...pidsOf("12  5 1000 10 A").entries()]).toEqual([[12, { ticks: 5, start: 1000, rssPages: 10, comm: "A" }]]);
+  expect([...pidsOf("12 0x10 0 1000 10 A").entries()]).toEqual([[12, { ticks: 0, start: 1000, rssPages: 10, comm: "A" }]]);
 });
 
 test("negative cpu fields, ctxt reads, and pid rows are malformed readings, never fabricated percentages or pids", () => {

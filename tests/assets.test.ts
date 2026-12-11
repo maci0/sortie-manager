@@ -105,6 +105,20 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   await listMiss.arrayBuffer();
 });
 
+test("every zstd level the server sends round-trips byte-identically", async () => {
+  // The level-9 cached path compresses at zstd 19 and the document at 6 (src/assets.ts):
+  // whichever level a caller passes, the served bytes must decode to the input exactly.
+  // A level that silently truncated or corrupted would pass a size-only check.
+  for (const level of [6, 9]) {
+    const res = await assetResponse(new Map(), new Request("http://x/", { headers: { "accept-encoding": "zstd" } }), big, CT, CC, level, key());
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBe("zstd");
+    const z = new Uint8Array(await res.arrayBuffer());
+    expect(z.length).toBeGreaterThan(0);
+    expect(new Uint8Array(Bun.zstdDecompressSync(Buffer.from(z)))).toEqual(big);
+  }
+});
+
 test("assetResponse serves small and font bodies identity (no encoding, no Vary) but still revalidates by ETag", async () => {
   const small = enc.encode("tiny");
   const r = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), small, CT, CC, 9, key());

@@ -680,11 +680,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const transfer = num(b.transfer);
       const encoded = num(b.encoded);
       const decoded = num(b.decoded);
-      const type = b.type === "cache" || b.type === "http" || b.type === "h2" || b.type === "h3" ? b.type : "http";
+      // Only the shapes the page sends count as a sample: an unknown protocol is no sample
+      // at all, never silently relabelled "http" (which would pass a wrong-mode run as a verdict).
+      if (b.type !== "cache" && b.type !== "http" && b.type !== "h2" && b.type !== "h3") return bad("perf sample needs a known transfer type");
+      const type = b.type;
       const saveData = b.saveData === true;
       // Order matters: an inverted sample (ttfb past load) is a clock that never reached
       // the work, not a fast load. Refuse it so it cannot be averaged into a verdict.
-      if (ttfb === null || domContentLoaded === null || loadMs === null || domContentLoaded < ttfb || loadMs < domContentLoaded) return bad("perf sample needs non-decreasing ttfb, domContentLoaded and load timings");
+      // Zero ttfb/load is the same non-arrival (reportLoadTiming refuses responseStart 0 /
+      // loadEventEnd 0 before sending): all-zero passes the order check yet timed nothing.
+      if (ttfb === null || domContentLoaded === null || loadMs === null || ttfb === 0 || loadMs === 0 || domContentLoaded < ttfb || loadMs < domContentLoaded) return bad("perf sample needs non-decreasing, reached ttfb, domContentLoaded and load timings");
       logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData }, undefined, ts);
       return json({ ok: true });
     }
