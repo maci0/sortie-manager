@@ -5,9 +5,10 @@
  * k0s keeps its data in /var/lib/k0s-sortie (profile_k0s.sh); nomad's client API listens on
  * 127.0.0.1:4646 (profile_nomad.sh).
  */
-import { splitFrames } from "./stats.ts";
+import { splitFrames } from "./frames.ts";
+import { SESSION_ID } from "./session.ts";
 import { headChars } from "./text.ts";
-import { requireSessionId } from "./sortie.ts";
+
 
 const LOG_TAIL_LINES = 40;
 const GIT_LOG_LINES = 15;
@@ -50,7 +51,7 @@ function scriptRunLog(id: string): string {
 
 /** The remote script for a profile; null when the profile has no panel beyond telemetry. */
 export function probeScript(profile: string, id: string): string | null {
-  requireSessionId(id);
+  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
   let body: string;
   switch (profile) {
     case "shell":

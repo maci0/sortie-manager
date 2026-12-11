@@ -29,8 +29,8 @@ machine output more than a compromised workload can be trusted not to abuse.
 | T4 | No rate limiting or quota on token-authenticated actions | browser ↔ server | High | Per-request caps exist (20 launch copies, 512 gauntlet ids, 512 KiB body, 16 parallel SSH probes), but nothing bounds repeated requests: unbounded VM launches, terminals, and telemetry streams |
 | T5 | Denial of service: unbounded queues and streams | server ↔ local `sortie`, server ↔ remote machines | Medium | `sshProbe` queues without bound (`src/server.ts`); one telemetry `sortie ssh` per watched machine id; `sortieJSON` calls may wait 10 minutes (`src/sortie.ts`) with request timeouts disabled for `/api/*` and `/metrics` |
 | T6 | Unauthenticated (cookie-free) `/metrics` discloses fleet data and triggers SSH fan-out | local process ↔ server | Medium | Intentional for Prometheus: Host check only, read-only counts (`src/server.ts`). Any local process can forge that Host header; treat `/metrics` as readable by every local user |
-| T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/sortie.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`); re-check there each pass |
-| T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown message types hold the remainder rather than forwarding unframed bytes |
+| T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/session.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/collector.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`); re-check there each pass |
+| T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown message types hold the remainder rather than forwarding unframed bytes (the page also sets `rfb.viewOnly` client-side, `web/desktop.ts`, but enforcement is server-side) |
 | T9 | Credential values in remote process lines reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values, but only in probe `processes` sections (`src/probes.ts`). Telemetry top-process `comm`, run logs, and git output are not redacted |
 | T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
 | T11 | No audit trail; the shared token makes actions unattributable | server | Low | Only startup lines and 500s reach `console` (`src/server.ts`). Launches, releases, kills, updates, and profile writes are not logged |
@@ -47,7 +47,7 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 
 | Entry point | Auth | Effect | Ref |
 |---|---|---|---|
-| `GET /`, `GET /chunk-*.js|css`, `GET /fonts/*.woff2`, `GET /xterm.css` | cookie + Host | App shell and its split bundle, precompressed with ETag/`Vary` | `src/server.ts` `buildPage`, `assetResponse` |
+| `GET /`, `GET /chunk-*.js|css`, `GET /fonts/*.woff2`, `GET /xterm.css` | cookie + Host | App shell and its split bundle, precompressed with ETag/`Vary` | `src/server.ts` `buildPage`, `src/assets.ts` `assetResponse` |
 | `GET /login?t=<token>` | token in query, Host check | Sets session cookie, redirects to `/` | `src/server.ts` |
 | `GET /novnc/(core\|vendor)/**/*.js` | cookie + Host | noVNC modules from the pinned package | `src/server.ts`, `src/desktop.ts` |
 | `GET /api/meta` | cookie + Host | Sortie schema, interval, **profiles directory path** | `src/server.ts` |
@@ -64,7 +64,7 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 | `POST /api/launch` `{spec, count}` | cookie + Host + Origin | Validated spec launched detached, 1..20 copies, 4 at a time | `src/server.ts`, `src/launch.ts`, `src/copies.ts` |
 | `PUT`/`DELETE /api/profiles/:name` | cookie + Host + Origin | Write/delete a launch script in the profiles dir | `src/profiles.ts` |
 | `GET /metrics` | **Host only, no cookie** | Merged Prometheus page; triggers fleet scrape fan-out | `src/server.ts`, `src/metrics.ts` |
-| `/ws/stats?id=` | cookie + Host + Origin | Persistent telemetry stream; one shared `sortie ssh` per machine id | `src/server.ts`, `src/stats.ts` |
+| `/ws/stats?id=` | cookie + Host + Origin | Persistent telemetry stream; one shared `sortie ssh` per machine id | `src/server.ts`, `src/collector.ts`, `src/stats.ts` |
 | `/ws/term?kind=&id=&mode=` | cookie + Host + Origin | Terminal: attach, logs, shell, components, dmesg, git show | `src/server.ts` |
 | `/ws/launch?spec=` (query JSON) | cookie + Host + Origin | Detached launch with terminal; spec validated like `POST /api/launch` | `src/server.ts`, `src/launch.ts` |
 | `/ws/desktop?id=` | cookie + Host + Origin | Raw RFB pipe to the machine's VNC server | `src/server.ts`, `src/desktop.ts` |
@@ -190,7 +190,7 @@ a new probe or parser can reintroduce.
 | Host allowlist (421), Origin allowlist for writes/WS (403), cookie for `/api`+`/ws` (401) | DNS rebinding, CSRF, unauthenticated API/WS | `denied()` in `src/server.ts` |
 | 256-bit per-start token, `timingSafeEqual`, `HttpOnly; SameSite=Strict` cookie | Token guessing, browser theft of cookie | `src/server.ts` (`main`, `/login`) |
 | Server-built argv only; launch fields enum/path/length/control checked | Flag injection from the browser | `src/launch.ts`, `src/server.ts`, `src/sortie.ts` |
-| `SESSION_ID` gate before every remote-script splice; integer pid; hex commit id | Remote shell injection | `src/sortie.ts`, `src/server.ts`, `src/probes.ts`, `src/gauntlet.ts`, `src/metrics.ts` |
+| `SESSION_ID` gate before every remote-script splice; integer pid; hex commit id | Remote shell injection | `src/session.ts`, `src/server.ts`, `src/probes.ts`, `src/gauntlet.ts`, `src/metrics.ts` |
 | Body ≤512 KiB; script ≤256 KiB, `#!` required, `0o700`, atomic rename, name regex | Oversized/traversal profile writes | `src/server.ts`, `src/profiles.ts` |
 | noVNC path allowlist, cookie required | Serving arbitrary package files | `src/desktop.ts`, `src/server.ts` |
 | `sshProbe` semaphore (16), journal/scrape/ls caches, launch copies ≤20 at 4-parallel, metrics page ≤2 MiB with 5 s curl and `pipefail` | SSH fan-out amplification | `src/server.ts`, `src/copies.ts`, `src/metrics.ts` |

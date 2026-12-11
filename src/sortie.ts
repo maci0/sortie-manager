@@ -13,8 +13,8 @@ export type SortieOk = { ok: true; data: unknown };
 export type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
 export type SortieResult = SortieOk | SortieErr;
 
-/** sortie session IDs: YYYYMMDD-HHMMSS, or legacy MMDD-HHMMSS (session.ValidID). */
-export const SESSION_ID = /^(\d{8}|\d{4})-\d{6}$/;
+// SESSION_ID lives in session.ts (a leaf every remote-script builder imports); re-exported for existing callers.
+export { SESSION_ID } from "./session.ts";
 
 /** Gate for an ID spliced into a remote shell command: only sortie's digit-and-hyphen format passes. */
 export function requireSessionId(id: string): void {

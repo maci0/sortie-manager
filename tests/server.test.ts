@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { registry, startServer } from "../src/server.ts";
+import { startServer } from "../src/server.ts";
+import { Registry } from "../src/log.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
@@ -15,7 +16,8 @@ const probe = startServer(cfg, parseSchema(schemaDoc.data), token);
 const port = probe.port;
 if (port === undefined) throw new Error("test server has no port");
 await probe.stop(true);
-const server = startServer({ ...cfg, port }, parseSchema(schemaDoc.data), token);
+const serverRegistry = new Registry();
+const server = startServer({ ...cfg, port }, parseSchema(schemaDoc.data), token, serverRegistry);
 afterAll(() => server.stop(true));
 
 const base = `http://127.0.0.1:${port}`;
@@ -314,14 +316,15 @@ test("a missing sortie binary answers spawn errors instead of crashing the serve
   const ghostPort = probe2.port;
   if (ghostPort === undefined) throw new Error("ghost server has no port");
   await probe2.stop(true);
-  const ghost = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123", port: ghostPort }, parseSchema(schemaDoc.data), token);
+  const ghostRegistry = new Registry();
+  const ghost = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123", port: ghostPort }, parseSchema(schemaDoc.data), token, ghostRegistry);
   try {
     const gbase = `http://127.0.0.1:${ghostPort}`;
     const api = await fetch(`${gbase}/api/sessions`, { headers: authed });
     expect(api.status).toBe(502);
     expect(((await api.json()) as { error: { kind: string } }).error.kind).toBe("spawn");
     const lines: string[] = [];
-    registry.renderInto(lines);
+    ghostRegistry.renderInto(lines);
     expect(lines.join("\n")).toContain('route="/api/sessions",status="5xx"');
     const closed = await new Promise<number>((resolve, reject) => {
       const ws = new WebSocket(`ws://127.0.0.1:${ghostPort}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: gbase } } as unknown as string[]);

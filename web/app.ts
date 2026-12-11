@@ -8,7 +8,7 @@ import { Activity, troubles } from "./alerts.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, presetName, savePreset, type PresetForm } from "./presets.ts";
-import type { FleetStats, RunStats } from "../src/gauntlet.ts";
+import type { FleetStats, RunStats } from "./gauntlet.ts";
 import { parseInstantMs } from "../src/time.ts";
 
 const FLEET_POLL_MS = 15_000;

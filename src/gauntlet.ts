@@ -3,8 +3,8 @@
  * If its env file sets GAUNTLET_HOME or XDG_STATE_HOME, report the override and skip the read.
  * Reviews record outcome and tokens only at completion, so journal rates exclude live token ticks.
  */
-import { requireSessionId } from "./sortie.ts";
-import { splitFrames } from "./stats.ts";
+import { splitFrames } from "./frames.ts";
+import { SESSION_ID } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 import { parseInstantMs } from "./time.ts";
 
@@ -21,7 +21,7 @@ const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFin
  * any env file key that moves gauntlet's state root.
  */
 export function journalScript(id: string): string {
-  requireSessionId(id);
+  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
   return [
     "echo @@now; date -u +%s;",
     `echo @@moved; grep -E '^(GAUNTLET_HOME|XDG_STATE_HOME)=.' ~/.sortie/${id}/env 2>/dev/null | cut -d= -f1;`,

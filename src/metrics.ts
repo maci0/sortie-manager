@@ -2,7 +2,7 @@
  * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
  * labels and merge pages by metric family, as Prometheus exposition requires.
  */
-import { requireSessionId } from "./sortie.ts";
+import { SESSION_ID } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 /** gauntlet's scrape port when the run's env file sets none (the OpenTelemetry Prometheus exporter default). */
@@ -17,7 +17,7 @@ const SCRAPE_TIMEOUT_S = 5;
  * or the default. pipefail rejects refused, failed or oversized transfers, including partial pages.
  */
 export function scrapeScript(id: string): string {
-  requireSessionId(id);
+  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
   // Name bash: `set -o pipefail` is not POSIX (dash rejects it and nothing runs).
   return `bash -c 'set -o pipefail; p=$(sed -n "s/^OTEL_EXPORTER_PROMETHEUS_PORT=//p" ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d " \\t"); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; curl -fsS --max-time ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" | head -c ${MAX_PAGE_BYTES}'`;
 }

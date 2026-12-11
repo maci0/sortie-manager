@@ -3,6 +3,11 @@
  * A new Grok VM connection costs ~4 s, ruling out per-sample SSH. Each sample
  * contains `@@name` sections and ends with `@@end`.
  */
+import type { Sections } from "./frames.ts";
+
+// splitFrames/Sections live in frames.ts (every probe/journal parser shares them); re-exported for existing callers.
+export { splitFrames } from "./frames.ts";
+export type { Sections };
 
 /** Processes kept per sample, busiest first. */
 const TOP_PROCESSES = 8;
@@ -58,38 +63,6 @@ export function collectorScript(intervalS: number): string {
     `echo @@pids; cat /proc/[0-9]*/stat 2>/dev/null | awk '${PID_FILTER}'; fi;`,
     `n=$((n + 1)); echo @@end; sleep ${intervalS}; done`,
   ].join(" ");
-}
-
-export type Sections = Map<string, string[]>;
-
-export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
-  // Normalize CRLF pairs only: a lone CR is content (progress overwrites), not a line break.
-  buf = buf.replaceAll("\r\n", "\n");
-  const frames: Sections[] = [];
-  let start = 0;
-  for (;;) {
-    const end = buf.indexOf("@@end\n", start);
-    if (end < 0) break;
-    const sections: Sections = new Map();
-    let cur: string[] | undefined;
-    // Walk lines in place: slicing the frame and splitting again copies every sample.
-    let pos = start;
-    while (pos < end) {
-      const nl = buf.indexOf("\n", pos);
-      const lineEnd = nl < 0 || nl > end ? end : nl;
-      const line = buf.slice(pos, lineEnd);
-      if (line.startsWith("@@")) {
-        cur = [];
-        sections.set(line.slice(2).trim(), cur);
-      } else if (cur && line !== "") {
-        cur.push(line);
-      }
-      pos = lineEnd + 1;
-    }
-    frames.push(sections);
-    start = end + "@@end\n".length;
-  }
-  return { frames, rest: buf.slice(start) };
 }
 
 export type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };

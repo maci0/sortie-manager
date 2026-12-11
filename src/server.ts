@@ -1,7 +1,8 @@
-import type { Server, ServerWebSocket, Subprocess } from "bun";
+import type { Server, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { assetResponse, IMMUTABLE_CC, NOVNC_CC } from "./assets.ts";
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
@@ -11,22 +12,19 @@ import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
-import { parseSchema, SESSION_ID, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
-import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
+import { parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
+import { SESSION_ID } from "./session.ts";
+import { Collector, componentsScript, type StatsData } from "./collector.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, logLine, Registry, requestId, routeOf, withRequestId } from "./log.ts";
 
 const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
-/** Restart delay for failed telemetry streams with active watchers. */
-const STATS_RETRY_MS = 5_000;
 /** Upper bound on one ssh probe; the remote scripts' own curls carry shorter deadlines. */
 const SSH_PROBE_TIMEOUT_MS = 60_000;
 /** Kept output per probe. The scrape script caps its page at 2 MB remotely; a journal's 5,000 tail events are the largest answer. */
 const SSH_STDOUT_KEEP_BYTES = 8 * 1024 * 1024;
 const STDERR_KEEP = 2048;
-/** A telemetry frame with no `@@end` yet may hold at most this much split tail; past it the stream is not the collector's and is dropped. */
-const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
 const MAX_DIM = 1000;
@@ -58,47 +56,16 @@ const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
  */
 export let registry = new Registry();
 
-/** One `sortie ssh` spawn that failed to start (binary missing): an answer the page can still show. */
-function spawnFail(e: unknown): { out: string; err: string; code: number; spawn: true } {
-  return { out: "", err: String(e), code: -1, spawn: true };
+/**
+ * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can still show.
+ * The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
+ * machine that is down from a binary that is missing (see the /api/gauntlet handler).
+ */
+function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: number; spawn: true } {
+  return { out: "", err: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, code: -1, spawn: true };
 }
 
-/** Precompressed variants of one asset, built once and served per encoding. Cached assets compress at level 9; the document at 6. Owned by `startServer`: keys are asset names, but a second server must not inherit another's variants. */
-type Encoded = { etag: string; byEncoding: Map<string, Uint8Array> };
-/** Above this, compression pays for its CPU; below it, the handshake costs more than the bytes saved. */
-const COMPRESS_MIN_BYTES = 1024;
-const IMMUTABLE_CC = "public, max-age=31536000, immutable";
-const NOVNC_CC = "public, max-age=31536000";
-/** Content hash for the ETag, so a changed file revalidates instead of serving stale bytes. */
-function etagOf(bytes: Uint8Array): string {
-  return `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
-}
-/** The encodings the client accepts, best first: zstd, then br, then gzip. Width and quality defaults apply. */
-function acceptedEncodings(req: Request): string[] {
-  const header = req.headers.get("accept-encoding") ?? "";
-  const offered: [string, number][] = [];
-  for (const part of header.split(",")) {
-    const [name, ...params] = part.trim().split(";");
-    const n = (name ?? "").trim().toLowerCase();
-    if (n !== "zstd" && n !== "br" && n !== "gzip") continue;
-    let q = 1;
-    for (const param of params) {
-      const [k, v] = param.split("=").map((s) => s.trim());
-      if (k?.toLowerCase() === "q") q = Number(v);
-    }
-    if (Number.isFinite(q) && q > 0) offered.push([n, q]);
-  }
-  const rank: Record<string, number> = { zstd: 3, br: 2, gzip: 1 };
-  return offered.sort((a, b) => b[1] - a[1] || (rank[b[0]] ?? 0) - (rank[a[0]] ?? 0)).map(([n]) => n);
-}
-function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Array {
-  if (encoding === "gzip") return Bun.gzipSync(Buffer.from(bytes), { level: Math.max(0, Math.min(9, level)) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 });
-  if (encoding === "zstd") return Bun.zstdCompressSync(Buffer.from(bytes), { level: Math.min(level, 19) });
-  // Brotli has no Bun sync API; CompressionStream is async, so server code avoids it on the hot path (see assetResponse).
-  return bytes;
-}
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
-type StatsData = { kind: "stats"; id: string };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe"> };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -175,121 +142,6 @@ async function body(req: Request): Promise<unknown> {
     throw new LaunchError("request body is not JSON");
   }
 }
-
-/** All browsers watching a machine share one `sortie ssh` telemetry stream. */
-class Collector {
-  readonly subs = new Set<ServerWebSocket<WSData>>();
-  info: Info | null = null;
-  last: Metrics | null = null;
-  private prev: Sample | null = null;
-  private proc: Subprocess<"ignore", "pipe", "pipe"> | null = null;
-  private retry: Timer | null = null;
-  private stopped = false;
-
-  constructor(
-    private readonly cfg: Config,
-    readonly id: string,
-  ) {}
-
-  private send(msg: unknown) {
-    const s = JSON.stringify(msg);
-    for (const ws of [...this.subs]) {
-      try {
-        ws.send(s);
-      } catch {
-        this.subs.delete(ws);
-      }
-    }
-  }
-
-  start() {
-    // One live stream per machine: a retry must not overlap a running proc, or two
-    // readers race on prev/info/last and the orphaned proc is never tracked or killed.
-    if (this.proc) return;
-    if (this.retry) {
-      clearTimeout(this.retry);
-      this.retry = null;
-    }
-    this.stopped = false;
-    let proc: Subprocess<"ignore", "pipe", "pipe">;
-    try {
-      proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS)], {
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-        ...GROUP_SPAWN,
-      });
-    } catch (e) {
-      // A spawn failure must not crash open(), which has already registered the watcher.
-      logLine("error", "telemetry spawn failed", { id: this.id, ...errFields(e) });
-      this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${(e as Error).message}`, retryMs: STATS_RETRY_MS });
-      if (this.subs.size && !this.stopped) this.retry = setTimeout(() => this.subs.size && this.start(), STATS_RETRY_MS);
-      return;
-    }
-    this.proc = proc;
-    this.prev = null;
-    let stderr = "";
-    void (async () => {
-      try {
-        for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) stderr = tailChars(stderr + chunk, STDERR_KEEP);
-      } catch (e) {
-        // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
-        if (this.proc === proc) console.error(`sortie-manager: telemetry stderr for ${this.id}:`, e);
-      }
-    })();
-    void (async () => {
-      let buf = "";
-      try {
-        for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
-          if (this.proc !== proc) return; // superseded or stopped: a stale stream must not overwrite fresh state
-          const { frames, rest } = splitFrames(buf + chunk);
-          // A stream that never frames (a login banner, a hung ssh) must not buffer without bound.
-          buf = rest.length > FRAME_TAIL_KEEP ? rest.slice(-FRAME_TAIL_KEEP) : rest;
-          for (const f of frames) {
-            const info = parseInfo(f);
-            if (info) {
-              this.info = info;
-              this.send({ t: "info", info });
-              continue;
-            }
-            const sample = parseSample(f, this.prev, this.info?.pageKiB ?? null);
-            if (!sample) continue;
-            this.last = toMetrics(sample, this.prev);
-            this.prev = sample;
-            this.send({ t: "m", m: this.last });
-          }
-        }
-      } catch (e) {
-        // A stream torn down by stop() (or superseded) is expected; the exited path below decides whether to retry.
-        if (this.proc === proc) console.error(`sortie-manager: telemetry stream for ${this.id}:`, e);
-      }
-      const code = await proc.exited;
-      if (this.stopped) return;
-      // Only the stream that still owns the collector may schedule the retry; a superseded
-      // one must not clear the current proc. The dead proc is detached before the wait so
-      // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
-      if (this.proc === proc) this.proc = null;
-      else return;
-      const tail = lastLines(stderr, 3);
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: tail.slice(-STDERR_KEEP) || null });
-      this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
-      if (this.retry) clearTimeout(this.retry);
-      this.retry = setTimeout(() => {
-        this.retry = null;
-        if (this.subs.size && !this.stopped) this.start();
-      }, STATS_RETRY_MS);
-    })();
-  }
-
-  stop() {
-    this.stopped = true;
-    if (this.retry) clearTimeout(this.retry);
-    this.retry = null;
-    if (this.proc) killGroup(this.proc);
-    this.proc = null;
-  }
-}
-
 /** Terminal tabs supply only the kind. The server builds every argv. */
 function termArgv(kind: string, id: string, mode: string | null): string[] | null {
   switch (kind) {
@@ -316,11 +168,6 @@ function termArgv(kind: string, id: string, mode: string | null): string[] | nul
  * a running gauntlet loop hot-reloads the new binary at its next review boundary.
  * Both always run; the exit status is non-zero when either failed.
  */
-function componentsScript(id: string, check: boolean): string {
-  const c = check ? " --check" : "";
-  const d = `~/.sortie/${id}/bin`;
-  return `${d}/gauntlet update${c}; g=$?; ${d}/microagent update${c} && exit $g`;
-}
 
 /**
  * The built document and its chunks by file name. Built once at startup so the first request pays nothing.
@@ -394,8 +241,7 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
   return { html: rewrite(raw.get("index.html")!), assets };
 }
 
-export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
-  const reg = new Registry();
+export function startServer(cfg: Config, schema: Schema, token: string, reg: Registry = new Registry()): Server<WSData> {
   registry = reg;
   // Cache lifetimes and token-rate spans measure elapsed time, so the default clock is monotonic:
   // a wall-clock step (NTP, suspend, manual fix) would stretch a 45 s journal TTL by the step, or void it.
@@ -423,7 +269,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       } catch (e) {
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         reg.sshEnd("spawn", (performance.now() - started) / 1000);
-        return spawnFail(e);
+        return spawnFail(cfg, e);
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
@@ -575,54 +421,6 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     return render(page) + self.join("\n") + (self.length ? "\n" : "");
   }
 
-  const encodedCache = new Map<string, Encoded>();
-  /** One asset's precompressed variants; brotli is compressed once on first ask (its API is async) and then cached. */
-  async function encoded(key: string, bytes: Uint8Array, level: number): Promise<Encoded> {
-    const hit = encodedCache.get(key);
-    if (hit) return hit;
-    const byEncoding = new Map<string, Uint8Array>([["identity", bytes]]);
-    for (const enc of ["gzip", "zstd"]) {
-      try {
-        byEncoding.set(enc, compress(bytes, enc, level));
-      } catch {
-        // Unsupported here: identity is still correct.
-      }
-    }
-    try {
-      const cs = new CompressionStream("brotli" as CompressionFormat); // @types/web has no brotli, Bun does
-      const w = cs.writable.getWriter();
-      void w.write(bytes as BufferSource);
-      void w.close();
-      byEncoding.set("br", new Uint8Array(await new Response(cs.readable).arrayBuffer()));
-    } catch {
-      // No brotli here: gzip and zstd still cover the clients that accept them.
-    }
-    const entry: Encoded = { etag: etagOf(bytes), byEncoding };
-    encodedCache.set(key, entry);
-    return entry;
-  }
-
-  /** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets, 6 for the document. */
-  async function assetResponse(req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
-    const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !contentType.startsWith("font/");
-    const entry = compressible ? await encoded(key, bytes, level) : null;
-    const headers = new Headers({ "content-type": contentType, "cache-control": cacheControl });
-    if (compressible) headers.set("vary", "Accept-Encoding");
-    if (entry) headers.set("etag", entry.etag);
-    if (req.headers.get("if-none-match") === entry?.etag && entry) return new Response(null, { status: 304, headers });
-    if (entry) {
-      for (const enc of acceptedEncodings(req)) {
-        const bodyBytes = entry.byEncoding.get(enc);
-        if (bodyBytes) {
-          headers.set("content-encoding", enc);
-          return new Response(Buffer.from(bodyBytes), { headers });
-        }
-      }
-      return new Response(Buffer.from(entry.byEncoding.get("identity")!), { headers });
-    }
-    return new Response(Buffer.from(bytes), { headers });
-  }
-
   /** B612 latin woff2 from the pinned @fontsource packages; the file name is the version of the bytes, so it caches forever. */
   const FONTS: Record<string, string> = {
     "/fonts/b612-latin-400-normal.woff2": "b612-latin-400-normal.woff2",
@@ -718,9 +516,12 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
       const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
-      // A missing sortie binary is not a per-machine answer: when every probe failed to spawn, say so as 502.
-      if (ids.length > 0 && runs.every((r) => "error" in r && "spawn" in r && r.spawn) && scrapesForIds.every((s) => !s.ok && s.spawn)) {
-        return json({ error: { kind: "spawn", message: `cannot run ${cfg.sortie}` } }, 502);
+      // A missing sortie binary is not a per-machine answer: when every journal probe failed to spawn, say so as 502.
+      // The spawn error already names the binary (`cannot run <sortie>: …`); fall back to the bare form if it ever does not.
+      const spawnRun = runs.find((r): r is { error: string; spawn: true } => "error" in r && r.spawn === true);
+      if (ids.length > 0 && runs.every((r) => "error" in r && r.spawn) && scrapesForIds.every((s) => !s.ok && s.spawn)) {
+        const spawnError = spawnRun && "error" in spawnRun && spawnRun.error.startsWith("cannot run ") ? spawnRun.error : `cannot run ${cfg.sortie}`;
+        return json({ error: { kind: "spawn", message: spawnError } }, 502);
       }
       const machines: Record<string, (RunStats & { live: number | null }) | { error: string }> = {};
       ids.forEach((x, i) => {
