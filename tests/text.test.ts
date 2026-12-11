@@ -117,6 +117,28 @@ test("utf8 truncation never leaves a partial grapheme at the byte cut", () => {
   expect(truncateUtf8(flag + "x", 4)).toBe(""); // one regional indicator alone is not a flag
 });
 
+test("windowed cuts match full segmentation on regional-indicator runs past the window", () => {
+  // RI pairing counts parity from the run start: a window starting mid-run flips
+  // every later pairing, so a cut deep in the window can land on a phantom flag
+  // boundary (a bare regional indicator) or drop a real one. Both cuts must agree
+  // with segmenting the whole string, at every cut in a long run.
+  const flag = "\u{1F1FA}\u{1F1F8}";
+  const run = flag.repeat(3000);
+  expect(tailChars(run, 2)).toBe("");
+  expect(tailChars(run, 3)).toBe("");
+  expect(tailChars(run, 4)).toBe(flag);
+  expect(tailChars(run, 6)).toBe(flag);
+  expect(tailChars(run, 11)).toBe(flag + flag);
+  expect(headChars(run, 11997)).toBe(flag.repeat(2999));
+  expect(headChars(run, 11998)).toBe(flag.repeat(2999));
+  expect(headChars(run, 11999)).toBe(flag.repeat(2999));
+  expect(headChars(run, 12000)).toBe(run);
+  // A run offset by one code point flips the pairing parity the window must respect.
+  const odd = "x" + run;
+  expect(tailChars(odd, 2)).toBe("");
+  expect(tailChars(odd, 6)).toBe(flag);
+});
+
 test("tail cuts never start with a lone low surrogate or a bare combining mark", () => {
   const splitPair = "x" + "\u{1f600}" + "y".repeat(499); // a raw slice(-500) starts at the low half
   expect(tailChars(splitPair, 500)).toBe("y".repeat(499));

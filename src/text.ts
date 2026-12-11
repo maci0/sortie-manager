@@ -38,10 +38,11 @@ export function replaceLoneSurrogates(s: string): string {
 
 /**
  * Window starting `margin` before `at`, aligned to a code-point boundary (never
- * inside a surrogate pair). Grapheme segmentation needs the preceding context
- * only for clusters spanning the cut; a margin larger than any cluster that can
- * span it keeps the boundaries identical to segmenting the whole string, while
- * the scan stays O(margin) instead of O(s.length) on an 8 MB probe tail.
+ * inside a surrogate pair). Segmenting only this window is the fast path: it
+ * matches segmenting the whole string except when a cluster spans the cut or a
+ * context-sensitive start (regional indicator, ZWJ) flips later pairings; the
+ * callers escalate to a full re-segment in those cases. Ordinary text keeps the
+ * scan at O(margin) instead of O(s.length) on an 8 MB probe tail.
  */
 function windowStart(s: string, at: number, margin: number): number {
   const start = Math.max(0, at - margin);
@@ -50,6 +51,24 @@ function windowStart(s: string, at: number, margin: number): number {
 }
 
 const WINDOW = 4096;
+
+/**
+ * Whether a regional indicator or ZWJ sits within two code units of `at`. Those
+ * are the only context-sensitive grapheme rules whose effect reaches past the
+ * window's first segments: RI pairing (GB12/13) counts parity from the run
+ * start, so a mid-run window start flips every later pairing in the window,
+ * flag boundaries included; ZWJ joining (GB11) needs the cluster before it.
+ * Near a window start both force a full re-segment (see headBound/tailBound);
+ * ordinary text never carries them there and keeps the bounded scan.
+ */
+function contextSensitiveNear(s: string, at: number): boolean {
+  for (let i = Math.max(0, at - 2); i < Math.min(s.length, at + 2); i++) {
+    const cp = s.codePointAt(i);
+    if (cp === 0x200d || (cp !== undefined && cp >= 0x1f1e6 && cp <= 0x1f1ff)) return true;
+    if (cp !== undefined && cp > 0xffff) i++; // skip the low half of an astral character
+  }
+  return false;
+}
 
 /** Largest grapheme boundary at or before `end`, so `s.slice(0, bound)` splits no cluster or pair. */
 function headBound(s: string, end: number): number {
@@ -67,10 +86,11 @@ function headBound(s: string, end: number): number {
   // Escalate when the cut's containing segment is one of the window's first two
   // (a mid-cluster window start segments a ZWJ fragment first).
   let segN = 0;
+  const riskyStart = from > 0 && contextSensitiveNear(s, from);
   for (const { index, segment } of graphemes.segment(s.slice(from, Math.min(s.length, end + WINDOW)))) {
     const idx = from + index;
     if (end < idx + segment.length) {
-      if (segN <= 1 && from > 0) {
+      if ((segN <= 1 || riskyStart) && from > 0) {
         let bound = from;
         for (const seg of graphemes.segment(s)) {
           if (end < seg.index + seg.segment.length) return seg.index;
@@ -80,7 +100,14 @@ function headBound(s: string, end: number): number {
       }
       return idx; // the cut lands inside this cluster: drop it whole
     }
-    if (end === idx + segment.length) return end;
+    if (end === idx + segment.length) {
+      if (!riskyStart) return end;
+      for (const seg of graphemes.segment(s)) {
+        if (end < seg.index + seg.segment.length) return seg.index;
+        if (end === seg.index + seg.segment.length) return end;
+      }
+      return end;
+    }
     segN++;
   }
   return end;
@@ -96,11 +123,13 @@ function tailBound(s: string, start: number): number {
   }
   const from = windowStart(s, start, WINDOW);
   let segN = 0;
+  const riskyStart = from > 0 && contextSensitiveNear(s, from);
   for (const { index, segment } of graphemes.segment(s.slice(from))) {
     const idx = from + index;
     if (start < idx + segment.length) {
-      // Same >WINDOW-cluster escalation as headBound (first two segments: see there).
-      if (segN <= 1 && from > 0) {
+      // Same >WINDOW-cluster escalation as headBound (first two segments: see there),
+      // plus the RI/ZWJ context-sensitive start: its flips reach the cut segment.
+      if ((segN <= 1 || riskyStart) && from > 0) {
         for (const seg of graphemes.segment(s)) {
           if (start < seg.index + seg.segment.length) return start <= seg.index ? seg.index : seg.index + seg.segment.length;
         }

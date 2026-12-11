@@ -178,6 +178,30 @@ test("logLine replaces lone surrogates but keeps valid astral pairs", () => {
   expect(o.stderr).toBe("x\uFFFDy");
 });
 
+test("histogram buckets match the per-bucket scan at every bound and between them", () => {
+  // The binary-search suffix bump (45cd2b2) claims the same counts as scanning every
+  // bound. Pin it against that scan, at each bound's exact value and just either side:
+  // an off-by-one search (`<` for `<=`) only shows at exact bounds.
+  const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
+  const samples = [0, ...BUCKETS.flatMap((b) => [b * 0.999999, b, b * 1.000001]), 31, 1e6];
+  const ref = BUCKETS.map((bound) => samples.filter((s) => s <= bound).length);
+  const r = new Registry();
+  for (const s of samples) {
+    r.observeHttp("/api/sessions", 200, s);
+    r.sshEnd("ok", s, "journal");
+  }
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  BUCKETS.forEach((bound, i) => {
+    expect(text).toContain(`sortie_manager_http_request_duration_seconds_bucket{route="/api/sessions",le="${bound}"} ${ref[i]}`);
+    expect(text).toContain(`sortie_manager_ssh_probe_duration_seconds_bucket{kind="journal",le="${bound}"} ${ref[i]}`);
+  });
+  expect(text).toContain(`sortie_manager_http_request_duration_seconds_count{route="/api/sessions"} ${samples.length}`);
+  expect(text).toContain(`sortie_manager_ssh_probe_duration_seconds_count{kind="journal"} ${samples.length}`);
+  expect(text).toContain(`sortie_manager_ssh_probe_duration_seconds_sum{kind="journal"} ${Number(samples.reduce((a, b) => a + b, 0).toFixed(6))}`);
+});
+
 test("a refused probe counts once under its kind and never touches in-flight", () => {
   const r = new Registry();
   r.sshStart("journal");
@@ -187,6 +211,9 @@ test("a refused probe counts once under its kind and never touches in-flight", (
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
+  // A refusal is no duration sample: 0 s would read as an instant probe in the
+  // fastest bucket, so a queue-full storm would mask itself in the histogram.
+  expect(text).not.toContain("sortie_manager_ssh_probe_duration_seconds");
   expect(text).toContain(`sortie_manager_ssh_probes_total{kind="journal",outcome="error"} 1`);
   expect(text).not.toContain(`kind="other"`);
   expect(text).toContain("sortie_manager_ssh_probes_in_flight 1");

@@ -158,9 +158,9 @@ export class Registry {
     this.sshOutcome(k0, outcome, seconds);
   }
 
-  /** Counts a probe that never started (queue-full refusal): no in-flight decrement for a start that never happened. */
+  /** Counts a probe that never started (queue-full refusal): no in-flight decrement for a start that never happened, and no duration sample: 0 s would land in the fastest bucket and a refusal storm would read as a fleet of instant probes. The counter still moves; `NaN` is the existing no-sample sentinel in `sshOutcome`. */
   sshRefused(kind = "other"): void {
-    this.sshOutcome(sshKind(kind), "error", 0);
+    this.sshOutcome(sshKind(kind), "error", NaN);
   }
 
   private sshOutcome(k: string, outcome: string, seconds: number): void {
