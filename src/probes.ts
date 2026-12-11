@@ -37,12 +37,23 @@ const TAILSCALE_STATUS = [
   '"$ts" ${sock:+--socket="$sock"} status --json 2>&1 | head -c ' + TAILSCALE_JSON_BYTES + " | tr -d '\\n'; echo;",
   "fi;",
 ].join(" ");
-/** Credential flag and value, identified by flag name (`--auth-token X`, `--api-key=X`, `--token "a b"`). */
+/**
+ * Credential shapes in a command text, identified by name: a secret-bearing flag
+ * (`--auth-token X`, `--api-key=X`, `--token "a b"`), a bare `name=value` assignment
+ * (`TOKEN=x cmd`), and an `Authorization: Bearer/Basic` header value. The flag
+ * alternation names the secret words a CLI might use; generic `key` subsumes the
+ * compound credential-key spellings (`apikey`, `private-key`, `access_key_id`).
+ */
 const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(=|\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_ASSIGN = /\b([\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)=("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)(\S+)/gi;
 
-/** Redact credential flag values before displaying process command lines. */
+/** Redact credential values before displaying process command lines and run logs. */
 export function redact(line: string): string {
-  return line.replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`);
+  return line
+    .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
+    .replace(SECRET_ASSIGN, (_m, name: string) => `${name}=[redacted]`)
+    .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`);
 }
 
 function scriptRunLog(id: string): string {

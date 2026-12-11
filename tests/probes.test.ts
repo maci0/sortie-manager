@@ -159,6 +159,25 @@ test("a lone surrogate in remote text is replacement-char data, never a wire hal
   expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual(["line with \uFFFD lone"]);
 });
 
+test("credential assignments and authorization headers are redacted too", () => {
+  const out = [
+    "@@runlog",
+    "TOKEN=abc123 wave done",
+    "curl -H Authorization: Bearer abc123 https://x",
+    "wave --apikey=abc123 --private-key abc123 done",
+    "@@end",
+    "",
+  ].join("\n");
+  const cards = parseProbe("gauntlet", out);
+  const runlog = cards.find((c) => c.title === "Run log");
+  expect(runlog?.kind === "lines" ? runlog.lines : []).toEqual([
+    "TOKEN=[redacted] wave done",
+    "curl -H Authorization: Bearer [redacted] https://x",
+    "wave --apikey=[redacted] --private-key [redacted] done",
+  ]);
+  expect(JSON.stringify(cards)).not.toContain("abc123");
+});
+
 test("quoted credential values are redacted whole, not just their first word", () => {
   const out = '@@runlog\nwave --token "abc def" done\nwave --api-key=\'x y z\' done\n@@end\n';
   const cards = parseProbe("gauntlet", out);
