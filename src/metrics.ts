@@ -25,8 +25,8 @@ export function scrapeScript(id: string): string {
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);
 /** Suffixes a histogram or summary family's samples carry beyond the family name. */
 const FAMILY_SUFFIXES = ["_bucket", "_sum", "_count", "_total", "_created"];
-const SAMPLE = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{(?:\s*[a-zA-Z_][a-zA-Z0-9_]*="(?:[^"\\\n]|\\.)*"\s*,?)*\s*\})?\s+(\S+)(\s+-?\d+)?$/;
-const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
+const SAMPLE = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{(?:\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*"(?:[^"\\\n]|\\.)*"\s*,?)*\s*\})?\s+(\S+)(\s+-?\d+)?$/;
+const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
 /** Prometheus sample value (float, ±Inf or NaN). */
 const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
 
