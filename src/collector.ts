@@ -154,6 +154,12 @@ export class Collector {
           // A stream that never frames (a login banner, a hung ssh) must not buffer without bound.
           buf = rest.length > FRAME_TAIL_KEEP ? tailChars(rest, FRAME_TAIL_KEEP) : rest;
           for (const f of frames) {
+            // send() can stop() this collector re-entrantly on its last dead subscriber,
+            // and a stop followed by a fresh start() (a new watcher on the parked collector)
+            // supersedes this proc mid-chunk: a stale frame must not resurrect cleared
+            // state or replay into the new stream's senders. The chunk-top check alone
+            // cannot see a stop that happens between frames of one chunk.
+            if (this.proc !== proc) return;
             const info = parseInfo(f);
             if (info) {
               this.info = info;

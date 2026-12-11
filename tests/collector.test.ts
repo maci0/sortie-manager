@@ -209,3 +209,29 @@ test("Collector kills a stream that stalls without samples and reports down", as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Collector does not resurrect state from the next frame of a chunk whose send stopped it", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-dead-mid-chunk");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const payload = join(dir, "payload");
+  writeFileSync(payload, ["@@info","@@ostype","Linux","@@osrelease","6.12","@@arch","x86_64","@@hostname","vm-1","@@cpuinfo","processor\t: 0","@@os-release",'PRETTY_NAME="Ubuntu 24.04"',"@@smaps","KernelPageSize:        4 kB","@@end","@@uptime","100.00 9000.00","@@loadavg","1.00 1.00 1.00 1/1 1","@@end",""].join("\n"));
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\ncat " + payload + "\nsleep 60\n", { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  c.subs.add({ send: () => { throw new Error("dead socket"); } });
+  try {
+    c.start();
+    const deadline = Date.now() + 5_000;
+    while (c.subs.size > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(c.subs.size).toBe(0);
+    await new Promise((r) => setTimeout(r, 200));
+    expect((c as unknown as { proc: unknown }).proc).toBeNull();
+    expect(c.info).toBeNull();
+    expect(c.last).toBeNull();
+  } finally {
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
