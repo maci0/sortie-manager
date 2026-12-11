@@ -948,7 +948,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // page bundle are not requests in that sense and stay unlogged.
       const started = now();
       const rid = requestId(req.headers, cfg.requestId);
-      const url = new URL(req.url);
+      let url: URL;
+      try {
+        url = new URL(req.url);
+      } catch {
+        // Bun hands a malformed-Host request target through as a bare path, which `new URL`
+        // rejects: an escaping exception here would reach Bun's stack-trace page (no security
+        // headers, internal paths). Answer it like any other bad Host instead.
+        return bad("unexpected Host header", 421);
+      }
       const route = routeOf(url.pathname);
       const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics";
       const finish = (res: Response): Response => {

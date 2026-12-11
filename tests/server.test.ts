@@ -72,6 +72,22 @@ test("the API refuses a missing cookie, a foreign Host and a cross-origin write"
   expect(cross.status).toBe(403);
 });
 
+test("a malformed Host gets a header-carrying 421, not Bun's stack-trace page", async () => {
+  // Raw socket: fetch will not send a Host Bun parses as a bare-path target, which is the input that used to throw at `new URL(req.url)`.
+  const { connect } = await import("node:net");
+  const raw = await new Promise<string>((resolve) => {
+    const s = connect(port, "127.0.0.1", () => s.write(`GET /api/meta HTTP/1.1\r\nHost: 127.0.0.1:${port}@evil\r\nCookie: sortie_manager=${token}\r\nConnection: close\r\n\r\n`));
+    let d = "";
+    s.on("data", (c) => (d += c));
+    s.on("end", () => resolve(d));
+    s.on("error", () => resolve(d));
+    setTimeout(() => { s.destroy(); resolve(d); }, 2000);
+  });
+  expect(raw).toContain("421");
+  expect(raw.toLowerCase()).toContain("content-security-policy");
+  expect(raw).not.toContain("DevErrorPage");
+});
+
 test("sessions pass sortie's JSON through; meta comes from sortie schema", async () => {
   const r = await fetch(`${base}/api/sessions`, { headers: authed });
   expect(r.status).toBe(200);

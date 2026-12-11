@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseProbe, probeScript } from "../src/probes.ts";
+import { parseProbe, probeScript, redact } from "../src/probes.ts";
 import { parseSortieError } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
 
@@ -184,6 +184,18 @@ test("credential assignments and authorization headers are redacted too", () => 
     "wave --apikey=[redacted] --private-key [redacted] done",
   ]);
   expect(JSON.stringify(cards)).not.toContain("abc123");
+});
+
+test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordinary text is not", () => {
+  expect(redact("Bearer abc.def")).toBe("Bearer [redacted]");
+  expect(redact("Authorization: Token abc123")).toBe("Authorization: Token [redacted]");
+  expect(redact("Authorization: abc123")).toBe("Authorization: [redacted]");
+  expect(redact("password: hunter2 rest")).toBe("password: [redacted] rest");
+  expect(redact("x-api-key: secret123")).toBe("x-api-key: [redacted]");
+  expect(redact("curl -u admin:hunter2 https://internal/")).toBe("curl -u admin:[redacted] https://internal/");
+  expect(redact("https://user:pass@host/path")).toBe("https://user:[redacted]@host/path");
+  expect(redact("the authorize endpoint returned 200")).toBe("the authorize endpoint returned 200");
+  expect(redact("time: 12:30 meeting")).toBe("time: 12:30 meeting");
 });
 
 test("quoted credential values are redacted whole, not just their first word", () => {

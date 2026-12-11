@@ -46,14 +46,28 @@ const TAILSCALE_STATUS = [
  */
 const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(=|\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 const SECRET_ASSIGN = /\b([\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)=("[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)(\S+)/gi;
+const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). */
+const SECRET_BARE_HEADER = /\b(Authorization\s*:\s+)(?!(?:Bearer|Basic|Token)\s)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_COLON = /\b([\w-]*(?:token|secret|password|passwd|api[-_]?key|credential)[\w-]*\s*:\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** A bare `Bearer <value>` with no header name in front of it. */
+const SECRET_BEARER = /\b(Bearer\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** Password in a URL authority (`scheme://user:pass@host`): the password is the only credential-shaped part. */
+const SECRET_URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/gi;
+/** `curl -u user:pass`: only the password half is a credential. */
+const SECRET_CURL_USER = /(\s-u\s+)([^\s:]+):(\S+)/g;
 
 /** Redact credential values before displaying process command lines and run logs. */
 export function redact(line: string): string {
   return line
+    .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
     .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
     .replace(SECRET_ASSIGN, (_m, name: string) => `${name}=[redacted]`)
-    .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`);
+    .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_BARE_HEADER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_BEARER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_CURL_USER, (_m, flag: string, user: string) => `${flag}${user}:[redacted]`);
 }
 
 function scriptRunLog(id: string): string {
