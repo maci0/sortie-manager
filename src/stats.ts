@@ -99,7 +99,8 @@ export type Sample = {
   procsTotal: number | null;
   cpu: CpuTimes | null;
   cores: CpuTimes[];
-  ctxt: number;
+  /** Null when the ctxt read was malformed (negative/non-numeric): the rate is missing, never fabricated from 0. */
+  ctxt: number | null;
   mem: Record<string, number>;
   oomKills: number | null;
   /** `bad` is errors plus drops, both directions. */
@@ -174,10 +175,13 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
   return rows;
 }
 
-function cpuTimes(fields: string[]): CpuTimes {
+function cpuTimes(fields: string[]): CpuTimes | null {
   // user nice system idle iowait irq softirq steal (guest time is already inside user/nice)
   // Non-numeric or overflowing fields count as 0: a malformed counter must not poison rates with NaN or Infinity.
   const [user = 0, nice = 0, system = 0, idle = 0, iowait = 0, irq = 0, softirq = 0, steal = 0] = fields.map((x) => numField(x));
+  // Counters are non-negative: a negative field is malformed, so the CPU read is missing
+  // this sample — busy = total - idle would otherwise exceed total and clamp to a fabricated 100%.
+  if ([user, nice, system, idle, iowait, irq, softirq, steal].some((v) => v < 0)) return null;
   const total = user + nice + system + idle + iowait + irq + softirq + steal;
   return { busy: total - idle - iowait, total, iowait, steal };
 }
@@ -220,7 +224,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     procsTotal: Number.isFinite(totalN) && totalN >= 0 ? totalN : null,
     cpu: null,
     cores: [],
-    ctxt: 0,
+    ctxt: null,
     mem: Object.create(null),
     oomKills: null,
     net: new Map(),
@@ -244,8 +248,13 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   for (const line of s.get("stat") ?? []) {
     const f = line.split(/\s+/);
     if (f[0] === "cpu") sample.cpu = cpuTimes(f.slice(1));
-    else if (/^cpu\d+$/.test(f[0] ?? "")) sample.cores.push(cpuTimes(f.slice(1)));
-    else if (f[0] === "ctxt") sample.ctxt = numField(f[1]);
+    else if (/^cpu\d+$/.test(f[0] ?? "")) {
+      const core = cpuTimes(f.slice(1));
+      if (core) sample.cores.push(core);
+    } else if (f[0] === "ctxt") {
+      const v = numField(f[1], NaN);
+      sample.ctxt = Number.isFinite(v) && v >= 0 ? v : null;
+    }
   }
   for (const line of s.get("meminfo") ?? []) {
     const m = line.match(/^(\w+(?:\(\w+\))?):\s+(\d+)/);
@@ -323,6 +332,10 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       const rssPages = Number.isFinite(n) ? n : 0;
       pos = sp < 0 ? line.length : sp + 1;
       const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos));
+      // The pid is the row's identity (the kill guard trusts it): a negative, fractional, or
+      // unsafe pid is a malformed row, dropped — never shown in `top` as a killable pid.
+      // Negative ticks/RSS stay: `busiest` already skips ticks below base and clamps RSS share.
+      if (!Number.isSafeInteger(pid) || pid < 0) continue;
       byPid.set(pid, { ticks, start, rssPages, comm });
     }
     sample.procs = { at: sample.uptime, byPid };
@@ -415,7 +428,7 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
       const cd = cpuDelta(c, prev?.cores[i]);
       return cd ? pct(cd.busy, cd.total) : null;
     }),
-    ctxtPerS: prev ? rate(cur.ctxt, prev.ctxt, dt) : null,
+    ctxtPerS: prev && cur.ctxt !== null && prev.ctxt !== null ? rate(cur.ctxt, prev.ctxt, dt) : null,
     memTotalKiB: total,
     memUsedKiB: total !== null && avail !== null && Number.isFinite(total - avail) && total - avail >= 0 ? total - avail : null,
     memCachedKiB: m.Cached ?? null,

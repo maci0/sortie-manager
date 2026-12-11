@@ -1026,7 +1026,7 @@ async function refreshGauntlet() {
   const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
   setStatus("totals-note", `${note}${f.truncated ? "; a long journal counts only its newest reviews" : ""}`, failedMachines.length ? "bad" : "");
   $("totals-list").replaceChildren(
-    kpi(tok(f.tokens), "tokens", `${f.tokens ? Math.min(100, Math.round((f.thinking / f.tokens) * 100)) : 0}% thinking`),
+    kpi(tok(f.tokens), "tokens", `${f.tokens && Number.isFinite(f.thinking / f.tokens) ? Math.min(100, Math.round((f.thinking / f.tokens) * 100)) : 0}% thinking`),
     kpi(String(f.reviews), "reviews done", outcomes(f)),
     kpi(String(f.inFlight), "in flight"),
     kpi(linesChanged(f), "lines changed"),

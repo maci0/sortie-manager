@@ -103,6 +103,18 @@ test("journalScript splices only a valid session id: injection shapes are refuse
   expect(journalScript("20261211-122115")).toContain("~/.sortie/20261211-122115/env");
 });
 
+test("fleet aggregate clamps crafted negative and fractional counts instead of summing them onto the wire", () => {
+  const crafted = {
+    started: null, reviews: 1.9, ok: -2, failed: 0, timeouts: 0, skipped: 0, other: 0, inFlight: -1,
+    tokens: -500, thinking: -10, tokPerS: -1.5, tokPerAgentS: -2.5, linesAdded: -3, linesRemoved: 2.9,
+    byAgent: { a: { reviews: -2, tokens: -100 } }, truncated: false,
+  } as unknown as RunStats;
+  const f = aggregate([crafted]);
+  expect([f.reviews, f.ok, f.inFlight, f.tokens, f.thinking, f.tokPerS]).toEqual([1, 0, 0, 0, 0, 0]);
+  expect([f.linesAdded, f.linesRemoved]).toEqual([0, 2]);
+  expect(f.byAgent.a).toEqual({ reviews: 0, tokens: 0 });
+});
+
 // The journal script runs in the machine's login shell (here bash, HOME as the machine's home).
 async function probeJournal(lines: string[], envFile: string | null) {
   const id = "20261211-122115";

@@ -264,6 +264,26 @@ test("non-decimal and empty remote fields are malformed, not hex or zero counter
   expect(parseSample(splitFrames("@@uptime\n 0\n@@loadavg\n0 0 0 1/1 1\n@@end\n").frames[0]!, null, null)).toBeNull();
 });
 
+test("negative cpu fields, ctxt reads, and pid rows are malformed readings, never fabricated percentages or pids", () => {
+  const fr = (up: string, cpu: string, ctxt: string, pids: string) =>
+    `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${cpu}\nctxt ${ctxt}\n@@pids\n${pids}\n@@end\n`;
+  const a = parseSample(splitFrames(fr("100", "cpu 0 0 0 0 0 0 0 0", "0", "7 0 0 5 good")).frames[0]!, null, null)!;
+  // Negative idle would make busy exceed total and clamp to a fabricated 100%: the read is missing instead.
+  const b = parseSample(splitFrames(fr("102", "cpu 200 0 0 -100 0 0 0 0", "-50", "7 100 0 5 good")).frames[0]!, a, null)!;
+  expect(b.cpu).toBeNull();
+  expect(toMetrics(b, a).cpuPct).toBeNull();
+  expect(b.ctxt).toBeNull();
+  expect(toMetrics(b, a).ctxtPerS).toBeNull();
+  // A later good ctxt still rates against the last good value only when both sides measured it.
+  const c = parseSample(splitFrames(fr("104", "cpu 300 0 0 200 0 0 0 0", "1000", "7 200 0 5 good")).frames[0]!, b, null)!;
+  expect(toMetrics(c, b).ctxtPerS).toBeNull(); // prev side unmeasured: no rate across the gap
+  const d = parseSample(splitFrames(fr("106", "cpu 400 0 0 300 0 0 0 0", "2000", "7 300 0 5 good")).frames[0]!, c, null)!;
+  expect(toMetrics(d, c).ctxtPerS).toBe(500);
+  // Negative, fractional, and unsafe pids never reach `top` as killable rows.
+  const e = parseSample(splitFrames(fr("108", "cpu 500 0 0 400 0 0 0 0", "3000", "-1 100 0 5 evil\n7.5 100 0 5 frac\n1e21 100 0 5 huge\n7 400 0 5 good")).frames[0]!, d, null)!;
+  expect(e.top.map((r) => r.pid)).toEqual([7]);
+});
+
 test("a df mount point containing a space is kept whole", () => {
   const spaced = first.replace("6% /\n", "6% /mnt/my disk\n");
   const s = parseSample(splitFrames(spaced).frames[0]!, null, 4)!;

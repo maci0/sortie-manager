@@ -203,18 +203,25 @@ export function aggregate(runs: RunStats[]): FleetStats {
   };
   for (const r of runs) {
     f.truncated ||= r.truncated;
-    for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] += finiteNum(r[k]);
-    if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + r.linesAdded;
-    if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + r.linesRemoved;
+    // `count`/`intCount`, not `finiteNum`: a crafted record's negative or fractional
+    // counts must not sum into negative (or fractional) fleet totals on the wire.
+    // `tokPerS` is a rate, so it keeps its fraction; every count floors like parseJournal's.
+    for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking"] as const) f[k] += intCount(r[k]);
+    f.tokPerS += count(r.tokPerS);
+    if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + Math.max(0, Math.floor(r.linesAdded));
+    if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + Math.max(0, Math.floor(r.linesRemoved));
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
       const t = (f.byAgent[replaceLoneSurrogates(agent.normalize("NFC"))] ??= { reviews: 0, tokens: 0 });
-      t.reviews += finiteNum(a?.reviews);
-      t.tokens += finiteNum(a?.tokens);
+      t.reviews += intCount(a?.reviews);
+      t.tokens += intCount(a?.tokens);
     }
   }
   for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] = fin(f[k]);
   if (f.linesAdded !== null) f.linesAdded = fin(f.linesAdded);
   if (f.linesRemoved !== null) f.linesRemoved = fin(f.linesRemoved);
-  for (const a of Object.values(f.byAgent)) a.tokens = fin(a.tokens);
+  for (const a of Object.values(f.byAgent)) {
+    a.reviews = fin(Math.max(0, Math.floor(a.reviews)));
+    a.tokens = fin(a.tokens);
+  }
   return f;
 }
