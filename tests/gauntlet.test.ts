@@ -89,3 +89,9 @@ test("an env file that moves gauntlet's state is an error, not an empty run", as
   const r = await probeJournal([ev({ ev: "run_start", ts: iso(3600) })], "OTEL_EXPORTER_OTLP_ENDPOINT=http://x\nGAUNTLET_HOME=/srv/g\n");
   expect(r).toEqual({ error: "the run's env file sets GAUNTLET_HOME, which moves gauntlet's journal from ~/.local/state/gauntlet; not read" });
 });
+
+test("a string in a numeric journal field cannot corrupt the totals", () => {
+  const line = ev({ ev: "review_end", ts: iso(60), review: "r", agent: "a", attempt: "2", status: "ok", tokens: "999", thinking: "5", ins: "7", del: 1, elapsed_s: "10" });
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${line}\n@@end\n`) as RunStats;
+  expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved, s.tokPerAgentS]).toEqual([0, 0, null, 1, null]);
+});

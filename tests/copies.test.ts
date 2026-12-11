@@ -43,3 +43,17 @@ test("a missing sortie binary is a per-call result, not a throw, so every copy s
   expect(results).toHaveLength(3);
   expect(results.every((r) => !r.ok && r.kind === "spawn" && r.exitCode === -1)).toBe(true);
 });
+
+test("bounded starts no new copy after the first failure and throws it", async () => {
+  const started: number[] = [];
+  await expect(
+    bounded(6, 2, async (i) => {
+      started.push(i);
+      await new Promise((r) => setTimeout(r, i === 0 ? 1 : 30));
+      if (i === 0) throw new Error("boom0");
+      return i;
+    }),
+  ).rejects.toThrow("boom0");
+  // Copy 1 was already in flight when copy 0 failed; copies 2..5 must never start.
+  expect(started).toEqual([0, 1]);
+});

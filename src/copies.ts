@@ -15,13 +15,24 @@ export function copyCount(v: unknown): number {
   return v;
 }
 
-/** Runs `run` for 0..count-1, at most `parallel` at once; results keep copy order. */
+/** Runs `run` for 0..count-1, at most `parallel` at once; results keep copy order. On the first failure no new copy starts and that failure throws; copies already running finish in the background. */
 export async function bounded<T>(count: number, parallel: number, run: (i: number) => Promise<T>): Promise<T[]> {
   const out: T[] = [];
   let next = 0;
+  let failed = false;
   await Promise.all(
     Array.from({ length: Math.min(parallel, count) }, async () => {
-      for (let i = next++; i < count; i = next++) out[i] = await run(i);
+      for (;;) {
+        if (failed) return;
+        const i = next++;
+        if (i >= count) return;
+        try {
+          out[i] = await run(i);
+        } catch (e) {
+          failed = true;
+          throw e;
+        }
+      }
     }),
   );
   return out;

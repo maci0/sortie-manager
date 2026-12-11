@@ -104,24 +104,15 @@ export function render(page: Page): string {
 export function counterSum(text: string, name: string, where: Record<string, string>): number | null {
   let sum: number | null = null;
   const pairs = Object.entries(where);
-  // Only lines naming the counter can match; skip the full label parse for the rest of the page.
-  const prefix = `${name}{`;
-  for (let at = text.indexOf(prefix); at >= 0; at = text.indexOf(prefix, at + prefix.length)) {
-    const end = text.indexOf("\n", at);
-    const line = text.slice(at, end < 0 ? undefined : end);
+  // Match the name only at a line start, so a longer metric name ending in `name` cannot match.
+  for (const line of text.split("\n")) {
     const s = parseSample(line);
-    if (s?.name !== name || !pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
+    if (!s || s.name !== name) continue;
+    if (s.labels.length === 0 && !pairs.length) {
+      // A sample with no label block (`name 5`) also matches an empty `where`.
+    } else if (!pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
     const v = Number(s.value);
     if (Number.isFinite(v)) sum = (sum ?? 0) + v;
-  }
-  if (!pairs.length) {
-    // A sample with no label block (`name 5`) also matches an empty `where`.
-    for (const line of text.split("\n")) {
-      if (!line.startsWith(`${name} `) && !line.startsWith(`${name}\t`)) continue;
-      const s = parseSample(line);
-      const v = s ? Number(s.value) : NaN;
-      if (s?.name === name && Number.isFinite(v)) sum = (sum ?? 0) + v;
-    }
   }
   return sum;
 }
@@ -134,6 +125,7 @@ export type Reading = { at: number; tokens: number };
  * (gauntlet re-executed itself). Null until the readings span `spanMs`.
  */
 export function ratePerS(r: Reading[], spanMs: number): number | null {
+  if (!(spanMs > 0)) return null;
   const last = r.at(-1);
   if (!last) return null;
   const from = r.findLastIndex((x) => last.at - x.at >= spanMs);

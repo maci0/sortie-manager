@@ -1125,7 +1125,9 @@ async function openLaunch() {
   // The last launch's choices come back, so launching the next machine of a batch is one click.
   let last: Record<string, string> = {};
   try {
-    last = JSON.parse(storeGet(LAUNCH_KEY) ?? "{}") as Record<string, string>;
+    const parsed: unknown = JSON.parse(storeGet(LAUNCH_KEY) ?? "{}");
+    // Only an object is a remembered launch; "null" or a scalar reads as none below.
+    if (typeof parsed === "object" && parsed !== null) last = parsed as Record<string, string>;
   } catch {
     // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here
   }

@@ -127,3 +127,8 @@ test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", 
     rmSync(home, { recursive: true });
   }
 });
+
+test("counterSum matches the full metric name at a line start, not a longer name ending in it", () => {
+  expect(counterSum('x_gauntlet_tokens_total{gauntlet_token_type="output"} 999\n', "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBeNull();
+  expect(ratePerS([{ at: 1000, tokens: 10 }], 0)).toBeNull();
+});

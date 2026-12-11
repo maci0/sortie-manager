@@ -43,7 +43,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
       timeout: CALL_TIMEOUT_MS,
     });
   } catch (e) {
-    return { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${(e as Error).message}`, exitCode: -1 };
+    return { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
   }
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(proc.stdout).text(),
@@ -79,9 +79,13 @@ function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
  * --profile` lists the same profiles.
  */
 export function parseSchema(doc: unknown): Schema {
+  // Narrow once at the boundary: a non-object document or a non-array `commands` is a malformed
+  // schema, not a TypeError from dereferencing it.
+  if (typeof doc !== "object" || doc === null) throw new Error("sortie schema: no version");
   const d = doc as SchemaDoc;
   if (typeof d.version !== "string") throw new Error("sortie schema: no version");
-  const has = (name: string) => d.commands?.some((c) => c.name === name) === true;
+  if (!Array.isArray(d.commands)) d.commands = [];
+  const has = (name: string) => d.commands?.some((c) => c !== null && typeof c === "object" && c.name === name) === true;
   if (has("run")) return { version: d.version, launch: "run", profiles: enumOf(d, "doctor", "--profile"), backends: enumOf(d, "run", "--backend") };
   if (has("up")) return { version: d.version, launch: "up", profiles: enumOf(d, "up", "--profile"), backends: enumOf(d, "up", "--backend") };
   throw new Error("sortie schema: no run or up command");

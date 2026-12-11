@@ -666,6 +666,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         } catch {
           return; // malformed frame from the page: nothing to type
         }
+        if (typeof m !== "object" || m === null) return; // a JSON scalar carries no command; reading .t would throw
         if (m.t === "i" && typeof m.d === "string") d.proc.terminal.write(m.d);
         else if (m.t === "r") d.proc.terminal.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
       },

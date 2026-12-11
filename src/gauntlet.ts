@@ -108,7 +108,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       continue; // a line cut by tail or a concurrent write
     }
     const key = `${e.dir}|${e.loop}|${e.review}`;
-    const attempt = e.attempt ?? 1;
+    const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
     if (e.ev === "run_start") {
       st.started ??= e.ts ?? null;
     } else if (e.ev === "review_start") {
@@ -121,15 +121,17 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       else if (e.status === "timeout") st.timeouts++;
       else if (e.status === "skipped") st.skipped++;
       else st.other++;
-      const t = e.tokens ?? 0;
+      // A string in a numeric field would concatenate into the totals; only finite numbers count.
+      const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+      const t = num(e.tokens);
       st.tokens += t;
-      st.thinking += e.thinking ?? 0;
-      if (t > 0 && (e.elapsed_s ?? 0) > 0) {
+      st.thinking += num(e.thinking);
+      if (t > 0 && num(e.elapsed_s) > 0) {
         tokensTimed += t;
-        agentSeconds += e.elapsed_s ?? 0;
+        agentSeconds += num(e.elapsed_s);
       }
-      if (e.ins !== undefined) st.linesAdded = (st.linesAdded ?? 0) + e.ins;
-      if (e.del !== undefined) st.linesRemoved = (st.linesRemoved ?? 0) + e.del;
+      if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + e.ins;
+      if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + e.del;
       const a = (st.byAgent[e.agent ?? "unknown"] ??= { reviews: 0, tokens: 0 });
       a.reviews++;
       a.tokens += t;
