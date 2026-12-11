@@ -37,10 +37,15 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
   const found = await Promise.all(
     files.map(async (f) => {
       try {
+        // Only a regular file is a profile: a directory, FIFO or device named *.sh must be
+        // skipped, never read (a FIFO read blocks forever; a directory read throws). `stat`
+        // follows symlinks, so a symlink to a regular script still lists as before.
+        const st = await stat(join(dir, f));
+        if (!st.isFile()) return null;
         // Cap before reading: `saveProfile` refuses scripts over MAX_SCRIPT_BYTES, so a larger
         // file on disk was never saved through here — skip it instead of buffering it whole
         // (and decoding past the cap) on every list.
-        if ((await stat(join(dir, f))).size > MAX_SCRIPT_BYTES) return null;
+        if (st.size > MAX_SCRIPT_BYTES) return null;
         // Explicit UTF-8 with fatal decoding below: a script written as latin-1 or with torn
         // bytes must be skipped as unreadable, not served with silent U+FFFD replacements that
         // change the script sortie would run. A BOM-led script is unreadable for the same reason
