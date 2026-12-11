@@ -1,3 +1,11 @@
+# Pin locale, timezone and timestamp base so builds and tests do not depend on host env.
+export LC_ALL := C
+export TZ := UTC
+export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+# Sole bun version source is packageManager in package.json. Fail before installing with any other bun.
+BUN_VERSION := $(shell bun --version 2>/dev/null)
+PINNED_BUN := $(shell python3 -c "import json;print(json.load(open('package.json'))['packageManager'].split('@')[1])" 2>/dev/null)
+
 .PHONY: help install run check test test-one typecheck validate demo shellcheck
 
 help:
@@ -13,6 +21,7 @@ help:
 	  'make shellcheck  bash -n scripts/demo-sortie tests/fixtures/fake-sortie'
 
 install:
+	@test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "install: need bun $(PINNED_BUN) (packageManager), found '$(BUN_VERSION)'; see .tool-versions" >&2; exit 2; }
 	bun install --frozen-lockfile
 
 run:
@@ -37,4 +46,4 @@ demo:
 	SORTIE_MANAGER_SORTIE=$(CURDIR)/scripts/demo-sortie bun start
 
 shellcheck:
-	bash -n scripts/demo-sortie tests/fixtures/fake-sortie
+	bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie

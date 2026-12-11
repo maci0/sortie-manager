@@ -8,10 +8,10 @@ With the sortie CLI, six gauntlet VMs mean six terminals, `watch sortie ls` and 
 
 ## Run it
 
-Needs [bun](https://bun.sh) and `sortie` on `PATH`.
+Needs `bun` 1.4.5 ([bun](https://bun.sh); `packageManager` in package.json, `.tool-versions` for mise/asdf, `make install` refuses any other version) and `sortie` on `PATH`.
 
 ```sh
-bun install --frozen-lockfile
+make install         # bun install --frozen-lockfile, after the version check
 bun start
 ```
 

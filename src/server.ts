@@ -59,7 +59,7 @@ const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
 export let registry = new Registry();
 
 /** One `sortie ssh` spawn that failed to start (binary missing): an answer the page can still show. */
-function spawnFail(e: unknown): { out: string; err: string; code: number; spawn: boolean } {
+function spawnFail(e: unknown): { out: string; err: string; code: number; spawn: true } {
   return { out: "", err: String(e), code: -1, spawn: true };
 }
 
@@ -322,7 +322,17 @@ function componentsScript(id: string, check: boolean): string {
   return `${d}/gauntlet update${c}; g=$?; ${d}/microagent update${c} && exit $g`;
 }
 
-/** The built document and its chunks by file name. Built once at startup so the first request pays nothing. */
+/**
+ * The built document and its chunks by file name. Built once at startup so the first request pays nothing.
+ *
+ * Bun's chunk hash is not a content hash: the same source built from a different
+ * directory gets different chunk names (verified by building from two paths and
+ * diffing: contents equal modulo the embedded names). Rename every chunk to
+ * `chunk-<sha256(canonical content)[:8]>.<ext>`, where canonical content has every
+ * chunk reference (file name or bare hash in the preload table) replaced by one
+ * placeholder, so names depend only on source content. Two chunks with identical
+ * canonical content get one name; their final contents are then also identical.
+ */
 async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Array> }> {
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, "..", "web", "index.html")],
@@ -331,25 +341,57 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
     splitting: true,
   });
   if (!result.success) throw new Error(`page build failed: ${result.logs.map((l) => l.message).join("; ")}`);
-  const assets = new Map<string, Uint8Array>();
-  let html = "";
   const fontFiles: Record<number, string> = { 21160: "b612-latin-400-normal.woff2", 13244: "b612-latin-700-normal.woff2", 19048: "b612-mono-latin-400-normal.woff2" };
+  const raw = new Map<string, string>();
   for (const out of result.outputs) {
     const name = out.path.split("/").pop()!;
-    if (name === "index.html") html = await out.text();
-    else if (name.endsWith(".css")) {
+    let text = await out.text();
+    if (name.endsWith(".css")) {
       // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
-      let css = await out.text();
-      css = css.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (m, b64: string) => {
+      text = text.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (m, b64: string) => {
         const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
         const file = fontFiles[Math.ceil((b64.length * 3) / 4) - padding];
         return file ? `url(/fonts/${file})` : m;
       });
-      assets.set(name, new TextEncoder().encode(css));
-    } else assets.set(name, new Uint8Array(await out.arrayBuffer()));
+    }
+    raw.set(name, text);
   }
-  if (!html) throw new Error("page build produced no index.html");
-  return { html, assets };
+  if (!raw.has("index.html")) throw new Error("page build produced no index.html");
+  const REF = "__REF__";
+  const hash8 = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 8);
+  const bareHash = (name: string) => name.match(/-([a-z0-9]+)\./)?.[1];
+  const canonical = (text: string): string => {
+    let t = text;
+    for (const name of raw.keys()) t = t.split(name).join(REF);
+    for (const name of raw.keys()) {
+      const h = bareHash(name);
+      if (h) t = t.split(`"${h}"`).join(`"${REF}"`);
+    }
+    return t;
+  };
+  const names = new Map<string, string>([["index.html", "index.html"]]);
+  for (const name of raw.keys()) {
+    if (name === "index.html") continue;
+    names.set(name, `chunk-${hash8(canonical(raw.get(name)!))}.${name.split(".").pop()}`);
+  }
+  if (new Set(names.values()).size !== names.size) throw new Error("page build produced colliding chunk names");
+  const rewrite = (text: string): string => {
+    let t = text;
+    // Longest names first, so a shorter name can never be a prefix the split eats first.
+    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length)) t = t.split(name).join(names.get(name)!);
+    for (const name of raw.keys()) {
+      const from = bareHash(name);
+      const to = names.get(name) === name ? undefined : bareHash(names.get(name)!);
+      if (from && to && from !== to) t = t.split(`"${from}"`).join(`"${to}"`);
+    }
+    return t;
+  };
+  const assets = new Map<string, Uint8Array>();
+  for (const name of raw.keys()) {
+    if (name === "index.html") continue;
+    assets.set(names.get(name)!, new TextEncoder().encode(rewrite(raw.get(name)!)));
+  }
+  return { html: rewrite(raw.get("index.html")!), assets };
 }
 
 export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
@@ -418,7 +460,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       // A missing sortie binary must not poison the cache for the TTL (sshProbe never rejects): evict this entry so the next ask retries at once.
       if (spawn && journals.get(id)?.answer === answer) journals.delete(id);
       const error = lastLines(err, 1) || `journal probe exited ${code}`;
-      return code === -1 ? { error, spawn: true } : { error };
+      return spawn ? { error, spawn: true } : { error };
     })();
     const entry = { at: now(), answer };
     journals.set(id, entry);
@@ -462,7 +504,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         // ask retries instead of serving the failure for the scrape TTL.
         if (scrapes.get(id)?.answer === answer) scrapes.delete(id);
         const error = lastLines(err, 1) || `metrics scrape exited ${code}`;
-        return code === -1 ? { ok: false, error, spawn: true } : { ok: false, error };
+        return spawn ? { ok: false, error, spawn: true } : { ok: false, error };
       }
       return { ok: true, text: out };
     })();
@@ -675,7 +717,11 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     if (m === "GET" && p.join("/") === "gauntlet") {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
-      const [runs] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
+      const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
+      // A missing sortie binary is not a per-machine answer: when every probe failed to spawn, say so as 502.
+      if (ids.length > 0 && runs.every((r) => "error" in r && "spawn" in r && r.spawn) && scrapesForIds.every((s) => !s.ok && s.spawn)) {
+        return json({ error: { kind: "spawn", message: `cannot run ${cfg.sortie}` } }, 502);
+      }
       const machines: Record<string, (RunStats & { live: number | null }) | { error: string }> = {};
       ids.forEach((x, i) => {
         const r = runs[i] ?? { error: "no answer" };
