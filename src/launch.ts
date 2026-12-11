@@ -67,16 +67,23 @@ function existing(name: string, path: string | undefined, kind: "dir" | "file"):
   // and vice versa): try the value as given, then both NFC and NFD, and return the form that
   // exists so the cwd handed to spawn is the path the OS can open. statSync is byte-exact on
   // Linux and APFS is NFD-storing, so an NFC input for an NFD-on-disk dir only opens via NFD.
+  let denied: unknown;
   for (const candidate of [path, path.normalize("NFC"), path.normalize("NFD")]) {
     let st;
     try {
       st = statSync(candidate);
-    } catch {
+    } catch (e) {
+      // A missing entry is "does not exist"; a permission failure on an existing
+      // path (EACCES/EPERM, ENOTDIR past a file) is not: naming it missing sends
+      // the operator to recreate a directory that is really unreadable.
+      const code = typeof e === "object" && e !== null && "code" in e ? (e as { code?: unknown }).code : undefined;
+      if (code !== "ENOENT") denied = e;
       continue;
     }
     if (kind === "dir" ? !st.isDirectory() : !st.isFile()) throw new LaunchError(`${name} is not a ${kind === "dir" ? "directory" : "file"}: ${path}`);
     return candidate;
   }
+  if (denied !== undefined) throw new LaunchError(`${name} cannot be checked: ${path}: ${denied instanceof Error ? denied.message : String(denied)}`);
   throw new LaunchError(`${name} does not exist: ${path}`);
 }
 

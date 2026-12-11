@@ -120,3 +120,11 @@ test("preflight seeds from the launch choice and the selected machine", () => {
   expect(html).toContain('id="doctor-close-top"');
   expect(app).toContain("picked?.dir");
 });
+
+test("api() timeout covers the body read, not only the headers", () => {
+  const fn = app.slice(app.indexOf("async function api"), app.indexOf("function storeGet"));
+  // Clearing the timer at headers would let a body stalled mid-transfer hang the
+  // poll forever; the arm must survive `await res.json()` and clear after it.
+  expect(fn.indexOf("await res.json()")).toBeGreaterThan(fn.indexOf("await fetch"));
+  expect(fn.lastIndexOf("clearTimeout(timer)")).toBeGreaterThan(fn.indexOf("await res.json()"));
+});

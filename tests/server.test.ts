@@ -272,6 +272,12 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   // The credential arrives in the fragment and is posted back same-origin; no query token is printed anywhere.
   expect(html).toContain("location.hash");
   expect(html).toContain('"/login"');
+  // A wedged login POST fails as a network error naming the retry, not "Signing
+  // in…" forever; a refusal keeps the expired-link text, and a failed fragment
+  // strip is named instead of leaving the token in the address bar silently.
+  expect(html).toContain("AbortController");
+  expect(html).toContain("Could not reach sortie-manager to sign in");
+  expect(html).toContain("Could not clear the sign-in token from the address bar");
   // The sign-in page carries the app's tokens, not the browser defaults.
   expect(html).toContain("#0a1424");
   expect(html).toContain('"B612"');
@@ -574,7 +580,7 @@ test("a body that is not valid UTF-8, or carries a BOM, is refused instead of si
   const bad = new Uint8Array([0x7b, 0x22, 0x61, 0x22, 0x3a, 0x22, 0xff, 0x22, 0x7d]);
   const r1 = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: bad });
   expect(r1.status).toBe(400);
-  expect(((await r1.json()) as { error: { message: string } }).error.message).toBe("request body is not valid UTF-8");
+  expect(((await r1.json()) as { error: { message: string } }).error.message).toContain("request body is not valid UTF-8:");
   const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(JSON.stringify({ script: "#!\n" }))]);
   const r2 = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: bom });
   expect(r2.status).toBe(400);

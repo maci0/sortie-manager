@@ -165,17 +165,29 @@ h1 span { color: #8fa4bf; font-weight: 400; }
 (function () {
   var t = "";
   try { t = decodeURIComponent((location.hash || "").slice(1)); } catch (e) { t = (location.hash || "").slice(1); }
-  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  // Clear the fragment token from the address bar before it can be copied or
+  // left in history; a strip failure leaves a credential in the URL, so it is
+  // named in the status line instead of swallowed.
+  try { history.replaceState(null, "", location.pathname); } catch (e) {
+    var st = document.getElementById("signin-status");
+    if (st) st.textContent = "Could not clear the sign-in token from the address bar. Close this tab and use a fresh startup link.";
+    return;
+  }
   if (!t) { document.getElementById("signin-status").textContent = "Open the link sortie-manager printed at startup."; return; }
+  // Bounded like every /api call: a wedged server must fail as a network error
+  // naming the retry, not hang on "Signing in…" forever or misname the refusal.
+  var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  if (ctl) setTimeout(function () { ctl.abort(); }, 15000);
   fetch("/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ t: t })
+    body: JSON.stringify({ t: t }),
+    signal: ctl ? ctl.signal : undefined
   }).then(function (r) {
     if (r.redirected || r.ok) { location.href = "/"; return; }
     document.getElementById("signin-status").textContent = "That sign-in link has expired or was mistyped. Use the link printed at startup, or restart sortie-manager and use its new link.";
   }).catch(function () {
-    document.getElementById("signin-status").textContent = "That sign-in link has expired or was mistyped. Use the link printed at startup, or restart sortie-manager and use its new link.";
+    document.getElementById("signin-status").textContent = "Could not reach sortie-manager to sign in. Check that it is still running, then open its startup link again.";
   });
 })();
 </script>
@@ -258,7 +270,13 @@ export function wsDesktopSend(ws: BoundWs & { data: DesktopData }, data: Uint8Ar
   let queued: number;
   try {
     queued = ws.sendBinary(data);
-  } catch {
+  } catch (e) {
+    // A throwing send is the same dead-reader fact as a stall (the peer is gone
+    // or its buffer is wedged): tear down through the stall path instead of
+    // resolving as delivered, which would loop-read frames into a dead socket
+    // while the stream reads healthy.
+    logLine("warn", "desktop socket send failed, ending stream", { ...ridField(), id: d.id, ...errFields(e) });
+    onStall();
     return Promise.resolve();
   }
   if (queued >= 0) return Promise.resolve();
@@ -315,16 +333,16 @@ async function body(req: Request): Promise<unknown> {
       }
       try {
         text += decoder.decode(value, { stream: true });
-      } catch {
+      } catch (e) {
         await reader.cancel().catch(() => {});
-        throw new LaunchError("request body is not valid UTF-8");
+        throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
       }
     }
     try {
       text += decoder.decode();
-    } catch {
+    } catch (e) {
       await reader.cancel().catch(() => {});
-      throw new LaunchError("request body is not valid UTF-8");
+      throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
     }
   } finally {
     try {
@@ -339,8 +357,8 @@ async function body(req: Request): Promise<unknown> {
     // A literal `null` body names no fields: hand back the empty object every
     // route's missing-field guard already answers, never a null to dereference.
     return (JSON.parse(text) as unknown) ?? {};
-  } catch {
-    throw new LaunchError("request body is not JSON");
+  } catch (e) {
+    throw new LaunchError(`request body is not JSON: ${errMessage(e)}`);
   }
 }
 export type ManagerServer = Server<WSData> & { stopAll(): void };
@@ -1548,7 +1566,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           logLine("warn", "terminal input frame is not JSON, dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
           return; // malformed frame from the page: nothing to type
         }
-        if (typeof m !== "object" || m === null) return; // a JSON scalar carries no command; reading .t would throw
+        if (typeof m !== "object" || m === null) {
+          // A JSON scalar carries no command; reading .t would throw. Logged like
+          // the non-JSON arm above: a page sending scalars is desynced, invisibly
+          // otherwise (the same frame in web/term.ts warns).
+          logLine("warn", "terminal input frame is not an object, dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), frame: tailChars(msg, 100) });
+          return;
+        }
         // A write/resize to a just-exited terminal must not throw out of message()
         // (Bun logs it uncaught): the exited path owns closing the socket, so a
         // failure here is the same expected-close noise as the desktop write above.

@@ -246,6 +246,10 @@ also change this file in the same commit (enforced by
   `make validate` instead of `bun` directly so prerequisite gates
   (`check-bun`/`check-deps`/`check-vnu`) cannot be skipped by drift.
 
+### Fixed
+
+- **Error paths that swallowed or misnamed failures:** the browser `api()` timeout now covers the response-body read, not only headers, so a body stalled mid-transfer fails as a network error instead of hanging the poll; the bare login page bounds its sign-in post (15 s), names a network failure as unreachable (not an expired link), and refuses to sign in when the token cannot be cleared from the address bar; a throwing desktop socket send logs and tears the stream down through the stall path instead of resolving as delivered; a launch `dir`/`profileFile`/`envFile` that cannot be stat-ed for permission reasons is refused as "cannot be checked" with the cause instead of "does not exist"; request-body UTF-8/JSON refusals carry the underlying parse cause; a scalar terminal frame logs like the non-JSON arm instead of dropping silently.
+
 ### Security fixes
 
 - Desktop delivery is backpressured and a stalled reader is torn down after

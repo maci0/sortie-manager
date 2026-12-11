@@ -64,11 +64,11 @@ test("wsDesktopSend resolves at once and never stalls when the socket is already
   expect(stalled).toBe(0);
 });
 
-test("wsDesktopSend swallows a throwing send as the normal peer-gone end", async () => {
+test("wsDesktopSend tears down through the stall path on a throwing send (logged, not delivered)", async () => {
   const ws = fakeWs(() => { throw new Error("peer gone"); });
   let stalled = false;
   await wsDesktopSend(ws, new Uint8Array([1]), () => { stalled = true; });
-  expect(stalled).toBe(false);
+  expect(stalled).toBe(true);
   expect(ws.data.resumeDesktop).toBeUndefined();
 });
 

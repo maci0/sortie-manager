@@ -125,13 +125,16 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     clearTimeout(timer);
     throw new ApiError(`${path}: ${errMessage(e)}`, "network");
   }
-  clearTimeout(timer);
   let body: T & { error?: { kind: string; message: string } };
   try {
+    // The timer stays armed across the body read: headers already arrived, but a
+    // server wedged mid-body would otherwise hang the poll forever unbounded.
     body = (await res.json()) as typeof body;
   } catch (e) {
+    clearTimeout(timer);
     throw new ApiError(`${path}: HTTP ${res.status} with no JSON body (${(e as Error).message})`, "protocol");
   }
+  clearTimeout(timer);
   // A JSON scalar/null body ("null", "42") parses fine but is not the envelope every
   // caller reads fields off: name it here instead of a TypeError downstream.
   if (typeof body !== "object" || body === null) throw new ApiError(`${path}: HTTP ${res.status} with a non-object JSON body`, "protocol");
