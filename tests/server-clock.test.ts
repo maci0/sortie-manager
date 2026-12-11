@@ -126,3 +126,17 @@ test("journal and scrape caches expire on the injected clock, not the wall clock
   expect(journalProbes()).toBe(firstJournal + 1);
   expect(scrapeProbes()).toBe(firstScrape + 1);
 });
+
+test("uptime and HTTP/SSH durations follow the injected clock, not the wall clock", async () => {
+  const metrics = async () => (await (await fetch(`${base}/metrics`)).text());
+  const uptime = (text: string) => Number(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(text)?.[1]);
+  const before = uptime(await metrics());
+  nowMs += 3_600_000;
+  expect(uptime(await metrics()) - before).toBe(3600);
+  // A request measured on a frozen clock records a 0 s sample, not elapsed wall time.
+  const frozen = await metrics();
+  const httpSum = (text: string) => Number(/sortie_manager_http_request_duration_seconds_sum\{route="\/api\/gauntlet"\} (\d+(?:\.\d+)?)/.exec(text)?.[1]);
+  expect(httpSum(frozen)).toBe(0);
+  expect((await fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed })).status).toBe(200);
+  expect(httpSum(await metrics())).toBe(0);
+});

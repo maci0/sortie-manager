@@ -46,19 +46,20 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
  * since the HTTP layer only logs the response, never why sortie failed.
  */
 
-export function logSortieFailure(started: number, args: string[], r: SortieResult): void {
+export function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now()): void {
   if (r.ok || r.kind === "usage") return;
   logLine("warn", "sortie command failed", {
     cmd: args[0] ?? null,
     kind: r.kind,
     exitCode: r.exitCode,
-    durationMs: Math.round(performance.now() - started),
+    durationMs: Math.round(now() - started),
     error: tailChars(r.message, 1000) || null,
   });
 }
 
 export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean }): Promise<SortieResult> {
-  const started = performance.now();
+  const now = cfg.now ?? (() => performance.now());
+  const started = now();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   try {
     proc = Bun.spawn([cfg.sortie, "-o", "json", ...args], {
@@ -70,12 +71,12 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
     });
   } catch (e) {
     const r: SortieResult = { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
-    if (opts?.logFailure) logSortieFailure(started, args, r);
+    if (opts?.logFailure) logSortieFailure(started, args, r, now);
     return r;
   }
   const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs: CALL_TIMEOUT_MS, maxBytes: STDOUT_KEEP_BYTES });
   const done = (r: SortieResult): SortieResult => {
-    if (opts?.logFailure) logSortieFailure(started, args, r);
+    if (opts?.logFailure) logSortieFailure(started, args, r, now);
     return r;
   };
   if (timedOut) {

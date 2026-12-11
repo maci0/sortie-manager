@@ -163,6 +163,21 @@ test("process uptime is always present and reflects the skew hook", () => {
   expect(Number(c?.[1])).toBeLessThan(60);
 });
 
+test("Registry uptime follows an injected clock, and reset re-bases it on that clock", () => {
+  let t = 1_000;
+  const r = new Registry(() => t);
+  t += 5_000;
+  const lines: string[] = [];
+  r.renderInto(lines);
+  expect(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(lines.join("\n"))?.[1]).toBe("5");
+  t += 3_600_000;
+  r.uptimeSkewS = 3600;
+  r.reset(); // re-bases startedAt on the injected clock and zeroes the skew
+  const later: string[] = [];
+  r.renderInto(later);
+  expect(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(later.join("\n"))?.[1]).toBe("0");
+});
+
 test("logLine replaces lone surrogates but keeps valid astral pairs", () => {
   const lines: string[] = [];
   logLine("warn", "a\ud800b\u{1f600}c", { stderr: "x\udc00y", n: 3 }, (l) => lines.push(l));

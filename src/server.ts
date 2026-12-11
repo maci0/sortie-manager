@@ -65,6 +65,11 @@ const COMPONENTS_DEDUP_MAX = 1024;
  */
 export let registry = new Registry();
 
+/** Default clock for a server's elapsed-time reads: monotonic, and the one Registry uptime is built on when no `reg` is passed. */
+function serverClock(cfg: Config): () => number {
+  return cfg.now ?? (() => performance.now());
+}
+
 /**
  * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can still show.
  * The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
@@ -273,12 +278,14 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
   return { html: rewrite(raw.get("index.html")!), assets };
 }
 
-export function startServer(cfg: Config, schema: Schema, token: string, reg: Registry = new Registry()): Server<WSData> {
+export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): Server<WSData> {
+  // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
+  // time, so they share this one clock: the default is monotonic (a wall-clock step would
+  // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
+  const now = serverClock(cfg);
+  const reg = regIn ?? new Registry(now);
   registry = reg;
   const assetCache: AssetCache = new Map();
-  // Cache lifetimes and token-rate spans measure elapsed time, so the default clock is monotonic:
-  // a wall-clock step (NTP, suspend, manual fix) would stretch a 45 s journal TTL by the step, or void it.
-  const now = cfg.now ?? (() => performance.now());
   const collectors = new Map<string, Collector>();
   const launches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const componentUpdates = new DedupLedger<string>(COMPONENTS_DEDUP_TTL_MS, COMPONENTS_DEDUP_MAX, now);
@@ -305,7 +312,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       await new Promise<void>((go) => sshWaiting.push(go));
       reg.sshDequeued();
     }
-    const started = performance.now();
+    const started = now();
     reg.sshStart(kind);
     try {
       let proc: Subprocess<"ignore", "pipe", "pipe">;
@@ -315,18 +322,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
         // cached per-machine errors, and a TTL-evicted answer retries on every poll with no trace.
-        reg.sshEnd("spawn", (performance.now() - started) / 1000, kind);
+        reg.sshEnd("spawn", (now() - started) / 1000, kind);
         logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) });
         return spawnFail(cfg, e);
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
-      const secs = (performance.now() - started) / 1000;
+      const secs = (now() - started) / 1000;
       reg.sshEnd(outcome, secs, kind);
       if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null });
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
-      const secs = (performance.now() - started) / 1000;
+      const secs = (now() - started) / 1000;
       reg.sshEnd("error", secs, kind);
       logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) });
       return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
@@ -736,14 +743,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       // One handler for the access log and RED metrics: every /api and /metrics reply carries
       // x-request-id, and its access/error lines carry the same id (log.ts). WebSockets and the
       // page bundle are not requests in that sense and stay unlogged.
-      const started = performance.now();
+      const started = now();
       const rid = requestId(req.headers);
       const url = new URL(req.url);
       const route = routeOf(url.pathname);
       const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics";
       const finish = (res: Response): Response => {
         if (!tracked) return res;
-        const seconds = (performance.now() - started) / 1000;
+        const seconds = (now() - started) / 1000;
         reg.observeHttp(route, res.status, seconds);
         logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) });
         return withRequestId(res, rid);

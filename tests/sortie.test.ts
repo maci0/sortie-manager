@@ -60,6 +60,11 @@ test("sortieJSON logs a non-usage failure once per opt-in call, not on success o
     expect(lines[0]?.exitCode).toBe(1);
     expect(typeof lines[0]?.durationMs).toBe("number");
     expect(String(lines[0]?.error)).toContain("boom");
+    // A frozen injected clock logs a 0 ms duration, not elapsed wall time.
+    const frozenCfg = { ...cfgFor(failing), now: () => 42 };
+    expect((await sortieJSON(frozenCfg, ["ls"], undefined, { logFailure: true })).ok).toBe(false);
+    const frozenLines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
+    expect(frozenLines.at(-1)?.durationMs).toBe(0);
   } finally {
     process.stderr.write = orig;
   }

@@ -78,6 +78,12 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
     expect(lines[0]?.kind).toBe("error");
     expect(lines[0]?.exitCode).toBe(1);
     expect(String(lines[0]?.error)).toContain("backend refused");
+    // A frozen injected clock logs a 0 ms duration, not elapsed wall time.
+    seen.length = 0;
+    await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "", now: () => 42 }, ["run", "shell"], ".", 1);
+    const frozenLines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
+    expect(frozenLines).toHaveLength(1);
+    expect(frozenLines[0]?.durationMs).toBe(0);
     seen.length = 0;
     const good = await launchCopies({ port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
     expect(good.every((r) => r.ok)).toBe(true);

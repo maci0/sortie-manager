@@ -32,7 +32,7 @@ export type Config = {
   sortie: string;
   /** Seconds between telemetry samples on each watched machine. */
   intervalS: number;
-  /** Millisecond clock for cache lifetimes and token-rate readings. Monotonic by default (server.ts), so an NTP step cannot stretch or void a TTL; a test drives it instead. */
+  /** Millisecond clock for every elapsed-time read server.ts makes: cache lifetimes, token-rate readings, probe/HTTP durations, process uptime, and the failure logs in sortie.ts/copies.ts. Monotonic by default (server.ts), so an NTP step cannot stretch or void a TTL; a test drives it instead. Timers (spawn/collector) still run on real time: advancing this clock past a TTL expires the cache, it does not fire a timeout. */
   now?: () => number;
   /** Custom profile script directory. */
   profilesDir: string;

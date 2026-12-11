@@ -58,8 +58,9 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
 /** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. */
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
   const detached = detachedArgv(argv);
+  const now = cfg.now ?? (() => performance.now());
   return bounded(count, COPIES_PARALLEL, async (i) => {
-    const started = performance.now();
+    const started = now();
     try {
       const r = await sortieJSON(cfg, detached, cwd);
       if (!r.ok && r.kind !== "usage") {
@@ -69,7 +70,7 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
           cmd: detached[0] ?? null,
           kind: r.kind,
           exitCode: r.exitCode,
-          durationMs: Math.round(performance.now() - started),
+          durationMs: Math.round(now() - started),
           error: tailChars(msg, 1000) || null,
         });
       }
@@ -81,7 +82,7 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
         cmd: detached[0] ?? null,
         kind: "spawn",
         exitCode: -1,
-        durationMs: Math.round(performance.now() - started),
+        durationMs: Math.round(now() - started),
         ...errFields(e),
       });
       return { ok: false, kind: "spawn", message, exitCode: -1 } satisfies SortieResult;

@@ -87,6 +87,9 @@ export function sshKind(kind: string): string {
 
 /** RED counters and latency histograms, plus SSH probe gauges. Bounded labels: route, status class, outcome. One instance per server: tests start several servers in one process and must not read each other's counts. */
 export class Registry {
+  constructor(private readonly now?: () => number) {
+    this.startedAt = now?.() ?? performance.now();
+  }
   private http = new Map<string, number>();
   private httpErr = new Map<string, number>();
   private lat = new Map<string, { buckets: number[]; sum: number; count: number }>();
@@ -97,12 +100,13 @@ export class Registry {
   private sshTotal = new Map<string, number>();
   private sshDur = new Map<string, { buckets: number[]; sum: number; count: number }>();
   // Seconds since construction, for sortie_manager_process_uptime_seconds.
-  private readonly startedAt = performance.now();
+  private startedAt: number;
   // Test hook: seconds to add to a reading. reset zeroes it.
   uptimeSkewS = 0;
 
   /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */
   reset(): void {
+    this.startedAt = this.now?.() ?? performance.now();
     this.http.clear();
     this.httpErr.clear();
     this.lat.clear();
@@ -243,7 +247,7 @@ export class Registry {
       const n = this.sshInFlightByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${esc(kind)}"} ${n}`);
     }
-    const uptime = (performance.now() - this.startedAt) / 1000 + this.uptimeSkewS;
+    const uptime = ((this.now?.() ?? performance.now()) - this.startedAt) / 1000 + this.uptimeSkewS;
     lines.push(
       `# HELP sortie_manager_ssh_probes_waiting sortie ssh probes queued behind the concurrency bound.`,
       `# TYPE sortie_manager_ssh_probes_waiting gauge`,
