@@ -278,6 +278,11 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect(html).not.toContain(token);
   expect(page.headers.get("referrer-policy")).toBe("no-referrer");
   expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  // The login page's relaxed policy still bounds where its inline script may talk and what it
+  // may embed: `default-src 'none'` alone would fall back for `connect-src`/`object-src`.
+  expect(page.headers.get("content-security-policy")).toContain("connect-src 'self'");
+  expect(page.headers.get("content-security-policy")).toContain("object-src 'none'");
+  expect(page.headers.get("permissions-policy")).toContain("camera=()");
   // Wrong token, missing token, and cross-origin posts all refuse; the cookie is never set.
   const post = (body: unknown, origin?: string) =>
     fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
@@ -837,6 +842,32 @@ test("doctor answers a lone-surrogate check name cleaned, not as a raw escape", 
   }
 });
 
+test("doctor redacts credential-shaped text in a failed-check report", async () => {
+  // A failed check's message can carry a credential the checker printed; the report is
+  // displayed remote text like every other line, so it gets the same redaction.
+  const dir = join(import.meta.dir, "..", ".scratch", "doctor-redact-home");
+  mkdirSync(dir, { recursive: true });
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "$3" = doctor ]; then printf '%s\\n' '{"ok":false,"checks":[{"name":"x","status":"fail","message":"aws_secret_access_key=AKIAIOSFODNN7EXAMPLE token=ghp_1234567890abcdefghijklmnopqrstuv"}]}'; exit 1; else exec "${fake}" "$@"; fi\n`, { mode: 0o755 });
+  const docCfg = { ...cfg, sortie: wrapper, profilesDir: dir };
+  const docSchema = await sortieJSON(docCfg, ["schema"]);
+  if (!docSchema.ok) throw new Error(docSchema.message);
+  const docServer = startServer({ ...docCfg, port: 0 }, parseSchema(docSchema.data), token);
+  try {
+    const docBase = `http://127.0.0.1:${docServer.port}`;
+    const res = await fetch(`${docBase}/api/doctor`, { headers: authed });
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).not.toContain("AKIAIOSFODNN7EXAMPLE");
+    expect(text).not.toContain("ghp_1234567890abcdefghijklmnopqrstuv");
+    expect(text).toContain("[redacted]");
+    expect((JSON.parse(text) as { checks: { message: string }[] }).checks[0]?.message).toContain("aws_secret_access_key=[redacted]");
+  } finally {
+    await docServer.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("doctor accepts an NFC dir spelling for an NFD-on-disk directory, like launch", async () => {
   // The on-disk name is NFD bytes (as APFS stores them); the query carries the NFC spelling.
   // On a byte-exact filesystem the NFC spelling alone does not open it, so doctor must try
@@ -1183,8 +1214,11 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(doc.headers.get("x-content-type-options")).toBe("nosniff");
   expect(doc.headers.get("x-frame-options")).toBe("DENY");
   expect(doc.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(doc.headers.get("permissions-policy")).toContain("camera=()");
+  expect(doc.headers.get("permissions-policy")).toContain("microphone=()");
   const csp = doc.headers.get("content-security-policy") ?? "";
   expect(csp).toContain("default-src 'none'");
+  expect(csp).toContain("object-src 'none'");
   expect(csp).toContain("frame-ancestors 'none'");
   expect(csp).toContain("script-src 'self'");
   expect(csp).not.toContain("unsafe-inline");

@@ -2,6 +2,13 @@
  * Credential-shape redaction for remote/log text (`redact`). Extracted from `src/probes.ts`:
  * low-level sinks (`log.ts`, `metrics.ts`) must not import the probe domain to clean a string,
  * and `probes.ts` itself redacts displayed lines through this same function.
+ *
+ * `redactDeep` extends `redact` to every string in a parsed-JSON value (keys and values,
+ * arrays and nested objects; non-string scalars pass through). It is the shared walk for
+ * sortie-shaped reports (doctor, launch copies) whose string fields are displayed
+ * remote/log text, so a credential printed by a failed check or a launch cannot ride to
+ * the browser inside a JSON string. Depth is bounded by the parsed input, which the caller
+ * already bounded (one `sortieJSON` collect / one doctor stdout parse).
  */
 
 /**
@@ -46,6 +53,13 @@ const SECRET_BARE = /(?:\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,255
 const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
 
 /** Redact credential values before displaying process command lines and run logs. */
+export function redactDeep(v: unknown): unknown {
+  if (typeof v === "string") return redact(v);
+  if (Array.isArray(v)) return v.map(redactDeep);
+  if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, val]) => [redact(k), redactDeep(val)]));
+  return v;
+}
+
 export function redact(line: string): string {
   if (!REDACT_HINT.test(line)) return line;
   // Colon shapes run before FLAG: FLAG's `\s+` separator would otherwise eat the spaced colon

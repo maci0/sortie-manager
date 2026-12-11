@@ -5,6 +5,7 @@
 import { monoClock, wallClock, type Config } from "./config.ts";
 import { LaunchError } from "./launch.ts";
 import { currentRequestId, errFields, logLine, type LogField } from "./log.ts";
+import { redactDeep } from "./redact.ts";
 import { sortieJSON, type SortieResult } from "./sortie.ts";
 import { bounded } from "./spawn.ts";
 import { lastLines, tailChars } from "./text.ts";
@@ -46,7 +47,11 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
           error: tailChars(msg, 1000) || null,
         }, undefined, ts);
       }
-      return r;
+      // The copy result is displayed remote text like every other line redact cleans
+      // (probes, journal, doctor): a credential sortie printed rides neither to the
+      // browser (the data/message below) nor past the logLine redaction on failure.
+      if (r.ok) return { ...r, data: redactDeep(r.data) };
+      return { ...r, message: redactDeep(r.message) as string };
     } catch (e) {
       const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
       logLine("warn", "launch copy failed", {

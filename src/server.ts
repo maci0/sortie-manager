@@ -9,7 +9,7 @@ import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desk
 import { launchArgv, LaunchError, termArgv } from "./launch.ts";
 import { copyCount, detachedArgv, launchCopies } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
-import { redact } from "./redact.ts";
+import { redact, redactDeep } from "./redact.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
@@ -111,7 +111,7 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
  */
 function cspFor(port: number): string {
   const wsHosts = [`ws://127.0.0.1:${port}`, `ws://localhost:${port}`, `ws://[::1]:${port}`].join(" ");
-  return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+  return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
 /** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
@@ -120,6 +120,10 @@ function securityHeaders(port: number): Readonly<Record<string, string>> {
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
+    // No feature beyond the page's own (fullscreen for the desktop view, clipboard/system
+    // calls it already makes from the operator's click) is granted to any framed embedding or
+    // future page code path the headers travel with; `*` would name camera/mic/geo/etc. defaults.
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=()",
   };
 }
 /**
@@ -182,7 +186,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   return {
     ...securityHeaders(port),
     "content-security-policy":
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   };
 }
 
@@ -354,7 +358,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let secHeaderPairs: [string, string][] = Object.entries(secHeaders);
   const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
   const fromSortie = (r: SortieResult): Response => {
-    if (r.ok) return json(r.data);
+    // Success data is displayed remote text too (ls/status/pull/rm/prune/doctor): redactDeep
+    // cleans every string so a credential sortie printed cannot ride to the browser verbatim.
+    if (r.ok) return json(redactDeep(r.data));
     // usage errors are the caller's fault; everything else is sortie or the machine failing.
     // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
     // other displayed remote tail (probes, components), keeping the error shape unchanged.
@@ -942,10 +948,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       const r = await sortieJSON(cfg, args, dir, { logFailure: true });
       // doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
-      if (r.ok) return json(r.data);
+      // The report is redacted like every other displayed remote line (probes, journal, scrape,
+      // /metrics): a failed check's message can carry a credential the checker printed, and
+      // `json(r.data)`/`fromSortie` redaction does not cover this parsed-stdout path.
+      if (r.ok) return json(redactDeep(r.data));
       if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
         try {
-          return json(cleanLoneSurrogates(JSON.parse(r.stdout) as unknown));
+          return json(redactDeep(cleanLoneSurrogates(JSON.parse(r.stdout) as unknown)));
         } catch (e) {
           // No report on stdout: fall through to the error envelope, naming why
           // the printed report was unusable instead of discarding it silently.
@@ -1254,7 +1263,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (url.pathname === "/metrics" && req.method === "GET") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
-        const metricsHeaders = { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer" };
+        const metricsHeaders = { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()" };
         if (!hasSession(req)) {
           return finish(new Response(selfMetrics(), { headers: metricsHeaders }));
         }

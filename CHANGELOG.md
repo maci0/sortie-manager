@@ -122,6 +122,7 @@ also change this file in the same commit (enforced by
   custom-profile reason (not a regular file, oversize, no shebang) logs at warn.
 
 ### Changed
+- Sortie JSON responses are credential-redacted before they reach the browser (doctor reports, launch-copy results, and every `fromSortie` success: sessions list/status, pull, rm, prune), and document/login responses carry `object-src 'none'` plus a `Permissions-Policy` denying camera/microphone/geolocation/payment/usb/serial/bluetooth (the login page's relaxed CSP gains `connect-src 'self'`). Before: a credential sortie printed in a failed-check message or launch result was served verbatim, and the headers left plugin embedding and powerful features to browser defaults. After: every string in those payloads passes the same `redactDeep`/`redact` walk as probe/journal/scrape lines, and the headers name the denial explicitly. Consumers must tolerate `[redacted]` in place of a credential-shaped value in doctor/launch/session payloads.
 
 - Unhandled-escape and agent-list lines are now replay-stable: the global
   capture stamps `logUnhandled` lines with the injected clock (`cfg.now`,
