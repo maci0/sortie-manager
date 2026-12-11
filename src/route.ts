@@ -2,12 +2,7 @@
  * Bounded route labels for RED metrics and access logs (`routeOf`). Extracted from `src/log.ts`:
  * the label allowlist is routing knowledge — it enumerates this server's API shapes — not log-sink
  * behaviour, so the sink stays a sink and only `src/server.ts` (and `src/registry.ts` series via the
- * server) names routes. Session ids collapse to `:id` so cardinality stays bounded.
- */
-
-/**
- * Route label for metrics and logs: an allowlist of endpoint shapes with
- * session ids collapsed to `:id`, so cardinality stays bounded however
+ * server) names routes. Session ids collapse to `:id` so cardinality stays bounded however
  * malformed the path is. Anything else is `other`.
  */
 const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill))?$/;

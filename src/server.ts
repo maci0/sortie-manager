@@ -103,11 +103,6 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
  * shaders via WebGL/WebGPU programs, not JS eval.
  */
 function cspFor(port: number): string {
-  // This server's bound port only: a page is served by one listener, and its sockets
-  // (`location.origin`-derived) target that same port. Naming a second port this process
-  // does not own would let page code socket to whatever else listens there on loopback
-  // with the page's ambient authority, for no functional gain: `'self'` covers fetch
-  // but not the `ws://` URLs, so the bound port must be listed, and only it.
   const wsHosts = [`ws://127.0.0.1:${port}`, `ws://localhost:${port}`, `ws://[::1]:${port}`].join(" ");
   return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 }
@@ -285,10 +280,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
-  // This server's security headers: the CSP `connect-src` must name the port this process
-  // actually binds. `cfg.port` is the configured port (0 = ephemeral, resolved at bind below,
-  // where `secHeaders` is re-scoped to the bound port), so no module-scope header set ever
-  // names another server's port.
+  // `let`: a configured port of 0 binds ephemeral; `secHeaders` (and the host/origin
+  // allowlists below) are re-scoped to the bound port after the listen call, or every
+  // request bearing the real port's Host would 421.
   let secHeaders = securityHeaders(cfg.port);
   const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
   const fromSortie = (r: SortieResult): Response => {
@@ -595,7 +589,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const base = pathname.split("/").pop() ?? "";
     const file = fontBaseOf(base) ?? (FONTS[pathname] ? FONTS[pathname]!.split("/").pop()! : null);
     if (!file) return null;
-    // Key by resolved file, not request pathname: hashed aliases are unbounded, the files are three.
     const cached = fontBytes.get(file);
     if (cached) return cached;
     const dir = file.includes("mono") ? "b612-mono" : "b612";
@@ -656,8 +649,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return build;
   }
 
-  // `let`: a configured port of 0 binds ephemeral, and these are re-scoped to the bound port
-  // next to `secHeaders` below, or every request bearing the real port's Host would 421.
   let allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
   let allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
@@ -1191,7 +1182,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           if (e instanceof LaunchError || e instanceof ProfileError) return finish(bad(e.message));
           if (errnoCode(e) === "ENOENT") return finish(bad("not found", 404));
-          return failApi500("request failed", e);
+          return failApi500("api request failed", e);
         }
       }
       // Deny by default: `denied()` above is called per matched route, so a new

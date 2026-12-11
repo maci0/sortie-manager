@@ -284,8 +284,6 @@ export const HISTORY = 150;
 // 0 would be linear time; higher curves more sharply.
 const SCOPE_TIME_WARP = 6;
 
-// Frame-constant denominator: log1p(SCOPE_TIME_WARP) does not depend on the sample, so it is
-// computed once instead of on every warpX call in the per-sample scope loops.
 const WARP_DENOMINATOR = Math.log1p(SCOPE_TIME_WARP);
 
 // warpX maps a sample index (0 oldest, n-1 newest) to a normalized x in [0,1], compressing older

@@ -37,7 +37,6 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
   return { ok: false, kind: "error", message: tail || `sortie exited ${exitCode}`, exitCode };
 }
 
-/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
 /**
  * Failure log for one sortie -o json call: which command, its exit code and how long it took,
  * so a spike in 5xx has a line that names the dependency. Success logs nothing: ls runs every
@@ -60,6 +59,7 @@ export function logSortieFailure(started: number, args: string[], r: SortieResul
   logLine("warn", "sortie command failed", fields, undefined, ts);
 }
 
+/** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
 export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean }): Promise<SortieResult> {
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
