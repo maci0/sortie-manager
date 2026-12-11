@@ -113,9 +113,12 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   let body: T & { error?: { kind: string; message: string } };
   try {
     body = (await res.json()) as typeof body;
-  } catch {
-    throw new ApiError(`${path}: HTTP ${res.status} with no JSON body`, "protocol");
+  } catch (e) {
+    throw new ApiError(`${path}: HTTP ${res.status} with no JSON body (${(e as Error).message})`, "protocol");
   }
+  // A JSON scalar/null body ("null", "42") parses fine but is not the envelope every
+  // caller reads fields off: name it here instead of a TypeError downstream.
+  if (typeof body !== "object" || body === null) throw new ApiError(`${path}: HTTP ${res.status} with a non-object JSON body`, "protocol");
   if (!res.ok || body.error) throw new ApiError(body.error?.message ?? `HTTP ${res.status}`, body.error?.kind ?? "http");
   return body;
 }
@@ -1763,7 +1766,7 @@ async function boot() {
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) {
     r.addEventListener("change", () => {
       storeSet(MODE_KEY, r.value);
-      void mountGraphics();
+      void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
     });
   }
   // Fleet first: the GPU chunk (three.js, ~208 KB brotli) must not hold the fleet list
@@ -1771,7 +1774,7 @@ async function boot() {
   // renderFleet also draws the topology against whatever renderer is mounted.
   const graphics = mountGraphics();
   void graphics;
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void act(b.dataset.act ?? ""));
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act ?? ""), "action-status"));
   const filter = $<HTMLInputElement>("fleet-filter");
   filter.addEventListener("input", () => {
     fleetQuery = filter.value;
@@ -1919,11 +1922,16 @@ async function boot() {
   bindDialogKey($<HTMLDialogElement>("confirm"), "confirm-ok");
   $("back-to-summary").addEventListener("click", deselect);
   $("prune").addEventListener("click", async () => {
+    try {
     if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys.", "Prune"))) return;
     try {
       const r = await api<{ removed: string[] }>("prune", { method: "POST" });
       setStatus("bulk-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "Pruned 0 sessions: nothing archived or cancelled to forget", "good");
     } catch (e) {
+      setStatus("bulk-status", `Prune failed: ${(e as Error).message}`, "bad");
+    }
+    } catch (e) {
+      console.error("sortie-manager: prune action failed", e);
       setStatus("bulk-status", `Prune failed: ${(e as Error).message}`, "bad");
     }
     void refreshFleet();

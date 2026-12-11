@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Collector } from "../src/collector.ts";
+import { Collector, STALL_TEST_MS } from "../src/collector.ts";
 import { componentsScript } from "../src/components.ts";
 import { splitFrames } from "../src/frames.ts";
 
@@ -174,6 +174,36 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     expect(released).toBe(1);
     c.stop();
     expect(released).toBe(2);
+  } finally {
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Collector kills a stream that stalls without samples and reports down", async () => {
+  // A fake sortie that accepts the channel, prints a banner, then hangs: the
+  // stall watchdog must kill it (proc exits, `down` sent naming the stall)
+  // instead of leaving the pane on "opening…" with the stream pinned for the
+  // subscriber's lifetime. cfg.stallMs is the test seam (STALL_TEST_MS).
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-stall");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\necho banner-not-frames\nsleep 60\n", { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  const sent: string[] = [];
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "", stallMs: STALL_TEST_MS }, "20261211-122115");
+  c.subs.add({ send: (s: string) => sent.push(s) });
+  try {
+    c.start();
+    const deadline = Date.now() + 5_000;
+    while (!sent.some((s) => s.includes("stalled")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(sent.some((s) => s.includes("stalled"))).toBe(true);
+    const down = JSON.parse(sent.find((s) => s.includes("stalled"))!) as { t: string; message: string };
+    expect(down.t).toBe("down");
+    expect(down.message).toContain("stalled");
+    // The watchdog kill settles the exited path, which detaches the dead proc.
+    expect((c as unknown as { proc: unknown }).proc).toBeNull();
   } finally {
     c.stop();
     rmSync(dir, { recursive: true, force: true });

@@ -17,6 +17,16 @@ export type StatsData = { kind: "stats"; id: string };
 const STATS_RETRY_MS = 5_000;
 const STDERR_KEEP = 2048;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
+/**
+ * A stream that yields no parsed sample for this long is hung (ssh accepted the
+ * channel, the remote loop wedged), not slow: kill it so the exited path below
+ * reports `down` and retries, instead of leaving the pane on "opening…" forever.
+ * Samples arrive every `intervalS` seconds, and a healthy stream needs two
+ * samples (one slow first pass, then a measured second one).
+ */
+const STALL_MS = 60_000;
+/** Test seam only (see Config.stallMs): production always uses STALL_MS. */
+export const STALL_TEST_MS = 250;
 
 
 /** All browsers watching a machine share one `sortie ssh` telemetry stream. */
@@ -27,6 +37,8 @@ export class Collector {
   private prev: Sample | null = null;
   private proc: Subprocess<"ignore", "pipe", "pipe"> | null = null;
   private retry: Timer | null = null;
+  /** Stall watchdog for `this.proc`: armed on spawn, re-armed on each parsed sample, cleared on stop/exit. */
+  private stall: Timer | null = null;
   private stopped = false;
   // Consecutive failures since the stream last went healthy, so a flapping machine reads as
   // attempt N in the log instead of N identical "telemetry stream ended" lines. Reset on the
@@ -108,6 +120,22 @@ export class Collector {
     // this proc is still the live one) is prevented by the `if (this.proc) return` guard above.
     this.info = null;
     this.last = null;
+    // Stall watchdog: killed on expiry, which settles proc.exited and runs the
+    // down/retry path below. Identity-checked so a superseded stream's timer
+    // cannot kill its replacement; cleared in stop() and on normal exit.
+    // `stalled` lets that path name the kill instead of counting a second failure.
+    let stalled = false;
+    const armStall = () => {
+      if (this.stall) clearTimeout(this.stall);
+      this.stall = setTimeout(() => {
+        this.stall = null;
+        if (this.proc !== proc || this.stopped) return;
+        stalled = true;
+        logLine("error", "telemetry stream stalled", { id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? STALL_MS }, undefined, this.cfg.now ?? (() => Date.now()));
+        killGroup(proc);
+      }, this.cfg.stallMs ?? STALL_MS);
+    };
+    armStall();
     let stderr = "";
     void (async () => {
       try {
@@ -134,6 +162,7 @@ export class Collector {
             }
             const sample = parseSample(f, this.prev, this.info?.pageKiB ?? null);
             if (!sample) continue;
+            armStall();
             this.failures = 0;
             this.last = toMetrics(sample, this.prev);
             this.prev = sample;
@@ -145,6 +174,10 @@ export class Collector {
         if (this.proc === proc) logLine("error", "telemetry stream read failed", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
       }
       const code = await proc.exited;
+      if (this.stall) {
+        clearTimeout(this.stall);
+        this.stall = null;
+      }
       if (this.stopped) return;
       // Only the stream that still owns the collector may schedule the retry; a superseded
       // one must not clear the current proc. The dead proc is detached before the wait so
@@ -152,9 +185,9 @@ export class Collector {
       if (this.proc === proc) this.proc = null;
       else return;
       const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
-      this.failures++;
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null }, undefined, this.cfg.now ?? (() => Date.now()));
-      this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
+      if (!stalled) this.failures++;
+      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, this.cfg.now ?? (() => Date.now()));
+      this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? STALL_MS} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       if (this.subs.size && !this.stopped) {
         this.retry = setTimeout(() => {
@@ -175,6 +208,8 @@ export class Collector {
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
     this.dropSlot();
+    if (this.stall) clearTimeout(this.stall);
+    this.stall = null;
     if (this.proc) killGroup(this.proc);
     this.proc = null;
   }

@@ -56,6 +56,15 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect(ok.headers.get("location")).toBe("/");
 });
 
+test("a malformed login body is a refused sign-in, not a 500", async () => {
+  // body() throws LaunchError on oversized/non-JSON input; the login POST must
+  // answer the same 401 as a wrong token instead of throwing out of fetch().
+  const bad = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { origin: base, "content-type": "application/json" }, body: "not json" });
+  expect(bad.status).toBe(401);
+  const big = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { origin: base, "content-type": "application/json" }, body: "x".repeat(600_000) });
+  expect(big.status).toBe(401);
+});
+
 test("the API refuses a missing cookie, a foreign Host and a cross-origin write", async () => {
   expect((await fetch(`${base}/api/sessions`)).status).toBe(401);
   expect((await fetch(`${base}/api/sessions`, { headers: { ...authed, host: "evil.example:80" } })).status).toBe(421);

@@ -965,7 +965,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // browser history and Referer headers, for no gain — the fragment POST is the login.
         if (req.method === "POST") {
           if (!allowedOrigins.has(req.headers.get("origin") ?? "")) return bad("cross-origin request refused", 403);
-          const presented = ((await body(req)) as { t?: unknown }).t;
+          // Same malformed-body answer as /api: a bad login body is a refused sign-in (401), not an uncaught 500.
+          let presented: unknown;
+          try {
+            presented = ((await body(req)) as { t?: unknown }).t;
+          } catch (e) {
+            if (e instanceof LaunchError) return bad("wrong or missing token", 401);
+            throw e;
+          }
           if (typeof presented !== "string" || !safeEqual(presented, token)) return bad("wrong or missing token", 401);
           return new Response(null, {
             status: 303,
@@ -1163,8 +1170,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const first = c.subs.size === 0;
           c.subs.add(ws);
           if (first) c.start();
-          if (c.info) ws.send(JSON.stringify({ t: "info", info: c.info }));
-          if (c.last) ws.send(JSON.stringify({ t: "m", m: c.last }));
+          // A socket can go non-OPEN between upgrade and this replay: sending then
+          // throws out of open(), and the subscriber would stay registered to a
+          // dead socket with no close handler to remove it.
+          try {
+            if (c.info && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "info", info: c.info }));
+            if (c.last && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "m", m: c.last }));
+          } catch (e) {
+            c.subs.delete(ws);
+            logLine("warn", "stats replay failed", { id: d.id, ...errFields(e) }, undefined, ts);
+            if (c.subs.size === 0) c.stop();
+          }
           return;
         }
         if (d.kind === "desktop") {
@@ -1260,7 +1276,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       message(ws, msg) {
         const d = ws.data;
         if (d.kind === "desktop") {
-          if (typeof msg === "string" || !d.proc) return;
+          // A frame arriving after the VNC proc exited must not throw out of the
+          // handler (Bun logs it as an uncaught error): the exited path already
+          // owns closing the socket.
+          if (typeof msg === "string" || !d.proc || d.proc.exitCode !== null) return;
           if (d.viewOnly) {
             // Thumbnails are view-only: drop RFB input (keys, pointer, clipboard) before the pipe.
             const { fwd, carry } = viewOnlyFilter(msg, d.carry);
@@ -1273,7 +1292,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.proc.stdin.flush();
           return;
         }
-        if (d.kind !== "term" || !d.proc?.terminal || typeof msg !== "string") return;
+        if (d.kind !== "term" || !d.proc?.terminal || d.proc.exitCode !== null || typeof msg !== "string") return;
         let m: { t?: unknown; d?: unknown; c?: unknown; r?: unknown };
         try {
           m = JSON.parse(msg) as typeof m;

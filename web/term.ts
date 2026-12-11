@@ -135,7 +135,20 @@ export class Dock {
   open(title: string, path: string, params: Record<string, string>): Promise<number | null> {
     let dispose = () => {};
     const { n, pane, entry } = this.addTab(title, () => dispose());
+    try {
+      return this.openTerm(n, pane, entry, title, path, params, (d) => {
+        dispose = d;
+      });
+    } catch (e) {
+      // A setup throw (xterm open, fit, WebSocket construct) must not leave a blank
+      // tab whose close button disposes a no-op: the error reaches the caller
+      // (guard/status), and no tab or terminal leaks.
+      this.close(n);
+      throw e;
+    }
+  }
 
+  private openTerm(n: number, pane: HTMLElement, entry: Tab, _title: string, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<number | null> {
     const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -166,11 +179,11 @@ export class Dock {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
     });
     ro.observe(pane);
-    dispose = () => {
+    setDispose(() => {
       ro.disconnect();
       ws.close();
       term.dispose();
-    };
+    });
     term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "i", d })));
 
     return new Promise((resolve) => {
