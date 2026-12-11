@@ -135,6 +135,9 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   let L: Layout | null = null;
   let pick: ((id: string) => void) | null = null;
   let focused: string | null = null;
+  // Set by rebuild(): the scene changed since the last presented frame, so the next loop
+  // tick must render even when nothing animates. Cleared once a frame presents.
+  let sceneDirty = true;
 
   // Share materials by colour to reuse compiled shaders across nodes and rebuilds.
   const shared = new Map<string, Material>();
@@ -164,7 +167,14 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   };
   const wire = (a: Point, b: Point, hex: string, base: number, flow: "route" | "idle" | null) => {
     const mat = once(`link ${hex} ${base} ${flow}`, () => linkMaterial(hex, base, flow === "route" ? routeFlow : flow === "idle" ? idleFlow : null));
-    const pts = link(a, b, LINK_STEPS).map((p, i) => ({ x: p.x, y: -p.y, u: i / LINK_STEPS }));
+    // Plain index loop, not map+closure: `u` is the same quotient i / LINK_STEPS and
+    // `-p.y` negates the same value, so ribbon() receives bit-identical points.
+    const sampled = link(a, b, LINK_STEPS);
+    const pts: TracePoint[] = new Array(sampled.length);
+    for (let i = 0; i < sampled.length; i++) {
+      const p = sampled[i]!;
+      pts[i] = { x: p.x, y: -p.y, u: i / LINK_STEPS };
+    }
     scene.add(new Mesh(ribbon(pts, LINK_WIDTH_PX), mat));
   };
 
@@ -229,6 +239,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     disc(L.local, 7, COLORS.magenta, 1);
     label("this computer", "", { x: L.local.x, y: L.local.y + 16 }, 0.5, 0);
     labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
+    sceneDirty = true; // the animation loop presents this rebuild on its next tick (also while reduced-motion still)
   }
 
   const ro = new ResizeObserver(() => rebuild());
@@ -254,11 +265,16 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     routePhase = advancePhase(routePhase, dt, routeSpeed, PULSES_PER_LINK);
     idleFlow.value = still ? 0 : idlePhase;
     routeFlow.value = still ? 0 : routePhase;
+    // A still picture (reduced motion) with an unchanged scene has nothing new to present:
+    // re-rendering submits the same frame at up to 30 fps for no visible change. A rebuild
+    // (fleet, focus, or resize) sets sceneDirty so the new picture still presents once.
+    if (still && !sceneDirty) return;
     const w = host.clientWidth;
     const h = host.clientHeight;
     if (!w || !h) return; // minimized or detached: hold the last frame instead of sizing targets to zero
     try {
       r.render(scene, camera);
+      sceneDirty = false;
     } catch {
       fireLost(); // a failed frame must not present as a stale picture or kill the loop silently
     }

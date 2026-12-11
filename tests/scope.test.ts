@@ -109,3 +109,22 @@ test("warpRow returns an empty row for a length naming no samples instead of thr
     expect(warpRow(n)).toEqual([]);
   }
 });
+
+test("warpRow memoises by length: same row per repeated length, frozen against caller mutation", async () => {
+  const { warpRow } = await import("../web/viz/model.ts");
+  // The scope draws every series through warpRow on each telemetry tick; series lengths
+  // repeat (30-sample pad, then up to HISTORY), so a repeat length must return the same
+  // frozen row rather than recomputing its log1p per sample. A caller's write must not
+  // poison later draws sharing the row.
+  const a = warpRow(30);
+  expect(warpRow(30)).toBe(a);
+  expect(warpRow(2)).not.toBe(a);
+  expect(Object.isFrozen(a)).toBe(true);
+  expect(() => {
+    (a as number[])[0] = 99;
+  }).toThrow();
+  expect(warpRow(30)[0]).toBe(warpX(0, 30));
+  // A length past HISTORY is not memoised (series never exceed it): fresh rows each call.
+  expect(warpRow(HISTORY + 5)).not.toBe(warpRow(HISTORY + 5));
+  expect(warpRow(HISTORY + 5)[HISTORY + 4]).toBe(warpX(HISTORY + 4, HISTORY + 5));
+});

@@ -139,4 +139,12 @@ test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
   expect(potato).toContain("const TAU = 2 * Math.PI;");
   expect(potato.match(/0, TAU\)/g)?.length).toBe(6);
   expect(2 * Math.PI).toBe(6.283185307179586);
+  // wire() samples link() points with a plain loop: same `-p.y` and `i / LINK_STEPS`
+  // values ribbon() received from the map form, no per-point closure call.
+  expect(gpu).not.toContain(".map((p, i) => ({ x: p.x, y: -p.y, u: i / LINK_STEPS }))");
+  expect(gpu).toContain("pts[i] = { x: p.x, y: -p.y, u: i / LINK_STEPS };");
+  // A reduced-motion-still loop skips presenting an unchanged scene; a rebuild still
+  // presents once via sceneDirty, so the presented picture is unchanged either way.
+  expect(gpu).toContain("if (still && !sceneDirty) return;");
+  expect(gpu).toContain("sceneDirty = false;");
 });

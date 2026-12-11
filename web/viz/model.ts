@@ -299,25 +299,39 @@ export function warpX(j: number, n: number): number {
  * Warped x for every sample of one series, computed once per draw. Both scope renderers
  * place samples through `warpX`; potato strokes each series twice (wide under thin), so
  * the per-sample call, its log1p, and its guards ran twice per sample per draw.
+ *
+ * A draw's series all share lengths drawn from a short set (the 30-sample pad, then up to
+ * HISTORY as a stream fills), so the row is a pure function of `n` alone: memoised rows
+ * skip the per-sample `log1p` on every draw but the first at that length. The memo holds
+ * only rows for `n <= HISTORY` (series are capped there by `pad`/`push` in app.ts) and is
+ * emptied whole when full, so its bound is HISTORY-sized rows, never unbounded growth.
+ * Callers only read the row, so sharing one array is safe; it is frozen against mutation.
  */
-export function warpRow(n: number): number[] {
+const warpRowMemo = new Map<number, readonly number[]>();
+export function warpRow(n: number): readonly number[] {
   // A length naming no samples (negative, fractional, non-finite) is the empty row:
   // `new Array(n)` would throw RangeError before the guard below could run.
   if (!Number.isInteger(n) || n < 0) return [];
+  const hit = warpRowMemo.get(n);
+  if (hit) return hit;
   const row = new Array<number>(n);
   // `n` is frame-constant for the row: its guards, `n - 1`, and the denominator run once
   // here instead of per sample. The age expression, clamp, log1p and final subtraction stay
   // verbatim, so each entry equals `warpX(j, n)` bit for bit (see tests/scope.test.ts).
   if (n <= 1) {
     row.fill(1);
-    return row;
+  } else {
+    const nm1 = n - 1;
+    for (let j = 0; j < n; j++) {
+      const age = Math.min(1, Math.max(0, (nm1 - j) / nm1));
+      row[j] = Number.isFinite(age) ? 1 - Math.log1p(SCOPE_TIME_WARP * age) / WARP_DENOMINATOR : 1;
+    }
   }
-  const nm1 = n - 1;
-  for (let j = 0; j < n; j++) {
-    const age = Math.min(1, Math.max(0, (nm1 - j) / nm1));
-    row[j] = Number.isFinite(age) ? 1 - Math.log1p(SCOPE_TIME_WARP * age) / WARP_DENOMINATOR : 1;
-  }
-  return row;
+  if (n > HISTORY) return row;
+  const frozen = Object.freeze(row);
+  if (warpRowMemo.size >= HISTORY + 1) warpRowMemo.clear();
+  warpRowMemo.set(n, frozen);
+  return frozen;
 }
 
 export type Series = { label: string; color: string; values: (number | null)[] };
