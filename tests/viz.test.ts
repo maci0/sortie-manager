@@ -19,6 +19,9 @@ test("advancePhase stays bounded over a long session and survives bad inputs wit
   expect(advancePhase(0.5, 0, 1, 3)).toBe(0.5);
   expect(advancePhase(1.5, 0, 1, 3)).toBe(0.5);
   expect(advancePhase(-0.25, 0, 1, 3)).toBeCloseTo(0.75, 12);
+  // Finite factors whose product overflows: the phase holds instead of becoming NaN.
+  expect(advancePhase(0.5, 100, 1e308, 1e308)).toBe(0.5);
+  expect(advancePhase(0.5, 1e307, 1e307, 1)).toBe(0.5);
 });
 
 test("the GPU pulse clock is a bounded CPU phase, not an unbounded shader time", () => {

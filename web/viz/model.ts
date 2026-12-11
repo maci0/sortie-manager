@@ -205,6 +205,7 @@ export function stepMachine(L: Layout, current: string | null, steps: number): s
   // one in its sign's direction (0 included, matching the from-null forward step).
   const n = Number.isFinite(steps) ? Math.trunc(steps) : steps < 0 ? -1 : 1;
   const at = current ? ids.indexOf(current) : -1;
+  // Double modulo: JS `%` keeps the dividend's sign, so a step back past the start needs the second wrap.
   const next = at < 0 ? (n < 0 ? ids.length - 1 : 0) : ((at + n) % ids.length + ids.length) % ids.length;
   return ids[next] ?? null;
 }
@@ -271,6 +272,8 @@ export function advancePhase(phase: number, dtMs: number, cyclesPerSecond: numbe
   const wrapped = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0;
   if (!Number.isFinite(dtMs) || !Number.isFinite(cyclesPerSecond) || !Number.isFinite(pulsesPerLink) || dtMs <= 0) return wrapped;
   const next = (wrapped + (dtMs / 1000) * cyclesPerSecond * pulsesPerLink) % 1;
+  // Huge finite factors can overflow the product to Infinity (`% 1` is then NaN): hold the phase instead of poisoning it.
+  if (!Number.isFinite(next)) return wrapped;
   return next < 0 ? next + 1 : next;
 }
 

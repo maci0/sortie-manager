@@ -121,11 +121,15 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     if (base === null || p.ticks < base) continue;
     // `+ 0` folds the -0 a negative-tick reading rounds to into the 0 the wire form carries.
     const cpuPct = ((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 100;
+    // Negative or overflowing ticks are malformed readings, not percentages: floor at 0 (a multithreaded process legitimately exceeds 100).
+    const cpu = Number.isFinite(cpuPct) && cpuPct > 0 ? Math.round(cpuPct * 10) / 10 + 0 : 0;
     const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(p.rssPages) ? (p.rssPages / memTotalKiB) * pageKiB * 100 : null;
+    // A resident set cannot be negative or exceed RAM: clamp the malformed cases instead of printing them as a percentage.
+    const mem = memPct !== null && Number.isFinite(memPct) ? Math.round(Math.min(100, Math.max(0, memPct)) * 10) / 10 + 0 : null;
     rows.push({
       pid,
-      cpu: (Number.isFinite(cpuPct) ? Math.round(cpuPct * 10) / 10 : 0) + 0,
-      mem: memPct !== null && Number.isFinite(memPct) ? Math.round(memPct * 10) / 10 + 0 : null,
+      cpu,
+      mem,
       elapsedS: Math.max(0, Math.round(cur.at - p.start / USER_HZ)),
       comm: p.comm,
     });
@@ -280,7 +284,8 @@ export type Metrics = {
 
 function pct(part: number, whole: number): number | null {
   if (!(whole > 0) || !Number.isFinite(part) || !Number.isFinite(whole) || part < 0) return null;
-  const v = (100 * part) / whole;
+  // Ratio first: `100 * part` overflows to Infinity for counters near 1e308, which would read as missing instead of full.
+  const v = (part / whole) * 100;
   return Number.isFinite(v) ? Math.min(100, v) : null;
 }
 

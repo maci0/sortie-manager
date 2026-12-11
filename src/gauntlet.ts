@@ -161,7 +161,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   if (st.linesRemoved !== null) st.linesRemoved = fin(st.linesRemoved);
   for (const a of Object.values(st.byAgent)) a.tokens = fin(a.tokens);
   st.tokPerS = fin(recent / RATE_WINDOW_S);
-  st.tokPerAgentS = agentSeconds > 0 && Number.isFinite(tokensTimed) ? tokensTimed / agentSeconds : null;
+  // Both sums must be finite: an overflowing agentSeconds (two 1e308 elapsed values) would otherwise read as a false 0 rate.
+  st.tokPerAgentS = Number.isFinite(agentSeconds) && agentSeconds > 0 && Number.isFinite(tokensTimed) ? tokensTimed / agentSeconds : null;
   if (st.tokPerAgentS !== null && !Number.isFinite(st.tokPerAgentS)) st.tokPerAgentS = null;
   return st;
 }
