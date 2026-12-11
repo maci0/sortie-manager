@@ -394,3 +394,39 @@ test("repeat telemetry deaths log at debug after the first warn (flapping stream
   expect(objs[2]?.level).toBe("debug");
   expect(objs[1]?.attempt).toBe(2);
 });
+
+test("a stop+start restart counts the superseded stream as ended, not error", async () => {
+  // The old proc's exit lands after start() reset `stopped` for its successor; naming the
+  // outcome from `stopped` alone would count the stopped stream as a failure.
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-restart");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  const reg = new Registry();
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", undefined, reg);
+  c.subs.add({ send: () => {} });
+  const live = () => {
+    const lines: string[] = [];
+    reg.renderInto(lines);
+    return lines.join("\n");
+  };
+  try {
+    c.start();
+    await new Promise((r) => setTimeout(r, 100));
+    c.stop();
+    // Re-watch at once: start() runs before the killed proc's exit path settles.
+    c.subs.add({ send: () => {} });
+    c.start();
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && !live().includes('outcome="ended"')) await new Promise((r) => setTimeout(r, 10));
+    expect(live()).toContain('sortie_manager_streams_total{kind="telemetry",outcome="ended"} 1');
+    expect(live()).not.toContain('outcome="error"');
+    expect(live()).toContain("sortie_manager_streams_live 1");
+  } finally {
+    c.stop();
+    await new Promise((r) => setTimeout(r, 100));
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

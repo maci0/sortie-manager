@@ -232,8 +232,10 @@ export class Collector {
       // that ends it — on the stopped/superseded returns too, not only on the live-error
       // path below. Ending it only there leaked the live gauge by one per clean stop
       // (watch a machine, close the pane), permanently over-reporting streams_live.
-      // Outcome names that ending: a stopped stream is done, not a failure.
-      this.metrics?.streamEnd("telemetry", this.stopped ? "ended" : "error");
+      // Outcome names that ending: a stopped or superseded stream is done, not a failure.
+      // `this.stopped` alone cannot name it: stop()+start() resets it for the successor
+      // before this proc's exit lands here, which would count the old stream as "error".
+      this.metrics?.streamEnd("telemetry", this.stopped || this.proc !== proc ? "ended" : "error");
       if (this.stopped) return;
       // Only the stream that still owns the collector may schedule the retry; a superseded
       // one must not clear the current proc. The dead proc is detached before the wait so

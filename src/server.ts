@@ -271,6 +271,10 @@ export function wsDesktopSend(ws: BoundWs & { data: DesktopData }, data: Uint8Ar
       done = true;
       clearTimeout(timer);
       unpark();
+      // The pause above stopped socket *reading* (client input); without this the
+      // drain that resolved us leaves the socket paused for the session's life,
+      // silently dropping every later RFB input frame while display continues.
+      try { ws.resume(); } catch { /* already closing */ }
       resolve();
     };
     const timer = setTimeout(() => {
@@ -798,10 +802,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         collectors.get(id)?.stop();
         collectors.delete(id);
         // Drop cached probe answers too: a scrape finishing after release must not resurrect readings for a gone machine.
-        journals.delete(id);
-        scrapes.delete(id);
-        readings.delete(id);
+        const dropProbeCaches = () => {
+          journals.delete(id);
+          scrapes.delete(id);
+          readings.delete(id);
+        };
+        dropProbeCaches();
         const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true });
+        // `rm` awaited above: a poll during that window (the cached `ls` still lists the
+        // machine until the bust below) can have started a fresh probe and cached its
+        // answer and readings. Drop again so nothing probe-shaped outlives the release:
+        // the in-flight entry's `current()` now reads false, so it writes no readings,
+        // and the next ask re-probes instead of serving the released machine's answer.
+        dropProbeCaches();
         lsBust();
         return r;
       };

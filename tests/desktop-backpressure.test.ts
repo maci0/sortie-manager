@@ -102,3 +102,17 @@ test("wsDesktopSend parks concurrent stalled sends in a queue a drain releases t
   expect(stalls).toBe(0);
   expect(ws.data.resumeDesktop).toBeUndefined();
 });
+
+test("wsDesktopSend resumes the socket it paused when drain releases the waiter", async () => {
+  const ws = fakeWs(() => -1);
+  let stalled = false;
+  const pending = wsDesktopSend(ws, new Uint8Array([9]), () => { stalled = true; });
+  expect(ws.pauses).toBe(1);
+  expect(ws.resumes).toBe(0);
+  for (const finish of [...(ws.data.resumeDesktop ?? [])]) finish();
+  await pending;
+  // pause() stops socket reading (client input); leaving it paused drops every
+  // later input frame for the session while display continues.
+  expect(ws.resumes).toBe(1);
+  expect(stalled).toBe(false);
+});
