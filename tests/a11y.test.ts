@@ -100,6 +100,30 @@ test("tab arrows move focus only; activation stays on Enter/Space/click", () => 
   const keydown = term.slice(term.indexOf('tablist.addEventListener("keydown"'), term.indexOf("private fold"));
   expect(keydown).not.toContain("activate(next)");
   expect(keydown).toContain("sel.focus()");
+  // Step from the focused tab, not the selected one, so repeated arrows keep moving.
+  expect(keydown).toContain("closest<HTMLElement>(\"[id^='tab-']\")");
+});
+
+test("confirm dialog defaults to Cancel for destructive actions", () => {
+  expect(html).toContain('id="confirm-cancel"');
+  expect(app).toContain('(danger ? $("confirm-cancel") : ok).focus()');
+});
+
+test("doctor and profile errors re-announce and mark the field invalid", () => {
+  expect(app).toContain('announce.textContent = "";');
+  expect(app).toContain('nameEl.setAttribute("aria-invalid", "true")');
+  expect(app).toContain('nameEl.setAttribute("aria-describedby", "profile-status")');
+});
+
+test("desktop tools enable only while connected", () => {
+  expect(desktop).toContain("setToolsEnabled(false)");
+  expect(desktop).toContain("setToolsEnabled(true)");
+});
+
+test("dialogs and card grids reflow at 200% zoom", () => {
+  expect(css).toContain("max-height: calc(100dvh - 2rem); overflow: auto;");
+  expect(css).toContain("minmax(min(21rem, 100%), 1fr)");
+  expect(css).not.toContain("box-shadow: inset 2px 0 0 Highlight");
 });
 
 test("wall toggle exposes expanded state and a descriptive name", () => {

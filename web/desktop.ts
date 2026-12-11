@@ -38,11 +38,26 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     note.hidden = false;
     note.textContent = text;
   };
-  const tool = (label: string, title: string, run: (client: RFB) => void) => {
+  const tools: HTMLButtonElement[] = [];
+  // Connection-dependent tools start disabled with a visible reason in `note`; noVNC
+  // connects asynchronously, so enable them only on `connect` (WCAG 4.1.3, 3.3.1).
+  const setToolsEnabled = (on: boolean) => {
+    for (const b of tools) {
+      b.disabled = !on;
+      b.title = on ? b.dataset.title! : "Connect the desktop first, then use this tool";
+    }
+  };
+  const tool = (label: string, title: string, run: (client: RFB) => void, needsClient = true) => {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label;
     b.title = title;
+    b.dataset.title = title;
+    if (needsClient) {
+      b.disabled = true;
+      b.title = "Connect the desktop first, then use this tool";
+      tools.push(b);
+    }
     b.addEventListener("click", () => rfb && run(rfb));
     return b;
   };
@@ -89,6 +104,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     const mine = ++attempt;
     note.hidden = false;
     note.textContent = "connecting";
+    setToolsEnabled(false);
     screen.replaceChildren();
     rfb?.disconnect();
     rfb = null;
@@ -107,16 +123,19 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         client.addEventListener("connect", () => {
           if (mine !== attempt) return;
           note.hidden = true;
+          setToolsEnabled(true);
           // No focus steal: a screen-reader or keyboard user who just activated
           // Reconnect/Attach keeps the pointer at their control; the desktop is
           // one Tab away and its group is labelled (WCAG 2.4.3, 3.2.1).
         });
         client.addEventListener("error", () => {
           if (mine !== attempt) return;
+          setToolsEnabled(false);
           ended(thumbnail ? "no desktop preview" : "no desktop: the machine's VNC server did not answer, or the connection ended. Press Reconnect to try again.");
         });
         client.addEventListener("disconnect", () => {
           if (mine !== attempt) return;
+          setToolsEnabled(false);
           if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
           ended(thumbnail ? "preview ended" : "desktop disconnected. Press Reconnect to reconnect.");
         });

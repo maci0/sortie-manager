@@ -79,7 +79,10 @@ export class Dock {
     // terminal's focus() stealing the input and its output (WCAG 2.1.1, 3.2.1).
     this.tablist.addEventListener("keydown", (e) => {
       const keys = [...this.tabs.keys()];
-      const cur = keys.findIndex((k) => this.tabs.get(k)?.tab.querySelector(".tab-select")?.getAttribute("aria-selected") === "true");
+      // Step from the focused tab, not the selected one: after arrows move focus without
+      // activating, selected-based stepping would bounce between two tabs (WCAG 2.1.1).
+      const focused = (e.target as HTMLElement).closest<HTMLElement>("[id^='tab-']")?.id;
+      const cur = focused ? keys.findIndex((k) => `tab-${k}` === focused) : keys.findIndex((k) => this.tabs.get(k)?.tab.querySelector(".tab-select")?.getAttribute("aria-selected") === "true");
       if (cur < 0 || !keys.length) return;
       let next: number | undefined;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") next = keys[(cur + 1) % keys.length];

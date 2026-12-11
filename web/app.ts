@@ -270,7 +270,8 @@ function ask(title: string, text: string, okLabel: string, danger = false): Prom
   ok.className = danger ? "danger" : "primary";
   d.returnValue = "";
   d.showModal();
-  ok.focus();
+  // Safe default first: Enter/Space must not confirm a destructive action by accident (WCAG 3.2.1).
+  (danger ? $("confirm-cancel") : ok).focus();
   return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
 }
 
@@ -1887,9 +1888,19 @@ async function saveProfile(remove: boolean) {
     } else {
       const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ script }) });
       setStatus("profile-status", `Saved ${p.path}`, "good");
+      const nameEl = form.elements.namedItem("name") as HTMLInputElement;
+      nameEl.removeAttribute("aria-invalid");
+      nameEl.removeAttribute("aria-describedby");
     }
   } catch (e) {
     setStatus("profile-status", errMessage(e), "bad");
+    // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
+    if (!remove) {
+      const nameEl = form.elements.namedItem("name") as HTMLInputElement;
+      nameEl.setAttribute("aria-invalid", "true");
+      nameEl.setAttribute("aria-describedby", "profile-status");
+      nameEl.focus();
+    }
     saveBtn.disabled = false;
     delBtn.disabled = !name;
     return;
@@ -1918,10 +1929,13 @@ async function runDoctor() {
   });
   const list = $("doctor-checks");
   const announce = $("doctor-status");
+  // Clear then set: an identical repeated result still announces (WCAG 4.1.3).
+  announce.textContent = "";
   announce.textContent = "checking";
   list.replaceChildren(el("li", { className: "hint" }, "checking"));
   try {
     const r = await api<{ ok: boolean; checks: { name: string; status: string; message: string | null }[] }>(`doctor?${q}`);
+    announce.textContent = "";
     announce.textContent = r.checks.some((c) => c.status !== "ok") ? "some preflight checks need attention" : "all preflight checks passed";
     list.replaceChildren(
       ...r.checks.map((c) =>
@@ -1935,6 +1949,8 @@ async function runDoctor() {
       ),
     );
   } catch (e) {
+    announce.textContent = "";
+    announce.textContent = errMessage(e);
     list.replaceChildren(el("li", { className: "status-line bad" }, errMessage(e)));
   } finally {
     doctorRunning = false;
@@ -2170,7 +2186,10 @@ async function guard(p: Promise<unknown>, statusId?: string) {
   } catch (e) {
     console.error("sortie-manager: action failed", e);
     if (statusId === "doctor-checks") {
-      $("doctor-status").textContent = errMessage(e);
+      // Clear first so an identical repeated failure still announces (WCAG 4.1.3).
+      const announceDoctor = $("doctor-status");
+      announceDoctor.textContent = "";
+      announceDoctor.textContent = errMessage(e);
       $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, errMessage(e)));
     }
     else if (statusId) setStatus(statusId, errMessage(e), "bad");

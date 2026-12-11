@@ -173,7 +173,7 @@
     <h2 id="confirm-title">Confirm</h2>
     <p id="confirm-text"></p>
     <div class="row end">
-      <button value="cancel">Cancel</button>
+      <button value="cancel" id="confirm-cancel">Cancel</button>
       <button value="ok" id="confirm-ok" class="primary">OK</button>
     </div>
   </form>
@@ -195,7 +195,7 @@
     <div class="row">
       <label>Backend <select name="backend" id="launch-backend"></select></label>
       <label>Profile <select name="profile" id="launch-profile"></select></label>
-      <label>Machines <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required></label>
+      <label>Machines <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required aria-describedby="launch-count-hint"></label>
     </div>
     <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off"></label>
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
@@ -211,6 +211,7 @@
       </span>
     </div>
     <p class="status-line" id="launch-status" role="status"></p>
+    <p class="visually-hidden" id="launch-count-hint">Machines: 1 to 20.</p>
     <div class="row end">
       <button type="button" id="launch-close">Close</button>
       <button value="cancel" formnovalidate hidden>Cancel</button>
@@ -226,7 +227,7 @@
     <div class="profiles-split">
       <ul id="custom-profiles" class="profile-list"></ul>
       <div class="profile-edit">
-        <label>Name (lowercase letters, digits and hyphens, up to 40 characters) <input name="name" pattern="[a-z0-9][a-z0-9\-]{0,39}" autocomplete="off" placeholder="my-profile"></label>
+        <label>Name (lowercase letters, digits and hyphens, up to 40 characters) <input name="name" id="profile-name" pattern="[a-z0-9][a-z0-9\-]{0,39}" title="Lowercase letters, digits and hyphens, up to 40 characters" autocomplete="off" placeholder="my-profile"></label>
         <label>Script <textarea name="script" rows="16" spellcheck="false" placeholder="#!/usr/bin/env bash">#!/usr/bin/env bash
 set -euo pipefail
 </textarea></label>
