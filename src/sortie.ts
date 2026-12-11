@@ -1,5 +1,4 @@
 import type { Config } from "./config.ts";
-import { SESSION_ID } from "./session.ts";
 import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
 import { logLine } from "./log.ts";
 import { headChars, tailChars } from "./text.ts";
@@ -14,9 +13,6 @@ const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
 export type SortieOk = { ok: true; data: unknown };
 export type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
 export type SortieResult = SortieOk | SortieErr;
-
-// SESSION_ID lives in session.ts (a leaf every remote-script builder imports); re-exported for existing callers.
-export { SESSION_ID };
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {

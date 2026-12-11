@@ -2,7 +2,7 @@ import type { Server, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { basename, isAbsolute, join } from "node:path";
-import { assetResponse as assetResponseBase, IMMUTABLE_CC, NOVNC_CC, type AssetCache } from "./assets.ts";
+import { assetResponse as assetResponseBase, IMMUTABLE_CC, type AssetCache } from "./assets.ts";
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
@@ -57,13 +57,6 @@ const LAUNCH_DEDUP_MAX = 512;
 /** Component-update coalescing window: an overlapping update of one machine runs once; a later call runs again. */
 const COMPONENTS_DEDUP_TTL_MS = 10 * 60_000;
 const COMPONENTS_DEDUP_MAX = 1024;
-
-/**
- * The registry of the most recently started server, kept module-level so
- * tests that hold only a `Server` handle can read it. Each `startServer`
- * installs its own; production runs one server per process.
- */
-export let registry = new Registry();
 
 /** Default clock for a server's elapsed-time reads: monotonic, and the one Registry uptime is built on when no `reg` is passed. */
 function serverClock(cfg: Config): () => number {
@@ -329,7 +322,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = serverClock(cfg);
   const reg = regIn ?? new Registry(now);
-  registry = reg;
   const assetCache: AssetCache = new Map();
   const collectors = new Map<string, Collector>();
   const launches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
@@ -894,7 +886,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         const version = novncVersion;
         try {
-          return assetResponse(assetCache, req, await file.bytes(), "text/javascript; charset=utf-8", NOVNC_CC, 9, `novnc@${version}:${novnc[1]}`);
+          return assetResponse(assetCache, req, await file.bytes(), "text/javascript; charset=utf-8", IMMUTABLE_CC, 9, `novnc@${version}:${novnc[1]}`);
         } catch (e) {
           return fail500(`cannot read noVNC module ${novnc[1]}`, e);
         }

@@ -44,7 +44,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 - A visual change lands in both renderers: `TopologyView` and `ScopeView` (`web/viz/model.ts`) implemented by `gpu.ts` and `potato.ts`.
 - Remote paths follow sortie's layout under `~/.sortie/<id>/`: `run.log` and `exit-code` named in `src/probes.ts`, `bin/` in `componentsScript` (`src/collector.ts`), `env` read by `src/metrics.ts` and `src/gauntlet.ts`. Grep `~/.sortie/` before assuming.
 - Failed probes are answers for the caller, not cache entries: `journal`, `scrape` and `lsCached` in `src/server.ts` evict failures instead of holding them for the TTL, and `sshProbe` never rejects. One dead machine must not poison a fleet answer.
-- Per-server state lives in `startServer` (metrics `Registry`, encoded-asset cache); the module-level `registry` export only mirrors the latest server for tests. Do not move shared mutable state back to module scope.
+- Per-server state lives in `startServer` (metrics `Registry`, encoded-asset cache). Do not move shared mutable state back to module scope.
 
 ## Documentation
 

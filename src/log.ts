@@ -61,7 +61,6 @@ const ROUTES: [RegExp, string][] = [
   [/^\/api\/launch$/, "/api/launch"],
   [/^\/api\/profiles$/, "/api/profiles"],
   [/^\/api\/profiles\/:name$/, "/api/profiles/:name"],
-  [/^\/api\/perf$/, "/api/perf"],
 ];
 
 export function routeOf(pathname: string): string {
@@ -75,7 +74,7 @@ export function routeOf(pathname: string): string {
 
 const BUCKETS = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30];
 const LE = [...BUCKETS.map(String), "+Inf"];
-
+type Histogram = { buckets: number[]; sum: number; count: number };
 
 // Bounded probe kinds: which worker asked. Anything else folds to other,
 // so a caller cannot mint a series per script.
@@ -92,17 +91,28 @@ export class Registry {
   }
   private http = new Map<string, number>();
   private httpErr = new Map<string, number>();
-  private lat = new Map<string, { buckets: number[]; sum: number; count: number }>();
+  private lat = new Map<string, Histogram>();
+  private hist(map: Map<string, Histogram>, key: string): Histogram {
+    let h = map.get(key);
+    if (!h) map.set(key, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
+    return h;
+  }
+  private observe(map: Map<string, Histogram>, key: string, s: number): void {
+    // Cumulative buckets: bump every bound >= s. An invalid duration is no sample, never a 0 s fast probe.
+    if (!Number.isFinite(s) || s < 0) return;
+    const h = this.hist(map, key);
+    h.sum += s;
+    h.count++;
+    for (let i = 0; i < BUCKETS.length; i++) if (s <= BUCKETS[i]!) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
+  }
   private sshInFlight = 0;
   private sshWait = 0;
   // Per-kind in-flight, same accounting as the total. So an operator can tell a journal storm queued behind the bound from a scrape storm without a machine label.
   private sshInFlightByKind = new Map<string, number>();
   private sshTotal = new Map<string, number>();
-  private sshDur = new Map<string, { buckets: number[]; sum: number; count: number }>();
+  private sshDur = new Map<string, Histogram>();
   // Seconds since construction, for sortie_manager_process_uptime_seconds.
   private startedAt: number;
-  // Test hook: seconds to add to a reading. reset zeroes it.
-  uptimeSkewS = 0;
 
   /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */
   reset(): void {
@@ -115,7 +125,6 @@ export class Registry {
     this.sshInFlightByKind.clear();
     this.sshTotal.clear();
     this.sshDur.clear();
-    this.uptimeSkewS = 0;
   }
 
   /** One finished HTTP request. `seconds` is its duration. */
@@ -124,24 +133,8 @@ export class Registry {
     const key = `${route}\x00${cls}`;
     this.http.set(key, (this.http.get(key) ?? 0) + 1);
     if (status >= 500) this.httpErr.set(key, (this.httpErr.get(key) ?? 0) + 1);
-    // A non-finite or negative duration is no sample at all: recording it as 0 would
-    // land it in the fastest bucket and pass a broken clock off as a fast request.
-    // The request counter above still counts the request itself.
-    if (!Number.isFinite(seconds) || seconds < 0) return;
-    let h = this.lat.get(route);
-    if (!h) this.lat.set(route, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
-    const s = seconds;
-    h.sum += s;
-    h.count++;
-    // Cumulative buckets: binary search for the first bound >= s, then bump the suffix. Same counts as the per-bucket scan.
-    let lo = 0;
-    let hi = BUCKETS.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (s <= BUCKETS[mid]!) hi = mid;
-      else lo = mid + 1;
-    }
-    for (let i = lo; i < BUCKETS.length; i++) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
+    // The request counter above still counts the request itself even when the duration is no sample.
+    this.observe(this.lat, route, seconds);
   }
 
   sshStart(kind = "other"): void {
@@ -177,29 +170,14 @@ export class Registry {
     const label = /^(ok|timeout|spawn|error)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
     const totalKey = `${k}\x00${label}`;
     this.sshTotal.set(totalKey, (this.sshTotal.get(totalKey) ?? 0) + 1);
-    // Same as observeHttp: an invalid duration is no sample, never a 0 s fast probe.
-    if (!Number.isFinite(seconds) || seconds < 0) return;
-    let h = this.sshDur.get(k);
-    if (!h) this.sshDur.set(k, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
-    const s = seconds;
-    h.sum += s;
-    h.count++;
-    // Cumulative buckets: binary search for the first bound >= s, then bump the suffix. Same counts as the per-bucket scan.
-    let lo = 0;
-    let hi = BUCKETS.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (s <= BUCKETS[mid]!) hi = mid;
-      else lo = mid + 1;
-    }
-    for (let i = lo; i < BUCKETS.length; i++) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
+    this.observe(this.sshDur, k, seconds);
   }
 
   private static esc(v: string): string {
     return v.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
   }
 
-  private histLines(name: string, labels: string, h: { buckets: number[]; sum: number; count: number }): string[] {
+  private histLines(name: string, labels: string, h: Histogram): string[] {
     const out: string[] = [];
     LE.forEach((le, i) => {
       const v = le === "+Inf" ? h.count : (h.buckets[i] ?? 0);
@@ -258,7 +236,7 @@ export class Registry {
       const n = this.sshInFlightByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${esc(kind)}"} ${n}`);
     }
-    const uptime = ((this.now?.() ?? performance.now()) - this.startedAt) / 1000 + this.uptimeSkewS;
+    const uptime = ((this.now?.() ?? performance.now()) - this.startedAt) / 1000;
     lines.push(
       `# HELP sortie_manager_ssh_probes_waiting sortie ssh probes queued behind the concurrency bound.`,
       `# TYPE sortie_manager_ssh_probes_waiting gauge`,

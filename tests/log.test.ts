@@ -144,23 +144,14 @@ test("ssh in-flight splits by kind while running, and the total stays", () => {
   expect(settled.join("\n")).toContain("sortie_manager_ssh_probes_in_flight{kind=\"scrape\"} 1");
 });
 
-test("process uptime is always present and reflects the skew hook", () => {
+test("process uptime is always present", () => {
   const r = new Registry();
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
   expect(text).toContain("sortie_manager_process_uptime_seconds ");
-  expect(text).toContain('sortie_manager_process_uptime_seconds ');
-  r.uptimeSkewS = 3600;
-  const later: string[] = [];
-  r.renderInto(later);
-  const m = /sortie_manager_process_uptime_seconds (\d+\.\d+)/.exec(later.join("\n"));
-  expect(Number(m?.[1])).toBeGreaterThan(3599);
-  r.reset();
-  const cleared: string[] = [];
-  r.renderInto(cleared);
-  const c = /sortie_manager_process_uptime_seconds (\d+\.\d+)/.exec(cleared.join("\n"));
-  expect(Number(c?.[1])).toBeLessThan(60);
+  const m = /sortie_manager_process_uptime_seconds (\d+\.\d+)/.exec(text);
+  expect(Number(m?.[1])).toBeLessThan(60);
 });
 
 test("Registry uptime follows an injected clock, and reset re-bases it on that clock", () => {
@@ -171,8 +162,7 @@ test("Registry uptime follows an injected clock, and reset re-bases it on that c
   r.renderInto(lines);
   expect(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(lines.join("\n"))?.[1]).toBe("5");
   t += 3_600_000;
-  r.uptimeSkewS = 3600;
-  r.reset(); // re-bases startedAt on the injected clock and zeroes the skew
+  r.reset(); // re-bases startedAt on the injected clock
   const later: string[] = [];
   r.renderInto(later);
   expect(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(later.join("\n"))?.[1]).toBe("0");

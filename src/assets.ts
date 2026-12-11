@@ -8,7 +8,6 @@ import { createHash } from "node:crypto";
 
 /** Cached assets compress at level 9; the document at 6. */
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
-export const NOVNC_CC = "public, max-age=31536000, immutable";
 
 /** Precompressed variants of one asset, built once and served per encoding. */
 export type Encoded = { etag: string; byEncoding: Map<string, Uint8Array> };
