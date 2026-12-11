@@ -78,7 +78,7 @@ export class Collector {
         for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
-        if (this.proc === proc) console.error(`sortie-manager: telemetry stderr for ${this.id}:`, e);
+        if (this.proc === proc) logLine("error", "telemetry stderr read failed", { id: this.id, ...errFields(e) });
       }
     })();
     void (async () => {
@@ -105,7 +105,7 @@ export class Collector {
         }
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; the exited path below decides whether to retry.
-        if (this.proc === proc) console.error(`sortie-manager: telemetry stream for ${this.id}:`, e);
+        if (this.proc === proc) logLine("error", "telemetry stream read failed", { id: this.id, ...errFields(e) });
       }
       const code = await proc.exited;
       if (this.stopped) return;

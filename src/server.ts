@@ -847,7 +847,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
             try {
               for await (const chunk of vnc.stdout) if (ws.readyState === WebSocket.OPEN) ws.sendBinary(chunk);
             } catch (e) {
-              console.error(`sortie-manager: desktop stream for ${d.id}:`, e);
+              logLine("error", "desktop stream read failed", { id: d.id, ...errFields(e) });
             }
           })();
           void (async () => {

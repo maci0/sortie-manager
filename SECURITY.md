@@ -2,10 +2,13 @@
 
 sortie-manager is a single-operator, loopback-only web app. It binds
 `127.0.0.1` only, requires a per-start session token for `/api/*`, `/ws/*`,
-and `/novnc/*`, and checks Host on every route (and Origin for writes and
-WebSockets). `GET /metrics` requires no cookie (Host check only) and serves
-only this process's own `sortie_manager_*` series; the fleet page (machine/repo
-labels, token counts) requires the session cookie. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the
+`/novnc/*`, and the app shell (`/` and its chunks), and checks Host on every
+route (and Origin for writes and WebSockets). Document/API replies carry a
+Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY`, and
+`Referrer-Policy: no-referrer`. `GET /metrics` requires no cookie (Host check
+only) and serves only this process's own `sortie_manager_*` series; the fleet
+page (machine/repo labels, token counts) requires the session cookie.
+See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the
 risk-ranked model, entry points, and known gaps; this file makes no claim
 beyond that document.
 
@@ -38,13 +41,17 @@ moving to a current release. There is no backport promise.
   (non-GET `/api`, all `/ws`). Read-only GETs under `/api` do not check
   `Origin`. See the threat model, T2.
 - "Token changes each start" — 32 random bytes per process start,
-  compared in constant time, set as `HttpOnly; SameSite=Strict`.
+  compared in constant time (hashed both sides, so length does not
+  short-circuit), set as `HttpOnly; SameSite=Strict`.
 - "Documents, API JSON, and assets carry CSP/security headers" —
   `SECURITY_HEADERS`/`CSP` in `src/server.ts` (`default-src 'none'`,
-  `script-src 'self'`, `nosniff`, `DENY`, `no-referrer`); `/metrics` carries
-  `nosniff` + `referrer-policy` only. No HSTS: loopback HTTP.
-- "Requests are logged" — one structured stderr line per `/api` and
-  `/metrics` request with `x-request-id` (`src/log.ts`); no actor identity
-  and no shipped rotation. No rate limiting, no per-user authorisation:
-  one token authorises everything. Named gaps in
+  `script-src 'self'`, `nosniff`, `DENY`, `no-referrer`) on
+  documents/API/assets/login; `/metrics` carries `nosniff` + `DENY` +
+  `referrer-policy` only (no CSP). No HSTS: loopback HTTP.
+- "Requests are logged" — one structured JSON stderr line per `/api/*` and
+  `/metrics` request (`src/log.ts`) logging route/status/duration under
+  `x-request-id`; WebSocket opens and the *intent* of acting routes are not
+  logged. No actor identity exists and no shipped rotation: the shared
+  token makes actions unattributable. No rate limiting, no per-user
+  authorisation: one token authorises everything. Named gaps in
   `docs/THREAT_MODEL.md` (T11, T4), not features.
