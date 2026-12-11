@@ -52,6 +52,7 @@ export class Collector {
   private slots = 0;
   private readonly cfg: Config;
   private readonly onRelease: ((c: Collector) => void) | null;
+  private readonly metrics: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void } | undefined;
   readonly id: string;
   // Declared here, not as a parameter property: parameter properties are not erasable
   // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.

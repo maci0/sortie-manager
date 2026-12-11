@@ -129,9 +129,23 @@ function round1(v: number): number {
   return (Number.isFinite(scaled) ? Math.round(scaled) / 10 : v) + 0;
 }
 
+type TopRow = NonNullable<Sample["top"]>[number];
+
+/** Insert `row` into the kept top list, busiest first, evicting the last past TOP_PROCESSES.
+ * Ties keep the earlier pid (sort stability over Map order, as the full sort did); equal-cpu
+ * rows past the cap are dropped rather than displacing a kept one. */
+function keepTop(rows: TopRow[], row: TopRow): void {
+  let i = 0;
+  while (i < rows.length && rows[i]!.cpu >= row.cpu) i++;
+  if (i >= TOP_PROCESSES) return;
+  rows.splice(i, 0, row);
+  if (rows.length > TOP_PROCESSES) rows.pop();
+}
+
 function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null): Sample["top"] {
   if (!prev || !(cur.at > prev.at)) return [];
   const rows: Sample["top"] = [];
+  let floor = -Infinity; // cpu of the last kept row once the list is full: cheaper rows never enter
   for (const [pid, p] of cur.byPid) {
     const before = prev.byPid.get(pid);
     // Same pid with another start time is a new process: all its ticks fall inside the window.
@@ -140,21 +154,23 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     // `+ 0` folds the -0 a negative-tick reading rounds to into the 0 the wire form carries.
     const cpuPct = ((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 100;
     const cpu = round1(cpuPct);
+    if (rows.length >= TOP_PROCESSES && !(cpu > floor)) continue; // cannot displace the weakest kept row
     // Ratio first, then the page factor, then *100: rssPages/memTotalKiB is the share, and forming
     // rss*page first overflows a finite share at the top of the range into Infinity (handled below).
     const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(p.rssPages) ? (p.rssPages / memTotalKiB) * pageKiB * 100 : null;
     // A resident set cannot be negative or exceed RAM: clamp the malformed cases instead of printing them as a percentage.
     // A finite rss share that times out to Infinity still clamps to 100: overflow here means over-full, not unknown.
     const mem = memPct === null ? null : round1(Number.isFinite(memPct) ? Math.min(100, Math.max(0, memPct)) : memPct > 0 ? 100 : 0);
-    rows.push({
+    keepTop(rows, {
       pid,
       cpu,
       mem,
       elapsedS: Number.isFinite(cur.at - p.start / USER_HZ) ? Math.max(0, Math.round(cur.at - p.start / USER_HZ)) : 0,
       comm: p.comm,
     });
+    if (rows.length >= TOP_PROCESSES) floor = rows[rows.length - 1]!.cpu;
   }
-  return rows.sort((a, b) => b.cpu - a.cpu).slice(0, TOP_PROCESSES);
+  return rows;
 }
 
 function cpuTimes(fields: string[]): CpuTimes {
@@ -262,10 +278,23 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   }
   const pids = s.get("pids");
   if (pids) {
+    // Split in place: `line.split(" ")` plus a join reassembles the comm per process, and a
+    // many-thousand-process machine pays that on every slow sample just to keep eight rows.
     const byPid = new Map<number, Proc>();
     for (const line of pids) {
-      const [pid = "", utime = "", stime = "", start = "", rss = "", ...comm] = line.split(" ");
-      byPid.set(numField(pid), { ticks: numField(utime) + numField(stime), start: numField(start), rssPages: numField(rss), comm: replaceLoneSurrogates(comm.join(" ")) });
+      let pos = 0;
+      const field = (): string => {
+        const sp = line.indexOf(" ", pos);
+        const f = sp < 0 ? line.slice(pos) : line.slice(pos, sp);
+        pos = sp < 0 ? line.length : sp + 1;
+        return f;
+      };
+      const pid = numField(field());
+      const ticks = numField(field()) + numField(field());
+      const start = numField(field());
+      const rssPages = numField(field());
+      const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos));
+      byPid.set(pid, { ticks, start, rssPages, comm });
     }
     sample.procs = { at: sample.uptime, byPid };
     sample.top = busiest(sample.procs, prev?.procs ?? null, sample.mem.MemTotal, pageKiB && Number.isFinite(pageKiB) ? pageKiB : null);

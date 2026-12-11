@@ -37,6 +37,70 @@ const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
 /** Prometheus sample value (float, ±Inf or NaN). */
 const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
+const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/;
+/** A NAME starting at `pos` when the line opens with one; see fastSeries. */
+const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
+/** A label name at `pos`; see fastSeries. */
+const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
+/** Label values needing the full parseSample path (unescape+escapeLabel), not the verbatim scan.
+ * A credential-shaped value (`--api-key=x`) also needs it: verbatim would leak past redact. */
+const NEEDS_REESCAPE = /\\|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u(?:\s|$)/iu;
+/** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
+const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[ \t]+-?\d+)?$/y;
+
+/**
+ * Fast path for the overwhelmingly common sample: plain-ASCII label values with no
+ * escapes or combining marks, so unescapeLabel+escapeLabel is the identity on every
+ * value and the series string can be built by scanning the line in place. Returns the
+ * rendered series prefix (name and braces) plus value/timestamp, or null to fall back
+ * to parseSample. The accepted language is SAMPLE's; a repeated label name or a
+ * malformed tail returns null (the slow path decides).
+ */
+function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySet<string>): { series: string; value: string; ts: string } | null {
+  NAME_AT.lastIndex = 0;
+  const name = NAME_AT.exec(line)?.[0];
+  if (!name) return null;
+  let pos = NAME_AT.lastIndex;
+  const own: string[] = [];
+  if (line[pos] === "{") {
+    pos++;
+    const seen = new Set<string>();
+    for (;;) {
+      while (line[pos] === " " || line[pos] === "\t") pos++;
+      if (line[pos] === "}") { pos++; break; }
+      LABEL_NAME_AT.lastIndex = pos;
+      const key = LABEL_NAME_AT.exec(line)?.[0];
+      if (!key) return null;
+      pos = LABEL_NAME_AT.lastIndex;
+      while (line[pos] === " " || line[pos] === "\t") pos++;
+      if (line[pos] !== "=") return null;
+      pos++;
+      while (line[pos] === " " || line[pos] === "\t") pos++;
+      if (line[pos] !== '"') return null;
+      const valStart = pos + 1;
+      const valEnd = line.indexOf('"', valStart);
+      if (valEnd < 0) return null;
+      const val = line.slice(valStart, valEnd);
+      if (seen.has(key) || NEEDS_REESCAPE.test(val)) return null;
+      seen.add(key);
+      own.push(conflict.has(key) ? `exported_${key}="${val}"` : `${key}="${val}"`);
+      pos = valEnd + 1;
+      while (line[pos] === " " || line[pos] === "\t") pos++;
+      if (line[pos] === ",") { pos++; continue; }
+      if (line[pos] === "}") { pos++; break; }
+      return null;
+    }
+  }
+  while (line[pos] === " " || line[pos] === "\t") pos++;
+  VALUE_AT.lastIndex = pos;
+  const vt = VALUE_AT.exec(line)?.[0];
+  if (!vt || VALUE_AT.lastIndex !== line.length) return null;
+  const cut = Math.max(vt.lastIndexOf(" "), vt.lastIndexOf("\t"));
+  const value = cut >= 0 ? vt.slice(0, cut) : vt;
+  const ts = cut >= 0 ? vt.slice(cut) : "";
+  const series = extra.length || own.length ? `${name}{${[...extra, ...own].join(",")}}` : name;
+  return { series, value, ts };
+}
 
 type Sample = { name: string; labels: [string, string][]; value: string; ts: string };
 
@@ -82,9 +146,7 @@ const unescapeLabel = (v: string): string => v
  */
 export function addPage(into: Page, text: string, labels: Record<string, string>): void {
   const extra = Object.entries(labels).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
-  // Walk lines in place: split("\n") copies every line of a 2 MB page (and the page is merged per scrape).
-  const lines: string[] = [];
-  for (let pos = 0, nl = text.indexOf("\n"); nl >= 0; pos = nl + 1, nl = text.indexOf("\n", pos)) lines.push(text.slice(pos, nl));
+  const conflict = new Set(Object.keys(labels));
   // A tail without "\n" is a torn last line and is dropped, as split+pop did.
   let current = "";
   const fam = (name: string) => {
@@ -92,16 +154,30 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     if (!f) into.set(name, (f = { samples: [] }));
     return f;
   };
-  for (const line of lines) {
-    const meta = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/.exec(line);
-    if (meta) {
-      const [, kind, name = "", rest = ""] = meta;
-      const f = fam(name);
-      if (kind === "HELP") f.help ??= rest;
-      else if (TYPES.has(rest)) {
-        f.type ??= rest;
-        current = name;
+  for (let pos = 0, nl = text.indexOf("\n"); nl >= 0; pos = nl + 1, nl = text.indexOf("\n", pos)) {
+    const line = text.slice(pos, nl);
+    if (line[0] === "#") {
+      const meta = META_LINE.exec(line);
+      if (meta) {
+        const [, kind, name = "", rest = ""] = meta;
+        const f = fam(name);
+        if (kind === "HELP") f.help ??= rest;
+        else if (TYPES.has(rest)) {
+          f.type ??= rest;
+          current = name;
+        }
+        continue;
       }
+    }
+    const fast = fastSeries(line, extra, conflict);
+    if (fast) {
+      const nm = fast.series.slice(0, fast.series.indexOf("{") >= 0 ? fast.series.indexOf("{") : undefined);
+      const owner = current && (nm === current || FAMILY_SUFFIXES.some((x) => nm === current + x)) ? current : nm;
+      const f = fam(owner);
+      f.seen ??= new Set();
+      if (f.seen.has(fast.series)) continue;
+      f.seen.add(fast.series);
+      f.samples.push(`${fast.series} ${fast.value}${fast.ts}`);
       continue;
     }
     const s = parseSample(line);

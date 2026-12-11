@@ -57,8 +57,12 @@ const SECRET_URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/g
 /** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */
 const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
 
+/** Prefilter: most remote lines carry no credential shape, so skip all eight scans on those. */
+const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u(?:\s|$)/i;
+
 /** Redact credential values before displaying process command lines and run logs. */
 export function redact(line: string): string {
+  if (!REDACT_HINT.test(line)) return line;
   return line
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
     .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
