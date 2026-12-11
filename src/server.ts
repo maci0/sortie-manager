@@ -36,6 +36,8 @@ const JOURNAL_TTL_MS = 45_000;
 const MAX_FLEET_IDS = 512;
 /** `sortie ssh` probes running at once: a 200-machine fleet asks for 400 per refresh, and each is an SSH handshake. */
 const SSH_PARALLEL = 16;
+/** Probes queued behind SSH_PARALLEL. Past this a probe is refused at once (a spawn-shaped failure, so TTL caches evict it) instead of queueing without bound: queued probes hold HTTP handlers, and a wedged fleet would pile them up for the server's lifetime. */
+const SSH_MAX_WAITING = 512;
 /** Output tail shown for non-interactive component updates. */
 const COMPONENTS_LINES = 20;
 const COMPONENTS_BYTES = 4096;
@@ -289,7 +291,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
   async function sshProbe(id: string, script: string): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
     if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
-    else {
+    else if (sshWaiting.length >= SSH_MAX_WAITING) {
+      // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
+      // and no handler is held for a wedged fleet's backlog. Spawn-shaped so TTL caches evict it
+      // and the next ask retries promptly instead of caching the refusal.
+      reg.sshEnd("error", 0);
+      logLine("warn", "ssh probe refused: queue full", { id, waiting: sshWaiting.length });
+      return { out: "", err: `cannot run ${cfg.sortie}: ssh probe queue full (${sshWaiting.length} waiting)`, code: -1, spawn: true };
+    } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
       reg.sshQueued();
       await new Promise<void>((go) => sshWaiting.push(go));

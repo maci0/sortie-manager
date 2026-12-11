@@ -37,13 +37,19 @@ export class Collector {
 
   private send(msg: unknown) {
     const s = JSON.stringify(msg);
+    let dropped = false;
     for (const ws of [...this.subs]) {
       try {
         ws.send(s);
       } catch {
         this.subs.delete(ws);
+        dropped = true;
       }
     }
+    // A send failure can empty the subscriber set (every socket died without a
+    // close event reaching us); mirror the close handler's last-subscriber stop
+    // so the stream is not left running with nobody watching.
+    if (dropped && this.subs.size === 0 && this.proc) this.stop();
   }
 
   start() {

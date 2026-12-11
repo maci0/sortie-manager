@@ -99,3 +99,40 @@ test("Collector streams parsed info and metrics to subscribers and stops without
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Collector stops a stream whose only subscriber died on send", async () => {
+  // A socket that throws on send is dropped from subs; when it was the last one,
+  // the stream must stop instead of running unwatched until it exits on its own.
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-dead-subs");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(
+    fake,
+    [
+      "#!/bin/sh",
+      "printf '%s\\n' '@@info' '@@ostype' 'Linux' '@@osrelease' '6.12' '@@arch' 'x86_64' '@@hostname' 'vm-1' '@@cpuinfo' 'processor\t: 0' '@@os-release' 'PRETTY_NAME=\"Ubuntu 24.04\"' '@@smaps' 'KernelPageSize:        4 kB' '@@end'",
+      "sleep 60",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  chmodSync(fake, 0o755);
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  c.subs.add({
+    send: () => {
+      throw new Error("dead socket");
+    },
+  });
+  try {
+    c.start();
+    const deadline = Date.now() + 5_000;
+    while (c.subs.size > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(c.subs.size).toBe(0);
+    await new Promise((r) => setTimeout(r, 100));
+    expect((c as unknown as { proc: unknown }).proc).toBeNull();
+  } finally {
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

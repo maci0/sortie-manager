@@ -334,7 +334,13 @@ async function mountGraphics() {
       }
       // GPU replaces the interim potato paint only once both views exist, so a
       // half-mounted GPU never blanks the map potato already drew.
-      const newScope = await gpu.createGpuScope(scopeHost, lost);
+      let newScope;
+      try {
+        newScope = await gpu.createGpuScope(scopeHost, lost);
+      } catch (e) {
+        newTopo.dispose();
+        throw e;
+      }
       if (gen !== graphicsGen) {
         newScope.dispose();
         newTopo.dispose();

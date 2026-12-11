@@ -50,3 +50,15 @@ test("killGroup on an already-exited child does not throw", async () => {
   await p.exited;
   expect(() => killGroup(p)).not.toThrow();
 });
+
+test("collectOutput releases its pipe readers when the grace settles without them", async () => {
+  // A grandchild holding the pipes past the child's exit: the grace kill settles
+  // the collect, and the readers must not stay locked pending on those pipes.
+  const proc = sh("(sleep 30) & echo MAIN; exit 5");
+  const r = await collectOutput(proc, { timeoutMs: 60_000, maxBytes: 1 << 20 });
+  expect(r.out).toBe("MAIN\n");
+  expect(r.code).toBe(5);
+  await new Promise((done) => setTimeout(done, 50));
+  expect(proc.stdout.locked).toBe(false);
+  expect(proc.stderr.locked).toBe(false);
+});

@@ -49,6 +49,10 @@ export async function collectOutput(
 ): Promise<{ out: string; err: string; code: number; timedOut: boolean }> {
   // Each reader owns its kept text, so a grace-expiry settle can return what was
   // read instead of discarding it when a grandchild keeps a pipe open past the kill.
+  // Readers are tracked so a grace-settle can cancel them: a reader left pending
+  // on a pipe a detached grandchild still holds pins its stream (and the kept
+  // text) for the grandchild's lifetime.
+  const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   const makeReader = (stream: ReadableStream<Uint8Array> | null, cap: number) => {
     const state = { text: "", kept: 0, done: false };
     const decoder = new TextDecoder("utf-8"); // explicit: sortie/ssh output is UTF-8; invalid bytes become U+FFFD
@@ -58,6 +62,7 @@ export async function collectOutput(
         return;
       }
       const reader = stream.getReader();
+      readers.push(reader);
       try {
         for (;;) {
           const { done, value } = await reader.read();
@@ -72,6 +77,14 @@ export async function collectOutput(
         }
       } catch {
         // A failed read ends collection; what was kept is the answer.
+      } finally {
+        const at = readers.indexOf(reader);
+        if (at >= 0) readers.splice(at, 1);
+        try {
+          reader.releaseLock();
+        } catch {
+          // Already released or cancelled: nothing to give back.
+        }
       }
       state.text += decoder.decode();
       state.done = true;
@@ -120,5 +133,6 @@ export async function collectOutput(
     return { out, err, code: proc.exitCode ?? -1, timedOut };
   } finally {
     for (const t of timers) clearTimeout(t);
+    for (const reader of [...readers]) void reader.cancel().catch(() => {});
   }
 }
