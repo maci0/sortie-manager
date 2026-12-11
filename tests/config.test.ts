@@ -109,6 +109,9 @@ test("loadConfig rejects relative directories and a sortie that is neither PATH 
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "rel/profiles" })).toThrow("SORTIE_MANAGER_PROFILES_DIR must be an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin/sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "./sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
+  // The non-host separator is still a separator: `bin\sortie` is a relative
+  // path on Windows, so it must not pass as a PATH name on a POSIX host either.
+  expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin\\sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "my sortie" })).toThrow("SORTIE_MANAGER_SORTIE");
   expect(loadConfig({ SORTIE_MANAGER_SORTIE: "/opt/my-sortie/bin/sortie" }).sortie).toBe("/opt/my-sortie/bin/sortie");
 });

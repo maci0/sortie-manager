@@ -33,11 +33,17 @@ test("collectOutput kills the whole group at the deadline", async () => {
 });
 
 test("collectOutput keeps read output when a detached grandchild holds the pipes past the grace", async () => {
-  // setsid puts the grandchild outside the child's process group, so the group
-  // kill cannot close its pipe: the grace expiry must settle with what was read,
-  // not discard it (the old settle returned empty strings here).
+  // A grandchild outside the child's process group, so the group kill cannot
+  // close its pipe: the grace expiry must settle with what was read, not
+  // discard it (the old settle returned empty strings here). setsid(1) does
+  // this on Linux but macOS has no setsid command, so go through perl (POSIX
+  // setsid) when it is there, else skip: the macOS host claim needs this test
+  // to pass there too, not to fail on a missing util-linux binary.
+  if (!Bun.which("setsid") && !Bun.which("perl")) return;
+  const detach = (cmd: string) =>
+    Bun.which("setsid") ? `setsid ${cmd} &` : `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' -- ${cmd.split(" ")[0]} ${cmd.split(" ").slice(1).join(" ")} &`;
   const t0 = Date.now();
-  const r = await collectOutput(sh("setsid sh -c 'sleep 30' & echo MAIN; echo oops 1>&2; exit 5"), { timeoutMs: 60_000, maxBytes: 1 << 20 });
+  const r = await collectOutput(sh(`${detach("sh -c 'sleep 30'")} echo MAIN; echo oops 1>&2; exit 5`), { timeoutMs: 60_000, maxBytes: 1 << 20 });
   expect(r.out).toBe("MAIN\n");
   expect(r.err).toBe("oops\n");
   expect(r.code).toBe(5);

@@ -1,4 +1,11 @@
 * text=auto eol=lf
+# Shell scripts must stay LF on every checkout: a CR in the shebang line
+# makes exec fail ("bad interpreter") on Linux/macOS. text=auto + eol=lf
+# already does this today, but name them so a future global change (or a
+# Windows editor committing CRLF) cannot silently break them.
+scripts/demo-sortie text eol=lf
+tests/fixtures/fake-sortie text eol=lf
+Makefile text eol=lf
 *.png binary
 *.jpg binary
 *.woff2 binary
