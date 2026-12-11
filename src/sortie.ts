@@ -10,7 +10,7 @@ const PROTOCOL_PREVIEW_CHARS = 200;
 const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
 
 export type SortieOk = { ok: true; data: unknown };
-export type SortieErr = { ok: false; kind: string; message: string; exitCode: number };
+export type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
 export type SortieResult = SortieOk | SortieErr;
 
 /** sortie session IDs: YYYYMMDD-HHMMSS, or legacy MMDD-HHMMSS (session.ValidID). */
@@ -53,7 +53,10 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
   if (timedOut) {
     return { ok: false, kind: "error", message: `sortie timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 };
   }
-  if (exitCode !== 0) return parseSortieError(stderr, exitCode);
+  if (exitCode !== 0) {
+    const err = parseSortieError(stderr, exitCode);
+    return stdout ? { ...err, stdout } : err;
+  }
   try {
     return { ok: true, data: JSON.parse(stdout) as unknown };
   } catch {

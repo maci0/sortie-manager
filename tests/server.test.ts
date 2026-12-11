@@ -120,7 +120,7 @@ test("/metrics relays each running gauntlet's page with machine and repo labels,
   // A scrape cannot contain its own request yet, so scrape a second time.
   const again = await (await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } })).text();
   expect(again).toContain('sortie_manager_http_requests_total{route="/metrics",status="2xx"} 1');
-  expect(again).toContain('sortie_manager_http_request_duration_seconds_bucket{route="/metrics",le="+Inf"} 1');
+  expect(again).toContain('sortie_manager_http_request_duration_seconds_bucket{route="/metrics",le="+Inf"} 2');
   expect(again).toContain("sortie_manager_ssh_probes_in_flight 0");
   expect(again).toContain('sortie_manager_ssh_probes_total{outcome="ok"}');
 });
@@ -223,6 +223,28 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
   expect(echoed.headers.get("x-request-id")).toBe("trace-abc-1");
   const metrics = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
   expect(metrics.headers.get("x-request-id")).toBeTruthy();
+});
+
+test("doctor answers a failed-check report instead of an error envelope", async () => {
+  const r = await fetch(`${base}/api/doctor?backend=grok&profile=gauntlet`, { headers: authed });
+  expect(r.status).toBe(200);
+  expect(await r.json()).toEqual({ ok: false, checks: [{ name: "disk", status: "fail", message: "low space" }] });
+});
+
+test("denied /api and bad-Host /metrics replies still carry x-request-id and count in RED", async () => {
+  const count4xx = () => {
+    const lines: string[] = [];
+    registry.renderInto(lines);
+    return lines.join("\n").match(/sortie_manager_http_requests_total\{route="\/api\/sessions",status="4xx"\} (\d+)/)?.[1] ?? "0";
+  };
+  const before = count4xx();
+  const unauthed = await fetch(`${base}/api/sessions`, { headers: { "x-request-id": "trace-denied-1" } });
+  expect(unauthed.status).toBe(401);
+  expect(unauthed.headers.get("x-request-id")).toBe("trace-denied-1");
+  expect(Number(count4xx())).toBe(Number(before) + 1);
+  const badHost = await fetch(`${base}/metrics`, { headers: { host: "evil.example:80" } });
+  expect(badHost.status).toBe(421);
+  expect(badHost.headers.get("x-request-id")).toBeTruthy();
 });
 
 test("a missing sortie binary answers spawn errors instead of crashing the server", async () => {

@@ -656,8 +656,16 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         return bad("dir must be an existing absolute directory");
       }
       const r = await sortieJSON(cfg, args, dir);
-      // doctor exits 1 for a failed check and still prints its report.
-      return r.ok ? json(r.data) : fromSortie(r);
+      // doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
+      if (r.ok) return json(r.data);
+      if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
+        try {
+          return json(JSON.parse(r.stdout) as unknown);
+        } catch {
+          // No report on stdout: fall through to the error envelope.
+        }
+      }
+      return fromSortie(r);
     }
     if (m === "POST" && p.join("/") === "launch") {
       // N copies of one spec without terminals; a single launch keeps its terminal on /ws/launch.
@@ -795,7 +803,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       }
       // Prometheus scrapes without the session cookie; the page is read-only counts, on loopback, behind the Host check.
       if (url.pathname === "/metrics" && req.method === "GET") {
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
         srv.timeout(req, 0);
         try {
           return finish(new Response(await fleetMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" } }));
@@ -805,7 +813,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       }
       if (url.pathname.startsWith("/api/")) {
         const no = denied(req, req.method !== "GET");
-        if (no) return no;
+        if (no) return finish(no);
         // `ls` probes every machine and `rm` waits on a cloud API: sortieJSON bounds them instead.
         srv.timeout(req, 0);
         try {

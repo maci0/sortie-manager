@@ -22,6 +22,11 @@ case ${1:-} in
     printf 'releasing\n%s\n' '{"error":{"kind":"remote","message":"machine did not answer"}}' >&2
     exit 1
     ;;
+  doctor)
+    # doctor exits 1 for a failed check and still prints its report on stdout.
+    printf '%s\n' '{"ok":false,"checks":[{"name":"disk","status":"fail","message":"low space"}]}'
+    exit 1
+    ;;
   status)
     printf '%s\n' '{"error":{"kind":"usage","message":"invalid session id"}}' >&2
     exit 2
