@@ -69,6 +69,10 @@ test("a terminal websocket needs a known kind and a valid id", async () => {
   const h = { ...authed, origin: base, upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
   expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(400);
   expect((await fetch(`${base}/ws/term?kind=shell&id=x`, { headers: h })).status).toBe(400);
+  for (const mode of ["", "HEAD", "abc123", "4be81c2;id", "4be81c2 --output=x"]) {
+    expect((await fetch(`${base}/ws/term?kind=show&id=20261211-122115&mode=${encodeURIComponent(mode)}`, { headers: h })).status).toBe(400);
+  }
+  expect((await fetch(`${base}/ws/term?kind=show&id=20261211-122115`, { headers: h })).status).toBe(400);
 });
 
 test("gauntlet totals cover the machines that answered and name the ones that did not", async () => {

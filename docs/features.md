@@ -18,6 +18,11 @@ Planned features use the named sortie or kernel sources without inferring unavai
 - Desktop: `/ws/desktop` pipes raw RFB between the page's noVNC client and the machine's VNC server through `sortie ssh ID` running bash's `/dev/tcp` (port from the server's `-rfbport`, else 5901). Dock tab per machine (keyboard and mouse), start page Desktops card (first eight running machines of the fleet list, view-only, low quality, opened on request). noVNC is served from `/novnc/` as its own modules, not bundled. Seen working on Grok VMs (TigerVNC, no password, loopback); other backends show "no desktop" unless they run a VNC server with `-rfbport` and no password.
 - Desktop tab tools: fullscreen, Ctrl+Alt+Del, send this computer's clipboard text to the machine, save a PNG screenshot.
 - End a process: a button per row of the busiest processes sends SIGTERM through `sortie ssh ID kill PID` (`POST /api/sessions/:id/kill`, pid validated as an integer from 2 to 4194304), after a confirm.
+- Commit diff: a commit id in the gauntlet panel opens `git show` from the machine in a terminal tab (`/ws/term?kind=show&mode=SHA`, 7 to 40 hex digits).
+- Kernel log: `dmesg --follow` in a terminal tab.
+- Start page card of idle gauntlet machines (running, journal started, no review in flight, 0 tok/s).
+- Shift-click on a fleet tick box ticks or unticks the range from the last clicked row; the Desktops card shows the ticked machines when any are ticked.
+- Desktop tab Reconnect after the stream ends.
 - TCP retransmits per second from `/proc/net/snmp` (`RetransSegs`).
 - Threshold toasts for the watched machine: a filesystem at 90% or more, memory pressure at 10% or more, a new OOM kill; each once until it clears.
 - Clone: machine action that prefills the launch form (checkout, backend, host, profile).
@@ -41,7 +46,7 @@ Planned features use the named sortie or kernel sources without inferring unavai
 - cgroup v2 view (`/sys/fs/cgroup/*/cpu.stat`, `memory.current`, `io.stat`) for docker `--image` runs.
 - Network detail: tailcat relay latency (a timed `sortie ssh ID true`).
 - GPU telemetry where present (`nvidia-smi --query-gpu`, `/sys/class/drm/*/device/gpu_busy_percent`).
-- Kernel log tail (`dmesg --follow`) and OOM-kill markers on the memory chart (`/proc/vmstat` `oom_kill`).
+- OOM-kill markers on the memory chart (`/proc/vmstat` `oom_kill`).
 - A notification when a run exits (its `exit-code`), and browser notifications (not only toasts) for the disk, memory pressure and OOM thresholds.
 
 ### Fleet and topology
@@ -53,7 +58,6 @@ Planned features use the named sortie or kernel sources without inferring unavai
 ### gauntlet
 
 - Lane view from the run journal: reviews per lane, current file.
-- Commit diff viewer for the machine's commits before `pull`.
 - One-click hot reload status: the binary inode gauntlet watches, before and after an update.
 
 ### Launch and profiles

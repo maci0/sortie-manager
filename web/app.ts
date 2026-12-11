@@ -365,15 +365,26 @@ async function refreshFleet() {
   if (selected) renderFacts(lastStatus);
 }
 
+let lastTicked: string | null = null;
+
 function fleetRow(i: Item): HTMLLIElement {
   const lamp = lampOf(i.machine);
   const rate = tokRate(i.id);
   const box = el("input", { type: "checkbox", checked: checked.has(i.id) });
   box.setAttribute("aria-label", `Select ${shortName(i)} ${i.id}`);
-  box.addEventListener("change", () => {
-    if (box.checked) checked.add(i.id);
-    else checked.delete(i.id);
-    syncBulk();
+  // Shift-click ticks or unticks every row from the last clicked one to this one.
+  box.addEventListener("click", (e) => {
+    const shown = visibleItems().map((x) => x.id);
+    const from = shown.indexOf(lastTicked ?? "");
+    const to = shown.indexOf(i.id);
+    const range = e.shiftKey && from >= 0 ? shown.slice(Math.min(from, to), Math.max(from, to) + 1) : [i.id];
+    for (const id of range) {
+      if (box.checked) checked.add(id);
+      else checked.delete(id);
+    }
+    lastTicked = i.id;
+    if (range.length > 1) renderFleet();
+    else syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
   b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
@@ -486,7 +497,8 @@ function wallCard(): HTMLElement {
   const toggle = el("button", { type: "button" }, "Show");
   toggle.addEventListener("click", () => {
     if (wall.ends.length) return hideWall();
-    const running = visibleItems().filter((i) => i.machine === "running");
+    // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
+    const running = (checked.size ? items.filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
     for (const i of running.slice(0, WALL_MAX)) {
       const screen = el("div", { className: "wall-screen" });
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
@@ -498,7 +510,7 @@ function wallCard(): HTMLElement {
       wall.ends.push(showDesktop(screen, i.id, true));
     }
     if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list."));
-    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; filter the fleet to choose others`));
+    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; tick machines or filter the fleet to choose others`));
     toggle.textContent = "Hide";
     if (!running.length) wall.ends.push(() => {});
   });
@@ -522,6 +534,15 @@ function renderDashboard() {
     breakdownCard("By repo", breakdown(items, (i) => i.repo ?? "no repo")),
     machineCard("Top throughput", fastest, (i) => `${tok(tokRate(i.id) ?? 0)} tok/s`, "No gauntlet rates yet."),
     breakdownCard("gauntlet versions", breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? na)),
+    machineCard(
+      "Idle gauntlet machines",
+      items.filter((i) => {
+        const r = runs[i.id];
+        return i.machine === "running" && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
+      }),
+      (i) => since(i.created),
+      "Every running gauntlet machine has a review in flight or recent tokens.",
+    ),
     machineCard("Longest running", oldest, (i) => since(i.created), "No machines."),
     wallCard(),
   );
@@ -901,7 +922,13 @@ const COMMIT_LINE = /^([0-9a-f]{7,40}) (.*)$/;
 function linesBody(lines: string[]): HTMLElement {
   if (lines.length === 1 && lines[0] === "clean") return el("p", { className: "status-line good" }, "clean");
   const commits = lines.map((l) => COMMIT_LINE.exec(l));
-  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits" }, ...commits.map((m) => el("li", {}, el("code", {}, m?.[1] ?? ""), m?.[2] ?? "")));
+  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits" }, ...commits.map((m) => {
+        const sha = m?.[1] ?? "";
+        const open = el("button", { type: "button", className: "sha", title: "Show this commit's diff from the machine" }, sha);
+        open.addEventListener("click", () => void term("show", { mode: sha }));
+        return el("li", {}, open, m?.[2] ?? "");
+      }),
+    );
   return el("pre", {}, lines.join("\n") || "nothing");
 }
 
@@ -942,7 +969,7 @@ function term(kind: string, extra: Record<string, string> = {}) {
   const i = current();
   if (!i) return Promise.resolve(null);
   const name = i.repo?.split("/").pop() ?? i.id;
-  const titles: Record<string, string> = { attach: "attach", logs: "logs", shell: "shell", components: extra.mode === "check" ? "update check" : "update" };
+  const titles: Record<string, string> = { attach: "attach", logs: "logs", shell: "shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" };
   return dock.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra });
 }
 
@@ -953,6 +980,7 @@ async function act(what: string) {
     case "attach":
     case "logs":
     case "shell":
+    case "dmesg":
       void term(what);
       return;
     case "desktop":

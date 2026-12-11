@@ -33,6 +33,11 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     b.addEventListener("click", () => rfb && run(rfb));
     return b;
   };
+  const reconnect = document.createElement("button");
+  reconnect.type = "button";
+  reconnect.textContent = "Reconnect";
+  reconnect.title = "Connect again after the desktop stream ended";
+  reconnect.addEventListener("click", () => !open && connect());
   const refused = document.createElement("span");
   refused.className = "hint";
   refused.setAttribute("role", "status");
@@ -59,8 +64,14 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     ),
     refused,
   );
+  bar.prepend(reconnect);
   target.replaceChildren(...(thumbnail ? [] : [bar]), screen, note);
-  (import(NOVNC_URL) as Promise<{ default: typeof RFB }>).then(
+  const connect = () => {
+    open = true;
+    note.hidden = false;
+    note.textContent = "connecting";
+    screen.replaceChildren();
+    (import(NOVNC_URL) as Promise<{ default: typeof RFB }>).then(
     ({ default: Client }) => {
       if (!open) return;
       rfb = new Client(screen, `${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}`, { shared: true });
@@ -78,7 +89,9 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
       rfb.addEventListener("disconnect", () => ended("no desktop: the machine's VNC server did not answer, or the connection ended"));
     },
     () => ended("the VNC client did not load"),
-  );
+    );
+  };
+  connect();
   return () => {
     if (open) rfb?.disconnect();
     open = false;

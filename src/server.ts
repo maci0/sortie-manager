@@ -50,6 +50,7 @@ type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
 const PID_MAX = 4194304;
+const COMMIT_ID = /^[0-9a-f]{7,40}$/;
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -172,6 +173,11 @@ function termArgv(kind: string, id: string, mode: string | null): string[] | nul
       return ["ssh", id];
     case "components":
       return ["ssh", id, componentsScript(id, mode === "check")];
+    case "dmesg":
+      return ["ssh", id, "dmesg --follow"];
+    case "show":
+      // mode is a commit id from the machine's own log; sortie ssh starts in the checkout for gauntlet.
+      return mode !== null && COMMIT_ID.test(mode) ? ["ssh", id, `git --no-pager show --stat --patch --color=always ${mode}`] : null;
     default:
       return null;
   }

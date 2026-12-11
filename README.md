@@ -43,6 +43,7 @@ Open the printed link. The token changes each start. Every route can open a remo
 - **Desktop.** Desktop opens the machine's graphical desktop in a dock tab, beside its terminals. The start page can show up to eight running machines' desktops live, view-only; click one to open it. It uses the VNC server Grok VMs already run on loopback, carried over `sortie ssh`: no port is opened on the machine.
 - **Processes.** The busiest processes by CPU over the last window, each with a button that ends it (SIGTERM, after a confirm).
 - **Warnings.** A toast when the watched machine's disk reaches 90%, its memory pressure reaches 10%, or the kernel kills a process for memory.
+- **Diffs and kernel log.** Click a commit in the gauntlet panel to read its diff from the machine before pulling; Kernel log follows `dmesg` in a tab.
 - **Clone.** Clone opens the launch form with the machine's checkout, backend, host and profile.
 - **Telemetry.** CPU busy, iowait and steal, per-core load, memory and swap, network and disk throughput, disk busy time, packet errors and drops, OOM kills, PSI pressure, load, context switches, TCP sockets, filesystems, busiest processes, interfaces, kernel and OS. Missing readings show `n/a`, never zero.
 - **Terminals.** Attach to the run, follow its log, open a shell, or watch a launch, in tabs.
