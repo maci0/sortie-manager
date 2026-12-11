@@ -30,6 +30,7 @@ enp0s3:${o.rx}  549953    0    0    0     0          0         0 ${o.tx}  295200
    7       0 loop0 0 0 99 0 0 0 99 0 0 0 0 0 0 0 0 0 0
  253       0 vda 100 0 ${o.vdaRead} 10 50 0 ${o.vdaWritten} 20 0 30 40 0 0 0 0 0 0
  253       1 vda1 100 0 ${o.vdaRead} 10 50 0 ${o.vdaWritten} 20 0 30 40 0 0 0 0 0 0
+   9       0 md0 100 0 ${o.vdaRead} 10 50 0 ${o.vdaWritten} 20 0 30 40 0 0 0 0 0 0
 @@sockstat
 sockets: used 225
 TCP: inuse 19 orphan 0 tw 6 alloc 24 mem 0
@@ -74,7 +75,7 @@ test("first sample has no rates; the second has them from counter deltas", () =>
   expect(m.corePct[0]).toBeCloseTo(80); // busy +80 of total +100
   expect(m.netRxBps).toBe(1000); // lo is skipped: (3000-1000)/2s
   expect(m.netTxBps).toBe(500);
-  expect(m.diskReadBps).toBe((20 * 512) / 2); // vda only: loop0 and the vda1 partition are skipped
+  expect(m.diskReadBps).toBe((20 * 512) / 2); // vda only: loop0, the vda1 partition and the md0 array over it are skipped
   expect(m.diskWriteBps).toBe((40 * 512) / 2);
   expect(m.ctxtPerS).toBe(1000);
   expect(m.memUsedKiB).toBe(16387320 - 15243684);

@@ -11,7 +11,8 @@ const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "proc", "sysfs", "overlay", "efivarfs", "ramfs"]);
 /** Whole disks only: partitions would double-count their parent's I/O. */
 const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
-const VIRTUAL_DISK = /^(loop|ram|zram|dm-|sr)\d*/;
+/** Not disks, or stacked on disks already counted (device mapper, md RAID). */
+const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 
 /** Remote loop; runs in the machine user's login shell (bash or zsh), so it stays POSIX. */
 export function collectorScript(intervalS: number): string {
