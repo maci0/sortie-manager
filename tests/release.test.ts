@@ -213,6 +213,12 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("bun run check");
   expect(ci).toContain("bun run validate");
   expect(ci).toContain("shellcheck=0.10.0-2");
+  // The VNU gate's JVM must not float either: a major-only java-version ("21")
+  // resolves to whatever 21.x patch setup-java finds newest at run time, so
+  // the checker drifts between runs and from the local JRE with no commit
+  // here. Require the full patch pin the workflow names.
+  expect(ci).toContain('java-version: "21.0.5+11"');
+  expect(ci).not.toMatch(/java-version:\s*"21"\s*$/m);
 });
 
 // Third-party actions run with the job token (even read-only) beside a
@@ -252,8 +258,9 @@ test(".gitignore covers .env variants and exempts the committed config template"
 // canonical text. Prove it end to end through the real server: build the
 // page in a child process from a foreign cwd under a hostile locale/TZ/
 // timestamp/env, and again from the repo under pinned values, and require
-// byte-identical HTML and assets. A regression here (a path, timestamp or
-// ambient env leaking into the bundle) fails the check gate instead of
+// byte-identical HTML, assets and compressed wire variants. A regression
+// here (a path, timestamp or ambient env leaking into the bundle, or a
+// compressor embedding the wall clock) fails the check gate instead of
 // silently shipping a different page per host.
 test("page build is reproducible across cwd, locale, timezone and timestamp base", () => {
   // Serialized into the child: boot a server on an ephemeral port, fetch the
@@ -273,21 +280,65 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
     await probe.stop(true);
     const srv = startServer({ port: p, sortie: "sortie", intervalS: 2, profilesDir: ${JSON.stringify(join(root, ".scratch", "repro-profiles"))} }, schema, "tok");
     const h = { cookie: "sortie_manager=tok" };
-    const html = await (await fetch("http://127.0.0.1:" + p + "/", { headers: h })).text();
+    const html = await (await fetch("http://127.0.0.1:" + p + "/", { headers: { ...h, "accept-encoding": "identity" } })).text();
     const refs = [...new Set([...html.matchAll(/\\/(chunk-[A-Za-z0-9_-]+\\.(?:js|css))/g)].map((m) => m[1]))].sort();
-    const assets: Record<string, string> = {};
-    for (const r of refs) assets[r] = Buffer.from(await (await fetch("http://127.0.0.1:" + p + "/" + r, { headers: h })).arrayBuffer()).toString("base64");
+    // Fetch the wire bytes, not fetch().text()/arrayBuffer(): Bun's fetch
+    // transparently decompresses gzip/zstd/br, so an Accept-Encoding fetch
+    // would compare decompressed identity bytes and a timestamp embedded
+    // in the gzip header (or any compressor drift) would pass unseen.
+    // curl sends the header verbatim and returns the encoded body. Async
+    // spawn, not spawnSync: the server runs in this same process, and a
+    // synchronous child wait would stall its event loop until the child
+    // times out (curl never gets a reply).
+    const { spawn: sp } = await import("node:child_process");
+    const wire = (r: string, enc: string): Promise<string> => new Promise((resolve, reject) => {
+      const c = sp("curl", ["-sS", "-H", "Cookie: sortie_manager=tok", "-H", "Accept-Encoding: " + enc, "-D", "-", "http://127.0.0.1:" + p + "/" + r]);
+      const chunks: Buffer[] = [];
+      const errs: string[] = [];
+      c.stdout.on("data", (d: Buffer) => chunks.push(d));
+      c.stderr.on("data", (d: Buffer) => errs.push(d.toString()));
+      c.on("error", reject);
+      c.on("close", (code: number | null) => {
+        if (code !== 0) return reject(new Error("curl wire fetch failed: " + errs.join("").slice(0, 500)));
+        const all = Buffer.concat(chunks);
+        const at = all.indexOf("\\r\\n\\r\\n");
+        const head = all.subarray(0, Math.max(at, 0)).toString();
+        const ce = head.match(/content-encoding: ([^\\r]+)/i)?.[1] ?? "";
+        resolve(ce + "|" + all.subarray(at + 4).toString("base64"));
+      });
+    });
+    const assets: Record<string, Record<string, string>> = {};
+    for (const r of refs) {
+      assets[r] = {};
+      for (const enc of ["gzip", "zstd", "br", "identity"]) assets[r][enc] = await wire(r, enc);
+    }
     srv.stop(true);
     console.log(JSON.stringify({ html, assets }));
   `;
   const build = (cwd: string, extraEnv: Record<string, string>) => {
     const res = spawnSync(process.execPath, ["-e", child], { cwd, env: { ...process.env, ...extraEnv }, encoding: "utf8", timeout: 120_000, maxBuffer: 1 << 26 });
     expect(res.status, res.stderr.slice(0, 2000)).toBe(0);
-    return JSON.parse(res.stdout.trim().split("\n").pop() ?? "{}") as { html: string; assets: Record<string, string> };
+    return JSON.parse(res.stdout.trim().split("\n").pop() ?? "{}") as { html: string; assets: Record<string, Record<string, string>> };
   };
   const pinned = build(root, { LC_ALL: "C", TZ: "UTC", SOURCE_DATE_EPOCH: "0", NODE_ENV: "test", BUN_ENV: "test" });
   const hostile = build(tmpdir(), { LC_ALL: "en_US.UTF-8", TZ: "Pacific/Kiritimati", SOURCE_DATE_EPOCH: "999999999", NODE_ENV: "production", BUN_ENV: "production" });
   expect(Object.keys(pinned.assets).length).toBeGreaterThan(0);
   expect(hostile.html).toBe(pinned.html);
   expect(hostile.assets).toEqual(pinned.assets);
+  // The wire comparison is vacuous unless each encoding was really served:
+  // require the named content-encoding and a body shorter than identity,
+  // and pin the gzip header mtime (bytes 4-7) to zero so a compressor that
+  // starts embedding the wall clock fails instead of passing on identity.
+  for (const [name, byEnc] of Object.entries(pinned.assets)) {
+    const identity = Buffer.from(byEnc.identity!.split("|")[1] ?? "", "base64");
+    expect(identity.length, name).toBeGreaterThan(1024); // above COMPRESS_MIN_BYTES, so variants must exist
+    for (const enc of ["gzip", "zstd", "br"]) {
+      const [ce, b64] = (byEnc[enc] ?? "").split("|");
+      expect(ce, `${name} ${enc}`).toBe(enc);
+      const body = Buffer.from(b64 ?? "", "base64");
+      expect(body.length, `${name} ${enc}`).toBeLessThan(identity.length);
+      if (enc === "gzip") expect([...body.subarray(4, 8)], `${name} gzip mtime`).toEqual([0, 0, 0, 0]);
+    }
+    expect(byEnc.identity!.split("|")[0]).toBe("");
+  }
 });

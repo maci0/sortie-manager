@@ -66,7 +66,11 @@ jobs:
       - uses: actions/setup-java@6a0805fcefea3d4657a47ac4c165951e33482018 # v4.2.2
         with:
           distribution: temurin
-          java-version: "21"
+          # Full patch pin, not the floating major "21": setup-java resolves a
+          # major-only pin to whatever 21.x patch is newest at run time, so the
+          # VNU gate's JVM drifts between runs (and from the local JRE) with no
+          # commit here. Bump deliberately, like the runner labels above.
+          java-version: "21.0.5+11"
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run validate
