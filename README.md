@@ -65,8 +65,9 @@ Works against sortie 0.15 and later. The checkout column and per-host SSH hubs n
 ## Develop
 
 ```sh
-bun run check      # tsc --noEmit and bun test
-VNU_JAR=/path/to/vnu.jar bun run validate   # W3C validation of web/index.html and web/style.css
+make check         # tsc --noEmit and bun test
+make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
+VNU_JAR=/path/to/vnu.jar make validate   # W3C validation of web/index.html and web/style.css
 ```
 
 Layout and rules: [AGENTS.md](AGENTS.md). Change log of decisions: [docs/provenance.md](docs/provenance.md).
