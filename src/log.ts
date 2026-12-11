@@ -23,10 +23,10 @@ export type LogField = string | number | boolean | null;
  * outside a request (startup, WebSocket streams, tests). Request-scoped, never a shared log
  * context: one store, bound once per request.
  */
-const requestContext = new AsyncLocalStorage<{ rid: string; reg: Registry | null }>();
+const requestContext = new AsyncLocalStorage<{ rid: string; reg: Registry | null; headers: Readonly<Record<string, string>> | undefined }>();
 
 export function runInRequest<T>(rid: string, reg: Registry | null, fn: () => T): T {
-  return requestContext.run({ rid, reg }, fn);
+  return requestContext.run({ rid, reg, headers: undefined }, fn);
 }
 
 export function currentRequestId(): string | null {
@@ -37,13 +37,18 @@ export function currentRegistry(): Registry | null {
   return requestContext.getStore()?.reg ?? null;
 }
 
+/** Security headers bound for this request's server (its CSP names its own port); absent outside a request. */
+export function currentSecurityHeaders(): Readonly<Record<string, string>> | undefined {
+  return requestContext.getStore()?.headers;
+}
+
 /**
  * `enterWith` twin of `runInRequest`, for the one monolithic `fetch` handler in `src/server.ts`:
  * binds rid + registry for the handler's own async execution and every continuation it spawns
  * (probes, timers, spawned-process callbacks), which is exactly the request's lifetime.
  */
-export function enterRequest(rid: string, reg: Registry | null): void {
-  requestContext.enterWith({ rid, reg });
+export function enterRequest(rid: string, reg: Registry | null, headers?: Readonly<Record<string, string>>): void {
+  requestContext.enterWith({ rid, reg, headers });
 }
 
 /**

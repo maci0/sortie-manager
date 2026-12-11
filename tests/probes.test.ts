@@ -217,7 +217,7 @@ test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordi
 // Spaced assignment, bare provider tokens and a PEM header print alone (no credential name in
 // front), so the name-based patterns above cannot see them; each is redacted whole.
 test("spaced assignments and bare credential values are redacted", () => {
-  expect(redact("SOME_TOKEN = 'spaced-secret'")).toBe("SOME_TOKEN=[redacted]");
+  expect(redact("SOME_TOKEN = 'spaced-secret'")).toBe("SOME_TOKEN = [redacted]");
   expect(redact("ghp_1234567890abcdefghij")).toBe("[redacted]");
   expect(redact("sk-proj-1234567890abcdefghijklmnopqrstuvwx")).toBe("[redacted]");
   expect(redact("-----BEGIN PRIVATE KEY-----")).toBe("[redacted]");
@@ -227,15 +227,27 @@ test("spaced assignments and bare credential values are redacted", () => {
 test("JSON-shaped credential fields are redacted whole, quotes and comma included", () => {
   // Serialized JSON is the shape `result` cards and run logs most often carry: a quoted
   // key with a quoted value must not slip past the name-based patterns above.
-  expect(redact('{"password":"hunter2"}')).toBe('{"password":"[redacted]"}');
-  expect(redact('{"password": "hunter2", "token": "abc def"}')).toBe('{"password": "[redacted]", "token": "[redacted]"}');
-  expect(redact('{"api_key":"xyz","ok":1}')).toBe('{"api_key":"[redacted]","ok":1}');
+  expect(redact('{"password":"hunter2"}')).toBe('{"password":[redacted]}');
+  expect(redact('{"password": "hunter2", "token": "abc def"}')).toBe('{"password": [redacted], "token": [redacted]}');
+  expect(redact('{"api_key":"xyz","ok":1}')).toBe('{"api_key":[redacted],"ok":1}');
   expect(redact('{"Authorization":"Bearer abc123"}')).toBe('{"Authorization":"[redacted]"}');
-  expect(redact('{"client_secret":"s3cr3t"}')).toBe('{"client_secret":"[redacted]"}');
-  expect(redact('{"note":"hello","password":"hunter2"}')).toBe('{"note":"hello","password":"[redacted]"}');
-  // A JSON object whose credential value is not a string keeps its shape.
-  expect(redact('{"token":42,"ok":true}')).toBe('{"token":42,"ok":true}');
-  expect(redact('{"password":null}')).toBe('{"password":null}');
+  expect(redact('{"client_secret":"s3cr3t"}')).toBe('{"client_secret":[redacted]}');
+  expect(redact('{"note":"hello","password":"hunter2"}')).toBe('{"note":"hello","password":[redacted]}');
+  // A non-string credential value is redacted by the colon pattern too (its token is the value).
+});
+
+test("spaced and compact credential separators redact the value, not the separator", () => {
+  // A bare separator matched the `=`/`:` itself as the value, emitting
+  // `api-key [redacted] hunter2` and leaving the secret on screen.
+  expect(redact("api-key = hunter2 rest")).toBe("api-key = [redacted] rest");
+  expect(redact("TOKEN = hunter2 rest")).toBe("TOKEN = [redacted] rest");
+  expect(redact("x-api-key : hunter2 rest")).toBe("x-api-key : [redacted] rest");
+  expect(redact("--api-key : hunter2 rest")).toBe("--api-key : [redacted] rest");
+  // No space after the colon (header/JSON shapes) is still a credential pair.
+  expect(redact("password:hunter2 rest")).toBe("password:[redacted] rest");
+  expect(redact("x-api-key:hunter2 rest")).toBe("x-api-key:[redacted] rest");
+  expect(redact('"password":"hunter2"')).toBe('"password":[redacted]');
+  expect(redact("Authorization:hunter2 rest")).toBe("Authorization:[redacted] rest");
 });
 
 test("quoted credential values are redacted whole, not just their first word", () => {

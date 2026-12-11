@@ -44,12 +44,13 @@ const TAILSCALE_STATUS = [
  * alternation names the secret words a CLI might use; generic `key` subsumes the
  * compound credential-key spellings (`apikey`, `private-key`, `access_key_id`).
  */
-const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(=|\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const SECRET_ASSIGN = /\b([\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)\s*=\s*("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** Separator: a spaced `=`/`:` (`TOKEN = x`, `x-api-key : x`) must be consumed as separator, never as the value — a bare `\s+` alternative would match the `=`/`:` token itself as the value and leave the secret (`api-key [redacted] hunter2`). The `\s*[=:]\s*` alternative therefore precedes bare whitespace. */
+const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(\s*[=:]\s*|\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_ASSIGN = /\b([\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*\s*=\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
-/** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). */
-const SECRET_BARE_HEADER = /\b(Authorization\s*:\s+)(?!(?:Bearer|Basic|Token)\s)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const SECRET_COLON = /\b([\w-]*(?:token|secret|password|passwd|api[-_]?key|credential)[\w-]*\s*:\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair), and a quoted JSON key (`"password":"x"`) carries the colon inside the quotes' gap. */
+const SECRET_BARE_HEADER = /\b(Authorization\s*:\s*)(?!(?:Bearer|Basic|Token)(?:\s+|$))("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_COLON = /\b"?([\w-]*(?:token|secret|password|passwd|api[-_]?key|key|credential)[\w-]*"?\s*:\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /** A bare `Bearer <value>` with no header name in front of it. */
 const SECRET_BEARER = /\b(Bearer\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /** Password in a URL authority (`scheme://user:pass@host`): the password is the only credential-shaped part. */
@@ -80,16 +81,18 @@ const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer
 /** Redact credential values before displaying process command lines and run logs. */
 export function redact(line: string): string {
   if (!REDACT_HINT.test(line)) return line;
+  // Colon shapes run before FLAG: FLAG's `\s+` separator would otherwise eat the spaced colon
+  // of `x-api-key : v` as the value (emitting `x-api-key [redacted] v`, leaving the secret).
   return line
     .replace(SECRET_JSON, (_m, head: string, tail: string) => `${head}[redacted]${tail}`)
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
-    .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
-    .replace(SECRET_ASSIGN, (_m, name: string) => `${name}=[redacted]`)
-    .replace(SECRET_BARE, "[redacted]")
     .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_BARE_HEADER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
+    .replace(SECRET_ASSIGN, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_BEARER, (_m, head: string) => `${head}[redacted]`)
+    .replace(SECRET_BARE, "[redacted]")
     .replace(SECRET_CURL_USER, (_m, lead: string, flag: string, user: string) => `${lead}${flag}${user}:[redacted]`);
 }
 
