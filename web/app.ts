@@ -55,8 +55,8 @@ type Card =
 type Metrics = {
   uptimeS: number;
   load: [number, number, number];
-  procsRunning: number;
-  procsTotal: number;
+  procsRunning: number | null;
+  procsTotal: number | null;
   cpuPct: number | null;
   iowaitPct: number | null;
   stealPct: number | null;
@@ -1234,7 +1234,7 @@ function renderMetrics(m: Metrics) {
   );
   const pressure: [string, string][] = [
     ["Load", m.load.map((x) => x.toFixed(2)).join(", ")],
-    ["Tasks", `${m.procsRunning} running of ${m.procsTotal}`],
+    ["Tasks", m.procsRunning === null || m.procsTotal === null ? na : `${m.procsRunning} running of ${m.procsTotal}`],
     ["Context switches", m.ctxtPerS === null ? na : `${Math.round(m.ctxtPerS)}/s`],
     ["CPU pressure", m.psi.cpu === null || m.psi.cpu === undefined ? na : `${m.psi.cpu}% (10s)`],
     ["Memory pressure", m.psi.memory === null || m.psi.memory === undefined ? na : `${m.psi.memory}% (10s)`],

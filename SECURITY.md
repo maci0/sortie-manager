@@ -48,7 +48,7 @@ moving to a current release. There is no backport promise.
   and only the fragment `POST /login` exchange sets the cookie
   (`src/server.ts`).
 - "Documents, API JSON, and assets carry CSP/security headers" —
-  `SECURITY_HEADERS`/`CSP` in `src/server.ts` (`default-src 'none'`,
+  `securityHeaders(port)` in `src/server.ts` (`default-src 'none'`,
   `script-src 'self'`, loopback-only `connect-src`, `nosniff`, `DENY`,
   `no-referrer`) on documents/API/assets (unknown endpoints and 503s
   included), and on the `POST /login` reply and its errors. The bare

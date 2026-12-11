@@ -95,8 +95,8 @@ type CpuTimes = { busy: number; total: number; iowait: number; steal: number };
 export type Sample = {
   uptime: number;
   load: [number, number, number];
-  procsRunning: number;
-  procsTotal: number;
+  procsRunning: number | null;
+  procsTotal: number | null;
   cpu: CpuTimes | null;
   cores: CpuTimes[];
   ctxt: number;
@@ -205,11 +205,14 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   // Uptime and load averages are non-negative counters: a negative read is malformed, not a quiet machine.
   if (!Number.isFinite(uptimeS) || uptimeS < 0 || loads.some((v) => !Number.isFinite(v) || v < 0)) return null;
   const [running = "0", total = "0"] = (load[3] ?? "0/0").split("/");
+  // Counts are non-negative; a negative read is malformed and stays null (missing, never negative).
+  const runningN = numField(running, NaN);
+  const totalN = numField(total, NaN);
   const sample: Sample = {
     uptime: uptimeS,
     load: [loads[0]!, loads[1]!, loads[2]!],
-    procsRunning: numField(running),
-    procsTotal: numField(total),
+    procsRunning: Number.isFinite(runningN) && runningN >= 0 ? runningN : null,
+    procsTotal: Number.isFinite(totalN) && totalN >= 0 ? totalN : null,
     cpu: null,
     cores: [],
     ctxt: 0,
@@ -247,15 +250,20 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const m = line.match(/^\s*([^:\s]+):\s*(.*)$/);
     if (!m?.[1] || !m[2] || m[1] === "lo") continue;
     const f = m[2].trim().split(/\s+/).map((x) => numField(x));
+    // Counters are non-negative: a negative read is malformed, so the interface is missing this sample.
+    if (f.some((v) => v < 0)) continue;
     sample.net.set(m[1], { rx: f[0] ?? 0, tx: f[8] ?? 0, bad: (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0) });
   }
   for (const line of s.get("diskstats") ?? []) {
     const f = line.trim().split(/\s+/);
     const name = f[2] ?? "";
     if (!name || VIRTUAL_DISK.test(name) || PARTITION.test(name)) continue;
-    const readSectors = numField(f[5]);
-    const writtenSectors = numField(f[9]);
-    sample.disk.set(name, { read: readSectors * SECTOR_BYTES, written: writtenSectors * SECTOR_BYTES, busyMs: numField(f[12]) });
+    const readSectors = numField(f[5], NaN);
+    const writtenSectors = numField(f[9], NaN);
+    const busyMs = numField(f[12], NaN);
+    // Sector and busy counters are non-negative: a negative read is malformed, so the disk is missing this sample.
+    if (!Number.isFinite(readSectors) || !Number.isFinite(writtenSectors) || !Number.isFinite(busyMs) || readSectors < 0 || writtenSectors < 0 || busyMs < 0) continue;
+    sample.disk.set(name, { read: readSectors * SECTOR_BYTES, written: writtenSectors * SECTOR_BYTES, busyMs });
   }
   const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)/);
   if (tcp) sample.tcpInUse = numField(tcp[1]);
@@ -264,7 +272,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const at = names?.indexOf("RetransSegs") ?? -1;
   if (at >= 0 && values?.[at] !== undefined) {
     const v = numField(values[at], NaN);
-    sample.tcpRetrans = Number.isFinite(v) ? v : null;
+    sample.tcpRetrans = Number.isFinite(v) && v >= 0 ? v : null;
   }
   const seen = new Set<string>();
   for (const line of (s.get("df") ?? []).slice(1)) {
@@ -274,7 +282,11 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const mount = f.slice(6).join(" ");
     if (PSEUDO_FS.has(type) || seen.has(dev)) continue;
     seen.add(dev);
-    sample.fs.push({ mount, type, sizeKiB: numField(size), usedKiB: numField(used) });
+    const sizeKiB = numField(size, NaN);
+    const usedKiB = numField(used, NaN);
+    // Sizes are non-negative: a negative read is malformed, so the filesystem is missing this sample.
+    if (!Number.isFinite(sizeKiB) || !Number.isFinite(usedKiB) || sizeKiB < 0 || usedKiB < 0) continue;
+    sample.fs.push({ mount, type, sizeKiB, usedKiB });
   }
   const pids = s.get("pids");
   if (pids) {
@@ -306,8 +318,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
 export type Metrics = {
   uptimeS: number;
   load: [number, number, number];
-  procsRunning: number;
-  procsTotal: number;
+  procsRunning: number | null;
+  procsTotal: number | null;
   cpuPct: number | null;
   iowaitPct: number | null;
   stealPct: number | null;

@@ -109,9 +109,15 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
     if (profile !== undefined) argv.push(`--profile=${profile}`);
     if (profileFile !== undefined) argv.push(`--profile-file=${profileFile}`);
   }
+  // sortie rejects --env-file/--image for the gauntlet and shell profiles (the dialog hides
+  // each where it does not apply): refuse them here with the reason instead of forwarding a
+  // launch sortie will refuse.
+  const scriptProfile = profileFile !== undefined || (profile !== undefined && profile !== "gauntlet" && profile !== "shell");
   const envFile = existing("envFile", text("envFile", r.envFile), "file");
+  if (envFile !== undefined && !scriptProfile) throw new LaunchError("envFile applies to script profiles only, not gauntlet or shell");
   if (envFile !== undefined) argv.push(`--env-file=${envFile}`);
   const image = text("image", r.image);
+  if (image !== undefined && !scriptProfile) throw new LaunchError("image applies to script profiles only, not gauntlet or shell");
   if (image !== undefined) argv.push(`--image=${image}`);
   const message = text("message", r.message);
   if (message !== undefined) argv.push(`--message=${message}`);

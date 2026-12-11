@@ -95,14 +95,30 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
   return { out: "", err: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, code: -1, spawn: true };
 }
 
-/** Document policy: same-origin scripts, styles and fonts only; no framing or objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch and the stats, terminal and desktop sockets, which the page opens only on its own origin over loopback ws — the explicit loopback hosts, not bare `ws:`/`wss:`, so injected or compromised page code cannot exfiltrate over an arbitrary socket. The page has no inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles shaders via WebGL/WebGPU programs, not JS eval. */
-const CSP = `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws://127.0.0.1:7777 ws://localhost:7777 ws://[::1]:7777; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
-const SECURITY_HEADERS: Readonly<Record<string, string>> = {
-  "content-security-policy": CSP,
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "referrer-policy": "no-referrer",
-};
+/**
+ * Document policy for one server: same-origin scripts, styles and fonts only; no framing or
+ * objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch
+ * and the stats, terminal and desktop sockets, which the page opens only on its own origin over
+ * loopback ws — the explicit loopback hosts at this server's port, not bare `ws:`/`wss:`, so
+ * injected or compromised page code cannot exfiltrate over an arbitrary socket. A hardcoded
+ * default port would block every socket on a server run on any other port (`'self'` covers
+ * fetch but not the `ws://` URLs the page builds from `location.origin`). The page has no
+ * inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles
+ * shaders via WebGL/WebGPU programs, not JS eval.
+ */
+function securityHeaders(port: number): Readonly<Record<string, string>> {
+  // The bound port, plus the default 7777: a page served under the default listener stays
+  // socket-capable even when this process bound elsewhere (loopback-only either way).
+  const ports = port === 7777 ? [7777] : [port, 7777];
+  const wsHosts = ports.flatMap((p) => [`ws://127.0.0.1:${p}`, `ws://localhost:${p}`, `ws://[::1]:${p}`]).join(" ");
+  const csp = `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+  return {
+    "content-security-policy": csp,
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "DENY",
+    "referrer-policy": "no-referrer",
+  };
+}
 /**
  * Fragment login page: the printed link is `/login#<token>`. Fragments are never sent to a
  * server, logged, or put in a Referer, so the credential stays out of every sink the query
@@ -157,11 +173,13 @@ h1 span { color: #8fa4bf; font-weight: 400; }
 </body>
 </html>
 `;
-const LOGIN_HEADERS = {
-  ...SECURITY_HEADERS,
-  "content-security-policy":
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-};
+function loginHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+  return {
+    ...headers,
+    "content-security-policy":
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  };
+}
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void };
@@ -171,20 +189,19 @@ const CLOSE_REASON_MAX = 123;
 const PID_MAX = 4194304;
 const COMMIT_ID = /^[0-9a-f]{7,40}$/;
 
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { "cache-control": "no-store", ...SECURITY_HEADERS } });
-}
-
-function fromSortie(r: SortieResult): Response {
-  if (r.ok) return json(r.data);
-  // usage errors are the caller's fault; everything else is sortie or the machine failing.
-  // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
-  // other displayed remote tail (probes, components), keeping the error shape unchanged.
-  return json({ error: { kind: r.kind, message: redact(r.message) } }, r.kind === "usage" ? 400 : 502);
-}
-
-function bad(message: string, status = 400): Response {
-  return json({ error: { kind: "usage", message } }, status);
+/** Per-server reply builders: the CSP `connect-src` names this server's bound port. */
+function replyHelpers(headers: Readonly<Record<string, string>>) {
+  const json = (body: unknown, status = 200): Response =>
+    Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
+  const fromSortie = (r: SortieResult): Response => {
+    if (r.ok) return json(r.data);
+    // usage errors are the caller's fault; everything else is sortie or the machine failing.
+    // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
+    // other displayed remote tail (probes, components), keeping the error shape unchanged.
+    return json({ error: { kind: r.kind, message: redact(r.message) } }, r.kind === "usage" ? 400 : 502);
+  };
+  const bad = (message: string, status = 400): Response => json({ error: { kind: "usage", message } }, status);
+  return { json, fromSortie, bad };
 }
 
 /** Digest of a presented credential, compared against the server token's precomputed digest.
@@ -435,6 +452,9 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
 export type ManagerServer = Server<WSData> & { stopAll(): void };
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
+  const SECURITY_HEADERS = securityHeaders(cfg.port);
+  const LOGIN_HEADERS = loginHeaders(SECURITY_HEADERS);
+  const { json, fromSortie, bad } = replyHelpers(SECURITY_HEADERS);
   // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
