@@ -71,6 +71,14 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
  * ends mid-message holds its tail in `carry` for the next chunk; an unknown type holds the
  * whole remainder (it cannot be framed). Returns the bytes to forward.
  */
+/**
+ * Largest RFB client message the filter frames whole. SetExtendedDesktopSize carries
+ * 16 bytes per screen (at most 255 screens in its one-byte count), ClientCutText is the
+ * only unbounded one, so its payload is capped here: a larger clipboard message is held
+ * whole and never forwarded piecemeal, and the cap is what bounds the hold.
+ */
+const VIEW_ONLY_MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
+
 export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uint8Array; carry: Uint8Array } {
   const buf = new Uint8Array(carry.length + chunk.length);
   buf.set(carry, 0);
@@ -80,13 +88,18 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
   while (off < buf.length) {
     const type = buf[off] ?? 0;
     const len = viewOnlyMessageLen(buf.subarray(off), type);
-    if (!len) break; // incomplete or unknown: hold the remainder
+    // Incomplete, unknown, or over the cap: hold the remainder. A peer that only ever
+    // sends an unknown type or an oversized clipboard message would otherwise grow
+    // `carry` (and this buffer, copied per chunk) without bound for the socket's life,
+    // so the hold is trimmed to the cap below: bytes past it can never complete a
+    // message this filter forwards, and keeping them only repeats the copying.
+    if (!len || len > VIEW_ONLY_MAX_MESSAGE_BYTES) break;
     const msg = buf.subarray(off, off + len);
     const allowed = type === 0 || type === 2 || type === 3 || type === 248 || type === 150 || type === 251;
     if (allowed) for (const b of msg) out.push(b);
     off += len;
   }
-  return { fwd: Uint8Array.from(out), carry: buf.subarray(off) };
+  return { fwd: Uint8Array.from(out), carry: buf.subarray(off, Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES)) };
 }
 
 /** TigerVNC's port for display :1, used when no VNC server names its port on its command line. */

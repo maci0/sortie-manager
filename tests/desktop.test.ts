@@ -52,3 +52,13 @@ test("view-only filter frames multi-screen SetExtendedDesktopSize whole, so payl
   expect(viewOnlyMessageLen(u8(251, 0, 0, 200, 0, 100, 1, 0, ...new Array(16).fill(0)), 251)).toBe(24);
   expect(viewOnlyMessageLen(u8(248, 0, 0, 0, 0, 0, 0, 2, 5, 65, 66, 67, 68, 69), 248)).toBe(14);
 });
+
+test("view-only filter does not grow the carry without bound on unknown or oversized messages", () => {
+  const cutHead = u8(6, 0, 0, 0, 0x80, 0, 0, 0);
+  let held = viewOnlyFilter(cutHead, u8()).carry;
+  for (let i = 0; i < 10000; i++) held = viewOnlyFilter(u8(65), held).carry;
+  expect(held.length).toBeLessThanOrEqual(8 + 255 * 16 + 8);
+  const small = u8(6, 0, 0, 0, 0, 0, 0, 2, 0x68, 0x69);
+  expect(viewOnlyFilter(small, u8()).fwd.length).toBe(0);
+  expect(viewOnlyFilter(small, u8()).carry.length).toBe(0);
+});

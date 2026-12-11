@@ -22,6 +22,11 @@ export function detachedArgv(argv: string[]): string[] {
 
 /** Runs `run` for 0..count-1, at most `parallel` at once; results keep copy order. On the first failure no new copy starts and running copies settle before that failure throws, so no copy is still launching after the caller has been told the batch failed. */
 export async function bounded<T>(count: number, parallel: number, run: (i: number) => Promise<T>): Promise<T[]> {
+  // A count or parallelism that is not a positive integer could never settle or would run unbounded:
+  // `parallel: 0` starts no worker and the batch hangs forever, `parallel: Infinity` starts `count`
+  // workers, and a fractional count truncates differently in the worker loop and the result length.
+  if (!Number.isInteger(count) || count < 0) throw new Error(`count must be a non-negative integer, got ${count}`);
+  if (!Number.isInteger(parallel) || parallel < 1) throw new Error(`parallel must be a positive integer, got ${parallel}`);
   const out: T[] = [];
   let next = 0;
   let failure: unknown;

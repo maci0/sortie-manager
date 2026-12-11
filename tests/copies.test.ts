@@ -116,3 +116,10 @@ test("bounded starts no new copy after the first failure and throws it", async (
   // The batch waits for copy 1 to settle before rejecting, but starts nothing new.
   expect(started).toEqual([0, 1]);
 });
+
+test("bounded refuses a count or parallelism that could never settle", async () => {
+  for (const pair of [[3, 0], [3, Number.POSITIVE_INFINITY], [2.5, 2], [-1, 2], [3, 1.5]] as const) {
+    await expect(bounded(pair[0], pair[1], async () => 1)).rejects.toThrow("must be a");
+  }
+  expect(await bounded(0, 4, async () => 1)).toEqual([]);
+});
