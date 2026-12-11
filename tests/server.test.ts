@@ -93,3 +93,25 @@ test("/metrics relays each running gauntlet's page with machine and repo labels,
   expect(body).toContain('sortie_manager_scrape_up{machine="20261211-122115",repo="o/r"} 1');
   expect(body).toContain('gauntlet_tokens_total{machine="20261211-122115",repo="o/r",gen_ai_agent_name="microagent",gauntlet_review="r",gauntlet_token_type="output"} 1200');
 });
+
+test("launch copies run the validated spec detached N times and report each result", async () => {
+  const post = (b: unknown, headers: Record<string, string> = { ...authed, origin: base }) => fetch(`${base}/api/launch`, { method: "POST", headers, body: JSON.stringify(b) });
+  const dir = import.meta.dir;
+  expect((await post({ spec: { dir }, count: 2 }, { origin: base })).status).toBe(401);
+  expect((await post({ spec: { dir }, count: 2 }, { ...authed, origin: "http://evil.example" })).status).toBe(403);
+  for (const count of [0, 21, 1.5, "3", undefined]) {
+    const r = await post({ spec: { dir }, count });
+    expect(r.status).toBe(400);
+    expect(((await r.json()) as { error: { message: string } }).error.message).toBe("count must be an integer from 1 to 20");
+  }
+  const invalid = await post({ spec: { dir, profile: "nope" }, count: 2 });
+  expect(invalid.status).toBe(400);
+  expect(((await invalid.json()) as { error: { message: string } }).error.message).toStartWith("profile must be one of");
+  expect((await post({ spec: { dir: "relative" }, count: 2 })).status).toBe(400);
+
+  const ok = await post({ spec: { dir, profile: "shell" }, count: 3 });
+  expect(ok.status).toBe(200);
+  expect(((await ok.json()) as { results: unknown[] }).results).toEqual(Array(3).fill({ ok: true, data: { id: "20261212-000000", cwd: dir, detached: true } }));
+  const failed = (await (await post({ spec: { dir, message: "fail" }, count: 2 })).json()) as { results: unknown[] };
+  expect(failed.results).toEqual(Array(2).fill({ ok: false, kind: "internal", message: "backend refused the machine", exitCode: 1 }));
+});

@@ -9,6 +9,15 @@ case ${1:-} in
   ls)
     printf '%s\n' '{"items":[{"id":"20261211-122115","backend":"grok","machine":"running","repo":"o/r","branch":"main","profile":"gauntlet","created":"2026-12-11T12:21:15Z","deploy_key":true,"sortie_version":"9.9.9","gauntlet_version":"v1","microagent_version":"v2"}]}'
     ;;
+  up)
+    # A launch fails when its message says so, and echoes whether it ran detached.
+    detached=false
+    for a in "$@"; do
+      [[ $a == --message=fail ]] && { printf '%s\n' '{"error":{"kind":"internal","message":"backend refused the machine"}}' >&2; exit 1; }
+      [[ $a == --detach ]] && detached=true
+    done
+    printf '{"id":"20261212-000000","cwd":"%s","detached":%s}\n' "$PWD" "$detached"
+    ;;
   rm)
     printf 'releasing\n%s\n' '{"error":{"kind":"remote","message":"machine did not answer"}}' >&2
     exit 1

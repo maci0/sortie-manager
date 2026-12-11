@@ -5,6 +5,7 @@ import { isAbsolute } from "node:path";
 import index from "../web/index.html";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
+import { copyCount, launchCopies } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
@@ -323,6 +324,13 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const r = await sortieJSON(cfg, args, dir);
       // doctor exits 1 for a failed check and still prints its report.
       return r.ok ? json(r.data) : fromSortie(r);
+    }
+    if (m === "POST" && p.join("/") === "launch") {
+      // N copies of one spec without terminals; a single launch keeps its terminal on /ws/launch.
+      const b = ((await body(req)) ?? {}) as { spec?: unknown; count?: unknown };
+      const count = copyCount(b.count);
+      const { argv, cwd } = launchArgv(b.spec, schema);
+      return json({ results: await launchCopies(cfg, argv, cwd, count) });
     }
     if (p[0] === "profiles") {
       if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir) });

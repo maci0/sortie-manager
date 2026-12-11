@@ -1,0 +1,34 @@
+/**
+ * Launch copies: one validated launch argv run N times without a terminal, a few at a time.
+ * Each copy is its own `sortie -o json ... --detach`, so one failure never stops the others.
+ */
+import type { Config } from "./config.ts";
+import { LaunchError } from "./launch.ts";
+import { sortieJSON, type SortieResult } from "./sortie.ts";
+
+export const MAX_COPIES = 20;
+/** Copies starting at once: each is a sortie process on this computer waiting on a backend. */
+export const COPIES_PARALLEL = 4;
+
+export function copyCount(v: unknown): number {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > MAX_COPIES) throw new LaunchError(`count must be an integer from 1 to ${MAX_COPIES}`);
+  return v;
+}
+
+/** Runs `run` for 0..count-1, at most `parallel` at once; results keep copy order. */
+export async function bounded<T>(count: number, parallel: number, run: (i: number) => Promise<T>): Promise<T[]> {
+  const out: T[] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(parallel, count) }, async () => {
+      for (let i = next++; i < count; i = next++) out[i] = await run(i);
+    }),
+  );
+  return out;
+}
+
+/** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. */
+export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
+  const detached = [...argv.slice(0, 1), "--detach", ...argv.slice(1)];
+  return bounded(count, COPIES_PARALLEL, () => sortieJSON(cfg, detached, cwd));
+}

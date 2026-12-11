@@ -15,6 +15,8 @@ What is built, and what could be. Planned items name the sortie or kernel source
 - Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/net/dev`, `/proc/diskstats`, `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `df`, `ps`, `uname`, `/etc/os-release`.
 - Terminal tabs: attach, logs, shell, launch, component update.
 - Launch form over `sortie up --detach`; custom profile scripts with an editor.
+- Launch presets: the whole launch form saved under a name in this browser's localStorage; a corrupt or wrong-shaped stored value reads as no presets (`web/presets.ts`).
+- Launch copies: 1 to 20 machines from one spec through `POST /api/launch`, which runs the server-built argv with `--detach` four at a time (`COPIES_PARALLEL`, `src/copies.ts`) and reports each result; one machine keeps its terminal tab.
 - Profile panels: gauntlet, k0s, nomad, bench, geekbench, blender, custom scripts.
 - gauntlet and microagent update check and update on a machine.
 - Preflight (`sortie doctor`), prune, pull, release with a forced retry.
@@ -48,10 +50,10 @@ What is built, and what could be. Planned items name the sortie or kernel source
 
 ### Launch and profiles
 
-- Saved launch presets (backend, profile, env file, arguments) per repo.
+- Launch presets kept per repo (today they are one list per browser).
 - Env file editor that writes mode 600 files outside the repo and never shows values back.
 - Profile linting: `shellcheck` on custom scripts before save.
-- Launch matrix: one profile on N machines at once (bench across backends).
+- Launch matrix: one profile across several backends or specs at once (bench across backends); copies of one spec are built.
 
 ### Access
 

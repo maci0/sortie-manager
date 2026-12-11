@@ -11,8 +11,9 @@ Browser cockpit for sortie. Bun server (`src/`) over `sortie -o json`; page (`we
 - `src/gauntlet.ts`: gauntlet run journal script, per-machine stats and fleet totals (`/api/gauntlet`).
 - `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge (`/metrics`), live token rate.
 - `src/launch.ts`: launch form validation to `sortie up` argv.
+- `src/copies.ts`: launch copies, one argv run N times detached with bounded concurrency (`/api/launch`).
 - `src/profiles.ts`: custom profile scripts.
-- `web/app.ts`: page logic; `web/term.ts`: terminal dock; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
+- `web/app.ts`: page logic; `web/presets.ts`: launch preset storage and validation; `web/term.ts`: terminal dock; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
 - `tests/`: `bun test`; `tests/fixtures/fake-sortie` stands in for sortie.
 
 ## Gates

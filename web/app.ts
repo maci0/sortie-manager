@@ -5,6 +5,7 @@ import { siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, 
 import { Dock } from "./term.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
+import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, savePreset, type PresetForm } from "./presets.ts";
 import type { FleetStats, RunStats } from "../src/gauntlet.ts";
 
 const FLEET_POLL_MS = 15_000;
@@ -17,6 +18,7 @@ const MODE_KEY = "sortie-manager.graphics";
 const GROUP_KEY = "sortie-manager.group";
 const SORT_KEY = "sortie-manager.sort";
 const LAUNCH_KEY = "sortie-manager.launch";
+const PRESETS_KEY = "sortie-manager.presets";
 /** Releases or pulls running at once from a bulk action: each is a sortie process on this computer. */
 const BULK_PARALLEL = 4;
 const BULK_FAILURES_SHOWN = 3;
@@ -875,6 +877,8 @@ async function openLaunch() {
     if (!input.value && typeof last[k] === "string") input.value = last[k];
   }
   syncLaunchFields();
+  fillPresets("");
+  syncLaunchCount();
   setStatus("launch-status", "");
   $<HTMLDialogElement>("launch").showModal();
 }
@@ -905,6 +909,8 @@ async function launch(f: HTMLFormElement) {
   const d = new FormData(f);
   const attach = d.get("attach") === "on";
   localStorage.setItem(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
+  const count = Number(d.get("count"));
+  if (count > 1) return launchCopies(spec, count);
   const before = new Set(items.map((i) => i.id));
   const code = await dock.open(`launch ${String(spec.dir).split("/").pop()}`, "/ws/launch", { spec: JSON.stringify(spec) });
   await refreshFleet();
@@ -914,6 +920,74 @@ async function launch(f: HTMLFormElement) {
     select(fresh.id);
     if (attach) void term("attach");
   }
+}
+
+type LaunchResult = { ok: true } | { ok: false; message: string };
+
+/** N machines from one spec, without terminals; the server starts them a few at a time. */
+async function launchCopies(spec: Record<string, unknown>, count: number) {
+  setStatus("bulk-status", `launching ${count} machines`);
+  try {
+    const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", body: JSON.stringify({ spec, count }) });
+    const failed = results.flatMap((r, i) => (r.ok ? [] : [`machine ${i + 1}: ${r.message}`]));
+    const more = failed.length - BULK_FAILURES_SHOWN;
+    setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. Failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
+  } catch (e) {
+    setStatus("bulk-status", `Launch failed: ${(e as Error).message}`, "bad");
+  }
+  await refreshFleet();
+}
+
+// ---- launch presets: the whole form under a name (web/presets.ts) ----
+function presetForm(): PresetForm {
+  const d = new FormData($<HTMLFormElement>("launch-form"));
+  const s = (k: string) => String(d.get(k) ?? "");
+  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, s(k)])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: d.get("keep") === "on" };
+}
+
+function fillPresets(chosen: string) {
+  const all = parsePresets(localStorage.getItem(PRESETS_KEY));
+  fillSelect($("launch-preset"), [["", "None"], ...all.map((p) => [p.name, p.name] as [string, string])], chosen);
+  $<HTMLButtonElement>("preset-delete").disabled = !$<HTMLSelectElement>("launch-preset").value;
+  $("preset-name-row").hidden = true;
+}
+
+function applyPreset(name: string) {
+  $<HTMLButtonElement>("preset-delete").disabled = !name;
+  const p = parsePresets(localStorage.getItem(PRESETS_KEY)).find((x) => x.name === name);
+  if (!p) return;
+  const form = $<HTMLFormElement>("launch-form");
+  for (const k of PRESET_TEXT_FIELDS) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value = p.form[k];
+  (form.elements.namedItem("keep") as HTMLInputElement).checked = p.form.keep;
+  syncLaunchFields();
+  // a select keeps no value it has no option for: a removed backend or custom profile
+  const gone = (["backend", "profile"] as const).filter((k) => $<HTMLSelectElement>(`launch-${k}`).value !== p.form[k]);
+  setStatus("launch-status", gone.length ? `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
+}
+
+function savePresetAs() {
+  const name = $<HTMLInputElement>("preset-name").value.trim();
+  try {
+    localStorage.setItem(PRESETS_KEY, JSON.stringify(savePreset(parsePresets(localStorage.getItem(PRESETS_KEY)), name, presetForm())));
+  } catch (e) {
+    setStatus("launch-status", (e as Error).message, "bad");
+    return;
+  }
+  fillPresets(name);
+  setStatus("launch-status", `Saved preset ${name}`, "good");
+}
+
+async function deleteChosenPreset() {
+  const name = $<HTMLSelectElement>("launch-preset").value;
+  if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes.", "Delete", true))) return;
+  localStorage.setItem(PRESETS_KEY, JSON.stringify(deletePreset(parsePresets(localStorage.getItem(PRESETS_KEY)), name)));
+  fillPresets("");
+  setStatus("launch-status", `Deleted preset ${name}`);
+}
+
+function syncLaunchCount() {
+  // attaching follows one machine's terminal tab; copies have none
+  $<HTMLInputElement>("launch-attach").disabled = Number($<HTMLInputElement>("launch-count").value) > 1;
 }
 
 // ---- profiles editor ----
@@ -1063,6 +1137,21 @@ async function boot() {
   $("open-launch").addEventListener("click", () => void openLaunch());
   $("launch-backend").addEventListener("change", syncLaunchFields);
   $("launch-profile").addEventListener("change", syncLaunchFields);
+  $("launch-count").addEventListener("input", syncLaunchCount);
+  $<HTMLSelectElement>("launch-preset").addEventListener("change", (e) => applyPreset((e.target as HTMLSelectElement).value));
+  $("preset-save").addEventListener("click", () => {
+    $("preset-name-row").hidden = false;
+    const input = $<HTMLInputElement>("preset-name");
+    input.value = $<HTMLSelectElement>("launch-preset").value;
+    input.focus();
+  });
+  $("preset-name-save").addEventListener("click", savePresetAs);
+  $("preset-name").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // Enter would submit the form, which launches
+    savePresetAs();
+  });
+  $("preset-delete").addEventListener("click", () => void deleteChosenPreset());
   $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
     const f = e.target as HTMLFormElement;
     if ((e.submitter as HTMLButtonElement | null)?.value === "launch") void launch(f);
