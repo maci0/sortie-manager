@@ -16,6 +16,11 @@ export type SortieResult = SortieOk | SortieErr;
 /** sortie session IDs: YYYYMMDD-HHMMSS, or legacy MMDD-HHMMSS (session.ValidID). */
 export const SESSION_ID = /^(\d{8}|\d{4})-\d{6}$/;
 
+/** Gate for an ID spliced into a remote shell command: only sortie's digit-and-hyphen format passes. */
+export function requireSessionId(id: string): void {
+  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+}
+
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {
   const lines = stderr.trim().split("\n");

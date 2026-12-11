@@ -133,7 +133,6 @@ function storeSet(k: string, v: string): boolean {
   }
 }
 
-// ---- formatting: missing values read "n/a", never a made-up zero ----
 const na = "n/a";
 function bytes(v: number | null, suffix = ""): string {
   if (v === null || !Number.isFinite(v)) return na;
@@ -215,7 +214,6 @@ function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
   s.className = `status-line ${tone}`;
 }
 
-// ---- state ----
 let meta: Meta;
 let items: Item[] = [];
 let selected: string | null = null;
@@ -249,7 +247,6 @@ function resetHistory() {
   netPeak = NET_FLOOR_BPS;
 }
 
-// ---- graphics mode: auto tries WebGPU, then WebGL2 (both via three.js), then potato ----
 let topo: TopologyView | null = null;
 let scope: ScopeView | null = null;
 const mode = () => (storeGet(MODE_KEY) === "potato" ? "potato" : "auto");
@@ -366,7 +363,6 @@ function drawScope() {
   scope?.render(charts, charts.map((c) => document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`)!));
 }
 
-// ---- fleet ----
 const GROUPINGS = ["none", "repo", "backend", "profile", "state"] as const;
 const SORTS = ["created", "name", "state", "rate"] as const;
 type GroupBy = (typeof GROUPINGS)[number];
@@ -504,7 +500,6 @@ function renderFleet() {
   const rows: HTMLElement[] = [];
   if (groupBy === "none") rows.push(...shown.map(fleetRow));
   else {
-    // Group in one pass: filtering the whole fleet per group is O(groups x fleet) on each render.
     const byGroup = new Map<string, Item[]>();
     for (const i of shown) {
       const name = groupOf(i);
@@ -537,7 +532,6 @@ function renderFleet() {
   renderDashboard();
 }
 
-// ---- start page: the fleet at a glance, shown while no machine is picked ----
 function setFilter(text: string) {
   const filter = $<HTMLInputElement>("fleet-filter");
   filter.value = fleetQuery = text;
@@ -709,7 +703,6 @@ async function bulk(verb: "pull" | "release" | "check" | "update") {
   await refreshFleet();
 }
 
-// ---- gauntlet across the fleet: from each machine's run journal, finished reviews only ----
 function tokRate(id: string): number | null {
   const r = runs[id];
   return r && !("error" in r) ? (r.live ?? r.tokPerS) : null;
@@ -852,7 +845,6 @@ function deselect() {
   renderDashboard();
 }
 
-// ---- telemetry ----
 function watchStats(id: string) {
   statsWS?.close();
   resetHistory();
@@ -1008,7 +1000,6 @@ function renderMetrics(m: Metrics) {
   drawTopology();
 }
 
-// ---- profile panel ----
 const COMMIT_LINE = /^([0-9a-f]{7,40}) (.*)$/;
 
 /** Card text: `git log --oneline` output as a hash and subject list, a lone "clean" in green, anything else verbatim. */
@@ -1159,7 +1150,6 @@ async function act(what: string) {
   }
 }
 
-// ---- launch ----
 let customs: Custom[] = [];
 
 function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?: string) {
@@ -1293,7 +1283,6 @@ async function launchCopies(spec: Record<string, unknown>, count: number) {
   await refreshFleet();
 }
 
-// ---- launch presets: the whole form under a name (web/presets.ts) ----
 function presetForm(): PresetForm {
   const d = new FormData($<HTMLFormElement>("launch-form"));
   const s = (k: string) => String(d.get(k) ?? "");
@@ -1348,7 +1337,6 @@ function syncLaunchCount() {
   $<HTMLInputElement>("launch-attach").disabled = Number($<HTMLInputElement>("launch-count").value) > 1;
 }
 
-// ---- profiles editor ----
 async function openProfiles() {
   const r = await api<{ builtin: string[]; custom: Custom[] }>("profiles");
   customs = r.custom;
@@ -1390,7 +1378,6 @@ async function saveProfile(remove: boolean) {
   }
 }
 
-// ---- preflight ----
 async function runDoctor() {
   const q = new URLSearchParams({
     backend: $<HTMLSelectElement>("doctor-backend").value,
@@ -1417,7 +1404,6 @@ async function runDoctor() {
   }
 }
 
-// ---- boot ----
 async function boot() {
   activity = new Activity(select);
   try {

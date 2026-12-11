@@ -21,7 +21,7 @@ import {
 } from "three/webgpu";
 import { abs, color, exp, float, fract, mix, pow, smoothstep, time, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { COLORS, LAMP_COLOR, dotRadius, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, dotRadius, groupByBackend, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -140,13 +140,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     L = layout(g, w, h);
     const dense = L.cell !== null;
     const dot = dotRadius(L);
-    // Group once: filtering per hub is O(hubs x machines) each rebuild.
-    const byBackend = new Map<string, typeof g.machines>();
-    for (const m of g.machines) {
-      const ms = byBackend.get(m.backend);
-      if (ms) ms.push(m);
-      else byBackend.set(m.backend, [m]);
-    }
+    const byBackend = groupByBackend(g.machines);
     for (const [bname, b] of L.backends) {
       const ms = byBackend.get(bname) ?? [];
       const onRoute = ms.some((m) => m.id === g.selected);

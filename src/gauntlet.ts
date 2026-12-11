@@ -3,7 +3,7 @@
  * If its env file sets GAUNTLET_HOME or XDG_STATE_HOME, report the override and skip the read.
  * Reviews record outcome and tokens only at completion, so journal rates exclude live token ticks.
  */
-import { SESSION_ID } from "./sortie.ts";
+import { requireSessionId } from "./sortie.ts";
 import { splitFrames } from "./stats.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 import { parseInstantMs } from "./time.ts";
@@ -13,14 +13,15 @@ const MAX_EVENTS = 5000;
 /** Window for the wall-clock token rate. */
 export const RATE_WINDOW_S = 600;
 const REVIEW_EVENTS = `'"ev":"(review_start|review_end)"'`;
+// Journal numbers are untrusted: only finite numbers count, so a string or object cannot poison a total.
+const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 /**
  * The run's start, its newest review events and their total count. `moved` names (never values)
  * any env file key that moves gauntlet's state root.
  */
 export function journalScript(id: string): string {
-  // The ID is spliced into a shell command: only sortie's digit-and-hyphen format passes.
-  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  requireSessionId(id);
   return [
     "echo @@now; date -u +%s;",
     `echo @@moved; grep -E '^(GAUNTLET_HOME|XDG_STATE_HOME)=.' ~/.sortie/${id}/env 2>/dev/null | cut -d= -f1;`,
@@ -107,8 +108,6 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   let recent = 0;
   let agentSeconds = 0;
   let tokensTimed = 0;
-  // Journal numbers are untrusted: only finite numbers count, so a string or object cannot poison a total.
-  const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   for (const line of lines) {
     let e: Event;
     try {
@@ -117,7 +116,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       continue; // a line cut by tail or a concurrent write
     }
     if (typeof e !== "object" || e === null) continue;
-    const key = `${typeof e.dir === "string" ? e.dir : ""}|${num(e.loop)}|${typeof e.review === "string" ? e.review : ""}`;
+    const key = `${typeof e.dir === "string" ? e.dir : ""}|${finiteNum(e.loop)}|${typeof e.review === "string" ? e.review : ""}`;
     const attempt = typeof e.attempt === "number" && Number.isFinite(e.attempt) ? e.attempt : 1;
     if (e.ev === "run_start") {
       // Only a zone-bearing stamp names an instant; a naive one would be read in the browser's zone downstream.
@@ -132,7 +131,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       else if (e.status === "timeout") st.timeouts++;
       else if (e.status === "skipped") st.skipped++;
       else st.other++;
-      // A string in a numeric field would concatenate into the totals; only finite numbers count.
+      // A string in a numeric field would concatenate into the totals; only finite non-negative numbers count.
       const t = count(e.tokens);
       st.tokens += t;
       st.thinking += count(e.thinking);
@@ -169,8 +168,6 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
 
 export type FleetStats = Omit<RunStats, "started" | "tokPerAgentS"> & { machines: number };
 
-const numOf = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-
 /** Fleet totals over every machine; unmeasured lines stay null. */
 export function aggregate(runs: RunStats[]): FleetStats {
   const f: FleetStats = {
@@ -193,13 +190,13 @@ export function aggregate(runs: RunStats[]): FleetStats {
   const fin = (v: number) => (Number.isFinite(v) ? v : Number.MAX_SAFE_INTEGER);
   for (const r of runs) {
     f.truncated ||= r.truncated;
-    for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] += numOf(r[k]);
+    for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] += finiteNum(r[k]);
     if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + r.linesAdded;
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + r.linesRemoved;
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
       const t = (f.byAgent[agent.normalize("NFC")] ??= { reviews: 0, tokens: 0 });
-      t.reviews += numOf(a?.reviews);
-      t.tokens += numOf(a?.tokens);
+      t.reviews += finiteNum(a?.reviews);
+      t.tokens += finiteNum(a?.tokens);
     }
   }
   for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] = fin(f[k]);

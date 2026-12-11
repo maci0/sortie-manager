@@ -7,7 +7,7 @@
  */
 import { splitFrames } from "./stats.ts";
 import { headChars } from "./text.ts";
-import { SESSION_ID } from "./sortie.ts";
+import { requireSessionId } from "./sortie.ts";
 
 const LOG_TAIL_LINES = 40;
 const GIT_LOG_LINES = 15;
@@ -50,8 +50,7 @@ function scriptRunLog(id: string): string {
 
 /** The remote script for a profile; null when the profile has no panel beyond telemetry. */
 export function probeScript(profile: string, id: string): string | null {
-  // The ID is spliced into a shell command: only sortie's digit-and-hyphen format passes.
-  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  requireSessionId(id);
   let body: string;
   switch (profile) {
     case "shell":

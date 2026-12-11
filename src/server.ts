@@ -13,7 +13,7 @@ import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type P
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { parseSchema, SESSION_ID, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
-import { tailChars, truncateUtf8 } from "./text.ts";
+import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, logLine, Registry, requestId, routeOf, withRequestId } from "./log.ts";
 
 const COOKIE = "sortie_manager";
@@ -267,8 +267,9 @@ class Collector {
       // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
       if (this.proc === proc) this.proc = null;
       else return;
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: stderr.trim().split("\n").slice(-3).join("\n").slice(-STDERR_KEEP) || null });
-      this.send({ t: "down", message: stderr.trim().split("\n").slice(-3).join("\n") || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
+      const tail = lastLines(stderr, 3);
+      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: tail.slice(-STDERR_KEEP) || null });
+      this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       this.retry = setTimeout(() => {
         this.retry = null;
@@ -380,7 +381,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       registry.sshEnd(outcome, (performance.now() - started) / 1000);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: err.trim().split("\n").at(-1)?.slice(-500) ?? null });
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, exitCode: code, stderr: lastLines(err, 1).slice(-500) || null });
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       registry.sshEnd("error", (performance.now() - started) / 1000);
@@ -411,7 +412,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       if (stats) return stats;
       // A missing sortie binary must not poison the cache for the TTL (sshProbe never rejects): evict this entry so the next ask retries at once.
       if (spawn && journals.get(id)?.answer === answer) journals.delete(id);
-      const error = err.trim().split("\n").at(-1) || `journal probe exited ${code}`;
+      const error = lastLines(err, 1) || `journal probe exited ${code}`;
       return code === -1 ? { error, spawn: true } : { error };
     })();
     const entry = { at: now(), answer };
@@ -452,7 +453,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         else readings.delete(id);
       }
       if (code !== 0) {
-        const error = err.trim().split("\n").at(-1) || `metrics scrape exited ${code}`;
+        const error = lastLines(err, 1) || `metrics scrape exited ${code}`;
         return code === -1 ? { ok: false, error, spawn: true } : { ok: false, error };
       }
       return { ok: true, text: out };
@@ -638,7 +639,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
       const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"));
       // Bytes, not code units, and never a split character at the cut.
-      const output = truncateUtf8(`${out}${err}`.trimEnd().split("\n").slice(-COMPONENTS_LINES).join("\n"), COMPONENTS_BYTES);
+      const output = truncateUtf8(lastLines(`${out}${err}`, COMPONENTS_LINES), COMPONENTS_BYTES);
       return json({ ok: code === 0, output });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
@@ -646,25 +647,18 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       // pid 1 is init; the kernel's ceiling for pid_max is 2^22.
       if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 2 || pid > PID_MAX) return bad(`pid must be an integer from 2 to ${PID_MAX}`);
       const { err, code } = await sshProbe(id, `kill ${pid}`);
-      return code === 0 ? json({ ok: true }) : bad(err.trim().split("\n").at(-1) || `kill exited ${code}`, 502);
+      return code === 0 ? json({ ok: true }) : bad(lastLines(err, 1) || `kill exited ${code}`, 502);
     }
     if (m === "POST" && p.join("/") === "prune") return fromSortie(await sortieJSON(cfg, ["prune"]));
     if (m === "GET" && p.join("/") === "gauntlet") {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
       const [runs] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
-      // The sortie binary itself missing is a server failure, not per-machine data: answer 502 so callers show unavailable, not empty totals.
-      const firstSpawnErr = runs.find((r): r is { error: string; spawn?: boolean } => "error" in r && r.spawn === true);
-      if (ids.length && runs.every((r) => "error" in r && r.spawn) && firstSpawnErr) {
-        return json({ error: { kind: "spawn", message: firstSpawnErr.error } }, 502);
-      }
       const machines: Record<string, (RunStats & { live: number | null }) | { error: string }> = {};
       ids.forEach((x, i) => {
         const r = runs[i] ?? { error: "no answer" };
         machines[x] = "error" in r ? { error: r.error } : { ...r, live: liveRate(x) };
       });
-      // No machine answered (e.g. sortie itself will not spawn): a 503, not an empty fleet total. Partial answers stay 200.
-      if (ids.length && runs.every((r) => !r || "error" in r)) return bad("no gauntlet journal answered", 503);
       const rates = ids.map((x) => liveRate(x));
       // A fleet live rate only when every machine has one: a partial sum reads as a slow fleet.
       const live = ids.length && rates.every((r) => r !== null && Number.isFinite(r)) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
@@ -899,7 +893,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
             const code = await vnc.exited;
-            const last = stderr.trim().split("\n").at(-1) ?? "";
+            const last = lastLines(stderr, 1);
             logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, exitCode: code, stderr: last.slice(-500) || null });
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
           })();

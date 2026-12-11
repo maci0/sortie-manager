@@ -62,7 +62,6 @@ export function collectorScript(intervalS: number): string {
 
 export type Sections = Map<string, string[]>;
 
-/** Splits collector output into complete frames and the unconsumed tail. */
 export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
   // Normalize CRLF pairs only: a lone CR is content (progress overwrites), not a line break.
   buf = buf.replaceAll("\r\n", "\n");
@@ -114,7 +113,6 @@ export function parseInfo(s: Sections): Info | null {
 
 type CpuTimes = { busy: number; total: number; iowait: number; steal: number };
 
-/** Raw counters from one frame; rates need two. */
 export type Sample = {
   uptime: number;
   load: [number, number, number];

@@ -90,6 +90,17 @@ export type Layout = {
   cell: number | null;
 };
 
+/** Machines by backend, in one pass: filtering per backend is O(backends x machines) on each layout or draw. */
+export function groupByBackend<T extends { backend: string }>(machines: T[]): Map<string, T[]> {
+  const byBackend = new Map<string, T[]>();
+  for (const m of machines) {
+    const ms = byBackend.get(m.backend);
+    if (ms) ms.push(m);
+    else byBackend.set(m.backend, [m]);
+  }
+  return byBackend;
+}
+
 /**
  * Left-to-right pixel layout (y down): this computer, backend or SSH host, then machines.
  * Use one labelled machine per row in a single column while they fit. Otherwise pack each
@@ -97,13 +108,7 @@ export type Layout = {
  */
 export function layout(g: Graph, w: number, h: number): Layout {
   const names = [...new Set(g.machines.map((m) => m.backend))].sort();
-  // Group in one pass: filtering per backend is O(backends x machines) each layout.
-  const byBackend = new Map<string, MachineNode[]>();
-  for (const m of g.machines) {
-    const ms = byBackend.get(m.backend);
-    if (ms) ms.push(m);
-    else byBackend.set(m.backend, [m]);
-  }
+  const byBackend = groupByBackend(g.machines);
   const groups = names.map((n) => byBackend.get(n) ?? []);
   const count = g.machines.length;
   const x0 = PAD_LEFT_PX;
@@ -194,8 +199,6 @@ export const HISTORY = 150;
 // 0 would be linear time; higher curves more sharply.
 export const SCOPE_TIME_WARP = 6;
 
-// warpX maps a sample index (0 oldest, n-1 newest) to a normalized x in [0,1], compressing older
-// time toward the left. Both scope renderers place samples through it.
 export function warpX(j: number, n: number): number {
   if (!Number.isFinite(n) || n <= 1) return 1;
   const age = Math.min(1, Math.max(0, (n - 1 - j) / (n - 1))); // 0 at the newest sample, 1 at the oldest

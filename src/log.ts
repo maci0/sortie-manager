@@ -7,12 +7,9 @@
  * process, and a span per `sortie ssh` probe would cost more than it answers.
  */
 
-/** A log field value; keep fields flat so one line stays one line. */
 export type LogField = string | number | boolean | null;
 
-/** Writes one JSON object per line; `sink` defaults to stderr. */
 export function logLine(level: "info" | "warn" | "error", msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(l + "\n")): void {
-  // Field order is fixed so a line reads the same in every terminal.
   sink(JSON.stringify({ ts: new Date().toISOString(), level, msg, ...fields }));
 }
 
@@ -28,13 +25,11 @@ export function requestId(headers: Headers): string {
   return /^[A-Za-z0-9._-]{1,64}$/.test(inbound) ? inbound : crypto.randomUUID();
 }
 
-/** Response headers that stamp a request id on every `/api` and `/metrics` reply. */
 export function withRequestId(res: Response, id: string): Response {
   res.headers.set("x-request-id", id);
   return res;
 }
 
-/** HTTP status class for the `status` label: `2xx`, `4xx`, `5xx`. */
 export function statusClass(status: number): string {
   if (!Number.isFinite(status)) return "0xx";
   return `${Math.floor(status / 100)}xx`;
@@ -112,22 +107,18 @@ export class Registry {
     });
   }
 
-  /** An SSH probe started: in flight now, and counted by outcome when it ends. */
   sshStart(): void {
     this.sshInFlight++;
   }
 
-  /** An SSH probe queued behind the concurrency bound, waiting for a slot. */
   sshQueued(): void {
     this.sshWait++;
   }
 
-  /** The queued probe left the queue (it holds a slot now, or the queue drained). */
   sshDequeued(): void {
     this.sshWait = Math.max(0, this.sshWait - 1);
   }
 
-  /** An SSH probe finished; `outcome` is its exit class or `spawn`. */
   sshEnd(outcome: string, seconds: number): void {
     this.sshInFlight = Math.max(0, this.sshInFlight - 1);
     this.sshTotal.set(outcome, (this.sshTotal.get(outcome) ?? 0) + 1);
@@ -155,7 +146,6 @@ export class Registry {
     return out;
   }
 
-  /** Exposition text for `sortie_manager_*`, in `page` family order (the page is built by metrics.ts render()). */
   renderInto(lines: string[]): void {
     const esc = Registry.esc;
     if (this.http.size) {

@@ -1,5 +1,5 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, dotRadius, hubCaption, layout, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, dotRadius, groupByBackend, hubCaption, layout, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } {
@@ -56,13 +56,7 @@ export class PotatoTopology implements TopologyView {
     };
     const dense = L.cell !== null;
     const dot = dotRadius(L);
-    // Group once: filtering per hub is O(hubs x machines) each draw.
-    const byBackend = new Map<string, typeof g.machines>();
-    for (const m of g.machines) {
-      const ms = byBackend.get(m.backend);
-      if (ms) ms.push(m);
-      else byBackend.set(m.backend, [m]);
-    }
+    const byBackend = groupByBackend(g.machines);
     for (const [name, b] of L.backends) {
       const ms = byBackend.get(name) ?? [];
       const onRoute = ms.some((m) => m.id === g.selected);

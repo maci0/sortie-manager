@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { hasLoneSurrogate, headChars, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
+import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
 
 const SMILE = "\u{1f600}"; // one code point, two UTF-16 units, four UTF-8 bytes
 
@@ -52,4 +52,11 @@ test("negative and NaN limits cut to nothing, not a slice from the end", () => {
   expect(headChars("hello", -1)).toBe("");
   expect(tailChars("hello", -1)).toBe("");
   expect(truncateUtf8("hello", NaN)).toBe("");
+});
+
+test("lastLines trims and keeps only the trailing lines", () => {
+  expect(lastLines("a\nb\nc\n", 2)).toBe("b\nc");
+  expect(lastLines("a\nb", 1)).toBe("b");
+  expect(lastLines("", 3)).toBe("");
+  expect(lastLines("  \n ", 1)).toBe("");
 });

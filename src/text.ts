@@ -1,4 +1,4 @@
-/** String cuts that never split a surrogate pair or a grapheme cluster, lone-surrogate replacement, plus UTF-8 byte truncation. */
+/** String cuts that never split a surrogate pair or a grapheme cluster, lone-surrogate replacement, line tails, plus UTF-8 byte truncation. */
 
 const graphemes: Intl.Segmenter | null = (() => {
   try {
@@ -81,6 +81,13 @@ export function headChars(s: string, max: number): string {
   max = clampMax(max);
   if (s.length <= max) return s;
   return s.slice(0, headBound(s, max));
+}
+
+/** Last `lines` lines of trimmed `s`, joined by "\n"; "" when none. */
+export function lastLines(s: string, lines: number): string {
+  const t = s.trim();
+  if (!t) return "";
+  return t.split("\n").slice(-lines).join("\n");
 }
 
 /** `s` cut to at most `maxBytes` of UTF-8, dropping an incomplete trailing sequence and any lone surrogates. */

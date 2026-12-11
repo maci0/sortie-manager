@@ -2,7 +2,7 @@
  * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
  * labels and merge pages by metric family, as Prometheus exposition requires.
  */
-import { SESSION_ID } from "./sortie.ts";
+import { requireSessionId } from "./sortie.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 /** gauntlet's scrape port when the run's env file sets none (the OpenTelemetry Prometheus exporter default). */
@@ -17,8 +17,7 @@ const SCRAPE_TIMEOUT_S = 5;
  * or the default. pipefail rejects refused, failed or oversized transfers, including partial pages.
  */
 export function scrapeScript(id: string): string {
-  // The ID is spliced into a shell command: only sortie's digit-and-hyphen format passes.
-  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  requireSessionId(id);
   // Name bash: `set -o pipefail` is not POSIX (dash rejects it and nothing runs).
   return `bash -c 'set -o pipefail; p=$(sed -n "s/^OTEL_EXPORTER_PROMETHEUS_PORT=//p" ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d " \\t"); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; curl -fsS --max-time ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" | head -c ${MAX_PAGE_BYTES}'`;
 }
@@ -109,9 +108,7 @@ export function counterSum(text: string, name: string, where: Record<string, str
   for (const line of text.split("\n")) {
     const s = parseSample(line);
     if (!s || s.name !== name) continue;
-    if (s.labels.length === 0 && !pairs.length) {
-      // A sample with no label block (`name 5`) also matches an empty `where`.
-    } else if (!pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
+    if (!pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
     const v = Number(s.value);
     // A counter is never negative or infinite: a page saying so has no usable total.
     if (!Number.isFinite(v) || v < 0) return null;
