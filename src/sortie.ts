@@ -17,11 +17,6 @@ export type SortieResult = SortieOk | SortieErr;
 import { SESSION_ID } from "./session.ts";
 export { SESSION_ID };
 
-/** Gate for an ID spliced into a remote shell command: only sortie's digit-and-hyphen format passes. */
-export function requireSessionId(id: string): void {
-  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
-}
-
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {
   const lines = stderr.trim().split("\n");

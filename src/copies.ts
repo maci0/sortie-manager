@@ -15,6 +15,11 @@ export function copyCount(v: unknown): number {
   return v;
 }
 
+/** `argv` with `--detach` inserted after the command (argv[0]); options precede the profile in both forms. */
+export function detachedArgv(argv: string[]): string[] {
+  return [...argv.slice(0, 1), "--detach", ...argv.slice(1)];
+}
+
 /** Runs `run` for 0..count-1, at most `parallel` at once; results keep copy order. On the first failure no new copy starts and running copies settle before that failure throws, so no copy is still launching after the caller has been told the batch failed. */
 export async function bounded<T>(count: number, parallel: number, run: (i: number) => Promise<T>): Promise<T[]> {
   const out: T[] = [];
@@ -45,7 +50,7 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
 
 /** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. */
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
-  const detached = [...argv.slice(0, 1), "--detach", ...argv.slice(1)];
+  const detached = detachedArgv(argv);
   return bounded(count, COPIES_PARALLEL, () =>
     sortieJSON(cfg, detached, cwd).catch((e: unknown): SortieResult => ({ ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${(e as Error).message}`, exitCode: -1 })),
   );

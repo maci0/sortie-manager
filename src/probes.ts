@@ -17,6 +17,7 @@ const NOMAD_API = "http://127.0.0.1:4646";
 const KUBELET_HEALTHZ = "http://127.0.0.1:10248/healthz";
 const K0S_DATA_DIR = "/var/lib/k0s-sortie";
 const PS_ARGS_CHARS = 200;
+const BLENDER_PS_ARGS_CHARS = 300;
 const TAILSCALE_JSON_BYTES = 400_000;
 /**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
@@ -88,7 +89,7 @@ export function probeScript(profile: string, id: string): string | null {
       break;
     case "blender":
       body = [
-        "echo @@processes; ps -eo pid,etimes,args 2>/dev/null | grep '[b]lender ' | cut -c1-300 | head -n 5;",
+        `echo @@processes; ps -eo pid,etimes,args 2>/dev/null | grep '[b]lender ' | cut -c1-${BLENDER_PS_ARGS_CHARS} | head -n 5;`,
         scriptRunLog(id),
       ].join(" ");
       break;
@@ -205,7 +206,7 @@ export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];
   // Remote `cut -c` counts bytes under a C locale: re-cut here so no displayed line ends mid-character.
-  const psLimit = profile === "blender" ? 300 : PS_ARGS_CHARS;
+  const psLimit = profile === "blender" ? BLENDER_PS_ARGS_CHARS : PS_ARGS_CHARS;
   const get = (k: string) => (k === "processes" ? (s.get(k) ?? []).map((l) => headChars(redact(l), psLimit)) : (s.get(k) ?? []));
   const cards: Card[] = [];
   const exit = get("exit")[0];

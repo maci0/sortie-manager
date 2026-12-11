@@ -132,6 +132,11 @@ export class Collector {
   }
 }
 
+/**
+ * gauntlet and microagent both update themselves (checksum-verified, atomic rename);
+ * a running gauntlet loop hot-reloads the new binary at its next review boundary.
+ * Both always run; the exit status is non-zero when either failed.
+ */
 export function componentsScript(id: string, check: boolean): string {
   const c = check ? " --check" : "";
   const d = `~/.sortie/${id}/bin`;

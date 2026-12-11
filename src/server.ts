@@ -6,7 +6,7 @@ import { assetResponse as assetResponseBase, IMMUTABLE_CC, NOVNC_CC, type AssetC
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
-import { copyCount, launchCopies } from "./copies.ts";
+import { copyCount, detachedArgv, launchCopies } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
@@ -175,12 +175,6 @@ function termArgv(kind: string, id: string, mode: string | null): string[] | nul
       return null;
   }
 }
-
-/**
- * gauntlet and microagent both update themselves (checksum-verified, atomic rename);
- * a running gauntlet loop hot-reloads the new binary at its next review boundary.
- * Both always run; the exit status is non-zero when either failed.
- */
 
 /**
  * The built document and its chunks by file name. Built once at startup so the first request pays nothing.
@@ -727,7 +721,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
           }
           // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
           // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
-          data = { kind: "term", argv: [...spec.argv.slice(0, 1), "--detach", ...spec.argv.slice(1)], cwd: spec.cwd, cols, rows, keepOnClose: true };
+          data = { kind: "term", argv: detachedArgv(spec.argv), cwd: spec.cwd, cols, rows, keepOnClose: true };
         } else if (url.pathname === "/ws/term") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
           const argv = termArgv(url.searchParams.get("kind") ?? "", id, url.searchParams.get("mode"));

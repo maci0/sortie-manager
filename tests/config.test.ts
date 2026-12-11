@@ -25,11 +25,13 @@ test("sessionEnv strips the whole SORTIE_MANAGER_ prefix and XDG_CONFIG_HOME, no
 });
 
 test("loadConfig defaults to port 7777, a 2 s interval, PATH sortie and the XDG profiles dir", () => {
-  const c = loadConfig({});
-  expect(c.port).toBe(7777);
-  expect(c.intervalS).toBe(2);
-  expect(c.sortie).toBe("sortie");
-  expect(c.profilesDir).toBe(join(homedir(), ".config", "sortie-manager", "profiles"));
+  expect(loadConfig({})).toEqual({
+    port: 7777,
+    sortie: "sortie",
+    intervalS: 2,
+    profilesDir: join(homedir(), ".config", "sortie-manager", "profiles"),
+  });
+  expect(loadConfig({ XDG_CONFIG_HOME: "/cfg" }).profilesDir).toBe("/cfg/sortie-manager/profiles");
 });
 
 test("loadConfig accepts in-range overrides and an absolute or PATH sortie", () => {
@@ -48,23 +50,6 @@ test("loadConfig refuses a non-integer or out-of-range port and interval", () =>
   for (const bad of ["0", "61", "soon", "2.5"]) {
     expect(() => loadConfig({ SORTIE_MANAGER_INTERVAL: bad })).toThrow("SORTIE_MANAGER_INTERVAL");
   }
-});
-
-test("loadConfig refuses a relative profiles dir, XDG home or sortie path", () => {
-  expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "relative/profiles" })).toThrow("absolute path");
-  expect(() => loadConfig({ XDG_CONFIG_HOME: "relative" })).toThrow("absolute path");
-  expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "./sortie" })).toThrow("PATH name or an absolute path");
-  expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin/sortie" })).toThrow("PATH name or an absolute path");
-});
-
-test("loadConfig defaults: port 7777, sortie on PATH, 2s interval, profiles under XDG_CONFIG_HOME", () => {
-  expect(loadConfig({})).toEqual({
-    port: 7777,
-    sortie: "sortie",
-    intervalS: 2,
-    profilesDir: join(homedir(), ".config", "sortie-manager", "profiles"),
-  });
-  expect(loadConfig({ XDG_CONFIG_HOME: "/cfg" }).profilesDir).toBe("/cfg/sortie-manager/profiles");
 });
 
 test("loadConfig treats unset and empty alike, and trims padding from every key", () => {

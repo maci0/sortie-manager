@@ -15,6 +15,8 @@ export const RATE_WINDOW_S = 600;
 const REVIEW_EVENTS = `'"ev":"(review_start|review_end)"'`;
 // Journal numbers are untrusted: only finite numbers count, so a string or object cannot poison a total.
 const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+/** Sums are clamped: JSON cannot carry Infinity. */
+const fin = (v: number): number => (Number.isFinite(v) ? v : Number.MAX_SAFE_INTEGER);
 
 /**
  * The run's start, its newest review events and their total count. `moved` names (never values)
@@ -153,8 +155,6 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     }
   }
   st.inFlight = open.size;
-  // Clamp sums that overflowed to Infinity (e.g. two 1e308-token reviews): JSON cannot carry them.
-  const fin = (v: number) => (Number.isFinite(v) ? v : Number.MAX_SAFE_INTEGER);
   st.tokens = fin(st.tokens);
   st.thinking = fin(st.thinking);
   if (st.linesAdded !== null) st.linesAdded = fin(st.linesAdded);
@@ -187,7 +187,6 @@ export function aggregate(runs: RunStats[]): FleetStats {
     byAgent: Object.create(null) as FleetStats["byAgent"],
     truncated: false,
   };
-  const fin = (v: number) => (Number.isFinite(v) ? v : Number.MAX_SAFE_INTEGER);
   for (const r of runs) {
     f.truncated ||= r.truncated;
     for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] += finiteNum(r[k]);
