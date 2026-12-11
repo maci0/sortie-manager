@@ -411,11 +411,16 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     })();
     const entry = { at: now(), answer };
     journals.set(id, entry);
-    // A rejected probe (e.g. sortie missing) must not poison the cache for the whole TTL: evict it so the next ask retries.
+    // A failed probe (e.g. sortie missing) must not poison the cache for the whole TTL: evict it so the next ask retries.
     // Evict only this entry: a release/re-probe may already have replaced it with a fresh one.
-    void answer.catch(() => {
-      if (journals.get(id) === entry) journals.delete(id);
-    });
+    void answer.then(
+      (r) => {
+        if ("error" in r && journals.get(id) === entry) journals.delete(id);
+      },
+      () => {
+        if (journals.get(id) === entry) journals.delete(id);
+      },
+    );
     return answer;
   }
   type Scrape = { ok: true; text: string } | { ok: false; error: string };
@@ -444,10 +449,15 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     })();
     const entry = { at, answer };
     scrapes.set(id, entry);
-    // As in journal(): never retain a rejection for the TTL, and evict only this entry.
-    void answer.catch(() => {
-      if (scrapes.get(id) === entry) scrapes.delete(id);
-    });
+    // As in journal(): never retain a failed scrape for the TTL, and evict only this entry.
+    void answer.then(
+      (r) => {
+        if (!r.ok && scrapes.get(id) === entry) scrapes.delete(id);
+      },
+      () => {
+        if (scrapes.get(id) === entry) scrapes.delete(id);
+      },
+    );
     return answer;
   }
 
@@ -458,10 +468,15 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     if (!lsCache || now() - lsCache.at >= LS_TTL_MS) {
       const entry = { at: now(), answer: sortieJSON(cfg, ["ls"]) };
       lsCache = entry;
-      // Never retain a rejection (sortie spawn failure) for the TTL: /metrics retries on the next scrape; a failed (nonzero) one retries after the TTL, not per scrape.
-      void entry.answer.catch(() => {
-        if (lsCache === entry) lsCache = null;
-      });
+      // A spawn failure is a resolved {ok:false} (sortieJSON never rejects): evict it at once so /metrics retries on the next scrape. A failed (nonzero) one retries after the TTL, not per scrape.
+      void entry.answer.then(
+        (r) => {
+          if (!r.ok && r.kind === "spawn" && lsCache === entry) lsCache = null;
+        },
+        () => {
+          if (lsCache === entry) lsCache = null;
+        },
+      );
     }
     return lsCache.answer;
   }
@@ -633,6 +648,8 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         const r = runs[i] ?? { error: "no answer" };
         machines[x] = "error" in r ? r : { ...r, live: liveRate(x) };
       });
+      // No machine answered (e.g. sortie itself will not spawn): a 503, not an empty fleet total. Partial answers stay 200.
+      if (ids.length && runs.every((r) => !r || "error" in r)) return bad("no gauntlet journal answered", 503);
       const rates = ids.map((x) => liveRate(x));
       // A fleet live rate only when every machine has one: a partial sum reads as a slow fleet.
       const live = ids.length && rates.every((r) => r !== null && Number.isFinite(r)) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;

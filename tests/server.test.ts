@@ -119,8 +119,9 @@ test("/metrics relays each running gauntlet's page with machine and repo labels,
   // The server's own RED and SSH series ride the same page, unlabelled by machine.
   // A scrape cannot contain its own request yet, so scrape a second time.
   const again = await (await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } })).text();
-  expect(again).toContain('sortie_manager_http_requests_total{route="/metrics",status="2xx"} 1');
-  expect(again).toContain('sortie_manager_http_request_duration_seconds_bucket{route="/metrics",le="+Inf"} 2');
+  // The registry is process-wide and other test files scrape /metrics too, so counts are at least 1, not exactly 1.
+  expect(again).toMatch(/sortie_manager_http_requests_total\{route="\/metrics",status="2xx"\} [1-9]\d*$/m);
+  expect(again).toMatch(/sortie_manager_http_request_duration_seconds_bucket\{route="\/metrics",le="\+Inf"\} [1-9]\d*$/m);
   expect(again).toContain("sortie_manager_ssh_probes_in_flight 0");
   expect(again).toContain('sortie_manager_ssh_probes_total{outcome="ok"}');
 });
