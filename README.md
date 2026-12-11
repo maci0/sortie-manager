@@ -15,7 +15,7 @@ make install         # bun install --frozen-lockfile, after the version check
 bun start
 ```
 
-The server logs one JSON `ready` line on stderr (`version`, `profiles`, `port`) and prints the login link on stdout:
+The server logs one JSON `ready` line on stderr (`version`, `profiles`, `port`, `sortie`, `intervalS`, `profilesDir`; never the token) and prints the login link on stdout:
 
 ```text
 open http://127.0.0.1:7777/login?t=<token>
@@ -41,7 +41,7 @@ Open the printed link. The token changes each start and is a bearer credential f
     - job_name: sortie
       static_configs: [{ targets: ["127.0.0.1:7777"] }]
   ```
-- **Desktop.** Desktop opens the machine's graphical desktop in a dock tab, beside its terminals. The start page can show up to eight running machines' desktops live as view-only previews; the server drops RFB input on those sockets (`viewOnly=1`), so a modified client still cannot send keys or pointer to a preview. Click one to open it. It uses the VNC server Grok VMs already run on loopback, carried over `sortie ssh`: no port is opened on the machine.
+- **Desktop.** Desktop opens the machine's graphical desktop in a dock tab, beside its terminals. The start page can show up to eight running machines' desktops live as view-only previews (the ticked machines when any are ticked, else the fleet list as filtered and sorted); the server drops RFB input on those sockets (`viewOnly=1`), so a modified client still cannot send keys or pointer to a preview. Click one to open it. It uses the VNC server Grok VMs already run on loopback, carried over `sortie ssh`: no port is opened on the machine.
 - **Processes.** The busiest processes by CPU over the last window, each with a button that ends it (SIGTERM, after a confirm).
 - **Warnings.** A toast when the watched machine's disk reaches 90%, its memory pressure reaches 10%, or the kernel kills a process for memory.
 - **Diffs and kernel log.** Click a commit in the gauntlet panel to read its diff from the machine before pulling; Kernel log follows `dmesg` in a tab.
@@ -76,7 +76,7 @@ Precedence: the real environment wins, but Bun auto-loads `.env` files (`.env`, 
 
 ## Status
 
-Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH hubs need `dir` and `host` in `sortie -o json ls`, which sortie 0.17 added; without them the page shows `n/a` and one SSH hub. Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and `/metrics` need a gauntlet that serves Prometheus metrics on loopback, which no gauntlet release has yet; until then the page uses the journal and `/metrics` reports `sortie_manager_scrape_up 0`. Planned work is in [docs/features.md](docs/features.md).
+Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH hubs need `dir` and `host` in `sortie -o json ls`, which sortie 0.17 added; without them the page shows `n/a` and one SSH hub. Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and the fleet page at `/metrics` need a gauntlet that serves Prometheus metrics on loopback; without one the page uses the journal rate and `/metrics` reports `sortie_manager_scrape_up 0` for that machine. Planned work is in [docs/features.md](docs/features.md).
 
 ## Develop
 

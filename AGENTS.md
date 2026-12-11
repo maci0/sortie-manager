@@ -24,10 +24,8 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 - `src/sortie.ts`: `sortieJSON`, error-line parsing, `schema`.
 - `src/session.ts`: `SESSION_ID` (sortie session-id shape); `src/frames.ts`: `@@name`/`@@end` framing (`splitFrames`, `Sections`).
 - `src/spawn.ts`: `GROUP_SPAWN`, bounded output collection, process-group kill.
-- `src/stats.ts`: telemetry collector script, `/proc` parser, rates.
-- `src/collector.ts`: persistent per-machine telemetry stream (`Collector`) shared by subscribers, plus `componentsScript` (gauntlet/microagent update check).
-- `src/assets.ts`: encoded page-asset cache (`assetResponse`) and cache-control constants.
-- `src/idempotency.ts`: `DedupLedger` for launch and component-update dedup (`validIdempotencyKey`, `idempotencyKey`).
+- `src/stats.ts`: telemetry collector script (`collectorScript`), `/proc` parser, rates. `src/collector.ts`: persistent per-machine telemetry stream (`Collector`) shared by subscribers, running that script over one `sortie ssh` stream per watched machine, plus `componentsScript` (gauntlet/microagent update check).
+- `src/assets.ts`: serving built page assets (encoded cache via `assetResponse`, content negotiation, ETag, immutable caching) and cache-control constants. `src/idempotency.ts`: bounded dedup ledger (`DedupLedger`) for retried launches and component updates (`validIdempotencyKey`, `idempotencyKey`).
 - `src/probes.ts`: per-profile probe scripts and cards.
 - `src/gauntlet.ts`: gauntlet journal script, per-machine stats, fleet totals (served at `/api/gauntlet` by `server.ts`).
 - `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge, live token rate.
