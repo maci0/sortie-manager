@@ -1,2 +1,2 @@
-// CSS imported for its side effect: Bun bundles it into the page.
+// Side-effect CSS imports bundle styles into the Bun page.
 declare module "*.css";

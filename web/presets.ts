@@ -1,7 +1,6 @@
 /**
- * Saved launch presets: the whole launch form under a name, kept in localStorage as JSON.
- * Stored data is untrusted (another tab, an older build, a hand edit): anything that does not
- * parse to the exact shape reads as no presets.
+ * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
+ * builds and hand edits as untrusted. Invalid JSON or shape yields no presets.
  */
 
 export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profile", "envFile", "image", "message", "args"] as const;
@@ -43,7 +42,7 @@ function pickForm(f: PresetForm): PresetForm {
   return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, f[k]])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: f.keep };
 }
 
-/** The list with `name` set to `form`, replacing a preset of the same name; sorted by name. */
+/** Insert or replace `name` with `form` and return the list sorted by name. */
 export function savePreset(all: Preset[], name: string, form: PresetForm): Preset[] {
   if (!validName(name)) throw new Error(`a preset name is 1 to ${MAX_PRESET_NAME} characters, no leading or trailing spaces`);
   const rest = all.filter((p) => p.name !== name);

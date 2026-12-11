@@ -23,7 +23,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
         return { ok: false, kind: typeof e.kind === "string" ? e.kind : "error", message: e.message, exitCode };
       }
     } catch {
-      // not the JSON error line: an earlier progress line that starts with "{"
+      // Earlier progress line beginning with "{", before the JSON error.
     }
   }
   const tail = stderr.slice(-STDERR_TAIL_BYTES).trim();

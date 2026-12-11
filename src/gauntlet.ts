@@ -1,9 +1,7 @@
 /**
- * gauntlet run statistics from the run journal on each machine
- * (~/.local/state/gauntlet/runs/DAY/RUN.jsonl; a run whose env file sets GAUNTLET_HOME or
- * XDG_STATE_HOME keeps it elsewhere and is reported, not read). The journal records each review's
- * outcome with its token count when it ends; live token ticks are not journaled, so every rate
- * here is over finished reviews.
+ * Read each machine's gauntlet journal at ~/.local/state/gauntlet/runs/DAY/RUN.jsonl.
+ * If its env file sets GAUNTLET_HOME or XDG_STATE_HOME, report the override and skip the read.
+ * Reviews record outcome and tokens only at completion, so journal rates exclude live token ticks.
  */
 import { SESSION_ID } from "./sortie.ts";
 import { splitFrames } from "./stats.ts";
@@ -66,7 +64,7 @@ export type RunStats = {
   linesAdded: number | null;
   linesRemoved: number | null;
   byAgent: Record<string, { reviews: number; tokens: number }>;
-  /** The journal holds more review events than the newest MAX_EVENTS read: every count covers only those. */
+  /** Journal exceeds MAX_EVENTS. All counts cover only the newest MAX_EVENTS review events. */
   truncated: boolean;
 };
 
@@ -146,7 +144,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
 
 export type FleetStats = Omit<RunStats, "started" | "tokPerAgentS"> & { machines: number };
 
-/** Sums every machine's stats; lines stay null unless some machine measured them. */
+/** Fleet totals. Lines stay null unless some machine measured them. */
 export function aggregate(runs: RunStats[]): FleetStats {
   const f: FleetStats = {
     machines: runs.length,

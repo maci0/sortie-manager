@@ -38,7 +38,7 @@ export const LAMP_COLOR: Record<Lamp, string> = {
   idle: COLORS.idle,
 };
 
-/** How each backend reaches its machines (sortie's transports). */
+/** Sortie transport per backend. */
 export const LINK_OF: Record<string, string> = {
   grok: "tailcat relay",
   agy: "tailcat relay",
@@ -87,10 +87,9 @@ export type Layout = {
 };
 
 /**
- * Left-to-right network diagram in pixels, y down: this computer, then one node per backend
- * (or SSH host), then its machines. While a labelled row per machine fits, machines sit in one
- * column; a larger fleet packs each backend's machines into a grid block right of its hub, with
- * the hub's name and machine count on one line to its left.
+ * Left-to-right pixel layout (y down): this computer, backend or SSH host, then machines.
+ * Use one labelled machine per row in a single column while they fit. Otherwise pack each
+ * hub's machines in a grid to its right, with hub name and count on one line to its left.
  */
 export function layout(g: Graph, w: number, h: number): Layout {
   const names = [...new Set(g.machines.map((m) => m.backend))].sort();
@@ -126,7 +125,7 @@ export function layout(g: Graph, w: number, h: number): Layout {
   }
   let y = Math.max(PAD_Y_PX, h / 2 - height() / 2);
   groups.forEach((ms, n) => {
-    const top = y + (block(ms) - Math.ceil(ms.length / cols) * cell) / 2; // a short block centres its dots
+    const top = y + (block(ms) - Math.ceil(ms.length / cols) * cell) / 2; // centre dots in short blocks
     ms.forEach((m, k) => machines.set(m.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 }));
     backends.set(names[n] ?? "", { x: gx - GRID_HUB_GAP_PX, y: y + block(ms) / 2 });
     y += block(ms) + GROUP_GAP_PX;
@@ -143,7 +142,7 @@ export function dotRadius(L: Layout): number {
   return L.cell === null ? DOT_RADIUS_PX : Math.max(1.5, L.cell * DOT_FILL);
 }
 
-/** The line under a hub: how it reaches its machines, and how many there are. */
+/** Hub caption with transport and machine count. */
 export function hubCaption(backend: string, machines: number): string {
   return `${LINK_OF[backend.split(" ")[0] ?? backend] ?? "link"} · ${machines}`;
 }

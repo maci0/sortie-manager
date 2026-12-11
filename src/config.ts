@@ -13,7 +13,7 @@ export type Config = {
   sortie: string;
   /** Seconds between telemetry samples on each watched machine. */
   intervalS: number;
-  /** Directory holding custom profile scripts. */
+  /** Custom profile script directory. */
   profilesDir: string;
 };
 

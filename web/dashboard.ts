@@ -1,4 +1,4 @@
-/** Fleet summary figures for the start page: pure, so the page only draws them. */
+/** Pure fleet summaries for the start page to render. */
 import { lampOf, type Lamp } from "./viz/model.ts";
 
 export type Breakdown = { key: string; total: number; lamps: Record<Lamp, number> };

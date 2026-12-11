@@ -13,7 +13,7 @@ test("a small fleet keeps one labelled row per machine", () => {
   expect(L.cell).toBeNull();
   expect(new Set([...L.machines.values()].map((p) => p.x)).size).toBe(1);
   const p = L.machines.get("m4")!;
-  expect(pickMachine(L, p.x + 100, p.y)).toBe("m4"); // the label is part of the target
+  expect(pickMachine(L, p.x + 100, p.y)).toBe("m4"); // labels accept hits
 });
 
 test("200 machines pack into a grid inside the panel, none overlapping, each one pickable", () => {

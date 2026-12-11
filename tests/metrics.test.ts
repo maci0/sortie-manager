@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 
-// Shape of gauntlet's scrape page, trimmed.
+// Trimmed gauntlet scrape format.
 const machineA = `# HELP gauntlet_tokens_total Tokens the review agents reported.
 # TYPE gauntlet_tokens_total counter
 gauntlet_tokens_total{gen_ai_agent_name="microagent",gauntlet_review="doc-review",gauntlet_token_type="output"} 1200

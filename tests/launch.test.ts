@@ -59,7 +59,7 @@ const backend = { name: "--backend", enum: ["grok", "ssh"] };
 const profile = { name: "--profile", enum: ["gauntlet", "shell"] };
 
 test("parseSchema picks the launch command the installed sortie has", () => {
-  // sortie 0.17: run's profile is a positional; doctor --profile carries the list.
+  // sortie 0.17: run takes a positional profile from the doctor --profile list.
   const run = { version: "0.17.0", commands: [{ name: "run", args: [backend, { name: "PROFILE" }] }, { name: "doctor", args: [backend, profile] }] };
   expect(parseSchema(run)).toEqual({ version: "0.17.0", launch: "run", profiles: ["gauntlet", "shell"], backends: ["grok", "ssh"] });
   const up = { version: "0.16.0", commands: [{ name: "up", args: [backend, profile] }, { name: "doctor", args: [backend, profile] }] };

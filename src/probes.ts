@@ -30,10 +30,10 @@ const TAILSCALE_STATUS = [
   '"$ts" ${sock:+--socket="$sock"} status --json 2>&1 | head -c ' + TAILSCALE_JSON_BYTES + " | tr -d '\\n'; echo;",
   "fi;",
 ].join(" ");
-/** A flag whose name says it carries a credential, with its value (`--auth-token X`, `--api-key=X`). */
+/** Credential flag and value, identified by flag name (`--auth-token X`, `--api-key=X`). */
 const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(=|\s+)\S+/gi;
 
-/** Process command lines are shown on the page: credential flag values are replaced. */
+/** Redact credential flag values before displaying process command lines. */
 export function redact(line: string): string {
   return line.replace(SECRET_FLAG, "$1$2[redacted]");
 }
@@ -60,7 +60,7 @@ export function probeScript(profile: string, id: string): string | null {
       body = [
         `echo @@commits; git log --oneline -n ${GIT_LOG_LINES} 2>/dev/null;`,
         `echo @@worktree; git status --short 2>/dev/null | head -n ${GIT_STATUS_LINES};`,
-        // By command name: a grep over args also matched any process with "gauntlet" in a path.
+        // Match command names. Searching args also matched paths containing "gauntlet".
         `echo @@processes; ps -o pid,etimes,args -C gauntlet,microagent 2>/dev/null | tail -n +2 | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
       ].join(" ");
       break;

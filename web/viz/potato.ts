@@ -83,7 +83,7 @@ export class PotatoTopology implements TopologyView {
           ctx.arc(mp.x, mp.y, dot * 2.2, 0, 2 * Math.PI);
           ctx.stroke();
         }
-        if (dense) continue; // the grid has no room for names: the page shows them on hover
+        if (dense) continue; // Show names on hover to save grid space.
         ctx.fillStyle = sel ? COLORS.magenta : COLORS.text;
         ctx.textAlign = "left";
         ctx.fillText(m.label, mp.x + 16, mp.y);

@@ -1,7 +1,6 @@
 /**
- * Browser launch form -> `sortie run` (0.17 on) or `sortie up` argv, as `Schema.launch` says. The
- * form is untrusted input: every field is checked here and passed as one argv element (no shell),
- * so no value can add a flag of its own.
+ * Validate every untrusted form field for the command in `Schema.launch` (`sortie run` from
+ * 0.17, otherwise `sortie up`). Pass each as one argv element without a shell to prevent extra flags.
  */
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -14,7 +13,7 @@ const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 export type LaunchSpec = {
-  /** Local checkout the launch runs in; it picks the repo and branch. */
+  /** Launch cwd determines repo and branch. */
   dir: string;
   backend?: string;
   host?: string;
@@ -63,7 +62,7 @@ function list(name: string, v: unknown, re?: RegExp): string[] {
   });
 }
 
-/** Returns the argv after `sortie` and the cwd to run it in. */
+/** Returns argv after `sortie` and its working directory. */
 export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd: string } {
   if (typeof raw !== "object" || raw === null) throw new LaunchError("launch request must be a JSON object");
   const r = raw as Record<string, unknown>;

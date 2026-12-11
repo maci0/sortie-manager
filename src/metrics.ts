@@ -1,21 +1,19 @@
 /**
- * Fleet Prometheus page: each running gauntlet serves Prometheus text on the machine's loopback;
- * this reads it over `sortie ssh`, adds `machine` and `repo` labels, and merges every machine
- * into one page, grouped by metric family as the exposition format requires.
+ * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
+ * labels and merge pages by metric family, as Prometheus exposition requires.
  */
 import { SESSION_ID } from "./sortie.ts";
 
 /** gauntlet's scrape port when the run's env file sets none (the OpenTelemetry Prometheus exporter default). */
 const GAUNTLET_METRICS_PORT = 9464;
-/** Upper bound on one machine's page; a larger answer fails the scrape. */
+/** Per-machine page limit. Oversized responses fail the scrape. */
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
-/** curl's own deadline for the loopback request, in seconds. */
+/** curl deadline for loopback requests, in seconds. */
 const SCRAPE_TIMEOUT_S = 5;
 
 /**
- * One machine's scrape. The port is the last OTEL_EXPORTER_PROMETHEUS_PORT in the run's env file
- * (`~/.sortie/<id>/env`, which sortie exports to gauntlet), else the default. pipefail makes a
- * refused, failed or oversized transfer fail the call instead of answering a short page.
+ * Use the last OTEL_EXPORTER_PROMETHEUS_PORT in ~/.sortie/<id>/env (exported to gauntlet)
+ * or the default. pipefail rejects refused, failed or oversized transfers, including partial pages.
  */
 export function scrapeScript(id: string): string {
   // The ID is spliced into a shell command: only sortie's digit-and-hyphen format passes.
@@ -33,7 +31,7 @@ const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);
 const FAMILY_SUFFIXES = ["_bucket", "_sum", "_count", "_total", "_created"];
 const SAMPLE = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{(?:\s*[a-zA-Z_][a-zA-Z0-9_]*="(?:[^"\\\n]|\\.)*"\s*,?)*\s*\})?\s+(\S+)(\s+-?\d+)?$/;
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
-/** A sample value Prometheus parses: a float, ±Inf or NaN. */
+/** Prometheus sample value (float, ±Inf or NaN). */
 const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
 
 type Sample = { name: string; labels: [string, string][]; value: string; ts: string };
@@ -60,9 +58,9 @@ export type Page = Map<string, Family>;
 const escapeLabel = (v: string) => v.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n");
 
 /**
- * Adds one machine's page to `into`. Lines that are not valid exposition are dropped, and a label the
- * page already carries under one of `labels`' names becomes `exported_<name>` (as Prometheus renames
- * a conflicting target label), so one bad machine cannot break the page.
+ * Merge one machine's page into `into`. Drop invalid exposition lines and rename existing
+ * labels that conflict with `labels` to `exported_<name>`, following Prometheus target-label
+ * handling so one machine cannot invalidate the page.
  */
 export function addPage(into: Page, text: string, labels: Record<string, string>): void {
   const extra = Object.entries(labels).map(([k, v]) => `${k}="${escapeLabel(v)}"`);

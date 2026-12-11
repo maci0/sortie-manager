@@ -79,7 +79,7 @@ test("the tailscale probe calls the client beside the running tailscaled with it
   const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
   const dir = join(import.meta.dir, "..", ".scratch", "ts-probe");
   mkdirSync(dir, { recursive: true });
-  // A stand-in ps first on PATH decides what is "running", so a tailscaled on the test host cannot leak in.
+  // Stub ps first on PATH to exclude the host's tailscaled.
   const run = async (psLines: string) => {
     writeFileSync(join(dir, "ps"), `#!/bin/sh\nprintf '%s\\n' "bash -c other" ${psLines}\n`, { mode: 0o755 });
     const proc = Bun.spawn(["bash", "-c", section], { stdout: "pipe", stderr: "ignore", env: { PATH: `${dir}:${process.env.PATH}` } });

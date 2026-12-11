@@ -7,7 +7,7 @@ import { LaunchError } from "./launch.ts";
 import { sortieJSON, type SortieResult } from "./sortie.ts";
 
 export const MAX_COPIES = 20;
-/** Copies starting at once: each is a sortie process on this computer waiting on a backend. */
+/** Concurrent starts. Each copy occupies a local sortie process awaiting its backend. */
 export const COPIES_PARALLEL = 4;
 
 export function copyCount(v: unknown): number {

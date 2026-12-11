@@ -7,7 +7,7 @@ const now = Date.parse("2026-12-11T13:40:00Z") / 1000;
 const iso = (agoS: number) => new Date((now - agoS) * 1000).toISOString();
 const ev = (o: Record<string, unknown>) => JSON.stringify({ dir: "/workspace", loop: 1, ...o });
 
-// Shapes copied from a live journal (2026-12-11), trimmed.
+// Trimmed live journal records (2026-12-11).
 const journal = [
   ev({ ev: "run_start", ts: iso(3600) }),
   ev({ ev: "review_start", ts: iso(1200), review: "bench-review", agent: "microagent", attempt: 1 }),

@@ -1,4 +1,4 @@
-/** Custom profile scripts: one file per profile in the profiles dir, launched with `sortie up --profile-file`. */
+/** One script per custom profile in the profiles directory. Launch with `sortie up --profile-file`. */
 import { mkdir, readdir, rm, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 

@@ -1,7 +1,6 @@
 /**
- * three.js renderers. WebGPURenderer runs on WebGPU and falls back to its WebGL2 backend by
- * itself; TSL node materials compile for both. When neither initialises, the caller switches
- * to the potato renderers.
+ * three.js WebGPURenderer automatically falls back from WebGPU to WebGL2. TSL materials
+ * compile for both. If neither initialises, the caller selects potato renderers.
  */
 import {
   AdditiveBlending,
@@ -98,7 +97,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   let L: Layout | null = null;
   let pick: ((id: string) => void) | null = null;
 
-  // Materials are shared by colour, so a rebuild reuses compiled shaders instead of compiling one per node.
+  // Share materials by colour to reuse compiled shaders across nodes and rebuilds.
   const shared = new Map<string, Material>();
   const once = <M extends Material>(key: string, make: () => M): M => {
     let m = shared.get(key) as M | undefined;
@@ -185,7 +184,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     glow(L.local, 48, COLORS.magenta, 0.9);
     disc(L.local, 7, COLORS.magenta, 1);
     label("this computer", "", { x: L.local.x, y: L.local.y + 16 }, 0.5, 0);
-    labels.render(scene, camera); // labels move only on a rebuild, so they are laid out here, not every frame
+    labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
   }
 
   const ro = new ResizeObserver(() => rebuild());
