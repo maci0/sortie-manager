@@ -243,7 +243,7 @@ a new probe or parser can reintroduce.
 | Control | Covers | Where |
 |---|---|---|
 | Bind `127.0.0.1` only | Network reachability of every route | `src/config.ts`, `src/server.ts` |
-| Host allowlist (421), Origin allowlist for writes/WS (403), cookie for `/api`+`/ws` (401) | DNS rebinding, CSRF, unauthenticated API/WS | `denied()` in `src/server.ts` |
+| Host allowlist (421), Origin allowlist for writes/WS (403), cookie for `/api`+`/ws` (401); unmatched paths run the same `denied()` at the fall-through before the 404, so a new handler cannot ship past the gate | DNS rebinding, CSRF, unauthenticated API/WS | `denied()` in `src/server.ts` |
 | 256-bit per-start token, constant-time compare (hashed, no length short-circuit), `HttpOnly; SameSite=Strict` cookie | Token guessing, browser theft of cookie | `src/server.ts` (`main`, `/login`) |
 | Server-built argv only; launch fields enum/path/length/control checked | Flag injection from the browser | `src/launch.ts`, `src/server.ts`, `src/sortie.ts` |
 | `SESSION_ID` gate before every remote-script splice; integer pid and integer starttime; hex commit id | Remote shell injection | `src/session.ts`, `src/server.ts`, `src/probes.ts`, `src/gauntlet.ts`, `src/metrics.ts` |

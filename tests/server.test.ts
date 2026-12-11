@@ -972,6 +972,18 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   // HEAD is read-only like GET: cookie required, Origin not checked, and no handler acts on it.
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD" })).status).toBe(401);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: authed })).status).toBe(404);
+  // Deny by default: a path matching no handler is refused before it is a 404,
+  // so a future handler added at the fall-through cannot ship unauthenticated.
+  // Read verbs need the cookie (Origin not checked); acting verbs need both.
+  const fallRoutes = ["/", "/xterm.css", "/chunk-deadbeef.js", "/fonts/b612-latin-400-normal.woff2", "/novnc/core/rfb.js", "/metrics", "/nope"];
+  for (const path of fallRoutes) {
+    expect((await fetch(`${base}${path}`, { method: "POST", headers: { origin: base }, body: "{}" })).status, `POST ${path}`).toBe(401);
+    expect((await fetch(`${base}${path}`, { method: "POST", headers: { ...authed, origin: "http://evil.example" }, body: "{}" })).status, `POST ${path}`).toBe(403);
+    expect((await fetch(`${base}${path}`, { method: "POST", headers: { ...authed, origin: base, host: "evil.example:80" }, body: "{}" })).status, `POST ${path}`).toBe(421);
+    expect((await fetch(`${base}${path}`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" })).status, `POST ${path}`).toBe(404);
+  }
+  expect((await fetch(`${base}/nope`)).status).toBe(401);
+  expect((await fetch(`${base}/nope`, { headers: authed })).status).toBe(404);
   // A duplicated cookie header is read last-value-wins (see the planted-cookie test above):
   // a wrong last value never authenticates, and a correct last value does.
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=${token}; sortie_manager=wrong` } })).status).toBe(401);

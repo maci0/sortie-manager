@@ -1182,6 +1182,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return failApi500("request failed", e);
         }
       }
+      // Deny by default: `denied()` above is called per matched route, so a new
+      // handler added before this catch would ship without any auth unless its
+      // author remembers to ask. Anything reaching here matched nothing: refuse
+      // an unauthenticated or cross-origin caller (acting for a non-read verb)
+      // and only then say 404, so the answer never depends on remembering.
+      const fall = denied(req, req.method !== "GET" && req.method !== "HEAD");
+      if (fall) return finish(fall);
       return finish(bad("no such endpoint", 404));
     },
     websocket: {
