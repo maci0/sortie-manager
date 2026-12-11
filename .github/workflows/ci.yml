@@ -36,10 +36,10 @@ jobs:
       # contents:read above already limits the token, but do not persist it
       # in the checkout: later steps download and run third-party code
       # (vnu.jar) in this job, which must not inherit a usable credential.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
       - name: Install shellcheck
@@ -52,14 +52,15 @@ jobs:
         # download must not fail an otherwise-green gate.
         # sha256sum is GNU coreutils (ubuntu); macOS ships shasum instead.
         run: |
+          VNU_SHA256=92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191
           curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors https://github.com/validator/validator/releases/download/latest/vnu.jar -o "$RUNNER_TEMP/vnu.jar"
           if command -v sha256sum >/dev/null 2>&1; then
-            echo "92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191  $RUNNER_TEMP/vnu.jar" | sha256sum -c -
+            echo "$VNU_SHA256  $RUNNER_TEMP/vnu.jar" | sha256sum -c -
           else
-            echo "92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191  $RUNNER_TEMP/vnu.jar" | shasum -a 256 -c -
+            echo "$VNU_SHA256  $RUNNER_TEMP/vnu.jar" | shasum -a 256 -c -
           fi
           echo "VNU_JAR=$RUNNER_TEMP/vnu.jar" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@6a0805fcefea3d4657a47ac4c165951e33482018 # v4.2.2
         with:
           distribution: temurin
           java-version: "21"

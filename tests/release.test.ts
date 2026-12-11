@@ -147,6 +147,9 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   }
   expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
+  // validate runs the (locale-sensitive) Java checker: pin locale/TZ like the
+  // other scripts, or its messages/exit can drift with the host locale.
+  expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but
@@ -182,6 +185,25 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("bun run check");
   expect(ci).toContain("bun run validate");
   expect(ci).toContain("shellcheck=0.10.0-2");
+});
+
+// Third-party actions run with the job token (even read-only) beside a
+// verified-but-third-party vnu.jar download: a floating major tag can be
+// retargeted upstream without a commit here, so every `uses:` must pin a
+// full commit SHA with the version it implements named beside it. Relaxing
+// to `@v4`/`@v2` again must fail here, not silently at the next retag.
+test("CI pins every action to a full commit SHA", () => {
+  const ci = read(".github/workflows/ci.yml");
+  const uses = [...ci.matchAll(/uses:\s*(\S+)/g)].map((m) => m[1] ?? "");
+  expect(uses.length).toBeGreaterThan(0);
+  for (const u of uses) {
+    expect(u, u).toMatch(/^[^@\s]+@[0-9a-f]{40}$/);
+  }
+  expect(ci).not.toMatch(/uses:\s*\S+@v\d+\b/);
+  // The three actions this workflow uses, at the versions the comments name.
+  expect(ci).toContain("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2");
+  expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0");
+  expect(ci).toContain("actions/setup-java@6a0805fcefea3d4657a47ac4c165951e33482018 # v4.2.2");
 });
 
 // The dotenv ignore must cover every Bun env-file variant while exempting the

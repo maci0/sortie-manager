@@ -80,7 +80,7 @@ Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH h
 
 ## Develop
 
-Needs bun (pinned in `packageManager`, `engines.bun` and `.bun-version`: 1.4.5), `make`, and, only for `validate`, a JRE plus `vnu.jar` from the [Nu Html Checker](https://github.com/validator/validator/releases). You do not need `sortie`. Tests use `tests/fixtures/fake-sortie` and `make demo` uses `scripts/demo-sortie`.
+Needs bun (pinned in `packageManager`, `engines.bun` and `.bun-version`: 1.4.5), `make`, and, only for `validate`, a JRE plus `vnu.jar` from the [Nu Html Checker](https://github.com/validator/validator/releases) (CI verifies its sha256 `92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191` before running it; fetch the same jar locally so local and CI validate identically). You do not need `sortie`. Tests use `tests/fixtures/fake-sortie` and `make demo` uses `scripts/demo-sortie`.
 
 ```sh
 make install       # bun install --frozen-lockfile
