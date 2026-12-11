@@ -7,12 +7,69 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
-Nothing yet. Add entries here in the same change that ships them; move the
-section under a new version heading at release time, and bump `package.json`
-in the same commit so the manifest, the tag, and this file cannot drift.
+Add entries here in the same change that ships them; move the section under
+a new version heading at release time, and bump `package.json` in the same
+commit so the manifest, the tag, and this file cannot drift.
 `package.json` `version` is the single source: `SECURITY.md` and
 `docs/THREAT_MODEL.md` name it in prose and must be updated in that same
-release commit (a test fails when they drift).
+release commit (a test fails when they drift). Entries parked here are not
+in any released version: the [0.4.0] heading below names the manifest
+version at the time it was written, and the changes since that
+reconciliation (26 commits at the time of writing, including the fixes
+below) ship only under the next version bump — tag `v0.4.0` must not be
+cut on this tree without moving these entries under that new heading.
+
+### Breaking changes
+
+- **A stale process kill is refused instead of signalling a recycled
+  pid.** Before: `POST /api/sessions/:id/kill` took only `pid` and sent
+  SIGTERM to whatever owned that pid when the kill ran. After: the
+  telemetry `top` rows carry `started` (the process's `/proc` starttime,
+  ticks since boot) and the page sends it with the kill; a `started` that
+  is not a non-negative safe integer is a 400, and a starttime that no
+  longer matches the pid is refused remotely instead of signalling the
+  new process that inherited the pid. Omitting `started` keeps the
+  pid-only kill, so existing API callers keep working — but such a kill
+  no longer has the recycled-pid guard. Telemetry consumers must
+  tolerate the new `top[].started` field.
+
+### Added
+
+- Login throttling: after 10 refused sign-ins in 60 seconds, even a correct
+  token is refused (401, indistinguishable from a wrong token) until the
+  window slides past; a successful sign-in clears the window. A guessing
+  burst no longer gets an unbounded number of attempts.
+- `sortie_manager_streams_live` no longer undercounts after a spawn
+  failure: a failed spawn is counted in the total without ending a live
+  gauge it never claimed.
+
+### Changed
+
+- The CSP `connect-src` is re-scoped to the port actually bound when the
+  configured port is ephemeral (0): a page served from an ephemeral bind
+  can open its WebSockets instead of being refused by a policy naming
+  port 0.
+- Credential redaction widened: spaced separators (`TOKEN = x`,
+  `x-api-key : x`), colon-less header values and quoted JSON keys
+  (`"password":"x"`) are redacted instead of leaking the value after the
+  separator. Displayed remote/log text that previously showed such a
+  value now shows `[redacted]` in its place.
+- A duplicate session cookie no longer blocks sign-in: when another
+  loopback app plants a same-name cookie, the last value wins (the login
+  cookie is the later writer), instead of the first match failing auth
+  forever.
+- A failed release frees its idempotency key: a failed `POST
+  .../release` under an `Idempotency-Key` no longer replays that failure
+  for the rest of the window — the next submit re-runs `sortie rm`. A
+  successful release stays replayable.
+- Percent readings saturate instead of overflowing, and non-decimal
+  telemetry counters are treated as missing (`null`/`n/a`) instead of
+  being parsed loosely. Missing telemetry is still never coerced to zero.
+
+### Security fixes
+
+- Login throttling and port-scoped CSP above; spaced-credential redaction
+  above.
 
 ## [0.4.0] - 2026-12-11
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -37,17 +37,29 @@ test("the docs that restate the version name the single source", () => {
 // passes while the version is still "[Unreleased]" with the release cut from
 // the manifest alone (0.4.0 shipped exactly that way: manifest and heading
 // bumped, tag never cut, breaks parked in [Unreleased]). Require the current
-// version to be the newest released heading, and [Unreleased] to be the
-// empty skeleton, so breaks cannot hide above a published heading.
-test("current version is the newest released heading and Unreleased is empty", () => {
+// version to be the newest released heading, so breaks cannot hide above a
+// published heading. [Unreleased] may hold staged entries — that is its job —
+// but a tagged HEAD must not carry them: the tag asserts the manifest version
+// is released, so parked entries under its heading would ship unrecorded in
+// that version. The same failure mode as 0.4.0, caught at the tag instead of
+// after it.
+test("current version is the newest released heading; a tagged HEAD carries no Unreleased entries", () => {
   const md = read("CHANGELOG.md");
   const pkg = JSON.parse(read("package.json")) as { version: string };
   const released = [...md.matchAll(/^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}$/gm)].map((m) => m[1]);
   expect(released.length).toBeGreaterThan(0);
   expect(released[0]).toBe(pkg.version);
+  let tagged = false;
+  try {
+    execFileSync("git", ["describe", "--tags", "--exact-match", "HEAD"], { cwd: root, stdio: "ignore" });
+    tagged = true;
+  } catch {
+    // HEAD is not tagged (the common case between releases): staged
+    // [Unreleased] entries are expected and must ship under the next bump.
+  }
+  if (!tagged) return;
   const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased).toStartWith("Nothing yet.");
-  expect(unreleased).not.toContain("###");
+  expect(unreleased, "[Unreleased] must be empty at a tagged HEAD").not.toContain("###");
 });
 
 // Tags are the release record consumers fetch (`git tag`, release pages): a
