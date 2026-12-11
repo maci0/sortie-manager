@@ -11,15 +11,15 @@
  * alternation names the secret words a CLI might use; generic `key` subsumes the
  * compound credential-key spellings (`apikey`, `private-key`, `access_key_id`).
  */
-/** Separator: a spaced `=`/`:` (`TOKEN = x`, `x-api-key : x`) must be consumed as separator, never as the value — a bare `\s+` alternative would match the `=`/`:` token itself as the value and leave the secret (`api-key [redacted] hunter2`). The `\s*[=:]\s*` alternative therefore precedes bare whitespace. */
-const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(\s*[=:]\s*|\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const SECRET_ASSIGN = /\b([\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*\s*=\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+/** Separator: a spaced `=`/`:` (`TOKEN = x`, `x-api-key : x`) must be consumed as separator, never as the value — a bare `\s+` alternative would match the `=`/`:` token itself as the value and leave the secret (`api-key [redacted] hunter2`). The `\s*[=:]\s*` alternative therefore precedes bare whitespace. The `{0,64}?` bounds on the name runs flanking the credential word (FLAG/ASSIGN/COLON/JSON alike) are a timing bound, not a name-length policy: unbounded runs backtrack quadratically on a long word repeating the credential word (`a-token-…=v` stalls the event loop for seconds on remote text), while no real flag, assignment, header or JSON key name puts more than 64 characters on either side of its credential word. */
+const SECRET_FLAG = /(--?[\w-]{0,64}?(?:token|secret|password|passwd|key|credential)[\w-]{0,64}?)(\s*[=:]\s*|\s+)(\[redacted\]|"[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_ASSIGN = /\b([\w-]{0,64}?(?:token|secret|password|passwd|key|credential)[\w-]{0,64}?\s*=\s*)(\[redacted\]|"[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)(\[redacted\]|"[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair), and a quoted JSON key (`"password":"x"`) carries the colon inside the quotes' gap. */
-const SECRET_BARE_HEADER = /\b(Authorization\s*:\s*)(?!(?:Bearer|Basic|Token)(?:\s+|$))("[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const SECRET_COLON = /\b"?([\w-]*(?:token|secret|password|passwd|api[-_]?key|key|credential)[\w-]*"?\s*:\s*)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_BARE_HEADER = /\b(Authorization\s*:\s*)(?!(?:Bearer|Basic|Token)(?:\s+|$))(\[redacted\]|"[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_COLON = /\b"?([\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential)[\w-]{0,64}?"?\s*:\s*)(\[redacted\]|\"[^\"]*\"|'[^'\n]*'|\S+)/gi;
 /** A bare `Bearer <value>` with no header name in front of it. */
-const SECRET_BEARER = /\b(Bearer\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_BEARER = /\b(Bearer\s+)(\[redacted\]|"[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /** Password in a URL authority (`scheme://user:pass@host`): the password is the only credential-shaped part. */
 const SECRET_URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/gi;
 /** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */
@@ -30,7 +30,7 @@ const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
  * would end at its closing quote), so the whole quoted value is replaced, quotes kept. Only a
  * string value matches; numbers, booleans and null keep their shape.
  */
-const SECRET_JSON = /("(?:[\w-]*(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]*)"\s*:\s*")(?:[^"\\]|\\.)*(")/gi;
+const SECRET_JSON = /("(?:[\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]{0,64}?)"\s*:\s*")(?:[^"\\]|\\.)*(")/gi;
 /** A bare credential value with no name in front of it: a GitHub fine-grained/PAT, classic
  * PAT and server-to-server tokens, an OpenAI project key, a Slack token, an AWS access-key id,
  * and a PEM header. These print alone in logs and process args, so the name-based patterns
@@ -50,6 +50,12 @@ export function redact(line: string): string {
   if (!REDACT_HINT.test(line)) return line;
   // Colon shapes run before FLAG: FLAG's `\s+` separator would otherwise eat the spaced colon
   // of `x-api-key : v` as the value (emitting `x-api-key [redacted] v`, leaving the secret).
+  // Idempotence hazard: redacted output is redacted again on the production path
+  // (`errFields` then `logLine`), and a quoted value leaves `[redacted]` glued to what
+  // followed (`--token "a b"rest` → `--token [redacted]rest`). Without a guard, the next
+  // pass's `\S+` value swallows the glue and everything shaped after it. Every pattern
+  // whose value is `\S+`-terminated therefore learns the literal `[redacted]` as a value
+  // that stands alone, ahead of the `\S+` alternative.
   return line
     .replace(SECRET_JSON, (_m, head: string, tail: string) => `${head}[redacted]${tail}`)
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
