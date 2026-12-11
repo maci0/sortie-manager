@@ -75,8 +75,9 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 
 Inputs from outside the trust boundary: every query parameter and JSON body
 above; environment variables `SORTIE_MANAGER_PORT`, `SORTIE_MANAGER_SORTIE`,
-`SORTIE_MANAGER_INTERVAL`, `SORTIE_MANAGER_PROFILES_DIR`, `XDG_CONFIG_HOME`
-(`src/config.ts`; any other `SORTIE_MANAGER_*` name aborts startup),
+`SORTIE_MANAGER_INTERVAL`, `SORTIE_MANAGER_PROFILES_DIR`, `XDG_CONFIG_HOME`,
+`HOME` (the last two only when the default profiles dir uses them;
+`src/config.ts`; any other `SORTIE_MANAGER_*` name aborts startup),
 plus — because Bun auto-loads `.env` files from the working
 directory into `process.env` before startup (real environment wins, `.env`
 git-ignored; `config.example` is the commented template) — any such file beside
@@ -231,7 +232,7 @@ a new probe or parser can reintroduce.
 | Metrics parser drops invalid lines, escapes labels, renames collisions | One machine poisoning the fleet page | `src/metrics.ts` |
 | Credential-flag redaction (quoted values included) in all displayed probe lines + probe/component error tails | Secret display | `src/probes.ts`, `src/server.ts` |
 | `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |
-| Config validated at startup (ports, ranges, absolute paths, trim/empty handling, whitespace-free sortie name, unknown `SORTIE_MANAGER_*` keys rejected, `XDG_CONFIG_HOME` validated only when the default profiles dir uses it); invalid values abort, effective values logged on `ready`; a taken port names itself | Environment accidents, stray `.env` files | `src/config.ts`, `src/server.ts` `main` |
+| Config validated at startup (ports, ranges, absolute paths, trim/empty handling, whitespace-free sortie name, unknown `SORTIE_MANAGER_*` keys rejected, `XDG_CONFIG_HOME`/`HOME` validated only when the default profiles dir uses them); invalid values abort, effective values logged on `ready`; a taken port names itself | Environment accidents, stray `.env` files | `src/config.ts`, `src/server.ts` `main` |
 | Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
 | CSP (`default-src 'none'`, `script-src 'self'`, no `unsafe-inline`/`unsafe-eval`), `nosniff`, `x-frame-options: DENY`, `referrer-policy: no-referrer` | Clickjacking, MIME sniffing, script-injection narrowing | `SECURITY_HEADERS`/`CSP` in `src/server.ts`; pinned in `tests/server.test.ts` |
 | Structured stderr log per `/api`+`/metrics` request (rid, route shape, status, duration) + error stacks; `x-request-id` on tracked replies | Repudiation partially; incident pivot | `src/log.ts`, fetch wrapper in `src/server.ts` |

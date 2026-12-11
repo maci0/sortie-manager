@@ -97,6 +97,13 @@ test("loadConfig validates XDG_CONFIG_HOME only when the default profiles dir us
   expect(() => loadConfig({ XDG_CONFIG_HOME: "relative" })).toThrow("XDG_CONFIG_HOME must be an absolute path");
 });
 
+test("loadConfig validates HOME only when the default profiles dir falls back to it", () => {
+  expect(() => loadConfig({ HOME: "relative/home" })).toThrow("HOME must be an absolute path");
+  expect(loadConfig({ HOME: "relative/home", SORTIE_MANAGER_PROFILES_DIR: "/abs/profiles" }).profilesDir).toBe("/abs/profiles");
+  expect(loadConfig({ HOME: "relative/home", XDG_CONFIG_HOME: "/xdg" }).profilesDir).toBe("/xdg/sortie-manager/profiles");
+  expect(loadConfig({ HOME: "/abs/home" }).profilesDir).toBe(join("/abs/home", ".config", "sortie-manager", "profiles"));
+});
+
 test("loadConfig rejects relative directories and a sortie that is neither PATH name nor absolute path", () => {
   expect(() => loadConfig({ XDG_CONFIG_HOME: "relative/path" })).toThrow("XDG_CONFIG_HOME must be an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "rel/profiles" })).toThrow("SORTIE_MANAGER_PROFILES_DIR must be an absolute path");

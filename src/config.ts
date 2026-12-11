@@ -83,8 +83,21 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   // XDG_CONFIG_HOME only relocates the default profiles dir: validate it only when that default
   // is actually used, so an explicit SORTIE_MANAGER_PROFILES_DIR cannot be blocked by it.
+  // The HOME-derived fallback is validated the same way when used: HOME=relative/home otherwise
+  // bypasses the absolute-path check and yields a cwd-relative profiles dir.
   const profilesDirRaw = trimmed(env.SORTIE_MANAGER_PROFILES_DIR);
-  const configHome = profilesDirRaw === undefined ? absDir("XDG_CONFIG_HOME", env.XDG_CONFIG_HOME, join(homedir(), ".config")) : join(homedir(), ".config");
+  let configHome: string;
+  if (profilesDirRaw !== undefined) {
+    configHome = join(homedir(), ".config");
+  } else if (trimmed(env.XDG_CONFIG_HOME) !== undefined) {
+    configHome = absDir("XDG_CONFIG_HOME", env.XDG_CONFIG_HOME, "");
+  } else if (trimmed(env.HOME) !== undefined) {
+    configHome = join(absDir("HOME", env.HOME, ""), ".config");
+  } else {
+    // homedir() fallback (passwd entry when HOME unset): check the result, not the source.
+    configHome = join(homedir(), ".config");
+    if (!isAbsolute(configHome)) throw new ConfigError(`HOME must be an absolute path, got ${JSON.stringify(homedir())}`);
+  }
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
   if (/\s/.test(sortie)) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);

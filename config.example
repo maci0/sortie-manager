@@ -20,5 +20,6 @@ SORTIE_MANAGER_INTERVAL=2
 SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 
 # Only relocates the default profiles dir above; validated only when
-# SORTIE_MANAGER_PROFILES_DIR is unset. Default $HOME/.config.
+# SORTIE_MANAGER_PROFILES_DIR is unset. Default $HOME/.config. HOME is
+# validated the same way when XDG_CONFIG_HOME is unset.
 XDG_CONFIG_HOME=/home/you/.config

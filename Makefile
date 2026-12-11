@@ -1,10 +1,10 @@
 # Pin locale, timezone and timestamp base so builds and tests do not depend on host env.
 export LC_ALL := C
 export TZ := UTC
-# Strip ambient vars that change what a clean build/test runs: NODE_ENV selects
-# Bun's env-file set and process.env purpose; an inherited BUN_ENV does the same.
-export NODE_ENV := test
-export BUN_ENV := test
+# NODE_ENV/BUN_ENV are NOT exported here: they select Bun's env-file set, so pinning
+# them for every target would make `make run`/`make demo` load .env.test* instead of
+# the operator's .env. Test recipes below set NODE_ENV=test BUN_ENV=test inline, and
+# package.json scripts pin them too; run/demo leave the operator's values untouched.
 export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
 # Sole bun version source is .bun-version (bun/mise/asdf read it natively). package.json
 # packageManager must agree — tests/release.test.ts fails when they drift. No python3/jq
@@ -47,14 +47,14 @@ check: check-bun
 verify: check-bun check validate
 
 test: check-bun
-	bun test $(TEST_ARGS)
+	NODE_ENV=test BUN_ENV=test bun test $(TEST_ARGS)
 
 test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
-	bun test $(FILE)
+	NODE_ENV=test BUN_ENV=test bun test $(FILE)
 
 typecheck: check-bun
-	bun run typecheck
+	NODE_ENV=test BUN_ENV=test bun run typecheck
 
 validate: check-bun
 	bun run validate

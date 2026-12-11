@@ -132,8 +132,11 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   const make = read("Makefile");
   expect(make).toContain("export LC_ALL := C");
   expect(make).toContain("export TZ := UTC");
-  expect(make).toContain("export NODE_ENV := test");
-  expect(make).toContain("export BUN_ENV := test");
+  // NODE_ENV/BUN_ENV pinned per test recipe and in package.json scripts, never exported:
+  // an export would force `make run`/`make demo` onto .env.test* (test env leak).
+  expect(make).not.toContain("export NODE_ENV");
+  expect(make).not.toContain("export BUN_ENV");
+  expect(make).toContain("NODE_ENV=test BUN_ENV=test bun test");
   expect(make).toContain("SOURCE_DATE_EPOCH");
   expect(make).toContain("verify: check-bun check validate");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
