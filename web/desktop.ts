@@ -50,7 +50,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   reconnect.title = "Connect again after the desktop stream ended";
   const refused = document.createElement("span");
   refused.className = "hint";
-  refused.setAttribute("role", "status");
+  refused.setAttribute("role", "alert");
   const bar = document.createElement("div");
   bar.className = "desktop-bar";
   let connect = () => {};
@@ -59,13 +59,13 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   });
   bar.append(
     tool("Fullscreen", "Fill the screen with this desktop; Escape leaves", () => {
-      target.requestFullscreen().catch(() => (refused.textContent = "the browser refused fullscreen"));
+      target.requestFullscreen().catch(() => (refused.textContent = "The browser refused fullscreen."));
     }),
     tool("Ctrl+Alt+Del", "Send Ctrl+Alt+Del to the machine", (c) => c.sendCtrlAltDel()),
     tool("Send clipboard", "Copy this computer's clipboard text to the machine's clipboard", (c) => {
       navigator.clipboard.readText().then(
         (text) => c.clipboardPasteFrom(text),
-        () => (refused.textContent = "the browser refused to read the clipboard"),
+        () => (refused.textContent = "The browser refused to read the clipboard."),
       );
     }),
     tool("Screenshot", "Save the desktop as a PNG", (c) =>
@@ -105,7 +105,9 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         client.addEventListener("connect", () => {
           if (mine !== attempt) return;
           note.hidden = true;
-          if (!thumbnail) client.focus();
+          // No focus steal: a screen-reader or keyboard user who just activated
+          // Reconnect/Attach keeps the pointer at their control; the desktop is
+          // one Tab away and its group is labelled (WCAG 2.4.3, 3.2.1).
         });
         client.addEventListener("error", () => {
           if (mine !== attempt) return;

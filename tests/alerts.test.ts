@@ -63,7 +63,9 @@ test("toasts stay long enough to read and pause on hover or focus", () => {
   expect(alerts).toContain("const TOAST_MS = 12_000;");
   expect(alerts).toContain('"mouseenter"');
   expect(alerts).toContain('"focusin"');
-  expect(alerts).toContain("t.tabIndex = -1;");
+  // A toast is a real button: keyboard-focusable and Enter/Space-dismissible (WCAG 2.1.1).
+  expect(alerts).toContain('document.createElement("button")');
+  expect(alerts).not.toContain("t.tabIndex = -1;");
 });
 
 test("the title counts failed machines", () => {

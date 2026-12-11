@@ -1,0 +1,147 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+
+// Goal: pin the WCAG 2.2 AA barriers fixed in the a11y pass so a rebuild
+// cannot silently reintroduce them. These are static source pins (the
+// harness has no DOM), in the style of viz.test.ts / alerts.test.ts.
+
+const html = readFileSync("web/index.html", "utf8");
+const css = readFileSync("web/style.css", "utf8");
+const app = readFileSync("web/app.ts", "utf8");
+const alerts = readFileSync("web/alerts.ts", "utf8");
+const term = readFileSync("web/term.ts", "utf8");
+const desktop = readFileSync("web/desktop.ts", "utf8");
+
+test("every id the page script dereferences exists in index.html (launch dialog opened)", () => {
+  expect(html).toContain('id="launch-attach-hint"');
+  expect(app).toContain('syncLaunchCount');
+  // syncLaunchCount throws when the hint is absent; openLaunch calls it before showModal.
+  const open = app.slice(app.indexOf("async function openLaunch"), app.indexOf("function launchSpec"));
+  expect(open).toContain("syncLaunchCount()");
+  expect(open.indexOf("syncLaunchCount()")).toBeLessThan(open.indexOf("showModal()"));
+});
+
+test("attach checkbox is described by its hint for screen readers", () => {
+  expect(html).toContain('id="launch-attach" checked aria-describedby="launch-attach-hint"');
+});
+
+test("doctor results announce once via the status region, not a nested live list", () => {
+  expect(html).not.toContain('id="doctor-checks" class="checks-list" aria-live=');
+  expect(html).toContain('id="doctor-status" role="status"');
+  expect(app).toContain("some preflight checks need attention");
+  expect(app).not.toContain('"aria-hidden": "true" }, "checking"');
+});
+
+test("topology tip is hidden from assistive tech; the live region carries it", () => {
+  expect(html).toContain('id="topo-tip" hidden aria-hidden="true"');
+  expect(html).toContain('id="topo-live" role="status"');
+});
+
+test("topology keyboard: arrows, Home/End, Enter and Space select", () => {
+  expect(app).toContain('e.key === "Home"');
+  expect(app).toContain('e.key === " "');
+  expect(html).toContain("Home and End");
+  expect(html).toContain("Enter or Space");
+});
+
+test("rebuilt panels restore detached focus by data-focus-key", () => {
+  expect(app).toContain("function refocus(");
+  expect(app).toContain("refocus(statsFocus");
+  expect(app).toContain("refocus(probeFocus");
+  expect(app).toContain("refocus(dashFocus");
+  expect(app).toContain('b.dataset.focusKey = `end-${pid}`');
+  expect(app).toContain('open.dataset.focusKey = `commit-${sha}`');
+});
+
+test("cores expose meter value/text; missing stays n/a, never zero", () => {
+  expect(app).toContain('box.setAttribute("role", "meter")');
+  expect(app).toContain('box.setAttribute("aria-valuetext", na)');
+  expect(app).not.toContain('aria-label", `core ${i}: ${pct(c)}`');
+});
+
+test("filesystem bar has a text percent beside the decorative bar", () => {
+  expect(app).toContain("pctText(f.sizeKiB");
+  expect(app).toContain("visually-hidden");
+});
+
+test("dashboard state stack is one labelled image, not colour alone", () => {
+  expect(app).toContain('bar.setAttribute("role", "img")');
+  expect(app).toContain("LAMP_NAME[l]");
+});
+
+test("commit buttons name the commit they show", () => {
+  expect(app).toContain('`Show commit ${sha}:');
+});
+
+test("toasts are dismissible buttons, and evicting a focused toast moves focus", () => {
+  expect(alerts).toContain('document.createElement("button")');
+  expect(alerts).toContain('t.setAttribute("aria-label", `${text}. Dismiss notification.`)');
+  expect(alerts).not.toContain("t.tabIndex = -1;");
+  expect(alerts).toContain("gone.contains(document.activeElement)");
+});
+
+test("tab arrows move focus only; activation stays on Enter/Space/click", () => {
+  expect(term).toContain("Roving tabindex follows focus; activation stays");
+  const keydown = term.slice(term.indexOf('tablist.addEventListener("keydown"'), term.indexOf("private fold"));
+  expect(keydown).not.toContain("activate(next)");
+  expect(keydown).toContain("sel.focus()");
+});
+
+test("wall toggle exposes expanded state and a descriptive name", () => {
+  expect(app).toContain('toggle.setAttribute("aria-expanded", "false")');
+  expect(app).toContain('toggle.setAttribute("aria-label", "Hide live desktops")');
+  expect(app).toContain('b.setAttribute("aria-expanded", "false")');
+});
+
+test("bulk prerequisites are visible text, not title-only on disabled buttons", () => {
+  expect(html).toContain('id="bulk-hint"');
+  expect(html).toContain("Pull, Check and Update need ticked gauntlet machines");
+  expect(app).not.toContain("Pull work from the ticked");
+  expect(app).not.toContain("Check the ticked machines");
+});
+
+test("desktop connect does not steal focus; failures use alert role", () => {
+  expect(desktop).not.toContain("client.focus()");
+  expect(desktop).toContain('refused.setAttribute("role", "alert")');
+});
+
+test("sign-in page announces through a live region without replacing body", () => {
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).toContain('role="status" aria-live="polite"');
+  expect(server).not.toContain("document.body.textContent");
+});
+
+test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () => {
+  const lum = (hex: string) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+    return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  };
+  const cr = (a: string, b: string) => {
+    const x = lum(a);
+    const y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  const vars = new Map<string, string>();
+  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) vars.set(m[1]!, m[2]!.toLowerCase());
+  for (const fg of ["--dim", "--text", "--cyan", "--green", "--amber", "--red", "--magenta"]) {
+    for (const bg of ["--night", "--panel", "--panel-raised", "--selection"]) {
+      expect(cr(vars.get(fg)!, vars.get(bg)!), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+  // idle/rule were below 4.5 for text and below 3:1 borders on raised surfaces.
+  expect(cr(vars.get("--idle")!, vars.get("--panel-raised")!)).toBeGreaterThanOrEqual(4.5);
+  expect(cr(vars.get("--rule")!, vars.get("--panel-raised")!)).toBeGreaterThanOrEqual(3);
+  expect(cr(vars.get("--rule")!, vars.get("--night")!)).toBeGreaterThanOrEqual(4.5);
+});
+
+test("targets, disabled legibility, reflow and forced-colors rules are present", () => {
+  expect(css).toContain("min-height: 1.5rem; min-width: 1.5rem;");
+  expect(css).toContain("input[type=\"checkbox\"], input[type=\"radio\"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; }");
+  expect(css).toContain("button:disabled { opacity: 0.55;");
+  expect(css).toContain(".tab .close { border: 1px solid var(--rule);");
+  expect(css).toContain(".grid .close { border: 1px solid var(--rule);");
+  expect(css).toContain("@media (prefers-reduced-motion: reduce)");
+  expect(css).toContain("@media (forced-colors: active)");
+  expect(css).toContain(".pane:focus-within { outline: 2px solid Highlight;");
+  expect(css).toContain("@media (max-width: 30rem)");
+});

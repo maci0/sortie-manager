@@ -64,7 +64,9 @@ export class Dock {
   ) {
     loadXtermCss();
     toggle.addEventListener("click", () => this.fold(!root.classList.contains("folded")));
-    // APG tabs: arrows/Home/End move and activate; roving tabindex keeps one tab stop.
+    // APG tabs: arrows/Home/End move focus; Enter/Space activate (a button's native keys).
+    // Roaming focus without activating lets a keyboard user inspect tabs without a
+    // terminal's focus() stealing the input and its output (WCAG 2.1.1, 3.2.1).
     this.tablist.addEventListener("keydown", (e) => {
       const keys = [...this.tabs.keys()];
       const cur = keys.findIndex((k) => this.tabs.get(k)?.tab.querySelector(".tab-select")?.getAttribute("aria-selected") === "true");
@@ -76,8 +78,12 @@ export class Dock {
       else if (e.key === "End") next = keys[keys.length - 1];
       if (next === undefined) return;
       e.preventDefault();
-      this.activate(next);
-      this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select")?.focus();
+      const sel = this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select");
+      if (sel) {
+        // Roving tabindex follows focus; activation stays on Enter/Space/click.
+        for (const [k, t] of this.tabs) t.tab.querySelector<HTMLElement>(".tab-select")?.setAttribute("tabindex", k === next ? "0" : "-1");
+        sel.focus();
+      }
     });
   }
 

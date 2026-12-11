@@ -27,7 +27,7 @@ export const COLORS = {
   panel: "#12203a",
   selection: "#3a1f4a",
   grid: "#1d3350",
-  rule: "#5a7fa8",
+  rule: "#7d9cc0",
   text: "#d7e2f0",
   dim: "#8fa4bf",
   cyan: "#4fd8e8",
@@ -35,7 +35,7 @@ export const COLORS = {
   amber: "#f0b43c",
   red: "#ff6b6b",
   green: "#5ad98f",
-  idle: "#7189a5",
+  idle: "#93a9c4",
   trace: "#4fd8e8",
   trace2: "#d7e2f0",
 } as const;

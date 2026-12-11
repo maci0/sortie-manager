@@ -66,6 +66,7 @@
       <button type="button" id="bulk-update" disabled title="Tick a running gauntlet machine first">Update</button>
       <button type="button" id="bulk-release" class="danger" disabled title="Tick machines first">Release</button>
     </div>
+    <p class="hint" id="bulk-hint">Pull, Check and Update need ticked gauntlet machines; Release needs any ticked machine.</p>
     <p class="status-line" id="bulk-status" role="status"></p>
     <ul id="fleet" class="fleet-list"></ul>
     <div class="activity">
@@ -89,8 +90,8 @@
       <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
     </div>
     <p class="status-line" id="totals-note" role="status"></p>
-    <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Enter to select. Every machine is also in the fleet list."></div>
-    <p class="topo-tip" id="topo-tip" hidden></p>
+    <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Home and End for the first and last, Enter or Space to select. Every machine is also in the fleet list."></div>
+    <p class="topo-tip" id="topo-tip" hidden aria-hidden="true"></p>
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
   </section>
 
@@ -202,7 +203,10 @@
     <label>Profile arguments, one per line <textarea name="args" rows="3" placeholder="one argument per line"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
-      <label><input type="checkbox" name="attach" id="launch-attach" checked> Attach when it starts</label>
+      <span class="attach-group">
+        <label><input type="checkbox" name="attach" id="launch-attach" checked aria-describedby="launch-attach-hint"> Attach when it starts</label>
+        <span class="hint" id="launch-attach-hint" hidden>Attach needs one machine: with several, no terminals open.</span>
+      </span>
     </div>
     <p class="status-line" id="launch-status" role="status"></p>
     <div class="row end">
@@ -248,7 +252,7 @@ set -euo pipefail
       <button type="button" id="doctor-run" class="primary">Run checks</button>
     </div>
     <p class="visually-hidden" id="doctor-status" role="status"></p>
-    <ul id="doctor-checks" class="checks-list" aria-live="polite"></ul>
+    <ul id="doctor-checks" class="checks-list"></ul>
     <div class="row end"><button type="button" id="doctor-close">Close</button></div>
   </form>
 </dialog>

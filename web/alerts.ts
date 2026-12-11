@@ -159,18 +159,23 @@ export class Activity {
 
   toast(text: string) {
     const box = byId("toasts");
-    while (box.children.length >= TOASTS_MAX) box.firstElementChild!.remove();
-    const t = document.createElement("p");
+    while (box.children.length >= TOASTS_MAX) {
+      const gone = box.firstElementChild!;
+      if (gone.contains(document.activeElement)) (gone.nextElementSibling as HTMLElement | null)?.focus();
+      gone.remove();
+    }
+    const t = document.createElement("button");
+    t.type = "button";
     t.className = "toast";
-    t.tabIndex = -1;
     t.textContent = text;
+    t.setAttribute("aria-label", `${text}. Dismiss notification.`);
     box.append(t);
     // Hold long enough to read a line that names a machine and a state change; hovering
     // or focusing the toast pauses the clock (desktop-note/toast parity with other feedback).
     let timer = setTimeout(() => t.remove(), TOAST_MS);
     const pause = () => { clearTimeout(timer); };
     const resume = () => { timer = setTimeout(() => t.remove(), TOAST_MS); };
-    t.title = "Click to dismiss";
+    t.title = "Dismiss notification";
     t.addEventListener("click", () => t.remove());
     t.addEventListener("mouseenter", pause);
     t.addEventListener("mouseleave", resume);

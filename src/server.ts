@@ -121,22 +121,22 @@ const LOGIN_PAGE = `<!doctype html>
 <meta name="referrer" content="no-referrer">
 </head>
 <body>
-<p>Signing in…</p>
+<p id="signin-status" role="status" aria-live="polite">Signing in…</p>
 <script>
 (function () {
   var t = "";
   try { t = decodeURIComponent((location.hash || "").slice(1)); } catch (e) { t = (location.hash || "").slice(1); }
   try { history.replaceState(null, "", location.pathname); } catch (e) {}
-  if (!t) { document.body.textContent = "Open the link sortie-manager printed at startup."; return; }
+  if (!t) { document.getElementById("signin-status").textContent = "Open the link sortie-manager printed at startup."; return; }
   fetch("/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ t: t })
   }).then(function (r) {
     if (r.redirected || r.ok) { location.href = "/"; return; }
-    document.body.textContent = "Sign-in refused. Open the link sortie-manager printed at startup.";
+    document.getElementById("signin-status").textContent = "Sign-in refused. Open the link sortie-manager printed at startup.";
   }).catch(function () {
-    document.body.textContent = "Sign-in refused. Open the link sortie-manager printed at startup.";
+    document.getElementById("signin-status").textContent = "Sign-in refused. Open the link sortie-manager printed at startup.";
   });
 })();
 </script>

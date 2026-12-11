@@ -696,12 +696,15 @@ function breakdownRow(r: Breakdown, filterText: string): HTMLElement {
   const bar = el("span", { className: "stack" });
   for (const lamp of LAMP_ORDER) {
     if (!r.lamps[lamp]) continue;
-    const part = el("span", { className: lamp });
+    const part = el("span", { className: lamp, "aria-hidden": "true" });
     part.style.flexGrow = String(r.lamps[lamp]);
     bar.append(part);
   }
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", LAMP_ORDER.filter((l) => r.lamps[l]).map((l) => `${LAMP_NAME[l]} ${r.lamps[l]}`).join(", "));
   const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "name" }, r.key), bar, el("span", { className: "num" }, String(r.total)));
   b.setAttribute("aria-label", `${r.key}, ${r.total} machines, filter the fleet to ${filterText}`);
+  b.dataset.focusKey = `dash:${filterText}`;
   b.addEventListener("click", () => setFilter(filterText));
   return el("li", {}, b);
 }
@@ -718,6 +721,7 @@ function breakdownCard(title: string, rows: Breakdown[], filterOf: (key: string)
 /** Start-page machine row with lamp, name, figure and location. Click to open. */
 function machineRow(i: Item, figure: string): HTMLElement {
   const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
+  b.dataset.focusKey = `machine:${i.id}`;
   b.addEventListener("click", (e) => select(i.id, e.detail === 0));
   return el("li", {}, b);
 }
@@ -735,7 +739,7 @@ function hideWall() {
   for (const end of wall.ends.splice(0)) end();
   wall.card?.querySelector(".wall")?.replaceChildren();
   const b = wall.card?.querySelector<HTMLButtonElement>("button");
-  if (b) { b.textContent = "Show"; b.disabled = false; }
+  if (b) { b.textContent = "Show"; b.disabled = false; b.setAttribute("aria-expanded", "false"); }
 }
 
 /** Live view-only desktops of the first running machines the fleet list shows. Click one to open it. */
@@ -743,9 +747,12 @@ function wallCard(): HTMLElement {
   if (wall.card) return wall.card;
   const grid = el("div", { className: "wall" });
   const toggle = el("button", { type: "button" }, "Show");
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.setAttribute("aria-label", "Show live desktops");
   toggle.addEventListener("click", () => {
     if (wall.ends.length) return hideWall();
     toggle.disabled = true;
+    toggle.setAttribute("aria-label", "Connecting to live desktops");
     toggle.textContent = "Connecting";
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items.filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
@@ -774,6 +781,8 @@ function wallCard(): HTMLElement {
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; tick machines or filter the fleet to choose others`));
     toggle.textContent = "Hide";
     toggle.disabled = false;
+    toggle.setAttribute("aria-expanded", "true");
+    toggle.setAttribute("aria-label", "Hide live desktops");
     if (!running.length) wall.ends.push(() => {});
   });
   wall.card = dashCard("Desktops", grid);
@@ -783,6 +792,7 @@ function wallCard(): HTMLElement {
 }
 
 function renderDashboard() {
+  const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const box = $("dashboard");
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden) return hideWall();
@@ -808,6 +818,7 @@ function renderDashboard() {
     machineCard("Longest running", oldest, (i) => since(i.created), "sortie ls returned no machines."),
     wallCard(),
   );
+  refocus(dashFocus, box);
 }
 
 function syncBulk() {
@@ -824,11 +835,8 @@ function syncBulk() {
   const update = $<HTMLButtonElement>("bulk-update");
   const release = $<HTMLButtonElement>("bulk-release");
   pull.disabled = gauntlet.length === 0;
-  pull.title = !ticked.length ? "Tick a gauntlet machine first" : gauntlet.length ? "Pull work from the ticked gauntlet machines" : "Pull needs a ticked gauntlet machine";
   check.disabled = runningGauntlet.length === 0;
-  check.title = !ticked.length ? "Tick a running gauntlet machine first" : runningGauntlet.length ? "Check the ticked machines for gauntlet and microagent updates" : "Check needs a ticked running gauntlet machine";
   update.disabled = runningGauntlet.length === 0;
-  update.title = !ticked.length ? "Tick a running gauntlet machine first" : runningGauntlet.length ? "Update gauntlet and microagent on the ticked machines" : "Update needs a ticked running gauntlet machine";
   release.disabled = ticked.length === 0;
   release.title = ticked.length ? "" : "Tick machines first";
 }
@@ -1108,10 +1116,15 @@ function renderInfo(i: Info) {
   }
 }
 
-/** A load bar: amber past 75 %, red past 90 %. */
+/** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
 function meter(fraction: number): HTMLElement {
   const f = Number.isFinite(fraction) ? fraction : 0;
   return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
+}
+
+/** Percent text for a meter value labelled in words (filesystem used): whole percent, or n/a when missing (never zero). */
+function pctText(v: number): string {
+  return Number.isFinite(v) ? `${Math.round(v * 100)}% full` : na;
 }
 
 /** A plain proportion bar; `tone` is a `.bar-meter` modifier class. */
@@ -1153,11 +1166,21 @@ async function endProcess(pid: number, comm: string) {
 function endButton(pid: number, comm: string): HTMLElement {
   const b = el("button", { type: "button", className: "close", title: "End this process (SIGTERM)" }, "×");
   b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
+  b.dataset.focusKey = `end-${pid}`;
   b.addEventListener("click", () => void endProcess(pid, comm));
   return b;
 }
 
+/** Focused element detached by a rebuild below: restored by identity after, so a telemetry tick never drops keyboard focus to body (WCAG 2.4.3). */
+function refocus(before: HTMLElement | null, container: HTMLElement): void {
+  if (!before || before.isConnected) return;
+  const key = before.getAttribute("data-focus-key");
+  if (!key) return;
+  container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus();
+}
+
 function renderMetrics(m: Metrics) {
+  const statsFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   reportTroubles(m);
   $("telemetry-state").textContent = `live, every ${meta.intervalS}s`;
   const memPct = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB) ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100)) : null;
@@ -1180,8 +1203,15 @@ function renderMetrics(m: Metrics) {
   $("cores").replaceChildren(
     ...m.corePct.map((c, i) => {
       const box = el("div", { className: `core${c === null ? " missing" : ""}` });
-      box.setAttribute("role", "img");
-      box.setAttribute("aria-label", `core ${i}: ${pct(c)}`);
+      box.setAttribute("role", "meter");
+      box.setAttribute("aria-label", `core ${i}`);
+      if (c === null || !Number.isFinite(c)) box.setAttribute("aria-valuetext", na);
+      else {
+        box.setAttribute("aria-valuemin", "0");
+        box.setAttribute("aria-valuemax", "100");
+        box.setAttribute("aria-valuenow", String(Math.round(Math.min(100, Math.max(0, c)))));
+        box.setAttribute("aria-valuetext", pct(c));
+      }
       if (c !== null) {
         const f = el("span");
         f.style.height = `${Math.min(100, Math.max(0, c)).toFixed(0)}%`;
@@ -1211,7 +1241,7 @@ function renderMetrics(m: Metrics) {
         {},
         el("td", {}, f.mount),
         el("td", {}, f.type),
-        el("td", {}, meter(f.sizeKiB ? f.usedKiB / f.sizeKiB : 0), kib(f.usedKiB)),
+        el("td", {}, meter(f.sizeKiB ? f.usedKiB / f.sizeKiB : 0), el("span", { className: "visually-hidden" }, `${pctText(f.sizeKiB ? f.usedKiB / f.sizeKiB : Number.NaN)} `), kib(f.usedKiB)),
         el("td", { className: "num" }, kib(f.sizeKiB)),
       ),
     ),
@@ -1224,6 +1254,7 @@ function renderMetrics(m: Metrics) {
   $("ifaces").querySelector("tbody")!.replaceChildren(
     ...m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), el("td", { className: "num" }, bytes(f.rxBps, "/s")), el("td", { className: "num" }, bytes(f.txBps, "/s")))),
   );
+  refocus(statsFocus, $("machine"));
   drawScope();
   drawTopology();
 }
@@ -1237,6 +1268,8 @@ function linesBody(lines: string[]): HTMLElement {
   if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits" }, ...commits.map((m) => {
         const sha = m?.[1] ?? "";
         const open = el("button", { type: "button", className: "sha", title: "Show this commit's diff from the machine" }, sha);
+        open.setAttribute("aria-label", `Show commit ${sha}: ${m?.[2] ?? ""}`);
+        open.dataset.focusKey = `commit-${sha}`;
         open.addEventListener("click", () => void term("show", { mode: sha }));
         return el("li", {}, open, m?.[2] ?? "");
       }),
@@ -1249,6 +1282,7 @@ let probeGen = 0;
 
 async function probe(id: string, profile: string) {
   const gen = ++probeGen;
+  const probeFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const box = $("profile-cards");
   const picked = items.find((i) => i.id === id);
   if (picked && picked.machine !== "running" && id === selected) {
@@ -1280,6 +1314,7 @@ async function probe(id: string, profile: string) {
           })
         : [el("p", { className: "hint" }, "This profile has nothing to show beyond telemetry. Open a shell to look around, or check its logs for output.")]),
     );
+    refocus(probeFocus, box);
   } catch (e) {
     if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `profile probe: ${(e as Error).message}`));
   }
@@ -1733,7 +1768,7 @@ async function runDoctor() {
   const list = $("doctor-checks");
   const announce = $("doctor-status");
   announce.textContent = "checking";
-  list.replaceChildren(el("li", { className: "hint", "aria-hidden": "true" }, "checking"));
+  list.replaceChildren(el("li", { className: "hint" }, "checking"));
   try {
     const r = await api<{ ok: boolean; checks: { name: string; status: string; message: string | null }[] }>(`doctor?${q}`);
     announce.textContent = r.checks.some((c) => c.status !== "ok") ? "some preflight checks need attention" : "all preflight checks passed";
@@ -1848,7 +1883,13 @@ async function boot() {
   topoHost.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "ArrowDown") { e.preventDefault(); topoStep(1); }
     else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { e.preventDefault(); topoStep(-1); }
-    else if (e.key === "Enter" && topoFocus) { e.preventDefault(); select(topoFocus, true); }
+    else if ((e.key === "Enter" || e.key === " ") && topoFocus) { e.preventDefault(); select(topoFocus, true); }
+    else if ((e.key === "Home" || e.key === "End") && lastGraph) {
+      e.preventDefault();
+      const ids = [...layoutOf(lastGraph, topoHost.getBoundingClientRect().width, topoHost.getBoundingClientRect().height).machines.keys()];
+      const id = e.key === "Home" ? ids[0] : ids[ids.length - 1];
+      if (id) { topoFocus = id; topo?.onFocus?.(id); topoName(id); }
+    }
   });
   topoHost.addEventListener("focusout", () => { topoFocus = null; topo?.onFocus?.(null); $("topo-tip").hidden = true; $("topo-live").textContent = ""; });
   topoHost.addEventListener("focus", () => { if (topoFocus) topo?.onFocus?.(topoFocus); });
@@ -1967,7 +2008,7 @@ async function guard(p: Promise<unknown>, statusId?: string) {
     console.error("sortie-manager: action failed", e);
     if (statusId === "doctor-checks") {
       $("doctor-status").textContent = (e as Error).message;
-      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, (e as Error).message));
+      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad" }, (e as Error).message));
     }
     else if (statusId) setStatus(statusId, (e as Error).message, "bad");
   }

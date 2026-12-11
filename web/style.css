@@ -11,7 +11,7 @@
   --panel-raised: #172a46;
   --selection: #3a1f4a;
   --grid: #1d3350;
-  --rule: #5a7fa8;
+  --rule: #7d9cc0;
   --hair: rgba(79, 216, 232, 0.16);
   --text: #d7e2f0;
   --dim: #8fa4bf;
@@ -20,7 +20,7 @@
   --amber: #f0b43c;
   --red: #ff6b6b;
   --green: #5ad98f;
-  --idle: #7189a5;
+  --idle: #93a9c4;
   --ui: "B612", system-ui, sans-serif;
   --num: "B612 Mono", ui-monospace, monospace;
   --step--2: 0.6875rem;
@@ -93,7 +93,7 @@ button.primary { border-color: var(--magenta); color: var(--text); background: v
 button.primary:hover:not(:disabled) { border-color: var(--magenta); }
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
 button.danger:hover:not(:disabled) { border-color: var(--red); }
-button:disabled { opacity: 0.4; cursor: not-allowed; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 @media (forced-colors: active) {
   :focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
@@ -104,6 +104,10 @@ button:disabled { opacity: 0.4; cursor: not-allowed; }
   /* Selected tab / pressed chip / current row must survive forced colors, not color alone. */
   .tab-select[aria-selected="true"], .state-chips button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .fleet-list .row:has([aria-current="true"]) { box-shadow: inset 2px 0 0 Highlight; }
+  .pane:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
+  .progress, .bar-meter, .core { border: 1px solid CanvasText; }
+  .group-head[aria-expanded="false"]::before { content: "Collapsed: "; }
+  .group-head[aria-expanded="true"]::before { content: "Expanded: "; }
 }
 
 input, select, textarea {
@@ -115,7 +119,7 @@ input, select, textarea {
 }
 input:focus, select:focus, textarea:focus { border-color: var(--cyan); }
 textarea { font-family: var(--num); font-size: var(--step--1); resize: vertical; }
-input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--magenta); margin: 0; }
+input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; }
 
 .bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem;
@@ -328,7 +332,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--m
 .tab { display: flex; align-items: center; gap: 0.25rem; }
 .tab-select { white-space: nowrap; }
 .tab-select[aria-selected="true"] { border-color: var(--magenta); color: var(--text); }
-.tab .close { border: 0; background: transparent; padding: 0 0.375rem; min-width: 1.5rem; min-height: 1.5rem; color: var(--dim); }
+.tab .close { border: 1px solid var(--rule); background: transparent; padding: 0 0.375rem; min-width: 1.5rem; min-height: 1.5rem; color: var(--dim); }
 .panes { height: 34vh; padding: 0 0.75rem 0.5rem; }
 .pane { height: 100%; }
 /* xterm.css removes its focus outline; the pane ring replaces it so keyboard focus is visible (WCAG 2.4.7). */
@@ -394,6 +398,16 @@ dialog label[hidden] { display: none; }
   .machine { overflow: visible; }
   .profiles-split { grid-template-columns: 1fr; }
   .bar-actions { margin-left: 0; }
+  .grid td { white-space: normal; overflow-wrap: anywhere; }
+  .readouts > section { overflow-x: visible; }
+  .dash-row, .fleet-list .row { min-height: 2.75rem; }
+  .state-chips button, .tab-select, .tab .close { min-height: 2.75rem; }
+  .toast { min-height: 2.75rem; }
+}
+@media (max-width: 30rem) {
+  .deck { grid-template-columns: minmax(0, 1fr); }
+  .fleet-list .repo, .fleet-list .profile { white-space: normal; overflow-wrap: anywhere; }
+  .topology { min-height: 12rem; }
 }
 
 /* Potato mode keeps the palette and layout and drops what costs frames. */
@@ -453,8 +467,12 @@ dialog label[hidden] { display: none; }
 .desktop-bar button { padding: 0.25rem 0.5rem; min-height: 1.5rem; }
 .pane.desktop .desktop-screen { flex: 1; min-height: 0; height: auto; }
 .pane.desktop:fullscreen { padding: 0.5rem; background: var(--night, #0a1424); }
-.grid .close { border: 0; background: transparent; padding: 0 0.25rem; min-width: 1.5rem; min-height: 1.5rem; color: var(--dim); }
+.grid .close { border: 1px solid var(--rule); background: transparent; padding: 0 0.25rem; min-width: 1.5rem; min-height: 1.5rem; color: var(--dim); }
 .grid .close:hover { color: var(--red); }
 button.mini { padding: 0.25rem 0.5rem; min-height: 1.5rem; font-size: var(--step--1); margin-left: auto; }
-.commits .sha { border: 0; background: transparent; padding: 0.25rem; min-height: 1.5rem; text-align: left; font-family: var(--num); color: var(--cyan); overflow: hidden; white-space: nowrap; }
+.commits .sha { border: 0; background: transparent; padding: 0.25rem; min-height: 1.5rem; min-width: 6.5rem; text-align: left; font-family: var(--num); color: var(--cyan); overflow: hidden; white-space: nowrap; }
+button.toast { width: 100%; text-align: left; }
+dialog label, .fleet-tools label, .render-mode label { overflow-wrap: anywhere; }
+.attach-group { display: grid; gap: 0.25rem; flex: 1 1 12rem; }
+.attach-group .hint { margin: 0; }
 .commits .sha:hover { text-decoration: underline; }
