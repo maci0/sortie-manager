@@ -1,0 +1,57 @@
+import { expect, test } from "bun:test";
+import { attentionLines, diffFleet, fleetTitle, needsAttention, type FleetEntry } from "../web/alerts.ts";
+
+const m = (id: string, machine: string): FleetEntry => ({ id, name: `repo-${id}`, machine });
+
+test("the first poll reports nothing", () => {
+  expect(diffFleet(null, [m("a", "failed"), m("b", "running")])).toEqual([]);
+});
+
+test("an unchanged fleet reports nothing, and a state change within one lamp is not a change", () => {
+  expect(diffFleet([m("a", "running"), m("b", "finished")], [m("a", "running"), m("b", "unknown")])).toEqual([]);
+});
+
+test("each lamp transition reports from and to", () => {
+  const lamps = { running: "running", finished: "caution", failed: "failed", stopped: "idle" } as const;
+  for (const [fromState, from] of Object.entries(lamps))
+    for (const [toState, to] of Object.entries(lamps)) {
+      const events = diffFleet([m("a", fromState)], [m("a", toState)]);
+      expect(events).toEqual(from === to ? [] : [{ kind: "changed", id: "a", name: "repo-a", from, to }]);
+    }
+});
+
+test("a machine that appears or disappears is reported with its lamp", () => {
+  expect(diffFleet([m("a", "running")], [m("a", "running"), m("b", "refused")])).toEqual([{ kind: "appeared", id: "b", name: "repo-b", to: "failed" }]);
+  expect(diffFleet([m("a", "running"), m("b", "stopped")], [m("a", "running")])).toEqual([{ kind: "disappeared", id: "b", name: "repo-b", from: "idle" }]);
+});
+
+test("many changes at once are all reported", () => {
+  const prev = [m("a", "running"), m("b", "running"), m("c", "stopped")];
+  const cur = [m("a", "failed"), m("b", "running"), m("d", "running")];
+  expect(diffFleet(prev, cur)).toEqual([
+    { kind: "changed", id: "a", name: "repo-a", from: "running", to: "failed" },
+    { kind: "appeared", id: "d", name: "repo-d", to: "running" },
+    { kind: "disappeared", id: "c", name: "repo-c", from: "idle" },
+  ]);
+});
+
+test("attention: into failed, and running to caution; not appearing failed or recovering", () => {
+  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "idle", to: "failed" })).toBe(true);
+  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "running", to: "caution" })).toBe(true);
+  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "idle", to: "caution" })).toBe(false);
+  expect(needsAttention({ kind: "changed", id: "a", name: "a", from: "failed", to: "running" })).toBe(false);
+  expect(needsAttention({ kind: "appeared", id: "a", name: "a", to: "failed" })).toBe(false);
+});
+
+test("up to three attention events toast one each; a larger burst collapses into one count", () => {
+  const few = diffFleet([m("a", "running"), m("b", "running")], [m("a", "failed"), m("b", "finished")]);
+  expect(attentionLines(few)).toEqual(["repo-a: running to failed", "repo-b: running to caution"]);
+  const ids = ["a", "b", "c", "d", "e"];
+  const burst = diffFleet(ids.map((id) => m(id, "running")), ids.map((id, n) => m(id, n ? "failed" : "finished")));
+  expect(attentionLines(burst)).toEqual(["5 machines need attention, 4 failed"]);
+});
+
+test("the title counts failed machines", () => {
+  expect(fleetTitle(0)).toBe("sortie manager");
+  expect(fleetTitle(3)).toBe("(3 failed) sortie manager");
+});

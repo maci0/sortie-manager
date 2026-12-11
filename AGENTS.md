@@ -14,6 +14,7 @@ Browser cockpit for sortie. Bun server (`src/`) over `sortie -o json`; page (`we
 - `src/profiles.ts`: custom profile scripts.
 - `web/dashboard.ts`: start page figures (`breakdown`).
 - `web/app.ts`: page logic; `web/term.ts`: terminal dock; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
+- `web/alerts.ts`: fleet change diff, Activity strip, toasts, notifications, title count.
 - `tests/`: `bun test`; `tests/fixtures/fake-sortie` stands in for sortie.
 
 ## Gates

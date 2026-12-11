@@ -1,0 +1,153 @@
+/** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
+import { lampOf, type Lamp } from "./viz/model.ts";
+
+export type FleetEntry = { id: string; name: string; machine: string };
+export type FleetEvent =
+  | { kind: "changed"; id: string; name: string; from: Lamp; to: Lamp }
+  | { kind: "appeared"; id: string; name: string; to: Lamp }
+  | { kind: "disappeared"; id: string; name: string; from: Lamp };
+
+const LOG_MAX = 200;
+const TOAST_MS = 6_000;
+const TOASTS_MAX = 3;
+const NOTIFY_KEY = "sortie-manager.notify";
+const TITLE = "sortie manager";
+
+/** Events from `prev` to `cur`; `prev` is null before the first poll, which reports nothing. */
+export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEvent[] {
+  if (!prev) return [];
+  const before = new Map(prev.map((m) => [m.id, m]));
+  const events: FleetEvent[] = [];
+  for (const m of cur) {
+    const was = before.get(m.id);
+    const to = lampOf(m.machine);
+    if (!was) events.push({ kind: "appeared", id: m.id, name: m.name, to });
+    else if (lampOf(was.machine) !== to) events.push({ kind: "changed", id: m.id, name: m.name, from: lampOf(was.machine), to });
+    before.delete(m.id);
+  }
+  for (const m of before.values()) events.push({ kind: "disappeared", id: m.id, name: m.name, from: lampOf(m.machine) });
+  return events;
+}
+
+/** A machine that went to failed, or stopped running without failing. */
+export const needsAttention = (e: FleetEvent) => e.kind === "changed" && (e.to === "failed" || (e.from === "running" && e.to === "caution"));
+
+export const fleetTitle = (failed: number) => (failed ? `(${failed} failed) ${TITLE}` : TITLE);
+
+export function describe(e: FleetEvent): string {
+  if (e.kind === "appeared") return `appeared, ${e.to}`;
+  if (e.kind === "disappeared") return `gone, was ${e.from}`;
+  return `${e.from} to ${e.to}`;
+}
+
+/** Text for one poll's attention events: each on its own up to TOASTS_MAX, else one line with the count. */
+export function attentionLines(events: FleetEvent[]): string[] {
+  const hits = events.filter(needsAttention);
+  if (hits.length <= TOASTS_MAX) return hits.map((e) => `${e.name}: ${describe(e)}`);
+  return [`${hits.length} machines need attention, ${hits.filter((e) => e.kind === "changed" && e.to === "failed").length} failed`];
+}
+
+type Logged = { at: Date; event: FleetEvent };
+
+/** Owns #activity and #toasts; `select` is called with an id still in the fleet. */
+export class Activity {
+  private prev: FleetEntry[] | null = null;
+  private log: Logged[] = [];
+  private unseen = 0;
+  private readonly toggle = byId<HTMLButtonElement>("activity-toggle");
+  private readonly list = byId<HTMLOListElement>("activity-list");
+  private readonly notify = byId<HTMLInputElement>("activity-notify");
+
+  constructor(private readonly select: (id: string) => void) {
+    this.toggle.addEventListener("click", () => {
+      const open = this.toggle.getAttribute("aria-expanded") !== "true";
+      this.toggle.setAttribute("aria-expanded", String(open));
+      this.list.hidden = !open;
+      if (open) this.unseen = 0;
+      this.renderHead();
+    });
+    const supported = "Notification" in window;
+    this.notify.disabled = !supported;
+    this.notify.checked = supported && localStorage.getItem(NOTIFY_KEY) === "on" && Notification.permission === "granted";
+    this.notify.addEventListener("change", () => void this.setNotify(this.notify.checked));
+    this.renderHead();
+  }
+
+  update(fleet: FleetEntry[]) {
+    const events = diffFleet(this.prev, fleet);
+    this.prev = fleet;
+    document.title = fleetTitle(fleet.filter((m) => lampOf(m.machine) === "failed").length);
+    if (!events.length) return;
+    const at = new Date();
+    this.log = [...events.map((event) => ({ at, event })), ...this.log].slice(0, LOG_MAX);
+    if (this.list.hidden) this.unseen += events.length;
+    this.renderHead();
+    this.renderList(new Set(fleet.map((m) => m.id)));
+    const lines = attentionLines(events);
+    for (const line of lines) this.toast(line);
+    if (lines.length && this.notify.checked && Notification.permission === "granted") new Notification(TITLE, { body: lines.join("\n"), tag: "sortie-manager-fleet" });
+  }
+
+  private async setNotify(on: boolean) {
+    const granted = on && (Notification.permission === "granted" || (await Notification.requestPermission()) === "granted");
+    this.notify.checked = granted;
+    localStorage.setItem(NOTIFY_KEY, granted ? "on" : "off");
+  }
+
+  private renderHead() {
+    const newest = this.log[0];
+    const head = this.toggle.querySelector<HTMLElement>(".activity-newest")!;
+    const count = this.toggle.querySelector<HTMLElement>(".activity-unseen")!;
+    head.replaceChildren(...(newest ? entry(newest) : ["no changes since this page loaded"]));
+    count.textContent = `${this.unseen} new`;
+    count.hidden = this.unseen === 0;
+  }
+
+  private renderList(present: Set<string>) {
+    this.list.replaceChildren(
+      ...this.log.map((l) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.append(...entry(l));
+        b.disabled = !present.has(l.event.id);
+        b.title = b.disabled ? "no longer in the fleet" : "select this machine";
+        b.addEventListener("click", () => this.select(l.event.id));
+        const li = document.createElement("li");
+        li.append(b);
+        return li;
+      }),
+    );
+  }
+
+  private toast(text: string) {
+    const box = byId("toasts");
+    while (box.children.length >= TOASTS_MAX) box.firstElementChild!.remove();
+    const t = document.createElement("p");
+    t.className = "toast";
+    t.textContent = text;
+    box.append(t);
+    setTimeout(() => t.remove(), TOAST_MS);
+  }
+}
+
+function byId<T extends HTMLElement = HTMLElement>(id: string): T {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`missing #${id}`);
+  return el as T;
+}
+
+/** Time, a lamp in the new state's colour (plain when gone), name and change; all text via textContent. */
+function entry({ at, event }: Logged): Node[] {
+  const time = document.createElement("time");
+  time.dateTime = at.toISOString();
+  time.textContent = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const lamp = document.createElement("span");
+  lamp.className = event.kind === "disappeared" ? "lamp" : `lamp ${event.to}`;
+  const name = document.createElement("span");
+  name.className = "activity-name";
+  name.textContent = event.name;
+  const what = document.createElement("span");
+  what.className = "activity-what";
+  what.textContent = describe(event);
+  return [time, lamp, name, what];
+}

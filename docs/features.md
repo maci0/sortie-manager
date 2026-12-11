@@ -12,6 +12,7 @@ What is built, and what could be. Planned items name the sortie or kernel source
 - The server runs at most 16 `sortie ssh` probes at once (`SSH_PARALLEL`), so a 200-machine gauntlet refresh queues instead of opening 400 SSH connections.
 - Process command lines on profile cards have credential flag values replaced with `[redacted]`; the gauntlet card lists processes by command name.
 - Distro mark beside the OS name (simple-icons, CC0), Linux mark for a distro not in the list.
+- Fleet activity: each poll diffed with the last (lamp changes, machines appearing and disappearing) into a collapsible Activity strip, last 200 events in memory; toasts for machines going to failed or from running to caution, collapsed to one count past three; opt-in browser notifications (Notify, remembered in localStorage); failed count in the tab title.
 - gauntlet totals from each machine's run journal (`~/.local/state/gauntlet/runs/DAY/RUN.jsonl`, latest run): fleet and per-machine tok/s (live from gauntlet's Prometheus output-token counter, else over reviews finished in the last 10 minutes), tokens, thinking share, reviews by outcome, in flight, lines changed, tokens per agent. Newest 5000 review events per journal; a run whose env file moves gauntlet's state root is reported, not read.
 - Fleet Prometheus page at `/metrics`: every running gauntlet's loopback metrics (port 9464, or the env file's `OTEL_EXPORTER_PROMETHEUS_PORT`) read over `sortie ssh`, labelled `machine` and `repo` (a clashing machine label becomes `exported_*`), with `sortie_manager_scrape_up`.
 - Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/net/dev`, `/proc/diskstats`, `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `df`, `ps`, `uname`, `/etc/os-release`.
@@ -33,7 +34,7 @@ What is built, and what could be. Planned items name the sortie or kernel source
 - Network detail: `/proc/net/snmp` retransmits, `ss -s`, and tailcat relay latency (a timed `sortie ssh ID true`).
 - GPU telemetry where present (`nvidia-smi --query-gpu`, `/sys/class/drm/*/device/gpu_busy_percent`).
 - Kernel log tail (`dmesg --follow`) and OOM-kill markers on the memory chart (`/proc/vmstat` `oom_kill`).
-- Thresholds that raise a browser notification: disk over 90 %, PSI memory over 10 %, a run that exited.
+- Thresholds that raise a browser notification: disk over 90 %, PSI memory over 10 %, a run that exited (its `exit-code`). Machine state changes already notify.
 
 ### Fleet and topology
 
