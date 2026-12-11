@@ -5,9 +5,9 @@
 import { dirname } from "node:path";
 
 /** The noVNC package directory; `/novnc/` serves its modules from here. */
-export const NOVNC_ROOT = dirname(dirname(Bun.resolveSync("@novnc/novnc", import.meta.dir)));
+export const NOVNC_ROOT: string = dirname(dirname(Bun.resolveSync("@novnc/novnc", import.meta.dir)));
 /** The only paths `/novnc/` serves: noVNC's own modules and the pako it vendors. */
-export const NOVNC_MODULE = /^\/novnc\/((?:core|vendor)(?:\/[\w-]+)+\.js)$/;
+export const NOVNC_MODULE: RegExp = /^\/novnc\/((?:core|vendor)(?:\/[\w-]+)+\.js)$/;
 
 /**
  * RFB client-to-server messages a view-only desktop may send. Every other type is input and is
@@ -135,4 +135,4 @@ const DEFAULT_RFB_PORT = 5901;
  * image may ship python3 without bash, where naming bash unconditionally 127s the whole
  * desktop. With neither, the python leg's exec failure closes the stream, never a hang.
  */
-export const DESKTOP_SCRIPT = `port=${DEFAULT_RFB_PORT}; for f in /proc/[0-9]*/cmdline; do a=$(tr "\\0" " " < $f 2>/dev/null); case "$a" in *vnc*-rfbport*) set -- $a; while [ $# -gt 1 ]; do [ "$1" = -rfbport ] && [ "$2" -gt 0 ] 2>/dev/null && port=$2; shift; done;; esac; done; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; cat <&3 & cat >&3; kill $! 2>/dev/null' _ "$port"; else exec python3 -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ntry: s.settimeout(0.5)\nexcept Exception: pass\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except socket.timeout: continue\n except OSError: break\n if not d: break\n try: os.write(1,d)\n except OSError: break' "$port"; fi`;
+export const DESKTOP_SCRIPT: string = `port=${DEFAULT_RFB_PORT}; for f in /proc/[0-9]*/cmdline; do a=$(tr "\\0" " " < $f 2>/dev/null); case "$a" in *vnc*-rfbport*) set -- $a; while [ $# -gt 1 ]; do [ "$1" = -rfbport ] && [ "$2" -gt 0 ] 2>/dev/null && port=$2; shift; done;; esac; done; if command -v bash >/dev/null 2>&1; then bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 || { echo "no VNC server on port $1" >&2; exit 1; }; cat <&3 & cat >&3; kill $! 2>/dev/null' _ "$port"; else exec python3 -c 'import socket,sys,threading,os\ns=socket.create_connection(("127.0.0.1",int(sys.argv[1])))\ntry: s.settimeout(0.5)\nexcept Exception: pass\ndef pump():\n while True:\n  try: d=os.read(0,65536)\n  except OSError: break\n  if not d: break\n  try: s.sendall(d)\n  except OSError: break\n try: s.shutdown(socket.SHUT_WR)\n except OSError: pass\nthreading.Thread(target=pump,daemon=True).start()\nwhile True:\n try: d=s.recv(65536)\n except socket.timeout: continue\n except OSError: break\n if not d: break\n try: os.write(1,d)\n except OSError: break' "$port"; fi`;

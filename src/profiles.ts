@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { currentRequestId, errFields, logLine } from "./log.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
-export const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Windows reserves these device names (with any extension) as files on every directory. */
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MAX_SCRIPT_BYTES = 256 * 1024;

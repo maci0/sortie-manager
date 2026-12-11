@@ -53,17 +53,17 @@ export class PotatoTopology implements TopologyView {
     });
   }
 
-  onPick(cb: (id: string) => void) {
+  onPick(cb: (id: string) => void): void {
     this.pick = cb;
   }
 
-  onFocus(id: string | null) {
+  onFocus(id: string | null): void {
     if (this.focused === id) return;
     this.focused = id;
     if (this.graph) this.render(this.graph);
   }
 
-  render(g: Graph) {
+  render(g: Graph): void {
     this.graph = g;
     const fitted = fit(this.canvas);
     if (!fitted) return;
@@ -159,7 +159,7 @@ export class PotatoTopology implements TopologyView {
     ctx.fillText("this computer", L.local.x, L.local.y + 22);
   }
 
-  dispose() {
+  dispose(): void {
     this.ro.disconnect();
     this.canvas.remove();
   }
@@ -180,7 +180,7 @@ export class PotatoScope implements ScopeView {
     this.ro.observe(host);
   }
 
-  render(charts: Chart[], rows: HTMLElement[]) {
+  render(charts: Chart[], rows: HTMLElement[]): void {
     this.last = { charts, rows };
     const fitted = fit(this.canvas);
     if (!fitted) return;
@@ -259,7 +259,7 @@ export class PotatoScope implements ScopeView {
     });
   }
 
-  dispose() {
+  dispose(): void {
     this.ro.disconnect();
     this.canvas.remove();
   }

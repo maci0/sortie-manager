@@ -533,13 +533,27 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
 // The typecheck gate is only as strict as tsconfig says: the flags the tree
 // already passes must stay on, or a silent cleanup reopens the hole (a
 // non-strict file emitting JS, a catch variable widened back to any).
-// `noPropertyAccessFromIndexSignature` and `isolatedDeclarations` are not
-// required here: the tree does not pass them (182 / 19 errors), so pinning
-// them would fail the gate instead of holding a passing posture.
+// `noPropertyAccessFromIndexSignature` is not required here: the tree does
+// not pass it (184 errors, mostly index-signature env/fixture reads), so
+// pinning it would fail the gate instead of holding a passing posture.
+// `isolatedDeclarations` (with `declaration`) and `noErrorTruncation` are
+// pinned: the tree passes both, and dropping either reopens implicit export
+// types / truncated error types without a test noticing.
 test("tsconfig holds the strict flags the tree passes", () => {
   const tsconfig = JSON.parse(read("tsconfig.json")) as { compilerOptions?: Record<string, unknown> };
   const opts = tsconfig.compilerOptions ?? {};
-  for (const name of ["strict", "noUncheckedIndexedAccess", "exactOptionalPropertyTypes", "noImplicitReturns", "alwaysStrict", "useUnknownInCatchVariables"]) {
+  for (const name of [
+    "strict",
+    "noUncheckedIndexedAccess",
+    "exactOptionalPropertyTypes",
+    "noImplicitReturns",
+    "alwaysStrict",
+    "useUnknownInCatchVariables",
+    "isolatedDeclarations",
+    "declaration",
+    "noErrorTruncation",
+  ]) {
     expect(opts[name], `compilerOptions.${name}`).toBe(true);
   }
+  expect(opts.noPropertyAccessFromIndexSignature).not.toBe(true);
 });

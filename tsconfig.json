@@ -26,7 +26,10 @@
     "strictBuiltinIteratorReturn": true,
     "alwaysStrict": true,
     "useUnknownInCatchVariables": true,
-    "erasableSyntaxOnly": true
+    "erasableSyntaxOnly": true,
+    "isolatedDeclarations": true,
+    "declaration": true,
+    "noErrorTruncation": true
   },
   "include": ["src", "web", "tests"]
 }

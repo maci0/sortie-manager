@@ -142,7 +142,7 @@ export class Dock {
   }
 
   /** Opens machine `id`'s desktop in a tab. */
-  desktop(title: string, id: string) {
+  desktop(title: string, id: string): void {
     let end = () => {};
     const { n, pane } = this.addTab(title, () => end());
     pane.classList.add("desktop");

@@ -32,7 +32,7 @@ export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEv
 }
 
 /** A machine that went to failed, or stopped running without failing. */
-export const needsAttention = (e: FleetEvent) => e.kind === "changed" && (e.to === "failed" || (e.from === "running" && e.to === "caution"));
+export const needsAttention = (e: FleetEvent): boolean => e.kind === "changed" && (e.to === "failed" || (e.from === "running" && e.to === "caution"));
 
 export function describe(e: FleetEvent): string {
   if (e.kind === "appeared") return `appeared, ${e.to}`;
@@ -116,7 +116,7 @@ export class Activity {
     this.renderHead();
   }
 
-  update(fleet: FleetEntry[]) {
+  update(fleet: FleetEntry[]): void {
     const events = diffFleet(this.prev, fleet);
     this.prev = fleet;
     const failed = fleet.filter((m) => lampOf(m.machine) === "failed").length;
@@ -183,7 +183,7 @@ export class Activity {
     if (timer !== undefined) { clearTimeout(timer); this.toastTimers.delete(el); }
   }
 
-  toast(text: string, severity: "failed" | "caution" | "plain" = "plain") {
+  toast(text: string, severity: "failed" | "caution" | "plain" = "plain"): void {
     const box = byId("toasts");
     while (box.children.length >= TOASTS_MAX) {
       const gone = box.firstElementChild!;

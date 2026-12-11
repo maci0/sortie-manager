@@ -36,7 +36,7 @@ export const STALL_TEST_MS = 250;
 
 /** All browsers watching a machine share one `sortie ssh` telemetry stream. */
 export class Collector {
-  readonly subs = new Set<{ send(s: string): void }>();
+  readonly subs: Set<{ send(s: string): void }> = new Set<{ send(s: string): void }>();
   info: Info | null = null;
   last: Metrics | null = null;
   private prev: Sample | null = null;
@@ -106,7 +106,7 @@ export class Collector {
     if (dropped && this.subs.size === 0 && this.proc) this.stop();
   }
 
-  start() {
+  start(): void {
     // One live stream per machine: a retry must not overlap a running proc, or two
     // readers race on prev/info/last and the orphaned proc is never tracked or killed.
     if (this.proc) return;
@@ -251,7 +251,7 @@ export class Collector {
     })();
   }
 
-  stop() {
+  stop(): void {
     this.stopped = true;
     // A stopped stream has no fresh state to replay: clearing here means a later watcher
     // on this collector (parked in the map after a send()-stop) cannot be replayed stale
