@@ -18,12 +18,8 @@ const SCRAPE_TIMEOUT_S = 5;
 export function scrapeScript(id: string): string {
   // The ID is spliced into a shell command: only sortie's digit-and-hyphen format passes.
   if (!SESSION_ID.test(id)) throw new Error("invalid session id");
-  return [
-    "set -o pipefail;",
-    `p=$(sed -n 's/^OTEL_EXPORTER_PROMETHEUS_PORT=//p' ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d ' \\t');`,
-    `case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac;`,
-    `curl -fsS --max-time ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" | head -c ${MAX_PAGE_BYTES}`,
-  ].join(" ");
+  // Name bash: `set -o pipefail` is not POSIX (dash rejects it and nothing runs).
+  return `bash -c 'set -o pipefail; p=$(sed -n "s/^OTEL_EXPORTER_PROMETHEUS_PORT=//p" ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d " \\t"); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; curl -fsS --max-time ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" | head -c ${MAX_PAGE_BYTES}'`;
 }
 
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);

@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 
 /** The server binds loopback only: every route can spawn shells on remote machines. */
 export const BIND_HOST = "127.0.0.1";
@@ -38,7 +38,7 @@ function absDir(name: string, raw: string | undefined, fallback: string): string
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const configHome = absDir("XDG_CONFIG_HOME", env.XDG_CONFIG_HOME, join(homedir(), ".config"));
   const sortie = env.SORTIE_MANAGER_SORTIE || "sortie";
-  if (sortie.includes("/") && !isAbsolute(sortie)) {
+  if (sortie.includes(sep) && !isAbsolute(sortie)) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(sortie)}`);
   }
   return {

@@ -51,7 +51,12 @@ if ((size != 6)); then
   done
 fi
 
-iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
+# GNU date -d and BSD date -r disagree; try GNU, then BSD, then perl.
+iso() {
+  date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+  date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+  perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($ARGV[0]))' "$1"
+}
 
 index_of() {
   local i

@@ -111,3 +111,19 @@ test("a scrape with nothing listening fails rather than answering an empty page"
   expect(r.out).toBe("");
   expect(r.code).not.toBe(0);
 });
+
+test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", async () => {
+  const id = "20261211-122115";
+  const home = join(import.meta.dir, "..", ".scratch", `scrape-home-${Bun.randomUUIDv7()}`);
+  mkdirSync(join(home, ".sortie", id), { recursive: true });
+  writeFileSync(join(home, ".sortie", id, "env"), "OTEL_EXPORTER_PROMETHEUS_PORT=1\n");
+  try {
+    for (const sh of ["sh", "dash"].filter((s) => Bun.which(s))) {
+      const p = Bun.spawn([sh, "-c", scrapeScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
+      const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+      expect({ sh, code, out }).toEqual({ sh, code: 7, out: "" }); // curl refused, not a shell error
+    }
+  } finally {
+    rmSync(home, { recursive: true });
+  }
+});

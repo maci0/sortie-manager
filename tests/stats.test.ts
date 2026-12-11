@@ -167,3 +167,9 @@ for (const shell of ["bash", "zsh"].filter((s) => Bun.which(s))) {
     expect(m.tcpRetransPerS).not.toBeNull();
   }, 10_000);
 }
+
+test("CRLF frames parse like LF frames", () => {
+  const { frames, rest } = splitFrames("@@uptime\r\n1 2\r\n@@end\r\n");
+  expect(frames[0]?.get("uptime")).toEqual(["1 2"]);
+  expect(rest).toBe("");
+});

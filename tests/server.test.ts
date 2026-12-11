@@ -59,10 +59,14 @@ test("custom profiles round-trip and refuse a script without #!", async () => {
     fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: JSON.stringify({ script }) });
   expect((await put("echo hi\n")).status).toBe(400);
   expect((await put("#!/bin/sh\necho hi\n")).status).toBe(200);
+  expect((await put("#!/bin/sh\r\necho hi\r\n")).status).toBe(200);
   const list = (await (await fetch(`${base}/api/profiles`, { headers: authed })).json()) as { custom: { name: string; script: string }[] };
   expect(list.custom.find((c) => c.name === "demo")?.script).toBe("#!/bin/sh\necho hi\n");
   expect((await fetch(`${base}/api/profiles/demo`, { method: "DELETE", headers: { ...authed, origin: base } })).status).toBe(200);
+  const putAux = () => fetch(`${base}/api/profiles/aux`, { method: "PUT", headers: { ...authed, origin: base }, body: JSON.stringify({ script: "#!/bin/sh\n" }) });
   expect((await fetch(`${base}/api/profiles/..%2Fx`, { method: "PUT", headers: { ...authed, origin: base }, body: '{"script":"#!"}' })).status).toBe(400);
+  expect((await putAux()).status).toBe(400); // Windows reserved device name, with .sh extension included
+
 });
 
 test("a terminal websocket needs a known kind and a valid id", async () => {

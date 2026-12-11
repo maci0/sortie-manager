@@ -1127,7 +1127,8 @@ async function launch(f: HTMLFormElement) {
   const count = Number(d.get("count"));
   if (count > 1) return launchCopies(spec, count);
   const before = new Set(items.map((i) => i.id));
-  const code = await dock.open(`launch ${String(spec.dir).split("/").pop()}`, "/ws/launch", { spec: JSON.stringify(spec) });
+  // Local checkout path: split on either separator so a Windows path titles correctly.
+  const code = await dock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: JSON.stringify(spec) });
   await refreshFleet();
   if (code !== 0) return;
   const fresh = items.find((i) => !before.has(i.id));

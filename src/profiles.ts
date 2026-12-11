@@ -3,6 +3,8 @@ import { mkdir, readdir, rm, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** Windows reserves these device names (with any extension) as files on every directory. */
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MAX_SCRIPT_BYTES = 256 * 1024;
 const EXT = ".sh";
 
@@ -11,7 +13,7 @@ export class ProfileError extends Error {}
 export type CustomProfile = { name: string; path: string; script: string };
 
 function pathOf(dir: string, name: string): string {
-  if (!PROFILE_NAME.test(name)) throw new ProfileError("profile names are 1-40 lowercase letters, digits and hyphens");
+  if (!PROFILE_NAME.test(name) || RESERVED_NAME.test(name)) throw new ProfileError("profile names are 1-40 lowercase letters, digits and hyphens");
   return join(dir, name + EXT);
 }
 
@@ -24,7 +26,7 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
     throw e;
   }
   // Reads run together: one slow file no longer holds up the rest, and sorted names keep the result order.
-  const files = names.sort().filter((f) => f.endsWith(EXT) && PROFILE_NAME.test(f.slice(0, -EXT.length)));
+  const files = names.sort().filter((f) => f.endsWith(EXT) && PROFILE_NAME.test(f.slice(0, -EXT.length)) && !RESERVED_NAME.test(f.slice(0, -EXT.length)));
   return Promise.all(files.map(async (f) => ({ name: f.slice(0, -EXT.length), path: join(dir, f), script: await Bun.file(join(dir, f)).text() })));
 }
 
@@ -33,12 +35,14 @@ export async function saveProfile(dir: string, name: string, script: unknown): P
   if (typeof script !== "string") throw new ProfileError("script must be text");
   if (Buffer.byteLength(script) > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
   if (!script.startsWith("#!")) throw new ProfileError("script must start with a #! line (sortie runs it directly)");
+  // LF only: a CRLF shebang line fails to exec on the Linux machines profiles run on.
+  const lf = script.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // Write then rename, so a crash never leaves a half-written script for the next launch.
   const tmp = `${path}.tmp-${process.pid}`;
-  await writeFile(tmp, script, { mode: 0o700 });
+  await writeFile(tmp, lf, { mode: 0o700 });
   await rename(tmp, path);
-  return { name, path, script };
+  return { name, path, script: lf };
 }
 
 export async function deleteProfile(dir: string, name: string): Promise<void> {

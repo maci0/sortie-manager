@@ -64,6 +64,8 @@ export type Sections = Map<string, string[]>;
 
 /** Splits collector output into complete frames and the unconsumed tail. */
 export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
+  // Normalize CRLF: nothing strips it upstream if a tool or checkout emits it.
+  buf = buf.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   const frames: Sections[] = [];
   let start = 0;
   for (;;) {
