@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { deletePreset, parsePresets, presetName, savePreset, validName, type PresetForm } from "../web/presets.ts";
 
@@ -65,6 +67,15 @@ test("NFC and NFD spellings of one name are one preset", () => {
 test("preset name length counts code points, not UTF-16 units", () => {
   expect(validName("\u{1f600}".repeat(64))).toBe(true);
   expect(validName("\u{1f600}".repeat(65))).toBe(false);
+});
+
+test("the preset-name input carries no maxlength: it counts UTF-16 units, validName counts code points", () => {
+  // maxlength=64 would stop a typist at 32 astral characters (64 UTF-16 units) though
+  // validName accepts 64 code points; savePreset's validation is the one authority.
+  const html = readFileSync(join(import.meta.dir, "..", "web", "index.html"), "utf8");
+  const input = html.split("\n").find((l) => l.includes('id="preset-name"')) ?? "";
+  expect(input).toContain("<input");
+  expect(input).not.toContain("maxlength");
 });
 
 test("the 201st preset is refused, but overwriting an existing name at the cap is allowed", () => {

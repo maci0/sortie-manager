@@ -62,6 +62,18 @@ export type Page = Map<string, Family>;
 
 const escapeLabel = (v: string) => replaceLoneSurrogates(v.normalize("NFC")).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
 
+/** Undo exposition escaping so a value can fold to NFC as text: normalizing the escaped form would
+ * compose an escape letter with a following combining mark, changing the value. A NUL placeholder
+ * stands in for an escaped backslash while the other escapes resolve; a literal NUL in the source
+ * value is indistinguishable from it, so it reads back as a backslash (exposition cannot carry a
+ * literal NUL in a label value anyway: parseSample's label pattern accepts it, but no writer emits one). */
+const unescapeLabel = (v: string): string => v
+  .replaceAll("\\\\", "\u0000")
+  .replaceAll('\\"', '"')
+  .replaceAll("\\n", "\n")
+  .replaceAll("\\r", "\r")
+  .replaceAll("\u0000", "\\");
+
 /**
  * Merge one machine's page into `into`. Drop invalid exposition lines and rename existing
  * labels that conflict with `labels` to `exported_<name>`, following Prometheus target-label
@@ -94,7 +106,12 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     const s = parseSample(line);
     if (!s) continue;
     const owner = current && (s.name === current || FAMILY_SUFFIXES.some((x) => s.name === current + x)) ? current : s.name;
-    const own = s.labels.map(([k, v]) => `${Object.hasOwn(labels, k) ? `exported_${k}` : k}="${v}"`);
+    // Own label values fold to NFC like the injected ones (escapeLabel): gauntlet pages are
+    // UTF-8 text a writer may spell NFD, and Prometheus keys series by exact label bytes, so
+    // one agent name in two spellings would otherwise stay two series for one identity. The
+    // fold goes through unescape/escapeLabel: normalizing the still-escaped bytes would
+    // compose an escape letter with a following combining mark and change the value.
+    const own = s.labels.map(([k, v]) => `${Object.hasOwn(labels, k) ? `exported_${k}` : k}="${escapeLabel(unescapeLabel(v))}"`);
     fam(owner).samples.push(`${s.name}{${[...extra, ...own].join(",")}} ${s.value}${s.ts}`);
   }
 }

@@ -84,6 +84,24 @@ x{machine="20261211-122115",repo="o/a",a="1"} 7
 `);
 });
 
+test("a remote page's own label values fold to NFC too: one spelling per agent across machines", () => {
+  const page: Page = new Map();
+  addPage(page, "# TYPE m gauge\nm{agent=\"cafe\u0301\"} 1\n", { machine: "a" });
+  addPage(page, "# TYPE m gauge\nm{agent=\"caf\u00e9\"} 2\n", { machine: "b" });
+  // Both spellings render NFC (identical label bytes apart from the machine label).
+  expect(render(page)).toBe("# TYPE m gauge\nm{machine=\"a\",agent=\"caf\u00e9\"} 1\nm{machine=\"b\",agent=\"caf\u00e9\"} 2\n");
+  // The fold applies to the logical value, not its escaped bytes: a backslash value followed
+  // by e + combining acute composes to backslash + é, while an escaped newline followed by a
+  // combining circumflex stays newline + mark (normalizing the escaped bytes would compose
+  // the escape letter n with the mark and corrupt the value).
+  const escaped: Page = new Map();
+  addPage(escaped, "# TYPE m gauge\nm{agent=\"a\\\\e\u0301\"} 1\n", { machine: "a" });
+  expect(render(escaped)).toBe("# TYPE m gauge\nm{machine=\"a\",agent=\"a\\\\\u00e9\"} 1\n");
+  const escapedNl: Page = new Map();
+  addPage(escapedNl, "# TYPE m gauge\nm{agent=\"a\\n\u0302b\"} 1\n", { machine: "a" });
+  expect(render(escapedNl)).toBe("# TYPE m gauge\nm{machine=\"a\",agent=\"a\\n\u0302b\"} 1\n");
+});
+
 test("label values escape CR, fold to NFC, and replace lone surrogates: one spelling per repo", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE m gauge\nm 1\n", { machine: "20261211-122115", repo: "cafe\u0301" });
