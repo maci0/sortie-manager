@@ -36,29 +36,36 @@ const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
 export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
   if (type === 251) {
     if (buf.length < 7) return 0;
-    return 8 + (buf[6] ?? 0) * 16;
+    const len = 8 + (buf[6] ?? 0) * 16;
+    return buf.length >= len ? len : 0;
   }
   if (type === 2) {
     if (buf.length < 4) return 0;
     const n = ((buf[2] ?? 0) << 8) | (buf[3] ?? 0);
-    return 4 + n * 4;
+    const len = 4 + n * 4;
+    return buf.length >= len ? len : 0;
   }
   if (type === 6) {
     // ClientCutText: 3 padding + uint32 length (signed for extended clipboard) + payload.
     if (buf.length < 8) return 0;
     const len = ((buf[4] ?? 0) << 24) | ((buf[5] ?? 0) << 16) | ((buf[6] ?? 0) << 8) | (buf[7] ?? 0);
     const payload = len < 0 ? -len : len;
-    return 8 + payload;
+    const total = 8 + payload;
+    return buf.length >= total ? total : 0;
   }
   if (type === 248) {
     // ClientFence: type, 3 pad, uint32 flags, uint8 payload length (index 8), payload.
     if (buf.length < 9) return 0;
-    return 9 + (buf[8] ?? 0);
+    const len = 9 + (buf[8] ?? 0);
+    return buf.length >= len ? len : 0;
   }
   if (type === 5) {
     // Extended pointer events set the marker bit (0x80) in the button mask and carry one extra byte.
+    // Decide only once the longer form fits: on a 6-byte prefix with the marker set, returning 6
+    // frames the first byte of the 7th as a new type, so key/display bytes desync to the server.
     if (buf.length < 2) return 0;
-    return (buf[1] ?? 0) & 0x80 ? 7 : 6;
+    const len = (buf[1] ?? 0) & 0x80 ? 7 : 6;
+    return buf.length >= len ? len : 0;
   }
   const fixed = VIEW_ONLY_FIXED[type];
   if (fixed === undefined) return 0;

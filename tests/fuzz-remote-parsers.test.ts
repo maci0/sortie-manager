@@ -15,6 +15,8 @@ import { parseProbe, type Card } from "../src/probes.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { parseInfo, parseSample, toMetrics } from "../src/stats.ts";
 import { splitFrames, type Sections } from "../src/frames.ts";
+import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
+import { parseInstantMs } from "../src/time.ts";
 
 /** FUZZ_SEED/FUZZ_ITERS parsed once here: anything else (non-numeric, negative, empty) fails loudly instead of silently running zero iterations. */
 function fuzzEnv(name: string, fallback: number): number {
@@ -396,5 +398,99 @@ test("fuzz: parseSchema fails with its own error, never a TypeError, on junk doc
       expect((e as Error).message, `iter ${i} message`).toMatch(/^sortie schema:/);
     }
     assertNoPollution(`iter ${i}`);
+  }
+});
+
+// --- Text cuts fuzz -----------------------------------------------------------
+
+const TEXT_UNITS = ["a", "Z", "0", " ", "\n", "\r\n", "\u0301", "\u200D", "\u{1F600}", "\u{1F468}", "\u{1F1FA}", "\u{1F1F8}", "\uD83D", "\uDE00", "\uD800", "\uDC00", "\u00e9", "e", "\uFFFD", "\u2028"] as const;
+
+function fuzzText(rand: () => number): string {
+  let s = "";
+  for (let i = 0, n = Math.floor(rand() * 40); i < n; i++) s += pick(rand, TEXT_UNITS);
+  if (rand() < 0.05) s += "a" + "\u0301".repeat(5000); // one cluster past the scan window
+  if (rand() < 0.03) s += "\u{1F468}\u200D".repeat(3000); // ZWJ chain past the window
+  return s;
+}
+
+const graphemeSeg = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+function isGraphemePrefix(s: string, prefix: string): boolean {
+  if (prefix.length === 0) return true;
+  if (!s.startsWith(prefix)) return false;
+  for (const x of graphemeSeg.segment(s)) {
+    const b = x.index + x.segment.length;
+    if (b === prefix.length) return true;
+    if (b > prefix.length) return false;
+  }
+  return prefix.length === s.length;
+}
+function isGraphemeSuffix(s: string, suffix: string): boolean {
+  if (suffix.length === 0) return true;
+  if (!s.endsWith(suffix)) return false;
+  const start = s.length - suffix.length;
+  for (const x of graphemeSeg.segment(s)) {
+    if (x.index === start) return true;
+    if (x.index < start && start < x.index + x.segment.length) return false;
+  }
+  return true;
+}
+
+test("fuzz: text cuts never split a cluster or pair, never exceed the limit, and stay wire-clean", () => {
+  const rand = rng(SEED ^ 0x7e57);
+  const enc = new TextEncoder();
+  for (let i = 0; i < ITERS; i++) {
+    const s = fuzzText(rand);
+    const max = pick(rand, [0, 1, 2, 3, 5, 10, 50, 5000, -1, NaN, Infinity, 1.5] as const) as number;
+    const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
+    const where = `iter ${i} seed ${SEED} max ${String(max)} s ${JSON.stringify(s.slice(0, 80))}`;
+    try {
+      const h = headChars(s, max);
+      const t = tailChars(s, max);
+      const u = truncateUtf8(s, max);
+      expect(h.length, `${where} head length`).toBeLessThanOrEqual(limit);
+      expect(t.length, `${where} tail length`).toBeLessThanOrEqual(limit);
+      expect(enc.encode(u).length, `${where} utf8 length`).toBeLessThanOrEqual(limit);
+      expect(isGraphemePrefix(s, h), `${where} head on a grapheme boundary`).toBe(true);
+      expect(isGraphemeSuffix(s, t), `${where} tail on a grapheme boundary`).toBe(true);
+      // Pair: the UTF-8 cut is a boundary prefix of the lone-surrogate-cleaned input (src/text.ts).
+      expect(isGraphemePrefix(replaceLoneSurrogates(s), u), `${where} utf8 on a grapheme boundary`).toBe(true);
+      expect(hasLoneSurrogate(u), `${where} utf8 wire-clean`).toBe(false);
+      expect(hasLoneSurrogate(replaceLoneSurrogates(s)), `${where} cleaned`).toBe(false);
+      if (s.length <= limit && !hasLoneSurrogate(s)) {
+        expect(h, `${where} head identity`).toBe(s);
+        expect(t, `${where} tail identity`).toBe(s);
+      }
+      const joined = lastLines(s, pick(rand, [0, 1, 3, -1, NaN, Infinity] as const) as number);
+      expect(typeof joined, `${where} lastLines type`).toBe("string");
+      expect(!joined || s.trim().endsWith(joined), `${where} lastLines is a suffix`).toBe(true);
+    } catch (e) {
+      if (e instanceof Error && e.message.startsWith("expect")) throw e;
+      throw new Error(`${where} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+    }
+    assertNoPollution(`iter ${i}`);
+  }
+});
+
+// --- Instant fuzz -----------------------------------------------------------------
+
+test("fuzz: parseInstantMs accepts only zone-bearing stamps that round-trip to themselves", () => {
+  const rand = rng(SEED ^ 0x71e5);
+  for (let i = 0; i < ITERS; i++) {
+    const stamp =
+      rand() < 0.1
+        ? pick(rand, [42, null, {}, []] as unknown[])
+        : `${pick(rand, ["2026", "2024", "0001", "9999", "abcd", "202", ""] as const)}-${pick(rand, ["01", "02", "12", "13", "00", "1", ""] as const)}-${pick(rand, ["01", "29", "30", "31", "32", "00", ""] as const)}${pick(rand, ["T", "t", " ", ""] as const)}${pick(rand, ["00", "13", "24", "25", "99", "0"] as const)}:${pick(rand, ["00", "59", "60", "99"] as const)}:${pick(rand, ["00", "59", "60", "99", "5"] as const)}${pick(rand, ["", ".1", ".123456", ".", ".abc"] as const)}${pick(rand, ["Z", "z", "+01:00", "+0100", "-05:00", "+24:00", "+01:60", "+99:99", ""] as const)}`;
+    const ms = parseInstantMs(stamp);
+    if (ms === null) continue;
+    const where = `iter ${i} seed ${SEED} stamp ${JSON.stringify(stamp)}`;
+    expect(Number.isFinite(ms), `${where} finite`).toBe(true);
+    // Pair: re-rendering the instant in the stamp's own offset must name the same wall fields
+    // (no Date.parse rollover such as Feb 30 -> Mar 2 slipped through).
+    const m = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})/.exec(String(stamp).trim());
+    expect(m, `${where} accepted stamp shape`).not.toBeNull();
+    const zone = /([Zz]|[+-]\d{2}:?\d{2})$/.exec(String(stamp).trim())?.[1];
+    const off = zone === undefined || zone === "Z" || zone === "z" ? 0 : (zone.startsWith("-") ? -1 : 1) * (Number(zone.slice(1, 3)) * 3600000 + Number(zone.slice(-2)) * 60000);
+    const wall = new Date(ms + off);
+    expect([wall.getUTCFullYear(), wall.getUTCMonth() + 1, wall.getUTCDate(), wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds()], `${where} round-trip`).toEqual([Number(m![1]), Number(m![2]), Number(m![3]), Number(m![4]), Number(m![5]), Number(m![6])]);
   }
 });

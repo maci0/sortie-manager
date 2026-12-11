@@ -62,3 +62,33 @@ test("view-only filter does not grow the carry without bound on unknown or overs
   expect(viewOnlyFilter(small, u8()).fwd.length).toBe(0);
   expect(viewOnlyFilter(small, u8()).carry.length).toBe(0);
 });
+
+test("view-only filter holds a split variable-length message whole instead of forwarding a zero-padded prefix", () => {
+  // SetEncodings (2) with one encoding is 8 bytes; the 4-byte head alone must hold,
+  // never forward with invented zero payload the server would frame as the next message.
+  const enc = u8(2, 0, 0, 1, 0xaa, 0xbb, 0xcc, 0xdd);
+  expect(viewOnlyMessageLen(enc.subarray(0, 4), 2)).toBe(0);
+  const first = viewOnlyFilter(enc.subarray(0, 4), u8());
+  expect(first.fwd.length).toBe(0);
+  expect([...first.carry]).toEqual([2, 0, 0, 1]);
+  const second = viewOnlyFilter(enc.subarray(4), first.carry);
+  expect([...second.fwd]).toEqual([...enc]);
+  expect(second.carry.length).toBe(0);
+});
+
+test("view-only filter does not frame an extended pointer event from its short prefix", () => {
+  // PointerEvent (5) with the 0x80 marker is 7 bytes; its 6-byte prefix is the short form.
+  // Framing it as 6 would let the 7th byte (here a KeyEvent type) start the next message.
+  const ext = u8(5, 0x81, 0, 1, 0, 1, 0);
+  expect(viewOnlyMessageLen(ext.subarray(0, 6), 5)).toBe(0);
+  expect(viewOnlyMessageLen(ext, 5)).toBe(7);
+  const stream = u8(...ext, 3, 1, 0, 0, 0, 0, 0, 10, 0, 10);
+  const bytewise: number[] = [];
+  let carry: Uint8Array = u8();
+  for (const b of stream) {
+    const r = viewOnlyFilter(u8(b), carry);
+    bytewise.push(...r.fwd);
+    carry = r.carry;
+  }
+  expect(bytewise).toEqual([3, 1, 0, 0, 0, 0, 0, 10, 0, 10]);
+});
