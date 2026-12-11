@@ -131,6 +131,11 @@ test("Collector stops a stream whose only subscriber died on send", async () => 
     expect(c.subs.size).toBe(0);
     await new Promise((r) => setTimeout(r, 100));
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
+    // The send()-stop must also drop replayable state: this collector stays parked in the
+    // server's map, and a later watcher must not be replayed the dead stream's info (its
+    // restart may fail to spawn, which is exactly when the stale replay would show).
+    expect(c.info).toBeNull();
+    expect(c.last).toBeNull();
   } finally {
     c.stop();
     rmSync(dir, { recursive: true, force: true });

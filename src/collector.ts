@@ -146,6 +146,11 @@ export class Collector {
 
   stop() {
     this.stopped = true;
+    // A stopped stream has no fresh state to replay: clearing here means a later watcher
+    // on this collector (parked in the map after a send()-stop) cannot be replayed stale
+    // info if its restart's spawn throws before `start` clears.
+    this.info = null;
+    this.last = null;
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
     if (this.proc) killGroup(this.proc);

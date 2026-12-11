@@ -434,15 +434,24 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (hit && (now() - hit.at < ttlMs || !hit.settled)) return hit.answer;
     pruneExpired(cache, ttlMs);
     // Claim the key before make() runs, so a duplicate arriving during make()'s synchronous
-    // prefix joins this entry; `answer` is filled in right after (same tick, no await between).
-    const entry: { at: number; answer: Promise<V>; settled?: boolean } = { at: now(), answer: undefined as unknown as Promise<V> };
+    // prefix joins this entry. `answer` starts as a deferred settled by the chain below: a
+    // joiner in that prefix reads the deferred, never an unfilled placeholder, and the chain
+    // resolves it through the entry's own handlers.
+    let settleEntry!: (v: V) => void;
+    let failEntry!: (e: unknown) => void;
+    const deferred = new Promise<V>((resolve, reject) => {
+      settleEntry = resolve;
+      failEntry = reject;
+    });
+    void deferred.catch(() => {});
+    const entry: { at: number; answer: Promise<V>; settled?: boolean } = { at: now(), answer: deferred };
     const current = () => cache.get(key) === entry;
     cache.set(key, entry);
     // The TTL runs from when the probe started (entry.at above), not from completion: callers
     // space their probes by it, and the token-rate span is measured between completion stamps
     // recorded inside `scrape`, so a completion-based TTL would let a slow probe stretch the
     // spacing past the span. The `settled` flag still lets an in-flight probe outlive its TTL.
-    entry.answer = make(current).then(
+    const chained = make(current).then(
       (v) => {
         entry.settled = true;
         if (evict(v) && current()) cache.delete(key);
@@ -454,7 +463,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         throw e;
       },
     );
-    void entry.answer.catch(() => {});
+    // A rejected chain with no joiner of its own must not go unhandled; and the deferred a
+    // prefix joiner captured settles with the chain, exactly once.
+    void chained.catch(() => {});
+    void chained.then(settleEntry, failEntry);
+    // Joiners after this point get the chain itself (settled/at/evict state lives there);
+    // a prefix joiner already holds the deferred, which now mirrors it.
+    entry.answer = chained;
     return entry.answer;
   }
 

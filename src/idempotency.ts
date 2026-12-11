@@ -74,7 +74,18 @@ export class DedupLedger<T> {
     this.cap();
     // Claim the key before running, so a duplicate arriving while `run` is still in its
     // synchronous prefix (before its first await) joins this entry instead of re-running.
-    const entry: Entry<T> = { hash, at: t, promise: Promise.resolve(null as unknown as T) };
+    // The entry's promise is a deferred settled once `run` does: a duplicate joining during
+    // that prefix (only reachable if `run` synchronously re-enters the ledger) reads this
+    // promise, never a placeholder value.
+    let settleEntry!: (v: T) => void;
+    let failEntry!: (e: unknown) => void;
+    const entryPromise = new Promise<T>((resolve, reject) => {
+      settleEntry = resolve;
+      failEntry = reject;
+    });
+    // A run nobody joined must not surface as an unhandled rejection on this branch.
+    void entryPromise.catch(() => {});
+    const entry: Entry<T> = { hash, at: t, promise: entryPromise };
     this.entries.set(key, entry);
     let promise: Promise<T>;
     try {
@@ -83,6 +94,7 @@ export class DedupLedger<T> {
       promise = Promise.reject(e);
     }
     entry.promise = promise;
+    void promise.then(settleEntry, failEntry);
     // A rejected execution frees its key at once: the retry may run again. With evictOnSettle
     // success frees it too, so only duplicates overlapping the run itself join it.
     const cleanup = () => {

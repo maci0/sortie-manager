@@ -1,6 +1,43 @@
 import { expect, test } from "bun:test";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "../src/idempotency.ts";
 
+test("DedupLedger: a duplicate arriving during run's synchronous prefix joins the real run, never a placeholder", async () => {
+  // The claim lands before `run` is invoked, so a `run` whose synchronous prefix re-enters
+  // the ledger (before its first await) must still join the entry being claimed: the joiner
+  // receives the run's actual result, and a synchronously throwing run rejects the joiner
+  // with that error, instead of either seeing a placeholder null.
+  const ledger = new DedupLedger<string>(60_000, 8, () => 0);
+  let joined: unknown = "unset";
+  const first = ledger.once("k", "h", async () => {
+    void ledger.once("k", "h", async () => "must-not-run").then((r) => {
+      joined = r;
+    });
+    await new Promise((r) => setTimeout(r, 5));
+    return "first-real-result";
+  });
+  expect(await first).toEqual({ kind: "ran", value: "first-real-result" });
+  // The joiner settles through one extra promise hop (the entry deferred), so flush before reading it.
+  await new Promise((r) => setTimeout(r, 0));
+  expect(joined).toEqual({ kind: "ran", value: "first-real-result" });
+
+  const throwing = new DedupLedger<string>(60_000, 8, () => 0);
+  let joinedSync: unknown = "unset";
+  const syncThrow = (() => {
+    void throwing.once("k", "h", async () => "must-not-run").then(
+      (r) => {
+        joinedSync = r;
+      },
+      (e: Error) => {
+        joinedSync = `err:${e.message}`;
+      },
+    );
+    throw new Error("sync boom");
+  }) as unknown as () => Promise<string>;
+  await expect(throwing.once("k", "h", syncThrow)).rejects.toThrow("sync boom");
+  await new Promise((r) => setTimeout(r, 0));
+  expect(joinedSync).toBe("err:sync boom");
+});
+
 test("DedupLedger runs once per key: sequential and concurrent duplicates join the first execution", async () => {
   let runs = 0;
   const ledger = new DedupLedger<string>(60_000, 8, () => 0);
