@@ -35,6 +35,11 @@ export const COLORS = {
   idle: "#7189a5",
 } as const;
 
+/** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */
+export function chartScale(max: number): number {
+  return Number.isFinite(max) && max > 0 ? max : 0;
+}
+
 export const LAMP_COLOR: Record<Lamp, string> = {
   running: COLORS.green,
   caution: COLORS.amber,

@@ -1,11 +1,13 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, dotRadius, groupByBackend, hubCaption, layout, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 
-function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } {
+function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
+  // A zero-size drawable: keep the last bitmap and picture; the ResizeObserver redraws at the next real size.
+  if (!w || !h) return null;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
@@ -31,7 +33,8 @@ export class PotatoTopology implements TopologyView {
     this.ro.observe(host);
     this.canvas.addEventListener("click", (e) => {
       const r = this.canvas.getBoundingClientRect();
-      const id = this.layout && pickMachine(this.layout, e.clientX - r.left, e.clientY - r.top);
+      const k = r.width > 0 && this.canvas.width > 0 ? this.canvas.width / r.width : 1;
+      const id = this.layout && pickMachine(this.layout, (e.clientX - r.left) * k, (e.clientY - r.top) * k);
       if (id) this.pick?.(id);
     });
   }
@@ -48,7 +51,9 @@ export class PotatoTopology implements TopologyView {
 
   render(g: Graph) {
     this.graph = g;
-    const { ctx, w, h } = fit(this.canvas);
+    const fitted = fit(this.canvas);
+    if (!fitted) return;
+    const { ctx, w, h } = fitted;
     const L = layout(g, w, h);
     this.layout = L;
     ctx.clearRect(0, 0, w, h);
@@ -79,6 +84,12 @@ export class PotatoTopology implements TopologyView {
           ctx.strokeStyle = sel ? COLORS.magenta : COLORS.rule;
           ctx.lineWidth = sel ? 2 : 1.25;
           curve(b, mp);
+        } else {
+          ctx.strokeStyle = COLORS.rule;
+          ctx.globalAlpha = 0.5;
+          ctx.lineWidth = 1;
+          curve(b, mp);
+          ctx.globalAlpha = 1;
         }
         ctx.fillStyle = LAMP_COLOR[m.lamp];
         ctx.beginPath();
@@ -143,13 +154,23 @@ export class PotatoTopology implements TopologyView {
 export class PotatoScope implements ScopeView {
   readonly renderer = "Canvas 2D";
   private readonly canvas = document.createElement("canvas");
+  private readonly ro: ResizeObserver;
+  private last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
 
   constructor(host: HTMLElement) {
     host.prepend(this.canvas);
+    this.ro = new ResizeObserver(() => {
+      if (this.last) this.render(this.last.charts, this.last.rows);
+      else fit(this.canvas); // a display-scale change alone re-sizes the bitmap
+    });
+    this.ro.observe(host);
   }
 
   render(charts: Chart[], rows: HTMLElement[]) {
-    const { ctx, w, h } = fit(this.canvas);
+    this.last = { charts, rows };
+    const fitted = fit(this.canvas);
+    if (!fitted) return;
+    const { ctx, w, h } = fitted;
     ctx.clearRect(0, 0, w, h);
     const base = this.canvas.getBoundingClientRect();
     charts.forEach((chart, i) => {
@@ -160,6 +181,8 @@ export class PotatoScope implements ScopeView {
       const y0 = r.top - base.top + 20;
       const cw = r.width - 2;
       const ch = r.height - 22;
+      const scale = chartScale(chart.max);
+      if (!scale || cw <= 0 || ch <= 0) return;
       ctx.strokeStyle = COLORS.grid;
       ctx.lineWidth = 1;
       for (const f of [0.25, 0.5, 0.75]) {
@@ -170,6 +193,16 @@ export class PotatoScope implements ScopeView {
       }
       for (const s of chart.series) {
         const n = s.values.length;
+        // One finite sample alone draws nothing as a stroke; it still gets its dot.
+        const lone = n === 1 ? s.values[0] : undefined;
+        if (lone !== null && lone !== undefined && Number.isFinite(lone)) {
+          ctx.fillStyle = s.color;
+          ctx.globalAlpha = 1;
+          ctx.beginPath();
+          ctx.arc(x0 + cw, y0 + ch - (ch * Math.min(lone, scale)) / scale, 2.5, 0, 2 * Math.PI);
+          ctx.fill();
+          continue;
+        }
         // Two strokes, wide and faint under thin and bright, stand in for the GPU glow.
         for (const [width, alpha] of [[5, 0.18], [1.5, 1]] as const) {
           ctx.strokeStyle = s.color;
@@ -179,12 +212,12 @@ export class PotatoScope implements ScopeView {
           ctx.beginPath();
           let pen = false;
           s.values.forEach((v, j) => {
-            if (v === null) {
-              pen = false; // a gap stays a gap
+            if (v === null || !Number.isFinite(v)) {
+              pen = false; // a gap stays a gap; a non-finite sample would put the pen at NaN and vanish the rest of the stroke
               return;
             }
             const x = x0 + cw * warpX(j, n);
-            const y = y0 + ch - (ch * Math.min(Math.max(v, 0), chart.max)) / chart.max;
+            const y = y0 + ch - (ch * Math.min(Math.max(v, 0), scale)) / scale;
             if (pen) ctx.lineTo(x, y);
             else ctx.moveTo(x, y);
             pen = true;
@@ -197,6 +230,7 @@ export class PotatoScope implements ScopeView {
   }
 
   dispose() {
+    this.ro.disconnect();
     this.canvas.remove();
   }
 }

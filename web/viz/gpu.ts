@@ -7,6 +7,7 @@ import {
   BufferGeometry,
   CircleGeometry,
   Color,
+  DoubleSide,
   Float32BufferAttribute,
   LineBasicNodeMaterial,
   LineSegments,
@@ -23,7 +24,7 @@ import {
 } from "three/webgpu";
 import { abs, color, exp, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { advancePhase, COLORS, LAMP_COLOR, dotRadius, groupByBackend, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -43,13 +44,16 @@ const flowUniform = (v: number) => uniform(v);
 type Flow = ReturnType<typeof flowUniform>;
 
 async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string }> {
-  const r = new WebGPURenderer({ antialias: true, alpha: true });
+  // Alpha stays off: the hosts are opaque panels, and an alpha:true canvas composites premultiplied by
+  // default, which would double-blend an AdditiveBlending frame whose alpha channel is never written.
+  const r = new WebGPURenderer({ antialias: true, alpha: false });
   await r.init();
   // Stored bytes end to end: sRGB hex decodes to linear working space in Color, the canvas encodes back.
   r.outputColorSpace = SRGBColorSpace;
   r.toneMapping = NoToneMapping;
   r.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
-  r.setClearColor(0x000000, 0);
+  // The canvas is opaque (alpha:false): a transparent clear would composite unpredictably over the panel.
+  r.setClearColor(0x000000, 1);
   // Keep three's handler: it sets the lost flag that makes later renders no-ops. Replacing it left renders submitting to a dead device.
   const threeLost = r.onDeviceLost;
   r.onDeviceLost = (info) => {
@@ -69,7 +73,8 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
  * (uv.x 1) at `flow` link lengths per second, so the selected route shows its traffic.
  */
 function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNodeMaterial {
-  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
+  // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
   const d = abs(uv().y.sub(0.5)).mul(2);
   const line = exp(d.mul(d).mul(-14));
   m.colorNode = color(hex);
@@ -121,7 +126,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     scene.add(o);
   };
   const disc = (p: Point, radius: number, hex: string, z: number) => {
-    const m = new Mesh(discGeometry, once(`disc ${hex}`, () => new MeshBasicNodeMaterial({ color: new Color(hex) })));
+    // DoubleSide: the y-flip camera mirrors these discs, and one-sided culling would eat them on a backend that flips winding.
+    const m = new Mesh(discGeometry, once(`disc ${hex}`, () => new MeshBasicNodeMaterial({ color: new Color(hex), side: DoubleSide })));
     m.scale.set(radius, radius, 1);
     m.position.set(...at(p, z));
     scene.add(m);
@@ -139,6 +145,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
       if (m.geometry !== discGeometry) m.geometry?.dispose();
       scene.remove(o);
     }
+    // CSS2DObject removal may not have detached stray label elements; sweep the label layer.
+    labels.domElement.replaceChildren();
   }
 
   function rebuild() {
@@ -167,6 +175,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
         const sel = m.id === g.selected;
         const hex = LAMP_COLOR[m.lamp];
         if (!dense || sel) wire(b, mp, sel ? COLORS.magenta : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? "route" : "idle") : null);
+        else wire(b, mp, COLORS.rule, 0.5, null); // dense fleets keep the block's faint connectors, as potato strokes them
         if (m.id === focused) {
           disc(mp, dot * 2.2 + 4, COLORS.amber, 0.7);
           disc(mp, dot * 2.2 + 1.5, COLORS.night, 0.75);
@@ -194,7 +203,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   ro.observe(host);
   r.domElement.addEventListener("click", (e) => {
     const b = r.domElement.getBoundingClientRect();
-    const id = L && pickMachine(L, e.clientX - b.left, e.clientY - b.top);
+    const k = b.width > 0 && r.domElement.width > 0 ? r.domElement.width / b.width : 1;
+    const id = L && pickMachine(L, (e.clientX - b.left) * k, (e.clientY - b.top) * k);
     if (id) pick?.(id);
   });
   let drawn = "";
@@ -291,7 +301,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
   const traceMaterial = (hex: string) => {
     let m = materials.get(hex);
     if (!m) {
-      m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
+      // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
+      m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
       const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
       const age = uv().x; // 0 oldest sample, 1 newest
       m.colorNode = mix(color(hex), color(COLORS.text), float(1).sub(smoothstep(0, 0.25, d)).mul(0.5));
@@ -326,20 +337,30 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       const x0 = rr.left - base.left + 1;
       const cw = rr.width - 2;
       const ch = rr.height - 22;
+      const scale = chartScale(chart.max);
+      if (cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
       const yTop = h - (rr.top - base.top + 20); // GL y grows upward
       const y0 = yTop - ch;
       for (const f of [0.25, 0.5, 0.75]) grid.push(x0, y0 + ch * f, 0, x0 + cw, y0 + ch * f, 0);
+      if (!scale) return; // the grid stays, the trace is skipped: a bad max would invert it
       for (const s of chart.series) {
         const n = s.values.length;
         let run: TracePoint[] = [];
         const flush = () => {
-          if (run.length > 1) scene.add(new Mesh(ribbon(run, TRACE_WIDTH_PX), traceMaterial(s.color)));
+          if (run.length === 1) {
+            // One finite sample is a dot, not a vanished point: a zero-length disc at the sample reads through the trace material.
+            const p = run[0]!;
+            const g = new CircleGeometry(TRACE_WIDTH_PX / 2, 12);
+            const m = new Mesh(g, traceMaterial(s.color));
+            m.position.set(p.x, -p.y, 0);
+            scene.add(m);
+          } else if (run.length > 1) scene.add(new Mesh(ribbon(run, TRACE_WIDTH_PX), traceMaterial(s.color)));
           run = [];
         };
         s.values.forEach((v, j) => {
           if (v === null || !Number.isFinite(v)) return flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
           const u = j / Math.max(n - 1, 1); // true age for the shader's old-to-new fade
-          run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(Math.max(v, 0), chart.max)) / chart.max, u });
+          run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(Math.max(v, 0), scale)) / scale, u });
         });
         flush();
       }

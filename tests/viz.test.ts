@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { advancePhase, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
+import { advancePhase, chartScale, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
 
 test("advancePhase advances by cycles per second times pulses and wraps into [0, 1)", () => {
   expect(advancePhase(0.9, 100, 0.12, 3)).toBeCloseTo(0.936, 9);
@@ -55,4 +55,44 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   ];
   for (const [name, hex] of pairs) expect(vars.get(name), name).toBe(hex.toLowerCase());
   expect(css).toContain(`.lamp.idle { background: ${COLORS.idle}; }`);
+  expect(vars.get("--selection")).toBe(COLORS.selection.toLowerCase());
+  expect(vars.get("--grid")).toBe(COLORS.grid.toLowerCase());
+});
+
+test("chartScale rejects non-finite and non-positive maxima so a bad max cannot invert a trace", () => {
+  expect(chartScale(100)).toBe(100);
+  expect(chartScale(0)).toBe(0);
+  expect(chartScale(-5)).toBe(0);
+  expect(chartScale(Number.NaN)).toBe(0);
+  expect(chartScale(Number.POSITIVE_INFINITY)).toBe(0);
+  const app = readFileSync("web/app.ts", "utf8");
+  expect(app).toContain("const NET_FLOOR_BPS = 64 * 1024;");
+  expect(app).toContain("const DISK_FLOOR_BPS = 1024 * 1024;");
+});
+
+test("both scope paths guard zero-size hosts, bad maxima and non-finite samples", () => {
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  for (const src of [potato, gpu]) {
+    expect(src).toContain("chartScale");
+    expect(src).toMatch(/Number\.isFinite\(v\)/);
+  }
+  expect(potato).toContain("if (!scale || cw <= 0 || ch <= 0) return;");
+  expect(gpu).toContain("if (!scale) return;");
+  expect(potato).toMatch(/if \(!w \|\| !h\) return null;/);
+});
+
+test("GPU canvas is opaque, discs and ribbons are double-sided, labels sweep the layer", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("alpha: false");
+  expect(gpu).toContain("setClearColor(0x000000, 1)");
+  expect(gpu).toContain("DoubleSide");
+  expect(gpu).toContain("replaceChildren()");
+});
+
+test("hit testing converts CSS pixels to device pixels in both topology paths", () => {
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(potato).toContain("this.canvas.width / r.width");
+  expect(gpu).toContain("r.domElement.width / b.width");
 });
