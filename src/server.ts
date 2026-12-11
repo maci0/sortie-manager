@@ -502,6 +502,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     lsCache.delete("ls");
   };
 
+  // Last merged fleet page, memoised on the scrape objects it was built from: `scrape` serves
+  // the same object within its TTL (failures evict at once), so a repeat /metrics within the
+  // TTL re-renders nothing — the merge+render of every machine's page was paid per scrape even
+  // though the inputs had not changed (measured ~100ms CPU for a 20-machine fleet).
+  let fleetMemo: { texts: string[]; up: number[]; ids: string[]; repos: string[]; body: string } | null = null;
   /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
   async function fleetMetrics(rid?: string): Promise<string> {
     const ls = await lsCached(rid);
@@ -509,16 +514,34 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     type LsItem = { id: string; profile: string; machine: string; repo: string | null };
     const items = ((ls.data as { items?: LsItem[] }).items ?? []).filter((i) => i.profile === "gauntlet" && i.machine === "running");
     const pages = await Promise.all(items.map((i) => scrape(i.id, rid)));
-    const page: Page = new Map([["sortie_manager_scrape_up", { help: "Whether the machine's gauntlet metrics answered the last scrape.", type: "gauge", samples: [] }]]);
-    items.forEach((i, n) => {
-      const labels = { machine: i.id, repo: i.repo ?? "" };
-      const p = pages[n];
-      addPage(page, `# TYPE sortie_manager_scrape_up gauge\nsortie_manager_scrape_up ${p?.ok ? 1 : 0}\n`, labels);
-      if (p?.ok) addPage(page, p.text, labels);
-    });
+    const texts = pages.map((p) => (p?.ok ? p.text : ""));
+    const up = pages.map((p) => (p?.ok ? 1 : 0));
+    const ids = items.map((i) => i.id);
+    const repos = items.map((i) => i.repo ?? "");
+    const memo = fleetMemo;
+    let body: string;
+    if (
+      memo !== null &&
+      memo.texts.length === texts.length &&
+      memo.texts.every((t, n) => t === texts[n]) &&
+      memo.up.every((u, n) => u === up[n]) &&
+      memo.ids.every((id, n) => id === ids[n]) &&
+      memo.repos.every((r, n) => r === repos[n])
+    ) {
+      body = memo.body;
+    } else {
+      const page: Page = new Map([["sortie_manager_scrape_up", { help: "Whether the machine's gauntlet metrics answered the last scrape.", type: "gauge", samples: [] }]]);
+      items.forEach((i, n) => {
+        const labels = { machine: i.id, repo: i.repo ?? "" };
+        addPage(page, `# TYPE sortie_manager_scrape_up gauge\nsortie_manager_scrape_up ${up[n]}\n`, labels);
+        if (up[n]) addPage(page, texts[n]!, labels);
+      });
+      body = render(page);
+      fleetMemo = { texts, up, ids, repos, body };
+    }
     const self: string[] = [];
     reg.renderInto(self);
-    return render(page) + self.join("\n") + (self.length ? "\n" : "");
+    return body + self.join("\n") + (self.length ? "\n" : "");
   }
 
   /** This process's own series only (RED and SSH outcomes, log.ts). No fleet data and no SSH fan-out, so the cookie-free Prometheus scrape can read it. */

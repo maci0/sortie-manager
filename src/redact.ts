@@ -43,7 +43,7 @@ const SECRET_BARE = /(?:\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,255
  * `-uuser:pass` spelling, so the hint is `-u` after whitespace/start, not `-u` + space/end.
  * Bare credential prefixes (`ghp_`, `sk-`, …) carry no name word, so they are hinted too.
  */
-const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|ghp_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
+const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
 
 /** Redact credential values before displaying process command lines and run logs. */
 export function redact(line: string): string {

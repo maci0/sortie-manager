@@ -228,6 +228,11 @@ test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordi
 test("spaced assignments and bare credential values are redacted", () => {
   expect(redact("SOME_TOKEN = 'spaced-secret'")).toBe("SOME_TOKEN = [redacted]");
   expect(redact("ghp_1234567890abcdefghij")).toBe("[redacted]");
+  // Every GitHub prefix SECRET_BARE names must reach the scans: the hint subsumes the patterns.
+  expect(redact("gho_1234567890abcdefghij")).toBe("[redacted]");
+  expect(redact("ghu_1234567890abcdefghij")).toBe("[redacted]");
+  expect(redact("ghs_1234567890abcdefghij")).toBe("[redacted]");
+  expect(redact("ghr_1234567890abcdefghij")).toBe("[redacted]");
   expect(redact("sk-proj-1234567890abcdefghijklmnopqrstuvwx")).toBe("[redacted]");
   expect(redact("-----BEGIN PRIVATE KEY-----")).toBe("[redacted]");
   expect(redact("x -----BEGIN RSA PRIVATE KEY----- y")).toBe("x [redacted] y");

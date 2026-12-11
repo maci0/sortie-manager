@@ -41,13 +41,33 @@ export class ServerClock {
   }
 }
 
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const isLeapYear = (y: number): boolean => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+
+/** Days from 1970-01-01 for a civil date (Howard Hinnant's days_from_civil); exact across years 0000-9999, no Date mapping quirks. */
+function daysFromCivil(y0: number, mo: number, d: number): number {
+  const y = mo <= 2 ? y0 - 1 : y0;
+  const era = Math.floor(y / 400);
+  const yoe = y - era * 400;
+  const mp = (mo + 9) % 12;
+  const doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+  const doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
 /** Epoch milliseconds for a zone-bearing ISO stamp, or `null` when it names no valid instant. */
 export function parseInstantMs(s: unknown): number | null {
   if (typeof s !== "string") return null;
   const trimmed = s.trim();
   const m = ISO_INSTANT.exec(trimmed);
   if (!m) return null;
-  const [, y, mo, d, h, mi, sec, frac] = m;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const h = Number(m[4]);
+  const mi = Number(m[5]);
+  const sec = Number(m[6]);
+  const frac = m[7];
   // Compute the instant from the fields, never via Date.parse: the regex also admits forms
   // (space separator, `+0100`, lowercase `t`/`z`, more than 3 fraction digits) that ECMAScript
   // leaves implementation-defined, so Date.parse may reject or misread them in another engine
@@ -56,27 +76,13 @@ export function parseInstantMs(s: unknown): number | null {
   const zone: string | undefined = m[8];
   const offMs = zone === undefined || zone === "Z" || zone === "z" ? 0 : offsetMs(zone);
   if (offMs === null) return null;
+  // Reject rollovers explicitly (Feb 30, hour 24), as the old round-trip through two Dates did.
+  if (mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59) return null;
+  if (d < 1 || d > (mo === 2 && isLeapYear(y) ? 29 : MONTH_DAYS[mo - 1]!)) return null;
   // Sub-second digits beyond milliseconds truncate, as every JS Date does.
   const fracMs = frac ? Number(frac.slice(0, 3).padEnd(3, "0")) : 0;
-  // Date.UTC maps years 0-99 onto 1900+y; setUTCFullYear does not, so year 0001 stays year 1.
-  const wallDate = new Date(0);
-  wallDate.setUTCFullYear(Number(y), Number(mo) - 1, Number(d));
-  wallDate.setUTCHours(Number(h), Number(mi), Number(sec), fracMs);
-  const wallMs = wallDate.getTime();
-  if (!Number.isFinite(wallMs)) return null;
-  // Reject rollovers the setters allow (Feb 30, hour 24): the wall fields must name the same date.
-  const wall = new Date(wallMs);
-  if (
-    wall.getUTCFullYear() !== Number(y) ||
-    wall.getUTCMonth() + 1 !== Number(mo) ||
-    wall.getUTCDate() !== Number(d) ||
-    wall.getUTCHours() !== Number(h) ||
-    wall.getUTCMinutes() !== Number(mi) ||
-    wall.getUTCSeconds() !== Number(sec)
-  ) {
-    return null;
-  }
-  return wallMs - offMs;
+  const wallMs = daysFromCivil(y, mo, d) * 86_400_000 + h * 3_600_000 + mi * 60_000 + sec * 1000 + fracMs;
+  return Number.isFinite(wallMs) ? wallMs - offMs : null;
 }
 
 function offsetMs(zone: string): number | null {

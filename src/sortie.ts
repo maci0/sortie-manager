@@ -113,8 +113,11 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
   try {
     // JSON text can carry a lone surrogate: it is not valid Unicode scalar text and no
     // UTF-8 encoder can emit it, so it would become U+FFFD (or invalid bytes) on the wire.
-    // Clean at ingestion, the one boundary every sortie answer crosses.
-    return done({ ok: true, data: cleanLoneSurrogates(JSON.parse(stdout) as unknown) });
+    // Clean at ingestion, the one boundary every sortie answer crosses. The raw-text scan
+    // (`mayHoldLoneEscape`) keeps the clean path at parse cost alone (~4x on a 512-item
+    // `ls` document); a hit still rebuilds the parsed tree.
+    const data = JSON.parse(stdout) as unknown;
+    return done({ ok: true, data: mayHoldLoneEscape(stdout) ? cleanLoneSurrogates(data) : data });
   } catch {
     return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document: ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode });
   }
@@ -126,6 +129,47 @@ export type Schema = { version: string; launch: "run" | "up"; profiles: string[]
 type SchemaArg = { name?: unknown; enum?: unknown };
 type SchemaCommand = { name?: unknown; args?: SchemaArg[] };
 type SchemaDoc = { version?: unknown; commands?: SchemaCommand[] };
+
+/**
+ * Whether raw JSON text may hold a lone-surrogate escape (`\ud800` without its low partner,
+ * or a stray `\udc00`-`\udfff`). Lone halves can only enter parsed strings through such
+ * escapes, so a text with none provably parses clean and skips the tree rebuild. The scan
+ * may false-positive (an escaped backslash before `u`, e.g. `\\ud800` in the text): the
+ * caller then rebuilds and `replaceLoneSurrogates` leaves the clean strings untouched, so
+ * the result is identical either way — only the walk is paid.
+ */
+function mayHoldLoneEscape(text: string): boolean {
+  let i = text.indexOf("\\u");
+  while (i >= 0) {
+    const cp = hex4At(text, i + 2);
+    if (cp !== null && cp >= 0xd800 && cp <= 0xdfff) {
+      if (cp >= 0xdc00) return true;
+      // A high half is clean only as the first half of an immediately following pair.
+      if (text[i + 6] !== "\\" || text[i + 7] !== "u") return true;
+      const lo = hex4At(text, i + 8);
+      if (lo === null || lo < 0xdc00 || lo > 0xdfff) return true;
+      i = text.indexOf("\\u", i + 12);
+      continue;
+    }
+    i = text.indexOf("\\u", i + 1);
+  }
+  return false;
+}
+
+/** The 4 code units at `pos` read as hex, or `null` when any is not a hex digit (or absent). */
+function hex4At(text: string, pos: number): number | null {
+  let cp = 0;
+  for (let j = 0; j < 4; j++) {
+    const c = text.charCodeAt(pos + j);
+    let d: number;
+    if (c >= 48 && c <= 57) d = c - 48;
+    else if (c >= 65 && c <= 70) d = c - 55;
+    else if (c >= 97 && c <= 102) d = c - 87;
+    else return null;
+    cp = cp * 16 + d;
+  }
+  return cp;
+}
 
 /** Replace lone surrogates in every string in a parsed JSON value (keys and values, recursively). */
 function cleanLoneSurrogates(v: unknown): unknown {
