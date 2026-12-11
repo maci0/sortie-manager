@@ -229,7 +229,11 @@ let scope: ScopeView | null = null;
 const mode = () => (storeGet(MODE_KEY) === "potato" ? "potato" : "auto");
 const gpuAllowed = () => mode() === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
 
+/** Bumped on every mountGraphics call: a mount superseded while awaiting the GPU module must not publish over its successor. */
+let graphicsGen = 0;
+
 async function mountGraphics() {
+  const gen = ++graphicsGen;
   topo?.dispose();
   scope?.dispose();
   topo = null;
@@ -240,22 +244,37 @@ async function mountGraphics() {
   if (mode() === "auto") {
     try {
       const gpu = await import("./viz/gpu.ts");
+      if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
         storeSet(MODE_KEY, "potato");
         setStatus("action-status", "The GPU device was lost; switched to potato graphics.", "bad");
         syncModeRadios();
         void mountGraphics();
       };
-      topo = await gpu.createGpuTopology(topoHost, lost);
-      scope = await gpu.createGpuScope(scopeHost, lost);
+      const newTopo = await gpu.createGpuTopology(topoHost, lost);
+      if (gen !== graphicsGen) {
+        newTopo.dispose();
+        return;
+      }
+      topo = newTopo;
+      const newScope = await gpu.createGpuScope(scopeHost, lost);
+      if (gen !== graphicsGen) {
+        newScope.dispose();
+        topo.dispose();
+        topo = null;
+        return;
+      }
+      scope = newScope;
     } catch (e) {
       console.warn("GPU renderer unavailable, using Canvas 2D", e);
       topo?.dispose();
       topo = null;
       scope?.dispose();
       scope = null;
+      if (gen !== graphicsGen) return;
     }
   }
+  if (gen !== graphicsGen) return;
   topo ??= new PotatoTopology(topoHost);
   scope ??= new PotatoScope(scopeHost);
   topo.onPick((id) => select(id));
@@ -384,10 +403,18 @@ function groupOf(i: Item): string {
   }
 }
 
+/** Bumped per poll: an answer arriving after a newer poll started is stale and must not publish. */
+let fleetGen = 0;
+let gauntletGen = 0;
+
 async function refreshFleet() {
+  const gen = ++fleetGen;
   try {
-    items = (await api<{ items: Item[] }>("sessions")).items ?? [];
+    const fresh = (await api<{ items: Item[] }>("sessions")).items ?? [];
+    if (gen !== fleetGen) return;
+    items = fresh;
   } catch (e) {
+    if (gen !== fleetGen) return;
     $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${(e as Error).message}`;
     return;
   }
@@ -667,13 +694,16 @@ async function refreshGauntlet() {
     box.hidden = true; // no gauntlet runs: nothing to total
     return;
   }
+  const gen = ++gauntletGen;
   let r: { machines: Record<string, Run | { error: string }>; fleet: FleetStats & { live: number | null } };
   try {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
+    if (gen !== gauntletGen) return;
     setStatus("totals-note", `gauntlet stats unavailable: ${(e as Error).message}`, "bad");
     return;
   }
+  if (gen !== gauntletGen) return;
   runs = r.machines;
   box.hidden = false;
   const f = r.fleet;
@@ -886,6 +916,8 @@ function reportTroubles(m: Metrics) {
 async function endProcess(pid: number, comm: string) {
   const i = current();
   if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) return;
+  // The confirm awaited: if the user switched machines meanwhile, the kill must not land on the new one.
+  if (selected !== i.id) return;
   try {
     await api(`sessions/${i.id}/kill`, { method: "POST", body: JSON.stringify({ pid }) });
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
@@ -983,11 +1015,15 @@ function linesBody(lines: string[]): HTMLElement {
   return el("pre", {}, lines.join("\n") || "nothing");
 }
 
+/** Bumped per probe ask: the 30 s interval can overlap a slow probe, and only the newest may paint. */
+let probeGen = 0;
+
 async function probe(id: string, profile: string) {
+  const gen = ++probeGen;
   const box = $("profile-cards");
   try {
     const { cards } = await api<{ cards: Card[] }>(`sessions/${id}/probe?profile=${encodeURIComponent(profile)}`);
-    if (id !== selected) return;
+    if (id !== selected || gen !== probeGen) return;
     box.replaceChildren(
       ...(cards.length
         ? cards.map((c) => {
@@ -1009,7 +1045,7 @@ async function probe(id: string, profile: string) {
         : [el("p", { className: "hint" }, "This profile has nothing to show beyond telemetry. Open a shell to look around.")]),
     );
   } catch (e) {
-    if (id === selected) box.replaceChildren(el("p", { className: "status-line bad" }, `profile probe: ${(e as Error).message}`));
+    if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `profile probe: ${(e as Error).message}`));
   }
 }
 
@@ -1049,19 +1085,21 @@ async function act(what: string) {
       return;
     case "update":
       if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) return;
+      if (selected !== i.id) return; // confirm awaited: the machine the user confirmed on may no longer be selected
       void term("components", { mode: "update" }).then(() => refreshFleet());
       return;
     case "pull":
       setStatus("action-status", "pulling the machine's commits into your checkout");
       try {
         const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${i.id}/pull`, { method: "POST" });
-        setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
+        if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
-        setStatus("action-status", `Pull failed: ${(e as Error).message}`, "bad");
+        if (selected === i.id) setStatus("action-status", `Pull failed: ${(e as Error).message}`, "bad");
       }
       return;
     case "release": {
       if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Pull first if you want its work.`, "Release", true))) return;
+      if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
       setStatus("action-status", "releasing");
       try {
         await api(`sessions/${i.id}/release`, { method: "POST", body: "{}" });
@@ -1166,7 +1204,20 @@ function launchSpec(f: HTMLFormElement): Record<string, unknown> {
   };
 }
 
+/** True while a launch from this dialog is in flight: a second submit (Enter then click) must not spawn a duplicate fleet. */
+let launching = false;
+
 async function launch(f: HTMLFormElement) {
+  if (launching) return;
+  launching = true;
+  try {
+    await launchOnce(f);
+  } finally {
+    launching = false;
+  }
+}
+
+async function launchOnce(f: HTMLFormElement) {
   const spec = launchSpec(f);
   const d = new FormData(f);
   const attach = d.get("attach") === "on";

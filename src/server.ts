@@ -141,10 +141,17 @@ class Collector {
 
   private send(msg: unknown) {
     const s = JSON.stringify(msg);
-    for (const ws of this.subs) ws.send(s);
+    for (const ws of [...this.subs]) {
+      try {
+        ws.send(s);
+      } catch {
+        this.subs.delete(ws);
+      }
+    }
   }
 
   start() {
+    if (this.proc) return; // one stream per machine, however many callers ask to start it
     this.stopped = false;
     let proc: Subprocess<"ignore", "pipe", "pipe">;
     try {
@@ -167,13 +174,15 @@ class Collector {
       try {
         for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream())) stderr = tailChars(stderr + chunk, STDERR_KEEP);
       } catch (e) {
-        console.error(`sortie-manager: telemetry stderr for ${this.id}:`, e);
+        // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
+        if (this.proc === proc) console.error(`sortie-manager: telemetry stderr for ${this.id}:`, e);
       }
     })();
     void (async () => {
       let buf = "";
       try {
         for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
+          if (this.proc !== proc) return; // superseded or stopped: a stale stream must not overwrite fresh state
           const { frames, rest } = splitFrames(buf + chunk);
           buf = rest;
           for (const f of frames) {
@@ -191,19 +200,26 @@ class Collector {
           }
         }
       } catch (e) {
-        console.error(`sortie-manager: telemetry stream for ${this.id}:`, e);
+        // A stream torn down by stop() (or superseded) is expected; the exited path below decides whether to retry.
+        if (this.proc === proc) console.error(`sortie-manager: telemetry stream for ${this.id}:`, e);
       }
       const code = await proc.exited;
       if (this.proc !== proc || this.stopped) return;
+      this.proc = null;
       logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, stderr: stderr.trim().split("\n").slice(-3).join("\n").slice(-STDERR_KEEP) || null });
       this.send({ t: "down", message: stderr.trim().split("\n").slice(-3).join("\n") || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
-      this.retry = setTimeout(() => this.subs.size && this.start(), STATS_RETRY_MS);
+      if (this.retry) clearTimeout(this.retry);
+      this.retry = setTimeout(() => {
+        this.retry = null;
+        if (this.subs.size && !this.stopped) this.start();
+      }, STATS_RETRY_MS);
     })();
   }
 
   stop() {
     this.stopped = true;
     if (this.retry) clearTimeout(this.retry);
+    this.retry = null;
     this.proc?.kill();
     this.proc = null;
   }
@@ -250,8 +266,9 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
   const sshWaiting: (() => void)[] = [];
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
   async function sshProbe(id: string, script: string): Promise<{ out: string; err: string; code: number }> {
-    if (sshFree > 0) sshFree--;
+    if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
     else {
+      // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
       registry.sshQueued();
       await new Promise<void>((go) => sshWaiting.push(go));
       registry.sshDequeued();
@@ -277,7 +294,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       logLine("warn", "ssh probe failed", { id, exitCode: -1, ...errFields(e) });
       return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
     } finally {
-      const next = sshWaiting.shift(); // hand the slot straight to the next waiter
+      const next = sshWaiting.shift(); // hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale
       if (next) next();
       else sshFree++;
     }
@@ -299,9 +316,12 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const stats = parseJournal(out);
       return stats ?? { error: err.trim().split("\n").at(-1) || `journal probe exited ${code}` };
     })();
-    // A rejected answer must not poison the cache for the whole TTL.
-    answer.catch(() => journals.delete(id));
-    journals.set(id, { at: now(), answer });
+    const entry = { at: now(), answer };
+    journals.set(id, entry);
+    // A rejected answer must not poison the cache: drop it once settled if nothing replaced it.
+    void answer.catch(() => {
+      if (journals.get(id) === entry) journals.delete(id);
+    });
     return answer;
   }
   type Scrape = { ok: true; text: string } | { ok: false; error: string };
@@ -316,16 +336,23 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     const at = now();
     pruneExpired(scrapes, SCRAPE_TTL_MS);
     for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
-    const answer = (async (): Promise<Scrape> => {
+    let answer!: Promise<Scrape>;
+    answer = (async (): Promise<Scrape> => {
       const { out, err, code } = await sshProbe(id, scrapeScript(id));
-      const next = addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
-      if (next.length) readings.set(id, next);
-      else readings.delete(id);
+      // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
+      if (scrapes.get(id)?.answer === answer) {
+        const next = addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
+        if (next.length) readings.set(id, next);
+        else readings.delete(id);
+      }
       if (code !== 0) return { ok: false, error: err.trim().split("\n").at(-1) || `metrics scrape exited ${code}` };
       return { ok: true, text: out };
     })();
-    answer.catch(() => scrapes.delete(id));
-    scrapes.set(id, { at, answer });
+    const entry = { at, answer };
+    scrapes.set(id, entry);
+    void answer.catch(() => {
+      if (scrapes.get(id) === entry) scrapes.delete(id);
+    });
     return answer;
   }
 
@@ -334,12 +361,12 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
   let lsCache: { at: number; answer: Promise<SortieResult> } | null = null;
   function lsCached(): Promise<SortieResult> {
     if (!lsCache || now() - lsCache.at >= LS_TTL_MS) {
-      const answer = sortieJSON(cfg, ["ls"]);
+      const entry = { at: now(), answer: sortieJSON(cfg, ["ls"]) };
+      lsCache = entry;
       // A rejected `ls` evicts at once; a failed (nonzero) one retries after the TTL, not per scrape.
-      answer.catch(() => {
-        if (lsCache?.answer === answer) lsCache = null;
+      void entry.answer.catch(() => {
+        if (lsCache === entry) lsCache = null;
       });
-      lsCache = { at: now(), answer };
     }
     return lsCache.answer;
   }
@@ -399,6 +426,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const b = (await body(req)) as { force?: unknown };
       collectors.get(id)?.stop();
       collectors.delete(id);
+      // Drop cached probe answers too: a scrape finishing after release must not resurrect readings for a gone machine.
       journals.delete(id);
       scrapes.delete(id);
       readings.delete(id);

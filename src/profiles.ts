@@ -39,7 +39,8 @@ export async function saveProfile(dir: string, name: string, script: unknown): P
   const lf = script.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
   await mkdir(dir, { recursive: true, mode: 0o700 });
   // Write then rename, so a crash never leaves a half-written script for the next launch.
-  const tmp = `${path}.tmp-${process.pid}`;
+  // Unique per call, not per process: concurrent saves of one name must not share a tmp path.
+  const tmp = `${path}.tmp-${process.pid}-${crypto.randomUUID()}`;
   try {
     await writeFile(tmp, lf, { mode: 0o700 });
     await rename(tmp, path);

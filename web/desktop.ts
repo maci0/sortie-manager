@@ -68,14 +68,19 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   );
   bar.prepend(reconnect);
   target.replaceChildren(...(thumbnail ? [] : [bar]), screen, note);
+  /** Bumped per connect and on teardown: a slow module load from a superseded connect must not open a second client. */
+  let gen = 0;
   const connect = () => {
+    const mine = ++gen;
     open = true;
     note.hidden = false;
     note.textContent = "connecting";
     screen.replaceChildren();
+    rfb?.disconnect();
+    rfb = null;
     (import(NOVNC_URL) as Promise<{ default: typeof RFB }>).then(
     ({ default: Client }) => {
-      if (!open) return;
+      if (!open || mine !== gen) return;
       rfb = new Client(screen, `${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}`, { shared: true });
       rfb.scaleViewport = true;
       rfb.background = COLORS.night;
@@ -90,12 +95,16 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
       });
       rfb.addEventListener("disconnect", () => ended("no desktop: the machine's VNC server did not answer, or the connection ended"));
     },
-    () => ended("the VNC client did not load"),
+    () => {
+      if (mine === gen) ended("the VNC client did not load");
+    },
     );
   };
   connect();
   return () => {
+    gen++;
     if (open) rfb?.disconnect();
+    rfb = null;
     open = false;
   };
 }
