@@ -101,17 +101,23 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
 
 const serverClock = new ServerClock();
 
+/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. Bound from the server's own probe bound (SSH_PROBE_TIMEOUT_MS 60 s): an api() call never legitimately outlives two probes. Callers passing their own signal keep theirs (spread last below wins). */
+const API_TIMEOUT_MS = 120_000;
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(`/api/${path}`, { headers: { "content-type": "application/json" }, ...init });
+    res = await fetch(`/api/${path}`, { signal: timeout.signal, headers: { "content-type": "application/json" }, ...init });
     // Anchor elapsed ages (`since`) to the server's own clock: the stamps they
     // age were minted remotely, so the browser wall clock is the wrong clock
     // whenever this device is skewed or stepped (see ServerClock in time.ts).
     serverClock.observe(Date.parse(res.headers.get("date") ?? "") || null, performance.now());
   } catch (e) {
+    clearTimeout(timer);
     throw new ApiError(`${path}: ${errMessage(e)}`, "network");
   }
+  clearTimeout(timer);
   let body: T & { error?: { kind: string; message: string } };
   try {
     body = (await res.json()) as typeof body;
@@ -129,7 +135,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 function storeGet(k: string): string | null {
   try {
     return localStorage.getItem(k);
-  } catch {
+  } catch (e) {
+    console.warn(`sortie-manager: cannot read ${k} from localStorage`, e);
     return null;
   }
 }
@@ -165,9 +172,10 @@ function reportLoadTiming(): void {
         type: nav.transferSize === 0 ? "cache" : nav.nextHopProtocol || "http",
         saveData: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ?? false,
       };
-      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true }).catch(() => {});
-    } catch {
+      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true }).catch((e: unknown) => console.warn("sortie-manager: load-timing report failed", e));
+    } catch (e) {
       // No measurement: the page is already usable; reporting must never delay or break it.
+      console.warn("sortie-manager: load-timing sample unavailable", e);
     }
   };
   if (document.readyState === "complete") run();
@@ -1348,7 +1356,8 @@ async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boole
   try {
     const { showDesktop } = await import("./desktop.ts");
     return showDesktop(target, id, thumbnail);
-  } catch {
+  } catch (e) {
+    console.warn("sortie-manager: desktop code did not load", e);
     target.replaceChildren(el("p", { className: "hint" }, "the desktop code did not load"));
     return () => {};
   }
@@ -1501,8 +1510,10 @@ async function openLaunch() {
     const parsed: unknown = JSON.parse(storeGet(LAUNCH_KEY) ?? "{}");
     // Only an object is a remembered launch; "null" or a scalar reads as none below.
     if (typeof parsed === "object" && parsed !== null) last = parsed as Record<string, string>;
-  } catch {
-    // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here
+  } catch (e) {
+    // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here.
+    // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
+    console.warn("sortie-manager: saved launch choices unreadable, starting fresh", e);
   }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
   fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
@@ -1593,7 +1604,10 @@ async function launchOnce(f: HTMLFormElement) {
   if (count > 1) return launchCopies(spec, count);
   const before = new Set(items.map((i) => i.id));
   // Local checkout path: split on either separator so a Windows path titles correctly.
-  const termDock = await dock().catch(() => null);
+  const termDock = await dock().catch((e: unknown) => {
+    console.warn("sortie-manager: terminal code did not load", e);
+    return null;
+  });
   if (!termDock) {
     setStatus("launch-status", "the terminal code did not load", "bad");
     return;

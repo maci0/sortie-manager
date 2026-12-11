@@ -1,6 +1,7 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
 import { mkdir, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
+import { errFields, logLine } from "./log.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
 export const PROFILE_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -61,8 +62,15 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
         if (!script.startsWith("#!")) return null;
         return { name: f.slice(0, -EXT.length), path: join(dir, f), script };
       } catch (e) {
+        // One unreadable file (EACCES, EIO, a race past stat) must not fail the whole
+        // list via Promise.all: skip it like the other unreadable forms (invalid UTF-8,
+        // oversize, non-regular) instead of rejecting every profile. ENOENT is the
+        // expected delete race (silent); other failures are logged with the file named
+        // so a silently-missing profile is diagnosable. log.ts imports nothing from
+        // here, so no cycle; outside a request the line carries no rid (startup/tests).
         if (errnoCode(e) === "ENOENT") return null;
-        throw e;
+        logLine("warn", "custom profile skipped: unreadable", { file: f, ...errFields(e) });
+        return null;
       }
     }),
   );

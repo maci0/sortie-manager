@@ -89,7 +89,8 @@ export class Collector {
     for (const ws of [...this.subs]) {
       try {
         ws.send(s);
-      } catch {
+      } catch (e) {
+        logLine("warn", "telemetry subscriber send failed, dropping it", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
         this.subs.delete(ws);
         dropped = true;
       }
@@ -123,6 +124,10 @@ export class Collector {
       this.metrics?.streamEnd("telemetry", "spawn");
       this.failures++;
       logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
+      // No stream ever started: nothing fresh to replay to a watcher joining in the retry window.
+      this.info = null;
+      this.last = null;
+      this.prev = null;
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${errMessage(e)}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       else this.dropSlot();
@@ -214,6 +219,12 @@ export class Collector {
       if (this.proc === proc) this.proc = null;
       else return;
       const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
+      // The stream is down: drop its readings before `down` (and before the retry's
+      // start clears them), or a re-subscribe during the 5 s retry window is replayed
+      // the dead stream's last sample as if fresh (server open() replays c.info/c.last).
+      this.info = null;
+      this.last = null;
+      this.prev = null;
       if (!stalled) this.failures++;
       logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, this.cfg.now ?? (() => Date.now()));
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });

@@ -95,6 +95,20 @@ test("saveProfile sizes the stored LF form: a CRLF script over the cap on input 
   await expect(saveProfile(d, "toolarge", `#!/bin/sh\n${"x".repeat(256 * 1024)}\n`)).rejects.toThrow("larger than");
 });
 
+test("listProfiles skips one unreadable file (EACCES) instead of failing the whole list", async () => {
+  const d = dir();
+  await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
+  const { writeFileSync: wf, chmodSync: cf } = await import("node:fs");
+  wf(join(d, "locked.sh"), "#!/bin/sh\necho locked\n");
+  cf(join(d, "locked.sh"), 0o000);
+  try {
+    const listed = await listProfiles(d);
+    expect(listed.map((p) => p.name)).toEqual(["good"]);
+  } finally {
+    cf(join(d, "locked.sh"), 0o644);
+  }
+});
+
 test("a BOM-led profile file on disk is skipped, like a script saveProfile could never store", async () => {
   const d = dir();
   await saveProfile(d, "good", "#!/bin/sh\necho ok\n");

@@ -1032,6 +1032,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
         return finish(json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500));
       };
+      // Boundary guard (error-review): every fetch path below must answer via a handler,
+      // never escape to Bun's stack-trace page (no security headers, internal paths, no log).
+      const guarded = async (what: string, run: () => Promise<Response | undefined>): Promise<Response | undefined> => {
+        try {
+          return await run();
+        } catch (e) {
+          return fail500(what, e, "other");
+        }
+      };
       if (url.pathname === "/login") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
         // The printed link carries the token in the fragment, which browsers never send to the
@@ -1050,7 +1059,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               logLine("warn", "login refused", { rid }, undefined, ts);
               return bad("wrong or missing token", 401);
             }
-            throw e;
+            // A non-body read failure (aborted/reset request) must not escape the fetch
+            // handler unlogged to Bun's stack page: name it and answer 503, like fail500.
+            return fail500("login body read failed", e, "other");
           }
           if (typeof presented !== "string" || !timingSafeEqual(digestOf(presented), tokenDigest)) {
             // A refused sign-in is the one auth event an operator needs in the log: a token-guessing
@@ -1075,7 +1086,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        return assetResponse(assetCache, req, pageHtmlBytes!, "text/html; charset=utf-8", "no-cache", 6, "document");
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, pageHtmlBytes!, "text/html; charset=utf-8", "no-cache", 6, "document"));
       }
       if (req.method === "GET" && url.pathname === "/xterm.css") {
         const no = denied(req, false);
@@ -1083,7 +1094,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
           // Unhashed URL: long max-age with must-revalidate, so a changed file revalidates by ETag instead of serving stale for a year. Loaders use this stable URL (web/term.ts).
-          return assetResponse(assetCache, req, xtermCss, "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css");
+          return await guarded("page asset failed", () => assetResponse(assetCache, req, xtermCss!, "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css"));
         } catch (e) {
           // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
           return fail500("xterm.css unavailable", e, "xterm_css");
@@ -1103,7 +1114,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // Content-hashed chunk names are immutable; canonical font names are not (the same /fonts/<file> URL serves new bytes after an upgrade), so fonts revalidate.
         const cc = name.endsWith(".woff2") ? REVALIDATE_CC : IMMUTABLE_CC;
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
-        return assetResponse(assetCache, req, bytes, type, cc, 9, name);
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name));
       }
       if (req.method === "GET" && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
@@ -1117,7 +1128,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
-        return assetResponse(assetCache, req, bytes, "font/woff2", REVALIDATE_CC, 9, `/fonts/${file}`);
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", REVALIDATE_CC, 9, `/fonts/${file}`));
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
@@ -1142,7 +1153,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           novncBytes.set(mod, bytes);
         }
         // Unhashed module URLs (versioned only by the pinned package): revalidate by ETag after the long max-age, never stale-immutable across an upgrade.
-        return assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`);
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`));
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);
@@ -1400,23 +1411,31 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // handler (Bun logs it as an uncaught error): the exited path already
           // owns closing the socket.
           if (typeof msg === "string" || !d.proc || d.proc.exitCode !== null) return;
-          if (d.viewOnly) {
-            // Thumbnails are view-only: drop RFB input (keys, pointer, clipboard) before the pipe.
-            const { fwd, carry } = viewOnlyFilter(msg, d.carry);
-            d.carry = carry;
-            if (!fwd.length) return;
-            d.proc.stdin.write(fwd);
-          } else {
-            d.proc.stdin.write(msg);
+          // A write to a just-exited proc's stdin must not throw out of message()
+          // (Bun logs it uncaught and the socket may stay half-open): the exited
+          // path owns closing it, so a write failure here is expected-close noise.
+          try {
+            if (d.viewOnly) {
+              // Thumbnails are view-only: drop RFB input (keys, pointer, clipboard) before the pipe.
+              const { fwd, carry } = viewOnlyFilter(msg, d.carry);
+              d.carry = carry;
+              if (!fwd.length) return;
+              d.proc.stdin.write(fwd);
+            } else {
+              d.proc.stdin.write(msg);
+            }
+            d.proc.stdin.flush();
+          } catch (e) {
+            logLine("warn", "desktop input write failed, dropping frame", { id: d.id, ...errFields(e) }, undefined, ts);
           }
-          d.proc.stdin.flush();
           return;
         }
         if (d.kind !== "term" || !d.proc?.terminal || d.proc.exitCode !== null || typeof msg !== "string") return;
         let m: { t?: unknown; d?: unknown; c?: unknown; r?: unknown };
         try {
           m = JSON.parse(msg) as typeof m;
-        } catch {
+        } catch (e) {
+          logLine("warn", "terminal input frame is not JSON, dropped", { ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
           return; // malformed frame from the page: nothing to type
         }
         if (typeof m !== "object" || m === null) return; // a JSON scalar carries no command; reading .t would throw
