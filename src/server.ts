@@ -407,21 +407,27 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   };
 
   let sshFree = SSH_PARALLEL;
+  // FIFO waiters behind a head index, not `shift()`: dequeue is O(1) instead of an
+  // O(queue) memmove per probe completion (the queue bounds at SSH_MAX_WAITING, and
+  // the memmove ran on every probe, fleet-wide, under load). The consumed prefix is
+  // dropped whole once it dominates, so the array never grows past the bound.
   const sshWaiting: (() => void)[] = [];
+  let sshHead = 0;
+  const sshWaitingCount = (): number => sshWaiting.length - sshHead;
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
   async function sshProbe(id: string, script: string, kind = "probe"): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
     // The bound request id (log.ts): the failure line pivots on the response's `x-request-id`.
     // Null outside a request (a WebSocket-driven probe, a test), where the id is the pivot.
     const effRid = currentRequestId();
     const ridField = effRid !== null ? { rid: effRid } : {};
-    if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
-    else if (sshWaiting.length >= SSH_MAX_WAITING) {
+    if (sshFree > 0 && sshWaitingCount() === 0) sshFree--;
+    else if (sshWaitingCount() >= SSH_MAX_WAITING) {
       // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
       // and no handler is held for a wedged fleet's backlog. Spawn-shaped so TTL caches evict it
       // and the next ask retries promptly instead of caching the refusal.
       reg.sshRefused(kind);
-      logLine("warn", "ssh probe refused: queue full", { ...ridField, id, kind, waiting: sshWaiting.length }, undefined, ts);
-      return { out: "", err: `cannot run ${cfg.sortie}: ssh probe queue full (${sshWaiting.length} waiting)`, code: -1, spawn: true };
+      logLine("warn", "ssh probe refused: queue full", { ...ridField, id, kind, waiting: sshWaitingCount() }, undefined, ts);
+      return { out: "", err: `cannot run ${cfg.sortie}: ssh probe queue full (${sshWaitingCount()} waiting)`, code: -1, spawn: true };
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
       reg.sshQueued();
@@ -454,7 +460,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
       return { out: "", err: `ssh probe for ${id} failed: ${errMessage(e)}`, code: -1 };
     } finally {
-      const next = sshWaiting.shift(); // hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale
+      // Hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale.
+      const next = sshHead < sshWaiting.length ? sshWaiting[sshHead++] : undefined;
+      if (sshHead > 0 && sshHead === sshWaiting.length) { sshWaiting.length = 0; sshHead = 0; }
+      else if (sshHead >= 64) { sshWaiting.splice(0, sshHead); sshHead = 0; }
       if (next) next();
       else sshFree++;
     }

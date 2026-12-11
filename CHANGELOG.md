@@ -136,6 +136,15 @@ also change this file in the same commit (enforced by
   replayed with a different completion order previously produced different
   `GET /api/gauntlet` bytes; the browser display already sorted by name/tokens
   and is unchanged. No values change.
+- Asset responses no longer re-hash and re-copy the body on every request: the
+  SHA-256 ETag is memoised per bytes object (one hash per distinct asset, not
+  per serve) and the body is handed to `Response` directly instead of through a
+  second `Buffer.from` copy. A warm request for the largest chunk drops from
+  ~1.6 ms to ~0.1 ms of serve-path CPU. ETags, encodings and 304 behaviour are
+  unchanged (equal bytes in a different buffer still produce the same tag).
+- The `sortie ssh` probe queue dequeues in O(1) (head index) instead of an
+  `Array.shift()` memmove per probe completion: under a wedged fleet with a
+  full 512-waiter queue, every completion previously copied the whole queue.
 - Unhandled-escape and agent-list lines are now replay-stable: the global
   capture stamps `logUnhandled` lines with the injected clock (`cfg.now`,
   installed after `loadConfig` in `main`) instead of the real wall clock, and

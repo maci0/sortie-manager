@@ -202,3 +202,20 @@ test("bodyless api GETs carry no headers, so the meta preload is reused", async 
   const built = await buildPage();
   expect(built.html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="high">');
 });
+
+test("the ETag follows the bytes, not the buffer: equal bytes in a fresh buffer keep the tag, different bytes never inherit it", async () => {
+  const k = key();
+  const a = enc.encode("memo payload ".repeat(200));
+  const sameBytes = enc.encode("memo payload ".repeat(200));
+  const other = enc.encode("another payload ".repeat(200));
+  const first = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), a, CT, CC, 9, k);
+  const etag = first.headers.get("etag")!;
+  await first.arrayBuffer();
+  const again = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), sameBytes, CT, CC, 9, k);
+  expect(again.headers.get("etag")).toBe(etag);
+  expect(await gunzip(new Uint8Array(await again.arrayBuffer()))).toBe(new TextDecoder().decode(a));
+  const reval = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip", "if-none-match": etag } }), other, CT, CC, 9, k);
+  expect(reval.status).toBe(200);
+  expect(reval.headers.get("etag")).not.toBe(etag);
+  expect(await gunzip(new Uint8Array(await reval.arrayBuffer()))).toBe(new TextDecoder().decode(other));
+});
