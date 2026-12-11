@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import index from "../web/index.html";
-import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
+import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { copyCount, launchCopies } from "./copies.ts";
@@ -567,7 +567,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         try {
           proc = Bun.spawn([cfg.sortie, ...d.argv], {
             cwd: d.cwd,
-            env: { ...process.env, TERM: "xterm-256color" },
+            env: sessionEnv(process.env, token),
             terminal: {
               cols: d.cols,
               rows: d.rows,
@@ -645,7 +645,7 @@ async function main() {
   }
   const r = await sortieJSON(cfg, ["schema"]);
   if (!r.ok) {
-    console.error(`sortie-manager: cannot run ${cfg.sortie} schema: ${r.message}`);
+    console.error(`sortie-manager: cannot run ${cfg.sortie} schema: ${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)`);
     process.exit(1);
   }
   let schema: Schema;

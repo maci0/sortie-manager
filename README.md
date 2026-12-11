@@ -11,7 +11,7 @@ With the sortie CLI, six gauntlet VMs mean six terminals, `watch sortie ls` and 
 Needs [bun](https://bun.sh) and `sortie` on `PATH`.
 
 ```sh
-bun install
+bun install --frozen-lockfile
 bun start
 ```
 

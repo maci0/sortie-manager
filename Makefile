@@ -1,7 +1,7 @@
 .PHONY: install run check test typecheck validate demo
 
 install:
-	bun install
+	bun install --frozen-lockfile
 
 run:
 	bun start

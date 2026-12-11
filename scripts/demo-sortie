@@ -25,7 +25,9 @@ if [[ -n ${DEMO_SEED:-} ]]; then
 fi
 
 size=${DEMO_FLEET_SIZE:-6}
-[[ $size =~ ^[0-9]+$ ]] && ((size >= 1 && size <= 1000)) || { echo "demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000" >&2; exit 2; }
+[[ $size =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000" >&2; exit 2; }
+size=$((10#$size))
+((size >= 1 && size <= 1000)) || { echo "demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000" >&2; exit 2; }
 if ((size != 6)); then
   names=(ledger storefront search mobile-api infra docs billing auth gateway catalog checkout inventory notify reports pricing risk identity media sync edge)
   ids=() repos=() backends=() rates=() states=() profiles=() hosts=()

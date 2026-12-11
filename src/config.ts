@@ -7,6 +7,19 @@ const DEFAULT_PORT = 7777;
 const DEFAULT_INTERVAL_S = 2;
 const MAX_INTERVAL_S = 60;
 
+/** A child (terminal sortie) must not inherit the manager's own SORTIE_MANAGER_* settings. */
+export const SESSION_ENV_DENY = ["SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_PORT", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"] as const;
+
+export function sessionEnv(env: Record<string, string | undefined>, token: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined && !(SESSION_ENV_DENY as readonly string[]).includes(k)) out[k] = v;
+  }
+  out.TERM = "xterm-256color";
+  out.SORTIE_MANAGER_SESSION_TOKEN = token;
+  return out;
+}
+
 export type Config = {
   port: number;
   /** sortie executable, a PATH name or an absolute path. */
