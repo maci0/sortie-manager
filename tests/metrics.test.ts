@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { addPage, counterSum, ratePerS, render, type Page } from "../src/metrics.ts";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 
 // Shape of gauntlet's scrape page, trimmed.
 const machineA = `# HELP gauntlet_tokens_total Tokens the review agents reported.
@@ -37,9 +39,9 @@ gauntlet_reviews_in_flight{machine="20261211-122115",repo="o/a"} 3
 `);
 });
 
-test("token total sums a counter's samples; a page without it has none", () => {
-  expect(counterSum(machineA, "gauntlet_tokens_total")).toBe(1500);
-  expect(counterSum("# TYPE x counter\n", "gauntlet_tokens_total")).toBeNull();
+test("token total sums the output samples (thinking is part of output); a page without it has none", () => {
+  expect(counterSum(machineA, "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBe(1200);
+  expect(counterSum("# TYPE x counter\n", "gauntlet_tokens_total", {})).toBeNull();
 });
 
 test("live rate: none before the span, increase over it, a restart counts from zero", () => {
@@ -50,4 +52,62 @@ test("live rate: none before the span, increase over it, a restart counts from z
   expect(ratePerS(r, 60_000)).toBe(20);
   // gauntlet restarted between 30 s and 60 s: 600 then 200 is 200 new tokens, then 600 more
   expect(ratePerS([{ at: 0, tokens: 0 }, { at: 30_000, tokens: 600 }, { at: 60_000, tokens: 200 }, { at: 90_000, tokens: 800 }], 60_000)).toBe(800 / 60);
+});
+
+test("a machine's own machine or repo label is renamed, never duplicated; invalid samples are dropped", () => {
+  const page: Page = new Map();
+  addPage(
+    page,
+    `# TYPE target_info gauge
+target_info{repo="from-otel",service_name="gauntlet",machine="m"} 1
+# TYPE x gauge
+x{a="1"b="2"} 1
+x{a="1",a="2"} 1
+x{a="1"} not-a-number
+x{a="1",} 7
+`,
+    { machine: "20261211-122115", repo: "o/a" },
+  );
+  expect(render(page)).toBe(`# TYPE target_info gauge
+target_info{machine="20261211-122115",repo="o/a",exported_repo="from-otel",service_name="gauntlet",exported_machine="m"} 1
+# TYPE x gauge
+x{machine="20261211-122115",repo="o/a",a="1"} 7
+`);
+});
+
+test("token readings: a failed scrape forgets them, a scrape that finished late is dropped", () => {
+  const r = addReading(addReading([], 0, 100, 600_000), 60_000, 700, 600_000);
+  expect(ratePerS(r, 60_000)).toBe(10);
+  expect(addReading(r, 30_000, 400, 600_000)).toEqual(r);
+  expect(addReading(r, 120_000, null, 600_000)).toEqual([]);
+  expect(addReading(r, 650_000, 900, 600_000)).toEqual([{ at: 60_000, tokens: 700 }, { at: 650_000, tokens: 900 }]);
+});
+
+// The scrape script runs in the machine's login shell; here bash, with HOME as the machine's home.
+async function runScrape(envFile: string | null): Promise<{ code: number; out: string }> {
+  const id = "20261211-122115";
+  const home = join(import.meta.dir, "..", ".scratch", `scrape-home-${Bun.randomUUIDv7()}`);
+  mkdirSync(join(home, ".sortie", id), { recursive: true });
+  if (envFile !== null) writeFileSync(join(home, ".sortie", id, "env"), envFile);
+  const p = Bun.spawn(["bash", "-c", scrapeScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
+  const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+  rmSync(home, { recursive: true });
+  return { code, out };
+}
+
+test("the scrape reads the port the run's env file sets, last assignment winning", async () => {
+  const page = "# TYPE gauntlet_reviews_in_flight gauge\ngauntlet_reviews_in_flight 2\n";
+  const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(page) });
+  try {
+    const r = await runScrape(`OTEL_EXPORTER_PROMETHEUS_PORT=1\nOTEL_EXPORTER_PROMETHEUS_PORT= ${srv.port}\n`);
+    expect(r).toEqual({ code: 0, out: page });
+  } finally {
+    await srv.stop(true);
+  }
+});
+
+test("a scrape with nothing listening fails rather than answering an empty page", async () => {
+  const r = await runScrape("OTEL_EXPORTER_PROMETHEUS_PORT=1\n");
+  expect(r.out).toBe("");
+  expect(r.code).not.toBe(0);
 });

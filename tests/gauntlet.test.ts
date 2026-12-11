@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { aggregate, parseJournal, RATE_WINDOW_S } from "../src/gauntlet.ts";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { aggregate, journalScript, parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
 
 const now = Date.parse("2026-12-11T13:40:00Z") / 1000;
 const iso = (agoS: number) => new Date((now - agoS) * 1000).toISOString();
@@ -18,7 +20,7 @@ const journal = [
 ].join("\n");
 
 test("journal stats: outcomes, open reviews after a retry, token rates", () => {
-  const s = parseJournal(`@@now\n${now}\n@@journal\n${journal}\n@@end\n`);
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${journal}\n@@end\n`) as RunStats;
   expect(s).not.toBeNull();
   expect(s!.started).toBe(iso(3600));
   expect([s!.reviews, s!.ok, s!.failed, s!.inFlight]).toEqual([2, 1, 1, 1]);
@@ -31,18 +33,51 @@ test("journal stats: outcomes, open reviews after a retry, token rates", () => {
 });
 
 test("a machine with no journal yet reports zero work and no agent rate", () => {
-  const s = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`)!;
+  const s = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`) as RunStats;
   expect([s.started, s.reviews, s.tokPerAgentS, s.linesAdded]).toEqual([null, 0, null, null]);
   expect(parseJournal("@@now\n1\n")).toBeNull();
 });
 
 test("fleet aggregate sums machines and keeps unmeasured lines null", () => {
-  const a = parseJournal(`@@now\n${now}\n@@journal\n${journal}\n@@end\n`)!;
-  const b = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`)!;
+  const a = parseJournal(`@@now\n${now}\n@@journal\n${journal}\n@@end\n`) as RunStats;
+  const b = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`) as RunStats;
   const f = aggregate([a, a, b]);
-  expect([f.machines, f.reviews, f.tokens, f.inFlight]).toEqual([3, 4, 72000, 2]);
+  expect([f.machines, f.reviews, f.tokens, f.inFlight, f.truncated]).toEqual([3, 4, 72000, 2, false]);
+  expect(aggregate([a, { ...b, truncated: true }]).truncated).toBe(true);
   expect(f.tokPerS).toBeCloseTo((2 * 6000) / RATE_WINDOW_S);
   expect(f.linesAdded).toBe(24);
   expect(aggregate([b]).linesAdded).toBeNull();
   expect(f.byAgent.microagent).toEqual({ reviews: 2, tokens: 60000 });
+});
+
+// The journal script runs in the machine's login shell; here bash, with HOME as the machine's home.
+async function probeJournal(lines: string[], envFile: string | null) {
+  const id = "20261211-122115";
+  const home = join(import.meta.dir, "..", ".scratch", `journal-home-${Bun.randomUUIDv7()}`);
+  const runs = join(home, ".local", "state", "gauntlet", "runs", "2026-12-11");
+  mkdirSync(runs, { recursive: true });
+  mkdirSync(join(home, ".sortie", id), { recursive: true });
+  writeFileSync(join(runs, "20261211T120000Z-1f4.jsonl"), lines.join("\n") + "\n");
+  if (envFile !== null) writeFileSync(join(home, ".sortie", id, "env"), envFile);
+  const p = Bun.spawn(["bash", "-c", journalScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
+  const out = await new Response(p.stdout).text();
+  rmSync(home, { recursive: true });
+  return parseJournal(out);
+}
+
+test("a journal longer than one probe keeps its start and says its counts are partial", async () => {
+  const reviews = Array.from({ length: 3000 }, (_, n) => [
+    ev({ ev: "review_start", ts: iso(3000 - n), review: `r${n}`, agent: "microagent", attempt: 1 }),
+    ev({ ev: "review_end", ts: iso(3000 - n), review: `r${n}`, agent: "microagent", attempt: 1, status: "ok", tokens: 10 }),
+  ]).flat();
+  const s = (await probeJournal([ev({ ev: "run_start", ts: iso(3600) }), ...reviews], null)) as RunStats;
+  expect(s.started).toBe(iso(3600));
+  expect([s.reviews, s.truncated]).toEqual([2500, true]);
+  const short = (await probeJournal([ev({ ev: "run_start", ts: iso(3600) }), ...reviews.slice(0, 4)], null)) as RunStats;
+  expect([short.reviews, short.truncated]).toEqual([2, false]);
+});
+
+test("an env file that moves gauntlet's state is an error, not an empty run", async () => {
+  const r = await probeJournal([ev({ ev: "run_start", ts: iso(3600) })], "OTEL_EXPORTER_OTLP_ENDPOINT=http://x\nGAUNTLET_HOME=/srv/g\n");
+  expect(r).toEqual({ error: "the run's env file sets GAUNTLET_HOME, which moves gauntlet's journal from ~/.local/state/gauntlet; not read" });
 });

@@ -6,8 +6,8 @@ import index from "../web/index.html";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { parseProbe, probeScript } from "./probes.ts";
-import { aggregate, JOURNAL_SCRIPT, parseJournal, type RunStats } from "./gauntlet.ts";
-import { addPage, counterSum, ratePerS, render, SCRAPE_SCRIPT, type Page } from "./metrics.ts";
+import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
+import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { parseSchema, SESSION_ID, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
@@ -33,6 +33,8 @@ const RATE_SPAN_MS = 60_000;
 /** Token readings older than this are dropped. */
 const RATE_KEEP_MS = 10 * 60_000;
 const TOKENS_METRIC = "gauntlet_tokens_total";
+/** Output tokens only: gauntlet's thinking series is a share of output, so summing both counts it twice. */
+const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
 type StatsData = { kind: "stats"; id: string };
@@ -178,7 +180,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     const hit = journals.get(id);
     if (hit && Date.now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
     const answer = (async () => {
-      const proc = Bun.spawn([cfg.sortie, "ssh", id, JOURNAL_SCRIPT], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const proc = Bun.spawn([cfg.sortie, "ssh", id, journalScript(id)], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
       const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
       const stats = parseJournal(out);
       return stats ?? { error: err.trim().split("\n").at(-1) || `journal probe exited ${code}` };
@@ -188,8 +190,8 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
   }
   type Scrape = { ok: true; text: string } | { ok: false; error: string };
   const scrapes = new Map<string, { at: number; answer: Promise<Scrape> }>();
-  /** Total gauntlet tokens per machine at each scrape, oldest first. */
-  const readings = new Map<string, { at: number; tokens: number }[]>();
+  /** Output tokens per machine at each scrape, oldest first. */
+  const readings = new Map<string, Reading[]>();
 
   /** One machine's gauntlet Prometheus page over `sortie ssh`; concurrent and recent asks share one call. */
   function scrape(id: string): Promise<Scrape> {
@@ -197,15 +199,10 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     if (hit && Date.now() - hit.at < SCRAPE_TTL_MS) return hit.answer;
     const at = Date.now();
     const answer = (async (): Promise<Scrape> => {
-      const proc = Bun.spawn([cfg.sortie, "ssh", id, SCRAPE_SCRIPT], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const proc = Bun.spawn([cfg.sortie, "ssh", id, scrapeScript(id)], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
       const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      readings.set(id, addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS));
       if (code !== 0) return { ok: false, error: err.trim().split("\n").at(-1) || `metrics scrape exited ${code}` };
-      const tokens = counterSum(out, TOKENS_METRIC);
-      if (tokens !== null) {
-        const r = (readings.get(id) ?? []).filter((x) => at - x.at < RATE_KEEP_MS);
-        r.push({ at, tokens });
-        readings.set(id, r);
-      }
       return { ok: true, text: out };
     })();
     scrapes.set(id, { at, answer });

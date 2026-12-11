@@ -1,22 +1,35 @@
 /**
  * gauntlet run statistics from the run journal on each machine
- * (~/.local/state/gauntlet/runs/DAY/RUN.jsonl; sortie leaves GAUNTLET_HOME unset). The journal
- * records each review's outcome with its token count when it ends; live token ticks are not
- * journaled, so every rate here is over finished reviews.
+ * (~/.local/state/gauntlet/runs/DAY/RUN.jsonl; a run whose env file sets GAUNTLET_HOME or
+ * XDG_STATE_HOME keeps it elsewhere and is reported, not read). The journal records each review's
+ * outcome with its token count when it ends; live token ticks are not journaled, so every rate
+ * here is over finished reviews.
  */
+import { SESSION_ID } from "./sortie.ts";
 import { splitFrames } from "./stats.ts";
 
 /** Newest review events kept per machine: bounds one probe's transfer. */
 const MAX_EVENTS = 5000;
 /** Window for the wall-clock token rate. */
 export const RATE_WINDOW_S = 600;
+const REVIEW_EVENTS = `'"ev":"(review_start|review_end)"'`;
 
-export const JOURNAL_SCRIPT = [
-  "echo @@now; date -u +%s;",
-  "echo @@journal; f=$(ls -t ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | head -n 1);",
-  `[ -n "$f" ] && grep -E '"ev":"(run_start|review_start|review_end)"' "$f" | tail -n ${MAX_EVENTS};`,
-  "echo @@end",
-].join(" ");
+/**
+ * The run's start, its newest review events and their total count. `moved` names (never values)
+ * any env file key that moves gauntlet's state root.
+ */
+export function journalScript(id: string): string {
+  // The ID is spliced into a shell command: only sortie's digit-and-hyphen format passes.
+  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  return [
+    "echo @@now; date -u +%s;",
+    `echo @@moved; grep -E '^(GAUNTLET_HOME|XDG_STATE_HOME)=.' ~/.sortie/${id}/env 2>/dev/null | cut -d= -f1;`,
+    "echo @@journal; f=$(ls -t ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | head -n 1);",
+    `[ -n "$f" ] && { grep -m 1 '"ev":"run_start"' "$f"; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS}; };`,
+    `echo @@events; [ -n "$f" ] && grep -cE ${REVIEW_EVENTS} "$f";`,
+    "echo @@end",
+  ].join(" ");
+}
 
 type Event = {
   ev?: string;
@@ -53,11 +66,16 @@ export type RunStats = {
   linesAdded: number | null;
   linesRemoved: number | null;
   byAgent: Record<string, { reviews: number; tokens: number }>;
+  /** The journal holds more review events than the newest MAX_EVENTS read: every count covers only those. */
+  truncated: boolean;
 };
 
-export function parseJournal(output: string): RunStats | null {
+/** null when the probe answered no frame. */
+export function parseJournal(output: string): RunStats | { error: string } | null {
   const s = splitFrames(output).frames[0];
   if (!s) return null;
+  const moved = s.get("moved") ?? [];
+  if (moved.length) return { error: `the run's env file sets ${[...new Set(moved)].join(" and ")}, which moves gauntlet's journal from ~/.local/state/gauntlet; not read` };
   const now = Number(s.get("now")?.[0]);
   const lines = s.get("journal") ?? [];
   const st: RunStats = {
@@ -76,6 +94,7 @@ export function parseJournal(output: string): RunStats | null {
     linesAdded: null,
     linesRemoved: null,
     byAgent: {},
+    truncated: Number(s.get("events")?.[0] ?? 0) > MAX_EVENTS,
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
   const open = new Map<string, number>();
@@ -144,8 +163,10 @@ export function aggregate(runs: RunStats[]): FleetStats {
     linesAdded: null,
     linesRemoved: null,
     byAgent: {},
+    truncated: false,
   };
   for (const r of runs) {
+    f.truncated ||= r.truncated;
     for (const k of ["reviews", "ok", "failed", "timeouts", "skipped", "other", "inFlight", "tokens", "thinking", "tokPerS"] as const) f[k] += r[k];
     if (r.linesAdded !== null) f.linesAdded = (f.linesAdded ?? 0) + r.linesAdded;
     if (r.linesRemoved !== null) f.linesRemoved = (f.linesRemoved ?? 0) + r.linesRemoved;

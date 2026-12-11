@@ -291,10 +291,11 @@ async function refreshGauntlet() {
   const f = r.fleet;
   $("totals-rate").textContent = tok(f.live ?? f.tokPerS);
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
-  setStatus("totals-note", failedMachines.length ? `${failedMachines.length} of ${ids.length} machines did not answer; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`, failedMachines.length ? "bad" : "");
+  const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
+  setStatus("totals-note", `${note}${f.truncated ? "; a long journal counts only its newest reviews" : ""}`, failedMachines.length ? "bad" : "");
   const rows: [string, string][] = [
     ["Tokens", `${tok(f.tokens)}, ${f.tokens ? Math.round((100 * f.thinking) / f.tokens) : 0}% thinking`],
-    ["Reviews", `${f.reviews} done: ${f.ok} ok, ${f.failed} failed, ${f.timeouts} timed out, ${f.skipped} skipped`],
+    ["Reviews", `${f.reviews} done: ${f.ok} ok, ${f.failed} failed, ${f.timeouts} timed out, ${f.skipped} skipped, ${f.other} other`],
     ["In flight", String(f.inFlight)],
     ["Lines", f.linesAdded === null ? na : `+${f.linesAdded} / -${f.linesRemoved ?? 0}`],
   ];
@@ -321,7 +322,7 @@ function renderRunCard() {
     ["Started", r.started ? `${new Date(r.started).toLocaleString()} (${age(r.started)})` : "no run yet"],
     ["Throughput", `${r.live === null ? `${tok(r.tokPerS)} tok/s over reviews finished in 10 minutes` : `${tok(r.live)} tok/s live`}, ${r.tokPerAgentS === null ? na : `${tok(r.tokPerAgentS)} tok/s per agent`}`],
     ["Tokens", `${tok(r.tokens)}, ${tok(r.thinking)} thinking`],
-    ["Reviews", `${r.reviews} done (${r.ok} ok, ${r.failed} failed, ${r.timeouts} timed out), ${r.inFlight} in flight`],
+    ["Reviews", `${r.reviews} done (${r.ok} ok, ${r.failed} failed, ${r.timeouts} timed out, ${r.skipped} skipped, ${r.other} other), ${r.inFlight} in flight${r.truncated ? "; newest reviews only (long journal)" : ""}`],
     ["Lines", r.linesAdded === null ? na : `+${r.linesAdded} / -${r.linesRemoved ?? 0}`],
     ["Agents", Object.entries(r.byAgent).map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", ") || na],
   ];

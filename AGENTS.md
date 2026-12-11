@@ -26,4 +26,4 @@ Browser cockpit for sortie. Bun server (`src/`) over `sortie -o json`; page (`we
 - Values spliced into a remote command are validated first (`SESSION_ID`); everything else is an argv element.
 - Missing telemetry is `null` end to end and `n/a` on screen.
 - Both renderers implement `TopologyView` and `ScopeView` (`web/viz/model.ts`): a visual change lands in both.
-- Remote paths follow sortie's layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`); `src/probes.ts` names them in one place.
+- Remote paths follow sortie's layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`); `src/probes.ts` names them, except `env`, which `src/metrics.ts` and `src/gauntlet.ts` read.

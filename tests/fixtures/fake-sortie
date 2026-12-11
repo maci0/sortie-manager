@@ -19,7 +19,7 @@ case ${1:-} in
     ;;
   ssh)
     # One journal answer for the gauntlet route; any other id is a machine that does not answer.
-    if [[ ${2:-} == 20261211-122115 && ${3:-} == *9464/metrics* ]]; then
+    if [[ ${2:-} == 20261211-122115 && ${3:-} == */metrics* ]]; then
       printf '%s\n' '# TYPE gauntlet_tokens_total counter' \
         'gauntlet_tokens_total{gen_ai_agent_name="microagent",gauntlet_review="r",gauntlet_token_type="output"} 1200'
     elif [[ ${2:-} == 20261211-122115 ]]; then
