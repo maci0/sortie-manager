@@ -53,6 +53,7 @@ export function enterRequest(rid: string, reg: Registry | null): void {
  * `ts` is the wall instant behind a log line: production defaults to the real
  * clock, and a test or simulation passes its injected clock (the same `now`
  * behind the TTLs and durations) so a fixed instant replays line-for-line.
+ * `logUnhandled` takes the same clock, so an escape line replays too.
  */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
@@ -70,10 +71,10 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
 }
 
 /* Global capture for escapes no handler claimed: one error line each, ALS rid when present. */
-export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e: unknown): void {
+export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e: unknown, now: () => number = () => Date.now()): void {
   try {
     const rid = currentRequestId();
-    logLine("error", kind, { ...(rid !== null ? { rid } : {}), ...errFields(e) });
+    logLine("error", kind, { ...(rid !== null ? { rid } : {}), ...errFields(e) }, undefined, now);
   } catch {
     // covered by logLine sink guard for writes; this covers errFields on a hostile error shape
   }

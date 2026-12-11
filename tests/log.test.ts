@@ -539,6 +539,21 @@ test("logLine and errFields redact credential-shaped remote text in fields", () 
   expect(errFields(`Bearer ${secret}`).error).not.toContain(secret);
 });
 
+test("logUnhandled stamps the injected instant, so an escape line replays byte-for-byte", () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    const at = Date.parse("2026-12-11T13:40:00Z");
+    const boom = new Error("boom");
+    logUnhandled("unhandledRejection", boom, () => at);
+    logUnhandled("unhandledRejection", boom, () => at);
+  } finally { process.stderr.write = orig; }
+  expect(seen).toHaveLength(2);
+  expect(seen[0]).toBe(seen[1]);
+  expect((JSON.parse(seen[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
+});
+
 test("logUnhandled emits one redacted error line carrying the bound rid if any", () => {
   const seen: string[] = [];
   const orig = process.stderr.write.bind(process.stderr);

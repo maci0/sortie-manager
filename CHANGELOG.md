@@ -114,6 +114,13 @@ also change this file in the same commit (enforced by
 
 ### Changed
 
+- Unhandled-escape and agent-list lines are now replay-stable: the global
+  capture stamps `logUnhandled` lines with the injected clock (`cfg.now`,
+  installed after `loadConfig` in `main`) instead of the real wall clock, and
+  the fleet agent ranking breaks token ties by name while the run card lists
+  agents by name, so neither ordering nor the escape timestamp depends on
+  JSON key arrival order or real time. A fixed-clock replay reads identically
+  twice.
 - Clean-clone contributor gates now name the missing step: `make check`,
   `typecheck` and `validate` refuse a tree with no `node_modules` (naming
   `make install`) instead of dying `tsc: command not found`, and

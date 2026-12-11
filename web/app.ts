@@ -1053,7 +1053,8 @@ async function refreshGauntlet() {
     kpi(String(f.inFlight), "in flight"),
     kpi(linesChanged(f), "lines changed"),
   );
-  const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens);
+  // Name breaks a token tie, so equal-token agents render in one order whatever order the JSON keys arrived in.
+  const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const top = agents[0]?.[1].tokens || 1;
   $("agent-tokens").replaceChildren(
     ...agents.map(([name, a]) => el("li", {}, el("span", { className: "agent" }, name), share(a.tokens / top), el("span", { className: "num" }, tok(a.tokens)))),
@@ -1071,7 +1072,8 @@ function renderRunCard() {
     box.replaceChildren(el("p", { className: "status-line bad" }, r.error));
     return;
   }
-  const agents = Object.entries(r.byAgent);
+  // Sorted by name: the card's agent list is a pure function of the run's agent set, not of JSON key order.
+  const agents = Object.entries(r.byAgent).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   box.replaceChildren(
     kpi(tok(r.live ?? r.tokPerS), "tok/s", r.live === null ? "over reviews finished in 10 minutes" : "live"),
     kpi(r.tokPerAgentS === null ? na : tok(r.tokPerAgentS), "tok/s per agent"),

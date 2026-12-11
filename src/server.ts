@@ -1590,20 +1590,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   return managerServer;
 }
 
-/** Last-resort capture for escapes no handler claimed: structured line, then Bun's fatal exit. Production only (`main`); tests never install it. */
-export function installGlobalErrorCapture(): void {
+/** Last-resort capture for escapes no handler claimed: structured line, then Bun's fatal exit. Production only (`main`); tests never install it. `now` is the injected wall clock, so an escape line stamps the same instant a replay fixes; the default keeps the real clock. */
+export function installGlobalErrorCapture(now: () => number = () => Date.now()): void {
   process.on("unhandledRejection", (e: unknown) => {
-    logUnhandled("unhandledRejection", e);
+    logUnhandled("unhandledRejection", e, now);
     process.exit(1);
   });
   process.on("uncaughtException", (e: Error) => {
-    logUnhandled("uncaughtException", e);
+    logUnhandled("uncaughtException", e, now);
     process.exit(1);
   });
 }
 
 async function main() {
-  installGlobalErrorCapture();
   let cfg: Config;
   try {
     cfg = loadConfig(process.env);
@@ -1616,7 +1615,10 @@ async function main() {
   }
   // Startup logs before the server exists still carry this process's injected wall clock
   // (`cfg.now`, the same seam `startServer` uses), so a replay fixes their timestamps too.
+  // The global capture is installed after `cfg` exists for the same reason: its lines take
+  // the injected clock (`ts`) instead of the real one a replay cannot fix.
   const ts = wallClock(cfg);
+  installGlobalErrorCapture(ts);
   const r = await sortieJSON(cfg, ["schema"]);
   if (!r.ok) {
     logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)`, stack: null }, undefined, ts);

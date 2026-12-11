@@ -15,7 +15,8 @@ const CT = "text/javascript; charset=utf-8";
 const CC = "public, max-age=31536000, immutable";
 let n = 0;
 const cache: AssetCache = new Map();
-const key = () => `assets-test-${n++}-${Math.random()}`;
+// Counter only: a seeded run names the same keys twice, so a failure replay's cache keys match the first run's.
+const key = () => `assets-test-${n++}`;
 // assetResponse(cache, req, bytes, ...) — shared cache so ETag/identity across calls is exercised.
 const call = (req: Request, bytes: Uint8Array, ct: string, cc: string, level: number, k: string) => assetResponse(cache, req, bytes, ct, cc, level, k);
 
