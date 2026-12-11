@@ -80,10 +80,11 @@ Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH h
 
 ## Develop
 
-Needs bun (pinned in `packageManager`, `engines.bun` and `.bun-version`: 1.4.5), `make`, and, only for `validate`, a JRE plus `vnu.jar` from the [Nu Html Checker](https://github.com/validator/validator/releases) (CI verifies its sha256 `92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191` before running it; fetch the same jar locally so local and CI validate identically). You do not need `sortie`. Tests use `tests/fixtures/fake-sortie` and `make demo` uses `scripts/demo-sortie`.
+Needs bun (pinned in `packageManager`, `engines.bun` and `.bun-version`: 1.4.5), `make`, and, only for `validate`, a JRE plus `vnu.jar` from the [Nu Html Checker](https://github.com/validator/validator/releases). `make fetch-vnu` downloads it to `.scratch/vnu.jar` and verifies sha256 `92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191` (the Makefile `VNU_SHA256` pin; CI runs the same target, so local and CI validate identically). `make check-vnu` re-verifies `VNU_JAR` against that pin before `validate`, so a hand-fetched or stale jar fails fast instead of validating under a different checker. You do not need `sortie`. Tests use `tests/fixtures/fake-sortie` and `make demo` uses `scripts/demo-sortie`.
 
 ```sh
 make install       # bun install --frozen-lockfile
+make fetch-vnu     # download the pinned vnu.jar to .scratch/vnu.jar (sha256-checked)
 make check         # tsc --noEmit, bun test, bash -n on the shell scripts
 make verify        # make check + VNU validate: the full pre-commit gate (needs VNU_JAR)
 make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name

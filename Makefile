@@ -12,21 +12,46 @@ export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 
 .DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
+# vnu.jar pin: vnu publishes only a floating `latest` release, so the sha256
+# below is the version. CI and local runs fetch through `fetch-vnu` only, so
+# the hash is stated once here and nowhere else executable; README and
+# tests/release.test.ts name it to prove the copies agree. `latest` may move
+# under this hash (a new vnu release): fetch-vnu then fails closed and the
+# bump is one deliberate line here plus the README/test literals.
+VNU_SHA256 := 92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191
+VNU_URL := https://github.com/validator/validator/releases/download/latest/vnu.jar
 define check_bun_recipe
 @test -n "$(PINNED_BUN)" || { echo "check-bun: .bun-version missing or empty" >&2; exit 2; }
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; see .tool-versions" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun check-vnu install run check verify test test-one typecheck validate demo shellcheck
+.PHONY: help check-bun check-vnu fetch-vnu install run check verify test test-one typecheck validate demo shellcheck
 
 check-bun:
 	$(check_bun_recipe)
 
 # Fail fast in verify/validate: name a missing jar or java before the test run,
 # instead of after it (validate recipe itself checks again under `bun run validate`).
+# A present jar is still hash-checked here: fetch-vnu pins it, but a hand-fetched
+# or stale $VNU_JAR must not silently validate under a different checker.
 check-vnu:
-	@test -n "$$VNU_JAR" && test -f "$$VNU_JAR" || { echo "check-vnu: set VNU_JAR to the path of vnu.jar (see README Develop)" >&2; exit 2; }
+	@test -n "$$VNU_JAR" && test -f "$$VNU_JAR" || { echo "check-vnu: set VNU_JAR to the path of vnu.jar (see README Develop; make fetch-vnu installs the pinned jar)" >&2; exit 2; }
+	@if command -v sha256sum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $$VNU_JAR" | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $$VNU_JAR" | shasum -a 256 -c - >/dev/null; else echo "check-vnu: sha256sum or shasum required to verify VNU_JAR" >&2; exit 2; fi || { echo "check-vnu: $$VNU_JAR does not match the pinned vnu.jar sha256 ($(VNU_SHA256)); refetch with make fetch-vnu" >&2; exit 2; }
 	@command -v java >/dev/null 2>&1 || { echo "check-vnu: java not found on PATH; install a JRE (see README Develop)" >&2; exit 2; }
+
+# The one vnu.jar fetch: CI and local runs fetch through this target only, so
+# the download URL, retries and sha256 check exist once. The OS-specific
+# verifier split stays (GNU sha256sum vs BSD shasum). A hash mismatch fails
+# closed: `latest` moved under the pin, so re-pinning is a deliberate edit
+# to VNU_SHA256 above. VNU_JAR overrides the destination (CI sets it under
+# $RUNNER_TEMP); default is .scratch/vnu.jar (git-ignored). No java is
+# fetched: validate/check-vnu name it separately so a missing JRE fails fast
+# without a download.
+fetch-vnu:
+	@mkdir -p "$$(dirname "$${VNU_JAR:-.scratch/vnu.jar}")"
+	@curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors "$(VNU_URL)" -o "$${VNU_JAR:-.scratch/vnu.jar}"
+	@if command -v sha256sum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $${VNU_JAR:-.scratch/vnu.jar}" | sha256sum -c -; elif command -v shasum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $${VNU_JAR:-.scratch/vnu.jar}" | shasum -a 256 -c -; else echo "fetch-vnu: sha256sum or shasum required" >&2; exit 2; fi
+	@echo "fetch-vnu: $${VNU_JAR:-.scratch/vnu.jar} verified; now: VNU_JAR=$${VNU_JAR:-.scratch/vnu.jar} make validate"
 
 help:
 	@printf '%s\n' \
@@ -39,6 +64,7 @@ help:
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
 	  'make verify      make check + make validate (the full pre-commit gate; needs VNU_JAR)' \
 	  'make validate    VNU on web/index.html + web/style.css (needs VNU_JAR and java; see README Develop)' \
+	  'make fetch-vnu   download the pinned vnu.jar (sha256-checked) for validate' \
 	  'make shellcheck  bash -n plus shellcheck when installed'
 
 install: check-bun

@@ -157,6 +157,28 @@ test("bun pins agree: .bun-version, packageManager, engines, .tool-versions", ()
   expect(read(".tool-versions").trim()).toBe(`bun ${pinned}`);
 });
 
+// The vnu.jar fetch exists once (Makefile `fetch-vnu`): CI must not carry a
+// second curl+hash copy that can drift from local, and any $VNU_JAR must be
+// re-verified by `check-vnu` before validate runs under it. The hash literal
+// lives in Makefile (executable), README (prose) and here (guard): all three
+// must agree or the bump is incomplete.
+test("vnu.jar fetch is shared: Makefile pins the hash, CI runs make fetch-vnu", () => {
+  const make = read("Makefile");
+  const ci = read(".github/workflows/ci.yml");
+  const hash = "92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191";
+  expect(make).toContain(`VNU_SHA256 := ${hash}`);
+  expect(read("README.md")).toContain(hash);
+  expect(ci).not.toContain(hash);
+  expect(ci).toContain("make fetch-vnu");
+  expect(ci).not.toContain("validator/validator/releases");
+  expect(make).toContain("fetch-vnu:");
+  expect(make).toContain("--retry-all-errors");
+  expect(make).toContain("sha256sum -c -");
+  expect(make).toContain("shasum -a 256 -c -");
+  expect(make).toContain("check-vnu:");
+  expect(make).toContain("$(VNU_SHA256)");
+});
+
 test("build entry points pin locale, timezone, env and timestamp base", () => {
   const make = read("Makefile");
   expect(make).toContain("export LC_ALL := C");
@@ -216,10 +238,16 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("concurrency:");
   expect(ci).toContain("cancel-in-progress: true");
   expect(ci).toContain("permissions:\n  contents: read");
-  // The floating `latest` download stays, but only behind its sha256 pin.
-  expect(ci).toContain("92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191");
-  expect(ci).toContain("sha256sum -c -");
-  expect(ci).toContain("--retry-all-errors");
+  // The floating `latest` download stays, but only behind its sha256 pin:
+  // verified by the shared `make fetch-vnu` (see the vnu test above), so CI
+  // itself carries no curl/hash copy to drift.
+  expect(ci).toContain("make fetch-vnu");
+  expect(ci).not.toContain("92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191");
+  // Apt lists pruned in-step, step timeouts bounded, bun cache keyed on lockfile.
+  expect(ci).toContain("rm -rf /var/lib/apt/lists/*");
+  expect(ci).toContain("timeout-minutes: 5");
+  expect(ci).toContain("~/.bun/install/cache");
+  expect(ci).toContain("hashFiles('bun.lock')");
   // The gate itself must still be what CI runs: same commands as `make verify`.
   expect(ci).toContain("bun install --frozen-lockfile");
   expect(ci).toContain("bun run check");
@@ -246,10 +274,11 @@ test("CI pins every action to a full commit SHA", () => {
     expect(u, u).toMatch(/^[^@\s]+@[0-9a-f]{40}$/);
   }
   expect(ci).not.toMatch(/uses:\s*\S+@v\d+\b/);
-  // The three actions this workflow uses, at the versions the comments name.
+  // The four actions this workflow uses, at the versions the comments name.
   expect(ci).toContain("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2");
   expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0");
   expect(ci).toContain("actions/setup-java@6a0805fcefea3d4657a47ac4c165951e33482018 # v4.2.2");
+  expect(ci).toContain("actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
 });
 
 // The dotenv ignore must cover every Bun env-file variant while exempting the

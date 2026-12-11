@@ -47,21 +47,18 @@ jobs:
           bun-version-file: .bun-version
       - name: Install shellcheck
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck=0.10.0-2
+        timeout-minutes: 5
+        # Lists are pruned in the same step (the runner discards them, and a
+        # stale pin install against shipped lists is the failure this avoids).
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck=0.10.0-2 && sudo rm -rf /var/lib/apt/lists/*
       - name: Install vnu.jar
-        # vnu publishes only a floating `latest` release; pin its sha256 so a
-        # moved or replaced jar fails here instead of running unverified.
-        # --retry-all-errors --retry: a transient reset on this unauthenticated
-        # download must not fail an otherwise-green gate.
-        # sha256sum is GNU coreutils (ubuntu); macOS ships shasum instead.
+        timeout-minutes: 5
+        # One fetch everywhere: Makefile fetch-vnu owns the URL, retries and
+        # sha256 pin (vnu publishes only a floating `latest` release); CI just
+        # points VNU_JAR at $RUNNER_TEMP and exports it for later steps.
         run: |
-          VNU_SHA256=92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191
-          curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors https://github.com/validator/validator/releases/download/latest/vnu.jar -o "$RUNNER_TEMP/vnu.jar"
-          if command -v sha256sum >/dev/null 2>&1; then
-            echo "$VNU_SHA256  $RUNNER_TEMP/vnu.jar" | sha256sum -c -
-          else
-            echo "$VNU_SHA256  $RUNNER_TEMP/vnu.jar" | shasum -a 256 -c -
-          fi
+          export VNU_JAR="$RUNNER_TEMP/vnu.jar"
+          make fetch-vnu
           echo "VNU_JAR=$RUNNER_TEMP/vnu.jar" >> "$GITHUB_ENV"
       - uses: actions/setup-java@6a0805fcefea3d4657a47ac4c165951e33482018 # v4.2.2
         with:
@@ -71,6 +68,16 @@ jobs:
           # VNU gate's JVM drifts between runs (and from the local JRE) with no
           # commit here. Bump deliberately, like the runner labels above.
           java-version: "21.0.5+11"
+      # Bun's global install cache, keyed on the lockfile: a cold
+      # `bun install` re-downloads every tarball on every run; the frozen
+      # lockfile is the exact input, so a lockfile change misses once and
+      # re-saves. setup-bun above already restored the bun binary itself.
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run validate
