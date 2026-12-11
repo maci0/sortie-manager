@@ -1,0 +1,59 @@
+import { afterAll, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { startServer } from "../src/server.ts";
+import { parseSchema, sortieJSON } from "../src/sortie.ts";
+
+const fake = join(import.meta.dir, "fixtures", "fake-sortie");
+chmodSync(fake, 0o755);
+const scratch = join(import.meta.dir, "..", ".scratch", "server-clock");
+mkdirSync(scratch, { recursive: true });
+// A counting wrapper around the fake: every sortie call's argv lands in the log.
+const log = join(scratch, "calls.log");
+writeFileSync(log, "");
+const wrapper = join(scratch, "fake-sortie-counting");
+writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${fake}" "$@"\n`, { mode: 0o755 });
+
+// The server's cache clock: a test-held instant the server reads as "now", in ms.
+let nowMs = Date.parse("2026-12-11T13:40:00Z");
+const cfg = {
+  port: 0,
+  sortie: wrapper,
+  intervalS: 2,
+  profilesDir: join(scratch, "profiles"),
+  now: () => nowMs,
+};
+const schemaDoc = await sortieJSON(cfg, ["schema"]);
+if (!schemaDoc.ok) throw new Error(schemaDoc.message);
+const schema = parseSchema(schemaDoc.data);
+const token = "test-token";
+// Port 0 picks a free port; the Host allow-list is built from cfg.port, so rebind it.
+const probe = startServer(cfg, schema, token);
+const port = probe.port;
+if (port === undefined) throw new Error("test server has no port");
+await probe.stop(true);
+const server = startServer({ ...cfg, port }, schema, token);
+afterAll(() => server.stop(true));
+
+const base = `http://127.0.0.1:${port}`;
+const authed = { cookie: `sortie_manager=${token}` };
+const journalProbes = () =>
+  (existsSync(log) ? readFileSync(log, "utf8").split("\n") : []).filter((l) => l.includes("@@journal")).length;
+
+test("journal and scrape caches expire on the injected clock, not the wall clock", async () => {
+  const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
+  expect((await gauntlet()).status).toBe(200);
+  const first = journalProbes();
+  expect(first).toBeGreaterThan(0);
+
+  // 1 ms of simulated time later the 45 s journal cache still holds: no new probe.
+  nowMs += 1;
+  expect((await gauntlet()).status).toBe(200);
+  expect(journalProbes()).toBe(first);
+
+  // Past the TTL on the simulated clock, the journal is probed again even though
+  // almost no wall-clock time passed.
+  nowMs += 46_000;
+  expect((await gauntlet()).status).toBe(200);
+  expect(journalProbes()).toBe(first + 1);
+});

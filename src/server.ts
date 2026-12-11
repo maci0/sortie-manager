@@ -211,6 +211,7 @@ function componentsScript(id: string, check: boolean): string {
 }
 
 export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
+  const now = cfg.now ?? Date.now;
   const collectors = new Map<string, Collector>();
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
 
@@ -233,21 +234,21 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
 
   /** Drops expired cache entries, so machines that left the fleet do not accumulate for the server's lifetime. */
   function pruneExpired<K>(cache: Map<K, { at: number }>, ttlMs: number): void {
-    const now = Date.now();
-    for (const [k, v] of cache) if (now - v.at >= ttlMs) cache.delete(k);
+    const t = now();
+    for (const [k, v] of cache) if (t - v.at >= ttlMs) cache.delete(k);
   }
 
   /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
   function journal(id: string): Promise<RunStats | { error: string }> {
     const hit = journals.get(id);
-    if (hit && Date.now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
+    if (hit && now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
     pruneExpired(journals, JOURNAL_TTL_MS);
     const answer = (async () => {
       const { out, err, code } = await sshProbe(id, journalScript(id));
       const stats = parseJournal(out);
       return stats ?? { error: err.trim().split("\n").at(-1) || `journal probe exited ${code}` };
     })();
-    journals.set(id, { at: Date.now(), answer });
+    journals.set(id, { at: now(), answer });
     return answer;
   }
   type Scrape = { ok: true; text: string } | { ok: false; error: string };
@@ -258,8 +259,8 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
   /** One machine's gauntlet Prometheus page over `sortie ssh`; concurrent and recent asks share one call. */
   function scrape(id: string): Promise<Scrape> {
     const hit = scrapes.get(id);
-    if (hit && Date.now() - hit.at < SCRAPE_TTL_MS) return hit.answer;
-    const at = Date.now();
+    if (hit && now() - hit.at < SCRAPE_TTL_MS) return hit.answer;
+    const at = now();
     pruneExpired(scrapes, SCRAPE_TTL_MS);
     for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
     const answer = (async (): Promise<Scrape> => {
@@ -278,7 +279,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
 
   let lsCache: { at: number; answer: Promise<SortieResult> } | null = null;
   function lsCached(): Promise<SortieResult> {
-    if (!lsCache || Date.now() - lsCache.at >= LS_TTL_MS) lsCache = { at: Date.now(), answer: sortieJSON(cfg, ["ls"]) };
+    if (!lsCache || now() - lsCache.at >= LS_TTL_MS) lsCache = { at: now(), answer: sortieJSON(cfg, ["ls"]) };
     return lsCache.answer;
   }
 

@@ -13,6 +13,8 @@ export type Config = {
   sortie: string;
   /** Seconds between telemetry samples on each watched machine. */
   intervalS: number;
+  /** Millisecond clock for cache lifetimes and token-rate readings; the wall clock unless a test drives it. */
+  now?: () => number;
   /** Custom profile script directory. */
   profilesDir: string;
 };

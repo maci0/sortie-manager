@@ -53,7 +53,7 @@ test("fleet aggregate sums machines and keeps unmeasured lines null", () => {
 // The journal script runs in the machine's login shell; here bash, with HOME as the machine's home.
 async function probeJournal(lines: string[], envFile: string | null) {
   const id = "20261211-122115";
-  const home = join(import.meta.dir, "..", ".scratch", `journal-home-${Bun.randomUUIDv7()}`);
+  const home = join(import.meta.dir, "..", ".scratch", "journal-home");
   const runs = join(home, ".local", "state", "gauntlet", "runs", "2026-12-11");
   mkdirSync(runs, { recursive: true });
   mkdirSync(join(home, ".sortie", id), { recursive: true });

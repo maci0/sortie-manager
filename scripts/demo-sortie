@@ -2,6 +2,8 @@
 # Synthetic sortie fleet for screenshots and demos:
 #   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
 # DEMO_FLEET_SIZE=200 generates 200 machines with mixed backends, profiles and states.
+# DEMO_NOW=<epoch seconds> pins every timestamp; DEMO_SEED=<n> seeds the telemetry
+# jitter (bash RANDOM), so a pinned demo replays byte-for-byte. Unset, both stay live.
 # Names, numbers, commits, telemetry, journals and metrics are synthetic.
 set -euo pipefail
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
@@ -14,7 +16,13 @@ states=(running running running running running running)
 profiles=(gauntlet gauntlet gauntlet gauntlet gauntlet gauntlet)
 hosts=("" "" "" "" build-01.example.net build-01.example.net)
 reviews=40
-now=$(date -u +%s)
+# A pinned clock and seed make the whole fleet byte-for-byte; unset stays live.
+now=${DEMO_NOW:-$(date -u +%s)}
+[[ $now =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_NOW must be epoch seconds" >&2; exit 2; }
+if [[ -n ${DEMO_SEED:-} ]]; then
+  [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_SEED must be a non-negative integer" >&2; exit 2; }
+  RANDOM=$DEMO_SEED
+fi
 
 size=${DEMO_FLEET_SIZE:-6}
 [[ $size =~ ^[0-9]+$ ]] && ((size >= 1 && size <= 1000)) || { echo "demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000" >&2; exit 2; }

@@ -86,7 +86,7 @@ test("token readings: a failed scrape forgets them, a scrape that finished late 
 // The scrape script runs in the machine's login shell; here bash, with HOME as the machine's home.
 async function runScrape(envFile: string | null): Promise<{ code: number; out: string }> {
   const id = "20261211-122115";
-  const home = join(import.meta.dir, "..", ".scratch", `scrape-home-${Bun.randomUUIDv7()}`);
+  const home = join(import.meta.dir, "..", ".scratch", "scrape-home");
   mkdirSync(join(home, ".sortie", id), { recursive: true });
   if (envFile !== null) writeFileSync(join(home, ".sortie", id, "env"), envFile);
   const p = Bun.spawn(["bash", "-c", scrapeScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
