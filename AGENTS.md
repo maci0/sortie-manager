@@ -19,6 +19,7 @@ Browser cockpit for sortie. The Bun server (`src/`) wraps `sortie -o json` and b
 - `web/app.ts`: page logic; `web/presets.ts`: launch preset storage and validation; `web/term.ts`: dock of terminal and desktop tabs; `web/desktop.ts`: noVNC desktop view; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
 - `web/alerts.ts`: fleet change diff, Activity strip, toasts, notifications, title count.
 - `tests/`: `bun test`; `tests/fixtures/fake-sortie` stands in for sortie.
+- `docs/THREAT_MODEL.md`: living threat model (entry points, boundaries, mitigations with file references). Update it when routes or controls change; `SECURITY.md` states only claims the code backs.
 
 ## Gates
 

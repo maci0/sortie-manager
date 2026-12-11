@@ -4,7 +4,7 @@ Manage every borrowed [sortie](https://github.com/maci0/sortie) machine from one
 
 ![Full graphics: fleet, topology, live telemetry](docs/full.png)
 
-With the sortie CLI, six gauntlet VMs mean six terminals, `watch sortie ls` and `sortie ssh ID top` per machine. sortie-manager runs locally and talks only to `sortie -o json`. One screen shows the fleet, topology, live CPU, memory, network, disk and pressure readings, profile panels and terminals. Each watched machine streams `/proc` over one `sortie ssh` connection without an agent.
+With the sortie CLI, six gauntlet VMs mean six terminals, `watch sortie ls` and `sortie ssh ID top` per machine. sortie-manager runs locally and talks to the `sortie` CLI with server-built argv (`sortie -o json` for fleet state, `sortie ssh` as its only path to machines). One screen shows the fleet, topology, live CPU, memory, network, disk and pressure readings, profile panels and terminals. Each watched machine streams `/proc` over one `sortie ssh` connection without an agent.
 
 ## Run it
 
@@ -20,7 +20,7 @@ sortie-manager: sortie 0.15.1+dirty, profiles bench, gauntlet, geekbench, k0s, n
 open http://127.0.0.1:7777/login?t=<token>
 ```
 
-Open the printed link. The token changes each start. Every route can open a remote shell, so the server binds only 127.0.0.1, rejects other Host headers, rejects cross-origin writes and WebSockets, and requires the session cookie on `/api`, `/ws` and `/novnc` (`/metrics` is the exception: Host check only, read-only counts). See [SECURITY.md](SECURITY.md) and the [threat model](docs/THREAT_MODEL.md).
+Open the printed link. The token changes each start and is a bearer credential for the whole fleet: anyone who holds it can open a remote shell. Every route can open a remote shell, so the server binds only 127.0.0.1, rejects other `Host` headers on every route, rejects other `Origin` headers on writes and WebSockets, and requires the session cookie on `/api`, `/ws` and `/novnc` (`/metrics` is the exception: `Host` check only, no token, read-only counts). See [SECURITY.md](SECURITY.md) and the [threat model](docs/THREAT_MODEL.md).
 
 ## What it does
 

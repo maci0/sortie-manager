@@ -2,8 +2,8 @@
 
 sortie-manager is a single-operator, loopback-only web app. It binds
 `127.0.0.1` only, requires a per-start session token for `/api/*`, `/ws/*`,
-and `/novnc/*`, and checks Host (and Origin for writes and WebSockets) on
-those routes. `GET /metrics` requires no cookie (Host check only) and is
+and `/novnc/*`, and checks Host on every route (and Origin for writes and
+WebSockets). `GET /metrics` requires no cookie (Host check only) and is
 read-only counts. See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the
 risk-ranked model, entry points, and known gaps; this file makes no claim
 beyond that document.
@@ -14,10 +14,30 @@ machine in the fleet. Treat the printed login link and the
 the port beyond loopback (for example, forward it yourself over SSH if you
 need remote access).
 
-## Reporting
+## Reporting a vulnerability
 
-No disclosure address or process is published in this repository. Do not
-invent one from this file; report vulnerabilities through whatever channel
-you received this code, and expect the fix to land as a normal change.
-Supported versions: only the current release in `package.json` (0.3.0) is
-known to receive fixes; no support window is promised.
+This repository names no security contact, disclosure address, or
+response timeline. Do not invent one from this file: report a suspected
+vulnerability to whoever operates your checkout (the maintainer who gave
+it to you), through a channel they already use with you. Nothing in this
+repository automates intake, triage, or announcing fixes.
+
+## Supported versions
+
+Only the current release line is supported. `package.json` carries the
+running version (0.3.0 at last review); older checkouts get fixes only by
+moving to a current release. There is no backport promise.
+
+## Claims, checked
+
+- "Binds 127.0.0.1 only" — `src/config.ts` `BIND_HOST`, `src/server.ts`
+  `Bun.serve`. No other listener exists in this repo.
+- "Rejects other Host and Origin headers" — `Host` on every route
+  including `/login` and `/metrics`; `Origin` only where a request acts
+  (non-GET `/api`, all `/ws`). Read-only GETs under `/api` do not check
+  `Origin`. See the threat model, T2.
+- "Token changes each start" — 32 random bytes per process start,
+  compared in constant time, set as `HttpOnly; SameSite=Strict`.
+- No audit log, no rate limiting, no per-user authorisation: one token
+  authorises everything, and acting routes leave no record. These are
+  named gaps in `docs/THREAT_MODEL.md`, not features.
