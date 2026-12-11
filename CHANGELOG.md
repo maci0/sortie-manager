@@ -178,6 +178,26 @@ also change this file in the same commit (enforced by
   the noble apt pin (`0.10.0-2`, gone once its pocket rotates) on Linux and
   a floating Homebrew install on macOS, so both legs lint the same version
   and neither can break with no commit here.
+- Identical unkeyed `POST /api/launch` calls in flight now coalesce to one
+  run instead of provisioning a second fleet (double submit, two tabs); a
+  later identical call after it settles is a deliberate new launch. Keyed
+  launches are unchanged.
+- Desktop streams apply backpressure (`wsDesktopSend`): a socket that stops
+  draining pauses the VNC pipe read and is torn down after 30 s instead of
+  silently dropping frames; a telemetry subscriber whose send fails is now
+  closed and dropped instead of pinning its collector.
+- Disabled controls and stale fields now say why: bulk and machine actions
+  name the ticked/running precondition in their title, the attach hint is
+  described to assistive tech only while shown, empty fleet/dashboard
+  states explain themselves, and selection honors `prefers-reduced-motion`
+  (instant, not smooth, scroll).
+- The merged `/metrics` page drops a sample whose `machine`/`repo` rename
+  to `exported_*` collides with a label the page already carries, instead
+  of rendering the label twice and voiding the whole scrape.
+- `AGENTS.md` gate text now names `bun audit` in `bun run check`, the
+  `CHANGELOG.md`/`docs/provenance.md` same-commit rules, the POSIX-`sh`
+  remote-script constraint, and the vendored web assets; redacted
+  remote/log text is marked display-only (never parse it back).
 
 ## [0.4.0] - 2026-12-11
 
