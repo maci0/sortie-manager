@@ -40,7 +40,7 @@ Open the printed link. The token changes on every start; the server listens on 1
     - job_name: sortie
       static_configs: [{ targets: ["127.0.0.1:7777"] }]
   ```
-- **Telemetry.** CPU busy, iowait and steal, per-core load, memory and swap, network and disk throughput, PSI pressure, load, context switches, TCP sockets, filesystems, busiest processes, interfaces, kernel and OS. A missing reading shows `n/a`, never a zero.
+- **Telemetry.** CPU busy, iowait and steal, per-core load, memory and swap, network and disk throughput, disk busy time, packet errors and drops, OOM kills, PSI pressure, load, context switches, TCP sockets, filesystems, busiest processes, interfaces, kernel and OS. A missing reading shows `n/a`, never a zero.
 - **Terminals.** Attach to the run, follow its log, open a shell, or watch a launch, in tabs.
 - **Launch.** A form over `sortie run --detach` (sortie 0.17 on; `sortie up --detach` on 0.15 and 0.16, picked from `sortie schema`) with backend, profile, env file, image and arguments; it can attach when the machine starts. Save the whole form as a named preset, or set Machines (up to 20) to launch that many copies of one spec, four at a time, each failure named.
 - **Profile panels.** gauntlet: commits and uncommitted work on the machine, running agents, Pull work. k0s: kubelet health and processes. nomad: client health, servers, allocations. bench and geekbench: the result JSON. blender: render progress. Script profiles: exit status and run log.

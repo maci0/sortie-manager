@@ -6,6 +6,19 @@
 
 /** Rows of `ps` kept per sample. */
 const TOP_PROCESSES = 8;
+/** `df` and `ps` run on every Nth sample: both fork, `ps` walks every /proc/<pid>, and neither changes fast. */
+const SLOW_EVERY = 5;
+/** Read each sample, in section order; the PSI files come last because a kernel with PSI off fails the read. */
+const PROC_FILES = ["uptime", "loadavg", "stat", "meminfo", "vmstat", "net/dev", "diskstats", "net/sockstat", "pressure/cpu", "pressure/memory", "pressure/io"].map((f) => `/proc/${f}`);
+/** Names each file's section (`net/dev` is `netdev`, `pressure/cpu` is `psi_cpu`) and keeps only the lines parsed below. */
+const PROC_FILTER = [
+  'FNR==1{s=FILENAME; sub("^/proc/(net/)?","",s); sub("^pressure/","psi_",s); sub("^dev$","netdev",s); print "@@" s}',
+  's=="stat"&&!/^(cpu|ctxt )/{next}',
+  's=="meminfo"&&!/^(MemTotal|MemAvailable|Cached|SwapTotal|SwapFree):/{next}',
+  's=="vmstat"&&!/^oom_kill /{next}',
+  "{print}",
+].join(" ");
+const MS_PER_S = 1000;
 const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 /** df types that are not storage the workload fills. */
 const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "proc", "sysfs", "overlay", "efivarfs", "ramfs"]);
@@ -19,18 +32,14 @@ export function collectorScript(intervalS: number): string {
   if (!Number.isInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
   return [
     "echo @@info; uname -srm; hostname; nproc; grep -m1 'model name' /proc/cpuinfo; grep -m1 '^PRETTY_NAME=' /etc/os-release; echo @@end;",
-    "while :; do",
-    "echo @@uptime; cat /proc/uptime;",
-    "echo @@loadavg; cat /proc/loadavg;",
-    "echo @@stat; cat /proc/stat;",
-    "echo @@meminfo; cat /proc/meminfo;",
-    "echo @@netdev; cat /proc/net/dev;",
-    "echo @@diskstats; cat /proc/diskstats;",
-    "echo @@sockstat; cat /proc/net/sockstat 2>/dev/null;",
-    "for p in cpu memory io; do echo @@psi_$p; cat /proc/pressure/$p 2>/dev/null; done;",
-    "echo @@df; df -kPT 2>/dev/null;",
-    `echo @@ps; ps -eo pid,pcpu,pmem,etimes,comm --sort=-pcpu 2>/dev/null | head -n ${TOP_PROCESSES + 1};`,
-    `echo @@end; sleep ${intervalS}; done`,
+    // Only files this kernel has: PSI and sockstat can be absent, and awk stops at an unreadable operand.
+    `set --; for f in ${PROC_FILES.join(" ")}; do [ -r $f ] && set -- "$@" $f; done;`,
+    "n=0; while :; do",
+    // One awk per sample reads every /proc file and drops the lines parseSample never reads.
+    `awk '${PROC_FILTER}' "$@" 2>/dev/null;`,
+    `if [ $((n % ${SLOW_EVERY})) -eq 0 ]; then echo @@df; df -kPT 2>/dev/null;`,
+    `echo @@ps; ps -eo pid,pcpu,pmem,etimes,comm --sort=-pcpu 2>/dev/null | head -n ${TOP_PROCESSES + 1}; fi;`,
+    `n=$((n + 1)); echo @@end; sleep ${intervalS}; done`,
   ].join(" ");
 }
 
@@ -87,8 +96,10 @@ export type Sample = {
   cores: CpuTimes[];
   ctxt: number;
   mem: Record<string, number>;
-  net: Map<string, { rx: number; tx: number }>;
-  disk: Map<string, { read: number; written: number }>;
+  oomKills: number | null;
+  /** `bad` is errors plus drops, both directions. */
+  net: Map<string, { rx: number; tx: number; bad: number }>;
+  disk: Map<string, { read: number; written: number; busyMs: number }>;
   tcpInUse: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
@@ -108,7 +119,8 @@ function psiAvg10(lines: string[] | undefined, kind: "some" | "full"): number | 
   return m ? Number(m[1]) : null;
 }
 
-export function parseSample(s: Sections): Sample | null {
+/** `prev` supplies the filesystems and processes on the samples that skip `df` and `ps`. */
+export function parseSample(s: Sections, prev: Sample | null): Sample | null {
   const up = s.get("uptime")?.[0];
   const load = s.get("loadavg")?.[0]?.split(/\s+/);
   if (!up || !load || load.length < 4) return null;
@@ -122,6 +134,7 @@ export function parseSample(s: Sections): Sample | null {
     cores: [],
     ctxt: 0,
     mem: {},
+    oomKills: null,
     net: new Map(),
     disk: new Map(),
     tcpInUse: null,
@@ -130,9 +143,11 @@ export function parseSample(s: Sections): Sample | null {
       memory: psiAvg10(s.get("psi_memory"), "some"),
       io: psiAvg10(s.get("psi_io"), "some"),
     },
-    fs: [],
-    top: [],
+    fs: s.has("df") ? [] : (prev?.fs ?? []),
+    top: s.has("ps") ? [] : (prev?.top ?? []),
   };
+  const oom = s.get("vmstat")?.find((l) => l.startsWith("oom_kill "));
+  if (oom) sample.oomKills = Number(oom.split(" ")[1]);
   for (const line of s.get("stat") ?? []) {
     const f = line.split(/\s+/);
     if (f[0] === "cpu") sample.cpu = cpuTimes(f.slice(1));
@@ -147,13 +162,13 @@ export function parseSample(s: Sections): Sample | null {
     const m = line.match(/^\s*([^:\s]+):\s*(.*)$/);
     if (!m?.[1] || !m[2] || m[1] === "lo") continue;
     const f = m[2].trim().split(/\s+/).map(Number);
-    sample.net.set(m[1], { rx: f[0] ?? 0, tx: f[8] ?? 0 });
+    sample.net.set(m[1], { rx: f[0] ?? 0, tx: f[8] ?? 0, bad: (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0) });
   }
   for (const line of s.get("diskstats") ?? []) {
     const f = line.trim().split(/\s+/);
     const name = f[2] ?? "";
     if (!name || VIRTUAL_DISK.test(name) || PARTITION.test(name)) continue;
-    sample.disk.set(name, { read: Number(f[5]) * SECTOR_BYTES, written: Number(f[9]) * SECTOR_BYTES });
+    sample.disk.set(name, { read: Number(f[5]) * SECTOR_BYTES, written: Number(f[9]) * SECTOR_BYTES, busyMs: Number(f[12]) });
   }
   const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)/);
   if (tcp) sample.tcpInUse = Number(tcp[1]);
@@ -193,6 +208,12 @@ export type Metrics = {
   ifaces: { name: string; rxBps: number | null; txBps: number | null }[];
   diskReadBps: number | null;
   diskWriteBps: number | null;
+  /** Busiest disk's share of the window spent with I/O in flight. */
+  diskBusyPct: number | null;
+  /** Packets lost to errors or drops per second, all interfaces. */
+  netBadPerS: number | null;
+  /** OOM kills since boot. */
+  oomKills: number | null;
   tcpInUse: number | null;
   psi: Record<string, number | null>;
   fs: Sample["fs"];
@@ -222,9 +243,11 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     rxBps: rate(v.rx, prev?.net.get(name)?.rx, dt),
     txBps: rate(v.tx, prev?.net.get(name)?.tx, dt),
   }));
+  const bad = [...cur.net].map(([name, v]) => rate(v.bad, prev?.net.get(name)?.bad, dt));
   const disks = [...cur.disk].map(([name, v]) => ({
     r: rate(v.read, prev?.disk.get(name)?.read, dt),
     w: rate(v.written, prev?.disk.get(name)?.written, dt),
+    busy: rate(v.busyMs, prev?.disk.get(name)?.busyMs, dt),
   }));
   const m = cur.mem;
   const total = m.MemTotal ?? null;
@@ -251,6 +274,9 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     ifaces,
     diskReadBps: prev ? sum(disks.map((x) => x.r)) : null,
     diskWriteBps: prev ? sum(disks.map((x) => x.w)) : null,
+    diskBusyPct: prev && disks.length && disks.every((x) => x.busy !== null) ? Math.min(100, Math.max(...disks.map((x) => x.busy ?? 0)) / MS_PER_S * 100) : null,
+    netBadPerS: prev ? sum(bad) : null,
+    oomKills: cur.oomKills,
     tcpInUse: cur.tcpInUse,
     psi: cur.psi,
     fs: cur.fs,

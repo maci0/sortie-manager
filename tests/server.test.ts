@@ -128,6 +128,6 @@ test("launch copies run the validated spec detached N times and report each resu
   const ok = await post({ spec: { dir, profile: "shell" }, count: 3 });
   expect(ok.status).toBe(200);
   expect(((await ok.json()) as { results: unknown[] }).results).toEqual(Array(3).fill({ ok: true, data: { id: "20261212-000000", cwd: dir, detached: true } }));
-  const failed = (await (await post({ spec: { dir, message: "fail" }, count: 2 })).json()) as { results: unknown[] };
+  const failed = (await (await post({ spec: { dir, profile: "shell", message: "fail" }, count: 2 })).json()) as { results: unknown[] };
   expect(failed.results).toEqual(Array(2).fill({ ok: false, kind: "internal", message: "backend refused the machine", exitCode: 1 }));
 });

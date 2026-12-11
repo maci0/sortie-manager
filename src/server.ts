@@ -134,7 +134,7 @@ class Collector {
             this.send({ t: "info", info });
             continue;
           }
-          const sample = parseSample(f);
+          const sample = parseSample(f, this.prev);
           if (!sample) continue;
           this.last = toMetrics(sample, this.prev);
           this.prev = sample;

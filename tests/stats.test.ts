@@ -63,7 +63,7 @@ test("frames split on @@end and keep a partial tail for the next read", () => {
 });
 
 test("first sample has no rates; the second has them from counter deltas", () => {
-  const [a, b] = splitFrames(first + second).frames.map(parseSample);
+  const [a, b] = splitFrames(first + second).frames.map((f) => parseSample(f, null));
   const m0 = toMetrics(a!, null);
   expect(m0.cpuPct).toBeNull();
   expect(m0.netRxBps).toBeNull();
@@ -87,7 +87,7 @@ test("first sample has no rates; the second has them from counter deltas", () =>
 });
 
 test("a counter that went backwards reports no rate instead of a negative one", () => {
-  const [a, b] = splitFrames(second + first.replace("100.00 9000", "104.00 9000")).frames.map(parseSample);
+  const [a, b] = splitFrames(second + first.replace("100.00 9000", "104.00 9000")).frames.map((f) => parseSample(f, null));
   const m = toMetrics(b!, a!);
   expect(m.netRxBps).toBeNull();
   expect(m.cpuPct).toBeNull();
@@ -103,3 +103,47 @@ test("collector script refuses a non-integer interval", () => {
   expect(() => collectorScript(1.5)).toThrow();
   expect(collectorScript(2)).toContain("sleep 2");
 });
+
+test("new readings: disk busy, packet loss and OOM kills", () => {
+  const withOom = (s: string, busyMs: number, drop: number) =>
+    s.replace("@@netdev", "@@vmstat\noom_kill 3\n@@netdev").replace(/(vda .*) 0 30 40/, `$1 0 ${busyMs} 40`).replace(/(enp0s3:\d+\s+\d+\s+0\s+)0/, `$1${drop}`);
+  const [a, b] = splitFrames(withOom(first, 30, 0) + withOom(second, 1030, 8)).frames.map((f) => parseSample(f, null));
+  expect(toMetrics(a!, null).diskBusyPct).toBeNull();
+  const m = toMetrics(b!, a!);
+  expect(m.diskBusyPct).toBeCloseTo(50); // 1000 ms of I/O in a 2 s window
+  expect(m.netBadPerS).toBe(4);
+  expect(m.oomKills).toBe(3);
+  expect(toMetrics(parseSample(splitFrames(first).frames[0]!, null)!, null).oomKills).toBeNull(); // no vmstat section
+});
+
+// The real script against this computer's /proc, in both login shells a machine may have.
+for (const shell of ["bash", "zsh"].filter((s) => Bun.which(s))) {
+  test(`collector under ${shell}: one awk per sample, df and ps only on the slow samples`, async () => {
+    const proc = Bun.spawn([shell, "-c", collectorScript(1)], { stdout: "pipe", stderr: "pipe" });
+    let buf = "";
+    const frames = [];
+    for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
+      const r = splitFrames(buf + chunk);
+      buf = r.rest;
+      frames.push(...r.frames);
+      if (frames.length >= 3) break;
+    }
+    proc.kill();
+    expect(await new Response(proc.stderr).text()).toBe("");
+    const [info, f1, f2] = frames;
+    expect(parseInfo(info!)?.cpus).toBeGreaterThan(0);
+    expect(f1!.get("stat")!.every((l) => /^(cpu|ctxt )/.test(l))).toBe(true);
+    expect(f1!.get("meminfo")!.length).toBe(5);
+    expect(f1!.has("df") && f1!.has("ps")).toBe(true);
+    expect(f2!.has("df") || f2!.has("ps")).toBe(false);
+    const a = parseSample(f1!, null)!;
+    const b = parseSample(f2!, a)!;
+    expect(b.fs).toBe(a.fs);
+    expect(b.top.length).toBeGreaterThan(0);
+    const m = toMetrics(b, a);
+    expect(m.cpuPct).not.toBeNull();
+    expect(m.memTotalKiB).toBeGreaterThan(0);
+    expect(m.netRxBps).not.toBeNull();
+    expect(m.oomKills).not.toBeNull();
+  }, 10_000);
+}

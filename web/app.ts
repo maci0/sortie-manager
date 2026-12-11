@@ -71,6 +71,9 @@ type Metrics = {
   ifaces: { name: string; rxBps: number | null; txBps: number | null }[];
   diskReadBps: number | null;
   diskWriteBps: number | null;
+  diskBusyPct: number | null;
+  netBadPerS: number | null;
+  oomKills: number | null;
   tcpInUse: number | null;
   psi: Record<string, number | null>;
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
@@ -783,6 +786,9 @@ function renderMetrics(m: Metrics) {
     ["CPU pressure", m.psi.cpu === null || m.psi.cpu === undefined ? na : `${m.psi.cpu}% (10s)`],
     ["Memory pressure", m.psi.memory === null || m.psi.memory === undefined ? na : `${m.psi.memory}% (10s)`],
     ["I/O pressure", m.psi.io === null || m.psi.io === undefined ? na : `${m.psi.io}% (10s)`],
+    ["Disk busy", pct(m.diskBusyPct)],
+    ["Packet errors and drops", m.netBadPerS === null ? na : `${Math.round(m.netBadPerS)}/s`],
+    ["OOM kills", m.oomKills === null ? na : `${m.oomKills} since boot`],
     ["Uptime", duration(m.uptimeS)],
   ];
   $("pressure").replaceChildren(...pressure.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));

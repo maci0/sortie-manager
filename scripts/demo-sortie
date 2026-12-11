@@ -70,8 +70,9 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
     printf '@@uptime\n%s 1000.0\n@@loadavg\n%s.%02d 5.10 4.80 6/412 9999\n' $((5400 + t)) $((4 + n % 3)) $((RANDOM % 100))
     printf '@@stat\ncpu %s 0 0 %s %s 0 0 0\n%sctxt %s\n' "$su" "$si" "$sw" "$stat" $((t * 21000))
     printf '@@meminfo\nMemTotal: 32871424 kB\nMemAvailable: %s kB\nCached: 9123456 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' $((14000000 - n * 900000 - RANDOM % 200000))
+    printf '@@vmstat\noom_kill %s\n' $((n % 7 == 3))
     printf '@@netdev\nInter-|   Receive\n face |bytes\n  ens4: %s 0 0 0 0 0 0 0 %s 0 0 0 0 0 0 0\n' "$rx" "$tx"
-    printf '@@diskstats\n   8       0 sda 100 0 %s 0 100 0 %s 0 0 0 0\n' "$rd" "$wr"
+    printf '@@diskstats\n   8       0 sda 100 0 %s 0 100 0 %s 0 0 %s 0\n' "$rd" "$wr" $((t * 180))
     printf '@@sockstat\nTCP: inuse %s orphan 0 tw 3 alloc 40 mem 2\n' $((30 + RANDOM % 8))
     printf '@@psi_cpu\nsome avg10=%s.%02d avg60=9.00 avg300=8.00 total=1\n@@psi_memory\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=1\n@@psi_io\nsome avg10=1.%02d avg60=1.00 avg300=1.00 total=1\n' $((8 + RANDOM % 6)) $((RANDOM % 100)) $((RANDOM % 100))
     printf '@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 101430960 %s 0 0%% /\n/dev/sdb ext4 206292664 81234567 0 0%% /workspace\n' $((41000000 + n * 3000000))
