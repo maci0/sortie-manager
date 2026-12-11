@@ -9,6 +9,7 @@ Browser cockpit for sortie. Bun server (`src/`) over `sortie -o json`; page (`we
 - `src/stats.ts`: telemetry collector script, `/proc` parser, rates.
 - `src/probes.ts`: per-profile probe scripts and cards.
 - `src/gauntlet.ts`: gauntlet run journal script, per-machine stats and fleet totals (`/api/gauntlet`).
+- `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge (`/metrics`), live token rate.
 - `src/launch.ts`: launch form validation to `sortie up` argv.
 - `src/profiles.ts`: custom profile scripts.
 - `web/app.ts`: page logic; `web/term.ts`: terminal dock; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
@@ -21,7 +22,7 @@ Browser cockpit for sortie. Bun server (`src/`) over `sortie -o json`; page (`we
 
 ## Rules
 
-- The server binds 127.0.0.1 only and checks Host, Origin (for writes and WebSockets) and the session cookie on every `/api` and `/ws` route.
+- The server binds 127.0.0.1 only and checks Host, Origin (for writes and WebSockets) and the session cookie on every `/api` and `/ws` route. `/metrics` checks Host only, so Prometheus can scrape it: keep it read-only counts.
 - Values spliced into a remote command are validated first (`SESSION_ID`); everything else is an argv element.
 - Missing telemetry is `null` end to end and `n/a` on screen.
 - Both renderers implement `TopologyView` and `ScopeView` (`web/viz/model.ts`): a visual change lands in both.

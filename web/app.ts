@@ -131,7 +131,9 @@ let statsWS: WebSocket | null = null;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
 let netPeak = NET_FLOOR_BPS;
 /** Last gauntlet journal answer per running gauntlet machine. */
-let runs: Record<string, RunStats | { error: string }> = {};
+/** `live`: tokens per second from gauntlet's Prometheus counter, null until two scrapes a minute apart (or a gauntlet without the endpoint). */
+type Run = RunStats & { live: number | null };
+let runs: Record<string, Run | { error: string }> = {};
 const hist = {
   cpu: [] as (number | null)[],
   iowait: [] as (number | null)[],
@@ -266,7 +268,7 @@ function renderFleet() {
 // ---- gauntlet across the fleet: from each machine's run journal, finished reviews only ----
 function tokRate(id: string): number | null {
   const r = runs[id];
-  return r && !("error" in r) ? r.tokPerS : null;
+  return r && !("error" in r) ? (r.live ?? r.tokPerS) : null;
 }
 
 function tok(n: number): string {
@@ -278,7 +280,7 @@ async function refreshGauntlet() {
   const box = $("totals");
   box.hidden = ids.length === 0;
   if (!ids.length) return;
-  let r: { machines: Record<string, RunStats | { error: string }>; fleet: FleetStats };
+  let r: { machines: Record<string, Run | { error: string }>; fleet: FleetStats & { live: number | null } };
   try {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
@@ -287,9 +289,9 @@ async function refreshGauntlet() {
   }
   runs = r.machines;
   const f = r.fleet;
-  $("totals-rate").textContent = tok(f.tokPerS);
+  $("totals-rate").textContent = tok(f.live ?? f.tokPerS);
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
-  setStatus("totals-note", failedMachines.length ? `${failedMachines.length} of ${ids.length} machines did not answer; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; rates count reviews that finished in the last 10 minutes`, failedMachines.length ? "bad" : "");
+  setStatus("totals-note", failedMachines.length ? `${failedMachines.length} of ${ids.length} machines did not answer; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`, failedMachines.length ? "bad" : "");
   const rows: [string, string][] = [
     ["Tokens", `${tok(f.tokens)}, ${f.tokens ? Math.round((100 * f.thinking) / f.tokens) : 0}% thinking`],
     ["Reviews", `${f.reviews} done: ${f.ok} ok, ${f.failed} failed, ${f.timeouts} timed out, ${f.skipped} skipped`],
@@ -317,7 +319,7 @@ function renderRunCard() {
   }
   const rows: [string, string][] = [
     ["Started", r.started ? `${new Date(r.started).toLocaleString()} (${age(r.started)})` : "no run yet"],
-    ["Throughput", `${tok(r.tokPerS)} tok/s, ${r.tokPerAgentS === null ? na : `${tok(r.tokPerAgentS)} tok/s per agent`}`],
+    ["Throughput", `${r.live === null ? `${tok(r.tokPerS)} tok/s over reviews finished in 10 minutes` : `${tok(r.live)} tok/s live`}, ${r.tokPerAgentS === null ? na : `${tok(r.tokPerAgentS)} tok/s per agent`}`],
     ["Tokens", `${tok(r.tokens)}, ${tok(r.thinking)} thinking`],
     ["Reviews", `${r.reviews} done (${r.ok} ok, ${r.failed} failed, ${r.timeouts} timed out), ${r.inFlight} in flight`],
     ["Lines", r.linesAdded === null ? na : `+${r.linesAdded} / -${r.linesRemoved ?? 0}`],

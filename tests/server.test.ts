@@ -75,10 +75,21 @@ test("gauntlet totals cover the machines that answered and name the ones that di
   const down = "20261211-130000";
   const r = await fetch(`${base}/api/gauntlet?ids=${ok},${down}`, { headers: authed });
   expect(r.status).toBe(200);
-  const body = (await r.json()) as { machines: Record<string, { tokens?: number; error?: string }>; fleet: { machines: number; tokens: number; tokPerS: number } };
+  const body = (await r.json()) as { machines: Record<string, { tokens?: number; error?: string }>; fleet: { machines: number; tokens: number; tokPerS: number; live: number | null } };
   expect(body.machines[ok]?.tokens).toBe(1200);
   expect(body.machines[down]?.error).toBe("ssh: connect to host: Connection refused");
   expect([body.fleet.machines, body.fleet.tokens]).toEqual([1, 1200]);
+  expect(body.fleet.live).toBeNull(); // one scrape so far: no span to measure a rate over
   expect(body.fleet.tokPerS).toBeCloseTo(1200 / 600); // ended a minute before the journal's clock
   expect((await fetch(`${base}/api/gauntlet?ids=${ok},x;reboot`, { headers: authed })).status).toBe(400);
+});
+
+test("/metrics relays each running gauntlet's page with machine and repo labels, without the cookie", async () => {
+  expect((await fetch(`${base}/metrics`, { headers: { host: "evil.example:80" } })).status).toBe(421);
+  const r = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host } });
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-type")).toStartWith("text/plain; version=0.0.4");
+  const body = await r.text();
+  expect(body).toContain('sortie_manager_scrape_up{machine="20261211-122115",repo="o/r"} 1');
+  expect(body).toContain('gauntlet_tokens_total{machine="20261211-122115",repo="o/r",gen_ai_agent_name="microagent",gauntlet_review="r",gauntlet_token_type="output"} 1200');
 });

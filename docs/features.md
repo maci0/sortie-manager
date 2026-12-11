@@ -5,7 +5,8 @@ What is built, and what could be. Planned items name the sortie or kernel source
 ## Built
 
 - Fleet list and left-to-right topology diagram (this computer, backend or SSH host, machines), state lamps from sortie's machine states.
-- gauntlet totals from each machine's run journal (`~/.local/state/gauntlet/runs/DAY/RUN.jsonl`, latest run): fleet and per-machine tok/s over reviews finished in the last 10 minutes, tokens, thinking share, reviews by outcome, in flight, lines changed, tokens per agent.
+- gauntlet totals from each machine's run journal (`~/.local/state/gauntlet/runs/DAY/RUN.jsonl`, latest run): fleet and per-machine tok/s (live from gauntlet's Prometheus counter, else over reviews finished in the last 10 minutes), tokens, thinking share, reviews by outcome, in flight, lines changed, tokens per agent.
+- Fleet Prometheus page at `/metrics`: every running gauntlet's loopback metrics (port 9464) read over `sortie ssh`, labelled `machine` and `repo`, with `sortie_manager_scrape_up`.
 - Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/net/dev`, `/proc/diskstats`, `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `df`, `ps`, `uname`, `/etc/os-release`.
 - Terminal tabs: attach, logs, shell, launch, component update.
 - Launch form over `sortie up --detach`; custom profile scripts with an editor.
@@ -37,7 +38,6 @@ What is built, and what could be. Planned items name the sortie or kernel source
 ### gauntlet
 
 - Lane view from the run journal: reviews per lane, current file.
-- Live tok/s while a review runs: needs gauntlet to journal token progress, which it does only at `review_end`.
 - Commit diff viewer for the machine's commits before `pull`.
 - One-click hot reload status: the binary inode gauntlet watches, before and after an update.
 

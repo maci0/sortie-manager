@@ -7,6 +7,7 @@ import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { aggregate, JOURNAL_SCRIPT, parseJournal, type RunStats } from "./gauntlet.ts";
+import { addPage, counterSum, ratePerS, render, SCRAPE_SCRIPT, type Page } from "./metrics.ts";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { parseSchema, SESSION_ID, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
@@ -23,6 +24,15 @@ const MAX_BODY_BYTES = 512 * 1024;
 /** gauntlet journal answers are reused this long, so several open pages share one SSH call per machine. */
 const JOURNAL_TTL_MS = 45_000;
 const MAX_FLEET_IDS = 64;
+/** A machine's gauntlet Prometheus page is reused this long, so the page and a Prometheus scraping /metrics share SSH calls. */
+const SCRAPE_TTL_MS = 10_000;
+/** `sortie ls` is reused this long by /metrics, which must not probe the whole fleet on every scrape. */
+const LS_TTL_MS = 15_000;
+/** Live tok/s spans at least this much time between two scrapes. */
+const RATE_SPAN_MS = 60_000;
+/** Token readings older than this are dropped. */
+const RATE_KEEP_MS = 10 * 60_000;
+const TOKENS_METRIC = "gauntlet_tokens_total";
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
 type StatsData = { kind: "stats"; id: string };
@@ -176,6 +186,57 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     journals.set(id, { at: Date.now(), answer });
     return answer;
   }
+  type Scrape = { ok: true; text: string } | { ok: false; error: string };
+  const scrapes = new Map<string, { at: number; answer: Promise<Scrape> }>();
+  /** Total gauntlet tokens per machine at each scrape, oldest first. */
+  const readings = new Map<string, { at: number; tokens: number }[]>();
+
+  /** One machine's gauntlet Prometheus page over `sortie ssh`; concurrent and recent asks share one call. */
+  function scrape(id: string): Promise<Scrape> {
+    const hit = scrapes.get(id);
+    if (hit && Date.now() - hit.at < SCRAPE_TTL_MS) return hit.answer;
+    const at = Date.now();
+    const answer = (async (): Promise<Scrape> => {
+      const proc = Bun.spawn([cfg.sortie, "ssh", id, SCRAPE_SCRIPT], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+      if (code !== 0) return { ok: false, error: err.trim().split("\n").at(-1) || `metrics scrape exited ${code}` };
+      const tokens = counterSum(out, TOKENS_METRIC);
+      if (tokens !== null) {
+        const r = (readings.get(id) ?? []).filter((x) => at - x.at < RATE_KEEP_MS);
+        r.push({ at, tokens });
+        readings.set(id, r);
+      }
+      return { ok: true, text: out };
+    })();
+    scrapes.set(id, { at, answer });
+    return answer;
+  }
+
+  const liveRate = (id: string) => ratePerS(readings.get(id) ?? [], RATE_SPAN_MS);
+
+  let lsCache: { at: number; answer: Promise<SortieResult> } | null = null;
+  function lsCached(): Promise<SortieResult> {
+    if (!lsCache || Date.now() - lsCache.at >= LS_TTL_MS) lsCache = { at: Date.now(), answer: sortieJSON(cfg, ["ls"]) };
+    return lsCache.answer;
+  }
+
+  /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. */
+  async function fleetMetrics(): Promise<string> {
+    const ls = await lsCached();
+    if (!ls.ok) throw new Error(`sortie ls: ${ls.message}`);
+    type LsItem = { id: string; profile: string; machine: string; repo: string | null };
+    const items = ((ls.data as { items?: LsItem[] }).items ?? []).filter((i) => i.profile === "gauntlet" && i.machine === "running");
+    const pages = await Promise.all(items.map((i) => scrape(i.id)));
+    const page: Page = new Map([["sortie_manager_scrape_up", { help: "Whether the machine's gauntlet metrics answered the last scrape.", type: "gauge", samples: [] }]]);
+    items.forEach((i, n) => {
+      const labels = { machine: i.id, repo: i.repo ?? "" };
+      const p = pages[n];
+      addPage(page, `# TYPE sortie_manager_scrape_up gauge\nsortie_manager_scrape_up ${p?.ok ? 1 : 0}\n`, labels);
+      if (p?.ok) addPage(page, p.text, labels);
+    });
+    return render(page);
+  }
+
   const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
   const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
@@ -218,10 +279,16 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     if (m === "GET" && p.join("/") === "gauntlet") {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
-      const runs = await Promise.all(ids.map((x) => journal(x)));
-      const machines: Record<string, RunStats | { error: string }> = {};
-      ids.forEach((x, i) => (machines[x] = runs[i] ?? { error: "no answer" }));
-      return json({ machines, fleet: aggregate(runs.filter((r): r is RunStats => !("error" in r))) });
+      const [runs] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
+      const machines: Record<string, (RunStats & { live: number | null }) | { error: string }> = {};
+      ids.forEach((x, i) => {
+        const r = runs[i] ?? { error: "no answer" };
+        machines[x] = "error" in r ? r : { ...r, live: liveRate(x) };
+      });
+      const rates = ids.map((x) => liveRate(x));
+      // A fleet live rate only when every machine has one: a partial sum reads as a slow fleet.
+      const live = rates.every((r) => r !== null) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
+      return json({ machines, fleet: { ...aggregate(runs.filter((r): r is RunStats => !("error" in r))), live } });
     }
     if (m === "GET" && p.join("/") === "doctor") {
       const args = ["doctor"];
@@ -299,6 +366,17 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           return bad("no such endpoint", 404);
         }
         return srv.upgrade(req, { data }) ? undefined : bad("websocket upgrade failed");
+      }
+      // Prometheus scrapes without the session cookie; the page is read-only counts, on loopback, behind the Host check.
+      if (url.pathname === "/metrics" && req.method === "GET") {
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
+        srv.timeout(req, 0);
+        try {
+          return new Response(await fleetMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" } });
+        } catch (e) {
+          console.error(e);
+          return new Response("sortie-manager: fleet metrics unavailable; see its log\n", { status: 503 });
+        }
       }
       if (url.pathname.startsWith("/api/")) {
         const no = denied(req, req.method !== "GET");
