@@ -58,6 +58,16 @@ test("check and update are offered only on a running gauntlet machine", () => {
   expect(app).toContain("syncGauntletActions(i)");
 });
 
+test("act blocks check and update on a machine that is not running", () => {
+  // Hiding the buttons is not a gate: a machine that stops after selection keeps a
+  // clickable action until the next poll re-renders, so act() must refuse it here
+  // like every other ssh-backed kind (attach/logs/shell/desktop/dmesg).
+  const actFn = app.slice(app.indexOf("async function act("), app.indexOf("async function act(", app.indexOf("async function act(") + 1));
+  const live = actFn.match(/const liveKinds = new Set\(\[([^\]]+)\]\)/)?.[1] ?? "";
+  for (const k of ["attach", "logs", "shell", "desktop", "dmesg", "check", "update"]) expect(live).toContain(`"${k}"`);
+  expect(actFn).toContain('i.machine !== "running"');
+});
+
 test("closing the launch dialog keeps the half-typed spec", () => {
   expect(app).toContain("LAUNCH_DRAFT_KEY");
   expect(app).toContain("function storeLaunchDraft()");

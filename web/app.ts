@@ -1489,7 +1489,9 @@ async function act(what: string) {
   if (!i) return;
   // Terminals, desktops and telemetry need a live machine; shelling into a stopped one
   // only surfaces a raw ssh refusal minutes later. Block here with the state named.
-  const liveKinds = new Set(["attach", "logs", "shell", "desktop", "dmesg"]);
+  // check/update run the components terminal over ssh too, so they need a live machine
+  // as well: hiding their buttons is not a gate once the machine stops after selection.
+  const liveKinds = new Set(["attach", "logs", "shell", "desktop", "dmesg", "check", "update"]);
   if (liveKinds.has(what) && i.machine !== "running") {
     setStatus("action-status", `${shortName(i)} is ${i.machine}, not running; ${what === "desktop" ? "open " : ""}${what} needs a running machine. Pull its work or release it instead.`, "bad");
     return;
