@@ -495,6 +495,23 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   const html = await doc.text();
   const entry = /chunk-[A-Za-z0-9_-]+\.js/.exec(html)?.[0];
   if (entry === undefined) throw new Error("document references no entry chunk");
+  // Critical-path hints must name fetchable URLs: the entry chunk modulepreloaded beside
+  // its script, every font preload a canonical /fonts/ file (the CSS requests those, so
+  // the browser reuses the preload instead of waterfalling behind the CSS), and no
+  // chunk-*.woff2 (a renamed font chunk matches no route and 404s). Meta prefetches in
+  // parallel so boot's first await does not wait on the entry chunk.
+  expect(html).toContain(`<link rel="modulepreload" href="/${entry}">`);
+  expect(html).toContain('<link rel="prefetch" href="/api/meta" as="fetch">');
+  expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
+  const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => m[1]!);
+  expect(preloadFonts.length).toBe(3);
+  for (const f of preloadFonts) {
+    expect(f).toMatch(/^\/fonts\/b612-(?:mono-)?latin-(?:400|700)-normal\.woff2$/);
+    const fr = await fetch(`${base}${f}`, { headers: authed });
+    expect(fr.status).toBe(200);
+    expect(fr.headers.get("cache-control")).toContain("immutable");
+    expect((await fr.arrayBuffer()).byteLength).toBeGreaterThan(0);
+  }
   const chunk = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(chunk.status).toBe(200);
   expect(chunk.headers.get("cache-control")).toContain("immutable");

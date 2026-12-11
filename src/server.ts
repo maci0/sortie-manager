@@ -239,6 +239,12 @@ function termArgv(kind: string, id: string, mode: string | null): string[] | nul
  * chunk reference (file name or bare hash in the preload table) replaced by one
  * placeholder, so names depend only on source content. Two chunks with identical
  * canonical content get one name; their final contents are then also identical.
+ *
+ * Font outputs are the exception: their canonical name is the pinned file under
+ * `/fonts/`, and the HTML preloads (renamed to `chunk-<hash>.woff2` like every
+ * chunk) are rewritten to it. Serving `chunk-…woff2` would 404 — fontFile serves
+ * only canonical names — so the preloads would waste a round trip each and fonts
+ * would still waterfall behind the CSS.
  */
 async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> {
   const result = await Bun.build({
@@ -308,12 +314,38 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
     }
     return t;
   };
+  const fontFilesByBase = new Map(Object.values(fontFiles).map((f) => [f, f] as const));
   const names = new Map<string, string>([["index.html", "index.html"]]);
   for (const name of raw.keys()) {
     if (name === "index.html") continue;
     names.set(name, `chunk-${hash8(canonical(raw.get(name)!))}.${name.split(".").pop()}`);
   }
   if (new Set(names.values()).size !== names.size) throw new Error("page build produced colliding chunk names");
+  // Font outputs rename to `chunk-<hash>.woff2` like every chunk, but the handler serves
+  // fonts only by canonical pinned name (fontFile) and the CSS requests `/fonts/<file>`.
+  // Map each renamed font chunk to its canonical file (base = name minus Bun's hash
+  // segment, the part fontBaseOf's capture keeps) so the HTML rewrite points preloads
+  // at the CSS URLs:
+  // one fetch reused, instead of a 404 per preload plus the CSS waterfall it existed to
+  // short-circuit. A pinned font with no output fails the build, like a size miss above.
+  const fontCanonical = new Map<string, string>();
+  for (const [name, renamed] of names) {
+    const base = name.replace(/-[A-Za-z0-9_]+\.woff2$/, ".woff2");
+    const file = fontFilesByBase.get(base) ?? fontFilesByBase.get(name);
+    if (file) fontCanonical.set(renamed, file);
+  }
+  // Font outputs never enter `raw`/`names` (served byte-exact from `fonts` above),
+  // so seed their original hashed names here: the html rewrite below then matches
+  // the Bun-emitted preload hrefs, and the pinned-font check below sees every font.
+  for (const out of result.outputs) {
+    const name = basename(out.path);
+    if (!name.endsWith(".woff2")) continue;
+    const file = fontBase(name);
+    if (file && ![...fontCanonical.values()].includes(file)) fontCanonical.set(name, file);
+  }
+  for (const file of fontFilesByBase.values()) {
+    if (![...fontCanonical.values()].includes(file)) throw new Error(`page build: no chunk output for pinned font ${file}; update fontFiles in buildPage`);
+  }
   const rewrite = (text: string): string => {
     let t = text;
     // Longest names first, so a shorter name can never be a prefix the split eats first.
@@ -328,17 +360,19 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
   const assets = new Map<string, Uint8Array>();
   for (const name of raw.keys()) {
     if (name === "index.html") continue;
+    // Fonts are served from the pinned files by fontFile, never as chunk bytes (their
+    // raw text() is a lossy UTF-8 decode of binary, not the font bytes).
+    if (fontCanonical.has(names.get(name)!)) continue;
     assets.set(names.get(name)!, new TextEncoder().encode(rewrite(raw.get(name)!)));
   }
-  // Point each hashed font preload at its canonical /fonts/<file> URL.
-  let html = raw.get("index.html")!;
-  for (const out of result.outputs) {
-    const name = basename(out.path);
-    const file = name.endsWith(".woff2") ? fontBase(name) : null;
-    if (file) html = html.split(name).join(file).split(`./${file}`).join(`/fonts/${file}`);
-  }
+  // Point each hashed font preload at its canonical /fonts/<file> URL: replace the
+  // renamed chunk-<hash>.woff2 with fonts/<file>, so pageHtml makes it absolute.
+  let html = rewrite(raw.get("index.html")!);
+  for (const [renamed, file] of fontCanonical) html = html.split(renamed).join(`fonts/${file}`);
+  // Fonts are also emitted as byte-exact assets (not in `raw`/`names`); a size miss
+  // after a fontsource bump must fail the build, like the CSS inline check above.
   if (fonts.size && fonts.size !== Object.keys(fontFiles).length) throw new Error(`page build: emitted ${fonts.size} font assets, expected ${Object.keys(fontFiles).length}`);
-  return { html: rewrite(html), assets, fonts };
+  return { html, assets, fonts };
 }
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): Server<WSData> {
@@ -614,11 +648,22 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // Bundle HTML references chunks relatively ("./chunk-x.js"); the page is served at "/", so make them absolute.
     // In source the font preloads carry "./" hrefs Bun cannot bundle (it would resolve them at
     // build time); rewriting them here keeps them on the critical path without a build-time file.
+    // Font preloads arrive already canonical (`./fonts/b612-…` joined to `fonts/<file>` by
+    // buildPage's rename); the chunk rewrites above keep every other reference absolute.
     pageHtmlCache = (await bundle()).html
       .replaceAll('href="./chunk-', 'href="/chunk-')
       .replaceAll('src="./chunk-', 'src="/chunk-')
       .replaceAll('href="./fonts/', 'href="/fonts/')
       .replaceAll('href="./b612-', 'href="/b612-');
+    // Modulepreload the entry beside its script tag: the browser queues it at script
+    // priority for the same fetch. Without it, discovery waits for the HTML parse to
+    // reach the script tag (after CSS + font preloads). The hashed name comes from the
+    // rewritten document itself, so it cannot drift from the served chunk.
+    const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(pageHtmlCache)?.[1];
+    if (entryChunk) {
+      const tag = `<link rel="modulepreload" href="/${entryChunk}">`;
+      pageHtmlCache = pageHtmlCache.replace(/<script type="module"[^>]*>/, `${tag}$&`);
+    }
     pageHtmlBytes = new TextEncoder().encode(pageHtmlCache);
     return pageHtmlCache;
   }
