@@ -266,8 +266,7 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
     if (name.endsWith(".css")) {
       // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
       // @fontsource also ships a woff fallback per face (142 KB inlined base64 no woff2-capable
-      // browser ever reads) and web/fonts.css duplicates the same three faces woff2-only:
-      // drop both, leaving one woff2-only @font-face per family/weight.
+      // browser ever reads): drop it, leaving one woff2-only @font-face per family/weight.
       text = text.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (_m, b64: string) => {
         const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
         const size = Math.ceil((b64.length * 3) / 4) - padding;

@@ -31,6 +31,43 @@ test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });
 
+// Supply-chain pin: every direct dependency is an exact version (no range, tag
+// or URL that could silently move) and every lockfile entry carries a sha512
+// integrity hash, so `bun install --frozen-lockfile` cannot resolve anything
+// the manifest did not name exactly. Transitives are locked the same way.
+test("dependencies are exact-pinned and the lockfile is integrity-checked", () => {
+  const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+  const direct = { ...pkg.dependencies, ...pkg.devDependencies };
+  expect(Object.keys(direct).length).toBeGreaterThan(0);
+  for (const [name, range] of Object.entries(direct)) {
+    expect(range, `${name}: ${range}`).toMatch(/^\d+\.\d+\.\d+$/);
+  }
+  const lock = read("bun.lock");
+  for (const name of Object.keys(direct)) {
+    expect(lock, `${name} in bun.lock`).toContain(`"${name}":`);
+  }
+  // Every package entry carries an integrity hash; a new entry without one fails here.
+  const entries = [...lock.matchAll(/"[^"]+": \[[^\]]+\]/g)].map((m) => m[0]);
+  expect(entries.length).toBeGreaterThan(0);
+  for (const entry of entries) {
+    expect(entry, entry.slice(0, 80)).toContain('"sha512-');
+  }
+  expect(lock).not.toMatch(/"(?:registry|resolved)":\s*"https?:\/\//);
+});
+
+// Vendored copies must not drift from the pinned packages they copy:
+// web/xterm.css and web/fonts/*.woff2 are byte-identical to the installed
+// @xterm/xterm 6.0.0 / @fontsource files. A bump that forgets to re-vendor
+// fails here instead of shipping a silent mix. Deleting web/fonts.css was
+// the same class: an unlinked duplicate of the @fontsource faces.
+test("vendored web assets match their pinned packages byte for byte", () => {
+  const same = (a: string, b: string) => readFileSync(join(root, a)).equals(readFileSync(join(root, b)));
+  expect(same("web/xterm.css", "node_modules/@xterm/xterm/css/xterm.css")).toBe(true);
+  expect(same("web/fonts/b612-latin-400-normal.woff2", "node_modules/@fontsource/b612/files/b612-latin-400-normal.woff2")).toBe(true);
+  expect(same("web/fonts/b612-latin-700-normal.woff2", "node_modules/@fontsource/b612/files/b612-latin-700-normal.woff2")).toBe(true);
+  expect(same("web/fonts/b612-mono-latin-400-normal.woff2", "node_modules/@fontsource/b612-mono/files/b612-mono-latin-400-normal.woff2")).toBe(true);
+});
+
 // The bun toolchain pin: .bun-version is the single source the Makefile gates
 // on; packageManager, engines.bun and .tool-versions must agree exactly or a
 // clean install builds/tests under a different bun than the one pinned.
