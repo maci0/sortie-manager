@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Collector, componentsScript } from "../src/collector.ts";
-import { splitFrames } from "../src/stats.ts";
+import { splitFrames } from "../src/frames.ts";
 
 // Goal: pin the two things Collector's tests otherwise take on trust —
 // that componentsScript runs gauntlet first and still exits with its code even

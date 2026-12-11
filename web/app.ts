@@ -8,7 +8,7 @@ import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, stepMachine, t
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, presetName, savePreset, type PresetForm } from "./presets.ts";
 import type { FleetStats, RunStats } from "./gauntlet.ts";
-import { parseInstantMs } from "../src/time.ts";
+import { parseInstantMs } from "./time.ts";
 
 const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;

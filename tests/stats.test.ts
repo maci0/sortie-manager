@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { collectorScript, parseInfo, parseSample, splitFrames, toMetrics } from "../src/stats.ts";
+import { collectorScript, parseInfo, parseSample, toMetrics } from "../src/stats.ts";
+import { splitFrames } from "../src/frames.ts";
 
 // Captured from a Grok VM (2026-12-11), trimmed; the second frame advances the counters.
 function frame(o: { uptime: string; cpu: string; cpu0: string; rx: number; tx: number; vdaRead: number; vdaWritten: number; ctxt: number; utime: number }) {

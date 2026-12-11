@@ -4,11 +4,7 @@
  * contains `@@name` sections and ends with `@@end`.
  */
 import type { Sections } from "./frames.ts";
-
-// splitFrames/Sections live in frames.ts (every probe/journal parser shares them); re-exported for existing callers.
 import { replaceLoneSurrogates } from "./text.ts";
-export { splitFrames } from "./frames.ts";
-export type { Sections };
 
 /** Processes kept per sample, busiest first. */
 const TOP_PROCESSES = 8;

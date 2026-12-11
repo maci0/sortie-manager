@@ -13,7 +13,8 @@ import { aggregate, parseJournal, type RunStats } from "../src/gauntlet.ts";
 import { addPage, counterSum, render, type Page } from "../src/metrics.ts";
 import { parseProbe, type Card } from "../src/probes.ts";
 import { parseSchema } from "../src/sortie.ts";
-import { parseInfo, parseSample, splitFrames, toMetrics, type Sections } from "../src/stats.ts";
+import { parseInfo, parseSample, toMetrics } from "../src/stats.ts";
+import { splitFrames, type Sections } from "../src/frames.ts";
 
 /** FUZZ_SEED/FUZZ_ITERS parsed once here: anything else (non-numeric, negative, empty) fails loudly instead of silently running zero iterations. */
 function fuzzEnv(name: string, fallback: number): number {

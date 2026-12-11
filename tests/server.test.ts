@@ -2,7 +2,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
-import { Registry } from "../src/server.ts";
+import { Registry } from "../src/log.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");

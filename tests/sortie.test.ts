@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseSortieError, SESSION_ID, sortieJSON } from "../src/sortie.ts";
+import { parseSortieError, sortieJSON } from "../src/sortie.ts";
+import { SESSION_ID } from "../src/session.ts";
 
 test("parseSortieError takes the last JSON error line, past earlier { progress and trailing noise", () => {
   expect(parseSortieError('{"error":{"kind":"remote","message":"machine did not answer"}}\n', 1)).toEqual({ ok: false, kind: "remote", message: "machine did not answer", exitCode: 1 });

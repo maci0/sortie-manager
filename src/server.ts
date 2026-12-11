@@ -19,7 +19,6 @@ import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, logLine, Registry, requestId, routeOf, withRequestId } from "./log.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
-export { Registry };
 const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
 /** Upper bound on one ssh probe; the remote scripts' own curls carry shorter deadlines. */

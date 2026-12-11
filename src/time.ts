@@ -1,6 +1,8 @@
 /**
  * Strict parsing of instants from sortie and gauntlet journals.
  *
+ * Server copy; `web/time.ts` is the browser twin (`web/` never imports `src/`).
+ *
  * Both emit UTC ISO 8601 (`...Z`); sortie may emit an explicit offset. A stamp
  * without an offset names no instant: `Date.parse` reads it in the host or
  * browser zone, so the same journal would age by hours on a machine in another

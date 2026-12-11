@@ -8,7 +8,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 - Every route checks `Host`; non-GET `/api` and all `/ws` also check `Origin`; the session cookie gates `/api/*`, `/ws/*` and page assets including `/novnc/`. Sole exception: cookie-free `GET /metrics` (Host check only) serves only this process's own `sortie_manager_*` series with no SSH fan-out; the fleet page requires the session cookie — keep the cookie-free page to read-only self counts.
 - The per-start token is a bearer credential for shells on the whole fleet. Never log it, share it, or expose the port beyond loopback.
 - Route or control change: update `docs/THREAT_MODEL.md` in the same change. `SECURITY.md` states only claims the code backs.
-- Validate values spliced into remote shell commands first (`SESSION_ID` in `src/sortie.ts`, `COMMIT_ID` for terminal `show` mode in `src/server.ts`). Pass every other value as an argv element. The browser supplies specs and kinds only; the server builds argv (`launchArgv`, `termArgv`). Never accept browser-supplied argv.
+- Validate values spliced into remote shell commands first (`SESSION_ID` in `src/session.ts`, `COMMIT_ID` for terminal `show` mode in `src/server.ts`). Pass every other value as an argv element. The browser supplies specs and kinds only; the server builds argv (`launchArgv`, `termArgv`). Never accept browser-supplied argv.
 - Every spawn uses `GROUP_SPAWN` and bounded collection from `src/spawn.ts` (`collectOutput`, `killGroup`): capped output, timeouts kill the process group. Never spawn unbounded.
 
 ## Gates
@@ -21,7 +21,8 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 
 - `src/server.ts`: entry, auth, REST (`/api/*`), WebSockets (`/ws/stats`, `/ws/term`, `/ws/launch`, `/ws/desktop`), `/metrics`, `/novnc/`.
 - `src/config.ts`: startup config from `SORTIE_MANAGER_*` env vars.
-- `src/sortie.ts`: `sortieJSON`, error-line parsing, `schema`, `SESSION_ID`.
+- `src/sortie.ts`: `sortieJSON`, error-line parsing, `schema`.
+- `src/session.ts`: `SESSION_ID` (sortie session-id shape); `src/frames.ts`: `@@name`/`@@end` framing (`splitFrames`, `Sections`).
 - `src/spawn.ts`: `GROUP_SPAWN`, bounded output collection, process-group kill.
 - `src/stats.ts`: telemetry collector script, `/proc` parser, rates.
 - `src/probes.ts`: per-profile probe scripts and cards.
@@ -33,6 +34,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 - `src/profiles.ts`: custom profile scripts.
 - `src/log.ts`: structured stderr log lines, request-id minting, and this process's Prometheus series (`sortie_manager_http_*`, `sortie_manager_ssh_*` on `/metrics`).
 - `src/text.ts`: grapheme-safe tails/heads, UTF-8 byte truncation, lone-surrogate handling; use it for any cut of remote or user text.
+- `src/time.ts`: strict instant parsing (`parseInstantMs`); browser twin `web/time.ts` — `web/` never imports `src/`.
 - `web/app.ts`: page logic. `web/presets.ts`: launch presets. `web/term.ts`: terminal/desktop tab dock. `web/desktop.ts`: noVNC view. `web/alerts.ts`: fleet-change diff, toasts, notifications, title count. `web/dashboard.ts`: start-page `breakdown`. `web/distro.ts`: OS marks. `web/viz/`: `model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D.
 
 ## Invariants
