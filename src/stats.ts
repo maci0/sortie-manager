@@ -71,13 +71,19 @@ export function splitFrames(buf: string): { frames: Sections[]; rest: string } {
     if (end < 0) break;
     const sections: Sections = new Map();
     let cur: string[] | undefined;
-    for (const line of buf.slice(start, end).split("\n")) {
+    // Walk lines in place: slicing the frame and splitting again copies every sample.
+    let pos = start;
+    while (pos < end) {
+      const nl = buf.indexOf("\n", pos);
+      const lineEnd = nl < 0 || nl > end ? end : nl;
+      const line = buf.slice(pos, lineEnd);
       if (line.startsWith("@@")) {
         cur = [];
         sections.set(line.slice(2).trim(), cur);
       } else if (cur && line !== "") {
         cur.push(line);
       }
+      pos = lineEnd + 1;
     }
     frames.push(sections);
     start = end + "@@end\n".length;

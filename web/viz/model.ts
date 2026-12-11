@@ -93,7 +93,14 @@ export type Layout = {
  */
 export function layout(g: Graph, w: number, h: number): Layout {
   const names = [...new Set(g.machines.map((m) => m.backend))].sort();
-  const groups = names.map((n) => g.machines.filter((m) => m.backend === n));
+  // Group in one pass: filtering per backend is O(backends x machines) each layout.
+  const byBackend = new Map<string, MachineNode[]>();
+  for (const m of g.machines) {
+    const ms = byBackend.get(m.backend);
+    if (ms) ms.push(m);
+    else byBackend.set(m.backend, [m]);
+  }
+  const groups = names.map((n) => byBackend.get(n) ?? []);
   const count = g.machines.length;
   const x0 = PAD_LEFT_PX;
   const local = { x: x0, y: h / 2 };

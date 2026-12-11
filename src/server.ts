@@ -86,10 +86,26 @@ function dim(v: string | null, fallback: number): number {
 }
 
 async function body(req: Request): Promise<unknown> {
-  const text = await req.text();
-  if (text.length > MAX_BODY_BYTES) throw new LaunchError("request body too large");
+  // Count bytes as they arrive: `req.text()` would buffer an unbounded body before any size check.
+  const reader = req.body?.getReader();
+  if (!reader) return {};
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > MAX_BODY_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new LaunchError("request body too large");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  text += decoder.decode();
+  if (!text) return {};
   try {
-    return text ? (JSON.parse(text) as unknown) : {};
+    return JSON.parse(text) as unknown;
   } catch {
     throw new LaunchError("request body is not JSON");
   }
@@ -215,10 +231,17 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     }
   }
 
+  /** Drops expired cache entries, so machines that left the fleet do not accumulate for the server's lifetime. */
+  function pruneExpired<K>(cache: Map<K, { at: number }>, ttlMs: number): void {
+    const now = Date.now();
+    for (const [k, v] of cache) if (now - v.at >= ttlMs) cache.delete(k);
+  }
+
   /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
   function journal(id: string): Promise<RunStats | { error: string }> {
     const hit = journals.get(id);
     if (hit && Date.now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
+    pruneExpired(journals, JOURNAL_TTL_MS);
     const answer = (async () => {
       const { out, err, code } = await sshProbe(id, journalScript(id));
       const stats = parseJournal(out);
@@ -237,9 +260,13 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     const hit = scrapes.get(id);
     if (hit && Date.now() - hit.at < SCRAPE_TTL_MS) return hit.answer;
     const at = Date.now();
+    pruneExpired(scrapes, SCRAPE_TTL_MS);
+    for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
     const answer = (async (): Promise<Scrape> => {
       const { out, err, code } = await sshProbe(id, scrapeScript(id));
-      readings.set(id, addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS));
+      const next = addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
+      if (next.length) readings.set(id, next);
+      else readings.delete(id);
       if (code !== 0) return { ok: false, error: err.trim().split("\n").at(-1) || `metrics scrape exited ${code}` };
       return { ok: true, text: out };
     })();
@@ -307,6 +334,9 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
       const b = (await body(req)) as { force?: unknown };
       collectors.get(id)?.stop();
       collectors.delete(id);
+      journals.delete(id);
+      scrapes.delete(id);
+      readings.delete(id);
       return fromSortie(await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id]));
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "components") {
@@ -484,8 +514,11 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
             for await (const chunk of vnc.stdout) if (ws.readyState === WebSocket.OPEN) ws.sendBinary(chunk);
           })();
           void (async () => {
-            const last = (await new Response(vnc.stderr).text()).trim().split("\n").at(-1) ?? "";
+            // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
+            let tail = "";
+            for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream())) tail = (tail + chunk).slice(-STDERR_KEEP);
             await vnc.exited;
+            const last = tail.trim().split("\n").at(-1) ?? "";
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, new TextDecoder().decode(new TextEncoder().encode(last).slice(0, CLOSE_REASON_MAX)) || "desktop stream ended");
           })();
           return;

@@ -404,17 +404,28 @@ function fleetRow(i: Item): HTMLLIElement {
 
 function renderFleet() {
   const all = queried();
+  // One pass counts every chip: filtering per chip is O(chips x fleet) on each keystroke and poll.
+  const lampCounts = new Map<string, number>();
+  for (const i of all) lampCounts.set(lampOf(i.machine), (lampCounts.get(lampOf(i.machine)) ?? 0) + 1);
   for (const chip of $("state-chips").querySelectorAll<HTMLButtonElement>("button")) {
-    chip.querySelector(".n")!.textContent = String(all.filter((i) => lampOf(i.machine) === chip.dataset.lamp).length);
+    chip.querySelector(".n")!.textContent = String(lampCounts.get(chip.dataset.lamp ?? "") ?? 0);
     chip.setAttribute("aria-pressed", String(chip.dataset.lamp === stateFilter));
   }
   const shown = visibleItems();
   const rows: HTMLElement[] = [];
   if (groupBy === "none") rows.push(...shown.map(fleetRow));
   else {
-    const names = [...new Set(shown.map(groupOf))].sort((a, b) => (groupBy === "state" ? LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === a) - LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === b) : a.localeCompare(b)));
+    // Group in one pass: filtering the whole fleet per group is O(groups x fleet) on each render.
+    const byGroup = new Map<string, Item[]>();
+    for (const i of shown) {
+      const name = groupOf(i);
+      const ms = byGroup.get(name);
+      if (ms) ms.push(i);
+      else byGroup.set(name, [i]);
+    }
+    const names = [...byGroup.keys()].sort((a, b) => (groupBy === "state" ? LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === a) - LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === b) : a.localeCompare(b)));
     for (const name of names) {
-      const ms = shown.filter((i) => groupOf(i) === name);
+      const ms = byGroup.get(name) ?? [];
       const failed = ms.filter((i) => lampOf(i.machine) === "failed").length;
       const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "group-name" }, name), el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
       head.dataset.group = name;

@@ -107,11 +107,25 @@ export function render(page: Page): string {
 /** Sum of a counter's samples on one machine's page whose labels include every `where` pair (values as the page escapes them); null when it has none. */
 export function counterSum(text: string, name: string, where: Record<string, string>): number | null {
   let sum: number | null = null;
-  for (const line of text.split("\n")) {
+  const pairs = Object.entries(where);
+  // Only lines naming the counter can match; skip the full label parse for the rest of the page.
+  const prefix = `${name}{`;
+  for (let at = text.indexOf(prefix); at >= 0; at = text.indexOf(prefix, at + prefix.length)) {
+    const end = text.indexOf("\n", at);
+    const line = text.slice(at, end < 0 ? undefined : end);
     const s = parseSample(line);
-    if (s?.name !== name || !Object.entries(where).every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
+    if (s?.name !== name || !pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
     const v = Number(s.value);
     if (Number.isFinite(v)) sum = (sum ?? 0) + v;
+  }
+  if (!pairs.length) {
+    // A sample with no label block (`name 5`) also matches an empty `where`.
+    for (const line of text.split("\n")) {
+      if (!line.startsWith(`${name} `) && !line.startsWith(`${name}\t`)) continue;
+      const s = parseSample(line);
+      const v = s ? Number(s.value) : NaN;
+      if (s?.name === name && Number.isFinite(v)) sum = (sum ?? 0) + v;
+    }
   }
   return sum;
 }

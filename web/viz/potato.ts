@@ -56,8 +56,15 @@ export class PotatoTopology implements TopologyView {
     };
     const dense = L.cell !== null;
     const dot = dotRadius(L);
+    // Group once: filtering per hub is O(hubs x machines) each draw.
+    const byBackend = new Map<string, typeof g.machines>();
+    for (const m of g.machines) {
+      const ms = byBackend.get(m.backend);
+      if (ms) ms.push(m);
+      else byBackend.set(m.backend, [m]);
+    }
     for (const [name, b] of L.backends) {
-      const ms = g.machines.filter((x) => x.backend === name);
+      const ms = byBackend.get(name) ?? [];
       const onRoute = ms.some((m) => m.id === g.selected);
       ctx.strokeStyle = onRoute ? COLORS.magenta : COLORS.cyan;
       ctx.globalAlpha = onRoute ? 1 : 0.5;

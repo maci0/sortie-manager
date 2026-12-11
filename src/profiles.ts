@@ -23,14 +23,9 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw e;
   }
-  const out: CustomProfile[] = [];
-  for (const f of names.sort()) {
-    const name = f.slice(0, -EXT.length);
-    if (!f.endsWith(EXT) || !PROFILE_NAME.test(name)) continue;
-    const path = join(dir, f);
-    out.push({ name, path, script: await Bun.file(path).text() });
-  }
-  return out;
+  // Reads run together: one slow file no longer holds up the rest, and sorted names keep the result order.
+  const files = names.sort().filter((f) => f.endsWith(EXT) && PROFILE_NAME.test(f.slice(0, -EXT.length)));
+  return Promise.all(files.map(async (f) => ({ name: f.slice(0, -EXT.length), path: join(dir, f), script: await Bun.file(join(dir, f)).text() })));
 }
 
 export async function saveProfile(dir: string, name: string, script: unknown): Promise<CustomProfile> {

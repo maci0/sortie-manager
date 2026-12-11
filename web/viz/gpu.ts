@@ -157,8 +157,15 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     L = layout(g, w, h);
     const dense = L.cell !== null;
     const dot = dotRadius(L);
+    // Group once: filtering per hub is O(hubs x machines) each rebuild.
+    const byBackend = new Map<string, typeof g.machines>();
+    for (const m of g.machines) {
+      const ms = byBackend.get(m.backend);
+      if (ms) ms.push(m);
+      else byBackend.set(m.backend, [m]);
+    }
     for (const [bname, b] of L.backends) {
-      const ms = g.machines.filter((m) => m.backend === bname);
+      const ms = byBackend.get(bname) ?? [];
       const onRoute = ms.some((m) => m.id === g.selected);
       const live = ms.some((m) => m.lamp === "running");
       wire(L.local, b, onRoute ? COLORS.magenta : COLORS.cyan, onRoute ? 0.9 : 0.45, live ? (onRoute ? "route" : "idle") : null);
