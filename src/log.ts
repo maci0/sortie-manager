@@ -11,11 +11,16 @@ import { replaceLoneSurrogates } from "./text.ts";
 
 export type LogField = string | number | boolean | null;
 
-export function logLine(level: "info" | "warn" | "error", msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(l + "\n")): void {
+/**
+ * `ts` is the wall instant behind a log line: production defaults to the real
+ * clock, and a test or simulation passes its injected clock (the same `now`
+ * behind the TTLs and durations) so a fixed instant replays line-for-line.
+ */
+export function logLine(level: "info" | "warn" | "error", msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(l + "\n"), now: () => number = () => Date.now()): void {
   // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
   // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way
   // any UTF-8 encoding of the line would.
-  sink(JSON.stringify({ ts: new Date().toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(v) : v])) }));
+  sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(v) : v])) }));
 }
 
 /** `err` as log fields: message always, stack only for errors (never a bare String(err)). */
@@ -24,10 +29,15 @@ export function errFields(e: unknown): Record<string, LogField> {
   return { error: String(e) };
 }
 
-/** The request's id: a valid inbound `x-request-id`, else a fresh one. Bounded so a header cannot flood the log. */
-export function requestId(headers: Headers): string {
+/**
+ * The request's id: a valid inbound `x-request-id`, else a fresh one. Bounded so a header cannot flood the log.
+ * `mint` is the fresh-id source: production defaults to `crypto.randomUUID` (an id is only a
+ * log pivot, never a credential — the session token stays on `crypto.getRandomValues`), and a
+ * test or simulation passes a counter so a replayed run carries the same ids byte-for-byte.
+ */
+export function requestId(headers: Headers, mint: () => string = () => crypto.randomUUID()): string {
   const inbound = headers.get("x-request-id") ?? "";
-  return /^[A-Za-z0-9._-]{1,64}$/.test(inbound) ? inbound : crypto.randomUUID();
+  return /^[A-Za-z0-9._-]{1,64}$/.test(inbound) ? inbound : mint();
 }
 
 export function withRequestId(res: Response, id: string): Response {
@@ -82,11 +92,29 @@ export function sshKind(kind: string): string {
   return SSH_KINDS.has(kind) ? kind : "other";
 }
 
-/** RED counters and latency histograms, plus SSH probe gauges. Bounded labels: route, status class, outcome. One instance per server: tests start several servers in one process and must not read each other's counts. */
+/**
+ * RED counters and latency histograms, plus SSH probe gauges. Bounded labels: route, status class, outcome. One instance per server: tests start several servers in one process and must not read each other's counts.
+ * The uptime clock is bound once here (`bindClock`): a registry handed to `startServer` with no
+ * clock of its own takes the server's `cfg.now`, so uptime, TTLs and durations all read the one
+ * injected instant instead of a second real clock the test cannot advance.
+ */
 export class Registry {
-  constructor(private readonly now?: () => number) {
-    this.startedAt = now?.() ?? performance.now();
+  private clock: () => number = () => performance.now();
+  constructor(now?: () => number) {
+    if (now) {
+      this.clock = now;
+      this.bound = true;
+    }
+    this.startedAt = this.clock();
   }
+  /** Binds the uptime clock when none was given at construction; re-bases uptime on it. A no-op once bound, so an explicit constructor clock always wins. */
+  bindClock(now: () => number): void {
+    if (this.bound) return;
+    this.bound = true;
+    this.clock = now;
+    this.startedAt = now();
+  }
+  private bound = false;
   private http = new Map<string, number>();
   private httpErr = new Map<string, number>();
   private lat = new Map<string, Histogram>();
@@ -114,7 +142,7 @@ export class Registry {
 
   /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */
   reset(): void {
-    this.startedAt = this.now?.() ?? performance.now();
+    this.startedAt = this.clock();
     this.http.clear();
     this.httpErr.clear();
     this.lat.clear();
@@ -234,7 +262,7 @@ export class Registry {
       const n = this.sshInFlightByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${esc(kind)}"} ${n}`);
     }
-    const uptime = ((this.now?.() ?? performance.now()) - this.startedAt) / 1000;
+    const uptime = (this.clock() - this.startedAt) / 1000;
     lines.push(
       `# HELP sortie_manager_ssh_probes_waiting sortie ssh probes queued behind the concurrency bound.`,
       `# TYPE sortie_manager_ssh_probes_waiting gauge`,

@@ -17,12 +17,15 @@ profiles=(gauntlet gauntlet gauntlet gauntlet gauntlet gauntlet)
 hosts=("" "" "" "" build-01.example.net build-01.example.net)
 reviews=40
 # A pinned clock and seed make the whole fleet byte-for-byte; unset stays live.
-now=${DEMO_NOW:-$(date -u +%s)}
-[[ $now =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_NOW must be epoch seconds" >&2; exit 2; }
+# Seed before `now` stamps anything: every `RANDOM` read advances the one
+# sequence in this process, so seeding once up front pins every later draw
+# (each collector/journal frame included) to the seed's sequence.
 if [[ -n ${DEMO_SEED:-} ]]; then
   [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_SEED must be a non-negative integer" >&2; exit 2; }
   RANDOM=$DEMO_SEED
 fi
+now=${DEMO_NOW:-$(date -u +%s)}
+[[ $now =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_NOW must be epoch seconds" >&2; exit 2; }
 
 size=${DEMO_FLEET_SIZE:-6}
 [[ $size =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000" >&2; exit 2; }

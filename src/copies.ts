@@ -59,6 +59,8 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
   const detached = detachedArgv(argv);
   const now = cfg.now ?? (() => performance.now());
+  // Log `ts` is an instant: an injected cfg.now reads as one, the production default stays wall.
+  const ts = cfg.now ?? (() => Date.now());
   return bounded(count, COPIES_PARALLEL, async (i) => {
     const started = now();
     try {
@@ -72,7 +74,7 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
           exitCode: r.exitCode,
           durationMs: Math.round(now() - started),
           error: tailChars(msg, 1000) || null,
-        });
+        }, undefined, ts);
       }
       return r;
     } catch (e) {
@@ -84,7 +86,7 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
         exitCode: -1,
         durationMs: Math.round(now() - started),
         ...errFields(e),
-      });
+      }, undefined, ts);
       return { ok: false, kind: "spawn", message, exitCode: -1 } satisfies SortieResult;
     }
   });

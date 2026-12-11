@@ -42,7 +42,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
  * since the HTTP layer only logs the response, never why sortie failed.
  */
 
-export function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now()): void {
+export function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
   if (r.ok || r.kind === "usage") return;
   logLine("warn", "sortie command failed", {
     cmd: args[0] ?? null,
@@ -50,11 +50,13 @@ export function logSortieFailure(started: number, args: string[], r: SortieResul
     exitCode: r.exitCode,
     durationMs: Math.round(now() - started),
     error: tailChars(r.message, 1000) || null,
-  });
+  }, undefined, ts);
 }
 
 export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean }): Promise<SortieResult> {
   const now = cfg.now ?? (() => performance.now());
+  // Log `ts` is an instant: an injected cfg.now reads as one, the production default stays wall.
+  const ts = cfg.now ?? (() => Date.now());
   const started = now();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   try {
@@ -67,12 +69,12 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
     });
   } catch (e) {
     const r: SortieResult = { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
-    if (opts?.logFailure) logSortieFailure(started, args, r, now);
+    if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
     return r;
   }
   const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs: CALL_TIMEOUT_MS, maxBytes: STDOUT_KEEP_BYTES });
   const done = (r: SortieResult): SortieResult => {
-    if (opts?.logFailure) logSortieFailure(started, args, r, now);
+    if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
     return r;
   };
   if (timedOut) {

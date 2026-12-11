@@ -76,7 +76,7 @@ export class Collector {
     } catch (e) {
       // A spawn failure must not crash open(), which has already registered the watcher.
       this.failures++;
-      logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) });
+      logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${(e as Error).message}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       return;
@@ -95,7 +95,7 @@ export class Collector {
         for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
-        if (this.proc === proc) logLine("error", "telemetry stderr read failed", { id: this.id, ...errFields(e) });
+        if (this.proc === proc) logLine("error", "telemetry stderr read failed", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
       }
     })();
     void (async () => {
@@ -123,7 +123,7 @@ export class Collector {
         }
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; the exited path below decides whether to retry.
-        if (this.proc === proc) logLine("error", "telemetry stream read failed", { id: this.id, ...errFields(e) });
+        if (this.proc === proc) logLine("error", "telemetry stream read failed", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
       }
       const code = await proc.exited;
       if (this.stopped) return;
@@ -134,7 +134,7 @@ export class Collector {
       else return;
       const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
       this.failures++;
-      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null });
+      logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null }, undefined, this.cfg.now ?? (() => Date.now()));
       this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       this.retry = setTimeout(() => {

@@ -1,6 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { Registry } from "../src/log.ts";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 
@@ -85,6 +86,43 @@ test("a token reading is stamped when its scrape answers, not when the scrape st
   } finally {
     await slowServer.stop(true);
   }
+});
+
+test("a supplied registry with no clock of its own, and minted request ids, follow cfg", async () => {
+  // The two seams a caller-held Registry and the fetch wrapper used to miss:
+  // uptime ran on the registry's own performance.now() while TTLs ran on
+  // cfg.now, and a minted x-request-id was a fresh crypto UUID per request.
+  // A replay with a fixed clock and mint must read identically twice.
+  const run = async () => {
+    let clock = Date.parse("2026-12-11T13:40:00Z");
+    let seq = 0;
+    const reg = new Registry();
+    const runCfg = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(scratch, "profiles"), now: () => clock, requestId: () => `rid-${++seq}` };
+    const probeServer = startServer(runCfg, schema, token, reg);
+    const runPort = probeServer.port;
+    if (runPort === undefined) throw new Error("test server has no port");
+    await probeServer.stop(true);
+    const runServer = startServer({ ...runCfg, port: runPort }, schema, token, reg);
+    try {
+      const url = `http://127.0.0.1:${runPort}/metrics`;
+      const first = await fetch(url);
+      const rid1 = first.headers.get("x-request-id");
+      clock += 3_600_000; // one injected hour
+      const lines: string[] = [];
+      reg.renderInto(lines);
+      const uptime = Number(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(lines.join("\n"))?.[1]);
+      const second = await fetch(url);
+      return { rid1, rid2: second.headers.get("x-request-id"), uptime };
+    } finally {
+      await runServer.stop(true);
+    }
+  };
+  const a = await run();
+  const b = await run();
+  expect(a.rid1).toBe("rid-1");
+  expect(a.rid2).toBe("rid-2");
+  expect(a.uptime).toBe(3600);
+  expect(a).toEqual(b);
 });
 
 test("caches work on the default (monotonic) clock with no injected now", async () => {

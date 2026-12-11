@@ -13,6 +13,19 @@ test("logLine writes one JSON object with ts, level, msg and fields", () => {
   expect(String(o.ts)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 });
 
+test("logLine stamps an injected instant verbatim, so a fixed clock replays byte-for-byte", () => {
+  const lines: string[] = [];
+  const at = Date.parse("2026-12-11T13:40:00Z");
+  logLine("warn", "ssh probe failed", { id: "20261211-122115" }, (l) => lines.push(l), () => at);
+  logLine("warn", "ssh probe failed", { id: "20261211-122115" }, (l) => lines.push(l), () => at);
+  expect(lines[0]).toBe(lines[1]);
+  expect((JSON.parse(lines[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
+  // No clock passed: the production default is still the wall clock.
+  const live: string[] = [];
+  logLine("info", "ready", {}, (l) => live.push(l));
+  expect(String((JSON.parse(live[0] ?? "{}") as Record<string, unknown>).ts)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+});
+
 test("errFields keeps message and stack for errors, stringifies the rest", () => {
   const f = errFields(new Error("boom"));
   expect(f.error).toBe("boom");
@@ -26,6 +39,18 @@ test("requestId accepts a bounded inbound id and mints otherwise", () => {
   expect(minted).not.toContain(" ");
   expect(minted.length).toBeGreaterThan(8);
   expect(requestId(new Headers()).length).toBeGreaterThan(8);
+});
+
+test("requestId mints from the injected source when given one, else crypto", () => {
+  let n = 0;
+  const mint = () => `rid-${++n}`;
+  expect(requestId(new Headers(), mint)).toBe("rid-1");
+  expect(requestId(new Headers({ "x-request-id": "has spaces/and slashes" }), mint)).toBe("rid-2");
+  // A valid inbound id wins and does not consume the counter.
+  expect(requestId(new Headers({ "x-request-id": "abc-123" }), mint)).toBe("abc-123");
+  expect(requestId(new Headers(), mint)).toBe("rid-3");
+  // Default stays a crypto UUID (log pivot only; never a credential).
+  expect(requestId(new Headers())).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 });
 
 test("routeOf collapses session ids and allowlists shapes so cardinality stays bounded", () => {
@@ -152,6 +177,36 @@ test("process uptime is always present", () => {
   expect(text).toContain("sortie_manager_process_uptime_seconds ");
   const m = /sortie_manager_process_uptime_seconds (\d+\.\d+)/.exec(text);
   expect(Number(m?.[1])).toBeLessThan(60);
+});
+
+test("Registry constructed without a clock takes the server clock on bindClock, and only once", () => {
+  let t = 1_000_000;
+  const r = new Registry();
+  r.bindClock(() => t);
+  const uptime = () => {
+    const lines: string[] = [];
+    r.renderInto(lines);
+    return Number(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(lines.join("\n"))?.[1]);
+  };
+  expect(uptime()).toBe(0);
+  t += 90_000;
+  expect(uptime()).toBe(90);
+  // A second bind is a no-op: the first bound clock (the server's) keeps ownership.
+  let other = 5_000_000;
+  r.bindClock(() => other);
+  other += 90_000;
+  expect(uptime()).toBe(90);
+  // An explicit constructor clock is already bound and also wins over a later bind.
+  let own = 2_000_000;
+  const owned = new Registry(() => own);
+  owned.bindClock(() => t);
+  const ownUptime = () => {
+    const lines: string[] = [];
+    owned.renderInto(lines);
+    return Number(/sortie_manager_process_uptime_seconds (\d+(?:\.\d+)?)/.exec(lines.join("\n"))?.[1]);
+  };
+  own += 30_000;
+  expect(ownUptime()).toBe(30);
 });
 
 test("Registry uptime follows an injected clock, and reset re-bases it on that clock", () => {

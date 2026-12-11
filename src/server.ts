@@ -58,13 +58,23 @@ const LAUNCH_DEDUP_MAX = 512;
 const COMPONENTS_DEDUP_TTL_MS = 10 * 60_000;
 const COMPONENTS_DEDUP_MAX = 1024;
 
-/** Default clock for a server's elapsed-time reads: monotonic, and the one Registry uptime is built on when no `reg` is passed. */
+/** Default clock for a server's elapsed-time reads: monotonic, and the one Registry uptime is built on when no `reg` is passed. See `wallClock` for the log-stamp instant. */
 function serverClock(cfg: Config): () => number {
   return cfg.now ?? (() => performance.now());
 }
 
 /**
- * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can still show.
+ * Clock for log-line `ts` stamps: an instant, not an elapsed read. An injected `cfg.now` is
+ * read as that instant (a test's fixed epoch-ms), while the production default stays the real
+ * wall clock: the monotonic default above counts ms since process start and is no instant
+ * `Date` can stamp. Passing the monotonic clock here would stamp every production line 1970.
+ */
+function wallClock(cfg: Config): () => number {
+  return cfg.now ?? (() => Date.now());
+}
+
+/**
+ * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can show.
  * The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
  * machine that is down from a binary that is missing (see the /api/gauntlet handler).
  */
@@ -380,7 +390,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = serverClock(cfg);
+  const ts = wallClock(cfg);
   const reg = regIn ?? new Registry(now);
+  // A caller-supplied registry with no clock of its own reads this server's clock too:
+  // uptime must not run on a second real clock a test's injected `cfg.now` cannot advance.
+  reg.bindClock(now);
   const assetCache: AssetCache = new Map();
   const collectors = new Map<string, Collector>();
   const launches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
@@ -400,7 +414,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // and no handler is held for a wedged fleet's backlog. Spawn-shaped so TTL caches evict it
       // and the next ask retries promptly instead of caching the refusal.
       reg.sshRefused(kind);
-      logLine("warn", "ssh probe refused: queue full", { id, waiting: sshWaiting.length });
+      logLine("warn", "ssh probe refused: queue full", { id, waiting: sshWaiting.length }, undefined, ts);
       return { out: "", err: `cannot run ${cfg.sortie}: ssh probe queue full (${sshWaiting.length} waiting)`, code: -1, spawn: true };
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
@@ -419,19 +433,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
         // cached per-machine errors, and a TTL-evicted answer retries on every poll with no trace.
         reg.sshEnd("spawn", (now() - started) / 1000, kind);
-        logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) });
+        logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
         return spawnFail(cfg, e);
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       const secs = (now() - started) / 1000;
       reg.sshEnd(outcome, secs, kind);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null });
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       const secs = (now() - started) / 1000;
       reg.sshEnd("error", secs, kind);
-      logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) });
+      logLine("warn", "ssh probe failed", { id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
       return { out: "", err: `ssh probe for ${id} failed: ${(e as Error).message}`, code: -1 };
     } finally {
       const next = sshWaiting.shift(); // hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale
@@ -632,7 +646,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     } catch (e) {
       // A pinned-package font missing at runtime is a broken install, not a missing URL:
       // log it (once per file, since successes cache and failures do not) so the 404 is diagnosable.
-      logLine("error", "font file unavailable", { file, ...errFields(e) });
+      logLine("error", "font file unavailable", { file, ...errFields(e) }, undefined, ts);
       return null;
     }
   }
@@ -704,7 +718,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // Order matters: an inverted sample (ttfb past load) is a clock that never reached
       // the work, not a fast load. Refuse it so it cannot be averaged into a verdict.
       if (ttfb === null || domContentLoaded === null || loadMs === null || domContentLoaded < ttfb || loadMs < domContentLoaded) return bad("perf sample needs non-decreasing ttfb, domContentLoaded and load timings");
-      logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData });
+      logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData }, undefined, ts);
       return json({ ok: true });
     }
     if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached());
@@ -868,7 +882,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // x-request-id, and its access/error lines carry the same id (log.ts). WebSockets and the
       // page bundle are not requests in that sense and stay unlogged.
       const started = now();
-      const rid = requestId(req.headers);
+      const rid = requestId(req.headers, cfg.requestId);
       const url = new URL(req.url);
       const route = routeOf(url.pathname);
       const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics";
@@ -876,15 +890,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (!tracked) return res;
         const seconds = (now() - started) / 1000;
         reg.observeHttp(route, res.status, seconds);
-        logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) });
+        logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) }, undefined, ts);
         return withRequestId(res, rid);
       };
       const fail500 = (what: string, e: unknown): Response => {
-        logLine("error", what, { rid, method: req.method, route, ...errFields(e) });
+        logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
         return finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503, headers: SECURITY_HEADERS }));
       };
       const failApi500 = (what: string, e: unknown): Response => {
-        logLine("error", what, { rid, method: req.method, route, ...errFields(e) });
+        logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
         return finish(json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500));
       };
       if (url.pathname === "/login") {
@@ -1098,7 +1112,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           try {
             vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
           } catch (e) {
-            logLine("error", "desktop spawn failed", { id: d.id, ...errFields(e) });
+            logLine("error", "desktop spawn failed", { id: d.id, ...errFields(e) }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run ${cfg.sortie} ssh ${d.id}`, CLOSE_REASON_MAX));
             return;
           }
@@ -1106,19 +1120,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           let stderr = "";
           void (async () => {
             for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
-          })().catch((e) => logLine("error", "desktop stderr read failed", { id: d.id, ...errFields(e) }));
+          })().catch((e) => logLine("error", "desktop stderr read failed", { id: d.id, ...errFields(e) }, undefined, ts));
           void (async () => {
             try {
               for await (const chunk of vnc.stdout) if (ws.readyState === WebSocket.OPEN) ws.sendBinary(chunk);
             } catch (e) {
-              logLine("error", "desktop stream read failed", { id: d.id, ...errFields(e) });
+              logLine("error", "desktop stream read failed", { id: d.id, ...errFields(e) }, undefined, ts);
             }
           })();
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
             const code = await vnc.exited;
             const last = lastLines(stderr, 1);
-            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, exitCode: code, stderr: tailChars(last, 500) || null });
+            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, exitCode: code, stderr: tailChars(last, 500) || null }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
@@ -1141,7 +1155,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // The launch never started, so its key is free for the caller's retry.
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-          logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...errFields(e) });
+          logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, `cannot run ${cfg.sortie}`);

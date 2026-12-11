@@ -32,8 +32,10 @@ export type Config = {
   sortie: string;
   /** Seconds between telemetry samples on each watched machine. */
   intervalS: number;
-  /** Millisecond clock for every elapsed-time read server.ts makes: cache lifetimes, token-rate readings, probe/HTTP durations, process uptime, and the failure logs in sortie.ts/copies.ts. Monotonic by default (server.ts), so an NTP step cannot stretch or void a TTL; a test drives it instead. Timers (spawn/collector) still run on real time: advancing this clock past a TTL expires the cache, it does not fire a timeout. */
+  /** Millisecond clock for every elapsed-time read server.ts makes: cache lifetimes, token-rate readings, probe/HTTP durations, process uptime, log-line `ts` stamps, and the failure logs in sortie.ts/copies.ts. Monotonic by default (server.ts), so an NTP step cannot stretch or void a TTL; a test drives it instead. Timers (spawn/collector) still run on real time: advancing this clock past a TTL expires the cache, it does not fire a timeout. */
   now?: () => number;
+  /** Fresh request-id source for `x-request-id` minting and log correlation. Crypto UUIDs by default (server.ts); a test or simulation passes a counter so a replay carries the same ids. Never a credential: the session token is always minted from `crypto.getRandomValues` in `main`. */
+  requestId?: () => string;
   /** Custom profile script directory. */
   profilesDir: string;
 };
