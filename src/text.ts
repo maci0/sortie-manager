@@ -83,11 +83,13 @@ export function headChars(s: string, max: number): string {
   return s.slice(0, headBound(s, max));
 }
 
-/** Last `lines` lines of trimmed `s`, joined by "\n"; "" when none. */
+/** Last `lines` lines of trimmed `s`, joined by "\n"; "" when none. Non-positive or non-finite `lines` is 0, never `slice(-0)` (all lines). */
 export function lastLines(s: string, lines: number): string {
   const t = s.trim();
   if (!t) return "";
-  return t.split("\n").slice(-lines).join("\n");
+  const n = Number.isFinite(lines) ? Math.max(0, Math.floor(lines)) : 0;
+  if (n === 0) return "";
+  return t.split("\n").slice(-n).join("\n");
 }
 
 /** `s` cut to at most `maxBytes` of UTF-8, dropping an incomplete trailing sequence and any lone surrogates. */

@@ -339,7 +339,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
         s.values.forEach((v, j) => {
           if (v === null || !Number.isFinite(v)) return flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
           const u = j / Math.max(n - 1, 1); // true age for the shader's old-to-new fade
-          run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(v, chart.max)) / chart.max, u });
+          run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(Math.max(v, 0), chart.max)) / chart.max, u });
         });
         flush();
       }

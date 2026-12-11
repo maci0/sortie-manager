@@ -203,3 +203,14 @@ test("a sample with a non-numeric uptime or load is rejected, and a zero window 
   expect(m.diskReadBps).toBeNull();
   expect(m.cpuPct).toBeNull();
 });
+
+test("malformed counters never yield negative used memory or >100% CPU", () => {
+  const bad = (up: string, mem: string, cpu: string) =>
+    `@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${cpu}\n@@meminfo\n${mem}\n@@end\n`.replace("@uptime", "@@uptime");
+  const a = parseSample(splitFrames(bad("100", "MemTotal: 1000 kB\nMemAvailable: 500 kB\nSwapTotal: 100 kB\nSwapFree: 50 kB", "cpu 0 0 0 1000 0 0 0 0")).frames[0]!, null, null)!;
+  const b = parseSample(splitFrames(bad("102", "MemTotal: 1000 kB\nMemAvailable: 2000 kB\nSwapTotal: 100 kB\nSwapFree: 200 kB", "cpu 500 0 0 600 0 0 0 0")).frames[0]!, a, null)!;
+  const m = toMetrics(b, a);
+  expect(m.memUsedKiB).toBeNull(); // available > total is malformed, not negative used
+  expect(m.swapUsedKiB).toBeNull();
+  expect(m.cpuPct).toBe(100); // busy delta 500 of total delta 100 clamps, never 500%
+});

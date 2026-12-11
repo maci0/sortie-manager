@@ -1,4 +1,5 @@
 import type { Config } from "./config.ts";
+import { SESSION_ID } from "./session.ts";
 import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
 import { headChars, tailChars } from "./text.ts";
 

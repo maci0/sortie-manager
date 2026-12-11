@@ -279,9 +279,9 @@ export type Metrics = {
 };
 
 function pct(part: number, whole: number): number | null {
-  if (!(whole > 0) || !Number.isFinite(part) || !Number.isFinite(whole)) return null;
+  if (!(whole > 0) || !Number.isFinite(part) || !Number.isFinite(whole) || part < 0) return null;
   const v = (100 * part) / whole;
-  return Number.isFinite(v) ? v : null;
+  return Number.isFinite(v) ? Math.min(100, v) : null;
 }
 
 function rate(cur: number, prev: number | undefined, dt: number): number | null {
@@ -330,15 +330,15 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     }),
     ctxtPerS: prev ? rate(cur.ctxt, prev.ctxt, dt) : null,
     memTotalKiB: total,
-    memUsedKiB: total !== null && avail !== null && Number.isFinite(total - avail) ? total - avail : null,
+    memUsedKiB: total !== null && avail !== null && Number.isFinite(total - avail) && total - avail >= 0 ? total - avail : null,
     memCachedKiB: m.Cached ?? null,
-    swapUsedKiB: m.SwapTotal !== undefined && m.SwapFree !== undefined && Number.isFinite(m.SwapTotal - m.SwapFree) ? m.SwapTotal - m.SwapFree : null,
+    swapUsedKiB: m.SwapTotal !== undefined && m.SwapFree !== undefined && Number.isFinite(m.SwapTotal - m.SwapFree) && m.SwapTotal - m.SwapFree >= 0 ? m.SwapTotal - m.SwapFree : null,
     netRxBps: prev ? sum(ifaces.map((i) => i.rxBps)) : null,
     netTxBps: prev ? sum(ifaces.map((i) => i.txBps)) : null,
     ifaces,
     diskReadBps: prev ? sum(disks.map((x) => x.r)) : null,
     diskWriteBps: prev ? sum(disks.map((x) => x.w)) : null,
-    diskBusyPct: prev && disks.length && disks.every((x) => x.busy !== null) ? Math.min(100, Math.max(...disks.map((x) => x.busy ?? 0)) / MS_PER_S * 100) : null,
+    diskBusyPct: prev && disks.length && disks.every((x) => x.busy !== null) ? Math.min(100, (Math.max(...disks.map((x) => x.busy ?? 0)) / MS_PER_S) * 100) : null,
     netBadPerS: prev ? sum(bad) : null,
     oomKills: cur.oomKills,
     tcpInUse: cur.tcpInUse,

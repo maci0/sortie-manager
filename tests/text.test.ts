@@ -60,3 +60,11 @@ test("lastLines trims and keeps only the trailing lines", () => {
   expect(lastLines("", 3)).toBe("");
   expect(lastLines("  \n ", 1)).toBe("");
 });
+
+test("lastLines with zero/negative/non-finite count is empty (slice(-0) bug)", () => {
+  expect(lastLines("a\nb", 0)).toBe("");
+  expect(lastLines("a\nb", -1)).toBe("");
+  expect(lastLines("a\nb", NaN)).toBe("");
+  expect(lastLines("a\nb", Infinity)).toBe("");
+  expect(lastLines("a\nb\nc", 1.9)).toBe("c");
+});

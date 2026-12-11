@@ -549,7 +549,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       });
       const rates = ids.map((x) => liveRate(x));
       // A fleet live rate only when every machine has one: a partial sum reads as a slow fleet.
-      const live = ids.length && rates.every((r) => r !== null && Number.isFinite(r)) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
+      const liveSum = ids.length && rates.every((r) => r !== null && Number.isFinite(r)) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
+      // A sum of finite rates can still overflow to Infinity, which JSON renders as null (no rate); clamp like gauntlet.ts.
+      const live = liveSum !== null && Number.isFinite(liveSum) ? liveSum : liveSum !== null ? Number.MAX_SAFE_INTEGER : null;
       return json({ machines, fleet: { ...aggregate(runs.filter((r): r is RunStats => !("error" in r))), live } });
     }
     if (m === "GET" && p.join("/") === "doctor") {

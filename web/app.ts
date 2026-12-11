@@ -143,7 +143,10 @@ function bytes(v: number | null, suffix = ""): string {
   }
   // 1023.9 B would round to "1024 B"; promote so the displayed unit matches the number.
   if (i === 0 && Math.abs(v) >= 999.5) return `${(v / 1024).toFixed(1)} KiB${suffix}`;
-  return `${v.toFixed(v < 10 && i > 0 ? 1 : 0)} ${units[i]}${suffix}`;
+  const shown = v.toFixed(v < 10 && i > 0 ? 1 : 0);
+  // Rounding at the top unit (1048575 B = "1024 KiB") or here (last unit) still names the next unit's number.
+  if (i < units.length - 1 && Math.abs(Number(shown)) >= 1024) return `${(v / 1024).toFixed(1)} ${units[i + 1]}${suffix}`;
+  return `${shown} ${units[i]}${suffix}`;
 }
 const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : bytes(v * 1024));
 const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);
@@ -349,7 +352,7 @@ function drawTopology() {
       };
     }),
     selected,
-    activity: last === null || lastTx === null ? null : Math.min(1, (last + lastTx) / netPeak),
+    activity: last === null || lastTx === null ? null : Math.min(1, Math.max(0, (last + lastTx) / netPeak)),
   };
   lastGraph = g;
   topo?.render(g);
@@ -765,7 +768,14 @@ function tokRate(id: string): number | null {
 function tok(n: number): string {
   if (!Number.isFinite(n)) return na;
   const a = Math.abs(n);
-  return a >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : a >= 1e3 ? `${(n / 1e3).toFixed(a >= 1e5 ? 0 : 1)}k` : n.toFixed(0);
+  if (a >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (a >= 1e3) {
+    const shown = (n / 1e3).toFixed(a >= 1e5 ? 0 : 1);
+    // 999999 rounds to "1000k"; show it in the next unit instead.
+    return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e6).toFixed(1)}M` : `${shown}k`;
+  }
+  const shown = n.toFixed(0);
+  return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e3).toFixed(1)}k` : shown;
 }
 
 /** "X ok, Y failed, …" omits zero counts. */
@@ -1012,7 +1022,7 @@ function endButton(pid: number, comm: string): HTMLElement {
 function renderMetrics(m: Metrics) {
   reportTroubles(m);
   $("telemetry-state").textContent = `live, every ${meta.intervalS}s`;
-  const memPct = m.memTotalKiB && m.memUsedKiB !== null ? (100 * m.memUsedKiB) / m.memTotalKiB : null;
+  const memPct = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB) ? Math.min(100, Math.max(0, (100 * m.memUsedKiB) / m.memTotalKiB)) : null;
   push(hist.cpu, m.cpuPct);
   push(hist.iowait, m.iowaitPct);
   push(hist.mem, memPct);
@@ -1032,7 +1042,7 @@ function renderMetrics(m: Metrics) {
       box.setAttribute("aria-label", `core ${i}: ${pct(c)}`);
       if (c !== null) {
         const f = el("span");
-        f.style.height = `${c.toFixed(0)}%`;
+        f.style.height = `${Math.min(100, Math.max(0, c)).toFixed(0)}%`;
         box.append(f);
       }
       return box;

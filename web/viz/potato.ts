@@ -184,7 +184,7 @@ export class PotatoScope implements ScopeView {
               return;
             }
             const x = x0 + cw * warpX(j, n);
-            const y = y0 + ch - (ch * Math.min(v, chart.max)) / chart.max;
+            const y = y0 + ch - (ch * Math.min(Math.max(v, 0), chart.max)) / chart.max;
             if (pen) ctx.lineTo(x, y);
             else ctx.moveTo(x, y);
             pen = true;
