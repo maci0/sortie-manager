@@ -156,3 +156,42 @@ test("changelog release dates descend with the versions (same-day releases share
   expect(dates.length).toBeGreaterThanOrEqual(3);
   expect([...dates].sort().reverse()).toEqual(dates);
 });
+
+// CI is the merge gate, so its own pins are part of the release contract: the
+// runner label must not float (ubuntu-latest moves to the next LTS under the
+// noble-only shellcheck pin and breaks the install), the checkout token must
+// not persist into steps that download and run third-party code, a wedged
+// job must fail in minutes, a superseded push must cancel, and the vnu.jar
+// download must verify its hash and survive a transient reset. Relaxing any
+// of these fails here instead of silently at the next runner rollover.
+test("CI pins its runner, bounds its job, and never persists the checkout token", () => {
+  const ci = read(".github/workflows/ci.yml");
+  expect(ci).toContain("runs-on: ubuntu-24.04");
+  expect(ci).not.toMatch(/runs-on:\s*ubuntu-latest\b/);
+  expect(ci).toContain("persist-credentials: false");
+  expect(ci).toContain("timeout-minutes: 15");
+  expect(ci).toContain("concurrency:");
+  expect(ci).toContain("cancel-in-progress: true");
+  expect(ci).toContain("permissions:\n  contents: read");
+  // The floating `latest` download stays, but only behind its sha256 pin.
+  expect(ci).toContain("92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191");
+  expect(ci).toContain("sha256sum -c -");
+  expect(ci).toContain("--retry-all-errors");
+  // The gate itself must still be what CI runs: same commands as `make verify`.
+  expect(ci).toContain("bun install --frozen-lockfile");
+  expect(ci).toContain("bun run check");
+  expect(ci).toContain("bun run validate");
+  expect(ci).toContain("shellcheck=0.10.0-2");
+});
+
+// The dotenv ignore must cover every Bun env-file variant while exempting the
+// one template the repo actually commits (config.example). Exempting a
+// non-existent .env.example leaves that filename committable with real values
+// in it and tells contributors to copy a file that is not in the tree.
+test(".gitignore covers .env variants and exempts the committed config template", () => {
+  const ignore = read(".gitignore");
+  expect(ignore).toContain(".env*");
+  expect(ignore).toContain("!config.example");
+  expect(ignore).not.toContain(".env.example");
+  expect(read("config.example")).toContain("SORTIE_MANAGER_PORT=");
+});

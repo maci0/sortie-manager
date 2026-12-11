@@ -7,16 +7,38 @@ on:
 permissions:
   contents: read
 
+# One run per ref: a superseded push cancels instead of racing the same
+# branch to completion (PR runs key on the PR head ref).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     # README claims Linux or macOS server hosts; test both, or the claim is untested.
+    # Pin the ubuntu release, not the floating latest label: shellcheck below is
+    # pinned to the noble (24.04) apt version, which the floating label
+    # stops carrying once it moves to the next LTS — install then fails.
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        os: [ubuntu-24.04, macos-latest]
+        include:
+          - os: ubuntu-24.04
+            runs-on: ubuntu-24.04
+          - os: macos-latest
+            runs-on: macos-latest
+    runs-on: ${{ matrix.runs-on }}
+    # No tests run past this: a wedged step fails in minutes, not at the
+    # 6-hour platform default.
+    timeout-minutes: 15
     steps:
+      # contents:read above already limits the token, but do not persist it
+      # in the checkout: later steps download and run third-party code
+      # (vnu.jar) in this job, which must not inherit a usable credential.
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
@@ -26,9 +48,11 @@ jobs:
       - name: Install vnu.jar
         # vnu publishes only a floating `latest` release; pin its sha256 so a
         # moved or replaced jar fails here instead of running unverified.
+        # --retry-all-errors --retry: a transient reset on this unauthenticated
+        # download must not fail an otherwise-green gate.
         # sha256sum is GNU coreutils (ubuntu); macOS ships shasum instead.
         run: |
-          curl -fsSL https://github.com/validator/validator/releases/download/latest/vnu.jar -o "$RUNNER_TEMP/vnu.jar"
+          curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors https://github.com/validator/validator/releases/download/latest/vnu.jar -o "$RUNNER_TEMP/vnu.jar"
           if command -v sha256sum >/dev/null 2>&1; then
             echo "92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191  $RUNNER_TEMP/vnu.jar" | sha256sum -c -
           else

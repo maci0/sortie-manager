@@ -15,9 +15,10 @@ logs
 _.log
 report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 
-# dotenv files (Bun loads .env and .env.<NODE_ENV> variants from the cwd at startup)
+# dotenv files (Bun loads .env and .env.<NODE_ENV> variants from the cwd at startup;
+# the committed template is config.example, not an .env file)
 .env*
-!.env.example
+!config.example
 
 # caches
 .eslintcache
