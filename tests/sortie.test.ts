@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseSortieError, sortieJSON } from "../src/sortie.ts";
+import { Registry } from "../src/registry.ts";
 import { SESSION_ID } from "../src/session.ts";
 
 test("parseSortieError takes the last JSON error line, past earlier { progress and trailing noise", () => {
@@ -75,5 +76,42 @@ test("SESSION_ID accepts the legacy MMDD form and rejects near-miss ids", () => 
   expect(SESSION_ID.test("1211-122115")).toBe(true);
   for (const bad of ["2026121-122115", "20261211-12215", "20261211-122115x", " 20261211-122115", "20261211-122115 ", "x;reboot", ""]) {
     expect(SESSION_ID.test(bad)).toBe(false);
+  }
+});
+
+test("sortieJSON stamps the caller's rid on its failure line and counts the call in the registry", async () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    const failing = fakeSortie("failrid", "printf 'boom\n' >&2; exit 1");
+    const reg = new Registry();
+    const r = await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true, rid: "rid-pivot-1", metrics: reg });
+    expect(r.ok).toBe(false);
+    const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.rid).toBe("rid-pivot-1");
+    // Without a rid the line carries no rid field at all (background calls stay unpivotable-by-design).
+    seen.length = 0;
+    await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true, metrics: reg });
+    const bare = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
+    expect(bare).toHaveLength(1);
+    expect(bare[0]?.rid).toBeUndefined();
+    // Both calls counted once under ls/error; a success counts ok; a missing binary counts spawn.
+    const good = fakeSortie("goodrid", "printf '{\"items\":[]}\n'");
+    expect((await sortieJSON(cfgFor(good), ["ls"], undefined, { metrics: reg })).ok).toBe(true);
+    expect((await sortieJSON(cfgFor("/nonexistent-sortie-rid"), ["ls"], undefined, { metrics: reg })).ok).toBe(false);
+    const mlines: string[] = [];
+    reg.renderInto(mlines);
+    const text = mlines.join("\n");
+    expect(text).toContain('sortie_manager_sortie_calls_total{kind="ls",outcome="error"} 2');
+    expect(text).toContain('sortie_manager_sortie_calls_total{kind="ls",outcome="ok"} 1');
+    expect(text).toContain('sortie_manager_sortie_calls_total{kind="ls",outcome="spawn"} 1');
+    expect(text).toContain('sortie_manager_sortie_call_duration_seconds_count{kind="ls"} 4');
+  } finally {
+    process.stderr.write = orig;
   }
 });

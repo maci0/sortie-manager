@@ -380,3 +380,48 @@ test("Registry histogram sum stays finite when durations overflow the sum", () =
   expect(text).not.toContain("NaN");
   expect(text).toContain('sortie_manager_http_request_duration_seconds_count{route="/x"} 5');
 });
+
+test("Registry counts sortie calls, streams and page failures under bounded labels, and reset clears them", () => {
+  const r = new Registry();
+  r.sortieEnd("ls", "ok", 0.01);
+  r.sortieEnd("run", "spawn", 0.001);
+  r.sortieEnd("machine-20261211-122115", "machine-20261211-122115", 0.01);
+  r.streamRefused("desktop");
+  r.streamStart("terminal");
+  r.streamEnd("terminal", "ok");
+  r.streamStart("telemetry");
+  r.streamEnd("telemetry", "spawn");
+  r.pageFailure("page_build");
+  r.pageFailure("caller-minted-label");
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_sortie_calls_total{kind="ls",outcome="ok"} 1');
+  expect(text).toContain('sortie_manager_sortie_calls_total{kind="run",outcome="spawn"} 1');
+  expect(text).toContain('sortie_manager_sortie_calls_total{kind="other",outcome="error"} 1');
+  expect(text).toContain('sortie_manager_sortie_call_duration_seconds_count{kind="ls"} 1');
+  expect(text).toContain('sortie_manager_streams_total{kind="desktop",outcome="refused"} 1');
+  expect(text).toContain('sortie_manager_streams_total{kind="terminal",outcome="ok"} 1');
+  expect(text).toContain('sortie_manager_streams_total{kind="telemetry",outcome="spawn"} 1');
+  expect(text).toContain('sortie_manager_page_failures_total{label="page_build"} 1');
+  expect(text).toContain('sortie_manager_page_failures_total{label="other"} 1');
+  expect(text).not.toContain("20261211-122115");
+  expect(text).not.toContain("caller-minted-label");
+  // A refused stream never started, so the live gauge returns to zero once the terminal ends.
+  expect(text).toContain("sortie_manager_streams_live 0");
+  r.reset();
+  const after: string[] = [];
+  r.renderInto(after);
+  const afterText = after.join("\n");
+  expect(afterText).not.toContain("sortie_manager_sortie_calls_total");
+  expect(afterText).not.toContain("sortie_manager_streams_total");
+  expect(afterText).not.toContain("sortie_manager_page_failures_total");
+  expect(afterText).toContain("sortie_manager_streams_live 0");
+});
+
+test("the streams_live gauge is always present, like uptime", () => {
+  const r = new Registry();
+  const lines: string[] = [];
+  r.renderInto(lines);
+  expect(lines.join("\n")).toContain("sortie_manager_streams_live 0");
+});

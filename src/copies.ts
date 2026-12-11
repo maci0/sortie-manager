@@ -24,7 +24,7 @@ export function detachedArgv(argv: string[]): string[] {
 }
 
 /** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. */
-export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
+export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number, opts?: { rid?: string; metrics?: { sortieEnd(kind: string, outcome: string, seconds: number): void } }): Promise<SortieResult[]> {
   const detached = detachedArgv(argv);
   const now = cfg.now ?? (() => performance.now());
   const ts = cfg.now ?? (() => Date.now());
@@ -35,11 +35,12 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
     const rid = currentRequestId();
     const ridField: Record<string, LogField> = rid !== null ? { rid } : {};
     try {
-      const r = await sortieJSON(cfg, detached, cwd);
+      const r = await sortieJSON(cfg, detached, cwd, { ...(opts?.rid ? { rid: opts.rid } : {}), ...(opts?.metrics ? { metrics: opts.metrics } : {}) });
       if (!r.ok && r.kind !== "usage") {
         const msg = lastLines(r.message, 1);
         logLine("warn", "launch copy failed", {
           ...ridField,
+          ...(opts?.rid ? { rid: opts.rid } : {}),
           copy: i,
           cmd: detached[0] ?? null,
           kind: r.kind,
@@ -53,6 +54,7 @@ export function launchCopies(cfg: Config, argv: string[], cwd: string, count: nu
       const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
       logLine("warn", "launch copy failed", {
         ...ridField,
+        ...(opts?.rid ? { rid: opts.rid } : {}),
         copy: i,
         cmd: detached[0] ?? null,
         kind: "spawn",

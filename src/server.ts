@@ -431,29 +431,27 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
   let streamingLive = 0;
+  // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
+  // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
+  // on exit) so one claim cannot double-count gauge and total.
   const streamSlot = (): boolean => {
     if (streamingLive >= STREAMING_MAX) return false;
     streamingLive++;
-    // The saturation gauge's twin (log.ts `sortie_manager_streams_live`): the count above is the
-    // cap's own accounting; the gauge lets a scraper alert on approach to the cap. Kind is not
-    // split per claim — the release paths do not all know it — so the gauge is the total only.
-    reg.streamStart("other");
     return true;
   };
   const streamDone = (): void => {
     streamingLive = Math.max(0, streamingLive - 1);
-    reg.streamEnd("other");
   };
 
   let sshFree = SSH_PARALLEL;
   const sshWaiting: (() => void)[] = [];
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
-  async function sshProbe(id: string, script: string, kind = "probe"): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
-    // The bound request id (log.ts), when this probe runs inside one: the failure line then
-    // pivots on the response's `x-request-id` like the access line. Null outside a request
-    // (a WebSocket-driven probe, a test), where the machine id is the pivot instead.
-    const rid = currentRequestId();
-    const ridField = rid !== null ? { rid } : {};
+  async function sshProbe(id: string, script: string, kind = "probe", rid?: string): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
+    // Explicit rid wins, else the bound request id (log.ts): the failure line then pivots on the
+    // response's `x-request-id` like the access line. Null outside a request (a WebSocket-driven
+    // probe, a test), where the machine id is the pivot instead.
+    const effRid = rid ?? currentRequestId();
+    const ridField = effRid !== null ? { rid: effRid } : {};
     if (sshFree > 0 && sshWaiting.length === 0) sshFree--;
     else if (sshWaiting.length >= SSH_MAX_WAITING) {
       // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
@@ -568,9 +566,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
 
   /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
-  function journal(id: string): Promise<RunStats | { error: string; spawn?: boolean }> {
+  function journal(id: string, rid?: string): Promise<RunStats | { error: string; spawn?: boolean }> {
     return ttlCached(journals, id, JOURNAL_TTL_MS, async () => {
-      const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal");
+      const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal", rid);
       const stats = parseJournal(out);
       if (stats) return stats;
       const error = lastLines(err, 1) || `journal probe exited ${code}`;
@@ -583,14 +581,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const readings = new Map<string, Reading[]>();
 
   /** One machine's gauntlet Prometheus page over `sortie ssh`; concurrent and recent asks share one call. */
-  function scrape(id: string): Promise<Scrape> {
+  function scrape(id: string, rid?: string): Promise<Scrape> {
     return ttlCached(scrapes, id, SCRAPE_TTL_MS, async (current) => {
       const at = now();
       // Sweep expired readings only when the map outgrows the fleet bound: a full scan on every
       // cache miss made each scrape O(fleet). Per-machine lists stay bounded by addReading's
       // keepMs filter, and release deletes a gone machine's entry, so the cap is a backstop.
       if (readings.size > MAX_FLEET_IDS) for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
-      const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape");
+      const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape", rid);
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
       // The reading is stamped when the probe answered, not when its make() started: the counter was
       // read remotely during the probe, after any queue wait in sshProbe, and ratePerS divides the
@@ -612,8 +610,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const liveRate = (id: string) => ratePerS(readings.get(id) ?? [], RATE_SPAN_MS);
 
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
-  function lsCached(): Promise<SortieResult> {
-    return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"], undefined, { logFailure: true }), (r) => !r.ok && r.kind === "spawn");
+  function lsCached(rid?: string): Promise<SortieResult> {
+    return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"], undefined, { logFailure: true, metrics: reg, ...(rid ? { rid } : {}) }), (r) => !r.ok && r.kind === "spawn");
   }
   /** A fleet change must show on the next poll, not a TTL later: drop the cached `ls` after any mutating fleet call. */
   const lsBust = (): void => {
@@ -621,12 +619,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   };
 
   /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
-  async function fleetMetrics(): Promise<string> {
-    const ls = await lsCached();
+  async function fleetMetrics(rid?: string): Promise<string> {
+    const ls = await lsCached(rid);
     if (!ls.ok) throw new Error(`sortie ls: ${ls.message}`);
     type LsItem = { id: string; profile: string; machine: string; repo: string | null };
     const items = ((ls.data as { items?: LsItem[] }).items ?? []).filter((i) => i.profile === "gauntlet" && i.machine === "running");
-    const pages = await Promise.all(items.map((i) => scrape(i.id)));
+    const pages = await Promise.all(items.map((i) => scrape(i.id, rid)));
     const page: Page = new Map([["sortie_manager_scrape_up", { help: "Whether the machine's gauntlet metrics answered the last scrape.", type: "gauge", samples: [] }]]);
     items.forEach((i, n) => {
       const labels = { machine: i.id, repo: i.repo ?? "" };
@@ -692,6 +690,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     } catch (e) {
       // A pinned-package font missing at runtime is a broken install, not a missing URL:
       // log it (once per file, since successes cache and failures do not) so the 404 is diagnosable.
+      reg.pageFailure("font_file");
       logLine("error", "font file unavailable", { file, ...errFields(e) }, undefined, ts);
       return null;
     }
@@ -740,7 +739,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return null;
   }
 
-  async function api(req: Request, url: URL): Promise<Response> {
+  async function api(req: Request, url: URL, rid: string): Promise<Response> {
     const p = url.pathname.split("/").filter(Boolean).slice(1); // after "api"
     const m = req.method;
     const id = p[1] ?? "";
@@ -767,20 +766,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData }, undefined, ts);
       return json({ ok: true });
     }
-    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached());
-    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true }));
+    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached(rid));
+    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true, metrics: reg, rid }));
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
       const profile = url.searchParams.get("profile") ?? "";
       const script = probeScript(profile, id);
       if (script === null) return json({ cards: [] });
-      const { out, err, code } = await sshProbe(id, script);
+      const { out, err, code } = await sshProbe(id, script, "probe", rid);
       if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redact(tailChars(err.trim(), 500)) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
       // Overlapping pulls of one machine (double-click, lost response retried) run once:
       // the second `sortie pull` would re-fetch into the same checkout while the first runs.
-      const pullRes = await fleetActions.coalesce(`pull:${id}`, `pull:${id}`, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
+      const pullRes = await fleetActions.coalesce(`pull:${id}`, `pull:${id}`, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true, metrics: reg, rid }));
       if (pullRes.kind === "mismatch") return bad("pull already in progress for this machine", 409);
       lsBust();
       return fromSortie(pullRes.value);
@@ -798,7 +797,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         journals.delete(id);
         scrapes.delete(id);
         readings.delete(id);
-        const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true });
+        const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true, metrics: reg, rid });
         lsBust();
         return r;
       };
@@ -812,7 +811,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const mode = ((await body(req)) as { mode?: unknown }).mode;
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
       const run = async () => {
-        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components");
+        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components", rid);
         // Bytes, not code units, and never a split character at the cut.
         const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
         return JSON.stringify({ ok: code === 0, output });
@@ -831,7 +830,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (typeof pid !== "number" || !Number.isInteger(pid) || pid < 2 || pid > PID_MAX) return bad(`pid must be an integer from 2 to ${PID_MAX}`);
       // Overlapping kills of one pid (double-click) send one SIGTERM, not two.
       const done = await killActions.coalesce(`kill:${id}:${pid}`, `kill:${id}:${pid}`, async () => {
-        const { err, code } = await sshProbe(id, `kill ${pid}`, "kill");
+        const { err, code } = await sshProbe(id, `kill ${pid}`, "kill", rid);
         return code === 0 ? { ok: true as const } : { ok: false as const, message: lastLines(err, 1) || `kill exited ${code}` };
       });
       if (done.kind === "mismatch") return bad("kill already in progress for this process", 409);
@@ -839,7 +838,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     if (m === "POST" && p.join("/") === "prune") {
       // Overlapping prunes run once; a later deliberate prune runs again.
-      const done = await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
+      const done = await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true, metrics: reg, rid }));
       if (done.kind === "mismatch") return bad("prune already in progress", 409);
       lsBust();
       return fromSortie(done.value);
@@ -847,7 +846,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "GET" && p.join("/") === "gauntlet") {
       const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
       if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
-      const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
+      const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x, rid))), Promise.all(ids.map((x) => scrape(x, rid)))]);
       // A missing sortie binary is not a per-machine answer: when every journal probe failed to spawn, say so as 502.
       // The spawn error already names the binary (`cannot run <sortie>: …`); fall back to the bare form if it ever does not.
       const spawnRun = runs.find((r): r is { error: string; spawn: true } => "error" in r && r.spawn === true);
@@ -894,7 +893,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (dir !== undefined && !dirOk) {
         return bad("dir must be an existing absolute directory");
       }
-      const r = await sortieJSON(cfg, args, dir, { logFailure: true });
+      const r = await sortieJSON(cfg, args, dir, { logFailure: true, metrics: reg, rid });
       // doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
       if (r.ok) return json(r.data);
       if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
@@ -916,12 +915,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // in flight) instead of launching a second fleet.
       const key = idempotencyKey(req.headers);
       if (!key) {
-        const r = json({ results: await launchCopies(cfg, argv, cwd, count) });
+        const r = json({ results: await launchCopies(cfg, argv, cwd, count, { rid, metrics: reg }) });
         lsBust();
         return r;
       }
       const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
-      const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count) }));
+      const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count, { rid, metrics: reg }) }));
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
       lsBust();
       return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
@@ -982,11 +981,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) }, undefined, ts);
         return withRequestId(res, rid);
       };
-      const fail500 = (what: string, e: unknown): Response => {
+      const fail500 = (what: string, e: unknown, label = "other"): Response => {
+        reg.pageFailure(label);
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
         return finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503, headers: SECURITY_HEADERS }));
       };
       const failApi500 = (what: string, e: unknown): Response => {
+        reg.pageFailure("api_request");
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
         return finish(json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500));
       };
@@ -1031,7 +1032,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           await pageHtml();
         } catch (e) {
-          return fail500("page build failed", e);
+          return fail500("page build failed", e, "page_build");
         }
         return assetResponse(assetCache, req, pageHtmlBytes!, "text/html; charset=utf-8", "no-cache", 6, "document");
       }
@@ -1044,7 +1045,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return assetResponse(assetCache, req, xtermCss, "text/css; charset=utf-8", IMMUTABLE_CC, 9, "xterm.css");
         } catch (e) {
           // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
-          return fail500("xterm.css unavailable", e);
+          return fail500("xterm.css unavailable", e, "xterm_css");
         }
       }
       if (req.method === "GET" && /^\/(?:chunk-[A-Za-z0-9_-]+\.(?:js|css)|fonts\/[^/]+\.woff2)$/.test(url.pathname)) {
@@ -1055,7 +1056,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           bytes = (await bundle()).assets.get(name) ?? fontFile(url.pathname) ?? undefined;
         } catch (e) {
-          return fail500("page build failed", e);
+          return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
@@ -1070,7 +1071,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           bytes = (await bundle()).fonts.get(file) ?? fontFile(url.pathname);
         } catch (e) {
-          return fail500("page build failed", e);
+          return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
         return assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, `/fonts/${file}`);
@@ -1085,13 +1086,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           novncVersion ??= readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
         } catch (e) {
-          return fail500(`cannot read noVNC version for ${novnc[1]}`, e);
+          return fail500(`cannot read noVNC version for ${novnc[1]}`, e, "novnc_version");
         }
         const version = novncVersion;
         try {
           return assetResponse(assetCache, req, await file.bytes(), "text/javascript; charset=utf-8", IMMUTABLE_CC, 9, `novnc@${version}:${novnc[1]}`);
         } catch (e) {
-          return fail500(`cannot read noVNC module ${novnc[1]}`, e);
+          return fail500(`cannot read noVNC module ${novnc[1]}`, e, "novnc_module");
         }
       }
       if (url.pathname.startsWith("/ws/")) {
@@ -1153,6 +1154,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (data.idempotencyKey) wsLaunches.release(data.idempotencyKey, data.claimToken);
           if (data.coalesceKey) componentUpdates.release(data.coalesceKey, data.coalesceToken);
         }
+        logLine("warn", "websocket upgrade failed", { rid, route, kind: data.kind }, undefined, ts);
         return bad("websocket upgrade failed");
       }
       // Prometheus scrapes without the session cookie, on loopback behind the Host check. The
@@ -1167,9 +1169,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         srv.timeout(req, 0);
         try {
-          return finish(new Response(await fleetMetrics(), { headers: metricsHeaders }));
+          return finish(new Response(await fleetMetrics(rid), { headers: metricsHeaders }));
         } catch (e) {
-          return fail500("fleet metrics failed", e);
+          return fail500("fleet metrics failed", e, "fleet_metrics");
         }
       }
       if (url.pathname.startsWith("/api/")) {
@@ -1178,7 +1180,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // `ls` probes every machine and `rm` waits on a cloud API: sortieJSON bounds them instead.
         srv.timeout(req, 0);
         try {
-          return finish(await api(req, url));
+          return finish(await api(req, url, rid));
         } catch (e) {
           if (e instanceof LaunchError || e instanceof ProfileError) return finish(bad(e.message));
           if (errnoCode(e) === "ENOENT") return finish(bad("not found", 404));
@@ -1194,8 +1196,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           let c = collectors.get(d.id);
           if (!c) {
             if (!streamSlot()) {
+              reg.streamRefused("telemetry");
               logLine("warn", "telemetry stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
-              reg.streamRefused("stats");
               if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
               return;
             }
@@ -1205,7 +1207,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               // forever and a re-watch would re-take a slot the server never re-charged.
               streamDone();
               if (collectors.get(d.id) === col) collectors.delete(d.id);
-            });
+            }, reg);
             collectors.set(d.id, c);
           }
           // Subscribe before start(): a spawn failure broadcasts `down` and schedules
@@ -1228,8 +1230,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         if (d.kind === "desktop") {
           if (!streamSlot()) {
-            logLine("warn", "desktop stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
             reg.streamRefused("desktop");
+            logLine("warn", "desktop stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
             return;
           }
@@ -1244,6 +1246,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             return;
           }
           d.proc = vnc;
+          reg.streamStart("desktop");
           let stderr = "";
           void (async () => {
             for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
@@ -1276,6 +1279,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
             const code = await vnc.exited;
+            reg.streamEnd("desktop", code === 0 ? "ok" : "error");
             streamDone();
             // EOF on the child's stdin: the DESKTOP_SCRIPT's `cat >&3` then sees the
             // client side is gone and the script exits even if the VNC read never ends.
@@ -1289,10 +1293,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         if (!streamSlot()) {
+          reg.streamRefused("terminal");
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           logLine("warn", "terminal stream refused: streaming cap reached", { argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
-          reg.streamRefused("term");
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, "too many live streams");
@@ -1326,8 +1330,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         d.proc = proc;
+        reg.streamStart("terminal");
         void proc.exited.then((code) => {
+          reg.streamEnd("terminal", code === 0 ? "ok" : "error");
           if (code !== 0) logLine("warn", "terminal exited nonzero", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code }, undefined, ts);
+          else logLine("info", "terminal stream ended", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code }, undefined, ts);
           streamDone();
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           // The launch ran (or the backend refused it): keep the launch claim for the dedup

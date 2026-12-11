@@ -53,6 +53,7 @@ export class Collector {
     cfg: Config,
     id: string,
     onRelease?: (c: Collector) => void,
+    private readonly metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void },
   ) {
     this.cfg = cfg;
     this.id = id;
@@ -109,6 +110,7 @@ export class Collector {
       });
     } catch (e) {
       // A spawn failure must not crash open(), which has already registered the watcher.
+      this.metrics?.streamEnd("telemetry", "spawn");
       this.failures++;
       logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${errMessage(e)}`, retryMs: STATS_RETRY_MS });
@@ -117,6 +119,7 @@ export class Collector {
       return;
     }
     this.proc = proc;
+    this.metrics?.streamStart("telemetry");
     this.prev = null;
     // A restarted stream must not replay the previous stream's info/last to a new watcher
     // (server open() sends c.info/c.last on subscribe): clear both until fresh frames arrive.
@@ -196,6 +199,7 @@ export class Collector {
       else return;
       const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
       if (!stalled) this.failures++;
+      this.metrics?.streamEnd("telemetry", "error");
       logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, this.cfg.now ?? (() => Date.now()));
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? STALL_MS} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);

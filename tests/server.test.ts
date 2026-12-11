@@ -414,6 +414,49 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
   expect(junk.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 });
 
+test("a failed /api request pivots by rid to its sortie failure line, and counts the sortie call", async () => {
+  // One inbox for stderr, installed only for this test and always restored.
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    // Drive the pivot on a /api/gauntlet probe failure (exit_255 journal/scrape):
+    // its ssh probe lines must carry the response's x-request-id.
+    // A fresh id each run: the journal/scrape answers are TTL-cached per machine, so a
+    // repeat id would join the cached promise and log no new probe line.
+    const probeId = `20261211-1300${String(Date.now() % 100).padStart(2, "0")}`;
+    const r = await fetch(`${base}/api/gauntlet?ids=${probeId}`, { headers: { ...authed, "x-request-id": "rid-pivot-http" } });
+    expect(r.status).toBe(200);
+    expect(r.headers.get("x-request-id")).toBe("rid-pivot-http");
+    const parsed = seen.map((l) => {
+      try { return JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>; } catch { return {} as Record<string, unknown>; }
+    });
+    const access = parsed.filter((o) => o.msg === "request" && o.rid === "rid-pivot-http");
+    const probeFails = parsed.filter((o) => o.msg === "ssh probe failed" && o.rid === "rid-pivot-http");
+    expect(access).toHaveLength(1);
+    expect(probeFails.length).toBeGreaterThanOrEqual(1);
+    expect(probeFails.every((o) => o.kind === "journal" || o.kind === "scrape")).toBe(true);
+    // The sessions list makes the non-ssh ls call. Count its series before/after a
+    // cache-busting rm (which busts the ls cache), so the delta is this request's.
+    const lsCount = () => {
+      const lines: string[] = [];
+      serverRegistry.renderInto(lines);
+      return Number(lines.join("\n").match(/sortie_manager_sortie_calls_total\{kind="ls",outcome="ok"\} (\d+)/)?.[1] ?? "0");
+    };
+    const before = lsCount();
+    const rm = await fetch(`${base}/api/sessions/20261211-122115/release`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({}) });
+    expect(rm.status).toBe(502); // the fixture's rm fails remote; the call still counts
+    const ls = await fetch(`${base}/api/sessions`, { headers: authed });
+    expect(ls.status).toBe(200);
+    expect(lsCount()).toBeGreaterThan(before);
+  } finally {
+    process.stderr.write = orig;
+  }
+});
+
 test("ssh probes record their kind: a gauntlet page splits journal from scrape failures", async () => {
   const r = await fetch(`${base}/api/gauntlet?ids=20261211-130000`, { headers: authed });
   expect(r.status).toBe(200);

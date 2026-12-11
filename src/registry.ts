@@ -18,26 +18,20 @@ type Histogram = { buckets: number[]; sum: number; count: number };
 // so a caller cannot mint a series per script.
 const SSH_KINDS = new Set(["journal", "scrape", "probe", "components", "kill"]);
 
-function sshKind(kind: string): string {
-  return SSH_KINDS.has(kind) ? kind : "other";
+// Bounded sortie/stream/page-failure labels, same folding rule: the label is
+// argv[0] or the socket kind, never a caller-supplied string.
+const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema"]);
+const STREAM_KINDS = new Set(["telemetry", "desktop", "terminal", "term", "stats"]);
+const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file"]);
+
+function folded(set: ReadonlySet<string>, v: string): string {
+  return set.has(v) ? v : "other";
 }
 
-// Bounded local sortie commands: argv[0] of every `sortie -o json` call the server itself runs
-// (never the remote script). Anything else folds to `other`, so a caller cannot mint a series
-// per distinct string — the same bound as the ssh kinds above.
-const SORTIE_CMDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema"]);
-
-function sortieCmd(cmd: string): string {
-  return SORTIE_CMDS.has(cmd) ? cmd : "other";
-}
-
-// Bounded streaming kinds for the live gauge and the refusal counter: the three `/ws` stream
-// shapes. Anything else folds to `other`.
-const STREAM_KINDS = new Set(["term", "desktop", "stats"]);
-
-function streamKind(kind: string): string {
-  return STREAM_KINDS.has(kind) ? kind : "other";
-}
+const sshKind = (kind: string): string => folded(SSH_KINDS, kind);
+const sortieKind = (kind: string): string => folded(SORTIE_KINDS, kind);
+const streamKind = (kind: string): string => folded(STREAM_KINDS, kind);
+const pageFailureLabel = (label: string): string => folded(PAGE_FAILURE_LABELS, label);
 
 /**
  * RED counters and latency histograms, plus SSH probe gauges. Bounded labels: route, status class, outcome. One instance per server: tests start several servers in one process and must not read each other's counts.
@@ -86,6 +80,8 @@ export class Registry {
   private sshDur = new Map<string, Histogram>();
   private sortieTotal = new Map<string, number>();
   private sortieDur = new Map<string, Histogram>();
+  private streamTotal = new Map<string, number>();
+  private pageFailures = new Map<string, number>();
   private streamingLive = 0;
   private streamingRefused = new Map<string, number>();
   // Seconds since construction, for sortie_manager_process_uptime_seconds.
@@ -104,6 +100,8 @@ export class Registry {
     this.sshDur.clear();
     this.sortieTotal.clear();
     this.sortieDur.clear();
+    this.streamTotal.clear();
+    this.pageFailures.clear();
     this.streamingLive = 0;
     this.streamingRefused.clear();
   }
@@ -152,27 +150,46 @@ export class Registry {
    * a minted series per distinct string.
    */
   observeSortie(cmd: string, outcome: string, seconds: number): void {
-    const c = sortieCmd(cmd);
+    const c = sortieKind(cmd);
     const label = /^(ok|usage)$/.test(outcome) || /^(spawn|protocol|timeout|remote|internal)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
     const key = `${c}\x00${label}`;
     this.sortieTotal.set(key, (this.sortieTotal.get(key) ?? 0) + 1);
     this.observe(this.sortieDur, c, seconds);
   }
 
-  /** One streaming spawn (`/ws/term`, `/ws/desktop`, one collector stream) claimed. */
-  streamStart(_kind = "other"): void {
+  /* One finished non-ssh sortie call (ls/status/pull/rm/prune/doctor/run/up/schema). Same bounded outcome rule as SSH probes; a launch's copies each count once, so a 20-copy storm reads as 20 attempts. */
+  sortieEnd(kind: string, outcome: string, seconds: number): void {
+    const k = sortieKind(kind);
+    const label = /^(ok|timeout|spawn|error|usage|remote|internal|protocol)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
+    const key = `${k}\x00${label}`;
+    this.sortieTotal.set(key, (this.sortieTotal.get(key) ?? 0) + 1);
+    this.observe(this.sortieDur, k, seconds);
+  }
+
+  streamStart(kind = "other"): void {
     this.streamingLive++;
+    void streamKind(kind);
   }
 
-  /** One streaming spawn released (exit, close, or stop). Clamps at zero, like the ssh in-flight gauges. */
-  streamEnd(_kind = "other"): void {
+  streamEnd(kind = "other", outcome = "ended"): void {
     this.streamingLive = Math.max(0, this.streamingLive - 1);
+    const k = streamKind(kind);
+    const label = /^(ok|ended|spawn|error|refused)$/.test(outcome) ? outcome : "error";
+    const key = `${k}\x00${label}`;
+    this.streamTotal.set(key, (this.streamTotal.get(key) ?? 0) + 1);
   }
 
-  /** One streaming spawn refused at the cap (`STREAMING_MAX`): no live claim, only the counter moves. */
+  /* A refused stream never started: count it without touching the live gauge. Both series move: the cap-refusal counter and streams_total refused. */
   streamRefused(kind = "other"): void {
     const k = streamKind(kind);
     this.streamingRefused.set(k, (this.streamingRefused.get(k) ?? 0) + 1);
+    const key = `${k}\x00refused`;
+    this.streamTotal.set(key, (this.streamTotal.get(key) ?? 0) + 1);
+  }
+
+  pageFailure(label: string): void {
+    const k = pageFailureLabel(label);
+    this.pageFailures.set(k, (this.pageFailures.get(k) ?? 0) + 1);
   }
 
   private sshOutcome(k: string, outcome: string, seconds: number): void {
@@ -247,6 +264,33 @@ export class Registry {
     for (const kind of [...this.sshInFlightByKind.keys()].sort()) {
       const n = this.sshInFlightByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${esc(kind)}"} ${n}`);
+    }
+    if (this.sortieTotal.size) {
+      lines.push(`# HELP sortie_manager_sortie_calls_total Non-ssh sortie calls finished, by command and outcome.`, `# TYPE sortie_manager_sortie_calls_total counter`);
+      for (const [key, n] of [...this.sortieTotal].sort()) {
+        const [kind = "", outcome = ""] = key.split("\x00");
+        lines.push(`sortie_manager_sortie_calls_total{kind="${esc(kind)}",outcome="${esc(outcome)}"} ${n}`);
+      }
+    }
+    if (this.sortieDur.size) {
+      lines.push(`# HELP sortie_manager_sortie_call_duration_seconds Non-ssh sortie call duration, by command.`, `# TYPE sortie_manager_sortie_call_duration_seconds histogram`);
+      for (const kind of [...this.sortieDur.keys()].sort()) {
+        const h = this.sortieDur.get(kind);
+        if (h) lines.push(...this.histLines("sortie_manager_sortie_call_duration_seconds", `kind="${esc(kind)}"`, h));
+      }
+    }
+    if (this.streamTotal.size) {
+      lines.push(`# HELP sortie_manager_streams_total Streaming spawns finished, by kind and outcome.`, `# TYPE sortie_manager_streams_total counter`);
+      for (const [key, n] of [...this.streamTotal].sort()) {
+        const [kind = "", outcome = ""] = key.split("\x00");
+        lines.push(`sortie_manager_streams_total{kind="${esc(kind)}",outcome="${esc(outcome)}"} ${n}`);
+      }
+    }
+    if (this.pageFailures.size) {
+      lines.push(`# HELP sortie_manager_page_failures_total Page, asset and internal failures answered 503/500 outside the /api RED series.`, `# TYPE sortie_manager_page_failures_total counter`);
+      for (const [label, n] of [...this.pageFailures].sort()) {
+        lines.push(`sortie_manager_page_failures_total{label="${esc(label)}"} ${n}`);
+      }
     }
     const uptime = (this.clock() - this.startedAt) / 1000;
     lines.push(

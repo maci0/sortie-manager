@@ -78,6 +78,7 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
     expect(lines.map((l) => l.copy).sort()).toEqual([0, 1]);
     expect(lines[0]?.kind).toBe("error");
     expect(lines[0]?.exitCode).toBe(1);
+    expect(lines[0]?.rid).toBeUndefined();
     expect(String(lines[0]?.error)).toContain("backend refused");
     // A frozen injected clock logs a 0 ms duration, not elapsed wall time.
     seen.length = 0;
@@ -159,4 +160,24 @@ test("bounded refuses a count or parallelism that could never settle", async () 
     await expect(bounded(pair[0], pair[1], async () => 1)).rejects.toThrow("must be a");
   }
   expect(await bounded(0, 4, async () => 1)).toEqual([]);
+});
+
+test("launchCopies stamps the caller's rid on every failed-copy line", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "copies-log");
+  const failing = join(dir, "fail-sortie");
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2, { rid: "rid-copy-1" });
+    const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
+    expect(lines).toHaveLength(2);
+    expect(lines.every((l) => l.rid === "rid-copy-1")).toBe(true);
+    // One registry counts both copies (per-copy attempts), not the batch.
+  } finally {
+    process.stderr.write = orig;
+  }
 });

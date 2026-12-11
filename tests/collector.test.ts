@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Collector, STALL_TEST_MS } from "../src/collector.ts";
+import { Registry } from "../src/registry.ts";
 import { componentsScript } from "../src/components.ts";
 
 // Goal: pin the two things Collector's tests otherwise take on trust —
@@ -230,4 +231,17 @@ test("Collector does not resurrect state from the next frame of a chunk whose se
     c.stop();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Collector counts a spawn failure and a clean stop in the registry, without a live gauge leak", () => {
+  const reg = new Registry();
+  const c = new Collector({ port: 0, sortie: "/nonexistent-sortie-collector", intervalS: 1, profilesDir: "" }, "20261211-122115", undefined, reg);
+  c.subs.add({ send: () => {} });
+  c.start();
+  const lines: string[] = [];
+  reg.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_streams_total{kind="telemetry",outcome="spawn"} 1');
+  expect(text).toContain("sortie_manager_streams_live 0");
+  c.stop();
 });
