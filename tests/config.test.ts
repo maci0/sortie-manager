@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { ConfigError, loadConfig, sessionEnv } from "../src/config.ts";
+import { ConfigError, loadConfig, monoClock, sessionEnv, wallClock } from "../src/config.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
   const env = sessionEnv({
@@ -114,4 +114,22 @@ test("loadConfig rejects relative directories and a sortie that is neither PATH 
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin\\sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "my sortie" })).toThrow("SORTIE_MANAGER_SORTIE");
   expect(loadConfig({ SORTIE_MANAGER_SORTIE: "/opt/my-sortie/bin/sortie" }).sortie).toBe("/opt/my-sortie/bin/sortie");
+});
+
+test("wallClock and monoClock return the injected clock verbatim, else wall and monotonic defaults", () => {
+  const base = { port: 7777, sortie: "sortie", intervalS: 2, profilesDir: "/tmp/profiles" };
+  const injected = () => 1_234_567;
+  expect(wallClock({ ...base, now: injected })).toBe(injected);
+  expect(monoClock({ ...base, now: injected })).toBe(injected);
+  expect(wallClock({ ...base, now: injected })()).toBe(1_234_567);
+  expect(monoClock({ ...base, now: injected })()).toBe(1_234_567);
+  const before = Date.now();
+  const wall = wallClock(base)();
+  expect(wall).toBeGreaterThanOrEqual(before);
+  expect(wall).toBeLessThanOrEqual(Date.now());
+  const mono = monoClock(base);
+  const first = mono();
+  expect(Number.isFinite(first)).toBe(true);
+  expect(mono()).toBeGreaterThanOrEqual(first);
+  expect(wallClock(base)).not.toBe(monoClock(base));
 });

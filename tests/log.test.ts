@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { currentRegistry, currentRequestId, errFields, logLine, requestId, runInRequest } from "../src/log.ts";
+import { currentRegistry, currentRequestId, enterRequest, errFields, errMessage, logLine, requestId, runInRequest, withRequestId } from "../src/log.ts";
 import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
 
@@ -33,6 +33,15 @@ test("errFields keeps message and stack for errors, stringifies the rest", () =>
   expect(f.error).toBe("boom");
   expect(String(f.stack)).toContain("boom");
   expect(errFields("plain").error).toBe("plain");
+});
+
+test("errMessage renders Errors by message and everything else by String()", () => {
+  expect(errMessage(new Error("boom"))).toBe("boom");
+  expect(errMessage("plain")).toBe("plain");
+  expect(errMessage(42)).toBe("42");
+  expect(errMessage(null)).toBe("null");
+  expect(errMessage(undefined)).toBe("undefined");
+  expect(errMessage({ toString: () => "custom" })).toBe("custom");
 });
 
 test("requestId accepts a bounded inbound id and mints otherwise", () => {
@@ -318,11 +327,40 @@ test("runInRequest binds rid and registry for one async handling, and nothing ou
     runInRequest("fast", reg, async () => currentRequestId()),
   ]);
   expect(both).toEqual(["slow", "fast"]);
-  // enterWith (the fetch handler binding) reads the same way.
   await runInRequest("entered", reg, async () => {
     expect(currentRequestId()).toBe("entered");
     expect(currentRegistry()).toBe(reg);
   });
+});
+
+test("enterRequest binds rid and registry for the handler's async lane", async () => {
+  const reg = new Registry();
+  expect(currentRequestId()).toBeNull();
+  expect(currentRegistry()).toBeNull();
+  const seen = await (async () => {
+    enterRequest("rid-fetch", reg);
+    await new Promise((r) => setTimeout(r, 1));
+    return { rid: currentRequestId(), same: currentRegistry() === reg };
+  })();
+  expect(seen).toEqual({ rid: "rid-fetch", same: true });
+  // enterWith has no scoped exit: the binding lingers for this async lane (which is
+  // the fetch handler's design). Re-enter with an empty store so later tests in
+  // this file start clean.
+  enterRequest("", null);
+  expect(currentRequestId()).toBe("");
+  expect(currentRegistry()).toBeNull();
+  await runInRequest("x", reg, async () => {
+    enterRequest("y", null);
+    expect(currentRequestId()).toBe("y");
+  });
+});
+
+test("withRequestId stamps the header on the same response and overwrites a stale one", () => {
+  const res = new Response("ok");
+  expect(withRequestId(res, "rid-1")).toBe(res);
+  expect(res.headers.get("x-request-id")).toBe("rid-1");
+  withRequestId(res, "rid-2");
+  expect(res.headers.get("x-request-id")).toBe("rid-2");
 });
 
 test("Registry counts local sortie calls by command and outcome, labels stay bounded", () => {

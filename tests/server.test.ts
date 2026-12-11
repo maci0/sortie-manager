@@ -515,7 +515,7 @@ test("a failed /api request pivots by rid to its sortie failure line, and counts
     expect(rm.status).toBe(502); // the fixture's rm fails remote; the call still counts
     const ls = await fetch(`${base}/api/sessions`, { headers: authed });
     expect(ls.status).toBe(200);
-    expect(lsCount()).toBeGreaterThan(before);
+    expect(lsCount()).toBe(before + 1); // exactly one fresh ls call after the cache bust
   } finally {
     process.stderr.write = orig;
   }

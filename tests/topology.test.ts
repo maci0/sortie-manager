@@ -55,7 +55,12 @@ test("an empty fleet and a one-machine fleet lay out without NaN", () => {
 
 test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
   expect(dotRadius(layout(fleet(2), W, H))).toBe(5);
-  expect(dotRadius(layout(fleet(200), W, H))).toBeGreaterThanOrEqual(1.5);
+  // 200-machine grid at 900x400 pins cell 24, so the dot fills 34% of it: 24 * 0.34.
+  expect(layout(fleet(200), W, H).cell).toBe(24);
+  expect(dotRadius(layout(fleet(200), W, H))).toBe(8.16);
+  // Degenerate-grid floor: a cell below the floor still draws a 1.5px dot, never 0.
+  expect(dotRadius({ local: { x: 0, y: 0 }, backends: new Map(), machines: new Map(), cell: 1 })).toBe(1.5);
+  expect(dotRadius({ local: { x: 0, y: 0 }, backends: new Map(), machines: new Map(), cell: 10 })).toBeCloseTo(3.4, 12);
   expect(hubCaption("grok", 3)).toBe("tailcat relay \u00b7 3");
   expect(hubCaption("ssh host-1", 2)).toBe("SSH \u00b7 2");
   expect(hubCaption("mystery", 1)).toBe("link \u00b7 1");
