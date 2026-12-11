@@ -86,8 +86,8 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
   return { out: "", err: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, code: -1, spawn: true };
 }
 
-/** Document policy: same-origin scripts, styles and fonts only; no framing or objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch and the stats, terminal and desktop sockets. The page has no inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles shaders via WebGL/WebGPU programs, not JS eval. */
-const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+/** Document policy: same-origin scripts, styles and fonts only; no framing or objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch and the stats, terminal and desktop sockets, which the page opens only on its own origin over loopback ws — the explicit loopback hosts, not bare `ws:`/`wss:`, so injected or compromised page code cannot exfiltrate over an arbitrary socket. The page has no inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles shaders via WebGL/WebGPU programs, not JS eval. */
+const CSP = `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws://127.0.0.1:* ws://[::1]:* ws://localhost:*; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "content-security-policy": CSP,
   "x-content-type-options": "nosniff",
@@ -943,8 +943,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
         // The printed link carries the token in the fragment, which browsers never send to the
         // server (no query log, no Referer, no proxy line). This small page reads it and posts
-        // it back; the POST reply sets the cookie and redirects to /. The query form stays only
-        // as the landing step's own target when a fragment is already in play — never printed.
+        // it back; the POST reply sets the cookie and redirects to /. A query `?t=` is refused
+        // outright: accepting the bearer token in the query puts it in server/proxy logs,
+        // browser history and Referer headers, for no gain — the fragment POST is the login.
         if (req.method === "POST") {
           if (!allowedOrigins.has(req.headers.get("origin") ?? "")) return bad("cross-origin request refused", 403);
           const presented = ((await body(req)) as { t?: unknown }).t;
@@ -955,13 +956,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           });
         }
         if (req.method !== "GET") return bad("no such endpoint", 404);
-        if (url.searchParams.has("t")) {
-          if (!safeEqual(url.searchParams.get("t") ?? "", token)) return bad("wrong or missing token", 401);
-          return new Response(null, {
-            status: 303,
-            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...SECURITY_HEADERS },
-          });
-        }
+        if (url.searchParams.has("t")) return bad("wrong or missing token", 401);
         return new Response(LOGIN_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...LOGIN_HEADERS } });
       }
       if (url.pathname === "/" && req.method === "GET") {

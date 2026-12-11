@@ -26,10 +26,11 @@ const authed = { cookie: `sortie_manager=${token}` };
 beforeEach(() => serverRegistry.reset());
 
 test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {
+  // A query token is refused even when correct: it would land in logs, history and Referer.
   expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);
-  const ok = await fetch(`${base}/login?t=${token}`, { redirect: "manual" });
-  expect(ok.status).toBe(303);
-  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Path=/`);
+  const q = await fetch(`${base}/login?t=${token}`, { redirect: "manual" });
+  expect(q.status).toBe(401);
+  expect(q.headers.get("set-cookie")).toBeNull();
 });
 
 test("fragment login: the bare page posts the fragment token; only that exchange sets the cookie", async () => {
@@ -657,6 +658,10 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(csp).toContain("script-src 'self'");
   expect(csp).not.toContain("unsafe-inline");
   expect(csp).not.toContain("unsafe-eval");
+  // Sockets stay loopback: bare ws:/wss: would let any page code exfiltrate anywhere.
+  expect(csp).not.toContain("connect-src 'self' ws: ");
+  expect(csp).toContain("ws://127.0.0.1:*");
+  expect(csp).not.toContain("wss:");
   const apiRes = await fetch(`${base}/api/meta`, { headers: authed });
   expect(apiRes.headers.get("x-content-type-options")).toBe("nosniff");
   expect(apiRes.headers.get("content-security-policy") ?? "").toContain("default-src 'none'");
