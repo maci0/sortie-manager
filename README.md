@@ -15,8 +15,9 @@ bun install --frozen-lockfile
 bun start
 ```
 
+The server logs one JSON `ready` line on stderr (`version`, `profiles`, `port`) and prints the login link on stdout:
+
 ```text
-sortie-manager: sortie 0.15.1+dirty, profiles bench, gauntlet, geekbench, k0s, nomad, shell
 open http://127.0.0.1:7777/login?t=<token>
 ```
 
@@ -33,7 +34,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 
   ![200 machines grouped by repo, failures first](docs/fleet.png)
 - **gauntlet totals.** Fleet totals use each running gauntlet's journal for tok/s, tokens, thinking share, reviews by outcome, in-flight reviews, lines changed when recorded, and tokens per agent. Per-machine figures appear in the fleet row, diagram and run card. The page identifies the tok/s source. It uses gauntlet's Prometheus output-token counter sampled a minute apart when available, otherwise reviews finished in the last 10 minutes. Above 5000 review events, the page reports that only the newest 5000 count; a run whose env file sets `GAUNTLET_HOME` or `XDG_STATE_HOME` shows that instead of stats.
-- **Fleet metrics for Prometheus.** `http://127.0.0.1:7777/metrics` merges every running gauntlet's metrics, labelled `machine` and `repo`, plus `sortie_manager_scrape_up` per machine and this server's own `sortie_manager_http_*` / `sortie_manager_ssh_*` series (route and status class, duration histograms, probe outcomes, in-flight and waiting counts). No machine setup is required. Each page is read over `sortie ssh` from gauntlet's loopback port: 9464, or the last `OTEL_EXPORTER_PROMETHEUS_PORT` in the run's env file. A machine's own `machine` or `repo` label becomes `exported_machine` or `exported_repo`; lines Prometheus would reject are dropped. It needs no login cookie, so point a local Prometheus at it. The server log is one JSON line per event on stderr (`request`, `ssh probe failed`, `telemetry stream ended`, `desktop stream ended`, …); every `/api` and `/metrics` reply carries `x-request-id`, echoed when the caller sends one, and the request's log lines carry the same id:
+- **Fleet metrics for Prometheus.** `http://127.0.0.1:7777/metrics` merges every running gauntlet's metrics, labelled `machine` and `repo`, plus `sortie_manager_scrape_up` per machine and this server's own `sortie_manager_http_*` / `sortie_manager_ssh_*` series (route and status class, duration histograms, probe outcomes, in-flight and waiting counts). No machine setup is required. Each page is read over `sortie ssh` from gauntlet's loopback port: 9464, or the last `OTEL_EXPORTER_PROMETHEUS_PORT` in the run's env file. A machine's own `machine` or `repo` label becomes `exported_machine` or `exported_repo`; lines Prometheus would reject are dropped. It needs no login cookie, so point a local Prometheus at it. The server log is one JSON line per event on stderr (`request`, `ssh probe failed`, `telemetry stream ended`, `desktop stream ended`, …); every `/api` and `/metrics` reply carries `x-request-id` (echoed when the caller sends a bounded valid one, else minted), and the request's log lines carry the same id:
 
   ```yaml
   scrape_configs:
@@ -50,7 +51,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 - **Launch.** A form over `sortie run --detach` (sortie 0.17 on; `sortie up --detach` on 0.15 and 0.16, picked from `sortie schema`) with backend, profile, env file, image and arguments; it can attach when the machine starts. Save the whole form as a named preset, or set Machines (up to 20) to launch that many copies of one spec, four at a time, each failure named.
 - **Profile panels.** gauntlet: commits and uncommitted work on the machine, running agents, Pull work. k0s: kubelet health and processes. nomad: client health, servers, allocations. bench and geekbench: the result JSON. blender: render progress. Script profiles: exit status and run log.
 - **Component updates.** Check or update gauntlet and microagent on a machine in a terminal, or on every ticked running gauntlet machine from the bulk bar; a running gauntlet loop hot-reloads the new binary at its next review boundary.
-- **Profiles.** Write and keep your own launch scripts, then launch them with `--profile-file`.
+- **Profiles.** Write and keep your own launch scripts. On sortie 0.17 on they launch as the positional `PROFILE` path to `sortie run`; on 0.15 and 0.16 with `--profile-file` to `sortie up`.
 - **Preflight and prune.** `sortie doctor` for a backend, profile and checkout; `sortie prune`.
 
 ## Graphics

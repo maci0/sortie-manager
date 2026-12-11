@@ -89,7 +89,7 @@ export function probeScript(profile: string, id: string): string | null {
       ].join(" ");
       break;
     default:
-      // bench, geekbench, a --profile-file script, or a profile this build has not met.
+      // bench, geekbench, a script profile (launched by path on 0.17, `--profile-file` before), or a profile this build has not met.
       body = scriptRunLog(id);
   }
   return `${body} echo @@end`;

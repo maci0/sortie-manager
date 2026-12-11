@@ -5,6 +5,7 @@ Browser cockpit for sortie. The Bun server (`src/`) wraps `sortie -o json` and b
 ## Layout
 
 - `src/server.ts`: entry, auth, REST (`/api/*`), terminal and telemetry WebSockets (`/ws/*`).
+- `src/config.ts`: startup config from `SORTIE_MANAGER_*` env vars.
 - `src/sortie.ts`: runs `sortie -o json`, parses its error line and `schema`.
 - `src/stats.ts`: telemetry collector script, `/proc` parser, rates.
 - `src/probes.ts`: per-profile probe scripts and cards.

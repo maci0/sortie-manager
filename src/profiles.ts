@@ -1,4 +1,4 @@
-/** One script per custom profile in the profiles directory. Launch with `sortie up --profile-file`. */
+/** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
 import { mkdir, readdir, rm, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { hasLoneSurrogate } from "./text.ts";

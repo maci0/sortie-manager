@@ -42,7 +42,7 @@ const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 /** Not disks, or stacked on disks already counted (device mapper, md RAID). */
 const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 
-/** Remote loop; runs in the machine user's login shell (bash or zsh), so it stays POSIX. */
+/** Remote loop; `sortie ssh` runs it in the machine user's login shell, so it stays POSIX. */
 export function collectorScript(intervalS: number): string {
   if (!Number.isInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
   return [
