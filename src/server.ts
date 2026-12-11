@@ -1,8 +1,7 @@
 import type { Server, ServerWebSocket, Subprocess } from "bun";
-import { timingSafeEqual } from "node:crypto";
-import { statSync } from "node:fs";
-import { isAbsolute } from "node:path";
-import index from "../web/index.html";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
@@ -55,6 +54,41 @@ function spawnFail(e: unknown): { out: string; err: string; code: number } {
   return { out: "", err: String(e), code: -1 };
 }
 
+/** Precompressed variants of one asset, built once and served per encoding. Cached assets compress at level 9; the document at 6. */
+type Encoded = { etag: string; byEncoding: Map<string, Uint8Array> };
+const encodedCache = new Map<string, Encoded>();
+/** Above this, compression pays for its CPU; below it, the handshake costs more than the bytes saved. */
+const COMPRESS_MIN_BYTES = 1024;
+const IMMUTABLE_CC = "public, max-age=31536000, immutable";
+const NOVNC_CC = "public, max-age=31536000";
+/** Content hash for the ETag, so a changed file revalidates instead of serving stale bytes. */
+function etagOf(bytes: Uint8Array): string {
+  return `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
+}
+/** The encodings the client accepts, best first: zstd, then br, then gzip. Width and quality defaults apply. */
+function acceptedEncodings(req: Request): string[] {
+  const header = req.headers.get("accept-encoding") ?? "";
+  const offered: [string, number][] = [];
+  for (const part of header.split(",")) {
+    const [name, ...params] = part.trim().split(";");
+    const n = (name ?? "").trim().toLowerCase();
+    if (n !== "zstd" && n !== "br" && n !== "gzip") continue;
+    let q = 1;
+    for (const param of params) {
+      const [k, v] = param.split("=").map((s) => s.trim());
+      if (k?.toLowerCase() === "q") q = Number(v);
+    }
+    if (Number.isFinite(q) && q > 0) offered.push([n, q]);
+  }
+  const rank: Record<string, number> = { zstd: 3, br: 2, gzip: 1 };
+  return offered.sort((a, b) => b[1] - a[1] || (rank[b[0]] ?? 0) - (rank[a[0]] ?? 0)).map(([n]) => n);
+}
+function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Array {
+  if (encoding === "gzip") return Bun.gzipSync(Buffer.from(bytes), { level: Math.max(0, Math.min(9, level)) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 });
+  if (encoding === "zstd") return Bun.zstdCompressSync(Buffer.from(bytes), { level: Math.min(level, 19) });
+  // Brotli has no Bun sync API; CompressionStream is async, so server code avoids it on the hot path (see assetResponse).
+  return bytes;
+}
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
 type StatsData = { kind: "stats"; id: string };
 type DesktopData = { kind: "desktop"; id: string; proc?: Subprocess<"pipe", "pipe", "pipe"> };
@@ -277,6 +311,36 @@ function componentsScript(id: string, check: boolean): string {
   return `${d}/gauntlet update${c}; g=$?; ${d}/microagent update${c} && exit $g`;
 }
 
+/** The built document and its chunks by file name. Built once at startup so the first request pays nothing. */
+async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Array> }> {
+  const result = await Bun.build({
+    entrypoints: [join(import.meta.dir, "..", "web", "index.html")],
+    target: "browser",
+    minify: true,
+    splitting: true,
+  });
+  if (!result.success) throw new Error(`page build failed: ${result.logs.map((l) => l.message).join("; ")}`);
+  const assets = new Map<string, Uint8Array>();
+  let html = "";
+  const fontFiles: Record<number, string> = { 21160: "b612-latin-400-normal.woff2", 13244: "b612-latin-700-normal.woff2", 19048: "b612-mono-latin-400-normal.woff2" };
+  for (const out of result.outputs) {
+    const name = out.path.split("/").pop()!;
+    if (name === "index.html") html = await out.text();
+    else if (name.endsWith(".css")) {
+      // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
+      let css = await out.text();
+      css = css.replace(/url\(data:font\/woff2;base64,([A-Za-z0-9+/=]+)\)/g, (m, b64: string) => {
+        const padding = b64.endsWith("==") ? 2 : b64.endsWith("=") ? 1 : 0;
+        const file = fontFiles[Math.ceil((b64.length * 3) / 4) - padding];
+        return file ? `url(/fonts/${file})` : m;
+      });
+      assets.set(name, new TextEncoder().encode(css));
+    } else assets.set(name, new Uint8Array(await out.arrayBuffer()));
+  }
+  if (!html) throw new Error("page build produced no index.html");
+  return { html, assets };
+}
+
 export function startServer(cfg: Config, schema: Schema, token: string): Server<WSData> {
   const now = cfg.now ?? Date.now;
   const collectors = new Map<string, Collector>();
@@ -413,6 +477,87 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     return render(page) + self.join("\n") + (self.length ? "\n" : "");
   }
 
+  /** One asset's precompressed variants; brotli is compressed once on first ask (its API is async) and then cached. */
+  async function encoded(key: string, bytes: Uint8Array, level: number): Promise<Encoded> {
+    const hit = encodedCache.get(key);
+    if (hit) return hit;
+    const byEncoding = new Map<string, Uint8Array>([["identity", bytes]]);
+    for (const enc of ["gzip", "zstd"]) {
+      try {
+        byEncoding.set(enc, compress(bytes, enc, level));
+      } catch {
+        // Unsupported here: identity is still correct.
+      }
+    }
+    try {
+      const cs = new CompressionStream("brotli" as CompressionFormat); // @types/web has no brotli, Bun does
+      const w = cs.writable.getWriter();
+      void w.write(bytes as BufferSource);
+      void w.close();
+      byEncoding.set("br", new Uint8Array(await new Response(cs.readable).arrayBuffer()));
+    } catch {
+      // No brotli here: gzip and zstd still cover the clients that accept them.
+    }
+    const entry: Encoded = { etag: etagOf(bytes), byEncoding };
+    encodedCache.set(key, entry);
+    return entry;
+  }
+
+  /** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets, 6 for the document. */
+  async function assetResponse(req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
+    const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !contentType.startsWith("font/");
+    const entry = compressible ? await encoded(key, bytes, level) : null;
+    const headers = new Headers({ "content-type": contentType, "cache-control": cacheControl });
+    if (compressible) headers.set("vary", "Accept-Encoding");
+    if (entry) headers.set("etag", entry.etag);
+    if (req.headers.get("if-none-match") === entry?.etag && entry) return new Response(null, { status: 304, headers });
+    if (entry) {
+      for (const enc of acceptedEncodings(req)) {
+        const bodyBytes = entry.byEncoding.get(enc);
+        if (bodyBytes) {
+          headers.set("content-encoding", enc);
+          return new Response(Buffer.from(bodyBytes), { headers });
+        }
+      }
+      return new Response(Buffer.from(entry.byEncoding.get("identity")!), { headers });
+    }
+    return new Response(Buffer.from(bytes), { headers });
+  }
+
+  /** B612 latin woff2 from the pinned @fontsource packages; the file name is the version of the bytes, so it caches forever. */
+  const FONTS: Record<string, string> = {
+    "/fonts/b612-latin-400-normal.woff2": "b612-latin-400-normal.woff2",
+    "/fonts/b612-latin-700-normal.woff2": "b612-latin-700-normal.woff2",
+    "/fonts/b612-mono-latin-400-normal.woff2": "b612-mono-latin-400-normal.woff2",
+  };
+  // Bun rewrites a bundled url() to a hashed asset path; accept those too, by file name.
+  const fontByName = new Map(Object.values(FONTS).map((f) => [f, f]));
+  const fontBytes = new Map<string, Uint8Array>();
+  function fontFile(pathname: string): Uint8Array | null {
+    const cached = fontBytes.get(pathname);
+    if (cached) return cached;
+    const base = pathname.split("/").pop() ?? "";
+    const file = fontByName.get(base) ?? (FONTS[pathname] ? FONTS[pathname]!.split("/").pop()! : null);
+    if (!file) return null;
+    const dir = file.includes("mono") ? "b612-mono" : "b612";
+    try {
+      const bytes = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", dir, "files", file));
+      fontBytes.set(pathname, bytes);
+      return bytes;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Built page assets by URL name, from the in-memory bundle. */
+  async function pageAssets(): Promise<Map<string, Uint8Array>> {
+    return (await bundle()).assets;
+  }
+  async function pageHtml(): Promise<string> {
+    // Bundle HTML references chunks relatively ("./chunk-x.js"); the page is served at "/", so make them absolute.
+    return (await bundle()).html.replaceAll('href="./chunk-', 'href="/chunk-').replaceAll('src="./chunk-', 'src="/chunk-');
+  }
+
   const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
   const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
@@ -524,10 +669,13 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
     return bad("no such endpoint", 404);
   }
 
+  // The page is built once, in memory, with code splitting: the entry chunk paints, terminals and GPU load on demand.
+  // Building is async, so it runs lazily on the first page request and is shared by every later one.
+  let bundlePromise: Promise<{ html: string; assets: Map<string, Uint8Array> }> | null = null;
+  const bundle = (): Promise<{ html: string; assets: Map<string, Uint8Array> }> => (bundlePromise ??= buildPage());
   const server = Bun.serve<WSData>({
     hostname: BIND_HOST,
     port: cfg.port,
-    routes: { "/": index },
     async fetch(req, srv) {
       // One handler for the access log and RED metrics: every /api and /metrics reply carries
       // x-request-id, and its access/error lines carry the same id (log.ts). WebSockets and the
@@ -560,13 +708,47 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
           headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/` },
         });
       }
+      if (url.pathname === "/" && req.method === "GET") {
+        const no = denied(req, false);
+        if (no) return no;
+        const html = await pageHtml();
+        return assetResponse(req, new TextEncoder().encode(html), "text/html; charset=utf-8", "no-cache", 6, "document");
+      }
+      if (req.method === "GET" && url.pathname === "/xterm.css") {
+        const no = denied(req, false);
+        if (no) return no;
+        try {
+          const css = readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
+          return assetResponse(req, css, "text/css; charset=utf-8", "public, max-age=31536000", 9, "xterm.css");
+        } catch {
+          return bad("not found", 404);
+        }
+      }
+      if (req.method === "GET" && /^\/(?:chunk-[A-Za-z0-9_-]+\.(?:js|css)|fonts\/[^/]+\.woff2)$/.test(url.pathname)) {
+        const no = denied(req, false);
+        if (no) return no;
+        const name = url.pathname.slice(1);
+        const bytes = (await pageAssets()).get(name) ?? fontFile(url.pathname);
+        if (!bytes) return bad("not found", 404);
+        const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
+        return assetResponse(req, bytes, type, IMMUTABLE_CC, 9, name);
+      }
+      if (req.method === "GET" && (FONTS[url.pathname] || fontByName.has(url.pathname.split("/").pop() ?? ""))) {
+        const no = denied(req, false);
+        if (no) return no;
+        const bytes = fontFile(url.pathname);
+        if (!bytes) return bad("not found", 404);
+        return assetResponse(req, bytes, "font/woff2", IMMUTABLE_CC, 9, url.pathname);
+      }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
       if (novnc && req.method === "GET") {
         const no = denied(req, false);
         if (no) return no;
         const file = Bun.file(`${NOVNC_ROOT}/${novnc[1]}`);
-        return (await file.exists()) ? new Response(file, { headers: { "content-type": "text/javascript; charset=utf-8" } }) : bad("not found", 404);
+        if (!(await file.exists())) return bad("not found", 404);
+        const version = readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+        return assetResponse(req, await file.bytes(), "text/javascript; charset=utf-8", NOVNC_CC, 9, `novnc@${version}:${novnc[1]}`);
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);

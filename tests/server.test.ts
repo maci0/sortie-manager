@@ -353,3 +353,39 @@ test("a launch websocket carries the validated spec with --detach second, and re
     rmSync(dir, { recursive: true, force: true });
   }
 }, 10000);
+
+test("page assets negotiate encoding, carry a strong ETag with Vary, and revalidate to 304", async () => {
+  const doc = await fetch(`${base}/`, { headers: { ...authed, "accept-encoding": "gzip" } });
+  expect(doc.status).toBe(200);
+  expect(doc.headers.get("content-encoding")).toBe("gzip");
+  expect(doc.headers.get("vary")).toContain("Accept-Encoding");
+  expect(doc.headers.get("etag")).toStartWith('"');
+  const html = await doc.text();
+  const entry = /chunk-[A-Za-z0-9_-]+\.js/.exec(html)?.[0];
+  expect(entry).toBeDefined();
+  const chunk = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip" } });
+  expect(chunk.status).toBe(200);
+  expect(chunk.headers.get("cache-control")).toContain("immutable");
+  const etag = chunk.headers.get("etag")!;
+  const again = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip", "if-none-match": etag } });
+  expect(again.status).toBe(304);
+  // Terminal and GPU code stay out of the entry chunk; both load on demand instead.
+  const entryText = await chunk.text();
+  const lazy = [...entryText.matchAll(/chunk-[A-Za-z0-9_-]+\.js/g)].map((m) => m[0]).filter((n) => n !== entry);
+  expect(lazy.length).toBeGreaterThan(0);
+  for (const name of lazy) {
+    const r = await fetch(`${base}/${name}`, { headers: authed });
+    expect(r.status).toBe(200);
+    await r.arrayBuffer();
+  }
+  expect((await fetch(`${base}/${entry}`)).status).toBe(401);
+});
+
+test("noVNC modules are compressed and cache for a year under the pinned version", async () => {
+  const r = await fetch(`${base}/novnc/core/rfb.js`, { headers: { ...authed, "accept-encoding": "gzip" } });
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-encoding")).toBe("gzip");
+  expect(r.headers.get("cache-control")).toContain("max-age=31536000");
+  expect(r.headers.get("etag")).toStartWith('"');
+  await r.arrayBuffer();
+});

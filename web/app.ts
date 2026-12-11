@@ -1,13 +1,9 @@
-import "@fontsource/b612/400.css";
-import "@fontsource/b612/700.css";
-import "@fontsource/b612-mono/400.css";
-import { siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, siGentoo, siLinux, siNixos, siOpensuse, siRedhat, siRockylinux, siSuse, siUbuntu, type SimpleIcon } from "simple-icons";
 import { breakdown, head, type Breakdown } from "./dashboard.ts";
-import { Dock } from "./term.ts";
+import { distroIcon } from "./distro.ts";
+import type { Dock } from "./term.ts";
 import { Activity, troubles } from "./alerts.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
-import { showDesktop } from "./desktop.ts";
 import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, presetName, savePreset, type PresetForm } from "./presets.ts";
 import type { FleetStats, RunStats } from "../src/gauntlet.ts";
 
@@ -576,10 +572,20 @@ function wallCard(): HTMLElement {
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
       open.addEventListener("click", () => {
         select(i.id);
-        dock.desktop(`desktop ${shortName(i)}`, i.id);
+        openDesktop(`desktop ${shortName(i)}`, i.id);
       });
       grid.append(el("div", { className: "wall-tile" }, screen, open));
-      wall.ends.push(showDesktop(screen, i.id, true));
+      const endPromise = showDesktopLazy(screen, i.id, true);
+      // Register a stopper now; the loaded view's own stop runs when it arrives, unless Hide beat it.
+      let stop: (() => void) | null = null;
+      const entry = () => {
+        if (stop) stop();
+        else void endPromise.then((loaded) => loaded());
+      };
+      wall.ends.push(entry);
+      void endPromise.then((loaded) => {
+        stop = loaded;
+      });
     }
     if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list."));
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; tick machines or filter the fleet to choose others`));
@@ -841,38 +847,6 @@ function watchStats(id: string) {
   });
 }
 
-/** Distro marks by a word in os-release's PRETTY_NAME; the first match wins, so openSUSE is tried before SUSE. */
-const DISTROS: [RegExp, SimpleIcon][] = [
-  [/ubuntu/i, siUbuntu],
-  [/debian/i, siDebian],
-  [/fedora/i, siFedora],
-  [/arch/i, siArchlinux],
-  [/alpine/i, siAlpinelinux],
-  [/nixos/i, siNixos],
-  [/rocky/i, siRockylinux],
-  [/alma/i, siAlmalinux],
-  [/centos/i, siCentos],
-  [/opensuse/i, siOpensuse],
-  [/suse/i, siSuse],
-  [/red hat|rhel/i, siRedhat],
-  [/gentoo/i, siGentoo],
-];
-const SVG_NS = "http://www.w3.org/2000/svg";
-
-/** Brand-coloured distro mark with Linux fallback. */
-function distroIcon(os: string): SVGSVGElement {
-  const icon = DISTROS.find(([re]) => re.test(os))?.[1] ?? siLinux;
-  const svg = document.createElementNS(SVG_NS, "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("class", "distro");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(SVG_NS, "path");
-  path.setAttribute("d", icon.path);
-  path.setAttribute("fill", `#${icon.hex}`);
-  svg.append(path);
-  return svg;
-}
-
 function renderInfo(i: Info) {
   $("kernel").replaceChildren(
     el("dt", {}, "Host"),
@@ -1050,14 +1024,40 @@ async function probe(id: string, profile: string) {
 }
 
 // ---- actions ----
-let dock: Dock;
+// Terminals and desktops load on first use: xterm and noVNC are heavy, and most visits only watch the fleet.
+let dockPromise: Promise<Dock> | null = null;
+function dock(): Promise<Dock> {
+  dockPromise ??= import("./term.ts").then(({ Dock }) => new Dock(document.querySelector(".dock")!, $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed));
+  return dockPromise;
+}
+function openDesktop(title: string, id: string) {
+  void dock().then(
+    (d) => d.desktop(title, id),
+    () => setStatus("action-status", "the terminal code did not load", "bad"),
+  );
+}
+async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boolean): Promise<() => void> {
+  try {
+    const { showDesktop } = await import("./desktop.ts");
+    return showDesktop(target, id, thumbnail);
+  } catch {
+    target.replaceChildren(el("p", { className: "hint" }, "the desktop code did not load"));
+    return () => {};
+  }
+}
 
 function term(kind: string, extra: Record<string, string> = {}) {
   const i = current();
   if (!i) return Promise.resolve(null);
   const name = i.repo?.split("/").pop() ?? i.id;
   const titles: Record<string, string> = { attach: "attach", logs: "logs", shell: "shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" };
-  return dock.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra });
+  return dock().then(
+    (d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra }),
+    () => {
+      setStatus("action-status", "the terminal code did not load", "bad");
+      return null;
+    },
+  );
 }
 
 async function act(what: string) {
@@ -1071,7 +1071,7 @@ async function act(what: string) {
       void term(what);
       return;
     case "desktop":
-      dock.desktop(`desktop ${shortName(i)}`, i.id);
+      openDesktop(`desktop ${shortName(i)}`, i.id);
       return;
     case "clone": {
       await openLaunch();
@@ -1226,7 +1226,12 @@ async function launchOnce(f: HTMLFormElement) {
   if (count > 1) return launchCopies(spec, count);
   const before = new Set(items.map((i) => i.id));
   // Local checkout path: split on either separator so a Windows path titles correctly.
-  const code = await dock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: JSON.stringify(spec) });
+  const termDock = await dock().catch(() => null);
+  if (!termDock) {
+    setStatus("launch-status", "the terminal code did not load", "bad");
+    return;
+  }
+  const code = await termDock.open(`launch ${String(spec.dir).split(/[/\\]/).filter(Boolean).pop()}`, "/ws/launch", { spec: JSON.stringify(spec) });
   await refreshFleet();
   if (code !== 0) return;
   const fresh = items.find((i) => !before.has(i.id));
@@ -1378,7 +1383,6 @@ async function runDoctor() {
 
 // ---- boot ----
 async function boot() {
-  dock = new Dock(document.querySelector(".dock")!, $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed);
   activity = new Activity(select);
   try {
     meta = await api<Meta>("meta");

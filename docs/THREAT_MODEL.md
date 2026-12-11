@@ -34,7 +34,7 @@ machine output more than a compromised workload can be trusted not to abuse.
 | T9 | Credential values in remote process lines reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values, but only in probe `processes` sections (`src/probes.ts`). Telemetry top-process `comm`, run logs, and git output are not redacted |
 | T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
 | T11 | No audit trail; the shared token makes actions unattributable | server | Low | Only startup lines and 500s reach `console` (`src/server.ts`). Launches, releases, kills, updates, and profile writes are not logged |
-| T12 | Missing browser hardening headers; app shell served without the cookie | browser ↔ server | Low | No CSP, framing, or referrer headers anywhere (`src/server.ts`); `GET /` is served by the Bun route without `denied()` (`src/server.ts`). Exposure is the static bundle only; `/api/*`, `/ws/*`, `/novnc/*` all require the cookie |
+| T12 | Missing browser hardening headers; app shell served without the cookie | browser ↔ server | Low | No CSP, framing, or referrer headers anywhere (`src/server.ts`); `GET /` and its chunks now require the cookie via `denied()` (`src/server.ts`); `/api/*`, `/ws/*`, `/novnc/*` already did |
 
 ## 1. Attack surface inventory
 
@@ -47,7 +47,7 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 
 | Entry point | Auth | Effect | Ref |
 |---|---|---|---|
-| `GET /` | none (static bundle) | App shell | `src/server.ts` routes |
+| `GET /`, `GET /chunk-*.js|css`, `GET /fonts/*.woff2`, `GET /xterm.css` | cookie + Host | App shell and its split bundle, precompressed with ETag/`Vary` | `src/server.ts` `buildPage`, `assetResponse` |
 | `GET /login?t=<token>` | token in query, Host check | Sets session cookie, redirects to `/` | `src/server.ts` |
 | `GET /novnc/(core\|vendor)/**/*.js` | cookie + Host | noVNC modules from the pinned package | `src/server.ts`, `src/desktop.ts` |
 | `GET /api/meta` | cookie + Host | Sortie schema, interval, **profiles directory path** | `src/server.ts` |
@@ -239,9 +239,8 @@ bound impact, not intent.
   pipe does not enforce it (T8).
 - `AGENTS.md`: "checks Host, Origin (for writes and WebSockets) and the
   session cookie on every `/api` and `/ws` route; `/metrics` checks Host
-  only" — verified against `src/server.ts`, with one addition: `GET /`,
-  `/login`, and `/metrics` do not require the cookie (bundle, login, and
-  counts respectively).
+  only" — verified against `src/server.ts`, with one addition: `/login` and
+  `/metrics` do not require the cookie (login, and counts respectively).
 - `SECURITY.md` did not exist; the new file states only what the code does,
   names no disclosure address (none is published in this repo), and points
   here for the model.

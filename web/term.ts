@@ -1,9 +1,19 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
-import "@xterm/xterm/css/xterm.css";
 import { showDesktop } from "./desktop.ts";
 import { COLORS } from "./viz/model.ts";
+
+/** xterm's stylesheet, loaded with this chunk so the first paint does not pay for it. */
+let xtermCssLoaded = false;
+function loadXtermCss(): void {
+  if (xtermCssLoaded || document.querySelector('link[href$="xterm.css"]')) return;
+  xtermCssLoaded = true;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = "/xterm.css";
+  document.head.append(link);
+}
 
 const THEME = {
   background: COLORS.night,
@@ -33,6 +43,7 @@ export class Dock {
     /** false in potato mode: terminals use xterm's DOM renderer. */
     private readonly gpu: () => boolean,
   ) {
+    loadXtermCss();
     toggle.addEventListener("click", () => this.fold(!root.classList.contains("folded")));
   }
 
