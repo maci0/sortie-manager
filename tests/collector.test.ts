@@ -252,3 +252,40 @@ test("Collector counts a spawn failure and a clean stop in the registry, without
   expect(text).toContain("sortie_manager_streams_live 0");
   c.stop();
 });
+
+test("Collector ends the live gauge on a clean stop, counted once as ended", async () => {
+  // A stopped stream's exit must still end what streamStart claimed: ending it only on the
+  // live-error path leaked one live gauge per clean stop (watch, close the pane), so the
+  // gauge climbed for the process's life and never returned to 0.
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-clean-stop");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  const reg = new Registry();
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", undefined, reg);
+  c.subs.add({ send: () => {} });
+  try {
+    c.start();
+    await new Promise((r) => setTimeout(r, 100));
+    const live = () => {
+      const lines: string[] = [];
+      reg.renderInto(lines);
+      return lines.join("\n");
+    };
+    expect(live()).toContain("sortie_manager_streams_live 1");
+    c.stop();
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && !live().includes('outcome="ended"')) await new Promise((r) => setTimeout(r, 10));
+    expect(live()).toContain('sortie_manager_streams_total{kind="telemetry",outcome="ended"} 1');
+    expect(live()).toContain("sortie_manager_streams_live 0");
+    // A second stop must not end the gauge twice.
+    c.stop();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(live()).toContain('sortie_manager_streams_total{kind="telemetry",outcome="ended"} 1');
+  } finally {
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -204,6 +204,12 @@ export class Collector {
         clearTimeout(this.stall);
         this.stall = null;
       }
+      // This stream started the gauge (streamStart above), so this exit is the one place
+      // that ends it — on the stopped/superseded returns too, not only on the live-error
+      // path below. Ending it only there leaked the live gauge by one per clean stop
+      // (watch a machine, close the pane), permanently over-reporting streams_live.
+      // Outcome names that ending: a stopped stream is done, not a failure.
+      this.metrics?.streamEnd("telemetry", this.stopped ? "ended" : "error");
       if (this.stopped) return;
       // Only the stream that still owns the collector may schedule the retry; a superseded
       // one must not clear the current proc. The dead proc is detached before the wait so
@@ -212,7 +218,6 @@ export class Collector {
       else return;
       const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
       if (!stalled) this.failures++;
-      this.metrics?.streamEnd("telemetry", "error");
       logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, this.cfg.now ?? (() => Date.now()));
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
