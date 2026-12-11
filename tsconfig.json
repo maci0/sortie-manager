@@ -24,6 +24,7 @@
     "noUncheckedSideEffectImports": true,
     "forceConsistentCasingInFileNames": true,
     "strictBuiltinIteratorReturn": true,
+    "useDefineForClassFields": true,
     "alwaysStrict": true,
     "useUnknownInCatchVariables": true,
     "erasableSyntaxOnly": true,

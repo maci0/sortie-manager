@@ -550,11 +550,19 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
 // already passes must stay on, or a silent cleanup reopens the hole (a
 // non-strict file emitting JS, a catch variable widened back to any).
 // `noPropertyAccessFromIndexSignature` is not required here: the tree does
-// not pass it (184 errors, mostly index-signature env/fixture reads), so
+// not pass it (254 errors, mostly index-signature env/fixture reads), so
 // pinning it would fail the gate instead of holding a passing posture.
 // `isolatedDeclarations` (with `declaration`) and `noErrorTruncation` are
 // pinned: the tree passes both, and dropping either reopens implicit export
 // types / truncated error types without a test noticing.
+// Every other boolean strictness flag tsconfig already enables is pinned
+// (true, or false where false is the strict setting) plus
+// `useDefineForClassFields` (verified passing): dropping any one is a
+// silent loosening no test would otherwise notice. `skipLibCheck` is
+// deliberately not pinned true-or-false here: lib.dom and @webgpu/types
+// declare the same GPU types, so it must stay on (see AGENTS.md) — pin
+// its presence only. Emit-only/non-strict flags (declarationMap, emitBOM,
+// preserveConstEnums, …) are not strictness and stay unpinned.
 test("tsconfig holds the strict flags the tree passes", () => {
   const tsconfig = JSON.parse(read("tsconfig.json")) as { compilerOptions?: Record<string, unknown> };
   const opts = tsconfig.compilerOptions ?? {};
@@ -568,8 +576,22 @@ test("tsconfig holds the strict flags the tree passes", () => {
     "isolatedDeclarations",
     "declaration",
     "noErrorTruncation",
+    "noFallthroughCasesInSwitch",
+    "noImplicitOverride",
+    "noUnusedLocals",
+    "noUnusedParameters",
+    "strictBuiltinIteratorReturn",
+    "useDefineForClassFields",
+    "noUncheckedSideEffectImports",
+    "forceConsistentCasingInFileNames",
+    "verbatimModuleSyntax",
+    "isolatedModules",
+    "erasableSyntaxOnly",
   ]) {
     expect(opts[name], `compilerOptions.${name}`).toBe(true);
   }
+  expect(opts.allowUnreachableCode, "compilerOptions.allowUnreachableCode").toBe(false);
+  expect(opts.allowUnusedLabels, "compilerOptions.allowUnusedLabels").toBe(false);
+  expect(opts.skipLibCheck, "compilerOptions.skipLibCheck stays present (GPU lib conflict)").toBe(true);
   expect(opts.noPropertyAccessFromIndexSignature).not.toBe(true);
 });

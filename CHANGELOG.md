@@ -128,6 +128,19 @@ also change this file in the same commit (enforced by
   custom-profile reason (not a regular file, oversize, no shebang) logs at warn.
 
 ### Changed
+- Static-analysis strictness is now pinned against silent loosening, and the
+  one loose equality in page code is strict. Before: `tsconfig.json` already
+  enabled the full strict set plus `useDefineForClassFields` candidates, but
+  `tests/release.test.ts` pinned only nine of those flags, so dropping
+  `noUnusedLocals`, `noImplicitReturns`-adjacent guards, `verbatimModuleSyntax`
+  or any other enabled flag passed the gate unnoticed; `web/app.ts` folded
+  search fields with `f == null`. After: `useDefineForClassFields` is enabled
+  (the tree passes it), the release test pins every strictness flag the tree
+  passes (including `allowUnreachableCode: false` / `allowUnusedLabels:
+  false` and `skipLibCheck` staying on for the lib.dom/@webgpu/types GPU
+  conflict) and still excludes `noPropertyAccessFromIndexSignature`, which
+  the tree does not pass (254 errors), and the fold uses strict null checks.
+  No runtime behaviour changes.
 - Sortie JSON responses are credential-redacted before they reach the browser (doctor reports, launch-copy results, and every `fromSortie` success: sessions list/status, pull, rm, prune), and document/login responses carry `object-src 'none'` plus a `Permissions-Policy` denying camera/microphone/geolocation/payment/usb/serial/bluetooth (the login page's relaxed CSP gains `connect-src 'self'`). Before: a credential sortie printed in a failed-check message or launch result was served verbatim, and the headers left plugin embedding and powerful features to browser defaults. After: every string in those payloads passes the same `redactDeep`/`redact` walk as probe/journal/scrape lines, and the headers name the denial explicitly. Consumers must tolerate `[redacted]` in place of a credential-shaped value in doctor/launch/session payloads.
 
 - Gauntlet `byAgent` maps now serialize in agent-name order on the wire
