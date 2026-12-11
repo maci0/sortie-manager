@@ -134,6 +134,12 @@ also change this file in the same commit (enforced by
   test-only `attentionLines` alias of the toast lines, the unused title
   parameter threaded into terminal setup, and the one-element
   width/opacity loop around the potato scope stroke (now set directly).
+- Topology and scope draws do less repeat work for the same picture: a topology
+  draw groups the fleet and computes its layout once and hands both to the
+  renderer (the layout carries its groups home) instead of grouping and laying
+  out again inside each renderer, and the GPU scene clear walks its children
+  backward instead of copying them first. Drawn output is unchanged; the cuts
+  are pinned bit-exact in `tests/hotpath-exact.test.ts`.
 - Clean-clone contributor gates now name the missing step: `make check`,
   `typecheck` and `validate` refuse a tree with no `node_modules` (naming
   `make install`) instead of dying `tsc: command not found`, and

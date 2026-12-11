@@ -98,6 +98,12 @@ export type Layout = {
   machines: Map<string, Point>;
   /** Dot pitch in pixels when machines are packed into a grid without labels; null in the labelled diagram. */
   cell: number | null;
+  /**
+   * Machines by backend, in sorted-backend order: the groups `layout` itself placed.
+   * Renderers iterate these instead of regrouping the fleet on every draw; the buckets are
+   * the graph's own nodes in insertion order, and `backends` gives each group's point.
+   */
+  groups: Map<string, MachineNode[]>;
 };
 
 /** Machines by backend, in one pass: filtering per backend is O(backends x machines) on each layout or draw.
@@ -121,10 +127,12 @@ export function groupByBackend<T extends { backend: string }>(machines: T[]): Ma
 export function layout(g: Graph, w: number, h: number): Layout {
   // One grouping pass: the sorted names are this map's keys (same set, same order), so
   // `layout` reads each machine's backend once instead of mapping over the fleet twice more.
-  // `groups` aliases the map's buckets in place; nothing mutates them, and the map is local.
+  // `ordered` aliases the map's buckets in place; nothing mutates them, and the sorted map
+  // rides home on the layout so renderers never regroup the same fleet.
   const byBackend = groupByBackend(g.machines);
   const names = [...byBackend.keys()].sort();
-  const groups = names.map((n) => byBackend.get(n) ?? []);
+  const ordered = names.map((n) => byBackend.get(n) ?? []);
+  const groups = new Map<string, MachineNode[]>(names.map((n, i) => [n, ordered[i]!]));
   const count = g.machines.length;
   const x0 = PAD_LEFT_PX;
   const local = { x: x0, y: h / 2 };
@@ -139,8 +147,8 @@ export function layout(g: Graph, w: number, h: number): Layout {
     // so the backend mean needs no second map walk, per-group array, or reduce closure.
     // The sum adds the same y values in the same group order as before: bit-identical.
     let k = 0;
-    for (let n = 0; n < groups.length; n++) {
-      const ms = groups[n]!;
+    for (let n = 0; n < ordered.length; n++) {
+      const ms = ordered[n]!;
       let sum = 0;
       for (let j = 0; j < ms.length; j++) {
         const m = ms[j]!;
@@ -151,27 +159,27 @@ export function layout(g: Graph, w: number, h: number): Layout {
       }
       backends.set(names[n]!, { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
     }
-    return { local, backends, machines, cell: null };
+    return { local, backends, machines, cell: null, groups };
   }
   // A panel narrower than the label room pulls the grid left until one minimum cell fits inside it:
   // at the fixed gx every dot sat past the right edge (x=473 in a 200px panel) and nothing drew.
   // Panels at least gx+PAD_GRID_RIGHT_PX+MIN_CELL_PX wide keep the unclamped gx and gw verbatim.
   const gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, w - PAD_GRID_RIGHT_PX - MIN_CELL_PX));
   const gw = Math.max(MIN_CELL_PX, w - PAD_GRID_RIGHT_PX - gx);
-  const gaps = (groups.length - 1) * GROUP_GAP_PX;
-  const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / groups.length); // many hubs in a short panel share what there is
+  const gaps = (ordered.length - 1) * GROUP_GAP_PX;
+  const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / ordered.length); // many hubs in a short panel share what there is
   let cell = MAX_CELL_PX;
   let cols = 1;
   // Per-group lengths are frame-constant: reused across the <=28 probe cells instead of
   // re-reading `ms.length` through a closure per group per cell. Expressions verbatim:
   // `Math.ceil(len / cols) * cell`, then the same left-to-right sum seeded with `gaps`.
-  const lengths = groups.map((ms) => ms.length);
-  const blocks = new Array<number>(groups.length);
+  const lengths = ordered.map((ms) => ms.length);
+  const blocks = new Array<number>(ordered.length);
   let height = gaps;
   for (; ; cell--) {
     cols = Math.max(1, Math.floor(gw / cell));
     height = gaps;
-    for (let n = 0; n < groups.length; n++) {
+    for (let n = 0; n < ordered.length; n++) {
       const b = Math.max(minBlock, Math.ceil(lengths[n]! / cols) * cell);
       blocks[n] = b;
       height += b;
@@ -183,8 +191,8 @@ export function layout(g: Graph, w: number, h: number): Layout {
   // value as before. Column/row counters advance with k exactly as `k % cols` and
   // `Math.floor(k / cols)` did, so every placed coordinate is bit-identical.
   const halfCell = cell / 2;
-  for (let n = 0; n < groups.length; n++) {
-    const ms = groups[n]!;
+  for (let n = 0; n < ordered.length; n++) {
+    const ms = ordered[n]!;
     const b = blocks[n]!;
     const top = y + (b - Math.ceil(lengths[n]! / cols) * cell) / 2; // centre dots in short blocks
     let col = 0;
@@ -199,7 +207,7 @@ export function layout(g: Graph, w: number, h: number): Layout {
     backends.set(names[n]!, { x: gx - GRID_HUB_GAP_PX, y: y + b / 2 });
     y += b + GROUP_GAP_PX;
   }
-  return { local, backends, machines, cell };
+  return { local, backends, machines, cell, groups };
 }
 
 const DOT_RADIUS_PX = 5;
@@ -222,14 +230,18 @@ const LABEL_REACH_PX = 280;
 /** The machine whose dot (or, in the labelled diagram, label) is under (x, y), if any. */
 export function pickMachine(L: Layout, x: number, y: number): string | null {
   const cell = L.cell;
-  // Hoist the grid half-cell out of the per-machine loop: same value, same comparison verbatim.
-  // The cell itself is always finite and positive (layout clamps it to >= MIN_CELL_PX), so the
-  // halving is exact and the test result cannot change.
-  const halfCell = cell === null ? 0 : cell / 2;
-  for (const [id, p] of L.machines) {
-    if (cell !== null) {
+  // Branch on the grid once, outside the loop: each arm keeps its per-machine tests verbatim
+  // and in map order, so the first hit is the same machine. The cell is always finite and
+  // positive (layout clamps it to >= MIN_CELL_PX), so the halving is exact.
+  if (cell !== null) {
+    const halfCell = cell / 2;
+    for (const [id, p] of L.machines) {
       if (Math.abs(x - p.x) <= halfCell && Math.abs(y - p.y) <= halfCell) return id;
-    } else if (Math.abs(y - p.y) < PICK_HALF_ROW_PX && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX) return id;
+    }
+    return null;
+  }
+  for (const [id, p] of L.machines) {
+    if (Math.abs(y - p.y) < PICK_HALF_ROW_PX && x > p.x - PICK_HALF_ROW_PX && x < p.x + LABEL_REACH_PX) return id;
   }
   return null;
 }
@@ -361,7 +373,13 @@ export function advancePhase(phase: number, dtMs: number, cyclesPerSecond: numbe
 
 export interface TopologyView {
   readonly renderer: string;
-  render(g: Graph): void;
+  /**
+   * Draw `g`. `L` is the caller's `layout(g, w, h)` for the same host size the renderer measures,
+   * when the caller already computed one; the renderer still measures and falls back to computing
+   * its own layout otherwise. Drawing the passed layout is byte-identical to computing it again:
+   * `layout` is a pure function of graph and size.
+   */
+  render(g: Graph, L?: Layout): void;
   onPick(cb: (id: string) => void): void;
   /** Mark `id` as keyboard-focused so the drawing shows where focus is; both renderers. */
   onFocus?(id: string | null): void;

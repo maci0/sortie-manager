@@ -1,5 +1,5 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, chartScale, dotRadius, hubCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 /** Full-circle end angle for ctx.arc, hoisted out of the per-dot calls. */
 const TAU = 2 * Math.PI;
@@ -63,12 +63,14 @@ export class PotatoTopology implements TopologyView {
     if (this.graph) this.render(this.graph);
   }
 
-  render(g: Graph): void {
+  render(g: Graph, passed?: Layout): void {
     this.graph = g;
     const fitted = fit(this.canvas);
     if (!fitted) return;
     const { ctx, w, h } = fitted;
-    const L = layout(g, w, h);
+    // A caller-passed layout is `layout(g, w, h)` at this size, so it draws identically and
+    // carries the groups it placed; without one, computing it here does the same single pass.
+    const L = passed ?? layout(g, w, h);
     this.layout = L;
     ctx.clearRect(0, 0, w, h);
     ctx.font = "12px 'B612 Mono', monospace";
@@ -82,9 +84,8 @@ export class PotatoTopology implements TopologyView {
     };
     const dense = L.cell !== null;
     const dot = dotRadius(L);
-    const byBackend = groupByBackend(g.machines);
     for (const [name, b] of L.backends) {
-      const ms = byBackend.get(name) ?? [];
+      const ms = L.groups.get(name) ?? [];
       const onRoute = ms.some((m) => m.id === g.selected);
       ctx.strokeStyle = onRoute ? COLORS.magenta : COLORS.cyan;
       ctx.globalAlpha = onRoute ? 1 : 0.5;
@@ -128,9 +129,11 @@ export class PotatoTopology implements TopologyView {
         if (dense) continue; // Show names on hover to save grid space.
         ctx.fillStyle = sel ? COLORS.magenta : COLORS.text;
         ctx.textAlign = "left";
-        ctx.fillText(m.label, mp.x + 16, mp.y);
+        // `mp.x + 16` is this machine's label start, written for the label and reused for its detail.
+        const labelX = mp.x + 16;
+        ctx.fillText(m.label, labelX, mp.y);
         ctx.fillStyle = COLORS.dim;
-        ctx.fillText(m.detail, mp.x + 16 + ctx.measureText(`${m.label} `).width, mp.y);
+        ctx.fillText(m.detail, labelX + ctx.measureText(`${m.label} `).width, mp.y);
       }
       ctx.lineWidth = 1.5;
       ctx.fillStyle = COLORS.night;

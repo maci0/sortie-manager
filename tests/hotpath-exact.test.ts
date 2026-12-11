@@ -116,6 +116,36 @@ test("dense grid layout stays bit-exact against the closure form", () => {
   }
 });
 
+test("layout carries the groups it placed, so a draw groups the fleet once", () => {
+  // The topology draw used to group the fleet twice (`layout` plus each renderer's own pass
+  // to iterate members). The layout now carries its sorted groups home; both renderers read
+  // them, and the caller hands its layout in instead of the renderer recomputing it.
+  for (const [g, w, h] of [
+    [fleet(6, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
+    [fleet(200, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
+    [fleet(0, () => "grok"), 900, 400],
+  ] as [Graph, number, number][]) {
+    const L = layout(g, w, h);
+    const names = [...new Set(g.machines.map((m) => m.backend.normalize("NFC")))].sort();
+    expect([...L.groups.keys()]).toEqual(names);
+    expect([...L.backends.keys()]).toEqual(names);
+    for (const [name, ms] of L.groups) {
+      expect(ms.map((m) => m.id)).toEqual(g.machines.filter((m) => m.backend.normalize("NFC") === name).map((m) => m.id));
+      expect(ms.every((m) => L.machines.has(m.id))).toBe(true);
+    }
+  }
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  const app = readFileSync("web/app.ts", "utf8");
+  expect(potato).not.toContain("groupByBackend");
+  expect(gpu).not.toContain("groupByBackend");
+  expect(potato).toContain("L.groups.get(name)");
+  expect(gpu).toContain("L.groups.get(bname)");
+  expect(potato).toContain("passed ?? layout(g, w, h)");
+  expect(gpu).toContain("pendingLayout ?? layout(g, w, h)");
+  expect(app).toContain("layoutOf(g, host.clientWidth, host.clientHeight)");
+});
+
 test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
   // ribbon() builds three.js geometries needing a WebGPU host, so no unit can call it
   // headless; pin the source shape instead: one scratch Vector2 per ribbon, reused

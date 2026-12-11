@@ -24,7 +24,7 @@ import {
 } from "three/webgpu";
 import { abs, color, exp, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, hubCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -159,6 +159,9 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   const routeFlow = flowUniform(0);
   const idleFlow = flowUniform(0);
   let graph: Graph | null = null;
+  // Layout handed in by the caller for `graph` at the host size its draw measured; consumed by
+  // the next rebuild (a resize rebuild computes its own). Null between draws.
+  let pendingLayout: Layout | null = null;
   let L: Layout | null = null;
   let pick: ((id: string) => void) | null = null;
   let focused: string | null = null;
@@ -182,7 +185,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     if (detail) el.append(" ", Object.assign(document.createElement("span"), { className: "detail", textContent: detail }));
     const o = new CSS2DObject(el);
     o.center.set(cx, cy);
-    o.position.set(...at(p, 1));
+    o.position.set(p.x, -p.y, 1);
     scene.add(o);
   };
   const disc = (p: Point, radius: number, hex: string, z: number) => {
@@ -206,7 +209,10 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   };
 
   function clear() {
-    for (const o of [...scene.children]) {
+    // Backward walk over the live children array: `scene.remove(o)` splices at o's index, so
+    // visiting high-to-low never skips an unvisited child and needs no snapshot copy.
+    for (let i = scene.children.length - 1; i >= 0; i--) {
+      const o = scene.children[i]!;
       if (o instanceof CSS2DObject) o.element.remove();
       const m = o as Object3D & { geometry?: BufferGeometry };
       if (m.geometry !== discGeometry) m.geometry?.dispose();
@@ -219,8 +225,13 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   function rebuild() {
     const size = hostSize(host);
     // Guard before clear(): a zero-size resize holds the last picture (scene, labels and targets)
-    // instead of blanking it; the ResizeObserver rebuilds at the next non-zero size.
-    if (!graph || !size) return;
+    // instead of blanking it; the ResizeObserver rebuilds at the next non-zero size. A handed-in
+    // layout was measured at a size this guard just refused, so it is dropped with the rebuild:
+    // the next non-zero rebuild computes its own instead of drawing the stale size's points.
+    if (!graph || !size) {
+      pendingLayout = null;
+      return;
+    }
     const { w, h } = size;
     clear();
     r.setPixelRatio(pixelRatio());
@@ -230,12 +241,14 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     camera.bottom = -h;
     camera.updateProjectionMatrix();
     const g = graph;
-    L = layout(g, w, h);
+    // A caller-passed layout is `layout(g, w, h)` at this size, so it draws identically and
+    // carries the groups it placed; without one, computing it here does the same single pass.
+    L = pendingLayout ?? layout(g, w, h);
+    pendingLayout = null;
     const dense = L.cell !== null;
     const dot = dotRadius(L);
-    const byBackend = groupByBackend(g.machines);
     for (const [bname, b] of L.backends) {
-      const ms = byBackend.get(bname) ?? [];
+      const ms = L.groups.get(bname) ?? [];
       const onRoute = ms.some((m) => m.id === g.selected);
       const live = ms.some((m) => m.lamp === "running");
       wire(L.local, b, onRoute ? COLORS.magenta : COLORS.cyan, onRoute ? 0.9 : 0.45, live ? (onRoute ? "route" : "idle") : null);
@@ -307,11 +320,15 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
 
   return {
     renderer: name,
-    render(g) {
+    render(g, passed) {
       graph = g; // the loop reads activity from it
       const now = JSON.stringify([g.machines, g.selected]);
       if (now === drawn) return; // a telemetry tick changes only activity: nothing to rebuild
       drawn = now;
+      // Hand the caller's layout to the rebuild below: it was computed for this graph at the
+      // size the caller measured, and rebuild re-measures the same host, so it is the layout
+      // rebuild would compute. A resize rebuild (no render call) finds null and computes its own.
+      pendingLayout = passed ?? null;
       rebuild();
     },
     onPick(cb) {
@@ -414,7 +431,10 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     camera.right = w;
     camera.top = h;
     camera.updateProjectionMatrix();
-    for (const o of [...scene.children]) {
+    // Backward walk over the live children array: `scene.remove(o)` splices at o's index, so
+    // visiting high-to-low never skips an unvisited child and needs no snapshot copy.
+    for (let i = scene.children.length - 1; i >= 0; i--) {
+      const o = scene.children[i]!;
       (o as Mesh).geometry.dispose();
       scene.remove(o);
     }
@@ -492,7 +512,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     },
     dispose() {
       ro.disconnect();
-      for (const o of [...scene.children]) {
+      for (let i = scene.children.length - 1; i >= 0; i--) {
+        const o = scene.children[i]!;
         (o as Mesh).geometry.dispose();
         scene.remove(o);
       }

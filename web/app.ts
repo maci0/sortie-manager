@@ -474,7 +474,11 @@ function drawTopology() {
     activity: last === null || lastTx === null ? null : Math.min(1, Math.max(0, (last + lastTx) / netPeak)),
   };
   lastGraph = g;
-  topo?.render(g);
+  // Hand the renderer the layout for this graph at the topology host size it measures, so
+  // layout and its grouping pass run once per draw instead of once per side. The renderer
+  // re-measures the same host element, so the size is the one it would compute with.
+  const host = $("topology");
+  topo?.render(g, layoutOf(g, host.clientWidth, host.clientHeight));
 }
 
 /** Names the machine under the pointer: the packed grid draws no labels. */
