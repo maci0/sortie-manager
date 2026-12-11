@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { advancePhase, chartScale, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
+import { canvasScale } from "../web/viz/potato.ts";
 
 test("advancePhase advances by cycles per second times pulses and wraps into [0, 1)", () => {
   expect(advancePhase(0.9, 100, 0.12, 3)).toBeCloseTo(0.936, 9);
@@ -116,13 +117,14 @@ test("both scope paths guard zero-size hosts, bad maxima and non-finite samples"
     expect(src).toContain("chartScale");
     expect(src).toMatch(/Number\.isFinite\(v\)/);
   }
-  expect(potato).toContain("if (cw <= 0 || ch <= 0) return;");
+  expect(potato).toContain("if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return;");
+  expect(gpu).toContain("if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return;");
   // Both paths keep the grid and skip only the trace on a bad max, so a broken scale never blanks the chart box in one renderer only.
   expect(potato).toContain("if (!scale) return;");
   expect(gpu).toContain("if (!scale) return;");
   // The GPU topology guards zero-size before clearing, so minimizing holds the last picture instead of blanking the scene.
-  expect(gpu.indexOf("if (!graph || !w || !h) return;")).toBeLessThan(gpu.indexOf("clear();", gpu.indexOf("function rebuild()")));
-  expect(potato).toMatch(/if \(!w \|\| !h\) return null;/);
+  expect(gpu.indexOf("if (!graph || !size) return;")).toBeLessThan(gpu.indexOf("clear();", gpu.indexOf("function rebuild()")));
+  expect(potato).toContain("if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;");
 });
 
 test("GPU canvas is opaque, discs and ribbons are double-sided, labels sweep the layer", () => {
@@ -189,4 +191,42 @@ test("the GPU device-loss fallback fires once and goes silent after dispose", ()
   expect(gpu).toContain("disposeRenderer();");
   expect(gpu.match(/disposeRenderer\(\)/g)?.length).toBe(2); // both views dispose through the guarded path
   expect(gpu.match(/\br\.dispose\(\)/g)?.length).toBe(1); // only the guarded dispose destroys the renderer
+});
+
+test("canvasScale caps the ratio and reads a non-finite ratio as 1", () => {
+  const withDpr = (v: number) => {
+    Object.defineProperty(globalThis, "window", { value: { devicePixelRatio: v }, configurable: true });
+    return canvasScale();
+  };
+  const prev = (globalThis as { window?: { devicePixelRatio?: number } }).window?.devicePixelRatio;
+  try {
+    expect(withDpr(3)).toBe(2);
+    expect(withDpr(1.5)).toBe(1.5);
+    expect(withDpr(Number.NaN)).toBe(1);
+    expect(withDpr(Number.POSITIVE_INFINITY)).toBe(1);
+    expect(withDpr(0)).toBe(1);
+    expect(withDpr(-2)).toBe(1);
+  } finally {
+    if (prev === undefined) delete (globalThis as { window?: unknown }).window;
+    else Object.defineProperty(globalThis, "window", { value: { devicePixelRatio: prev }, configurable: true });
+  }
+});
+
+test("GPU additive ribbons and discs are single-pass: no back+front double draw", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu.match(/forceSinglePass: true/g)?.length).toBe(3);
+});
+
+test("GPU topology loop routes every failure to the potato fallback, not only render()", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  const start = gpu.indexOf("r.setAnimationLoop");
+  const loop = gpu.slice(start, gpu.indexOf("return {", start));
+  expect(loop.indexOf("try {")).toBeLessThan(loop.indexOf("if (now - lastFrame < FRAME_MS) return;"));
+  expect(loop).toContain("fireLost()");
+});
+
+test("terminal WebGL context loss is logged, not a silent freeze", () => {
+  const term = readFileSync("web/term.ts", "utf8");
+  expect(term).toContain("terminal WebGL context lost, using the DOM renderer");
+  expect(term).toContain("webgl.dispose()");
 });

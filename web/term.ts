@@ -184,7 +184,15 @@ export class Dock {
     if (this.gpu()) {
       try {
         const webgl = new WebglAddon();
-        webgl.onContextLoss(() => webgl.dispose()); // back to the DOM renderer, same session
+        webgl.onContextLoss(() => {
+          // xterm's WebGL renderer disposes itself on a lost context and the DOM renderer takes over
+          // (same session). Log the switch once: a silent fallback would read as a frozen terminal.
+          try {
+            webgl.dispose();
+          } finally {
+            console.warn("sortie-manager: terminal WebGL context lost, using the DOM renderer");
+          }
+        });
         term.loadAddon(webgl);
       } catch (e) {
         // Without WebGL2, keep xterm's initial DOM renderer.

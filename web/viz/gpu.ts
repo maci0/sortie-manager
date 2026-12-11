@@ -40,6 +40,31 @@ const FRAME_MS = 1000 / 30;
 const MAX_PIXEL_RATIO = 2;
 
 /**
+ * Drawing size in CSS pixels, or null when the host has no usable size.
+ * `clientWidth`/`clientHeight` are finite in a live layout, but a zero size must hold the
+ * last picture instead of sizing targets to zero (§4), and a non-finite size must hold it
+ * too: `!NaN` is true yet `NaN <= 0` is false, so a bare zero check lets NaN reach
+ * `setSize`/camera/buffer geometry and poisons the frame (§3, projected float with no
+ * finite/range check).
+ */
+function hostSize(host: HTMLElement): { w: number; h: number } | null {
+  const w = host.clientWidth;
+  const h = host.clientHeight;
+  return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
+}
+
+/**
+ * Capped pixel ratio for the GPU canvas. A non-finite `devicePixelRatio` (never in a real
+ * browser, but the unit is a trust boundary for target sizes) falls back to 1 instead of
+ * flowing into `setPixelRatio`, where three.js stores it unchecked and multiplies it into
+ * the drawing-buffer size.
+ */
+function pixelRatio(): number {
+  const dpr = window.devicePixelRatio;
+  return Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, MAX_PIXEL_RATIO) : 1;
+}
+
+/**
  * One MediaQueryList for the animation loop's lifetime: matchMedia() allocates a fresh list
  * per call, and the loop called it every frame at 30 fps. `.matches` stays live, so a
  * preference change is seen next frame exactly as before.
@@ -57,7 +82,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   // Stored bytes end to end: sRGB hex decodes to linear working space in Color, the canvas encodes back.
   r.outputColorSpace = SRGBColorSpace;
   r.toneMapping = NoToneMapping;
-  r.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+  r.setPixelRatio(pixelRatio());
   // The canvas is opaque (alpha:false): a transparent clear would composite unpredictably over the panel.
   // Clear to the panel token, not pure black: the potato canvas leaves the panel showing through, so
   // either renderer must read as the same night plate inside the map panel.
@@ -104,7 +129,9 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
  */
 function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNodeMaterial {
   // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
-  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
+  // forceSinglePass: three.js splits transparent DoubleSide materials into back+front passes; for a flat additive
+  // ribbon that draws the same additive fragment twice (double brightness), so keep one pass.
+  const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
   const d = abs(uv().y.sub(0.5)).mul(2);
   const line = exp(d.mul(d).mul(-14));
   m.colorNode = color(hex);
@@ -160,7 +187,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   };
   const disc = (p: Point, radius: number, hex: string, z: number) => {
     // DoubleSide: the y-flip camera mirrors these discs, and one-sided culling would eat them on a backend that flips winding.
-    const m = new Mesh(discGeometry, once(`disc ${hex}`, () => new MeshBasicNodeMaterial({ color: new Color(hex), side: DoubleSide })));
+    const m = new Mesh(discGeometry, once(`disc ${hex}`, () => new MeshBasicNodeMaterial({ color: new Color(hex), side: DoubleSide, forceSinglePass: true })));
     m.scale.set(radius, radius, 1);
     m.position.set(...at(p, z));
     scene.add(m);
@@ -190,13 +217,13 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   }
 
   function rebuild() {
-    const w = host.clientWidth;
-    const h = host.clientHeight;
+    const size = hostSize(host);
     // Guard before clear(): a zero-size resize holds the last picture (scene, labels and targets)
     // instead of blanking it; the ResizeObserver rebuilds at the next non-zero size.
-    if (!graph || !w || !h) return;
+    if (!graph || !size) return;
+    const { w, h } = size;
     clear();
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+    r.setPixelRatio(pixelRatio());
     r.setSize(w, h, false);
     labels.setSize(w, h);
     camera.right = w;
@@ -256,23 +283,21 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   let idlePhase = 0;
   let routePhase = 0;
   r.setAnimationLoop((now: number) => {
-    if (now - lastFrame < FRAME_MS) return;
-    const dt = lastFrame === 0 ? 0 : now - lastFrame;
-    lastFrame = now;
-    const still = reducedMotion();
-    const routeSpeed = still ? 0 : IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW;
-    idlePhase = advancePhase(idlePhase, dt, still ? 0 : IDLE_FLOW, PULSES_PER_LINK);
-    routePhase = advancePhase(routePhase, dt, routeSpeed, PULSES_PER_LINK);
-    idleFlow.value = still ? 0 : idlePhase;
-    routeFlow.value = still ? 0 : routePhase;
-    // A still picture (reduced motion) with an unchanged scene has nothing new to present:
-    // re-rendering submits the same frame at up to 30 fps for no visible change. A rebuild
-    // (fleet, focus, or resize) sets sceneDirty so the new picture still presents once.
-    if (still && !sceneDirty) return;
-    const w = host.clientWidth;
-    const h = host.clientHeight;
-    if (!w || !h) return; // minimized or detached: hold the last frame instead of sizing targets to zero
     try {
+      if (now - lastFrame < FRAME_MS) return;
+      const dt = lastFrame === 0 ? 0 : now - lastFrame;
+      lastFrame = now;
+      const still = reducedMotion();
+      const routeSpeed = still ? 0 : IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW;
+      idlePhase = advancePhase(idlePhase, dt, still ? 0 : IDLE_FLOW, PULSES_PER_LINK);
+      routePhase = advancePhase(routePhase, dt, routeSpeed, PULSES_PER_LINK);
+      idleFlow.value = still ? 0 : idlePhase;
+      routeFlow.value = still ? 0 : routePhase;
+      // A still picture (reduced motion) with an unchanged scene has nothing new to present:
+      // re-rendering submits the same frame at up to 30 fps for no visible change. A rebuild
+      // (fleet, focus, or resize) sets sceneDirty so the new picture still presents once.
+      if (still && !sceneDirty) return;
+      if (!hostSize(host)) return; // minimized or detached: hold the last frame instead of sizing targets to zero
       r.render(scene, camera);
       sceneDirty = false;
     } catch {
@@ -366,7 +391,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     let m = materials.get(key);
     if (!m) {
       // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
-      m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
+      // forceSinglePass: see linkMaterial — one additive pass, never back+front twice.
+      m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
       const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
       const age = dot ? float(1) : uv().x; // ribbon: 0 oldest sample, 1 newest; dot: newest
       m.colorNode = color(hex);
@@ -380,10 +406,10 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
   let last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
 
   const draw = (charts: Chart[], rows: HTMLElement[]) => {
-    const w = host.clientWidth;
-    const h = host.clientHeight;
-    if (!w || !h) return; // keep the old targets on a zero-size host
-    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
+    const size = hostSize(host);
+    if (!size) return; // keep the old targets on a zero-size host
+    const { w, h } = size;
+    r.setPixelRatio(pixelRatio());
     r.setSize(w, h, false);
     camera.right = w;
     camera.top = h;
@@ -402,8 +428,9 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       const cw = rr.width - 2;
       const ch = rr.height - 22;
       const scale = chartScale(chart.max);
-      if (cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
+      if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
       const yTop = h - (rr.top - base.top + 20); // GL y grows upward
+      if (!Number.isFinite(x0) || !Number.isFinite(yTop)) return; // non-finite row geometry names no drawable box (NaN <= 0 is false, so the range check alone cannot catch it)
       const y0 = yTop - ch;
       for (const f of [0.25, 0.5, 0.75]) grid.push(x0, y0 + ch * f, 0, x0 + cw, y0 + ch * f, 0);
       if (!scale) return; // the grid stays, the trace is skipped: a bad max would invert it

@@ -4,12 +4,22 @@ import { COLORS, LAMP_COLOR, chartScale, dotRadius, groupByBackend, hubCaption, 
 /** Full-circle end angle for ctx.arc, hoisted out of the per-dot calls. */
 const TAU = 2 * Math.PI;
 
+/** Capped, finite canvas scale: a non-finite or non-positive `devicePixelRatio` reads as 1, never as a bitmap size. */
+export function canvasScale(): number {
+  const dpr = window.devicePixelRatio;
+  return Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, MAX_CANVAS_SCALE) : 1;
+}
+
+/** Above this, extra device pixels cost fill rate and show no detail in lines (the GPU path caps at 2 too). */
+const MAX_CANVAS_SCALE = 2;
+
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = canvasScale();
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
   // A zero-size drawable: keep the last bitmap and picture; the ResizeObserver redraws at the next real size.
-  if (!w || !h) return null;
+  // Non-finite sizes hold the picture too (`!NaN` is true, but `NaN <= 0` checks and `Math.round(NaN)` would poison the bitmap).
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
     canvas.height = Math.round(h * dpr);
@@ -186,7 +196,8 @@ export class PotatoScope implements ScopeView {
       const cw = r.width - 2;
       const ch = r.height - 22;
       const scale = chartScale(chart.max);
-      if (cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
+      if (!Number.isFinite(cw) || !Number.isFinite(ch) || cw <= 0 || ch <= 0) return; // a collapsed row has no drawable range; the grid still belongs to its box only when it does
+      if (!Number.isFinite(x0) || !Number.isFinite(y0)) return; // non-finite row geometry names no drawable box (as the GPU scope guards)
       ctx.strokeStyle = COLORS.grid;
       ctx.lineWidth = 1;
       for (const f of [0.25, 0.5, 0.75]) {
