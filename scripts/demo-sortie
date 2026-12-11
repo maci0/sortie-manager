@@ -191,7 +191,7 @@ case ${1:-} in
     printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "${DEMO_CWD:-$PWD}" "$detached"
     ;;
   doctor)
-    printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"pass","message":"disk ok"},{"name":"network","status":"pass","message":"network ok"}]}'
+    printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}]}'
     ;;
   rm)
     # Last arg without bash 4.2 negative offsets: macOS ships bash 3.2.
