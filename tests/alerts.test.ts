@@ -88,6 +88,15 @@ test("troubles folds NFC/NFD mounts to one disk trouble", () => {
   expect([...t.keys()]).toEqual([`disk:${nfc}`]);
 });
 
+test("activity stamps come from the injected (server-anchored) clock, not the browser wall clock", () => {
+  const alerts = readFileSync("web/alerts.ts", "utf8");
+  const app = readFileSync("web/app.ts", "utf8");
+  expect(alerts).toContain("atMs: () => number = () => Date.now()");
+  expect(alerts).toContain("new Date(this.atMs())");
+  expect(alerts).not.toContain("const at = new Date();");
+  expect(app).toContain("new Activity(select, () => serverClock.now(Date.now(), performance.now()))");
+});
+
 test("troubles: a full disk, memory pressure and a new OOM kill, each under a stable key", () => {
   const fs = [
     { mount: "/", sizeKiB: 1000, usedKiB: 899 },

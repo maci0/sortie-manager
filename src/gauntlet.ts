@@ -27,7 +27,8 @@ export function journalScript(id: string): string {
   return [
     "echo @@now; date -u +%s;",
     `echo @@moved; grep -E '^(GAUNTLET_HOME|XDG_STATE_HOME)=.' ~/.sortie/${id}/env 2>/dev/null | cut -d= -f1;`,
-    "echo @@journal; f=$(ls -t ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | head -n 1);",
+    // Latest run by name, not mtime (`ls -t`): DAY is YYYY-MM-DD and RUN.jsonl names sort by start instant (20261211T120000Z-...), so reverse name order is chronological and immune to a remote clock step (fall-back repeat, NTP) or a touched/copied file reordering mtimes to pick a stale run. LC_ALL=C pins byte order, so a remote locale collation cannot reorder the name separators.
+    "echo @@journal; f=$(LC_ALL=C ls -r ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | head -n 1);",
     `[ -n "$f" ] && { grep -m 1 '"ev":"run_start"' "$f"; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS}; };`,
     `echo @@events; [ -n "$f" ] && grep -cE ${REVIEW_EVENTS} "$f";`,
     "echo @@end",

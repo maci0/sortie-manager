@@ -112,7 +112,9 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // Anchor elapsed ages (`since`) to the server's own clock: the stamps they
     // age were minted remotely, so the browser wall clock is the wrong clock
     // whenever this device is skewed or stepped (see ServerClock in time.ts).
-    serverClock.observe(Date.parse(res.headers.get("date") ?? "") || null, performance.now());
+    // `?? null` on NaN only: `|| null` would also drop a valid epoch-0 header (and read as a falsy-default idiom).
+    const httpDateMs = Date.parse(res.headers.get("date") ?? "");
+    serverClock.observe(Number.isNaN(httpDateMs) ? null : httpDateMs, performance.now());
   } catch (e) {
     clearTimeout(timer);
     throw new ApiError(`${path}: ${errMessage(e)}`, "network");
@@ -1942,7 +1944,8 @@ async function runDoctor() {
 }
 
 async function boot() {
-  activity = new Activity(select);
+  // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
+  activity = new Activity(select, () => serverClock.now(Date.now(), performance.now()));
   try {
     meta = await api<Meta>("meta");
   } catch (e) {

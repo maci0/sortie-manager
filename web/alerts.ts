@@ -73,6 +73,7 @@ export function troubles(m: Health, prevOomKills: number | null): Map<string, st
 
 export class Activity {
   private readonly select: (id: string) => void;
+  private readonly atMs: () => number;
   private prev: FleetEntry[] | null = null;
   private log: Logged[] = [];
   private unseen = 0;
@@ -80,8 +81,13 @@ export class Activity {
   private readonly list = byId<HTMLOListElement>("activity-list");
   private readonly notify = byId<HTMLInputElement>("activity-notify");
 
-  constructor(select: (id: string) => void) {
+  constructor(
+    select: (id: string) => void,
+    /** Epoch-ms source for event stamps: the server-anchored clock (`ServerClock` in app.ts) when given, else the wall clock. A skewed/stepped browser clock must not stamp a fleet event hours away from the instants `since` ages (see web/time.ts), in particular across a DST fall-back repeat. */
+    atMs: () => number = () => Date.now(),
+  ) {
     this.select = select;
+    this.atMs = atMs;
     this.toggle.addEventListener("click", () => {
       const open = this.toggle.getAttribute("aria-expanded") !== "true";
       this.toggle.setAttribute("aria-expanded", String(open));
@@ -108,7 +114,7 @@ export class Activity {
     const failed = fleet.filter((m) => lampOf(m.machine) === "failed").length;
     document.title = failed ? `(${failed} failed) ${TITLE}` : TITLE;
     if (!events.length) return;
-    const at = new Date();
+    const at = new Date(this.atMs());
     this.log = [...events.map((event) => ({ at, event })), ...this.log].slice(0, LOG_MAX);
     if (this.list.hidden) this.unseen += events.length;
     this.renderHead();

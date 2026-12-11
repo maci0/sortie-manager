@@ -130,6 +130,29 @@ test("a journal longer than one probe keeps its start and says its counts are pa
   expect([short.reviews, short.truncated]).toEqual([2, false]);
 });
 
+test("journal probe picks the latest run by name, not by mtime (a clock step or touch must not resurrect a stale run)", async () => {
+  // Two run days; the older day's file carries the later mtime (remote clock stepped
+  // back across a fall-back, or a touched/copied journal). `ls -t` would read the
+  // stale run; reverse name order (DAY/RUN sort by start instant) reads the Nov 2 run.
+  const id = "20261211-122115";
+  const home = join(import.meta.dir, "..", ".scratch", "journal-home-latest");
+  rmSync(home, { recursive: true, force: true });
+  const older = join(home, ".local", "state", "gauntlet", "runs", "2026-11-01");
+  const newer = join(home, ".local", "state", "gauntlet", "runs", "2026-11-02");
+  mkdirSync(older, { recursive: true });
+  mkdirSync(newer, { recursive: true });
+  mkdirSync(join(home, ".sortie", id), { recursive: true });
+  writeFileSync(join(older, "20261101T120000Z-aaaa.jsonl"), `${ev({ ev: "run_start", ts: "2026-11-01T12:00:00Z" })}\n`);
+  writeFileSync(join(newer, "20261102T120000Z-bbbb.jsonl"), `${ev({ ev: "run_start", ts: "2026-11-02T12:00:00Z" })}\n`);
+  const { utimesSync } = await import("node:fs");
+  utimesSync(join(older, "20261101T120000Z-aaaa.jsonl"), new Date("2026-11-03T00:00:00Z"), new Date("2026-11-03T00:00:00Z"));
+  utimesSync(join(newer, "20261102T120000Z-bbbb.jsonl"), new Date("2026-11-02T12:00:00Z"), new Date("2026-11-02T12:00:00Z"));
+  const p = Bun.spawn(["bash", "-c", journalScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
+  const out = await new Response(p.stdout).text();
+  rmSync(home, { recursive: true, force: true });
+  expect((parseJournal(out) as RunStats).started).toBe("2026-11-02T12:00:00Z");
+});
+
 test("an env file that moves gauntlet's state is an error, not an empty run", async () => {
   const r = await probeJournal([ev({ ev: "run_start", ts: iso(3600) })], "OTEL_EXPORTER_OTLP_ENDPOINT=http://x\nGAUNTLET_HOME=/srv/g\n");
   expect(r).toEqual({ error: "the run's env file sets GAUNTLET_HOME, which moves gauntlet's journal from ~/.local/state/gauntlet; not read" });
