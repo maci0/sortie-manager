@@ -3,7 +3,12 @@
 Last reviewed: 2026-12-11 (sync pass against the code at release 0.4.0: fragment-only
 login and its relaxed page CSP, the CI build boundary, the loopback-scoped
 `connect-src`, credential redaction on error/log/label paths, and bounded
-telemetry/journal counters — corrections after the query-token login was refused).
+telemetry/journal counters — corrections after the query-token login was refused;
+re-verified against HEAD the same day after the redaction widening in T9, with no
+new threat row: the telemetry/journal counter bounds stay inside T3's parser caps).
+Release state: `package.json` version 0.4.0 is the manifest version named here;
+no `v0.4.0` tag points at this tree (tags run to v0.3.0), so treat the name as
+that manifest version, not a shipped release.
 Owner and review cadence: none named in this repository; assign both before
 relying on this document. `SECURITY.md` makes no claim beyond this document.
 
@@ -35,7 +40,7 @@ machine output more than a compromised workload can be trusted not to abuse.
 | T6 | Unauthenticated (cookie-free) `/metrics` served fleet data and triggered SSH fan-out | local process ↔ server | Medium | Fixed: cookie-free `/metrics` serves only this process's `sortie_manager_*` series (`selfMetrics`, `src/server.ts`); the fleet page requires the session cookie. Any local process can still forge the Host header for the self series; treat those counts as readable by every local user |
 | T7 | Shell injection through values spliced into remote scripts | server → remote shell | Medium | Mitigated where checked: only `SESSION_ID` (`src/session.ts`) is spliced, and each script builder re-tests it; `kill` takes an integer pid; component and desktop scripts are fixed strings (`src/server.ts`, `src/collector.ts`, `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/desktop.ts`). The k0s Tailscale probe also parses remote `ps` output into shell variables (`src/probes.ts`): the socket is confined to a plain absolute path and the beside-daemon client runs only when owned by the probe user or root; a same-uid plant gains nothing the probe user could not already do. Re-check there each pass |
 | T8 | "View-only" desktops (fixed server-side) | browser ↔ remote VNC | Medium | Thumbnails connect with `viewOnly=1`; the server drops RFB input messages (KeyEvent, PointerEvent including its extended form, ClientCutText, XVP, QEMUExtendedKeyEvent) before the pipe and forwards only display messages (SetPixelFormat, FramebufferUpdateRequest, EnabledContinuousUpdates, ClientFence barrier, SetExtendedDesktopSize) (`src/desktop.ts` `viewOnlyFilter`, applied in `src/server.ts`). A full desktop socket still passes input by design. Unknown or oversized messages hold the remainder (trimmed to the 4 KiB cap, `VIEW_ONLY_MAX_MESSAGE_BYTES`) rather than forwarding unframed bytes (the page also sets `rfb.viewOnly` client-side, `web/desktop.ts`, but enforcement is server-side) |
-| T9 | Credential values in remote output reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values (including quoted values) in every displayed probe line (processes, run log, result, commits/worktree), before grapheme cuts, plus probe/component/journal/scrape/kill error tails, `sortieJSON` error messages returned to the browser, structured log fields (`src/log.ts`), and fleet metrics label values re-emitted after escaping (`src/metrics.ts`) (`src/probes.ts`, `src/server.ts`). Not redacted: telemetry top-process `comm` (`src/stats.ts`, 15-char kernel name, low risk), terminal output, reachable `sortieJSON` stdout passthrough payloads (session/meta data, not error strings), and git `show` in terminals — a workload printing its own secret there still shows it to the token holder |
+| T9 | Credential values in remote output reach the screen | remote machine → browser | Medium | `redact()` masks credential flag values (including quoted values, URL passwords and `curl -u` passwords) in every displayed probe line (processes, run log, result, commits/worktree), before grapheme cuts, plus probe/component/journal/scrape/kill error tails, the `sortieJSON` error envelope (`fromSortie`, `src/server.ts`), every structured log string field and error message/stack (`src/log.ts` `logLine`/`errFields`), and fleet metrics label values re-emitted after escaping and HELP text (`src/metrics.ts`); the credential-shaped matchers live in `src/probes.ts`. Still not redacted: launch-copy results (`POST /api/launch` returns each `SortieResult` as-is, `src/server.ts`, `src/copies.ts`), the doctor report parsed from `sortie doctor` stdout (`src/server.ts`), telemetry top-process `comm` (`src/stats.ts`, 15-char kernel name, low risk), reachable `sortieJSON` stdout passthrough payloads (session/meta data, not error strings), and terminal output including git `show` (`web/term.ts`) — a workload printing its own secret there still shows it to the token holder. Redaction is shape-based, not a guarantee: an unlisted flag spelling or a bare secret value passes |
 | T10 | Profile scripts are stored secrets-plus-code, returned to the browser | server ↔ profiles dir, browser | Medium | Scripts are written `0o700`, capped at 256 KiB, name-checked, atomically renamed (`src/profiles.ts`), and later executed on remote machines by design. `GET /api/profiles` returns every script body to the token holder |
 | T11 | Repudiation: actions unattributable beyond the shared token; log retention unbounded | server | Low | Structured JSON lines on stderr (`src/log.ts`): every `/api/*` and `/metrics` request logs route/status/duration with `x-request-id` (`src/server.ts` fetch wrapper), plus startup, sortie-launch failures (`src/copies.ts`) and SSH/telemetry/desktop/terminal failures, each HTTP-caused dependency line carrying the request's `rid`; ssh probes split by kind, sortie calls by command, streams by kind and outcome, and page-build failures by label on `/metrics` (`src/registry.ts`); no actor identity exists (one token), no rotation shipped. WebSocket opens and acting-route *intent* (which machine, pid, launch spec) are not logged, so the shared token still makes actions unattributable |
 | T12 | Browser hardening residual: no HSTS (loopback HTTP, nothing to upgrade); headers do not stop same-UID readers | browser ↔ server | Low | Fixed: document/API/asset/503 replies carry CSP (`default-src 'none'`, `script-src 'self'`, same-origin styles/fonts, loopback-only `connect-src`, `frame-ancestors 'none'`), `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` (`SECURITY_HEADERS`/`CSP`, `src/server.ts`). Exception: the bare `GET /login` page carries a relaxed CSP (`script-src 'unsafe-inline'`, `style-src 'unsafe-inline'`, still `default-src 'none'` and no framing, `LOGIN_HEADERS`, `src/server.ts`) because its inline fragment-reading script would otherwise be blocked; the `POST /login` reply and its errors carry the strict policy. `/metrics` carries the last three without CSP (not a document). `GET /` and its chunks require the cookie via `denied()`; see T1 for same-UID residual |
@@ -194,8 +199,10 @@ reaches the server with forged Host/Origin headers and no cookie against
 Origin check and `SameSite=Strict`; a token holder needs no bypass. Repudiation:
 shared token; HTTP requests are logged with `x-request-id` but the log has
 no actor and acting intent is not attributable (T11). Information disclosure: `/api/meta` reveals
-the profiles path; error messages pass sortie's and ssh's stderr tails to the
-token holder (`src/server.ts`, `src/sortie.ts`). Elevation of privilege: the
+the profiles path; error messages carry sortie's and ssh's stderr tails —
+redacted where they pass the shared `redact()` (the error envelope and probe
+tails), unredacted in the launch-copy results and doctor report below (T9;
+`src/server.ts`, `src/sortie.ts`, `src/copies.ts`). Elevation of privilege: the
 token is the whole privilege set (T2). Denial of service: T4/T5.
 
 **Server ↔ local `sortie`.** Tampering: a hostile `SORTIE_MANAGER_SORTIE` or
@@ -206,8 +213,10 @@ that same trust.
 
 **Server ↔ remote machines.** Tampering/injection: T7. Information
 disclosure: credential flag values in process lines reached the UI once and
-are now redacted on probe/component display, error, log, and metrics-label
-paths (T9; history in `docs/provenance.md`).
+are now redacted on probe/component display, probe/component/journal/
+scrape/kill error, log, and metrics-label paths (T9; history in
+`docs/provenance.md`); launch-copy results and the doctor report are
+the named exceptions.
 Denial of service: a workload that floods stdout grows the telemetry buffer
 (capped: unframed tail 2 MiB, `src/collector.ts`; view-only hold trimmed,
 `src/desktop.ts`) and presses the bounded `sshProbe` queue (T5). Elevation: the desktop pipe reaches a
@@ -246,7 +255,7 @@ a new probe or parser can reintroduce.
 | noVNC path allowlist, cookie required | Serving arbitrary package files | `src/desktop.ts`, `src/server.ts` |
 | `sshProbe` semaphore (16 running, ≤512 waiting, refused past that), journal/scrape/ls caches, launch copies ≤20 at 4-parallel, metrics page ≤2 MiB with 5 s curl and `pipefail` | SSH fan-out amplification | `src/server.ts`, `src/copies.ts`, `src/metrics.ts` |
 | Metrics parser drops invalid lines, escapes labels, renames collisions | One machine poisoning the fleet page | `src/metrics.ts` |
-| Credential-flag redaction (quoted values included) in all displayed probe lines, probe/component/journal/scrape/kill error tails, `sortieJSON` error messages, log fields, and metrics labels | Secret display | `src/probes.ts`, `src/server.ts`, `src/log.ts`, `src/metrics.ts` |
+| Credential-flag redaction (quoted values, URL passwords and `curl -u` passwords included) in all displayed probe lines, probe/component/journal/scrape/kill error tails, the `sortieJSON` error envelope (`fromSortie`), structured log string fields and error messages/stacks, and fleet-page label values and HELP text; launch-copy results and the doctor report from stdout are not passed through it (T9) | Secret display | `src/probes.ts`, `src/server.ts`, `src/log.ts`, `src/metrics.ts` |
 | `textContent` rendering; presets re-validated from `localStorage` | XSS from remote strings and stored JSON | `web/`, `web/presets.ts` |
 | Config validated at startup (ports, ranges, absolute paths, trim/empty handling, whitespace-free sortie name, unknown `SORTIE_MANAGER_*` keys rejected, `XDG_CONFIG_HOME`/`HOME` validated only when the default profiles dir uses them); invalid values abort, effective values logged on `ready`; a taken port names itself; SIGTERM/SIGINT stops collectors and the listener instead of orphaning detached streaming groups; telemetry stall bound derives from the configured interval so a 60 s interval cannot race its own watchdog | Environment accidents, stray `.env` files | `src/config.ts`, `src/server.ts` `main` |
 | Exact-pinned dependencies and lockfile | Supply-chain drift | `package.json`, `bun.lock` |
@@ -307,8 +316,11 @@ bound impact, not intent.
 - `SECURITY.md` states only what the code does, names no disclosure address
   (none is published in this repo), and points here for the model. Reconciled
   in this pass: security headers are present (T12), HTTP requests *are*
-  logged with `x-request-id` (T11), and "no audit log" in `SECURITY.md` now
-  reads as the narrower acting-intent gap.
+  logged with `x-request-id` (T11), "no audit log" in `SECURITY.md` now
+  reads as the narrower acting-intent gap, and the redaction claim names
+  the error envelope, log fields and fleet-page labels it now covers
+  (T9) instead of probe lines alone. The header bullet's Origin reference
+  pointed at T2; the check itself is T1/boundary 1, so it now reads so.
 - Response path: no intake automation exists (`SECURITY.md`); the same
   `x-request-id` pivots a `/metrics` anomaly, an access/error log line, and a
   sortie failure (`src/log.ts`), but WebSocket and terminal actions leave no

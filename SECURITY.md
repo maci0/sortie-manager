@@ -39,7 +39,7 @@ moving to a current release. There is no backport promise.
 - "Rejects other Host and Origin headers" — `Host` on every route
   including `/login` and `/metrics`; `Origin` only where a request acts
   (non-GET `/api`, all `/ws`). Read-only GETs under `/api` do not check
-  `Origin`. See the threat model, T2.
+  `Origin`. See the threat model, T1 and boundary 1.
 - "Token changes each start" — 32 random bytes per process start,
   compared in constant time (hashed both sides, so length does not
   short-circuit), set as `HttpOnly; SameSite=Strict`. The printed link
@@ -70,9 +70,17 @@ moving to a current release. There is no backport promise.
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
   2 KiB (`src/collector.ts`), telemetry parser rejects negative
   uptime/load/OOM and psi `avg10` over 100 as missing
-  (`src/stats.ts`), and credential flag values (quoted included)
-  are redacted from displayed probe/component lines, probe/component/
-  journal/scrape/kill error tails, `sortieJSON` browser errors, log
-  fields, and fleet metrics labels (`src/probes.ts`, `src/server.ts`,
-  `src/log.ts`, `src/metrics.ts`). Terminal/desktops and reachable
-  `sortieJSON` stdout passthrough payloads are the deliberate exception (T9).
+  (`src/stats.ts`), and credential flag values (quoted values,
+  URL passwords and `curl -u` passwords included) are redacted from
+  displayed probe/component lines, probe/component/journal/scrape/
+  kill error tails, the `sortieJSON` error envelope (`fromSortie`),
+  structured log string fields and error messages/stacks, and fleet
+  metrics label values and HELP text (`src/probes.ts` `redact`,
+  applied in `src/server.ts`, `src/log.ts`, `src/metrics.ts`).
+  Not redacted: launch-copy results (`POST /api/launch`), the doctor
+  report parsed from `sortie doctor` stdout (`src/server.ts`),
+  telemetry top-process `comm` (`src/stats.ts`, 15-char kernel name,
+  low risk), reachable `sortieJSON` stdout passthrough payloads
+  (session/meta data, not error strings), and terminal output
+  including git `show` — the deliberate exception (T9). Redaction is
+  shape-based, not a guarantee against an unlisted spelling.
