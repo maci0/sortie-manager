@@ -96,14 +96,18 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
       const bodyBytes = await variant(cache, key, bytes, level, enc);
       if (bodyBytes) {
         headers.set("content-encoding", enc);
+        // Known-length bodies frame without chunked encoding and let the browser size its read.
+        headers.set("content-length", String(bodyBytes.byteLength));
         return new Response(Buffer.from(bodyBytes), { headers });
       }
     }
+    headers.set("content-length", String(bytes.byteLength));
     return new Response(Buffer.from(bytes), { headers });
   }
   // Fonts and tiny bodies skip encoding but still carry a strong ETag: a revalidation
   // answers 304 instead of re-sending immutable bytes the browser has not kept.
   headers.set("etag", etagOf(bytes));
   if (req.headers.get("if-none-match") === headers.get("etag")) return new Response(null, { status: 304, headers });
+  headers.set("content-length", String(bytes.byteLength));
   return new Response(Buffer.from(bytes), { headers });
 }

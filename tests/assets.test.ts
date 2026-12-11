@@ -32,6 +32,7 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   expect(gz.headers.get("cache-control")).toBe(CC);
   expect(gz.headers.get("vary")).toBe("Accept-Encoding");
   const etag = gz.headers.get("etag")!;
+  expect(gz.headers.get("content-length")).toBe(String((await gz.clone().arrayBuffer()).byteLength));
   expect(etag).toMatch(/^"[0-9a-f]{16}"$/);
   expect(await gunzip(new Uint8Array(await gz.arrayBuffer()))).toBe(new TextDecoder().decode(big));
 

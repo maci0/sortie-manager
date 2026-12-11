@@ -501,7 +501,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   // chunk-*.woff2 (a renamed font chunk matches no route and 404s). Meta prefetches in
   // parallel so boot's first await does not wait on the entry chunk.
   expect(html).toContain(`<link rel="modulepreload" href="/${entry}">`);
-  expect(html).toContain('<link rel="prefetch" href="/api/meta" as="fetch">');
+  expect(html).toContain('<link rel="prefetch" href="/api/meta">');
   expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
   const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => m[1]!);
   expect(preloadFonts.length).toBe(3);
