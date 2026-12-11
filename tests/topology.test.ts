@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dotRadius, hubCaption, lampOf, layout, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
+import { dotRadius, groupByBackend, hubCaption, lampOf, layout, link, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
 
 function fleet(n: number): Graph {
   const machines: MachineNode[] = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running", backend: i % 3 ? "grok" : "ssh host" }));
@@ -85,4 +85,40 @@ test("stepMachine walks layout order and wraps for keyboard use", () => {
   expect(stepMachine(L, ids[0] ?? "", -1)).toBe(ids[ids.length - 1] ?? "");
   expect(stepMachine(L, "gone", 1)).toBe(ids[0] ?? "");
   expect(stepMachine(layout(fleet(0), W, H), null, 1)).toBeNull();
+});
+
+test("hubCaption knows every LINK_OF transport, prefixing ssh hosts", () => {
+  expect(hubCaption("grok", 2)).toBe("tailcat relay · 2");
+  expect(hubCaption("agy", 2)).toBe("tailcat relay · 2");
+  expect(hubCaption("ssh", 2)).toBe("SSH · 2");
+  expect(hubCaption("provider", 2)).toBe("SSH · 2");
+  expect(hubCaption("ssh myhost", 2)).toBe("SSH · 2"); // first word is the transport
+  expect(hubCaption("ssh-myhost", 2)).toBe("link · 2"); // a hyphenated host is not the bare transport
+});
+
+test("groupByBackend buckets in first-seen order, preserving member order", () => {
+  const a = { backend: "ssh", id: "a" };
+  const b = { backend: "grok", id: "b" };
+  const c = { backend: "ssh", id: "c" };
+  const by = groupByBackend([a, b, c]);
+  expect([...by.keys()]).toEqual(["ssh", "grok"]);
+  expect(by.get("ssh")).toEqual([a, c]);
+  expect(by.get("grok")).toEqual([b]);
+  expect(groupByBackend([]).size).toBe(0);
+});
+
+test("link is the cubic with horizontal tangents: exact endpoints, midpoint pulled toward the shared mid-x", () => {
+  const pts = link({ x: 0, y: 0 }, { x: 100, y: 40 }, 4);
+  expect(pts).toHaveLength(5);
+  expect(pts[0]).toEqual({ x: 0, y: 0 });
+  expect(pts[4]).toEqual({ x: 100, y: 40 });
+  // At t=0.5 the cubic with both control points at mid-x (50) gives x=50, y=20 exactly.
+  expect(pts[2]!.x).toBeCloseTo(50, 12);
+  expect(pts[2]!.y).toBeCloseTo(20, 12);
+  // Horizontal tangent at the start: the first step moves mostly in x, barely in y.
+  expect(Math.abs(pts[1]!.y - pts[0]!.y)).toBeLessThan(Math.abs(pts[1]!.x - pts[0]!.x) / 3);
+  expect(Math.abs(pts[4]!.y - pts[3]!.y)).toBeLessThan(Math.abs(pts[4]!.x - pts[3]!.x) / 3);
+  // Degenerate steps collapse to a straight two-point segment, never NaN.
+  expect(link({ x: 1, y: 2 }, { x: 3, y: 4 }, -2)).toEqual([{ x: 1, y: 2 }, { x: 3, y: 4 }]);
+  expect(link({ x: 1, y: 2 }, { x: 3, y: 4 }, Number.NaN)).toHaveLength(2);
 });

@@ -53,7 +53,7 @@ test("launchCopies passes --detach as the second argv element (after run/up) to 
   writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${join(import.meta.dir, "fixtures", "fake-sortie")}" "$@"\n`, { mode: 0o755 });
   const cfg = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: "" };
   const results = await launchCopies(cfg, ["run", "--backend=ssh", "shell", "--labels", "a=b"], ".", 3);
-  expect(results.every((r) => r.ok)).toBe(true);
+  expect(results).toEqual(Array(3).fill({ ok: true, data: { id: "20261212-000000", cwd: process.cwd(), detached: true } }));
   const lines = readFileSync(log, "utf8").split("\n").filter(Boolean);
   expect(lines).toEqual(Array(3).fill("-o json run --detach --backend=ssh shell --labels a=b"));
 });
@@ -61,8 +61,12 @@ test("launchCopies passes --detach as the second argv element (after run/up) to 
 test("a missing sortie binary is a per-call result, not a throw, so every copy still reports", async () => {
   const cfg = { port: 0, sortie: "/nonexistent-sortie-manager", intervalS: 2, profilesDir: "" };
   const one = await sortieJSON(cfg, ["ls"]);
-  expect(one).toMatchObject({ ok: false, kind: "spawn", exitCode: -1 });
-  if (!one.ok) expect(one.message).toContain("/nonexistent-sortie-manager");
+  expect(one.ok).toBe(false);
+  if (!one.ok) {
+    expect(one.kind).toBe("spawn");
+    expect(one.exitCode).toBe(-1);
+    expect(one.message).toContain("/nonexistent-sortie-manager");
+  }
   const results = await launchCopies(cfg, ["run", "shell"], ".", 3);
   expect(results).toHaveLength(3);
   expect(results.every((r) => !r.ok && r.kind === "spawn" && r.exitCode === -1)).toBe(true);

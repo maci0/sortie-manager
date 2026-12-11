@@ -1,0 +1,98 @@
+import { expect, test } from "bun:test";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Collector, componentsScript } from "../src/collector.ts";
+import { splitFrames } from "../src/stats.ts";
+
+// Goal: pin the two things Collector's tests otherwise take on trust —
+// that componentsScript runs gauntlet first and still exits with its code even
+// when microagent succeeds (and --check reaches both), and that a Collector
+// delivers parsed info/sample frames to subscribers and stops cleanly.
+// Method: exact-string assertions for the script (its exit-code plumbing is
+// the behaviour), and a fake sortie on disk feeding real @@framed output
+// through the real Collector stream.
+
+test("componentsScript runs gauntlet first, preserves its exit code, and --check reaches both", () => {
+  const id = "20261211-122115";
+  const bin = `~/.sortie/${id}/bin`;
+  expect(componentsScript(id, false)).toBe(`${bin}/gauntlet update; g=$?; ${bin}/microagent update && exit $g`);
+  expect(componentsScript(id, true)).toBe(`${bin}/gauntlet update --check; g=$?; ${bin}/microagent update --check && exit $g`);
+});
+
+test("componentsScript exit plumbing: gauntlet failure survives microagent success, microagent failure wins", async () => {
+  // componentsScript is ~/.sortie/<id>/bin/{gauntlet,microagent}; HOME is the fixture home.
+  const bin = join(import.meta.dir, "..", ".scratch", "collector-components", ".sortie", "collector-components", "bin");
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-components");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(bin, { recursive: true });
+  const script = (name: string, gauntlet: number, micro: number) => {
+    writeFileSync(join(bin, "gauntlet"), `#!/bin/sh\necho "gauntlet:$@"\nexit ${gauntlet}\n`, { mode: 0o755 });
+    writeFileSync(join(bin, "microagent"), `#!/bin/sh\necho "microagent:$@"\nexit ${micro}\n`, { mode: 0o755 });
+    chmodSync(join(bin, "gauntlet"), 0o755);
+    chmodSync(join(bin, "microagent"), 0o755);
+    // "~" in the script is the login home of the ssh user; HOME points it at the fixture tree.
+    return componentsScript("collector-components", name === "check");
+  };
+  const run = async (name: string, gauntlet: number, micro: number) => {
+    const p = Bun.spawn(["bash", "-c", script(name, gauntlet, micro)], {
+      env: { ...process.env, HOME: dir },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const out = await new Response(p.stdout).text();
+    return { out, code: await p.exited };
+  };
+  try {
+    // gauntlet fails (3), microagent succeeds: whole script must exit 3, not 0.
+    expect(await run("update", 3, 0)).toEqual({ out: "gauntlet:update\nmicroagent:update\n", code: 3 });
+    // gauntlet ok, microagent fails: script exits with microagent's code.
+    expect(await run("update", 0, 7)).toEqual({ out: "gauntlet:update\nmicroagent:update\n", code: 7 });
+    // check mode: --check reaches both binaries.
+    expect(await run("check", 0, 0)).toEqual({ out: "gauntlet:update --check\nmicroagent:update --check\n", code: 0 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Collector streams parsed info and metrics to subscribers and stops without a retry", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-stream");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  // stdout: one @@info frame then one @@uptime/@@loadavg frame (parseSample needs at least those).
+  writeFileSync(
+    fake,
+    [
+      "#!/bin/sh",
+      "printf '%s\\n' '@@info' '@@ostype' 'Linux' '@@osrelease' '6.12' '@@arch' 'x86_64' '@@hostname' 'vm-1' '@@cpuinfo' 'processor\t: 0' '@@os-release' 'PRETTY_NAME=\"Ubuntu 24.04\"' '@@smaps' 'KernelPageSize:        4 kB' '@@end'",
+      "printf '%s\\n' '@@uptime' '100.00 9000.00' '@@loadavg' '1.00 1.00 1.00 1/1 1' '@@end'",
+      "sleep 60",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  chmodSync(fake, 0o755);
+  const sent: string[] = [];
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  c.subs.add({ send: (s: string) => sent.push(s) });
+  try {
+    c.start();
+    const deadline = Date.now() + 5_000;
+    while (sent.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(sent).toHaveLength(2);
+    const first = JSON.parse(sent[0]!) as { t: string; info: { hostname: string; cpus: number } };
+    expect(first.t).toBe("info");
+    expect(first.info.hostname).toBe("vm-1");
+    expect(first.info.cpus).toBe(1);
+    expect(c.info?.hostname).toBe("vm-1");
+    const second = JSON.parse(sent[1]!) as { t: string; m: { load: unknown } };
+    expect(second.t).toBe("m");
+    expect(c.last).not.toBeNull();
+  } finally {
+    c.stop();
+    // splitFrames sanity for the fixture shape, read before the tree is removed (guards the test's own premise).
+    expect(readFileSync(fake, "utf8")).toContain("@@info");
+    expect(splitFrames("@@end\n").frames[0]).toBeDefined();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

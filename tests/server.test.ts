@@ -288,12 +288,14 @@ test("kill takes one validated pid and reports the machine's refusal", async () 
 test("every /api and /metrics reply carries x-request-id, minted or echoed", async () => {
   const minted = await fetch(`${base}/api/sessions`, { headers: authed });
   const rid = minted.headers.get("x-request-id");
-  expect(rid).toBeTruthy();
-  expect(rid?.length).toBeGreaterThanOrEqual(8);
+  expect(rid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/); // minted ids are UUIDs, not echoed junk
   const echoed = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": "trace-abc-1" } });
   expect(echoed.headers.get("x-request-id")).toBe("trace-abc-1");
   const metrics = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
-  expect(metrics.headers.get("x-request-id")).toBeTruthy();
+  expect(metrics.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  // An inbound id outside the bounded charset is replaced, never reflected into the log line.
+  const junk = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": "has spaces/and slashes" } });
+  expect(junk.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 });
 
 test("doctor answers a failed-check report instead of an error envelope", async () => {
@@ -315,7 +317,7 @@ test("denied /api and bad-Host /metrics replies still carry x-request-id and cou
   expect(Number(count4xx())).toBe(Number(before) + 1);
   const badHost = await fetch(`${base}/metrics`, { headers: { host: "evil.example:80" } });
   expect(badHost.status).toBe(421);
-  expect(badHost.headers.get("x-request-id")).toBeTruthy();
+  expect(badHost.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 });
 
 test("a missing sortie binary answers spawn errors instead of crashing the server", async () => {
@@ -435,7 +437,7 @@ test("a launch websocket carries the validated spec with --detach second, and re
     const badStatus = await new Promise<number>((resolve) => { bad.onerror = () => resolve(400); bad.onopen = () => resolve(200); });
     bad.close();
     // The upgrade is refused before open; Bun reports it as an error, so fall back to the HTTP status check below.
-    expect(badStatus).toBeGreaterThanOrEqual(400);
+    expect(badStatus).toBe(400); // a bad spec is a client error, never a 5xx and never an open socket (200)
     const ws = wsOf({ dir: import.meta.dir, profile: "shell" });
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("launch socket failed")); });
     await new Promise<void>((resolve) => { ws.onmessage = () => resolve(); setTimeout(resolve, 2000); });
@@ -456,7 +458,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   expect(doc.headers.get("etag")).toStartWith('"');
   const html = await doc.text();
   const entry = /chunk-[A-Za-z0-9_-]+\.js/.exec(html)?.[0];
-  expect(entry).toBeDefined();
+  if (entry === undefined) throw new Error("document references no entry chunk");
   const chunk = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(chunk.status).toBe(200);
   expect(chunk.headers.get("cache-control")).toContain("immutable");

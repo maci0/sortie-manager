@@ -23,13 +23,16 @@ test("advancePhase stays bounded over a long session and survives bad inputs wit
 
 test("the GPU pulse clock is a bounded CPU phase, not an unbounded shader time", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(src).toContain("advancePhase");
+  expect(src.match(/advancePhase\(/g)?.length).toBe(2); // idle and route phases are both fed from it
   expect(src).not.toMatch(/from "three\/tsl"[^;]*\btime\b/);
+  expect(src).not.toMatch(/clock\.getElapsedTime|elapsedTime/); // a growing elapsed time reintroduces the float32 drift advancePhase exists to avoid
 });
 
 test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
-  for (const m of src.matchAll(/smoothstep\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,/g)) {
+  const calls = [...src.matchAll(/smoothstep\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,/g)];
+  expect(calls.length).toBe(4); // pulse head/tail, dot fade, halo fade; a fifth must be checked here too
+  for (const m of calls) {
     expect(Number(m[1])).toBeLessThan(Number(m[2])!);
   }
 });

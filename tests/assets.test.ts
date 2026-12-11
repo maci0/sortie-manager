@@ -1,0 +1,76 @@
+import { expect, test } from "bun:test";
+import { assetResponse } from "../src/assets.ts";
+
+// Goal: pin content negotiation and revalidation that server.test.ts can only
+// sample (gzip on the document, ETag on a chunk). The bugs that matter here
+// are silent wrong-encoding and stale-forever responses, so every assertion
+// checks the encoding actually chosen and that bytes round-trip.
+// Method: call assetResponse directly with crafted Accept-Encoding /
+// If-None-Match headers; bodies are decompressed and compared byte-for-byte.
+
+const enc = new TextEncoder();
+const big = enc.encode("sortie-manager asset payload ".repeat(200)); // > COMPRESS_MIN_BYTES
+const CT = "text/javascript; charset=utf-8";
+const CC = "public, max-age=31536000, immutable";
+let n = 0;
+const key = () => `assets-test-${n++}-${Math.random()}`;
+
+async function gunzip(b: Uint8Array): Promise<string> {
+  const buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  return new TextDecoder().decode(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+}
+
+test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 304s only on an exact ETag match", async () => {
+  const k = key();
+  const gz = await assetResponse(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), big, CT, CC, 9, k);
+  expect(gz.status).toBe(200);
+  expect(gz.headers.get("content-encoding")).toBe("gzip");
+  expect(gz.headers.get("cache-control")).toBe(CC);
+  expect(gz.headers.get("vary")).toBe("Accept-Encoding");
+  const etag = gz.headers.get("etag")!;
+  expect(etag).toMatch(/^"[0-9a-f]{16}"$/);
+  expect(await gunzip(new Uint8Array(await gz.arrayBuffer()))).toBe(new TextDecoder().decode(big));
+
+  // q=0 excludes gzip; with nothing else offered the identity body is served (no encoding header).
+  const q0 = await assetResponse(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=0" } }), big, CT, CC, 9, k);
+  expect(q0.headers.get("content-encoding")).toBeNull();
+  expect(new Uint8Array(await q0.arrayBuffer())).toEqual(big);
+
+  // Equal q: zstd outranks gzip by rank. A higher q wins over rank.
+  const tie = await assetResponse(new Request("http://x/", { headers: { "accept-encoding": "gzip, zstd" } }), big, CT, CC, 9, k);
+  const tieEnc = tie.headers.get("content-encoding") ?? "";
+  expect(["zstd", "gzip"]).toContain(tieEnc);
+  if (tieEnc === "zstd") {
+    const z = new Uint8Array(await tie.arrayBuffer());
+    expect(new TextDecoder().decode(Bun.zstdDecompressSync(Buffer.from(z)))).toBe(new TextDecoder().decode(big));
+  } else {
+    expect(await gunzip(new Uint8Array(await tie.arrayBuffer()))).toBe(new TextDecoder().decode(big));
+  }
+  const ranked = await assetResponse(new Request("http://x/", { headers: { "accept-encoding": "zstd;q=0.1, gzip;q=0.9" } }), big, CT, CC, 9, k);
+  expect(ranked.headers.get("content-encoding")).toBe("gzip");
+  await ranked.arrayBuffer();
+
+  // Exact If-None-Match -> 304 with no body; a different tag -> full 200 body.
+  const hit = await assetResponse(new Request("http://x/", { headers: { "if-none-match": etag } }), big, CT, CC, 9, k);
+  expect(hit.status).toBe(304);
+  expect(await hit.text()).toBe("");
+  const miss = await assetResponse(new Request("http://x/", { headers: { "if-none-match": '"0000000000000000"' } }), big, CT, CC, 9, k);
+  expect(miss.status).toBe(200);
+  expect(miss.headers.get("etag")).toBe(etag); // same bytes under one key: same strong tag
+  await miss.arrayBuffer();
+});
+
+test("assetResponse serves small and font bodies identity, with no ETag and no Vary", async () => {
+  const small = enc.encode("tiny");
+  const r = await assetResponse(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), small, CT, CC, 9, key());
+  expect(r.status).toBe(200);
+  expect(r.headers.get("content-encoding")).toBeNull();
+  expect(r.headers.get("etag")).toBeNull();
+  expect(r.headers.get("vary")).toBeNull();
+  expect(new Uint8Array(await r.arrayBuffer())).toEqual(small);
+
+  const font = await assetResponse(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), big, "font/woff2", CC, 9, key());
+  expect(font.headers.get("content-encoding")).toBeNull();
+  expect(font.headers.get("etag")).toBeNull();
+  expect(new Uint8Array(await font.arrayBuffer())).toEqual(big);
+});

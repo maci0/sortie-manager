@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { attentionLines, diffFleet, fleetTitle, needsAttention, type FleetEntry, troubles } from "../web/alerts.ts";
+import { attentionLines, describe, diffFleet, fleetTitle, needsAttention, type FleetEntry, troubles } from "../web/alerts.ts";
 
 const m = (id: string, machine: string): FleetEntry => ({ id, name: `repo-${id}`, machine });
 
@@ -74,4 +74,10 @@ test("troubles: a full disk, memory pressure and a new OOM kill, each under a st
 
 test("troubles ignores non-finite telemetry", () => {
   expect(troubles({ fs: [{ mount: "/", sizeKiB: NaN, usedKiB: 5 }], psiMemory: NaN, oomKills: NaN }, 0).size).toBe(0);
+});
+
+test("describe states appeared, disappeared and changed in the words the activity list shows", () => {
+  expect(describe({ kind: "appeared", id: "a", name: "a", to: "failed" })).toBe("appeared, failed");
+  expect(describe({ kind: "disappeared", id: "a", name: "a", from: "running" })).toBe("gone, was running");
+  expect(describe({ kind: "changed", id: "a", name: "a", from: "running", to: "caution" })).toBe("running to caution");
 });
