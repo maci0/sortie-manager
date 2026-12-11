@@ -160,8 +160,17 @@ export class Registry {
 
   sshEnd(outcome: string, seconds: number, kind = "other"): void {
     this.sshInFlight = Math.max(0, this.sshInFlight - 1);
-    const k = sshKind(kind);
-    this.sshInFlightByKind.set(k, Math.max(0, (this.sshInFlightByKind.get(k) ?? 0) - 1));
+    const k0 = sshKind(kind);
+    this.sshInFlightByKind.set(k0, Math.max(0, (this.sshInFlightByKind.get(k0) ?? 0) - 1));
+    this.sshOutcome(k0, outcome, seconds);
+  }
+
+  /** Counts a probe that never started (queue-full refusal): no in-flight decrement for a start that never happened. */
+  sshRefused(kind = "other"): void {
+    this.sshOutcome(sshKind(kind), "error", 0);
+  }
+
+  private sshOutcome(k: string, outcome: string, seconds: number): void {
     // Bounded label: the caller already buckets to ok/timeout/spawn/error/exit_<code>, but an
     // exit code is only ever a small ssh status; anything else folds to `error` so a future
     // caller cannot mint a series per distinct string.

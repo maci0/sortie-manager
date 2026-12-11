@@ -8,7 +8,7 @@
  */
 export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 
-type Entry<T> = { hash: string; at: number; promise: Promise<T>; claim?: boolean; settled?: boolean };
+type Entry<T> = { hash: string; at: number; promise: Promise<T>; claim?: boolean; settled?: boolean; token?: object };
 
 export class DedupLedger<T> {
   private readonly entries = new Map<string, Entry<T>>();
@@ -106,26 +106,27 @@ export class DedupLedger<T> {
    * claimed for a different payload. The claim stands until `release` or the TTL sweep on a
    * later call, whichever comes first, so a vanished holder cannot block the key for good.
    */
-  claim(key: string, hash: string): "claimed" | "hit" | "mismatch" {
+  claim(key: string, hash: string): { verdict: "claimed"; token: object } | { verdict: "hit" | "mismatch" } {
     const t = this.now();
     this.prune(t);
     const hit = this.entries.get(key);
-    if (hit) return hit.hash !== hash ? "mismatch" : "hit";
+    if (hit) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
     this.cap();
-    this.entries.set(key, { hash, at: t, promise: Promise.resolve(null as unknown as T), claim: true });
-    return "claimed";
+    const token = {};
+    this.entries.set(key, { hash, at: t, promise: Promise.resolve(null as unknown as T), claim: true, token });
+    return { verdict: "claimed", token };
   }
 
   /**
    * Frees a claim taken with `claim`, only if it is still that claim: a holder whose claim
-   * expired (TTL) and was taken over must not free its successor's claim on exit.
-   * `claim` returns no token, so callers pass the hash they claimed with; a mismatched
-   * hash frees nothing. With no `hash` argument the key is freed unconditionally (tests).
+   * expired (TTL) and was taken over, even by the same payload, must not free its successor's
+   * claim on exit, so identity is the token `claim` returned, never the hash alone. With no
+   * `token` argument the key is freed unconditionally (tests).
    */
-  release(key: string, hash?: string): void {
+  release(key: string, token?: object): void {
     const e = this.entries.get(key);
     if (!e) return;
-    if (hash !== undefined && e.hash !== hash) return;
+    if (token !== undefined && e.token !== token) return;
     this.entries.delete(key);
   }
 }

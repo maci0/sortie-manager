@@ -187,3 +187,18 @@ test("logLine replaces lone surrogates but keeps valid astral pairs", () => {
   expect(o.msg).toBe("a\uFFFDb\u{1f600}c");
   expect(o.stderr).toBe("x\uFFFDy");
 });
+
+test("a refused probe counts once under its kind and never touches in-flight", () => {
+  const r = new Registry();
+  r.sshStart("journal");
+  // The queue-full refusal in sshProbe: no start, so no in-flight decrement, and
+  // the outcome lands under the probe's kind, not a minted "other" series.
+  r.sshRefused("journal");
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain(`sortie_manager_ssh_probes_total{kind="journal",outcome="error"} 1`);
+  expect(text).not.toContain(`kind="other"`);
+  expect(text).toContain("sortie_manager_ssh_probes_in_flight 1");
+  expect(text).toContain(`sortie_manager_ssh_probes_in_flight{kind="journal"} 1`);
+});

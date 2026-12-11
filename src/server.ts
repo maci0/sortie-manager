@@ -87,7 +87,7 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
 };
-type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; idempotencyHash?: string; coalesceKey?: string | undefined; proc?: Subprocess };
+type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe"> };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -303,7 +303,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
       // and no handler is held for a wedged fleet's backlog. Spawn-shaped so TTL caches evict it
       // and the next ask retries promptly instead of caching the refusal.
-      reg.sshEnd("error", 0);
+      reg.sshRefused(kind);
       logLine("warn", "ssh probe refused: queue full", { id, waiting: sshWaiting.length });
       return { out: "", err: `cannot run ${cfg.sortie}: ssh probe queue full (${sshWaiting.length} waiting)`, code: -1, spawn: true };
     } else {
@@ -866,10 +866,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // lost socket): the first provisions, a duplicate is refused before it can
             // provision again, hashed on the spec so a key reused for a different launch conflicts.
             const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
-            const verdict = wsLaunches.claim(wsKey, hash);
-            if (verdict === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
-            if (verdict === "hit") return bad("launch already in progress or completed under this idempotency-key", 409);
-            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true, idempotencyKey: wsKey, idempotencyHash: hash };
+            const c = wsLaunches.claim(wsKey, hash);
+            if (c.verdict !== "claimed") return bad(c.verdict === "mismatch" ? "idempotency-key was already used with a different launch" : "launch already in progress or completed under this idempotency-key", 409);
+            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true, idempotencyKey: wsKey, claimToken: c.token };
           } else {
             data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true };
           }
@@ -882,14 +881,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // terminal, two tabs) would race the same renames. Claim it until the terminal
           // exits: a duplicate is refused, a later deliberate update runs again.
           const coalesceKey = kind === "components" ? `components:${id}:${url.searchParams.get("mode") === "check" ? "check" : "update"}` : undefined;
-          if (coalesceKey && componentUpdates.claim(coalesceKey, coalesceKey) !== "claimed") {
-            return bad("component update already in progress for this machine", 409);
-          }
-          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey };
+          const cc = coalesceKey ? componentUpdates.claim(coalesceKey, coalesceKey) : undefined;
+          if (cc && cc.verdict !== "claimed") return bad("component update already in progress for this machine", 409);
+          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey, coalesceToken: cc?.verdict === "claimed" ? cc.token : undefined };
         } else {
           return bad("no such endpoint", 404);
         }
-        return srv.upgrade(req, { data }) ? undefined : bad("websocket upgrade failed");
+        if (srv.upgrade(req, { data })) return undefined;
+        // The upgrade failed, so `open` never runs to release below: free the claims this
+        // request took, or the key/machine stays blocked for the whole dedup TTL.
+        if (data.kind === "term") {
+          if (data.idempotencyKey) wsLaunches.release(data.idempotencyKey, data.claimToken);
+          if (data.coalesceKey) componentUpdates.release(data.coalesceKey, data.coalesceToken);
+        }
+        return bad("websocket upgrade failed");
       }
       // Prometheus scrapes without the session cookie, on loopback behind the Host check. The
       // cookie-free page is this process's own series only: fleet pages (machine/repo labels, token
@@ -988,8 +993,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           });
         } catch (e) {
           // The launch never started, so its key is free for the caller's retry.
-          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.idempotencyHash);
-          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceKey);
+          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
+          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...errFields(e) });
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
@@ -999,7 +1004,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         d.proc = proc;
         void proc.exited.then((code) => {
-          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceKey);
+          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           // The launch ran (or the backend refused it): keep the launch claim for the dedup
           // window so a retried socket cannot provision a second machine.
           if (ws.readyState !== WebSocket.OPEN) return;

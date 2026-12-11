@@ -49,9 +49,10 @@ test("a token reading is stamped when its scrape answers, not when the scrape st
   // the span between reading stamps, so a start stamp misstates that span by the
   // latency. Timeline on the injected clock (scrape TTL 10 s from completion,
   // rate span 60 s): scrape 1 starts at T and answers at T+9 s; scrape 2 starts
-  // at T+19 s (1 s past the completion TTL) and answers at T+79 s. Completion
-  // stamps span 70 s, so the constant counter reads a 0 live rate; start stamps
-  // span only 19 s (< the 60 s rate span) and would read no rate at all.
+  // at T+19 s (10 s after scrape 1 landed, at the completion TTL) and answers
+  // at T+79 s. Completion stamps span 70 s, so the constant counter reads a 0
+  // live rate; start stamps span only 19 s (< the 60 s rate span) and would
+  // read no rate at all.
   const slowLog = join(scratch, "slow-calls.log");
   writeFileSync(slowLog, "");
   const slowWrapper = join(scratch, "fake-sortie-slow");
@@ -73,7 +74,7 @@ test("a token reading is stamped when its scrape answers, not when the scrape st
     await new Promise((r) => setTimeout(r, 150)); // the /metrics probe is sleeping in the wrapper
     slowNow += 9_000;
     expect((await first).status).toBe(200);
-    slowNow += 10_000; // 1 s past the 10 s scrape TTL from the first scrape's completion (T+9 s): it probes again
+    slowNow += 10_000; // at the 10 s scrape TTL from the first scrape's completion (T+9 s): it probes again
     const second = fetch(slowUrl, { headers: authed });
     await new Promise((r) => setTimeout(r, 150));
     slowNow += 60_000;

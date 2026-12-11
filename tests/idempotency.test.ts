@@ -63,13 +63,16 @@ test("a stale claim holder cannot free its successor's claim, and the cap never 
   // Stale release: holder 1's claim expires by TTL, holder 2 takes over, holder 1 exits last.
   let t = 0;
   const claims = new DedupLedger<string>(100, 8, () => t);
-  expect(claims.claim("k", "h")).toBe("claimed");
+  const claim1 = claims.claim("k", "h");
+  expect(claim1.verdict).toBe("claimed");
   t = 200;
-  expect(claims.claim("k", "h")).toBe("claimed");
-  claims.release("k", "stale-hash");
-  expect(claims.claim("k", "h")).toBe("hit");
-  claims.release("k", "h");
-  expect(claims.claim("k", "h")).toBe("claimed");
+  const second = claims.claim("k", "h");
+  expect(second.verdict).toBe("claimed");
+  // Holder 1 exits last with its own token: the successor's same-payload claim must survive.
+  claims.release("k", claim1.verdict === "claimed" ? claim1.token : undefined);
+  expect(claims.claim("k", "h").verdict).toBe("hit");
+  claims.release("k", second.verdict === "claimed" ? second.token : undefined);
+  expect(claims.claim("k", "h").verdict).toBe("claimed");
 
   // Cap of 1: filling the ledger with another key while a run is in flight must not evict it,
   // or a duplicate would run the side effect a second time under the same key.
@@ -122,13 +125,13 @@ test("DedupLedger.coalesce joins only overlapping duplicates and runs again afte
 test("DedupLedger claim holds until release or TTL, mismatches on a different payload", () => {
   let t = 0;
   const ledger = new DedupLedger<string>(100, 8, () => t);
-  expect(ledger.claim("k", "h1")).toBe("claimed");
-  expect(ledger.claim("k", "h1")).toBe("hit");
-  expect(ledger.claim("k", "h2")).toBe("mismatch");
+  expect(ledger.claim("k", "h1").verdict).toBe("claimed");
+  expect(ledger.claim("k", "h1").verdict).toBe("hit");
+  expect(ledger.claim("k", "h2").verdict).toBe("mismatch");
   ledger.release("k");
-  expect(ledger.claim("k", "h2")).toBe("claimed");
+  expect(ledger.claim("k", "h2").verdict).toBe("claimed");
   t = 200;
-  expect(ledger.claim("k", "h2")).toBe("claimed");
+  expect(ledger.claim("k", "h2").verdict).toBe("claimed");
 });
 
 test("idempotencyKey accepts only a bounded token", () => {
