@@ -122,3 +122,23 @@ test("blender reversed or overflowing frame ranges show no progress card", () =>
   const huge = "@@processes\n1 1 blender -f 0..99999999999999999999\n@@runlog\nFra:5\n@@end\n";
   expect(parseProbe("blender", huge).find((c) => c.kind === "progress")).toBeUndefined();
 });
+
+test("the tailscale probe trusts a beside-daemon client only when owned by this user or root", async () => {
+  const script = probeScript("k0s", "20261211-122115")!;
+  const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
+  expect(section).toContain("stat -L -c %u");
+  expect(section).toContain('cown" = "$me"');
+  expect(section).toContain('cown" = "0"');
+  expect(section).toContain("grep -Eq");
+  const dir = join(import.meta.dir, "..", ".scratch", "ts-probe-owner");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "ps"), "#!/bin/sh\nprintf '%s\\n' \"tailscaled --socket=/tmp/s;id\"\n", { mode: 0o755 });
+  writeFileSync(join(dir, "tailscale"), '#!/bin/sh\nprintf \'{"args":"%s"}\\n\' "$*"\n', { mode: 0o755 });
+  try {
+    const proc = Bun.spawn(["bash", "-c", section], { stdout: "pipe", stderr: "ignore", env: { PATH: `${dir}:${process.env.PATH}` } });
+    const out = await new Response(proc.stdout).text();
+    expect(out).toBe('@@tailscale\n{"args":"status --json"}\n');
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});

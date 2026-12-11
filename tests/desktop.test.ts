@@ -33,3 +33,22 @@ test("view-only lens handle count-prefixed and extended forms", () => {
   expect(viewOnlyMessageLen(u8(6, 0, 0, 0, 0xff, 0xff, 0xff, 0xfe, 1, 2), 6)).toBe(10);
   expect(viewOnlyMessageLen(u8(99, 0, 0, 0), 99)).toBe(0);
 });
+
+test("view-only filter frames multi-screen SetExtendedDesktopSize whole, so payload cannot land on a KeyEvent boundary", () => {
+  // 251 with 2 screens is 40 bytes; framing it as 24 desyncs the VNC server, which then reads the
+  // next allowed message's payload as a new message. The payload KeyEvent must stay inert payload.
+  const m251 = new Uint8Array(40);
+  m251[0] = 251;
+  m251[6] = 2;
+  const enc = new Uint8Array(36);
+  enc[0] = 2;
+  enc[3] = 8;
+  enc.set(keyDown, 16);
+  const { fwd, carry } = viewOnlyFilter(u8(...m251, ...enc), u8());
+  expect(fwd[40]).toBe(2);
+  expect([...fwd]).toEqual([...m251, ...enc]);
+  expect(carry.length).toBe(0);
+  expect(viewOnlyMessageLen(m251, 251)).toBe(40);
+  expect(viewOnlyMessageLen(u8(251, 0, 0, 200, 0, 100, 1, 0, ...new Array(16).fill(0)), 251)).toBe(24);
+  expect(viewOnlyMessageLen(u8(248, 0, 0, 0, 0, 0, 0, 2, 5, 65, 66, 67, 68, 69), 248)).toBe(14);
+});

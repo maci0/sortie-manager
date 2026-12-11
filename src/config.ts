@@ -10,17 +10,17 @@ const MAX_INTERVAL_S = 60;
 /**
  * A child (terminal sortie) must not inherit the manager's own settings.
  * The whole SORTIE_MANAGER_* prefix is stripped, not a name list: a variable
- * added to loadConfig later must not leak to terminals by omission. The
- * session token is then stamped fresh (any inherited value is dropped).
+ * added to loadConfig later must not leak to terminals by omission. No session
+ * token is stamped: a terminal is a shell reading `env`/`printenv` anyway, so
+ * the cookie secret must never be readable from inside one.
  * XDG_CONFIG_HOME goes too: it only relocates this manager's profiles dir.
  */
-export function sessionEnv(env: Record<string, string | undefined>, token: string): Record<string, string> {
+export function sessionEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
     if (v !== undefined && k !== "XDG_CONFIG_HOME" && !k.startsWith("SORTIE_MANAGER_")) out[k] = v;
   }
   out.TERM = "xterm-256color";
-  out.SORTIE_MANAGER_SESSION_TOKEN = token;
   return out;
 }
 

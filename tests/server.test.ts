@@ -528,3 +528,22 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     expect(status, path).not.toBe(403);
   }
 });
+
+test("document and api responses carry security headers; metrics is sniff-proof but CSP-free", async () => {
+  const doc = await fetch(`${base}/`, { headers: authed });
+  expect(doc.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(doc.headers.get("x-frame-options")).toBe("DENY");
+  expect(doc.headers.get("referrer-policy")).toBe("no-referrer");
+  const csp = doc.headers.get("content-security-policy") ?? "";
+  expect(csp).toContain("default-src 'none'");
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("script-src 'self'");
+  expect(csp).not.toContain("unsafe-inline");
+  expect(csp).not.toContain("unsafe-eval");
+  const apiRes = await fetch(`${base}/api/meta`, { headers: authed });
+  expect(apiRes.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(apiRes.headers.get("content-security-policy") ?? "").toContain("default-src 'none'");
+  const metrics = await fetch(`${base}/metrics`);
+  expect(metrics.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(metrics.headers.get("content-security-policy")).toBeNull();
+});

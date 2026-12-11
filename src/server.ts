@@ -2,7 +2,7 @@ import type { Server, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { assetResponse, IMMUTABLE_CC, NOVNC_CC } from "./assets.ts";
+import { assetResponse as assetResponseBase, IMMUTABLE_CC, NOVNC_CC } from "./assets.ts";
 import { BIND_HOST, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
@@ -65,6 +65,14 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
   return { out: "", err: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, code: -1, spawn: true };
 }
 
+/** Document policy: same-origin scripts, styles and fonts only; no framing or objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch and the stats, terminal and desktop sockets. The page has no inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles shaders via WebGL/WebGPU programs, not JS eval. */
+const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "content-security-policy": CSP,
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+};
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; proc?: Subprocess };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe"> };
 type WSData = TermData | StatsData | DesktopData;
@@ -74,7 +82,7 @@ const PID_MAX = 4194304;
 const COMMIT_ID = /^[0-9a-f]{7,40}$/;
 
 function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+  return Response.json(body, { status, headers: { "cache-control": "no-store", ...SECURITY_HEADERS } });
 }
 
 function fromSortie(r: SortieResult): Response {
@@ -432,6 +440,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     return render(page) + self.join("\n") + (self.length ? "\n" : "");
   }
 
+  async function assetResponse(req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
+    const res = await assetResponseBase(req, bytes, contentType, cacheControl, level, key);
+    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
+    return res;
+  }
+
   /** B612 latin woff2 from the pinned @fontsource packages; the file name is the version of the bytes, so it caches forever. */
   const FONTS: Record<string, string> = {
     "/fonts/b612-latin-400-normal.woff2": "b612-latin-400-normal.woff2",
@@ -629,7 +643,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       };
       const fail500 = (what: string, e: unknown): Response => {
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) });
-        return finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503 }));
+        return finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503, headers: SECURITY_HEADERS }));
       };
       const failApi500 = (what: string, e: unknown): Response => {
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) });
@@ -640,7 +654,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         if (!safeEqual(url.searchParams.get("t") ?? "", token)) return bad("wrong or missing token", 401);
         return new Response(null, {
           status: 303,
-          headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/` },
+          headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...SECURITY_HEADERS },
         });
       }
       if (url.pathname === "/" && req.method === "GET") {
@@ -725,7 +739,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
         srv.timeout(req, 0);
         try {
-          return finish(new Response(await fleetMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store" } }));
+          // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
+          return finish(new Response(await fleetMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } }));
         } catch (e) {
           return fail500("fleet metrics failed", e);
         }
@@ -796,7 +811,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
           proc = Bun.spawn([cfg.sortie, ...d.argv], {
             ...(d.cwd !== undefined ? { cwd: d.cwd } : {}),
             ...GROUP_SPAWN,
-            env: sessionEnv(process.env, token),
+            env: sessionEnv(process.env),
             terminal: {
               cols: d.cols,
               rows: d.rows,

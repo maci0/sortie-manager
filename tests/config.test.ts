@@ -3,29 +3,24 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { ConfigError, loadConfig, sessionEnv } from "../src/config.ts";
 
-test("sessionEnv strips the manager's own settings and stamps the session token", () => {
-  const env = sessionEnv(
-    {
-      PATH: "/usr/bin",
-      SORTIE_MANAGER_SORTIE: "/opt/other-sortie",
-      SORTIE_MANAGER_PORT: "9999",
-      SORTIE_MANAGER_INTERVAL: "60",
-      SORTIE_MANAGER_PROFILES_DIR: "/elsewhere",
-      SORTIE_MANAGER_SESSION_TOKEN: "stale",
-      TERM: "dumb",
-      EMPTY: undefined,
-    },
-    "fresh-token",
-  );
-  expect(env).toEqual({ PATH: "/usr/bin", TERM: "xterm-256color", SORTIE_MANAGER_SESSION_TOKEN: "fresh-token" });
+test("sessionEnv strips the manager's own settings, session token included", () => {
+  const env = sessionEnv({
+    PATH: "/usr/bin",
+    SORTIE_MANAGER_SORTIE: "/opt/other-sortie",
+    SORTIE_MANAGER_PORT: "9999",
+    SORTIE_MANAGER_INTERVAL: "60",
+    SORTIE_MANAGER_PROFILES_DIR: "/elsewhere",
+    SORTIE_MANAGER_SESSION_TOKEN: "stale",
+    TERM: "dumb",
+    EMPTY: undefined,
+  });
+  expect(env).toEqual({ PATH: "/usr/bin", TERM: "xterm-256color" });
 });
 
 test("sessionEnv strips the whole SORTIE_MANAGER_ prefix and XDG_CONFIG_HOME, not a name list", () => {
-  const env = sessionEnv(
-    { SORTIE_MANAGER_FUTURE_KEY: "x", SORTIE_MANAGER_SESSION_TOKEN: "stale", XDG_CONFIG_HOME: "/cfg", PATH: "/bin", HOME: "/home/u" },
-    "fresh-token",
-  );
-  expect(env).toEqual({ PATH: "/bin", HOME: "/home/u", TERM: "xterm-256color", SORTIE_MANAGER_SESSION_TOKEN: "fresh-token" });
+  const env = sessionEnv({ SORTIE_MANAGER_FUTURE_KEY: "x", SORTIE_MANAGER_SESSION_TOKEN: "stale", XDG_CONFIG_HOME: "/cfg", PATH: "/bin", HOME: "/home/u" });
+  expect(env).toEqual({ PATH: "/bin", HOME: "/home/u", TERM: "xterm-256color" });
+  expect("SORTIE_MANAGER_SESSION_TOKEN" in env).toBe(false);
 });
 
 test("loadConfig defaults to port 7777, a 2 s interval, PATH sortie and the XDG profiles dir", () => {

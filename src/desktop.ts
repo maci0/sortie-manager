@@ -23,13 +23,21 @@ const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
   3: 10, // FramebufferUpdateRequest
   4: 8, // KeyEvent
   250: 4, // XVP operation
-  251: 24, // SetDesktopSize
   150: 10, // EnableContinuousUpdates
   255: 12, // QEMUExtendedKeyEvent
 };
 
-/** Length in bytes of the client message starting at `type` in `buf`, or 0 when more bytes are needed. */
+/**
+ * Length in bytes of the client message starting at `type` in `buf`, or 0 when more bytes are needed.
+ * 251 (SetExtendedDesktopSize) is variable: 8-byte head, byte 6 is number-of-screens, then 16 bytes per screen.
+ * Framing it as a fixed 24 would desync filter and VNC server by 16*(n-1) bytes, letting payload bytes of a later
+ * allowed message land on a KeyEvent boundary at the server. Unknown types return 0 (held, never forwarded).
+ */
 export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
+  if (type === 251) {
+    if (buf.length < 7) return 0;
+    return 8 + (buf[6] ?? 0) * 16;
+  }
   if (type === 2) {
     if (buf.length < 4) return 0;
     const n = ((buf[2] ?? 0) << 8) | (buf[3] ?? 0);
@@ -43,6 +51,7 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
     return 8 + payload;
   }
   if (type === 248) {
+    // ClientFence: type, 3 pad, uint32 flags, uint8 payload length (index 8), payload.
     if (buf.length < 9) return 0;
     return 9 + (buf[8] ?? 0);
   }
