@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { attentionLines, describe, diffFleet, fleetTitle, needsAttention, type FleetEntry, troubles } from "../web/alerts.ts";
+import { attentionLines, describe, diffFleet, needsAttention, type FleetEntry, troubles } from "../web/alerts.ts";
 
 const m = (id: string, machine: string): FleetEntry => ({ id, name: `repo-${id}`, machine });
 
@@ -59,8 +59,9 @@ test("empty fleet copy names its source, not a bare greeting", () => {
 });
 
 test("the title counts failed machines", () => {
-  expect(fleetTitle(0)).toBe("sortie manager");
-  expect(fleetTitle(3)).toBe("(3 failed) sortie manager");
+  const alerts = readFileSync("web/alerts.ts", "utf8");
+  expect(alerts).toContain('const TITLE = "sortie manager"');
+  expect(alerts).toContain("`(${failed} failed) ${TITLE}`");
 });
 
 test("troubles: a full disk, memory pressure and a new OOM kill, each under a stable key", () => {

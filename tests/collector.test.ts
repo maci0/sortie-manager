@@ -21,7 +21,7 @@ test("componentsScript runs gauntlet first, preserves its exit code, and --check
 
 test("componentsScript exit plumbing: gauntlet failure survives microagent success, microagent failure wins", async () => {
   // componentsScript is ~/.sortie/<id>/bin/{gauntlet,microagent}; HOME is the fixture home.
-  const bin = join(import.meta.dir, "..", ".scratch", "collector-components", ".sortie", "collector-components", "bin");
+  const bin = join(import.meta.dir, "..", ".scratch", "collector-components", ".sortie", "20261211-122115", "bin");
   const dir = join(import.meta.dir, "..", ".scratch", "collector-components");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(bin, { recursive: true });
@@ -31,7 +31,7 @@ test("componentsScript exit plumbing: gauntlet failure survives microagent succe
     chmodSync(join(bin, "gauntlet"), 0o755);
     chmodSync(join(bin, "microagent"), 0o755);
     // "~" in the script is the login home of the ssh user; HOME points it at the fixture tree.
-    return componentsScript("collector-components", name === "check");
+    return componentsScript("20261211-122115", name === "check");
   };
   const run = async (name: string, gauntlet: number, micro: number) => {
     const p = Bun.spawn(["bash", "-c", script(name, gauntlet, micro)], {

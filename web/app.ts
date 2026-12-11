@@ -1505,7 +1505,7 @@ async function openProfiles(keepEdit = false) {
     ...(customs.length
       ? customs.map((c) => {
           const b = el("button", { type: "button" }, c.name);
-          if (keepEdit && presetNameEq(nameEl.value, c.name)) b.setAttribute("aria-current", "true");
+          if (keepEdit && nameEl.value.normalize("NFC") === c.name.normalize("NFC")) b.setAttribute("aria-current", "true");
           b.addEventListener("click", () => {
             nameEl.value = c.name;
             scriptEl.value = c.script;
@@ -1519,10 +1519,6 @@ async function openProfiles(keepEdit = false) {
   const dialog = $<HTMLDialogElement>("profiles");
   if (!dialog.open) dialog.showModal();
   (form.elements.namedItem("name") as HTMLInputElement).focus();
-}
-
-function presetNameEq(a: string, b: string): boolean {
-  return a.normalize("NFC") === b.normalize("NFC");
 }
 
 async function saveProfile(remove: boolean) {

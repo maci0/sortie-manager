@@ -14,7 +14,7 @@ export type SortieErr = { ok: false; kind: string; message: string; exitCode: nu
 export type SortieResult = SortieOk | SortieErr;
 
 // SESSION_ID lives in session.ts (a leaf every remote-script builder imports); re-exported for existing callers.
-export { SESSION_ID };
+export { SESSION_ID } from "./session.ts";
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {

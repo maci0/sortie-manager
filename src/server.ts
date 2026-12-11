@@ -473,10 +473,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
   let xtermCss: Buffer | null = null;
   let novncVersion: string | null = null;
 
-  /** Built page assets by URL name, from the in-memory bundle. */
-  async function pageAssets(): Promise<Map<string, Uint8Array>> {
-    return (await bundle()).assets;
-  }
   let pageHtmlCache: string | null = null;
   let pageHtmlBytes: Uint8Array | null = null;
   async function pageHtml(): Promise<string> {
@@ -721,7 +717,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         const no = denied(req, false);
         if (no) return no;
         const name = url.pathname.slice(1);
-        const bytes = (await pageAssets()).get(name) ?? fontFile(url.pathname);
+        const bytes = (await bundle()).assets.get(name) ?? fontFile(url.pathname);
         if (!bytes) return bad("not found", 404);
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
         return assetResponse(assetCache, req, bytes, type, IMMUTABLE_CC, 9, name);

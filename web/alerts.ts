@@ -32,8 +32,6 @@ export function diffFleet(prev: FleetEntry[] | null, cur: FleetEntry[]): FleetEv
 /** A machine that went to failed, or stopped running without failing. */
 export const needsAttention = (e: FleetEvent) => e.kind === "changed" && (e.to === "failed" || (e.from === "running" && e.to === "caution"));
 
-export const fleetTitle = (failed: number) => (failed ? `(${failed} failed) ${TITLE}` : TITLE);
-
 export function describe(e: FleetEvent): string {
   if (e.kind === "appeared") return `appeared, ${e.to}`;
   if (e.kind === "disappeared") return `gone, was ${e.from}`;
@@ -99,7 +97,8 @@ export class Activity {
   update(fleet: FleetEntry[]) {
     const events = diffFleet(this.prev, fleet);
     this.prev = fleet;
-    document.title = fleetTitle(fleet.filter((m) => lampOf(m.machine) === "failed").length);
+    const failed = fleet.filter((m) => lampOf(m.machine) === "failed").length;
+    document.title = failed ? `(${failed} failed) ${TITLE}` : TITLE;
     if (!events.length) return;
     const at = new Date();
     this.log = [...events.map((event) => ({ at, event })), ...this.log].slice(0, LOG_MAX);
