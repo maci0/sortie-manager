@@ -33,6 +33,11 @@ releases may contain breaking changes, which are marked **Breaking** below.
   binary renames; a later deliberate update runs again.
 - Fixed the broken `bun run check` gate: a missing `SESSION_ID` import in
   `src/sortie.ts` and stale `assetResponse` call signatures in the tests.
+- Static analysis is now blocking in CI: `.github/workflows/ci.yml` runs
+  `bun run check` and `bun run validate` on every push and pull request
+  (with shellcheck and vnu.jar installed), `tsc` rejects unreachable code
+  and unused labels, and `bun run check` runs `shellcheck` on the shell
+  scripts when it is installed.
 - Observability: SSH probe series now split by kind (`journal`, `scrape`,
   `probe`, `components`, `kill`) — `sortie_manager_ssh_probes_total`,
   `sortie_manager_ssh_probe_duration_seconds` and the in-flight gauge carry a

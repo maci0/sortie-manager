@@ -33,7 +33,7 @@ help:
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
 	  'make verify      make check + make validate (the full pre-commit gate; needs VNU_JAR)' \
 	  'make validate    VNU on web/index.html + web/style.css (needs VNU_JAR and java; see README Develop)' \
-	  'make shellcheck  bash -n on the shell scripts (name only; no shellcheck binary needed)'
+	  'make shellcheck  bash -n plus shellcheck when installed'
 
 install: check-bun
 	bun install --frozen-lockfile
@@ -63,4 +63,4 @@ demo: check-bun
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
 
 shellcheck:
-	bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie
+	bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie && { ! command -v shellcheck >/dev/null 2>&1 || shellcheck scripts/demo-sortie tests/fixtures/fake-sortie; }

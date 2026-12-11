@@ -13,7 +13,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 
 ## Gates
 
-- Before every commit: `bun run check` (tsc strict, `bun test`, `bash -n` on `scripts/demo-sortie` and `tests/fixtures/fake-sortie`) and `bun run validate` (VNU on `web/index.html` + `web/style.css`, zero errors/warnings); `make verify` runs both. Bun version is pinned (`.bun-version`); `make` refuses others. `validate` exits 2 when `VNU_JAR` is unset: report that instead of claiming a pass, and never weaken a gate to pass it — fix the code.
+- Before every commit: `bun run check` (tsc strict, `bun test`, `bash -n` on `scripts/demo-sortie` and `tests/fixtures/fake-sortie`, plus `shellcheck` on both when installed) and `bun run validate` (VNU on `web/index.html` + `web/style.css`, zero errors/warnings); `make verify` runs both. CI (`.github/workflows/ci.yml`) runs the same `check` and `validate` gate with shellcheck and vnu.jar installed, so a red gate blocks merge. Bun version is pinned (`.bun-version`); `make` refuses others. `validate` exits 2 when `VNU_JAR` is unset: report that instead of claiming a pass, and never weaken a gate to pass it — fix the code.
 - `skipLibCheck: true` stays: lib.dom and `@webgpu/types` declare the same GPU types. Never loosen strict flags to pass typecheck.
 - `tests/fixtures/fake-sortie` stands in for sortie in tests; `make demo` runs the demo fleet (`scripts/demo-sortie`).
 

@@ -32,10 +32,13 @@ Run the full gate (`make verify`: `make check` plus VNU validate):
 make verify   # make check + VNU validate (needs VNU_JAR and a JRE; see README Develop)
 ```
 
-`make check` alone (tsc + all tests + `bash -n` on the shell scripts) is the
-minimum. `validate` exits 2 naming `VNU_JAR` when it is unset. Set it (see
-README Develop). Never skip the gate silently, and never weaken a gate to
-pass it.
+`make check` alone (tsc + all tests + `bash -n` on the shell scripts, plus
+`shellcheck` when installed) is the minimum. `validate` exits 2 naming
+`VNU_JAR` when it is unset. Set it (see README Develop). Never skip the gate
+silently, and never weaken a gate to pass it. CI runs the same `check` and
+`validate` gate on every push and pull request, with shellcheck and
+vnu.jar installed, so the gate blocks merge rather than only guarding local
+commits.
 
 Layout, security rules and invariants: [AGENTS.md](AGENTS.md). Runtime
 configuration: [README.md](README.md#configuration). Release history:
