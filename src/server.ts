@@ -635,7 +635,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // rewritten document itself, so it cannot drift from the served chunk.
       const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(pageHtmlCache)?.[1];
       if (entryChunk) {
-        const tag = `<link rel="modulepreload" href="/${entryChunk}">`;
+        const tag = `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">`;
         pageHtmlCache = pageHtmlCache.replace(/<script type="module"[^>]*>/, `${tag}$&`);
       }
       pageHtmlBytes = new TextEncoder().encode(pageHtmlCache);

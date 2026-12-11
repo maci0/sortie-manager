@@ -139,3 +139,39 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
   const fontHit = await assetResponse(new Map(), new Request("http://x/", { headers: { "if-none-match": font.headers.get("etag")! } }), big, "font/woff2", CC, 9, key());
   expect(fontHit.status).toBe(304);
 });
+
+// First-load wire budget (webperf §9): the entry route forces HTML + CSS + entry JS
+// before anything can run, so its gzipped size is the number a regression must not
+// silently grow. Measured 2026-12-11 (zstd / gzip, Bun.gzipSync level 9):
+// HTML 4505 B, CSS 5348 B, entry 24670 B (gz) / 23409 B (zstd); fonts 52,452 B total
+// but only the 400 face (21,160 B, swap outside the CSS) gates first text. Budgets
+// sit ~12% above those figures: enough for dependency churn, tight enough that an
+// accidental eager import of a lazy chunk (xterm ~125 KB gz, GPU ~259 KB gz) fails
+// here instead of shipping. Lazy chunks stay out of this budget by design.
+test("first-load bytes stay inside the wire budget", async () => {
+  const { buildPage } = await import("../src/page.ts");
+  const built = await buildPage();
+  const gzLen = (b: Uint8Array) => Bun.gzipSync(Buffer.from(b), { level: 9 }).byteLength;
+  const htmlBytes = new TextEncoder().encode(built.html);
+  expect(gzLen(htmlBytes)).toBeLessThan(5_200);
+  const cssName = /chunk-[A-Za-z0-9_-]+\.css/.exec(built.html)?.[0];
+  if (!cssName) throw new Error("document references no CSS chunk");
+  const css = built.assets.get(cssName);
+  if (!css) throw new Error(`missing CSS chunk ${cssName}`);
+  expect(gzLen(css)).toBeLessThan(6_200);
+  const entryName = /chunk-[A-Za-z0-9_-]+\.js/.exec(built.html)?.[0];
+  if (!entryName) throw new Error("document references no entry chunk");
+  const entry = built.assets.get(entryName);
+  if (!entry) throw new Error(`missing entry chunk ${entryName}`);
+  expect(gzLen(entry)).toBeLessThan(28_000);
+  expect(Bun.zstdCompressSync(Buffer.from(entry), { level: 19 }).byteLength).toBeLessThan(27_000);
+  // Three latin woff2 faces, font-display:swap (from @fontsource), so none gates paint.
+  let fontBytes = 0;
+  for (const f of built.fonts.values()) fontBytes += f.byteLength;
+  expect(fontBytes).toBeLessThan(60_000);
+  // The document itself carries the critical-path hints: entry modulepreload is
+  // inserted by src/server.ts at serve time, so pin the source-side facts here.
+  expect(built.html).toContain('<link rel="stylesheet"');
+  expect(built.html).toContain('<link rel="preload" href="./fonts/b612-latin-400-normal.woff2" as="font"');
+  expect(built.html).not.toMatch(/<img[\s>]/);
+});

@@ -792,11 +792,17 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   // chunk-*.woff2 (a renamed font chunk matches no route and 404s). Meta preloads in
   // parallel so boot's first await does not wait on the entry chunk (preload, not
   // prefetch: `as="fetch"` is only valid on preload).
-  expect(html).toContain(`<link rel="modulepreload" href="/${entry}">`);
+  expect(html).toContain(`<link rel="modulepreload" href="/${entry}" fetchpriority="high">`);
   expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch">');
   expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
   const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => m[1]!);
   expect(preloadFonts.length).toBe(3);
+  // Only the above-fold 400 face preloads at default (high) priority: the 700 and mono
+  // faces are headings/numbers, so they preload low and cannot crowd out the entry on a
+  // slow link. Pins the fetchpriority split in web/index.html.
+  expect(html).toContain('<link rel="preload" href="/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>');
+  expect(html).toContain('<link rel="preload" href="/fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">');
+  expect(html).toContain('<link rel="preload" href="/fonts/b612-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">');
   for (const f of preloadFonts) {
     expect(f).toMatch(/^\/fonts\/b612-(?:mono-)?latin-(?:400|700)-normal\.woff2$/);
     const fr = await fetch(`${base}${f}`, { headers: authed });
