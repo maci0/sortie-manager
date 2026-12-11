@@ -225,6 +225,49 @@ test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", 
   }
 });
 
+test("the scrape falls back to wget where curl is absent (musl/BusyBox machines), still capped whole", async () => {
+  // Minimal PATH: the tools the script needs except curl, plus a wget stub that
+  // emulates its CLI (fetch URL to the -O target) over the real curl. A musl
+  // image ships wget without curl (or neither); without the fallback the scrape
+  // would 127 forever and that machine would read scrape_up 0 permanently.
+  const curlBin = Bun.which("curl");
+  if (!curlBin) return; // the stub delegates to curl; CI always has it
+  const id = "20261211-122115";
+  const root = join(import.meta.dir, "..", ".scratch", "scrape-wget-" + Bun.randomUUIDv7());
+  const home = join(root, "home");
+  const bin = join(root, "bin");
+  mkdirSync(join(home, ".sortie", id), { recursive: true });
+  mkdirSync(bin, { recursive: true });
+  // Symlink the script's tools (resolved here, on the CI host) so PATH can exclude curl's directory.
+  for (const tool of ["sed", "tail", "tr", "mktemp", "wc", "cat", "rm", "head"]) {
+    const real = Bun.which(tool);
+    if (!real) throw new Error("test prerequisite missing from PATH: " + tool);
+    await Bun.spawn(["ln", "-s", real, join(bin, tool)]).exited;
+  }
+  await Bun.spawn(["ln", "-s", Bun.which("sh") ?? "/bin/sh", join(bin, "sh")]).exited;
+  writeFileSync(join(bin, "wget"), "#!/bin/sh\nout=\"\"; url=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -O) shift; out=$1;; http*) url=$1;; esac; shift; done\n\"" + curlBin + "\" -fsS \"$url\" > \"$out\"\n");
+  await Bun.spawn(["chmod", "+x", join(bin, "wget")]).exited;
+  const page = "# TYPE gauntlet_reviews_in_flight gauge\ngauntlet_reviews_in_flight 2\n";
+  const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(page) });
+  const big = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x".repeat(3 * 1024 * 1024)) });
+  try {
+    const run = async (port: number) => {
+      writeFileSync(join(home, ".sortie", id, "env"), "OTEL_EXPORTER_PROMETHEUS_PORT=" + port + "\n");
+      const p2 = Bun.spawn(["sh", "-c", scrapeScript(id)], { env: { HOME: home, PATH: bin }, stdout: "pipe", stderr: "ignore" });
+      const [out, code] = await Promise.all([new Response(p2.stdout).text(), p2.exited]);
+      return { code, out };
+    };
+    expect(await run(srv.port!)).toEqual({ code: 0, out: page });
+    const over = await run(big.port!);
+    expect(over.code).not.toBe(0);
+    expect(over.out).toBe("");
+  } finally {
+    await srv.stop(true);
+    await big.stop(true);
+    rmSync(root, { recursive: true });
+  }
+});
+
 test("counterSum folds page label values like addPage: unescaped and NFC, so NFD/escaped spellings match", () => {
   // The page spells the value NFD (e + combining acute); the where value is NFC.
   expect(counterSum('m{agent="cafe\u0301"} 7\n', "m", { agent: "caf\u00e9" })).toBe(7);

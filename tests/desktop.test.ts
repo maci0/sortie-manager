@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
+import { mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { DESKTOP_SCRIPT, viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
 
 const u8 = (...a: number[]) => Uint8Array.from(a);
 // KeyEvent (4): down=1, pad x2, keysym 0x61 -> 8 bytes.
@@ -119,4 +121,59 @@ test("view-only filter does not frame an extended pointer event from its short p
     carry = r.carry;
   }
   expect(bytewise).toEqual([3, 1, 0, 0, 0, 0, 0, 10, 0, 10]);
+});
+
+test("desktop script connects through python3 where bash is absent, and fails closed with neither", async () => {
+  // A musl/BusyBox machine may carry python3 without bash: /dev/tcp is bash-only, so a
+  // bash-named connector 127s the whole desktop there. The script discovers the port in
+  // the outer sh (everywhere) and probes for bash, falling back to a python3 socket pump.
+  // Run it under sh exactly as sortie ssh via the login shell would, against a loopback
+  // echo server standing in for the VNC server, with PATH restricted two ways.
+  const py = Bun.which("python3");
+  const sh = Bun.which("sh");
+  if (!py || !sh) return; // CI always has both; nothing to pin against a shell-less host
+  const srv = Bun.listen({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      data(sock, data) {
+        sock.write(new Uint8Array([82, 70, 66, 45])); // "RFB-"
+        sock.write(data);
+        sock.end();
+      },
+    },
+  });
+  const port = srv.port!;
+  // A fake VNC server process whose cmdline names the port, as TigerVNC's does.
+  const fake = Bun.spawn(["bash", "-c", 'exec -a "vncserver -rfbport ' + port + '" sleep 30'], { stdout: "ignore", stderr: "ignore" });
+  const root = join(import.meta.dir, "..", ".scratch", "desktop-nobash-" + Bun.randomUUIDv7());
+  const binOnlyPy = join(root, "bin-py");
+  const binNeither = join(root, "bin-none");
+  mkdirSync(binOnlyPy, { recursive: true });
+  mkdirSync(binNeither, { recursive: true });
+  try {
+    // PATH with tr/python3 (python leg + discovery) but no bash.
+    for (const [tool, dst] of [["tr", binOnlyPy], ["cat", binOnlyPy], ["python3", binOnlyPy], ["tr", binNeither], ["cat", binNeither]] as const) {
+      const real = Bun.which(tool);
+      if (!real) throw new Error("test prerequisite missing from PATH: " + tool);
+      await Bun.spawn(["ln", "-s", real, join(dst, tool)]).exited;
+    }
+    await new Promise((r) => setTimeout(r, 300)); // let the fake's cmdline land in /proc
+    const run = async (bin: string) => {
+      const proc = Bun.spawn([sh, "-c", DESKTOP_SCRIPT], { env: { PATH: bin }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      // Register the process if it ever becomes a promise-holding handle, then feed stdin.
+      proc.stdin.write("hello-vnc");
+      proc.stdin.end();
+      const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      return { code, out };
+    };
+    expect(await run(binOnlyPy)).toEqual({ code: 0, out: "RFB-hello-vnc" });
+    const neither = await run(binNeither);
+    expect(neither.code).not.toBe(0);
+    expect(neither.out).toBe("");
+  } finally {
+    fake.kill();
+    srv.stop(true);
+    rmSync(root, { recursive: true });
+  }
 });

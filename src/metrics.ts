@@ -18,11 +18,15 @@ const SCRAPE_TIMEOUT_S = 5;
  * or the default. POSIX sh (the machines' login shell may be dash, on a musl
  * image bash may be absent): no pipefail, no pipe into `head` — curl's own exit
  * is the script's, and `--max-filesize` rejects an oversized transfer whole
- * instead of truncating it into a silently partial page.
+ * instead of truncating it into a silently partial page. BusyBox/musl images
+ * often ship wget without curl, so fall back to it (capability probe, not an
+ * OS check): wget has no size cap, so its leg fetches once to a temp file and
+ * fails closed past the cap (and on wget's own failure) instead of truncating
+ * into a silently partial page.
  */
 export function scrapeScript(id: string): string {
   if (!SESSION_ID.test(id)) throw new Error("invalid session id");
-  return `p=$(sed -n "s/^OTEL_EXPORTER_PROMETHEUS_PORT=//p" ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d " \\t"); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; exec curl -fsS --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"`;
+  return `p=$(sed -n "s/^OTEL_EXPORTER_PROMETHEUS_PORT=//p" ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d " \\t"); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; if command -v curl >/dev/null 2>&1; then exec curl -fsS --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi`;
 }
 
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);

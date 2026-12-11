@@ -88,6 +88,96 @@ test("the gauntlet probe lists agents by command name, with bounded command line
   expect(probeScript("gauntlet", "20261211-122115")).not.toContain("-C gauntlet");
 });
 
+test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox machines)", async () => {
+  // A minimal musl image ships wget without curl; without the probe fallback the card
+  // would show the login shell's `curl: not found` in place of the API's own answer.
+  // Stub wget (real CLI shape: URL last, body to stdout) over the real curl, run the
+  // kubelet/agent sections under sh with PATH excluding curl's directory.
+  const curlBin = Bun.which("curl");
+  const sh = Bun.which("sh");
+  if (!curlBin || !sh) return;
+  const root = join(import.meta.dir, "..", ".scratch", "fetch-wget-" + Bun.randomUUIDv7());
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  try {
+    for (const tool of ["head"]) {
+      const real = Bun.which(tool);
+      if (!real) throw new Error("test prerequisite missing from PATH: " + tool);
+      await Bun.spawn(["ln", "-s", real, join(bin, tool)]).exited;
+    }
+    const stub = ["#!/bin/sh", 'for a in "$@"; do last=$a; done', 'exec "' + curlBin + '" -fsS "$last"', ""].join("\n");
+    writeFileSync(join(bin, "wget"), stub);
+    await Bun.spawn(["chmod", "+x", join(bin, "wget")]).exited;
+    const emptyBin = join(root, "bin-empty");
+    mkdirSync(emptyBin, { recursive: true });
+    const run = async (script: string, path: string) => {
+      const proc = Bun.spawn([sh, "-c", script], { env: { PATH: path }, stdout: "pipe", stderr: "ignore" });
+      const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      return { code, out };
+    };
+    // Neither tool: one plain line where the answer would have been (not a shell 127).
+    const k0s = probeScript("k0s", "20261211-122115")!;
+    const neither = await run(k0s.slice(k0s.indexOf("echo @@kubelet"), k0s.indexOf("echo @@datadir")), emptyBin);
+    expect(neither.out).toBe("@@kubelet\ncurl or wget required\n");
+    // wget stub against a refused loopback port: the fetch fails, the card still answers.
+    const refused = await run(k0s.slice(k0s.indexOf("echo @@kubelet"), k0s.indexOf("echo @@datadir")), bin);
+    expect(refused.out.startsWith("@@kubelet\n")).toBe(true);
+    const nomad = probeScript("nomad", "20261211-122115")!;
+    const agent = await run(nomad.slice(nomad.indexOf("echo @@agent"), nomad.indexOf("echo @@exit")), bin);
+    expect(agent.out.startsWith("@@agent\n")).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test("process panels still list agents where ps has no etimes (BusyBox/musl ps)", async () => {
+  // BusyBox ps (a musl/Alpine machine's ps) rejects the procps `etimes` keyword
+  // and exits non-zero; its listing arrives headered as pid+args only. The probe
+  // must fall back to that shape (elapsed 0) instead of answering an empty
+  // Processes panel, and must not let the empty first leg's awk exit 0 mask the
+  // fallback (POSIX sh has no pipefail). A stub ps that rejects etimes but
+  // lists pid+args, run under sh, pins both.
+  const sh = Bun.which("sh");
+  if (!sh) return; // CI always has it; nothing to pin against a shell-less host
+  const root = join(import.meta.dir, "..", ".scratch", "ps-fallback-" + Bun.randomUUIDv7());
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  try {
+    const stub = [
+      "#!/bin/sh",
+      'case "$*" in',
+      '*etimes*) echo "ps: bad keyword" >&2; exit 1;;',
+      "*args*) printf '%s\\n' \"  PID COMMAND\" \"  123 /bin/gauntlet -j 6\" \"  124 /usr/bin/microagent review\" \"  125 /usr/bin/kubelet --flag\" \"  126 /usr/bin/blender -b -f 1..9\" \"  127 /bin/true\";;",
+      "esac",
+      "",
+    ].join("\n");
+    writeFileSync(join(bin, "ps"), stub);
+    await Bun.spawn(["chmod", "+x", join(bin, "ps")]).exited;
+    const env = { PATH: bin + ":" + (process.env.PATH ?? "") };
+    const run = async (script: string) => {
+      const proc = Bun.spawn([sh, "-c", script], { env, stdout: "pipe", stderr: "ignore" });
+      const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      return { code, out };
+    };
+    const gauntlet = probeScript("gauntlet", "20261211-122115")!;
+    const g = await run(gauntlet.slice(gauntlet.indexOf("echo @@processes"), gauntlet.indexOf("echo @@exit")));
+    expect(g.code).toBe(0);
+    expect(g.out).toContain("/bin/gauntlet -j 6");
+    expect(g.out).toContain("/usr/bin/microagent review");
+    expect(g.out).not.toContain("/bin/true");
+    const k0s = probeScript("k0s", "20261211-122115")!;
+    const k = await run(k0s.slice(k0s.indexOf("echo @@processes"), k0s.indexOf("echo @@kubelet")));
+    expect(k.out).toContain("kubelet");
+    const blender = probeScript("blender", "20261211-122115")!;
+    const b = await run(blender.slice(blender.indexOf("echo @@processes"), blender.indexOf("echo @@exit")));
+    expect(b.out).toContain("blender -b -f 1..9");
+    // Header row never leaks into a panel.
+    expect(g.out).not.toContain("COMMAND");
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
 test("k0s: tailscale peers show their path, a peer relay ahead of a direct address", () => {
   const status = JSON.stringify({
     Peer: {

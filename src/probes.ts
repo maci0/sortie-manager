@@ -21,6 +21,24 @@ const PS_ARGS_CHARS = 200;
 const BLENDER_PS_ARGS_CHARS = 300;
 const TAILSCALE_JSON_BYTES = 400_000;
 /**
+ * Process listing as `pid etimes args` rows, for every probe card that reads processes.
+ * `etimes` is procps-only (BSD ps has `etime`, BusyBox ps has neither, and BusyBox is what
+ * a musl/Alpine machine ships): where it is missing, fall back to pid+args with elapsed 0.
+ * The first leg's output is captured and tested non-empty rather than trusting its exit
+ * status — an empty listing still exits 0 through the awk pipe in POSIX sh (no pipefail).
+ * Header rows drop out on the numeric-pid test either way.
+ */
+const PSLIST =
+  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps -eo pid,args 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'; }; ";
+/**
+ * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
+ * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would
+ * show the login shell's `curl: not found` 127 in place of the API's own answer). With
+ * neither, one plain line names the missing tool where the answer would have been.
+ */
+const fetchCmd = (url: string): string =>
+  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; elif command -v wget >/dev/null 2>&1; then wget -qO- -T 3 ${url}; else echo 'curl or wget required'; fi) 2>&1`;
+/**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
  * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both
  * from a private directory: docs/labs/grok-tailscale-kubernetes.md in sortie).
@@ -63,14 +81,14 @@ export function probeScript(profile: string, id: string): string | null {
         // Match command names. Searching args also matched paths containing "gauntlet".
         // No `ps -C` (procps-only; BSD/BusyBox ps have no -C and would print usage
         // or nothing): list all, keep rows whose command word is exactly the agent.
-        `echo @@processes; ps -eo pid,etimes,args 2>/dev/null | awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
+        `echo @@processes; ${PSLIST}pslist | awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
         // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headChars in parseProbe).
       ].join(" ");
       break;
     case "k0s":
       body = [
-        "echo @@processes; ps -eo pid,etimes,args 2>/dev/null | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | cut -c1-200 | head -n 10;",
-        `echo @@kubelet; curl -fsS --max-time 3 ${KUBELET_HEALTHZ} 2>&1;`,
+        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | cut -c1-200 | head -n 10;`,
+        `echo @@kubelet; ${fetchCmd(KUBELET_HEALTHZ)};`,
         `echo @@datadir; ls ${K0S_DATA_DIR} 2>&1 | head -n 20;`,
         TAILSCALE_STATUS,
         scriptRunLog(id),
@@ -78,14 +96,14 @@ export function probeScript(profile: string, id: string): string | null {
       break;
     case "nomad":
       body = [
-        `echo @@health; curl -fsS --max-time 3 '${NOMAD_API}/v1/agent/health?type=client' 2>&1;`,
-        `echo @@agent; curl -fsS --max-time 3 ${NOMAD_API}/v1/agent/self 2>&1 | head -c 200000; echo;`,
+        `echo @@health; ${fetchCmd(`'${NOMAD_API}/v1/agent/health?type=client'`)};`,
+        `echo @@agent; ${fetchCmd(NOMAD_API + "/v1/agent/self")} | head -c 200000; echo;`,
         scriptRunLog(id),
       ].join(" ");
       break;
     case "blender":
       body = [
-        `echo @@processes; ps -eo pid,etimes,args 2>/dev/null | grep '[b]lender ' | cut -c1-${BLENDER_PS_ARGS_CHARS} | head -n 5;`,
+        `echo @@processes; ${PSLIST}pslist | grep '[b]lender ' | cut -c1-${BLENDER_PS_ARGS_CHARS} | head -n 5;`,
         scriptRunLog(id),
       ].join(" ");
       break;
