@@ -1,5 +1,5 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
-import { mkdir, readdir, rm, writeFile, rename } from "node:fs/promises";
+import { mkdir, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { hasLoneSurrogate } from "./text.ts";
 
@@ -32,9 +32,11 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
   const found = await Promise.all(
     files.map(async (f) => {
       try {
-        // Explicit UTF-8 with fatal decoding: a script written as latin-1 or with torn bytes must
-        // be skipped as unreadable, not served with silent U+FFFD replacements that change the
-        // script sortie would run. A BOM is also rejected below via the #! check on the text.
+        // Cap before reading: `saveProfile` refuses scripts over MAX_SCRIPT_BYTES, so a larger
+        // file on disk was never saved through here — skip it instead of buffering it whole
+        // (and decoding past the cap) on every list. Explicit UTF-8 with fatal decoding below:
+        // a latin-1/torn script is skipped as unreadable, not served with silent U+FFFDs.
+        if ((await stat(join(dir, f))).size > MAX_SCRIPT_BYTES) return null;
         const bytes = await Bun.file(join(dir, f)).bytes();
         let script: string;
         try {

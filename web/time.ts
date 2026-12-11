@@ -52,9 +52,10 @@ export function parseInstantMs(s: unknown): number | null {
 }
 
 function offsetMs(zone: string): number | null {
-  const m = /^([+-])(\d{2}):?(\d{2})$/.exec(zone);
-  if (!m) return null;
-  const [, sign, hh, mm] = m;
+  // ISO_INSTANT already pinned the shape (`[+-]HH:MM` or `[+-]HHMM`); slice it instead of re-matching.
+  const sign = zone[0];
+  const hh = zone.slice(1, 3);
+  const mm = zone.slice(-2);
   const hours = Number(hh);
   const mins = Number(mm);
   if (hours > 23 || mins > 59) return null;

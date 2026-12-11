@@ -46,10 +46,12 @@ function parseSample(line: string): Sample | null {
   const [, name = "", braces = "{}", , value = "", ts = ""] = m;
   const inner = braces.slice(1, -1);
   const labels: [string, string][] = [];
+  const seen = new Set<string>();
   LABEL.lastIndex = 0;
   while (inner.slice(LABEL.lastIndex).trim()) {
     const l = LABEL.exec(inner);
-    if (!l?.[1] || labels.some(([k]) => k === l[1])) return null; // a missing comma or a repeated name
+    if (!l?.[1] || seen.has(l[1])) return null; // a missing comma or a repeated name
+    seen.add(l[1]);
     labels.push([l[1], l[2] ?? ""]);
   }
   return VALUE.test(value) ? { name, labels, value, ts } : null;

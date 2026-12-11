@@ -470,6 +470,8 @@ const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
 const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
 const LAMP_NAME: Record<Lamp, string> = { failed: "failed", caution: "finished or unknown", running: "running", idle: "stopped" };
 const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
+/** `indexOf("running")` inlined once: the dashboard filter tested it per machine per poll. */
+const lampRankOfRunning = LAMP_ORDER.indexOf("running");
 
 /** Case-fold for matching: NFC (so NFD input matches NFC fields), full folding via upper+lower
  * (ß folds to ss), and final sigma to σ. İ still folds to i̇, so ASCII "i" does not match it. */
@@ -764,7 +766,7 @@ function renderDashboard() {
   const box = $("dashboard");
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden) return hideWall();
-  const attention = items.filter((i) => lampRank(i) < LAMP_ORDER.indexOf("running")).sort(SORTERS.state);
+  const attention = items.filter((i) => lampRank(i) < lampRankOfRunning).sort(SORTERS.state);
   const fastest = items.filter((i) => tokRate(i.id) !== null).sort(SORTERS.rate);
   const oldest = [...items].sort((a, b) => compareCreated(a.created, b.created));
   box.replaceChildren(
