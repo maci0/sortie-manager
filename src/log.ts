@@ -105,3 +105,9 @@ export function withRequestId(res: Response, id: string): Response {
   res.headers.set("x-request-id", id);
   return res;
 }
+
+// Bound rid as a log field, or nothing outside a request: WS streams and stream callbacks share one shape instead of re-spreading the null check per site. Empty rid (re-entered test lane) counts as unbound.
+export function ridField(): { rid: string } | Record<string, never> {
+  const rid = currentRequestId();
+  return rid !== null && rid !== "" ? { rid } : {};
+}

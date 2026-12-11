@@ -199,6 +199,28 @@ test("listProfiles unreadable-skip log stamps the injected clock, so a replay re
   }
 });
 
+test("listProfiles logs each silent skip form with its reason, so a missing profile is diagnosable", async () => {
+  const d = dir();
+  await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
+  const { writeFileSync: wf, mkdirSync: mk } = await import("node:fs");
+  mk(join(d, "squat"+"."+"sh"), { recursive: true });
+  wf(join(d, "big"+"."+"sh"), "#!/bin/sh\n" + "x".repeat(256 * 1024) + "\n");
+  wf(join(d, "plain"+"."+"sh"), "echo hi\n");
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    const listed = await listProfiles(d);
+    expect(listed.map((p) => p.name)).toEqual(["good"]);
+  } finally { process.stderr.write = orig; }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const byFile = (f: string) => objs.find((o) => typeof o.msg === "string" && String(o.msg).startsWith("custom profile skipped:") && o.file === f);
+  expect(byFile("squat.sh")?.msg).toBe("custom profile skipped: not a regular file");
+  expect(byFile("big.sh")?.msg).toBe("custom profile skipped: oversize");
+  expect(Number(byFile("big.sh")?.size)).toBeGreaterThan(256 * 1024);
+  expect(byFile("plain.sh")?.msg).toBe("custom profile skipped: no shebang");
+  for (const o of [byFile("squat.sh"), byFile("big.sh"), byFile("plain.sh")]) expect(o?.level).toBe("warn");
+});
 test("custom profile skip lines carry the request rid when listed inside a request", async () => {
   const d = dir();
   await saveProfile(d, "kept-rid", "#!/bin/sh\necho hi\n");

@@ -64,7 +64,7 @@ test("a dependency failure line carries the response request id, so the 502 pivo
   expect(text).toContain("sortie_manager_streams_live 0");
 });
 
-test("a refused login leaves one warn line naming only the request id", async () => {
+test("a refused login leaves one warn line naming the request id and the refusal reason", async () => {
   const seen: string[] = [];
   const orig = process.stderr.write.bind(process.stderr);
   process.stderr.write = ((chunk: unknown) => {
@@ -87,10 +87,68 @@ test("a refused login leaves one warn line naming only the request id", async ()
   expect(objs).toHaveLength(1);
   expect(objs[0]?.rid).toBe("rid-login-1");
   expect(objs[0]?.level).toBe("warn");
+  expect(objs[0]?.reason).toBe("bad token");
   // The presented credential never reaches the log.
   expect(seen.join("")).not.toContain("guess-the-token");
 });
 
+test("a cached ls failure re-logs under the asking request rid, a fresh one only once", async () => {
+  const probe = startServer({ ...cfg, port: 0, sortie: "/bin/false" }, parseSchema(schemaDoc.data), token);
+  const p3 = probe.port;
+  if (p3 === undefined) throw new Error("cached ls test server has no port");
+  await probe.stop(true);
+  const srv = startServer({ ...cfg, port: p3, sortie: "/bin/false" }, parseSchema(schemaDoc.data), token);
+  try {
+    const b3 = "http://127.0.0.1:" + p3;
+    const loginRes = await fetch(b3 + "/login", { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: b3 }, body: JSON.stringify({ t: token }) });
+    expect(loginRes.status).toBe(303);
+    const ck = loginRes.headers.get("set-cookie") ?? "";
+    await loginRes.text();
+    const seen: string[] = [];
+    const orig = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    try {
+      const first = await fetch(b3 + "/api/sessions", { headers: { cookie: ck, origin: b3, "x-request-id": "rid-ls-first" } });
+      expect(first.status).toBe(502);
+      await first.text();
+      const second = await fetch(b3 + "/api/sessions", { headers: { cookie: ck, origin: b3, "x-request-id": "rid-ls-second" } });
+      expect(second.status).toBe(502);
+      await second.text();
+    } finally { process.stderr.write = orig; }
+    const fails = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "sortie command failed" && o.cmd === "ls");
+    const firstFails = fails.filter((o) => o.rid === "rid-ls-first");
+    const secondFails = fails.filter((o) => o.rid === "rid-ls-second");
+    expect(firstFails).toHaveLength(1);
+    expect(firstFails[0]?.cached).not.toBe(true);
+    expect(secondFails).toHaveLength(1);
+    expect(secondFails[0]?.cached).toBe(true);
+    expect(secondFails[0]?.kind).toBeTruthy();
+  } finally {
+    await srv.stop(true);
+  }
+});
+test("login outcomes are counted on /metrics and a success logs at info", async () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    const bad = await fetch(base + "/login", { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-bad-first" }, body: JSON.stringify({ t: "not-the-token" }) });
+    expect(bad.status).toBe(401);
+    await bad.text();
+    const ok = await fetch(base + "/login", { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-ok" }, body: JSON.stringify({ t: token }) });
+    expect(ok.status).toBe(303);
+    await ok.text();
+  } finally { process.stderr.write = orig; }
+  const objs = seen.map((l) => { try { return JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "login accepted");
+  expect(objs).toHaveLength(1);
+  expect(objs[0]?.rid).toBe("rid-login-ok");
+  expect(objs[0]?.level).toBe("info");
+  const m = await fetch(base + "/metrics");
+  const text = await m.text();
+  expect(text).toContain("sortie_manager_logins_total{outcome=\"ok\"}");
+  expect(text).toContain("sortie_manager_logins_total{outcome=\"refused\"}");
+  expect(text).toContain("sortie_manager_page_failures_total{label=\"login_refused\"}");
+});
 test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {
   // A query token is refused even when correct: it would land in logs, history and Referer.
   expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);

@@ -1,7 +1,36 @@
 import { expect, test } from "bun:test";
-import { currentRegistry, currentRequestId, enterRequest, errFields, errMessage, logLine, logUnhandled, requestId, runInRequest, withRequestId } from "../src/log.ts";
+import { currentRegistry, currentRequestId, enterRequest, errFields, errMessage, logLine, logUnhandled, requestId, ridField, runInRequest, withRequestId } from "../src/log.ts";
 import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
+
+test("ridField is empty outside a request and carries the bound rid inside one", async () => {
+  expect(ridField()).toEqual({});
+  const reg = new Registry();
+  await runInRequest("rid-field-1", reg, async () => {
+    expect(ridField()).toEqual({ rid: "rid-field-1" });
+  });
+  await runInRequest("", reg, async () => {
+    expect(ridField()).toEqual({});
+  });
+});
+
+test("Registry counts logins by outcome and login_refused page failures", () => {
+  const r = new Registry();
+  r.login("ok");
+  r.login("refused");
+  r.login("refused");
+  r.pageFailure("login_refused");
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_logins_total{outcome="ok"} 1');
+  expect(text).toContain('sortie_manager_logins_total{outcome="refused"} 2');
+  expect(text).toContain('sortie_manager_page_failures_total{label="login_refused"} 1');
+  r.reset();
+  const after: string[] = [];
+  r.renderInto(after);
+  expect(after.join("\n")).not.toContain("sortie_manager_logins_total");
+});
 
 test("logLine writes one JSON object with ts, level, msg and fields", () => {
   const lines: string[] = [];

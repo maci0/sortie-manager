@@ -6,7 +6,7 @@
 import type { Subprocess } from "bun";
 import { wallClock, type Config } from "./config.ts";
 import { splitFrames } from "./frames.ts";
-import { errFields, errMessage, logLine } from "./log.ts";
+import { errFields, errMessage, logLine, ridField } from "./log.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
 import { lastLines, tailChars } from "./text.ts";
@@ -101,7 +101,7 @@ export class Collector {
         // Named, not silent: a persistently failing send is a dead socket the
         // close event never delivered, and the operator needs its cause here
         // (it otherwise reads as a stream that simply stopped).
-        logLine("warn", "telemetry subscriber send failed, dropping it", { id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
+        logLine("warn", "telemetry subscriber send failed, dropping it", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
         this.subs.delete(ws);
         // Closing here re-enters the server's close handler, which removes the
         // subscriber again (harmless: already gone) and stops the collector if
@@ -141,7 +141,7 @@ export class Collector {
       // runs only on a successful spawn below, so this attempt claimed nothing to end.
       this.metrics?.streamEnd("telemetry", "spawn");
       this.failures++;
-      logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, wallClock(this.cfg));
+      logLine("error", "telemetry spawn failed", { ...ridField(), id: this.id, attempt: this.failures, ...errFields(e) }, undefined, wallClock(this.cfg));
       // No stream ever started: nothing fresh to replay to a watcher joining in the retry window.
       this.info = null;
       this.last = null;
@@ -172,7 +172,7 @@ export class Collector {
         if (this.stallProc === proc) this.stall = null;
         if (this.proc !== proc || this.stopped) return;
         stalled = true;
-        logLine("error", "telemetry stream stalled", { id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS) }, undefined, wallClock(this.cfg));
+        logLine("error", "telemetry stream stalled", { ...ridField(), id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS) }, undefined, wallClock(this.cfg));
         killGroup(proc);
       }, this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS));
     };
@@ -183,7 +183,7 @@ export class Collector {
         for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
-        if (this.proc === proc) logLine("error", "telemetry stderr read failed", { id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
+        if (this.proc === proc) logLine("error", "telemetry stderr read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
       }
     })();
     void (async () => {
@@ -218,7 +218,7 @@ export class Collector {
         }
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; the exited path below decides whether to retry.
-        if (this.proc === proc) logLine("error", "telemetry stream read failed", { id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
+        if (this.proc === proc) logLine("error", "telemetry stream read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
       }
       const code = await proc.exited;
       // Only this stream's own watchdog is cleared here: a successor's (stop()+start()
@@ -250,7 +250,7 @@ export class Collector {
       if (!stalled) this.failures++;
       // A stall already logged its watchdog `error` line, so its `ended` line is debug; a
       // first plain failure warns, repeats of a flapping stream go debug (counter still moves).
-      logLine(stalled || this.failures > 1 ? "debug" : "warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
+      logLine(stalled || this.failures > 1 ? "debug" : "warn", "telemetry stream ended", { ...ridField(), id: this.id, kind: "telemetry", outcome: stalled ? "error" : this.stopped ? "ended" : "error", exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       if (this.subs.size && !this.stopped) {

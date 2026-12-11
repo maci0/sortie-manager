@@ -25,7 +25,7 @@ const SSH_EXIT = /^exit_\d{1,3}$/;
 // argv[0] or the socket kind, never a caller-supplied string.
 const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema"]);
 const STREAM_KINDS = new Set(["telemetry", "desktop", "terminal", "term", "stats"]);
-const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file"]);
+const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused"]);
 
 function folded(set: ReadonlySet<string>, v: string): string {
   return set.has(v) ? v : "other";
@@ -58,6 +58,7 @@ export class Registry {
   private sortieDur = new Map<string, Histogram>();
   private streamTotal = new Map<string, number>();
   private pageFailures = new Map<string, number>();
+  private logins = new Map<string, number>();
   private streamingLive = 0;
   private streamingRefused = new Map<string, number>();
   // Seconds since construction, for sortie_manager_process_uptime_seconds.
@@ -106,6 +107,7 @@ export class Registry {
     this.sortieDur.clear();
     this.streamTotal.clear();
     this.pageFailures.clear();
+    this.logins.clear();
     this.streamingLive = 0;
     this.streamingRefused.clear();
   }
@@ -181,6 +183,13 @@ export class Registry {
   pageFailure(label: string): void {
     const k = pageFailureLabel(label);
     this.pageFailures.set(k, (this.pageFailures.get(k) ?? 0) + 1);
+  }
+
+  /* One POST /login attempt: ok | refused. Boundedness is structural (two literals at the call site),
+     so no folding: a guessing burst shows as refused climbing while ok stays flat. Successful logins
+     have no HTTP RED series (the 303 is untracked like the page), so this is their only count. */
+  login(outcome: "ok" | "refused"): void {
+    this.logins.set(outcome, (this.logins.get(outcome) ?? 0) + 1);
   }
 
   private sshOutcome(k: string, outcome: string, seconds: number): void {
@@ -267,6 +276,12 @@ export class Registry {
       lines.push(`# HELP sortie_manager_page_failures_total Page, asset and internal failures answered 503/500 outside the /api RED series.`, `# TYPE sortie_manager_page_failures_total counter`);
       for (const [label, n] of [...this.pageFailures].sort()) {
         lines.push(`sortie_manager_page_failures_total{label="${esc(label)}"} ${n}`);
+      }
+    }
+    if (this.logins.size) {
+      lines.push(`# HELP sortie_manager_logins_total POST /login attempts by outcome.`, `# TYPE sortie_manager_logins_total counter`);
+      for (const [outcome, n] of [...this.logins].sort()) {
+        lines.push(`sortie_manager_logins_total{outcome="${esc(outcome)}"} ${n}`);
       }
     }
     const uptimeRaw = (this.clock() - this.startedAt) / 1000;

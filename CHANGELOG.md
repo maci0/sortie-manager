@@ -101,6 +101,16 @@ also change this file in the same commit (enforced by
 - `sortie_manager_streams_live` no longer undercounts after a spawn
   failure: a failed spawn is counted in the total without ending a live
   gauge it never claimed.
+- Login attempts are counted (`sortie_manager_logins_total{outcome}`) and
+  every refusal is also a `login_refused` page failure: a guessing burst
+  shows as refusals climbing while successes stay flat. A successful login
+  logs `login accepted` at info, and each `login refused` warn now names
+  the reason (`throttled`, `malformed body`, `bad token`) alongside the req id.
+- Stream and profile-skip logs carry the request id where one is bound
+  (WS terminals/desktop/telemetry, collector callbacks), telemetry ends name
+  their kind/outcome like the other streams, a cached `ls` failure re-logs
+  under each asking request's id (`cached: true`), and every skipped
+  custom-profile reason (not a regular file, oversize, no shebang) logs at warn.
 
 ### Changed
 

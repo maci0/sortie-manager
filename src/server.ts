@@ -19,7 +19,7 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
-import { currentRequestId, enterRequest, errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "./log.ts";
+import { currentRequestId, enterRequest, errFields, errMessage, logLine, logUnhandled, requestId, ridField, withRequestId } from "./log.ts";
 import { routeOf } from "./route.ts";
 import { Registry } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
@@ -552,7 +552,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
   function lsCached(): Promise<SortieResult> {
-    return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"], undefined, { logFailure: true }), (r) => !r.ok && r.kind === "spawn");
+    // Was this ask served from an already-settled cache entry? Captured synchronously, before ttlCached can settle a fresh probe under this same call.
+    const replay = (lsCache.get("ls") as { settled?: boolean } | undefined)?.settled === true;
+    const answer = ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"], undefined, { logFailure: true }), (r) => !r.ok && r.kind === "spawn");
+    // A cached non-spawn failure (remote/internal/protocol) replays for LS_TTL_MS with no fresh probe and no fresh sortie line: each replay re-logs under the asking request's rid so its 502 pivots to the cause (the fresh serve already logged inside sortieJSON under the probing request's rid; a falsy replay joins that flight and adds nothing). Spawn failures evict at once and never replay.
+    return answer.then((r) => {
+      if (replay && !r.ok && r.kind !== "spawn") {
+        const rid2 = currentRequestId();
+        logLine("warn", "sortie command failed", { ...(rid2 !== null && rid2 !== "" ? { rid: rid2 } : {}), cmd: "ls", kind: r.kind, exitCode: r.exitCode, durationMs: 0, error: tailChars(r.message, 1000) || null, cached: true }, undefined, ts);
+      }
+      return r;
+    });
   }
   /** A fleet change must show on the next poll, not a TTL later: drop the cached `ls` after any mutating fleet call. */
   const lsBust = (): void => {
@@ -708,10 +718,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   /** Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie. */
   function denied(req: Request, acts: boolean): Response | null {
-    if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
-    if (acts && !allowedOrigins.has(req.headers.get("origin") ?? "")) return bad("cross-origin request refused", 403);
+    const deny = (res: Response, reason: string): Response => { logLine("warn", "request denied", { ...ridField(), reason }, undefined, ts); return res; };
+    if (!allowedHosts.has(req.headers.get("host") ?? "")) return deny(bad("unexpected Host header", 421), "bad host");
+    if (acts && !allowedOrigins.has(req.headers.get("origin") ?? "")) return deny(bad("cross-origin request refused", 403), "bad origin");
     const c = cookieOf(req, COOKIE);
-    if (!c || !timingSafeEqual(digestOf(c), tokenDigest)) return json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401);
+    if (!c || !timingSafeEqual(digestOf(c), tokenDigest)) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
     return null;
   }
 
@@ -915,7 +926,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           // No report on stdout: fall through to the error envelope, naming why
           // the printed report was unusable instead of discarding it silently.
-          logLine("warn", "doctor report unparseable", { rid, exitCode: r.exitCode, stdoutTail: tailChars(r.stdout, 500) || null, ...errFields(e) }, undefined, ts);
+          logLine("warn", "doctor report unparseable", { rid, cmd: args[0] ?? null, exitCode: r.exitCode, stdoutTail: tailChars(r.stdout, 500) || null, ...errFields(e) }, undefined, ts);
         }
       }
       return fromSortie(r);
@@ -1037,7 +1048,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const cutoff = now() - LOGIN_WINDOW_MS;
           while (loginFailures.length && loginFailures[0]! < cutoff) loginFailures.shift();
           if (loginFailures.length >= LOGIN_MAX_FAILURES) {
-            logLine("warn", "login refused", { rid }, undefined, ts);
+            reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "throttled" }, undefined, ts);
             return bad("wrong or missing token", 401);
           }
           loginFailures.push(now());
@@ -1048,7 +1059,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           } catch (e) {
             if (e instanceof LaunchError) {
               // The attempt was already claimed above, so a malformed body stays counted.
-              logLine("warn", "login refused", { rid }, undefined, ts);
+              reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "malformed body" }, undefined, ts);
               return bad("wrong or missing token", 401);
             }
             // A non-body read failure (aborted/reset request) must not escape the fetch
@@ -1059,10 +1070,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // A refused sign-in is the one auth event an operator needs in the log: a token-guessing
             // burst is otherwise invisible. The presented value is never logged — only that it failed.
             // (Already counted at claim time above; no second record.)
-            logLine("warn", "login refused", { rid }, undefined, ts);
+            reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "bad token" }, undefined, ts);
             return bad("wrong or missing token", 401);
           }
           loginFailures.length = 0;
+          reg.login("ok");
+          logLine("info", "login accepted", { rid }, undefined, ts);
           return new Response(null, {
             status: 303,
             headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...secHeaders },
@@ -1258,7 +1271,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (!c) {
             if (!streamSlot()) {
               reg.streamRefused("telemetry");
-              logLine("warn", "telemetry stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
+              logLine("warn", "telemetry stream refused: streaming cap reached", { ...ridField(), id: d.id, live: streamingLive }, undefined, ts);
               if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
               return;
             }
@@ -1288,7 +1301,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // socket now rather than leaving its fd counted live until a close
             // event that may never come.
             try { ws.close(1011, "stats replay failed"); } catch { /* already closing */ }
-            logLine("warn", "stats replay failed", { id: d.id, ...errFields(e) }, undefined, ts);
+            logLine("warn", "stats replay failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
             if (c.subs.size === 0) c.stop();
           }
           return;
@@ -1296,7 +1309,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (d.kind === "desktop") {
           if (!streamSlot()) {
             reg.streamRefused("desktop");
-            logLine("warn", "desktop stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
+            logLine("warn", "desktop stream refused: streaming cap reached", { ...ridField(), id: d.id, live: streamingLive }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
             return;
           }
@@ -1309,7 +1322,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // Counted like the collector's spawn failure (collector.ts): the attempt is in the
             // total, but no live gauge was claimed (streamStart below never ran), so no end.
             reg.streamEnd("desktop", "spawn");
-            logLine("error", "desktop spawn failed", { id: d.id, kind: "desktop", outcome: "spawn", ...errFields(e) }, undefined, ts);
+            logLine("error", "desktop spawn failed", { ...ridField(), id: d.id, kind: "desktop", outcome: "spawn", ...errFields(e) }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run ${cfg.sortie} ssh ${d.id}`, CLOSE_REASON_MAX));
             return;
           }
@@ -1319,7 +1332,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           let stderr = "";
           void (async () => {
             for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
-          })().catch((e) => logLine("error", "desktop stderr read failed", { id: d.id, ...errFields(e) }, undefined, ts));
+          })().catch((e) => logLine("error", "desktop stderr read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts));
           // The pipe is read through an explicit reader so the socket's close can cancel
           // it: `for await` with the readyState guard alone kept draining (and buffering
           // nowhere, but pinning the stream and the `sortie ssh` child) for the child's
@@ -1333,7 +1346,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // frames behind a socket that reads as healthy. The stall callback ends
           // the child and the socket: the exited path below then frees the slot.
           const onDesktopStall = (): void => {
-            logLine("warn", "desktop socket stalled, ending stream", { id: d.id }, undefined, ts);
+            logLine("warn", "desktop socket stalled, ending stream", { ...ridField(), id: d.id }, undefined, ts);
             d.stopStdout?.();
             try { vnc.stdin.end(); } catch { /* already closed */ }
             killGroup(vnc);
@@ -1349,7 +1362,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               }
             } catch (e) {
               // A cancel from the socket's close is the normal end, not a read failure.
-              if (ws.readyState === WebSocket.OPEN) logLine("error", "desktop stream read failed", { id: d.id, ...errFields(e) }, undefined, ts);
+              if (ws.readyState === WebSocket.OPEN) logLine("error", "desktop stream read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
             } finally {
               try {
                 stdoutReader.releaseLock();
@@ -1374,7 +1387,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // (not the kill in `close`) is what ends the stream.
             try { vnc.stdin.end(); } catch { /* already closed */ }
             const last = lastLines(stderr, 1);
-            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: tailChars(last, 500) || null }, undefined, ts);
+            logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: tailChars(last, 500) || null }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
@@ -1383,7 +1396,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           reg.streamRefused("terminal");
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-          logLine("warn", "terminal stream refused: streaming cap reached", { argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
+          logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, "too many live streams");
@@ -1404,7 +1417,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
                 try {
                   ws.sendBinary(bytes);
                 } catch (e) {
-                  logLine("warn", "terminal send failed, frame dropped", { ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+                  logLine("warn", "terminal send failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
                 }
               },
             },
@@ -1417,7 +1430,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // The launch never started, so its key is free for the caller's retry.
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-          logLine("error", "terminal spawn failed", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
+          logLine("error", "terminal spawn failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, `cannot run ${cfg.sortie}`);
@@ -1431,8 +1444,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
           streamProcs.delete(d);
           reg.streamEnd("terminal", code === 0 ? "ok" : "error");
-          if (code !== 0) logLine("warn", "terminal exited nonzero", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
-          else logLine("info", "terminal stream ended", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "ok" }, undefined, ts);
+          if (code !== 0) logLine("warn", "terminal exited nonzero", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
+          else logLine("info", "terminal stream ended", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "ok" }, undefined, ts);
           streamDone();
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           // The launch ran (or the backend refused it): keep the launch claim for the dedup
@@ -1444,7 +1457,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // The peer went away between the check and the send: the terminal already
             // ended and its bookkeeping above is done, so this is a lost exit frame,
             // not a failure to report by throwing out of the exited handler.
-            logLine("warn", "terminal exit send failed, frame dropped", { argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
+            logLine("warn", "terminal exit send failed, frame dropped", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
             return;
           }
           ws.close(1000, "process exited");
@@ -1472,7 +1485,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             }
             d.proc.stdin.flush();
           } catch (e) {
-            logLine("warn", "desktop input write failed, dropping frame", { id: d.id, ...errFields(e) }, undefined, ts);
+            logLine("warn", "desktop input write failed, dropping frame", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
           }
           return;
         }
@@ -1481,7 +1494,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           m = JSON.parse(msg) as typeof m;
         } catch (e) {
-          logLine("warn", "terminal input frame is not JSON, dropped", { ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+          logLine("warn", "terminal input frame is not JSON, dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
           return; // malformed frame from the page: nothing to type
         }
         if (typeof m !== "object" || m === null) return; // a JSON scalar carries no command; reading .t would throw
@@ -1492,7 +1505,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (m.t === "i" && typeof m.d === "string") d.proc.terminal.write(m.d);
           else if (m.t === "r") d.proc.terminal.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
         } catch (e) {
-          logLine("warn", "terminal input write failed, frame dropped", { ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+          logLine("warn", "terminal input write failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
         }
       },
       close(ws) {

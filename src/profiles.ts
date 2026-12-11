@@ -1,7 +1,7 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
 import { mkdir, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { currentRequestId, errFields, logLine } from "./log.ts";
+import { errFields, logLine, ridField } from "./log.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
 export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -59,11 +59,17 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
         // skipped, never read (a FIFO read blocks forever; a directory read throws). `stat`
         // follows symlinks, so a symlink to a regular script still lists as before.
         const st = await stat(join(dir, f));
-        if (!st.isFile()) return null;
+        if (!st.isFile()) {
+          logLine("warn", "custom profile skipped: not a regular file", { ...ridField(), file: f }, undefined, now);
+          return null;
+        }
         // Cap before reading: `saveProfile` refuses scripts over MAX_SCRIPT_BYTES, so a larger
         // file on disk was never saved through here — skip it instead of buffering it whole
         // (and decoding past the cap) on every list.
-        if (st.size > MAX_SCRIPT_BYTES) return null;
+        if (st.size > MAX_SCRIPT_BYTES) {
+          logLine("warn", "custom profile skipped: oversize", { ...ridField(), file: f, size: st.size }, undefined, now);
+          return null;
+        }
         // Explicit UTF-8 with fatal decoding below: a script written as latin-1 or with torn
         // bytes must be skipped as unreadable, not served with silent U+FFFD replacements that
         // change the script sortie would run. A BOM-led script is unreadable for the same reason
@@ -76,10 +82,13 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
         } catch (e) {
           // Skipped like the unreadable forms below, but logged: a profile hand-written in
           // latin-1 would otherwise vanish from the list with no trace anywhere.
-          logLine("warn", "custom profile skipped: not valid UTF-8", { ...(currentRequestId() !== null ? { rid: currentRequestId() } : {}), file: f, ...errFields(e) }, undefined, now);
+          logLine("warn", "custom profile skipped: not valid UTF-8", { ...ridField(), file: f, ...errFields(e) }, undefined, now);
           return null;
         }
-        if (!script.startsWith("#!")) return null;
+        if (!script.startsWith("#!")) {
+          logLine("warn", "custom profile skipped: no shebang", { ...ridField(), file: f }, undefined, now);
+          return null;
+        }
         return { name: f.slice(0, -EXT.length), path: join(dir, f), script };
       } catch (e) {
         // One unreadable file (EACCES, EIO, a race past stat) must not fail the whole
@@ -89,7 +98,7 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
         // so a silently-missing profile is diagnosable. log.ts imports nothing from
         // here, so no cycle; the ALS rid rides along when listed inside a request.
         if (errnoCode(e) === "ENOENT") return null;
-        logLine("warn", "custom profile skipped: unreadable", { ...(currentRequestId() !== null ? { rid: currentRequestId() } : {}), file: f, ...errFields(e) }, undefined, now);
+        logLine("warn", "custom profile skipped: unreadable", { ...ridField(), file: f, ...errFields(e) }, undefined, now);
         return null;
       }
     }),
