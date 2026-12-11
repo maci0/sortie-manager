@@ -235,7 +235,7 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   expect(read("bunfig.toml")).toContain('registry = "https://registry.npmjs.org"');
   expect(read("bun.lock")).toContain('"trustedDependencies": []');
   expect(pkg.scripts?.check).toContain("bun audit");
-  expect(read(".github/workflows/ci.yml")).toContain("bun run check");
+  expect(read(".github/workflows/ci.yml")).toContain("make check");
 });
 
 // The vnu.jar fetch exists once (Makefile `fetch-vnu`): CI must not carry a
@@ -275,8 +275,13 @@ test("vnu.jar fetch is shared: Makefile pins the hash, CI runs make fetch-vnu", 
   expect(make).toContain("fetch-vnu: curl not found on PATH");
   // `bun run validate` must default VNU_JAR like make/CI (see the locale pin
   // test below), or the AGENTS.md gate command fails unset on a clean clone.
+  // It must also re-verify the jar hash via `make check-vnu`: the old script
+  // only tested file presence + java, so a hand-fetched/stale jar silently
+  // validated under a different checker via `bun run validate` while
+  // `make validate` failed closed on the same jar.
   const validateScript = (JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.validate ?? "";
-  expect(validateScript).toContain("VNU_JAR=${VNU_JAR:-.scratch/vnu.jar}");
+  expect(validateScript).toContain("VNU_JAR=${VNU_JAR:-.scratch/vnu.jar} make check-vnu");
+  expect(validateScript).not.toContain("test -f");
   expect(read("README.md")).toContain("`curl` plus `sha256sum`/`shasum`");
   // test-one names a path-like FILE that does not exist instead of bun's note.
   expect(make).toContain("test-one: no such test file:");
@@ -294,6 +299,11 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).not.toContain("export BUN_ENV");
   expect(make).toContain("NODE_ENV=test BUN_ENV=test bun test");
   expect(make).toContain("SOURCE_DATE_EPOCH");
+  // One timestamp base everywhere: Makefile defaults SOURCE_DATE_EPOCH to 0,
+  // matching the `${SOURCE_DATE_EPOCH:-0}` package.json default. A git-derived
+  // make default made `make test`/`make run` differ from `bun run test`/`bun start`.
+  expect(make).toContain("export SOURCE_DATE_EPOCH ?= 0");
+  expect(read("src/page.ts")).toContain('sourcemap: "none"');
   // Ordering is load-bearing: plain prerequisites carry no order under -j, so
   // `check validate` run on one recipe line after check-vnu keeps the fail-fast
   // (missing jar named before any test runs) and check-before-validate.
@@ -301,6 +311,11 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("check-vnu:");
   expect(make).toContain("VNU_JAR");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
+  // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
+  // Node is undeclared in README/engines, so a bun-only clean clone must not
+  // die on a missing Node while the pinned toolchain is present.
+  expect(pkg.scripts?.typecheck).toContain("bun node_modules/typescript/bin/tsc --noEmit");
+  expect(pkg.scripts?.check).toContain("bun node_modules/typescript/bin/tsc --noEmit");
   for (const name of ["start", "typecheck", "test", "check"] as const) {
     const script = pkg.scripts?.[name] ?? "";
     expect(script).toContain("LC_ALL=C TZ=UTC");
@@ -310,11 +325,10 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
   // validate runs the (locale-sensitive) Java checker: pin locale/TZ like the
   // other scripts, or its messages/exit can drift with the host locale. The
-  // leading prefix alone binds only the first `test` guard (`A B && C`
-  // scopes the assignment to B, not C), so the `java` invocation itself must
-  // carry its own prefix or the checker runs under the host locale.
+  // `java` invocation itself must carry its own prefix (not just a leading
+  // assignment), and it must be chained after `make check-vnu` with `&&`.
   expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC");
-  expect(pkg.scripts?.validate).toContain("; LC_ALL=C TZ=UTC java -jar");
+  expect(pkg.scripts?.validate).toContain("make check-vnu && LC_ALL=C TZ=UTC java -jar");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but
@@ -352,10 +366,12 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("timeout-minutes: 5");
   expect(ci).toContain("~/.bun/install/cache");
   expect(ci).toContain("hashFiles('bun.lock')");
-  // The gate itself must still be what CI runs: same commands as `make verify`.
-  expect(ci).toContain("bun install --frozen-lockfile");
-  expect(ci).toContain("bun run check");
-  expect(ci).toContain("bun run validate");
+  // The gate itself must still be what CI runs: same commands as `make verify`,
+  // through make so check-bun/check-deps/check-vnu cannot be skipped by drift.
+  expect(ci).toContain("make install");
+  expect(ci).toContain("make check");
+  expect(ci).toContain("make validate");
+  expect(ci).not.toMatch(/- run: bun (?:run|install)\b/);
   // Shellcheck 0.10.0 is one sha256-pinned tarball on both legs: the noble
   // apt pin (0.10.0-2) vanished when its pocket rotated, and the Homebrew
   // install floated, so the legs linted different versions and either could

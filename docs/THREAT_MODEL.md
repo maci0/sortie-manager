@@ -164,10 +164,11 @@ session store beyond the per-start token in memory.
 5. **Build → runtime.** Dependencies are exact-pinned with a lockfile
    (`package.json`, `bun.lock`, integrity-checked in `tests/release.test.ts`;
    registry pinned in `bunfig.toml`, `trustedDependencies: []` so no package
-   runs install lifecycle scripts implicitly, and `bun run check` runs
+   runs install lifecycle scripts implicitly, and `make check`
+   (via `bun run check`) runs
    `bun audit`),
    and CI (`.github/workflows/ci.yml`, `contents: read` only, Ubuntu + macOS)
-   runs the same `check`/`validate` gate before merge, pinning Bun via
+   runs the same `make check`/`validate` gate before merge, pinning Bun via
    `.bun-version`, shellcheck 0.10.0 (sha256-pinned tarball, both legs), and the vnu.jar sha256 (the Makefile
    `VNU_SHA256` pin, fetched only through `make fetch-vnu` and re-verified
    by `make check-vnu`; CI runs that same target); every action

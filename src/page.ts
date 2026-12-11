@@ -31,6 +31,9 @@ export async function buildPage(): Promise<BuiltPage> {
     target: "browser",
     minify: true,
     splitting: true,
+    // Pin sourcemaps off: Bun defaults differ by entry kind/version, and an
+    // emitted map would embed absolute source paths and ship them as chunks.
+    sourcemap: "none",
   });
   if (!result.success) throw new Error(`page build failed: ${result.logs.map((l) => l.message).join("; ")}`);
   // Keyed by decoded byte length of the pinned @fontsource woff2 files (web/fonts/*.woff2,

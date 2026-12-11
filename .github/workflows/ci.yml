@@ -90,8 +90,9 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
-      - run: bun install --frozen-lockfile
-      # `bun run check` runs `bun audit` (package.json check script); no
-      # separate step, so local and CI gates cannot drift.
-      - run: bun run check
-      - run: bun run validate
+      # Gates run through make (check-bun/check-deps/check-vnu), the same
+      # entry points a clean local clone uses, so CI cannot drift from
+      # `make verify` by skipping a prerequisite the make targets enforce.
+      - run: make install
+      - run: make check
+      - run: make validate

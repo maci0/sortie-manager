@@ -5,7 +5,11 @@ export TZ := UTC
 # them for every target would make `make run`/`make demo` load .env.test* instead of
 # the operator's .env. Test recipes below set NODE_ENV=test BUN_ENV=test inline, and
 # package.json scripts pin them too; run/demo leave the operator's values untouched.
-export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 0)
+# Default 0, matching package.json scripts (`${SOURCE_DATE_EPOCH:-0}`): one timestamp
+# base for make and bun entry points on a given checkout. A git-derived default here
+# made `make test`/`make run` stamp a different epoch than `bun run test`/`bun start`
+# on the same tree, so an artifact built via make differed from one built via bun.
+export SOURCE_DATE_EPOCH ?= 0
 # Sole bun version source is .bun-version (bun/mise/asdf read it natively). package.json
 # packageManager must agree — tests/release.test.ts fails when they drift. No python3/jq
 # needed to read a one-line file. Every bun-running target gates on it via check-bun.

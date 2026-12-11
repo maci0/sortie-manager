@@ -164,6 +164,16 @@ also change this file in the same commit (enforced by
   `make fetch-vnu` destination) like `make validate`, instead of exiting
   2 unset on a clean clone. With `VNU_JAR` set or the jar present it is
   unchanged; a missing jar or java still exits 2 naming the path/tool.
+  It now also re-verifies the jar sha256 via `make check-vnu` like
+  `make validate`, instead of trusting any present file.
+- Build entry points share one timestamp base and one pinned runtime:
+  the Makefile `SOURCE_DATE_EPOCH` default is now `0` like the
+  `package.json` scripts (was the HEAD commit time, so `make` and
+  `bun run` stamped different epochs on the same tree), `tsc` runs via
+  pinned `bun` instead of its undeclared Node shebang, `buildPage`
+  pins `sourcemap: "none"`, and CI runs `make install`/`make check`/
+  `make validate` instead of `bun` directly so prerequisite gates
+  (`check-bun`/`check-deps`/`check-vnu`) cannot be skipped by drift.
 
 ### Security fixes
 
