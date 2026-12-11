@@ -108,7 +108,13 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(`/api/${path}`, { signal: timeout.signal, headers: { "content-type": "application/json" }, ...init });
+    // A bodyless GET carries no headers at all: the head preloads /api/meta with no custom
+    // headers, and a fetch bearing one cannot reuse that preload, so boot would download meta
+    // twice. Requests with a body or a mutating method keep the JSON content-type they had;
+    // a caller's own headers still replace the default, as before.
+    const method = init?.method?.toUpperCase();
+    const headers = init?.headers ?? (init?.body || method === "POST" || method === "PUT" || method === "DELETE" ? { "content-type": "application/json" } : undefined);
+    res = await fetch(`/api/${path}`, { signal: timeout.signal, ...init, ...(headers ? { headers } : {}) });
     // Anchor elapsed ages (`since`) to the server's own clock: the stamps they
     // age were minted remotely, so the browser wall clock is the wrong clock
     // whenever this device is skewed or stepped (see ServerClock in time.ts).

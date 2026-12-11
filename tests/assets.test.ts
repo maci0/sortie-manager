@@ -183,3 +183,21 @@ test("first-load bytes stay inside the wire budget", async () => {
   expect(built.html).toContain('<link rel="preload" href="./fonts/b612-latin-400-normal.woff2" as="font"');
   expect(built.html).not.toMatch(/<img[\s>]/);
 });
+
+// The head preloads /api/meta so boot's first fetch can reuse it instead of waiting on a
+// second round trip. Reuse only happens when the fetch matches the preload (URL, mode,
+// credentials, headers): a content-type on a bodyless GET makes every meta fetch a fresh
+// download and the preload pure waste. Pin the shape in the entry source: bodyless GETs
+// send no headers, while body/mutating requests still default to the JSON content type
+// the routes expect.
+test("bodyless api GETs carry no headers, so the meta preload is reused", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
+  expect(src).toContain('meta = await api<Meta>("meta")');
+  expect(src).toMatch(/init\?\.headers \?\? \(init\?\.body \|\| method === "POST"/);
+  expect(src).toContain('method === "PUT"');
+  expect(src).toContain('method === "DELETE"');
+  const { buildPage } = await import("../src/page.ts");
+  const built = await buildPage();
+  expect(built.html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="high">');
+});
