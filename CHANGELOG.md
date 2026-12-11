@@ -45,6 +45,15 @@ cut on this tree without moving these entries under that new heading.
 
 ### Changed
 
+- Clean-clone contributor gates now name the missing step: `make check`,
+  `typecheck` and `validate` refuse a tree with no `node_modules` (naming
+  `make install`) instead of dying `tsc: command not found`, and
+  `make verify`/`validate` default `VNU_JAR` to `.scratch/vnu.jar` (the
+  `make fetch-vnu` destination) instead of requiring a manual export.
+  `bun run validate` itself still exits 2 naming `VNU_JAR` when unset.
+- The topology hover tip is hidden by `display:none` (`.topo-tip[hidden]`)
+  alone instead of a redundant `aria-hidden`: VNU warns on the combination
+  with `hidden`, so `make validate` now passes with zero warnings.
 - The CSP `connect-src` is re-scoped to the port actually bound when the
   configured port is ephemeral (0): a page served from an ephemeral bind
   can open its WebSockets instead of being refused by a policy naming

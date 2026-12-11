@@ -32,8 +32,10 @@ test("doctor results announce once via the status region, not a nested live list
   expect(app).not.toContain('"aria-hidden": "true" }, "checking"');
 });
 
-test("topology tip is hidden from assistive tech; the live region carries it", () => {
-  expect(html).toContain('id="topo-tip" hidden aria-hidden="true"');
+test("topology tip is display:none while hidden (VNU-clean); the live region carries it", () => {
+  expect(html).toContain('id="topo-tip" hidden>');
+  expect(html).not.toContain('id="topo-tip" hidden aria-hidden');
+  expect(css).toContain(".topo-tip[hidden] { display: none; }");
   expect(html).toContain('id="topo-live" role="status"');
 });
 

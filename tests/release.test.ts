@@ -198,6 +198,17 @@ test("vnu.jar fetch is shared: Makefile pins the hash, CI runs make fetch-vnu", 
   expect(make).toContain("shasum -a 256 -c -");
   expect(make).toContain("check-vnu:");
   expect(make).toContain("$(VNU_SHA256)");
+  // Clean-clone defaults: `make verify`/`validate` default VNU_JAR to the
+  // fetch-vnu destination instead of failing unset, and `check`/`typecheck`/
+  // `validate` gate on node_modules instead of dying `tsc: command not found`.
+  expect(make).toContain("VNU_JAR ?= .scratch/vnu.jar\nexport VNU_JAR");
+  expect(make).toContain("check-deps:");
+  expect(make).toContain("run 'make install' first");
+  expect(make).toContain("check: check-bun check-deps");
+  expect(make).toContain("typecheck: check-bun check-deps");
+  expect(make).toContain("validate: check-bun check-deps check-vnu");
+  expect(read("README.md")).toContain(".scratch/vnu.jar");
+  expect(read("CONTRIBUTING.md")).toContain("make fetch-vnu");
 });
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {

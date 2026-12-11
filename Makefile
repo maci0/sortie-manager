@@ -9,6 +9,12 @@ export SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || echo 
 # Sole bun version source is .bun-version (bun/mise/asdf read it natively). package.json
 # packageManager must agree — tests/release.test.ts fails when they drift. No python3/jq
 # needed to read a one-line file. Every bun-running target gates on it via check-bun.
+# check-deps gates the targets that need node_modules (tsc, vendored-asset tests):
+# without it a clean clone dies as `tsc: command not found` (127) instead of naming
+# the missing install. test/test-one deliberately do not gate: most suites run on a
+# bare clone, so the single-file loop works pre-install.
+VNU_JAR ?= .scratch/vnu.jar
+export VNU_JAR
 .DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
@@ -25,17 +31,20 @@ define check_bun_recipe
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; see .tool-versions" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun check-vnu fetch-vnu install run check verify test test-one typecheck validate demo shellcheck
+.PHONY: help check-bun check-deps check-vnu fetch-vnu install run check verify test test-one typecheck validate demo shellcheck
 
 check-bun:
 	$(check_bun_recipe)
+
+check-deps:
+	@test -d node_modules/typescript || { echo "check-deps: node_modules missing (tsc not found); run 'make install' first" >&2; exit 2; }
 
 # Fail fast in verify/validate: name a missing jar or java before the test run,
 # instead of after it (validate recipe itself checks again under `bun run validate`).
 # A present jar is still hash-checked here: fetch-vnu pins it, but a hand-fetched
 # or stale $VNU_JAR must not silently validate under a different checker.
 check-vnu:
-	@test -n "$$VNU_JAR" && test -f "$$VNU_JAR" || { echo "check-vnu: set VNU_JAR to the path of vnu.jar (see README Develop; make fetch-vnu installs the pinned jar)" >&2; exit 2; }
+	@test -n "$$VNU_JAR" && test -f "$$VNU_JAR" || { echo "check-vnu: $$VNU_JAR not found (make fetch-vnu installs the pinned jar; see README Develop)" >&2; exit 2; }
 	@if command -v sha256sum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $$VNU_JAR" | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $$VNU_JAR" | shasum -a 256 -c - >/dev/null; else echo "check-vnu: sha256sum or shasum required to verify VNU_JAR" >&2; exit 2; fi || { echo "check-vnu: $$VNU_JAR does not match the pinned vnu.jar sha256 ($(VNU_SHA256)); refetch with make fetch-vnu" >&2; exit 2; }
 	@command -v java >/dev/null 2>&1 || { echo "check-vnu: java not found on PATH; install a JRE (see README Develop)" >&2; exit 2; }
 
@@ -51,7 +60,7 @@ fetch-vnu:
 	@mkdir -p "$$(dirname "$${VNU_JAR:-.scratch/vnu.jar}")"
 	@curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors "$(VNU_URL)" -o "$${VNU_JAR:-.scratch/vnu.jar}"
 	@if command -v sha256sum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $${VNU_JAR:-.scratch/vnu.jar}" | sha256sum -c -; elif command -v shasum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $${VNU_JAR:-.scratch/vnu.jar}" | shasum -a 256 -c -; else echo "fetch-vnu: sha256sum or shasum required" >&2; exit 2; fi
-	@echo "fetch-vnu: $${VNU_JAR:-.scratch/vnu.jar} verified; now: VNU_JAR=$${VNU_JAR:-.scratch/vnu.jar} make validate"
+	@echo "fetch-vnu: $${VNU_JAR:-.scratch/vnu.jar} verified; now: make validate"
 
 help:
 	@printf '%s\n' \
@@ -62,8 +71,8 @@ help:
 	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text)' \
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
-	  'make verify      make check + make validate (the full pre-commit gate; needs VNU_JAR)' \
-	  'make validate    VNU on web/index.html + web/style.css (needs VNU_JAR and java; see README Develop)' \
+	  'make verify      make check + make validate (full pre-commit gate; .scratch/vnu.jar unless VNU_JAR set)' \
+	  'make validate    VNU on web/index.html + web/style.css (.scratch/vnu.jar unless VNU_JAR set; needs java)' \
 	  'make fetch-vnu   download the pinned vnu.jar (sha256-checked) for validate' \
 	  'make shellcheck  bash -n plus shellcheck when installed'
 
@@ -73,7 +82,7 @@ install: check-bun
 run: check-bun
 	bun start
 
-check: check-bun
+check: check-bun check-deps
 	bun run check
 
 # check-vnu stays a prerequisite so a missing jar/java fails before tsc/tests
@@ -90,10 +99,10 @@ test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
 	NODE_ENV=test BUN_ENV=test bun test $(FILE)
 
-typecheck: check-bun
+typecheck: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun run typecheck
 
-validate: check-bun check-vnu
+validate: check-bun check-deps check-vnu
 	bun run validate
 
 demo: check-bun

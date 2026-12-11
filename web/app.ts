@@ -2066,7 +2066,7 @@ async function boot() {
     const rate = tokRate(i.id);
     const name = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" \u00b7 ");
     tip.textContent = name;
-    // The tip is visual hover text (aria-hidden); the live region carries the same focused machine to a screen reader (WCAG 4.1.3).
+    // The tip is visual hover text; the live region carries the same focused machine to a screen reader (WCAG 4.1.3).
     $("topo-live").textContent = name;
     const box = topoHost.getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(box.width / 2 - tip.offsetWidth / 2, box.width - tip.offsetWidth))}px`;
