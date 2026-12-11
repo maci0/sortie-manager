@@ -14,7 +14,8 @@ import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type P
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { SESSION_ID } from "./session.ts";
-import { Collector, componentsScript, type StatsData } from "./collector.ts";
+import { Collector, type StatsData } from "./collector.ts";
+import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, logLine, Registry, requestId, routeOf, withRequestId } from "./log.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";

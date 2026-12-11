@@ -295,7 +295,7 @@ bound impact, not intent.
   `x-request-id` pivots a `/metrics` anomaly, an access/error log line, and a
   sortie failure (`src/log.ts`), but WebSocket and terminal actions leave no
   such pivot.
-- Component updates are described in `src/collector.ts` (`componentsScript`)
+- Component updates are described in `src/components.ts` (`componentsScript`)
   as checksum-verified and atomic; that verification lives in
   gauntlet/microagent, not in this repo, and is not re-checked here.
 - This model's earlier passes claimed: no security headers anywhere (T12 —

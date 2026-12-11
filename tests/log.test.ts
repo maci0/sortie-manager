@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { errFields, logLine, Registry, requestId, routeOf, sshKind, statusClass } from "../src/log.ts";
+import { errFields, logLine, Registry, requestId, routeOf } from "../src/log.ts";
 
 test("logLine writes one JSON object with ts, level, msg and fields", () => {
   const lines: string[] = [];
@@ -69,15 +69,17 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf("/api/profiles/..%2Fx")).toBe("other");
 });
 
-test("statusClass buckets by hundred", () => {
-  expect(statusClass(200)).toBe("2xx");
-  expect(statusClass(404)).toBe("4xx");
-  expect(statusClass(503)).toBe("5xx");
+test("Registry buckets statuses by hundred, folding out-of-range to 0xx", () => {
+  const r = new Registry();
+  for (const s of [200, 404, 503, -5, 99, 600, 1e308, NaN]) r.observeHttp("/api/sessions", s, 0.01);
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="2xx"} 1');
+  expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="4xx"} 1');
+  expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="5xx"} 1');
   // Out-of-range statuses fold to the unknown bucket instead of minting labels like "1e+306xx" or "-1xx".
-  expect(statusClass(-5)).toBe("0xx");
-  expect(statusClass(99)).toBe("0xx");
-  expect(statusClass(600)).toBe("0xx");
-  expect(statusClass(1e308)).toBe("0xx");
+  expect(text).toContain('sortie_manager_http_requests_total{route="/api/sessions",status="0xx"} 5');
 });
 
 test("Registry renders RED counters, latency histograms and SSH series, gauge always present", () => {
@@ -121,13 +123,18 @@ test("Registry ssh outcomes stay a bounded label set: an unlisted outcome folds 
   expect(text).toContain('sortie_manager_ssh_probes_total{kind="scrape",outcome="error"} 1');
   expect(text).toContain('sortie_manager_ssh_probes_total{kind="other",outcome="error"} 1');
   expect(text).not.toContain("20261211-122115");
-  expect(sshKind("journal")).toBe("journal");
-  expect(sshKind("scrape")).toBe("scrape");
-  expect(sshKind("probe")).toBe("probe");
-  expect(sshKind("components")).toBe("components");
-  expect(sshKind("kill")).toBe("kill");
-  expect(sshKind("machine-20261211-122115")).toBe("other");
-  expect(sshKind("")).toBe("other");
+  // Every allowlisted kind keeps its own label; anything else folds to other.
+  const kinds = new Registry();
+  for (const k of ["journal", "scrape", "probe", "components", "kill", "machine-20261211-122115", ""]) {
+    kinds.sshEnd("ok", 0.1, k);
+  }
+  const kindLines: string[] = [];
+  kinds.renderInto(kindLines);
+  const kindText = kindLines.join("\n");
+  for (const k of ["journal", "scrape", "probe", "components", "kill"]) {
+    expect(kindText).toContain(`sortie_manager_ssh_probes_total{kind="${k}",outcome="ok"} 1`);
+  }
+  expect(kindText).toContain('sortie_manager_ssh_probes_total{kind="other",outcome="ok"} 2');
 });
 
 test("Registry histogram sums stay finite for NaN, negative and infinite durations", () => {
@@ -147,7 +154,6 @@ test("Registry histogram sums stay finite for NaN, negative and infinite duratio
   expect(text).toContain('sortie_manager_ssh_probes_total{kind="journal",outcome="ok"} 1');
   expect(text).not.toContain("NaN");
   expect(text).not.toContain("Infinity");
-  expect(statusClass(NaN)).toBe("0xx");
 });
 
 test("ssh in-flight splits by kind while running, and the total stays", () => {

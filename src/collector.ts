@@ -1,11 +1,10 @@
 /**
  * The telemetry Collector: one persistent `sortie ssh` stream per watched machine,
- * shared by every browser subscribed to it, plus the component-update script run over ssh.
+ * shared by every browser subscribed to it.
  * `src/server.ts` owns the WebSocket that feeds it; this module owns the stream lifecycle.
  */
 import type { Subprocess } from "bun";
 import type { Config } from "./config.ts";
-import { SESSION_ID } from "./session.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
@@ -156,20 +155,5 @@ export class Collector {
     if (this.proc) killGroup(this.proc);
     this.proc = null;
   }
-}
-
-/**
- * gauntlet and microagent both update themselves (checksum-verified, atomic rename);
- * a running gauntlet loop hot-reloads the new binary at its next review boundary.
- * Both always run; the exit status is non-zero when either failed.
- */
-export function componentsScript(id: string, check: boolean): string {
-  // Same guard as every other remote-script builder (scrapeScript, journalScript, probeScript):
-  // `id` is spliced into the shell command, so refuse anything but sortie's id format here
-  // rather than trusting every caller to have validated it first.
-  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
-  const c = check ? " --check" : "";
-  const d = `~/.sortie/${id}/bin`;
-  return `${d}/gauntlet update${c}; g=$?; ${d}/microagent update${c} && exit $g`;
 }
 

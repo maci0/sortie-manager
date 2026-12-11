@@ -45,7 +45,7 @@ export function withRequestId(res: Response, id: string): Response {
   return res;
 }
 
-export function statusClass(status: number): string {
+function statusClass(status: number): string {
   if (!Number.isFinite(status) || status < 100 || status >= 600) return "0xx";
   return `${Math.floor(status / 100)}xx`;
 }
@@ -88,7 +88,7 @@ type Histogram = { buckets: number[]; sum: number; count: number };
 // so a caller cannot mint a series per script.
 const SSH_KINDS = new Set(["journal", "scrape", "probe", "components", "kill"]);
 
-export function sshKind(kind: string): string {
+function sshKind(kind: string): string {
   return SSH_KINDS.has(kind) ? kind : "other";
 }
 
