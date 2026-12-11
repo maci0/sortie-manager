@@ -45,6 +45,7 @@
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
     <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over repo, profile, backend, branch, host and id. Press slash to jump here, Escape to clear.</span>
     <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" placeholder="Filter: repo, profile, backend, host, id   ( / )">
+    <p class="visually-hidden" id="fleet-live" role="status"></p>
     <div class="fleet-tools">
       <label>Group <select id="fleet-group">
         <option value="none">none</option>
@@ -61,7 +62,7 @@
       </select></label>
     </div>
     <div class="bulk">
-      <label><input type="checkbox" id="check-all"> <span id="bulk-count">All shown</span></label>
+      <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">All shown</span></label>
       <button type="button" id="bulk-pull" disabled title="Tick a gauntlet machine first">Pull</button>
       <button type="button" id="bulk-check" disabled title="Tick a running gauntlet machine first">Check</button>
       <button type="button" id="bulk-update" disabled title="Tick a running gauntlet machine first">Update</button>
@@ -91,7 +92,7 @@
       <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
     </div>
     <p class="status-line" id="totals-note" role="status"></p>
-    <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Home and End for the first and last, Enter or Space to select. Every machine is also in the fleet list."></div>
+    <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Home and End for the first and last, Enter or Space to select, Escape to clear the marked machine. Every machine is also in the fleet list." aria-describedby="topo-live"></div>
     <p class="topo-tip" id="topo-tip" hidden aria-hidden="true"></p>
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
   </section>

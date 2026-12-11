@@ -22,8 +22,10 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   screen.className = "desktop-screen";
   // A thumbnail is a silent preview: its tile button names it, and the stream carries no text alternative.
   // The full pane holds noVNC's keyboard-operable canvas, so it is a labelled group, never role=img (WCAG 4.1.2).
-  if (thumbnail) screen.setAttribute("aria-hidden", "true");
-  else {
+  if (thumbnail) {
+    screen.setAttribute("aria-hidden", "true");
+    screen.tabIndex = -1;
+  } else {
     screen.setAttribute("role", "group");
     screen.setAttribute("aria-label", `Desktop of machine ${id}`);
     screen.setAttribute("aria-describedby", note.id);

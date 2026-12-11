@@ -56,7 +56,7 @@ body {
 h1, h2, h3 { margin: 0; font-weight: 700; letter-spacing: 0.01em; }
 h2 { font-size: var(--step-1); }
 /* Instrument placard labels use small, spaced capitals. */
-h3, .kpi-name, .fleet-tools label, .render-mode legend, .grid th, .card h4, .scope-name {
+h3, .kpi-name, .fleet-tools label, .render-mode legend, .grid th, .card h3, .card h4, .scope-name {
   font-size: var(--step--2); font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim);
 }
 h3 { margin: 1rem 0 0.375rem; }
@@ -120,7 +120,8 @@ input, select, textarea {
 }
 input:focus, select:focus, textarea:focus { border-color: var(--cyan); }
 textarea { font-family: var(--num); font-size: var(--step--1); resize: vertical; }
-input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; }
+input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }
+input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 
 .bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem;
@@ -319,7 +320,7 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--m
   border: 1px solid var(--hair); border-radius: var(--radius-control);
   padding: 0.5rem 0.75rem; background: transparent; min-width: 0;
 }
-.card h4 { margin: 0 0 0.375rem; }
+.card h4, .dashboard .card h3 { margin: 0 0 0.375rem; }
 .card pre { margin: 0; font: var(--step--1)/1.4 var(--num); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; }
 .card .status-line { margin: 0; }
 .commits { list-style: none; margin: 0; padding: 0; max-height: 9rem; overflow: auto; font-size: var(--step--1); }
@@ -480,3 +481,6 @@ dialog label, .fleet-tools label, .render-mode label { overflow-wrap: anywhere; 
 .attach-group { display: grid; gap: 0.25rem; flex: 1 1 12rem; }
 .attach-group .hint { margin: 0; }
 .commits .sha:hover { text-decoration: underline; }
+
+.dashboard .card h3 { font-size: var(--step--2); }
+.xterm-accessibility { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -169,6 +169,15 @@ export class Dock {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
+    // Shift+Tab leaves the terminal pane (xterm turns a bare Tab into a literal tab);
+    // the pane ring shows focus has arrived here, from where one more Shift+Tab reaches the tab strip.
+    term.attachCustomKeyEventHandler((e) => {
+      if (e.type === "keydown" && e.key === "Tab" && e.shiftKey) {
+        pane.focus();
+        return false;
+      }
+      return true;
+    });
     if (this.gpu()) {
       try {
         const webgl = new WebglAddon();
@@ -252,10 +261,11 @@ export class Dock {
     t.tab.remove();
     t.pane.remove();
     this.tabs.delete(n);
-    const next = [...this.tabs.keys()].pop();
+    const keys = [...this.tabs.keys()];
+    const next = keys.pop();
     if (next === undefined) {
       this.root.classList.remove("open");
-      this.toggle.focus();
+      if (hadFocus) this.toggle.focus();
     } else {
       this.activate(next);
       if (hadFocus) this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select")?.focus();

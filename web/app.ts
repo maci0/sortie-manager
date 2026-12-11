@@ -324,11 +324,22 @@ const gpuAllowed = () => mode() === "auto" && (topo?.renderer ?? "") !== "Canvas
 /** Bumped on every mountGraphics call: a mount superseded while awaiting the GPU module must not publish over its successor. */
 let graphicsGen = 0;
 
+/** Visual-only canvases: hosts already carry the accessible name/live text, so hide the bitmaps from AT (WCAG 1.1.1). */
+function hideCanvases(host: HTMLElement) {
+  for (const c of host.querySelectorAll("canvas")) {
+    c.setAttribute("aria-hidden", "true");
+    c.setAttribute("focusable", "false");
+    c.tabIndex = -1;
+  }
+}
+
 /** Paints the topology/scope with the always-available Canvas 2D renderers. */
 function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement) {
   topo ??= new PotatoTopology(topoHost);
   scope ??= new PotatoScope(scopeHost);
   topo.onPick((id) => select(id));
+  hideCanvases(topoHost);
+  hideCanvases(scopeHost);
   $("renderer").textContent = topo.renderer;
   drawTopology();
   drawScope();
@@ -392,6 +403,8 @@ async function mountGraphics() {
       topo = newTopo;
       scope = newScope;
       topo.onPick((id) => select(id));
+      hideCanvases(topoHost);
+      hideCanvases(scopeHost);
       $("renderer").textContent = topo.renderer;
       drawTopology();
       drawScope();
@@ -622,6 +635,7 @@ function fleetRow(i: Item): HTMLLIElement {
     else syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
+  b.setAttribute("aria-label", `${shortName(i)}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}`);
   b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
   b.dataset.id = i.id;
   if (i.id === selected) b.setAttribute("aria-current", "true");
@@ -693,6 +707,7 @@ function renderFleet() {
   if (restore) (focusIsCheckbox ? restore.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]') : restore)?.focus();
   else if (focusGroup !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focusGroup)?.focus();
   syncBulk();
+  if (document.activeElement === $("fleet-filter")) $("fleet-live").textContent = `${shown.length} of ${items.length} machines shown`;
   drawTopology();
   renderDashboard();
 }
@@ -722,7 +737,7 @@ function breakdownRow(r: Breakdown, filterText: string): HTMLElement {
 }
 
 function dashCard(title: string, ...body: HTMLElement[]): HTMLElement {
-  return el("section", { className: "card" }, el("h4", {}, title), ...body);
+  return el("section", { className: "card" }, el("h3", {}, title), ...body);
 }
 
 function breakdownCard(title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k): HTMLElement {
@@ -751,7 +766,7 @@ function hideWall() {
   for (const end of wall.ends.splice(0)) end();
   wall.card?.querySelector(".wall")?.replaceChildren();
   const b = wall.card?.querySelector<HTMLButtonElement>("button");
-  if (b) { b.textContent = "Show"; b.disabled = false; b.setAttribute("aria-expanded", "false"); }
+  if (b) { b.textContent = "Show"; b.disabled = false; b.removeAttribute("aria-busy"); b.setAttribute("aria-expanded", "false"); if (b.dataset.focusKey === "wall-toggle") b.setAttribute("aria-label", "Show live desktops"); }
 }
 
 /** Live view-only desktops of the first running machines the fleet list shows. Click one to open it. */
@@ -761,15 +776,17 @@ function wallCard(): HTMLElement {
   const toggle = el("button", { type: "button" }, "Show");
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-label", "Show live desktops");
+  toggle.dataset.focusKey = "wall-toggle";
   toggle.addEventListener("click", () => {
     if (wall.ends.length) return hideWall();
     toggle.disabled = true;
+    toggle.setAttribute("aria-busy", "true");
     toggle.setAttribute("aria-label", "Connecting to live desktops");
     toggle.textContent = "Connecting";
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items.filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
     for (const i of running.slice(0, WALL_MAX)) {
-      const screen = el("div", { className: "wall-screen", "aria-hidden": "true" });
+      const screen = el("div", { className: "wall-screen", "aria-hidden": "true", tabIndex: -1 });
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
       open.setAttribute("aria-label", `Open desktop of ${shortName(i)}`);
       open.addEventListener("click", (e) => {
@@ -793,13 +810,14 @@ function wallCard(): HTMLElement {
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; tick machines or filter the fleet to choose others`));
     toggle.textContent = "Hide";
     toggle.disabled = false;
+    toggle.removeAttribute("aria-busy");
     toggle.setAttribute("aria-expanded", "true");
     toggle.setAttribute("aria-label", "Hide live desktops");
     if (!running.length) wall.ends.push(() => {});
   });
   wall.card = dashCard("Desktops", grid);
   wall.card.classList.add("wide");
-  wall.card.querySelector("h4")?.after(toggle);
+  wall.card.querySelector("h3")?.after(toggle);
   return wall.card;
 }
 
@@ -833,6 +851,9 @@ function renderDashboard() {
   refocus(dashFocus, box);
 }
 
+/** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */
+let bulking = false;
+
 function syncBulk() {
   const shown = visibleItems();
   const all = $<HTMLInputElement>("check-all");
@@ -846,22 +867,29 @@ function syncBulk() {
   const check = $<HTMLButtonElement>("bulk-check");
   const update = $<HTMLButtonElement>("bulk-update");
   const release = $<HTMLButtonElement>("bulk-release");
-  pull.disabled = gauntlet.length === 0;
-  check.disabled = runningGauntlet.length === 0;
-  update.disabled = runningGauntlet.length === 0;
-  release.disabled = ticked.length === 0;
+  pull.disabled = bulking || gauntlet.length === 0;
+  check.disabled = bulking || runningGauntlet.length === 0;
+  update.disabled = bulking || runningGauntlet.length === 0;
+  release.disabled = bulking || ticked.length === 0;
   release.title = ticked.length ? "" : "Tick machines first";
 }
 
-/** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */
-let bulking = false;
-
 /** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
+const BULK_BTN: Record<string, string> = { pull: "bulk-pull", release: "bulk-release", check: "bulk-check", update: "bulk-update" };
+
 async function bulk(verb: "pull" | "release" | "check" | "update") {
   if (bulking) return;
   bulking = true;
+  const btn = $(BULK_BTN[verb]!);
+  btn.setAttribute("aria-busy", "true");
+  btn.setAttribute("disabled", "");
   // finally below clears the guard on every exit, including a cancelled confirm.
-  try { return await bulkOnce(verb); } finally { bulking = false; }
+  try { return await bulkOnce(verb); } finally {
+    bulking = false;
+    btn.removeAttribute("aria-busy");
+    btn.removeAttribute("disabled");
+    syncBulk();
+  }
 }
 
 async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
@@ -1167,11 +1195,17 @@ async function endProcess(pid: number, comm: string) {
   if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) return;
   // The confirm awaited: if the user switched machines meanwhile, the kill must not land on the new one.
   if (selected !== i.id) return;
+  const btn = document.querySelector<HTMLElement>(`[data-focus-key="end-${pid}"]`);
+  btn?.setAttribute("aria-busy", "true");
+  btn?.setAttribute("disabled", "");
   try {
     await api(`sessions/${i.id}/kill`, { method: "POST", body: JSON.stringify({ pid }) });
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
     setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${errMessage(e)}`, "bad");
+  } finally {
+    btn?.removeAttribute("aria-busy");
+    btn?.removeAttribute("disabled");
   }
 }
 
@@ -1585,12 +1619,14 @@ async function launch(f: HTMLFormElement) {
   const go = $<HTMLButtonElement>("launch-go");
   const label = go.textContent;
   go.disabled = true;
+  go.setAttribute("aria-busy", "true");
   go.textContent = "Launching";
   try {
     await launchOnce(f);
   } finally {
     launching = false;
     go.disabled = false;
+    go.removeAttribute("aria-busy");
     go.textContent = label;
   }
 }
@@ -1907,6 +1943,12 @@ async function boot() {
       const ids = [...layoutOf(lastGraph, topoHost.getBoundingClientRect().width, topoHost.getBoundingClientRect().height).machines.keys()];
       const id = e.key === "Home" ? ids[0] : ids[ids.length - 1];
       if (id) { topoFocus = id; topo?.onFocus?.(id); topoName(id); }
+    } else if (e.key === "Escape" && topoFocus) {
+      e.preventDefault();
+      topoFocus = null;
+      topo?.onFocus?.(null);
+      $("topo-tip").hidden = true;
+      $("topo-live").textContent = "";
     }
   });
   topoHost.addEventListener("focusout", () => { topoFocus = null; topo?.onFocus?.(null); $("topo-tip").hidden = true; $("topo-live").textContent = ""; });

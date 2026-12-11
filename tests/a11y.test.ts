@@ -42,6 +42,21 @@ test("topology keyboard: arrows, Home/End, Enter and Space select", () => {
   expect(app).toContain('e.key === " "');
   expect(html).toContain("Home and End");
   expect(html).toContain("Enter or Space");
+  expect(html).toContain("Escape to clear");
+  expect(app).toContain('e.key === "Escape" && topoFocus');
+});
+
+test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit", () => {
+  expect(app).toContain('el("h3", {}, title)');
+  expect(app).not.toContain('el("h4", {}, title)');
+  expect(app).toContain("hideCanvases");
+  expect(app).toContain('setAttribute("aria-hidden", "true")');
+  expect(app).toContain('aria-busy');
+  expect(term).toContain("attachCustomKeyEventHandler");
+  expect(html).toContain('id="fleet-live"');
+  expect(html).toContain('aria-describedby="bulk-hint"');
+  expect(app).toContain("setAttribute(\"aria-label\"");
+  expect(term).toContain("if (hadFocus) this.toggle.focus()");
 });
 
 test("rebuilt panels restore detached focus by data-focus-key", () => {
@@ -136,7 +151,9 @@ test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () =
 
 test("targets, disabled legibility, reflow and forced-colors rules are present", () => {
   expect(css).toContain("min-height: 1.5rem; min-width: 1.5rem;");
-  expect(css).toContain("input[type=\"checkbox\"], input[type=\"radio\"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; }");
+  expect(css).toContain("input[type=\"checkbox\"], input[type=\"radio\"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }");
+  expect(css).toContain("input[type=\"checkbox\"]:indeterminate { accent-color: var(--amber); }");
+  expect(css).toContain(".xterm-accessibility {");
   expect(css).toContain("button:disabled { opacity: 0.55;");
   expect(css).toContain(".tab .close { border: 1px solid var(--rule);");
   expect(css).toContain(".grid .close { border: 1px solid var(--rule);");
