@@ -44,6 +44,8 @@ export class Collector {
   private retry: Timer | null = null;
   /** Stall watchdog for `this.proc`: armed on spawn, re-armed on each parsed sample, cleared on stop/exit. */
   private stall: Timer | null = null;
+  /** Which stream's watchdog `this.stall` is: a superseded stream's exit path must not clear (or fire through) its successor's timer. */
+  private stallProc: Subprocess<"ignore", "pipe", "pipe"> | null = null;
   private stopped = false;
   // Consecutive failures since the stream last went healthy, so a flapping machine reads as
   // attempt N in the log instead of N identical "telemetry stream ended" lines. Reset on the
@@ -52,10 +54,10 @@ export class Collector {
   private slots = 0;
   private readonly cfg: Config;
   private readonly onRelease: ((c: Collector) => void) | null;
-  readonly id: string;
   // Declared here, not as a parameter property: parameter properties are not erasable
   // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.
   private readonly metrics?: { streamStart(kind: string): void; streamEnd(kind: string, outcome: string): void } | undefined;
+  readonly id: string;
 
   constructor(
     cfg: Config,
@@ -151,8 +153,9 @@ export class Collector {
     let stalled = false;
     const armStall = () => {
       if (this.stall) clearTimeout(this.stall);
+      this.stallProc = proc;
       this.stall = setTimeout(() => {
-        this.stall = null;
+        if (this.stallProc === proc) this.stall = null;
         if (this.proc !== proc || this.stopped) return;
         stalled = true;
         logLine("error", "telemetry stream stalled", { id: this.id, attempt: this.failures + 1, stallMs: this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS) }, undefined, this.cfg.now ?? (() => Date.now()));
@@ -173,7 +176,7 @@ export class Collector {
       let buf = "";
       try {
         for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream("utf-8"))) {
-          if (this.proc !== proc) return; // superseded or stopped: a stale stream must not overwrite fresh state
+          if (this.proc !== proc) break; // superseded or stopped: fall through to the exit path so this stream's exit is still counted, but never write fresh state
           const { frames, rest } = splitFrames(buf + chunk);
           // A stream that never frames (a login banner, a hung ssh) must not buffer without bound.
           buf = rest.length > FRAME_TAIL_KEEP ? tailChars(rest, FRAME_TAIL_KEEP) : rest;
@@ -183,7 +186,7 @@ export class Collector {
             // supersedes this proc mid-chunk: a stale frame must not resurrect cleared
             // state or replay into the new stream's senders. The chunk-top check alone
             // cannot see a stop that happens between frames of one chunk.
-            if (this.proc !== proc) return;
+            if (this.proc !== proc) break;
             const info = parseInfo(f);
             if (info) {
               this.info = info;
@@ -204,9 +207,12 @@ export class Collector {
         if (this.proc === proc) logLine("error", "telemetry stream read failed", { id: this.id, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
       }
       const code = await proc.exited;
-      if (this.stall) {
-        clearTimeout(this.stall);
+      // Only this stream's own watchdog is cleared here: a successor's (stop()+start()
+      // while this proc exited) must keep its stall bound.
+      if (this.stallProc === proc) {
+        if (this.stall) clearTimeout(this.stall);
         this.stall = null;
+        this.stallProc = null;
       }
       // This stream started the gauge (streamStart above), so this exit is the one place
       // that ends it — on the stopped/superseded returns too, not only on the live-error
@@ -252,6 +258,7 @@ export class Collector {
     this.dropSlot();
     if (this.stall) clearTimeout(this.stall);
     this.stall = null;
+    this.stallProc = null;
     if (this.proc) killGroup(this.proc);
     this.proc = null;
   }

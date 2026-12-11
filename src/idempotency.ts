@@ -75,7 +75,11 @@ export class DedupLedger<T> {
     if (hit) {
       // A claim stands for an operation running outside this ledger (a spawned process):
       // joining it would replay a placeholder, so a duplicate reports a conflict instead.
-      if (hit.claim) return { kind: "mismatch" };
+      // Exception: an expired claim (past TTL, kept only because prune() spares unsettled
+      // claims) must not swallow a fresh run as a replay: reporting it would hand the
+      // duplicate the operation's outcome without the operation ever running.
+      if (hit.claim && t - hit.at < this.ttlMs) return { kind: "mismatch" };
+      if (hit.claim) this.entries.delete(key);
       if (hit.hash !== hash) return { kind: "mismatch" };
       return { kind: "ran", value: await hit.promise };
     }

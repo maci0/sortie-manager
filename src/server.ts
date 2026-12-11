@@ -758,29 +758,39 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   let pageHtmlCache: string | null = null;
   let pageHtmlBytes: Uint8Array | null = null;
+  let pageHtmlPromise: Promise<string> | null = null;
   async function pageHtml(): Promise<string> {
     if (pageHtmlCache !== null) return pageHtmlCache;
-    // Bundle HTML references chunks relatively ("./chunk-x.js"); the page is served at "/", so make them absolute.
-    // In source the font preloads carry "./" hrefs Bun cannot bundle (it would resolve them at
-    // build time); rewriting them here keeps them on the critical path without a build-time file.
-    // Font preloads arrive already canonical (`./fonts/b612-…` joined to `fonts/<file>` by
-    // buildPage's rename); the chunk rewrites above keep every other reference absolute.
-    pageHtmlCache = (await bundle()).html
-      .replaceAll('href="./chunk-', 'href="/chunk-')
-      .replaceAll('src="./chunk-', 'src="/chunk-')
-      .replaceAll('href="./fonts/', 'href="/fonts/')
-      .replaceAll('href="./b612-', 'href="/b612-');
-    // Modulepreload the entry beside its script tag: the browser queues it at script
-    // priority for the same fetch. Without it, discovery waits for the HTML parse to
-    // reach the script tag (after CSS + font preloads). The hashed name comes from the
-    // rewritten document itself, so it cannot drift from the served chunk.
-    const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(pageHtmlCache)?.[1];
-    if (entryChunk) {
-      const tag = `<link rel="modulepreload" href="/${entryChunk}">`;
-      pageHtmlCache = pageHtmlCache.replace(/<script type="module"[^>]*>/, `${tag}$&`);
-    }
-    pageHtmlBytes = new TextEncoder().encode(pageHtmlCache);
-    return pageHtmlCache;
+    // Concurrent first requests share one build+rewrite: the promise is claimed
+    // before the first await, so a second caller cannot rewrite pageHtmlCache from
+    // under the first's return of `pageHtmlCache` (which would serve a torn read
+    // of the modulepreload insertion) or double-encode pageHtmlBytes.
+    if (pageHtmlPromise) return pageHtmlPromise;
+    const build = (async (): Promise<string> => {
+      // Bundle HTML references chunks relatively ("./chunk-x.js"); the page is served at "/", so make them absolute.
+      const built = await bundle();
+      pageHtmlCache = built.html
+        .replaceAll('href="./chunk-', 'href="/chunk-')
+        .replaceAll('src="./chunk-', 'src="/chunk-')
+        .replaceAll('href="./fonts/', 'href="/fonts/')
+        .replaceAll('href="./b612-', 'href="/b612-');
+      // Modulepreload the entry beside its script tag: the browser queues it at script
+      // priority for the same fetch. Without it, discovery waits for the HTML parse to
+      // reach the script tag (after CSS + font preloads). The hashed name comes from the
+      // rewritten document itself, so it cannot drift from the served chunk.
+      const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(pageHtmlCache)?.[1];
+      if (entryChunk) {
+        const tag = `<link rel="modulepreload" href="/${entryChunk}">`;
+        pageHtmlCache = pageHtmlCache.replace(/<script type="module"[^>]*>/, `${tag}$&`);
+      }
+      pageHtmlBytes = new TextEncoder().encode(pageHtmlCache);
+      return pageHtmlCache;
+    })();
+    pageHtmlPromise = build;
+    void build.catch(() => {
+      if (pageHtmlPromise === build) pageHtmlPromise = null;
+    });
+    return build;
   }
 
   const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
@@ -1014,11 +1024,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const bundle = (): Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }> => {
     // A failed build must not be cached forever: drop the rejected promise so the next
     // request retries (a transient Bun.build failure would otherwise brick the page
-    // until restart, with the error logged only on the first request).
-    bundlePromise ??= buildPage().catch((e: unknown) => {
-      bundlePromise = null;
-      throw e;
-    });
+    // until restart, with the error logged only on the first request). The drop is
+    // identity-checked: a first build that fails late, after bundlePromise was already
+    // replaced by a retry's build, must not clear the retry's promise.
+    if (!bundlePromise) {
+      let buildingPromise!: Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }>;
+      buildingPromise = buildPage().catch((e: unknown) => {
+        if (bundlePromise === buildingPromise) bundlePromise = null;
+        throw e;
+      });
+      bundlePromise = buildingPromise;
+    }
     return bundlePromise;
   };
   const server = Bun.serve<WSData>({

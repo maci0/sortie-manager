@@ -24,6 +24,23 @@ function pathOf(dir: string, name: string): string {
   return join(dir, name + EXT);
 }
 
+// Per-path tail promise: saves/deletes of one profile serialize (one chain per
+// path, dropped when idle), while different names still run in parallel. A
+// save's write+rename and a delete's stat+rm must not interleave: an in-flight
+// save renaming after a delete's ENOENT return resurrects the profile the
+// delete just reported gone.
+const profileChains = new Map<string, Promise<unknown>>();
+function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = profileChains.get(key) ?? Promise.resolve();
+  const run = prev.catch(() => {}).then(fn);
+  const tail = run.catch(() => {});
+  profileChains.set(key, tail);
+  void tail.then(() => {
+    if (profileChains.get(key) === tail) profileChains.delete(key);
+  });
+  return run;
+}
+
 export async function listProfiles(dir: string): Promise<CustomProfile[]> {
   let names: string[];
   try {
@@ -79,6 +96,11 @@ export async function listProfiles(dir: string): Promise<CustomProfile[]> {
 
 export async function saveProfile(dir: string, name: string, script: unknown): Promise<CustomProfile> {
   const path = pathOf(dir, name);
+  return serialize(path, () => saveProfileLocked(dir, name, script));
+}
+
+async function saveProfileLocked(dir: string, name: string, script: unknown): Promise<CustomProfile> {
+  const path = pathOf(dir, name);
   if (typeof script !== "string") throw new ProfileError("script must be text");
   // A leading U+FEFF (a BOM in the source text) fails this check: it is not "#!" at byte 0.
   if (!script.startsWith("#!")) throw new ProfileError("script must start with a #! line (sortie runs it directly)");
@@ -104,6 +126,11 @@ export async function saveProfile(dir: string, name: string, script: unknown): P
 }
 
 export async function deleteProfile(dir: string, name: string): Promise<void> {
+  const path = pathOf(dir, name);
+  return serialize(path, () => deleteProfileLocked(dir, name));
+}
+
+async function deleteProfileLocked(dir: string, name: string): Promise<void> {
   const path = pathOf(dir, name);
   // A non-file squatting on the profile path (a directory named `demo.sh` in a profiles dir
   // the operator or another tool populated) is not a profile this call may remove: report it
