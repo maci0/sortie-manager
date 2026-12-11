@@ -680,6 +680,47 @@ test("doctor answers a failed-check report instead of an error envelope", async 
   expect(await r.json()).toEqual({ ok: false, checks: [{ name: "disk", status: "fail", message: "low space" }] });
 });
 
+test("doctor report and launch-copy failures mask credential-shaped values like every other remote tail", async () => {
+  // A sortie wrapper whose doctor report and launch error both carry a credential flag: the
+  // page must see [redacted], never the value (the fromSortie envelope already masked its own).
+  const dir = join(import.meta.dir, "..", ".scratch", "doctor-redact-home");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const wrapper = join(dir, "sortie");
+  const secret = "--auth-token hunter2supersecret";
+  writeFileSync(
+    wrapper,
+    `#!/bin/sh\nif [ "$3" = doctor ]; then printf '%s\\n' '{"ok":false,"checks":[{"name":"disk","status":"fail","message":"${secret}"}]}'; exit 1; fi\nif [ "$3" = run ]; then printf '%s\\n' '{"error":{"kind":"internal","message":"${secret}"}}' >&2; exit 1; fi\nexec "${fake}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const docCfg = { ...cfg, port: 0, sortie: wrapper };
+  const docProbe = startServer(docCfg, parseSchema(schemaDoc.data), token);
+  const docPort = docProbe.port;
+  if (docPort === undefined) throw new Error("doctor redact test server has no port");
+  await docProbe.stop(true);
+  const docServer = startServer({ ...docCfg, port: docPort }, parseSchema(schemaDoc.data), token);
+  const docBase = `http://127.0.0.1:${docPort}`;
+  try {
+    const doc = await fetch(`${docBase}/api/doctor?backend=grok`, { headers: authed });
+    expect(doc.status).toBe(200);
+    const docBody = (await doc.text()) as string;
+    expect(docBody).not.toContain("hunter2supersecret");
+    expect(docBody).toContain("--auth-token [redacted]");
+    const launch = await fetch(`${docBase}/api/launch`, {
+      method: "POST",
+      headers: { ...authed, origin: docBase, "content-type": "application/json" },
+      body: JSON.stringify({ spec: { dir: import.meta.dir, profile: "shell" }, count: 1 }),
+    });
+    expect(launch.status).toBe(200);
+    const launchBody = (await launch.text()) as string;
+    expect(launchBody).not.toContain("hunter2supersecret");
+    expect(launchBody).toContain("--auth-token [redacted]");
+  } finally {
+    await docServer.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("denied /api and bad-Host /metrics replies still carry x-request-id and count in RED", async () => {
   const count4xx = () => {
     const lines: string[] = [];

@@ -23,6 +23,11 @@ also change this file in the same commit (enforced by
 `tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
 - [Internal] Minimalism pass: one shared Prometheus label escaper (`src/promlabel.ts`) for the self-metrics and fleet-page writers, and `age()` computes `since()` once.
 
+### Fixed
+
+- Doctor reports and launch-copy failures now mask credential-shaped values (`src/sortie.ts` `cleanDoctorReport`/`cleanLaunchResult`, applied in `src/server.ts`): these two reachable stdout/stderr payloads were the last display paths returned unredacted while the `fromSortie` envelope, probe tails, logs and metrics labels already masked them (`src/redact.ts`). A `sortie doctor` check message or a launch failure naming a credential flag handed its value to the page verbatim; both now read `[redacted]` like every other remote tail. The desktop stream's close reason takes the same mask.
+- Document and API responses gain `Cross-Origin-Opener-Policy: same-origin` and a denying `Permissions-Policy` (camera/microphone/geolocation/payment) alongside the existing CSP/nosniff/frame headers (`securityHeaders` in `src/server.ts`): the page never uses those features or an opener link, so the grants are removed without behavior change.
+
 ### Breaking changes
 
 - **Unknown perf samples are refused instead of relabelled, and unreached

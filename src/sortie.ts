@@ -1,6 +1,7 @@
 import { monoClock, wallClock, type Config } from "./config.ts";
 import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
 import { currentRegistry, currentRequestId, logLine, type LogField } from "./log.ts";
+import { redact } from "./redact.ts";
 import { headChars, replaceLoneSurrogates, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
@@ -171,6 +172,25 @@ export function cleanLoneSurrogates(v: unknown): unknown {
     return out;
   }
   return v;
+}
+
+/** `cleanLoneSurrogates` plus credential redaction, for a `sortie doctor` report: its check messages are remote text like every other displayed tail, so a credential-shaped value there is masked the same way (the `r.ok` report included: both take this path). */
+export function cleanDoctorReport(v: unknown): unknown {
+  if (typeof v === "string") return redact(replaceLoneSurrogates(v));
+  if (Array.isArray(v)) return v.map(cleanDoctorReport);
+  if (typeof v === "object" && v !== null) {
+    const out: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v)) {
+      out[replaceLoneSurrogates(k)] = cleanDoctorReport(val);
+    }
+    return out;
+  }
+  return v;
+}
+
+/** One launch-copy result as served: a failure's `message` is sortie/remote stderr, masked like the `fromSortie` envelope; a success's `data` keeps its shape (ids/cwd only, not error text). */
+export function cleanLaunchResult(r: SortieResult): SortieResult {
+  return r.ok ? r : { ...r, message: redact(r.message) };
 }
 
 function enumOf(doc: SchemaDoc, command: string, name: string): string[] {

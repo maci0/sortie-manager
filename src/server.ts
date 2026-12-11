@@ -14,7 +14,7 @@ import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
-import { cleanLoneSurrogates, parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
+import { cleanDoctorReport, cleanLaunchResult, parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
@@ -113,17 +113,18 @@ function cspFor(port: number): string {
   const wsHosts = [`ws://127.0.0.1:${port}`, `ws://localhost:${port}`, `ws://[::1]:${port}`].join(" ");
   return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
-/** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. */
+/** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. `cross-origin-opener-policy` severs a window.opener link from an opened page; `permissions-policy` denies camera/mic/geolocation/payment features this page never uses. */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
   return {
     "content-security-policy": cspFor(port),
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
+    "cross-origin-opener-policy": "same-origin",
     // No feature beyond the page's own (fullscreen for the desktop view, clipboard/system
     // calls it already makes from the operator's click) is granted to any framed embedding or
     // future page code path the headers travel with; `*` would name camera/mic/geo/etc. defaults.
-    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=()",
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=()"
   };
 }
 /**
@@ -951,10 +952,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // The report is redacted like every other displayed remote line (probes, journal, scrape,
       // /metrics): a failed check's message can carry a credential the checker printed, and
       // `json(r.data)`/`fromSortie` redaction does not cover this parsed-stdout path.
-      if (r.ok) return json(redactDeep(r.data));
+      // `cleanDoctorReport` is `cleanLoneSurrogates` plus credential redaction over every
+      // value string, and `redactDeep` around it also redacts keys; both exits take the
+      // composition (double redaction is idempotent by design in `redact.ts`). The `r.ok`
+      // data was already surrogate-cleaned inside `sortieJSON`, and re-cleaning is idempotent.
+      if (r.ok) return json(redactDeep(cleanDoctorReport(r.data)));
       if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
         try {
-          return json(redactDeep(cleanLoneSurrogates(JSON.parse(r.stdout) as unknown)));
+          return json(redactDeep(cleanDoctorReport(JSON.parse(r.stdout) as unknown)));
         } catch (e) {
           // No report on stdout: fall through to the error envelope, naming why
           // the printed report was unusable instead of discarding it silently.
@@ -976,7 +981,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // after it settles is a deliberate new launch and runs again.
       const key = idempotencyKey(req.headers);
       const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
-      const runCopies = async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count) });
+      const runCopies = async () => JSON.stringify({ results: (await launchCopies(cfg, argv, cwd, count)).map(cleanLaunchResult) });
       const done = key ? await launches.once(key, hash, runCopies) : await launches.coalesce(`launch:${hash}`, hash, runCopies);
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
       lsBust();
@@ -1421,7 +1426,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             try { vnc.stdin.end(); } catch { /* already closed */ }
             const last = lastLines(stderr, 1);
             logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: tailChars(last, 500) || null }, undefined, ts);
-            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(redact(last), CLOSE_REASON_MAX) || "desktop stream ended");
           })();
           return;
         }

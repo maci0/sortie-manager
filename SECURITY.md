@@ -4,9 +4,10 @@ sortie-manager is a single-operator, loopback-only web app. It binds
 `127.0.0.1` only, requires a per-start session token for `/api/*`, `/ws/*`,
 `/novnc/*`, and the app shell (`/` and its chunks), and checks Host on every
 route (and Origin for writes and WebSockets). Document/API replies carry a
-Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY`, and
-`Referrer-Policy: no-referrer`. `GET /metrics` requires no cookie (Host check
-only) and serves only this process's own `sortie_manager_*` series; the fleet
+Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY`,
+`Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
+and a denying `Permissions-Policy` (camera/microphone/geolocation/payment).
+`GET /metrics` requires no cookie (Host check only) and serves only this process's own `sortie_manager_*` series; the fleet
 page (machine/repo labels, token counts) requires the session cookie.
 See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the
 risk-ranked model, entry points, and known gaps; this file makes no claim
