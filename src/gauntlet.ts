@@ -51,7 +51,7 @@ type Event = {
 };
 
 export type RunStats = {
-  /** null when the machine has no gauntlet journal yet. */
+  /** Null when the machine has no gauntlet journal yet. */
   started: string | null;
   reviews: number;
   ok: number;
@@ -78,7 +78,7 @@ function count(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0;
 }
 
-/** null when the probe answered no frame. */
+/** Null when the probe answered no frame. */
 export function parseJournal(output: string): RunStats | { error: string } | null {
   const s = splitFrames(output).frames[0];
   if (!s) return null;

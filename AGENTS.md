@@ -25,6 +25,9 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 - `src/session.ts`: `SESSION_ID` (sortie session-id shape); `src/frames.ts`: `@@name`/`@@end` framing (`splitFrames`, `Sections`).
 - `src/spawn.ts`: `GROUP_SPAWN`, bounded output collection, process-group kill.
 - `src/stats.ts`: telemetry collector script, `/proc` parser, rates.
+- `src/collector.ts`: persistent per-machine telemetry stream (`Collector`) shared by subscribers, plus `componentsScript` (gauntlet/microagent update check).
+- `src/assets.ts`: encoded page-asset cache (`assetResponse`) and cache-control constants.
+- `src/idempotency.ts`: `DedupLedger` for launch and component-update dedup (`validIdempotencyKey`, `idempotencyKey`).
 - `src/probes.ts`: per-profile probe scripts and cards.
 - `src/gauntlet.ts`: gauntlet journal script, per-machine stats, fleet totals (served at `/api/gauntlet` by `server.ts`).
 - `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge, live token rate.
@@ -35,13 +38,13 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 - `src/log.ts`: structured stderr log lines, request-id minting, and this process's Prometheus series (`sortie_manager_http_*`, `sortie_manager_ssh_*` on `/metrics`).
 - `src/text.ts`: grapheme-safe tails/heads, UTF-8 byte truncation, lone-surrogate handling; use it for any cut of remote or user text.
 - `src/time.ts`: strict instant parsing (`parseInstantMs`); browser twin `web/time.ts` — `web/` never imports `src/`.
-- `web/app.ts`: page logic. `web/presets.ts`: launch presets. `web/term.ts`: terminal/desktop tab dock. `web/desktop.ts`: noVNC view. `web/alerts.ts`: fleet-change diff, toasts, notifications, title count. `web/dashboard.ts`: start-page `breakdown`. `web/distro.ts`: OS marks. `web/viz/`: `model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D.
+- `web/app.ts`: page logic. `web/presets.ts`: launch presets. `web/term.ts`: terminal/desktop tab dock. `web/desktop.ts`: noVNC view. `web/alerts.ts`: fleet-change diff, toasts, notifications, title count. `web/dashboard.ts`: start-page `breakdown`. `web/distro.ts`: OS marks. `web/gauntlet.ts`: `/api/gauntlet` wire shapes the page reads (browser copy of `src/gauntlet.ts` `RunStats`/`FleetStats`). `web/viz/`: `model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D.
 
 ## Invariants
 
 - Missing telemetry is `null` end to end (`src/stats.ts`) and `n/a` on screen (`web/app.ts`). Never coerce missing to zero.
 - A visual change lands in both renderers: `TopologyView` and `ScopeView` (`web/viz/model.ts`) implemented by `gpu.ts` and `potato.ts`.
-- Remote paths follow sortie's layout under `~/.sortie/<id>/`: `run.log` and `exit-code` named in `src/probes.ts`, `bin/` in `componentsScript` (`src/server.ts`), `env` read by `src/metrics.ts` and `src/gauntlet.ts`. Grep `~/.sortie/` before assuming.
+- Remote paths follow sortie's layout under `~/.sortie/<id>/`: `run.log` and `exit-code` named in `src/probes.ts`, `bin/` in `componentsScript` (`src/collector.ts`), `env` read by `src/metrics.ts` and `src/gauntlet.ts`. Grep `~/.sortie/` before assuming.
 - Failed probes are answers for the caller, not cache entries: `journal`, `scrape` and `lsCached` in `src/server.ts` evict failures instead of holding them for the TTL, and `sshProbe` never rejects. One dead machine must not poison a fleet answer.
 - Per-server state lives in `startServer` (metrics `Registry`, encoded-asset cache); the module-level `registry` export only mirrors the latest server for tests. Do not move shared mutable state back to module scope.
 

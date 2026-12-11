@@ -12,7 +12,7 @@ const MAX_INTERVAL_S = 60;
  * The whole SORTIE_MANAGER_* prefix is stripped, not a name list: a variable
  * added to loadConfig later must not leak to terminals by omission. No session
  * token is stamped: a terminal is a shell reading `env`/`printenv` anyway, so
- * the cookie secret must never be readable from inside one — a terminal child
+ * the cookie secret must never be readable from inside one. A terminal child
  * reaching a remote machine must not carry a fleet-wide credential its
  * workload can read from its own environment or `/proc/<pid>/environ`.
  * XDG_CONFIG_HOME goes too: it only relocates this manager's profiles dir.
@@ -28,7 +28,7 @@ export function sessionEnv(env: Record<string, string | undefined>): Record<stri
 
 export type Config = {
   port: number;
-  /** sortie executable, a PATH name or an absolute path. */
+  /** Sortie executable, a PATH name or an absolute path. */
   sortie: string;
   /** Seconds between telemetry samples on each watched machine. */
   intervalS: number;

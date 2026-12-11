@@ -4,7 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { showDesktop } from "./desktop.ts";
 import { COLORS } from "./viz/model.ts";
 
-/** xterm's stylesheet, loaded with this chunk so the first paint does not pay for it. */
+/** Xterm's stylesheet, loaded with this chunk so the first paint does not pay for it. */
 let xtermCssLoaded = false;
 function loadXtermCss(): void {
   if (xtermCssLoaded || document.querySelector('link[href$="xterm.css"]')) return;
@@ -40,7 +40,7 @@ export class Dock {
     private readonly panes: HTMLElement,
     /** Folds the open tabs down to their tab strip. */
     private readonly toggle: HTMLButtonElement,
-    /** false in potato mode: terminals use xterm's DOM renderer. */
+    /** False in potato mode: terminals use xterm's DOM renderer. */
     private readonly gpu: () => boolean,
   ) {
     loadXtermCss();

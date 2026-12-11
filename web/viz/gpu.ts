@@ -263,7 +263,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   };
 }
 
-/** u runs 0..1 along the ribbon; shaders read it as uv.x. */
+/** `u` runs 0..1 along the ribbon; shaders read it as `uv.x`. */
 type TracePoint = { x: number; y: number; u: number };
 
 function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {

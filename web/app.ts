@@ -114,7 +114,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-/** localStorage throws (private mode, quota); a remembered value is a convenience, never a reason to break the page. */
+/** `localStorage` throws (private mode, quota); a remembered value is a convenience, never a reason to break the page. */
 function storeGet(k: string): string | null {
   try {
     return localStorage.getItem(k);
@@ -498,7 +498,7 @@ function queried(): Item[] {
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
   // By instant, not by string: offsets and fractional seconds make lexicographic order differ
-  // from chronological order (e.g. `12:21:15.500Z` sorts before `12:21:15Z` as text).
+  // from chronological order (for example, `12:21:15.500Z` sorts before `12:21:15Z` as text).
   created: (a, b) => compareCreated(b.created, a.created),
   name: (a, b) => shortName(a).localeCompare(shortName(b)) || a.id.localeCompare(b.id),
   state: (a, b) => lampRank(a) - lampRank(b) || compareCreated(b.created, a.created),

@@ -36,7 +36,7 @@ const PIPE_GRACE_MS = 1_000;
  * A child can exit while a grandchild (the ssh under `sortie ssh`) still holds its
  * pipes, and the pipes then stay open until that grandchild exits: the collect waits
  * only a short grace for them, then kills the child's whole process group (the child
- * runs detached, its own group leader) and settles with what was read — the group
+ * runs detached, its own group leader) and settles with what was read. The group
  * kill closes the pipes, and anything still arriving in that window is kept.
  * `timeoutMs` bounds the whole run the same way: at the deadline the group is killed
  * and the collect settles once the child has exited, or on the same grace.

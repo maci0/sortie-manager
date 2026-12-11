@@ -2,7 +2,7 @@
 
 export type Lamp = "running" | "caution" | "failed" | "idle";
 
-/** sortie machine states (backend.Status) to lamp colours. */
+/** Sortie machine states (backend.Status) to lamp colours. */
 export function lampOf(machine: string): Lamp {
   switch (machine) {
     case "running":
@@ -295,7 +295,7 @@ export interface TopologyView {
 
 export interface ScopeView {
   readonly renderer: string;
-  /** rows: one element per chart, in `charts` order; the view draws inside their boxes. */
+  /** Rows: one element per chart, in `charts` order; the view draws inside their boxes. */
   render(charts: Chart[], rows: HTMLElement[]): void;
   dispose(): void;
 }

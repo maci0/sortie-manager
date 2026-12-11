@@ -5,7 +5,7 @@
  */
 
 export type RunStats = {
-  /** null when the machine has no gauntlet journal yet. */
+  /** Null when the machine has no gauntlet journal yet. */
   started: string | null;
   reviews: number;
   ok: number;

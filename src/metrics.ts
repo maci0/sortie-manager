@@ -5,11 +5,11 @@
 import { SESSION_ID } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
-/** gauntlet's scrape port when the run's env file sets none (the OpenTelemetry Prometheus exporter default). */
+/** Gauntlet's scrape port when the run's env file sets none (the OpenTelemetry Prometheus exporter default). */
 const GAUNTLET_METRICS_PORT = 9464;
 /** Per-machine page limit. Oversized responses fail the scrape. */
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
-/** curl deadline for loopback requests, in seconds. */
+/** Curl deadline for loopback requests, in seconds. */
 const SCRAPE_TIMEOUT_S = 5;
 
 /**

@@ -26,15 +26,15 @@ Add a test as a new `tests/<name>.test.ts` file next to the code it covers;
 
 ## Before committing
 
-Run the full gate — the same commands CI-equivalent local checks use:
+Run the full gate (`make verify`: `make check` plus VNU validate):
 
 ```sh
 make verify   # make check + VNU validate (needs VNU_JAR and a JRE; see README Develop)
 ```
 
 `make check` alone (tsc + all tests + `bash -n` on the shell scripts) is the
-minimum. `validate` exits 2 naming `VNU_JAR` when it is unset — set it (see
-README Develop) rather than skipping the gate silently. Never weaken a gate to
+minimum. `validate` exits 2 naming `VNU_JAR` when it is unset. Set it (see
+README Develop). Never skip the gate silently, and never weaken a gate to
 pass it.
 
 Layout, security rules and invariants: [AGENTS.md](AGENTS.md). Runtime
