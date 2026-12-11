@@ -79,6 +79,10 @@ cut on this tree without moving these entries under that new heading.
 
 - Login throttling and port-scoped CSP above; spaced-credential redaction
   above.
+- Installs no longer trust Bun's built-in lifecycle-script allowlist
+  (`trustedDependencies: []` in `package.json`, recorded in `bun.lock`), the
+  registry is pinned in-tree (`bunfig.toml`), and `bun run check` now runs
+  `bun audit`. No dependency versions changed.
 
 ## [0.4.0] - 2026-12-11
 

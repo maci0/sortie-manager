@@ -178,6 +178,23 @@ test("bun pins agree: .bun-version, packageManager, engines, .tool-versions", ()
   expect(read(".tool-versions").trim()).toBe(`bun ${pinned}`);
 });
 
+// Supply-chain pin beyond versions: no package may run install lifecycle
+// scripts implicitly via Bun's built-in trust list, and the registry must be
+// the in-tree bunfig.toml pin, not whatever a user/global config names.
+// `trustedDependencies: []` replaces the default list (Bun docs); the current
+// tree needs none (fresh lock resolves only types-only transitives, no
+// preinstall/install/postinstall/prepare in any resolved package). The audit
+// gate lives in the check script so CI (bun run check) cannot skip it.
+test("no implicit lifecycle trust, registry pinned in-tree, check audits", () => {
+  const pkg = JSON.parse(read("package.json")) as { trustedDependencies?: string[]; scripts?: Record<string, string> };
+  expect(pkg.trustedDependencies).toEqual([]);
+  expect(read("bunfig.toml")).toContain('[install]');
+  expect(read("bunfig.toml")).toContain('registry = "https://registry.npmjs.org"');
+  expect(read("bun.lock")).toContain('"trustedDependencies": []');
+  expect(pkg.scripts?.check).toContain("bun audit");
+  expect(read(".github/workflows/ci.yml")).toContain("bun run check");
+});
+
 // The vnu.jar fetch exists once (Makefile `fetch-vnu`): CI must not carry a
 // second curl+hash copy that can drift from local, and any $VNU_JAR must be
 // re-verified by `check-vnu` before validate runs under it. The hash literal

@@ -1,0 +1,5 @@
+# Pin the install source in-tree: overrides user/global bunfig and .npmrc
+# (BUN_CONFIG_REGISTRY / --registry can still override; CI does not set them).
+# Integrity hashes in bun.lock still catch a mismatched tarball from any source.
+[install]
+registry = "https://registry.npmjs.org"

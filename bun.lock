@@ -21,6 +21,7 @@
       },
     },
   },
+  "trustedDependencies": [],
   "overrides": {
     "@types/three": {
       "@dimforge/rapier3d-compat": "npm:@types/stats.js@0.17.4",

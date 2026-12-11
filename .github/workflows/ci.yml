@@ -79,5 +79,7 @@ jobs:
           restore-keys: |
             bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
+      # `bun run check` runs `bun audit` (package.json check script); no
+      # separate step, so local and CI gates cannot drift.
       - run: bun run check
       - run: bun run validate

@@ -5,7 +5,9 @@ Third-party code bundled into the page, or served unbundled from the
 installed packages, is listed here with its license. The license texts
 ship inside each package (for example `node_modules/<package>/LICENSE`
 after `bun install --frozen-lockfile`); versions are pinned in
-`package.json` and integrity-checked in `bun.lock`.
+`package.json`, the registry in `bunfig.toml`, no install lifecycle
+scripts are trusted (`trustedDependencies: []`), and every tarball is
+integrity-checked in `bun.lock`.
 
 Production dependencies (bundled or served as-is):
 
