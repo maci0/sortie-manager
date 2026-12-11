@@ -106,34 +106,26 @@ export function render(page: Page): string {
 export function counterSum(text: string, name: string, where: Record<string, string>): number | null {
   let sum: number | null = null;
   const pairs = Object.entries(where);
-  // Match the name only at a line start, so a longer metric name ending in `name` cannot match.
-  // Cheap prefilter: most lines are other metrics (a 2 MB page is ~10k lines); only lines that can
-  // be this sample skip the full label parse.
-  const needle = `${name}{`;
-  const needleBare = `${name} `;
-  // Scan for a line start carrying the needle instead of splitting the page into an array of lines:
-  // only candidate lines are sliced and parsed, and no array of ~10k strings is allocated per scrape.
-  let pos = 0;
-  for (;;) {
-    let at = text.indexOf(needle, pos);
-    const bare = text.indexOf(needleBare, pos);
-    if (bare >= 0 && (at < 0 || bare < at)) at = bare;
-    if (at < 0) break;
-    if (at > 0 && text[at - 1] !== "\n") {
-      pos = at + 1;
-      continue;
+  // One forward pass, line by line: a per-candidate needle search rescans the page from every
+  // candidate (two indexOf calls each), so a page dense in this counter costs O(candidates x page).
+  // parseSample on a line only starts when the line opens with the name followed by `{` or space,
+  // which also keeps a longer name ending in `name` from matching.
+  const n = name.length;
+  for (let pos = 0; pos < text.length; ) {
+    const nl = text.indexOf("\n", pos);
+    const end = nl < 0 ? text.length : nl;
+    if (text.startsWith(name, pos) && (text[pos + n] === "{" || text[pos + n] === " ")) {
+      const s = parseSample(text.slice(pos, end));
+      if (s && s.name === name && pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) {
+        const v = Number(s.value);
+        // A counter is never negative or infinite: a page saying so has no usable total.
+        if (!Number.isFinite(v) || v < 0) return null;
+        sum = (sum ?? 0) + v;
+        if (!Number.isFinite(sum)) return null;
+      }
     }
-    const nl = text.indexOf("\n", at);
-    const line = nl < 0 ? text.slice(at) : text.slice(at, nl);
-    pos = nl < 0 ? text.length : nl + 1;
-    const s = parseSample(line);
-    if (!s || s.name !== name) continue;
-    if (!pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
-    const v = Number(s.value);
-    // A counter is never negative or infinite: a page saying so has no usable total.
-    if (!Number.isFinite(v) || v < 0) return null;
-    sum = (sum ?? 0) + v;
-    if (!Number.isFinite(sum)) return null;
+    if (nl < 0) break;
+    pos = nl + 1;
   }
   return sum;
 }

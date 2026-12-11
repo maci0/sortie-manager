@@ -48,52 +48,59 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
   return bytes;
 }
 
-/** One asset's precompressed variants; brotli is compressed once on first ask (its API is async) and then cached. */
-async function encoded(cache: AssetCache, key: string, bytes: Uint8Array, level: number): Promise<Encoded> {
-  const hit = cache.get(key);
+/** One asset's precompressed variants, built lazily per asked encoding and then cached; brotli is async. */
+async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level: number, enc: string): Promise<Uint8Array | undefined> {
+  let entry = cache.get(key);
+  if (!entry) cache.set(key, (entry = { etag: etagOf(bytes), byEncoding: new Map([["identity", bytes]]) }));
+  const hit = entry.byEncoding.get(enc);
   if (hit) return hit;
-  const byEncoding = new Map<string, Uint8Array>([["identity", bytes]]);
-  for (const enc of ["gzip", "zstd"]) {
+  let made: Uint8Array;
+  if (enc === "br") {
     try {
-      byEncoding.set(enc, compress(bytes, enc, level));
+      const cs = new CompressionStream("brotli" as CompressionFormat); // @types/web has no brotli, Bun does
+      const w = cs.writable.getWriter();
+      void w.write(bytes as BufferSource);
+      void w.close();
+      made = new Uint8Array(await new Response(cs.readable).arrayBuffer());
     } catch {
-      // Unsupported here: identity is still correct.
+      return undefined; // No brotli here: another accepted encoding or identity still covers the client.
+    }
+  } else {
+    try {
+      made = compress(bytes, enc, level);
+    } catch {
+      return undefined; // Unsupported here: identity is still correct.
     }
   }
-  try {
-    const cs = new CompressionStream("brotli" as CompressionFormat); // @types/web has no brotli, Bun does
-    const w = cs.writable.getWriter();
-    void w.write(bytes as BufferSource);
-    void w.close();
-    byEncoding.set("br", new Uint8Array(await new Response(cs.readable).arrayBuffer()));
-  } catch {
-    // No brotli here: gzip and zstd still cover the clients that accept them.
-  }
-  const entry: Encoded = { etag: etagOf(bytes), byEncoding };
-  cache.set(key, entry);
-  return entry;
+  entry.byEncoding.set(enc, made);
+  return made;
 }
 
 /** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets, 6 for the document. */
 export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
   const isFont = contentType.startsWith("font/");
   const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !isFont;
-  // Fonts and tiny bodies skip encoding but still carry a strong ETag: a revalidation
-  // answers 304 instead of re-sending immutable bytes the browser has not kept.
-  const entry = compressible ? await encoded(cache, key, bytes, level) : { etag: etagOf(bytes), byEncoding: new Map([["identity", bytes]]) };
   const headers = new Headers({ "content-type": contentType, "cache-control": cacheControl });
   if (compressible) headers.set("vary", "Accept-Encoding");
-  headers.set("etag", entry.etag);
-  if (req.headers.get("if-none-match") === entry.etag) return new Response(null, { status: 304, headers });
   if (compressible) {
+    // The ETag comes from the cached entry when there is one; hashing is the only cold cost.
+    // A 304 (or an identity-only client) never compresses, and each encoding is built only
+    // when a client actually asks for it, so first-request CPU is one variant, not three.
+    const etag = cache.get(key)?.etag ?? etagOf(bytes);
+    headers.set("etag", etag);
+    if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
     for (const enc of acceptedEncodings(req)) {
-      const bodyBytes = entry.byEncoding.get(enc);
+      const bodyBytes = await variant(cache, key, bytes, level, enc);
       if (bodyBytes) {
         headers.set("content-encoding", enc);
         return new Response(Buffer.from(bodyBytes), { headers });
       }
     }
-    return new Response(Buffer.from(entry.byEncoding.get("identity")!), { headers });
+    return new Response(Buffer.from(bytes), { headers });
   }
+  // Fonts and tiny bodies skip encoding but still carry a strong ETag: a revalidation
+  // answers 304 instead of re-sending immutable bytes the browser has not kept.
+  headers.set("etag", etagOf(bytes));
+  if (req.headers.get("if-none-match") === headers.get("etag")) return new Response(null, { status: 304, headers });
   return new Response(Buffer.from(bytes), { headers });
 }
