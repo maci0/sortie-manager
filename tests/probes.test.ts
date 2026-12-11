@@ -214,6 +214,16 @@ test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordi
   expect(redact("time: 12:30 meeting")).toBe("time: 12:30 meeting");
 });
 
+// Spaced assignment, bare provider tokens and a PEM header print alone (no credential name in
+// front), so the name-based patterns above cannot see them; each is redacted whole.
+test("spaced assignments and bare credential values are redacted", () => {
+  expect(redact("SOME_TOKEN = 'spaced-secret'")).toBe("SOME_TOKEN=[redacted]");
+  expect(redact("ghp_1234567890abcdefghij")).toBe("[redacted]");
+  expect(redact("sk-proj-1234567890abcdefghijklmnopqrstuvwx")).toBe("[redacted]");
+  expect(redact("-----BEGIN PRIVATE KEY-----")).toBe("[redacted]");
+  expect(redact("x -----BEGIN RSA PRIVATE KEY----- y")).toBe("x [redacted] y");
+});
+
 test("JSON-shaped credential fields are redacted whole, quotes and comma included", () => {
   // Serialized JSON is the shape `result` cards and run logs most often carry: a quoted
   // key with a quoted value must not slip past the name-based patterns above.

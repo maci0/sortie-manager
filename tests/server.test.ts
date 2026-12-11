@@ -99,6 +99,36 @@ test("login sets an HttpOnly SameSite=Strict cookie only for the right token", a
   expect(q.headers.get("set-cookie")).toBeNull();
 });
 
+// Refused sign-ins are throttled in a sliding window: past the cap even the right token gets the
+// same 401 (a guesser learns nothing, not even that the throttle tripped). Needs its own server
+// instance so the burst cannot throttle the shared suite's logins.
+test("a burst of refused logins throttles further sign-ins, right token included", async () => {
+  const probe2 = startServer({ ...cfg, port: 0 }, parseSchema(schemaDoc.data), token);
+  const p2 = probe2.port;
+  if (p2 === undefined) throw new Error("login throttle test server has no port");
+  await probe2.stop(true);
+  const srv = startServer({ ...cfg, port: p2 }, parseSchema(schemaDoc.data), token);
+  try {
+    const b2 = `http://127.0.0.1:${p2}`;
+    const login = (t: string) =>
+      fetch(`${b2}/login`, { method: "POST", redirect: "manual", headers: { origin: b2, "content-type": "application/json" }, body: JSON.stringify({ t }) });
+    const good = await login(token);
+    expect(good.status).toBe(303);
+    await good.text();
+    for (let i = 0; i < 12; i++) {
+      const r = await login(`guess-${i}`);
+      expect(r.status).toBe(401);
+      await r.text();
+    }
+    const during = await login(token);
+    expect(during.status).toBe(401);
+    expect(during.headers.get("set-cookie")).toBeNull();
+    await during.text();
+  } finally {
+    await srv.stop(true);
+  }
+});
+
 test("fragment login: the bare page posts the fragment token; only that exchange sets the cookie", async () => {
   const page = await fetch(`${base}/login`);
   expect(page.status).toBe(200);
@@ -917,7 +947,9 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(csp).toContain("script-src 'self'");
   expect(csp).not.toContain("unsafe-inline");
   expect(csp).not.toContain("unsafe-eval");
-  // Sockets stay loopback: bare ws:/wss: would let any page code exfiltrate anywhere.
+  // Sockets stay loopback naming this server's own bound port (never a hardcoded 7777):
+  // bare ws:/wss: would let any page code exfiltrate anywhere, and a fixed port would block
+  // every socket on a custom port while naming a port this process does not own.
   expect(csp).not.toContain("connect-src 'self' ws: ");
   // The socket allowlist names the bound port (an ephemeral test port), never a wildcard.
   const boundPort = new URL(base).port;

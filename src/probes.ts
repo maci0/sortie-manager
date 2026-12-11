@@ -45,7 +45,7 @@ const TAILSCALE_STATUS = [
  * compound credential-key spellings (`apikey`, `private-key`, `access_key_id`).
  */
 const SECRET_FLAG = /(--?[\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)(=|\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const SECRET_ASSIGN = /\b([\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)=("[^"\n]*"|'[^'\n]*'|\S+)/gi;
+const SECRET_ASSIGN = /\b([\w-]*(?:token|secret|password|passwd|key|credential)[\w-]*)\s*=\s*("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). */
 const SECRET_BARE_HEADER = /\b(Authorization\s*:\s+)(?!(?:Bearer|Basic|Token)\s)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
@@ -63,13 +63,19 @@ const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
  * string value matches; numbers, booleans and null keep their shape.
  */
 const SECRET_JSON = /("(?:[\w-]*(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]*)"\s*:\s*")(?:[^"\\]|\\.)*(")/gi;
+/** A bare credential value with no name in front of it: a GitHub fine-grained/PAT, classic
+ * PAT and server-to-server tokens, an OpenAI project key, a Slack token, an AWS access-key id,
+ * and a PEM header. These print alone in logs and process args, so the name-based patterns
+ * above never see them; each prefix is distinctive enough never to match ordinary text. */
+const SECRET_BARE = /(?:\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,255}|\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}|\bxox[bpras]-[A-Za-z0-9-]{10,}|\b(?:AKIA|ASIA)[A-Z0-9]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/g;
 
 /**
- * Prefilter: most remote lines carry no credential shape, so skip all eight scans on those.
+ * Prefilter: most remote lines carry no credential shape, so skip all scans on those.
  * Every alternative must subsume its pattern: SECRET_CURL_USER also matches the attached
  * `-uuser:pass` spelling, so the hint is `-u` after whitespace/start, not `-u` + space/end.
+ * Bare credential prefixes (`ghp_`, `sk-`, …) carry no name word, so they are hinted too.
  */
-const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u/i;
+const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|ghp_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
 
 /** Redact credential values before displaying process command lines and run logs. */
 export function redact(line: string): string {
@@ -79,6 +85,7 @@ export function redact(line: string): string {
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
     .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
     .replace(SECRET_ASSIGN, (_m, name: string) => `${name}=[redacted]`)
+    .replace(SECRET_BARE, "[redacted]")
     .replace(SECRET_HEADER, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_COLON, (_m, head: string) => `${head}[redacted]`)
     .replace(SECRET_BARE_HEADER, (_m, head: string) => `${head}[redacted]`)

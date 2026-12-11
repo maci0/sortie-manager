@@ -106,14 +106,17 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
  * inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles
  * shaders via WebGL/WebGPU programs, not JS eval.
  */
-function securityHeaders(port: number): Readonly<Record<string, string>> {
+function cspFor(port: number): string {
   // The bound port, plus the default 7777: a page served under the default listener stays
   // socket-capable even when this process bound elsewhere (loopback-only either way).
   const ports = port === 7777 ? [7777] : [port, 7777];
   const wsHosts = ports.flatMap((p) => [`ws://127.0.0.1:${p}`, `ws://localhost:${p}`, `ws://[::1]:${p}`]).join(" ");
-  const csp = `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+  return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+}
+/** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. */
+function securityHeaders(port: number): Readonly<Record<string, string>> {
   return {
-    "content-security-policy": csp,
+    "content-security-policy": cspFor(port),
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
@@ -173,9 +176,10 @@ h1 span { color: #8fa4bf; font-weight: 400; }
 </body>
 </html>
 `;
-function loginHeaders(headers: Readonly<Record<string, string>>): Record<string, string> {
+/** The login page's own headers: the shared set with its inline-script policy substituted. */
+function loginHeaders(port: number): Readonly<Record<string, string>> {
   return {
-    ...headers,
+    ...securityHeaders(port),
     "content-security-policy":
       "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   };
@@ -187,22 +191,17 @@ type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
 const PID_MAX = 4194304;
+/** Login throttling: the only credential is a per-start bearer token, so refused sign-ins are
+ * capped in a sliding window. Past the cap every sign-in (right token included) is refused
+ * until the window slides past — a guessing burst slows to the window rate, and the operator's
+ * own link still works once the burst passes. Loopback-only, so this is defense in depth on
+ * top of a 192-bit token, never a lockout the operator cannot wait out. */
+const LOGIN_MAX_FAILURES = 10;
+const LOGIN_WINDOW_MS = 60_000;
 const COMMIT_ID = /^[0-9a-f]{7,40}$/;
 
-/** Per-server reply builders: the CSP `connect-src` names this server's bound port. */
-function replyHelpers(headers: Readonly<Record<string, string>>) {
-  const json = (body: unknown, status = 200): Response =>
-    Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
-  const fromSortie = (r: SortieResult): Response => {
-    if (r.ok) return json(r.data);
-    // usage errors are the caller's fault; everything else is sortie or the machine failing.
-    // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
-    // other displayed remote tail (probes, components), keeping the error shape unchanged.
-    return json({ error: { kind: r.kind, message: redact(r.message) } }, r.kind === "usage" ? 400 : 502);
-  };
-  const bad = (message: string, status = 400): Response => json({ error: { kind: "usage", message } }, status);
-  return { json, fromSortie, bad };
-}
+/* `json`/`fromSortie`/`bad` are per-server closures inside `startServer` (they carry that
+ * server's port-scoped security headers); see the definitions there. */
 
 /** Digest of a presented credential, compared against the server token's precomputed digest.
  * Hashing first keeps the compare constant-time at every input length: timingSafeEqual
@@ -453,14 +452,28 @@ async function buildPage(): Promise<{ html: string; assets: Map<string, Uint8Arr
 export type ManagerServer = Server<WSData> & { stopAll(): void };
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
-  const SECURITY_HEADERS = securityHeaders(cfg.port);
-  const LOGIN_HEADERS = loginHeaders(SECURITY_HEADERS);
-  const { json, fromSortie, bad } = replyHelpers(SECURITY_HEADERS);
   // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = serverClock(cfg);
   const ts = wallClock(cfg);
+  // This server's security headers: the CSP `connect-src` must name the port this process
+  // actually binds. `cfg.port` is the configured port (0 = ephemeral, resolved at bind below,
+  // where `secHeaders` is re-scoped to the bound port), so no module-scope header set ever
+  // names another server's port.
+  let secHeaders = securityHeaders(cfg.port);
+  const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
+  const fromSortie = (r: SortieResult): Response => {
+    if (r.ok) return json(r.data);
+    // usage errors are the caller's fault; everything else is sortie or the machine failing.
+    // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
+    // other displayed remote tail (probes, components), keeping the error shape unchanged.
+    return json({ error: { kind: r.kind, message: redact(r.message) } }, r.kind === "usage" ? 400 : 502);
+  };
+  const bad = (message: string, status = 400): Response => json({ error: { kind: "usage", message } }, status);
+  // Refused-login timestamps (this server's clock) for the throttle below; pruned on each login
+  // attempt, so the list never outgrows the window.
+  const loginFailures: number[] = [];
   // The token's digest is fixed for the server's life: precompute it once instead of
   // re-hashing the token on every authed request (denied/hasSession/login all compare
   // against it). The candidate still hashes per request, so the compare stays constant-time.
@@ -705,7 +718,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
     const res = await assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key);
-    for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.headers.set(k, v);
+    for (const [k, v] of Object.entries(secHeaders)) res.headers.set(k, v);
     return res;
   }
 
@@ -888,7 +901,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // so a burst of identical asks costs one remote run.
       const done = await componentUpdates.coalesce(`components:${id}:${mode}`, `components:${id}:${mode}`, run);
       if (done.kind === "mismatch") return bad("conflicting component request already in flight", 409);
-      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
+      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {
       const pid = ((await body(req)) as { pid?: unknown }).pid;
@@ -1004,7 +1017,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count, { rid, metrics: reg }) }));
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
       lsBust();
-      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...SECURITY_HEADERS } });
+      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
     }
     if (p[0] === "profiles") {
       if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir, ts) });
@@ -1071,7 +1084,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const fail500 = (what: string, e: unknown, label = "other"): Response => {
         reg.pageFailure(label);
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
-        return finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503, headers: SECURITY_HEADERS }));
+        return finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503, headers: secHeaders }));
       };
       const failApi500 = (what: string, e: unknown): Response => {
         reg.pageFailure("api_request");
@@ -1109,20 +1122,31 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // handler unlogged to Bun's stack page: name it and answer 503, like fail500.
             return fail500("login body read failed", e, "other");
           }
-          if (typeof presented !== "string" || !timingSafeEqual(digestOf(presented), tokenDigest)) {
-            // A refused sign-in is the one auth event an operator needs in the log: a token-guessing
-            // burst is otherwise invisible. The presented value is never logged — only that it failed.
+          // Throttle: prune failures outside the window, then refuse while the window is full.
+          // The full-window refusal is the same 401 as a wrong token, so a guesser learns nothing
+          // (not even that the throttle tripped); a success clears the window.
+          const cutoff = now() - LOGIN_WINDOW_MS;
+          while (loginFailures.length && loginFailures[0]! < cutoff) loginFailures.shift();
+          if (loginFailures.length >= LOGIN_MAX_FAILURES) {
             logLine("warn", "login refused", { rid }, undefined, ts);
             return bad("wrong or missing token", 401);
           }
+          if (typeof presented !== "string" || !timingSafeEqual(digestOf(presented), tokenDigest)) {
+            // A refused sign-in is the one auth event an operator needs in the log: a token-guessing
+            // burst is otherwise invisible. The presented value is never logged — only that it failed.
+            loginFailures.push(now());
+            logLine("warn", "login refused", { rid }, undefined, ts);
+            return bad("wrong or missing token", 401);
+          }
+          loginFailures.length = 0;
           return new Response(null, {
             status: 303,
-            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...SECURITY_HEADERS },
+            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...secHeaders },
           });
         }
         if (req.method !== "GET") return bad("no such endpoint", 404);
         if (url.searchParams.has("t")) return bad("wrong or missing token", 401);
-        return new Response(LOGIN_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...LOGIN_HEADERS } });
+        return new Response(LOGIN_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) } });
       }
       if (url.pathname === "/" && req.method === "GET") {
         const no = denied(req, false);
@@ -1524,6 +1548,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       },
     },
   });
+  // The bound port resolves the CSP scope: a configured port of 0 (ephemeral, tests) binds an
+  // ephemeral one, and the headers must name the port actually listened on. Re-scoped once here,
+  // before the server is returned; no request can arrive before that.
+  const serverPort: number = server.port ?? cfg.port;
+  if (serverPort !== cfg.port) secHeaders = securityHeaders(serverPort);
   const managerServer = server as ManagerServer;
   // Graceful shutdown seam: stop every telemetry collector and every live
   // terminal/desktop process group, then close the listener. Without the
