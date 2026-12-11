@@ -79,7 +79,7 @@ export class Registry {
   private sshTotal = new Map<string, number>();
   private sshDur: { buckets: number[]; sum: number; count: number } | null = null;
 
-  /** Clears every series; a test server resetting shared state, never production. */
+  /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */
   reset(): void {
     this.http.clear();
     this.httpErr.clear();

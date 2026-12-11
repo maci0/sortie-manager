@@ -86,7 +86,9 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
     if (!PROVIDER_NAME.test(provider)) throw new LaunchError("provider must be lowercase letters, digits and hyphens");
     argv.push(`--provider=${provider}`);
   }
-  for (const o of list("providerOpts", r.providerOpts, PROVIDER_OPT)) argv.push(`--provider-opt=${o}`);
+  const providerOpts = list("providerOpts", r.providerOpts, PROVIDER_OPT);
+  if (providerOpts.length && backend !== "provider") throw new LaunchError("providerOpts apply to the provider backend only");
+  for (const o of providerOpts) argv.push(`--provider-opt=${o}`);
   const profile = text("profile", r.profile);
   const profileFile = existing("profileFile", text("profileFile", r.profileFile), "file");
   if (profile !== undefined && profileFile !== undefined) throw new LaunchError("choose a profile or a profile file, not both");
@@ -102,7 +104,8 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
   const message = text("message", r.message);
   if (message !== undefined) argv.push(`--message=${message}`);
   if (r.keep === true) argv.push("--keep");
-  if (r.detach === true) argv.push("--detach");
+  // No detach here: every caller launches detached already (`/ws/launch` and the copies runner
+  // insert --detach after the command), so a spec flag would only duplicate it.
   const args = list("args", r.args);
   if (schema.launch === "up") return { argv: ["up", ...argv, ...(args.length ? ["--", ...args] : [])], cwd };
   // run: options, then PROFILE, then the profile's arguments verbatim. sortie takes a PROFILE

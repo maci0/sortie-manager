@@ -50,7 +50,9 @@ test("run puts options first, then the profile, then its arguments verbatim", ()
     { dir, backend: "ssh", host: "me@box:22", profile: "k0s", envFile: import.meta.path, keep: true, detach: true, message: "x; rm -rf /", args: ["--", "--labels", "a=b c"] },
     runSchema,
   );
-  expect(argv).toEqual(["run", "--backend=ssh", "--host=me@box:22", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "--detach", "k0s", "--", "--labels", "a=b c"]);
+  // detach is not from the spec: every caller adds it after the command, so launchArgv never emits it.
+  expect(argv).toEqual(["run", "--backend=ssh", "--host=me@box:22", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--", "--labels", "a=b c"]);
+  expect(() => launchArgv({ dir, backend: "grok", profile: "shell", providerOpts: ["size=s"] }, runSchema)).toThrow("provider backend only");
   expect(launchArgv({ dir, profile: "gauntlet" }, runSchema).argv).toEqual(["run", "gauntlet"]);
 });
 
