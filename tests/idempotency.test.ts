@@ -229,9 +229,12 @@ const rmFile = join(import.meta.dir, "..", ".scratch", "test-rm-count");
 // ssh branch sleeps, holding the terminal claim open deterministically (instead
 // of racing the fake's instant exit, which made the overlap assertions either/or).
 const gateFile = join(import.meta.dir, "..", ".scratch", "test-components-gate");
+// Same gate for a launch: while this file exists the wrapper's run branch sleeps
+// after recording the start, holding the launch coalesce/dedup entry in flight.
+const launchGateFile = join(import.meta.dir, "..", ".scratch", "test-launch-gate");
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
-await Bun.write(wrapper, "#!/usr/bin/env bash\nset -euo pipefail\nif [[ ${1:-} == -o && ${2:-} == json ]]; then shift 2; fi\ncase ${1:-} in\n  run|up) echo launch >> \"" + countFile + "\" ;;\n  rm) echo rm >> \"" + rmFile + "\" ;;\n  ssh) for a in \"$@\"; do [[ $a == *\"gauntlet update\"* ]] && { echo update >> \"" + updateFile + "\"; while [[ -e \"" + gateFile + "\" ]]; do sleep 0.05; done; break; }; done ;;\nesac\nexec \"" + fake + "\" -o json \"$@\"\n");
+await Bun.write(wrapper, "#!/usr/bin/env bash\nset -euo pipefail\nif [[ ${1:-} == -o && ${2:-} == json ]]; then shift 2; fi\ncase ${1:-} in\n  run|up) echo launch >> \"" + countFile + "\"; while [[ -e \"" + launchGateFile + "\" ]]; do sleep 0.05; done ;;\n  rm) echo rm >> \"" + rmFile + "\" ;;\n  ssh) for a in \"$@\"; do [[ $a == *\"gauntlet update\"* ]] && { echo update >> \"" + updateFile + "\"; while [[ -e \"" + gateFile + "\" ]]; do sleep 0.05; done; break; }; done ;;\nesac\nexec \"" + fake + "\" -o json \"$@\"\n");
 chmodSync(wrapper, 0o755);
 const cfg: ServerConfig = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-idem-profiles") };
 const schemaDoc = await sortieJSON(cfg, ["schema"]);
@@ -250,6 +253,7 @@ afterAll(async () => {
   rmSync(updateFile, { force: true });
   rmSync(rmFile, { force: true });
   rmSync(gateFile, { force: true });
+  rmSync(launchGateFile, { force: true });
 });
 const idemBase = `http://127.0.0.1:${port}`;
 const idemAuthed = { cookie: `sortie_manager=${token}`, origin: idemBase, "content-type": "application/json" };
@@ -289,6 +293,39 @@ test("POST /api/launch under one Idempotency-Key runs once: duplicates replay, a
   const clash = await keyed("launch-seq", 3);
   expect(clash.status).toBe(409);
   expect(launches()).toBe(4);
+});
+
+test("unkeyed identical launches coalesce while in flight, then a later identical call runs again", async () => {
+  // No Idempotency-Key (curl, an old page, a retry without one): a double submit must
+  // not provision a second fleet while the first is still running. The counting wrapper
+  // holds `run` while the gate file exists, so the overlap is deterministic. After the
+  // first settles the same call is a new deliberate launch and runs again (no key to
+  // replay against) — coalesce, not a ledger.
+  rmSync(countFile, { force: true });
+  rmSync(launchGateFile, { force: true });
+  const unkeyed = () =>
+    fetch(`${idemBase}/api/launch`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ spec: { dir: import.meta.dir, profile: "shell" }, count: 1 }) });
+  writeFileSync(launchGateFile, "held\n");
+  try {
+    const first = unkeyed();
+    const deadline = Date.now() + 5_000;
+    while (launches() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(launches()).toBe(1);
+    const dup = unkeyed();
+    await new Promise((r) => setTimeout(r, 250));
+    expect(launches()).toBe(1); // joined in flight, never started a second copy
+    rmSync(launchGateFile, { force: true });
+    const [a, b] = await Promise.all([first, dup]);
+    expect(a.status).toBe(200);
+    expect(b.status).toBe(200);
+    expect(await a.text()).toBe(await b.text());
+    expect(launches()).toBe(1);
+  } finally {
+    rmSync(launchGateFile, { force: true });
+  }
+  // Deliberate repeat after settle: runs again (the keyed path above is what replays).
+  expect((await unkeyed()).status).toBe(200);
+  expect(launches()).toBe(2);
 });
 
 test("/ws/launch under one idem key provisions once; other shells are untouched", async () => {
@@ -411,4 +448,7 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Release (single, forced, bulk): keyed and held across retries per machine.
   expect(app).toContain("submitKey(releaseSubmits");
   expect(app).toContain("clearSubmitKey(releaseSubmits");
+  // Prune: the button disables itself for the submit, so a double-click cannot
+  // confirm-and-run a second prune while the first is in flight.
+  expect(app).toContain("pruneBtn.disabled = true");
 });

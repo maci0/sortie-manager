@@ -872,15 +872,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const { argv, cwd } = launchArgv(b.spec, schema);
       // A launch provisions a billable machine per copy and cannot be undone by a retry:
       // the same Idempotency-Key + payload replays the first result (joining it while
-      // in flight) instead of launching a second fleet.
+      // in flight) instead of launching a second fleet. Without a key there is no token
+      // to join across a lost response, but an identical launch still in flight
+      // coalesces (double submit, two tabs) to that one run; a later identical call
+      // after it settles is a deliberate new launch and runs again.
       const key = idempotencyKey(req.headers);
-      if (!key) {
-        const r = json({ results: await launchCopies(cfg, argv, cwd, count) });
-        lsBust();
-        return r;
-      }
       const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
-      const done = await launches.once(key, hash, async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count) }));
+      const runCopies = async () => JSON.stringify({ results: await launchCopies(cfg, argv, cwd, count) });
+      const done = key ? await launches.once(key, hash, runCopies) : await launches.coalesce(`launch:${hash}`, hash, runCopies);
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
       lsBust();
       return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });

@@ -2193,20 +2193,25 @@ async function boot() {
   bindDialogKey($<HTMLDialogElement>("doctor"), "doctor-run");
   bindDialogKey($<HTMLDialogElement>("confirm"), "confirm-ok");
   $("back-to-summary").addEventListener("click", deselect);
-  $("prune").addEventListener("click", async () => {
+  $("prune").addEventListener("click", async (e) => {
+    const pruneBtn = e.currentTarget as HTMLButtonElement;
+    if (pruneBtn.disabled) return; // double-click while the confirm/first prune runs: one prune per submit
+    pruneBtn.disabled = true;
     try {
-    if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys.", "Prune"))) return;
-    try {
-      const r = await api<{ removed: string[] }>("prune", { method: "POST" });
-      setStatus("bulk-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "Pruned 0 sessions: nothing archived or cancelled to forget", "good");
-    } catch (e) {
-      setStatus("bulk-status", `Prune failed: ${errMessage(e)}`, "bad");
-    }
+      if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys.", "Prune"))) return;
+      try {
+        const r = await api<{ removed: string[] }>("prune", { method: "POST" });
+        setStatus("bulk-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "Pruned 0 sessions: nothing archived or cancelled to forget", "good");
+      } catch (e) {
+        setStatus("bulk-status", `Prune failed: ${errMessage(e)}`, "bad");
+      }
     } catch (e) {
       console.error("sortie-manager: prune action failed", e);
       setStatus("bulk-status", `Prune failed: ${errMessage(e)}`, "bad");
+    } finally {
+      pruneBtn.disabled = false;
+      void refreshFleet();
     }
-    void refreshFleet();
   });
   // First fleet paint runs alongside meta (above); timers install only once meta lands, so a
   // meta-less page never polls into a crashing render.
