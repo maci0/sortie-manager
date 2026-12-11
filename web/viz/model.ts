@@ -210,6 +210,8 @@ export function stepMachine(L: Layout, current: string | null, steps: number): s
   // holds position; an infinity steps as one in its sign's direction.
   const n = Number.isFinite(steps) ? Math.trunc(steps) : Number.isNaN(steps) ? 0 : steps < 0 ? -1 : 1;
   const at = current ? ids.indexOf(current) : -1;
+  // No position to hold (absent current, NaN step): the first machine, or the last stepping back.
+  if (at < 0 && n === 0) return ids[0] ?? null;
   // Double modulo: JS `%` keeps the dividend's sign, so a step back past the start needs the second wrap.
   const next = at < 0 ? (n < 0 ? ids.length - 1 : 0) : ((at + n) % ids.length + ids.length) % ids.length;
   return ids[next] ?? null;

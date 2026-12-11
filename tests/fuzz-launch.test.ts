@@ -13,8 +13,15 @@ import { expect, test } from "bun:test";
 import { launchArgv, LaunchError } from "../src/launch.ts";
 import type { Schema } from "../src/sortie.ts";
 
-const SEED = Number(process.env.FUZZ_SEED ?? 0x5eed);
-const ITERS = Number(process.env.FUZZ_ITERS ?? 600);
+/** FUZZ_SEED/FUZZ_ITERS parsed once here: anything else (non-numeric, negative, empty) fails loudly instead of silently running zero iterations. */
+function fuzzEnv(name: string, fallback: number): number {
+  const raw = process.env[name]?.trim();
+  if (raw === undefined || raw === "") return fallback;
+  if (!/^\d+$/.test(raw)) throw new Error(`${name} must be a non-negative integer, got ${JSON.stringify(process.env[name])}`);
+  return Number(raw);
+}
+const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
+const ITERS = fuzzEnv("FUZZ_ITERS", 600);
 const dir = import.meta.dir;
 
 function rng(seed: number) {

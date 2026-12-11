@@ -83,6 +83,20 @@ test("loadConfig rejects out-of-range and non-integer values, naming the variabl
   expect(loadConfig({ SORTIE_MANAGER_PORT: "65535" }).port).toBe(65535);
 });
 
+test("loadConfig rejects an unknown SORTIE_MANAGER_* key instead of silently ignoring it", () => {
+  expect(() => loadConfig({ SORTIE_MANAGER_PROT: "9999" })).toThrow("SORTIE_MANAGER_PROT is not a known configuration variable");
+  expect(() => loadConfig({ SORTIE_MANAGER_PORTS: "9999" })).toThrow(ConfigError);
+  expect(() => loadConfig({ SORTIE_MANAGER_SESSION_TOKEN: "x" })).toThrow("SORTIE_MANAGER_SESSION_TOKEN");
+  // An empty unknown key counts as unset, like every other variable.
+  expect(loadConfig({ SORTIE_MANAGER_PROT: "  " }).port).toBe(7777);
+  expect(loadConfig({ SORTIE_MANAGER_UNKNOWN: undefined }).port).toBe(7777);
+});
+
+test("loadConfig validates XDG_CONFIG_HOME only when the default profiles dir uses it", () => {
+  expect(loadConfig({ XDG_CONFIG_HOME: "relative", SORTIE_MANAGER_PROFILES_DIR: "/abs/profiles" }).profilesDir).toBe("/abs/profiles");
+  expect(() => loadConfig({ XDG_CONFIG_HOME: "relative" })).toThrow("XDG_CONFIG_HOME must be an absolute path");
+});
+
 test("loadConfig rejects relative directories and a sortie that is neither PATH name nor absolute path", () => {
   expect(() => loadConfig({ XDG_CONFIG_HOME: "relative/path" })).toThrow("XDG_CONFIG_HOME must be an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "rel/profiles" })).toThrow("SORTIE_MANAGER_PROFILES_DIR must be an absolute path");

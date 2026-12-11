@@ -62,6 +62,8 @@ function absDir(name: string, raw: string | undefined, fallback: string): string
   return v;
 }
 
+const KNOWN_KEYS = new Set(["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
+
 /**
  * The only configuration source is the environment `main` passes in
  * (`process.env`); there is no config file. Bun auto-loads `.env` files
@@ -69,7 +71,18 @@ function absDir(name: string, raw: string | undefined, fallback: string): string
  * `.env` beside the checkout silently sets these variables: see README.
  */
 export function loadConfig(env: Record<string, string | undefined>): Config {
-  const configHome = absDir("XDG_CONFIG_HOME", env.XDG_CONFIG_HOME, join(homedir(), ".config"));
+  // A misspelled or retired SORTIE_MANAGER_* key must abort startup, not be silently ignored
+  // while the server runs on defaults the operator thinks they overrode (`SORTIE_MANAGER_PROT`
+  // would otherwise leave the port at 7777). Empty values count as unset, as everywhere else.
+  for (const k of Object.keys(env).sort()) {
+    if (k.startsWith("SORTIE_MANAGER_") && !KNOWN_KEYS.has(k) && trimmed(env[k]) !== undefined) {
+      throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort().join(", ")})`);
+    }
+  }
+  // XDG_CONFIG_HOME only relocates the default profiles dir: validate it only when that default
+  // is actually used, so an explicit SORTIE_MANAGER_PROFILES_DIR cannot be blocked by it.
+  const profilesDirRaw = trimmed(env.SORTIE_MANAGER_PROFILES_DIR);
+  const configHome = profilesDirRaw === undefined ? absDir("XDG_CONFIG_HOME", env.XDG_CONFIG_HOME, join(homedir(), ".config")) : join(homedir(), ".config");
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
   if (/\s/.test(sortie)) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
@@ -81,10 +94,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     port: intIn("SORTIE_MANAGER_PORT", env.SORTIE_MANAGER_PORT, DEFAULT_PORT, 1, 65535),
     sortie,
     intervalS: intIn("SORTIE_MANAGER_INTERVAL", env.SORTIE_MANAGER_INTERVAL, DEFAULT_INTERVAL_S, 1, MAX_INTERVAL_S),
-    profilesDir: absDir(
-      "SORTIE_MANAGER_PROFILES_DIR",
-      env.SORTIE_MANAGER_PROFILES_DIR,
-      join(configHome, "sortie-manager", "profiles"),
-    ),
+    profilesDir: profilesDirRaw === undefined ? join(configHome, "sortie-manager", "profiles") : absDir("SORTIE_MANAGER_PROFILES_DIR", env.SORTIE_MANAGER_PROFILES_DIR, join(configHome, "sortie-manager", "profiles")),
   };
 }

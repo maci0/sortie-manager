@@ -1,0 +1,24 @@
+# sortie-manager runtime configuration template (placeholders only).
+# The real environment wins; Bun also auto-loads a .env file from the working
+# directory before the server starts. This file is never loaded: copy the
+# lines you need into your shell or a .env file beside the checkout.
+# No variable here is a secret: the session token is minted per start and
+# is never read from the environment. Invalid values (and any other
+# SORTIE_MANAGER_* name) stop startup naming the variable.
+
+# Port to bind on 127.0.0.1. Default 7777, range 1..65535.
+SORTIE_MANAGER_PORT=7777
+
+# sortie executable: a PATH name or an absolute path. Default "sortie".
+SORTIE_MANAGER_SORTIE=sortie
+
+# Seconds between telemetry samples on each watched machine. Default 2, range 1..60.
+SORTIE_MANAGER_INTERVAL=2
+
+# Directory holding custom launch-profile scripts. Default:
+# $XDG_CONFIG_HOME/sortie-manager/profiles (absolute path required).
+SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
+
+# Only relocates the default profiles dir above; validated only when
+# SORTIE_MANAGER_PROFILES_DIR is unset. Default $HOME/.config.
+XDG_CONFIG_HOME=/home/you/.config

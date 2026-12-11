@@ -7,6 +7,20 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
+### Breaking changes
+
+- **Unknown `SORTIE_MANAGER_*` variables now stop startup instead of being
+  ignored.** Before: a misspelled or retired key (for example
+  `SORTIE_MANAGER_PROT=9999` or a stale `SORTIE_MANAGER_SESSION_TOKEN`) was
+  silently ignored and the server ran on defaults. After: startup aborts
+  naming the variable and listing the known keys. Remove or rename every
+  `SORTIE_MANAGER_*` variable that is not `SORTIE_MANAGER_PORT`,
+  `SORTIE_MANAGER_SORTIE`, `SORTIE_MANAGER_INTERVAL`, or
+  `SORTIE_MANAGER_PROFILES_DIR`; an empty value still counts as unset.
+  `XDG_CONFIG_HOME` is now validated only when
+  `SORTIE_MANAGER_PROFILES_DIR` is unset, so an explicit absolute profiles
+  dir is no longer blocked by a relative `XDG_CONFIG_HOME`.
+
 ### Added
 
 - The terminal launch (`/ws/launch`) and component updates are now safe to
@@ -20,7 +34,7 @@ releases may contain breaking changes, which are marked **Breaking** below.
 - Fixed the broken `bun run check` gate: a missing `SESSION_ID` import in
   `src/sortie.ts` and stale `assetResponse` call signatures in the tests.
 
-Nothing yet. Add entries here in the same change that ships them; move the
+Add entries here in the same change that ships them; move the
 section under a new version heading at release time, and bump `package.json`
 in the same commit so the manifest, the tag, and this file cannot drift.
 `package.json` `version` is the single source: `SECURITY.md` and
