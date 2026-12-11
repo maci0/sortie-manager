@@ -189,7 +189,7 @@ const PID_MAX = 4194304;
  * capped in a sliding window. Past the cap every sign-in (right token included) is refused
  * until the window slides past — a guessing burst slows to the window rate, and the operator's
  * own link still works once the burst passes. Loopback-only, so this is defense in depth on
- * top of a 192-bit token, never a lockout the operator cannot wait out. */
+ * top of a 256-bit token, never a lockout the operator cannot wait out. */
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 60_000;
 

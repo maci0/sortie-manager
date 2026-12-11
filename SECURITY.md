@@ -54,7 +54,7 @@ moving to a current release. There is no backport promise.
   bound port only (7777 by default), never a wildcard or another port, `nosniff`, `DENY`,
   `no-referrer`) on documents/API/assets (unknown endpoints and 503s included), and on
   the `POST /login` reply and its errors. The bare `GET /login` page alone carries a
-  relaxed CSP (`loginHeaders`/`LOGIN_HEADERS`,
+  relaxed CSP (`loginHeaders(port)`,
   `script-src 'unsafe-inline'`) for its inline fragment script; it still
   forbids framing and defaults to `'none'`. `/metrics` carries `nosniff`
   + `DENY` + `referrer-policy` only (no CSP). No HSTS: loopback HTTP. See
@@ -64,16 +64,24 @@ moving to a current release. There is no backport promise.
   `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
   failure lines; WebSocket opens and the *intent* of acting routes are not
   logged. No actor identity exists and no shipped rotation: the shared
-  token makes actions unattributable. No rate limiting, no per-user
-  authorisation: one token authorises everything. Named gaps in
+  token makes actions unattributable. No rate limiting on authenticated
+  actions and no per-user authorisation: one token authorises everything
+  (the exception is sign-in itself: refused `POST /login` attempts are
+  throttled to 10 per 60 s window, claimed before the body is read so
+  concurrent guesses cannot slip past, `LOGIN_MAX_FAILURES`/
+  `LOGIN_WINDOW_MS` in `src/server.ts`). Named gaps in
   `docs/THREAT_MODEL.md` (T11, T4), not features.
 - "Remote output is bounded before it reaches the page" — probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
   2 KiB (`src/collector.ts`), telemetry parser rejects negative
-  uptime/load/OOM and psi `avg10` over 100 as missing
-  (`src/stats.ts`; other counters still accept negative readings — display
-  integrity only, threat-model T3 residual), and credential flag values (quoted values,
+  uptime/load/OOM, CPU fields, `ctxt`, net/disk/filesystem counters, and
+  psi `avg10` over 100 as missing (`src/stats.ts`; meminfo and sockstat
+  readings are digit-only by regex, so a negative spelling reads as
+  missing there too; only the `pids` walk still parses negative
+  ticks/start/RSS via `numField`, clamped or skipped downstream in
+  `busiest` — display integrity only, threat-model T3 residual), and
+  credential flag values (quoted values,
   URL passwords and `curl -u` passwords included) are redacted from
   displayed probe/component lines, probe/component/journal/scrape/
   kill error tails, the `sortieJSON` error envelope (`fromSortie`),
