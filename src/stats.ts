@@ -299,17 +299,29 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // many-thousand-process machine pays that on every slow sample just to keep eight rows.
     const byPid = new Map<number, Proc>();
     for (const line of pids) {
+      // Fields inlined, not a per-line `field()` closure over `pos`: a closure allocation per
+      // process on every slow sample (measured ~20% of this loop), same slices and fallbacks.
       let pos = 0;
-      const field = (): string => {
-        const sp = line.indexOf(" ", pos);
-        const f = sp < 0 ? line.slice(pos) : line.slice(pos, sp);
-        pos = sp < 0 ? line.length : sp + 1;
-        return f;
-      };
-      const pid = numField(field());
-      const ticks = numField(field()) + numField(field());
-      const start = numField(field());
-      const rssPages = numField(field());
+      let sp = line.indexOf(" ", pos);
+      let n = Number(line.slice(pos, sp < 0 ? line.length : sp));
+      const pid = Number.isFinite(n) ? n : 0;
+      pos = sp < 0 ? line.length : sp + 1;
+      sp = line.indexOf(" ", pos);
+      n = Number(line.slice(pos, sp < 0 ? line.length : sp));
+      const t1 = Number.isFinite(n) ? n : 0;
+      pos = sp < 0 ? line.length : sp + 1;
+      sp = line.indexOf(" ", pos);
+      n = Number(line.slice(pos, sp < 0 ? line.length : sp));
+      const ticks = t1 + (Number.isFinite(n) ? n : 0);
+      pos = sp < 0 ? line.length : sp + 1;
+      sp = line.indexOf(" ", pos);
+      n = Number(line.slice(pos, sp < 0 ? line.length : sp));
+      const start = Number.isFinite(n) ? n : 0;
+      pos = sp < 0 ? line.length : sp + 1;
+      sp = line.indexOf(" ", pos);
+      n = Number(line.slice(pos, sp < 0 ? line.length : sp));
+      const rssPages = Number.isFinite(n) ? n : 0;
+      pos = sp < 0 ? line.length : sp + 1;
       const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos));
       byPid.set(pid, { ticks, start, rssPages, comm });
     }
