@@ -55,7 +55,6 @@ export function logSortieFailure(started: number, args: string[], r: SortieResul
 
 export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean }): Promise<SortieResult> {
   const now = cfg.now ?? (() => performance.now());
-  // Log `ts` is an instant: an injected cfg.now reads as one, the production default stays wall.
   const ts = cfg.now ?? (() => Date.now());
   const started = now();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;

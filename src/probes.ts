@@ -197,7 +197,6 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
       if (Number.isSafeInteger(v)) current = v;
     }
   }
-  if (!Number.isFinite(first) || !Number.isFinite(last) || (current !== null && !Number.isFinite(current))) return null;
   const total = last - first + 1;
   if (!Number.isSafeInteger(total) || total <= 0) return null;
   const done = current === null ? 0 : Math.min(total, Math.max(0, current - first));

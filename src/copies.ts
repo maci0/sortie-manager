@@ -59,7 +59,6 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
   const detached = detachedArgv(argv);
   const now = cfg.now ?? (() => performance.now());
-  // Log `ts` is an instant: an injected cfg.now reads as one, the production default stays wall.
   const ts = cfg.now ?? (() => Date.now());
   return bounded(count, COPIES_PARALLEL, async (i) => {
     const started = now();

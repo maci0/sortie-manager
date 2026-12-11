@@ -54,13 +54,10 @@ export async function collectOutput(
   // text) for the grandchild's lifetime.
   const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
   const makeReader = (stream: ReadableStream<Uint8Array> | null, cap: number) => {
-    const state = { text: "", kept: 0, done: false };
+    const state = { text: "", kept: 0 };
     const decoder = new TextDecoder("utf-8"); // explicit: sortie/ssh output is UTF-8; invalid bytes become U+FFFD
     const run = async (): Promise<void> => {
-      if (!stream) {
-        state.done = true;
-        return;
-      }
+      if (!stream) return;
       const reader = stream.getReader();
       readers.push(reader);
       try {
@@ -87,10 +84,9 @@ export async function collectOutput(
         }
       }
       state.text += decoder.decode();
-      state.done = true;
     };
     const snapshot = (): string => state.text;
-    return { run, snapshot, isDone: () => state.done };
+    return { run, snapshot };
   };
 
   const outR = makeReader(proc.stdout, opts.maxBytes);
