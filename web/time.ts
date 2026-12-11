@@ -33,11 +33,13 @@ export class ServerClock {
     this.anchorMonoMs = monoMs;
   }
 
-  /** Epoch ms now, or `wallMs` when unanchored. A reply's header is in whole seconds, so `monoMs` carries the sub-second part. */
+  /** Epoch ms now, or `wallMs` when unanchored. A reply's header is in whole seconds, so `monoMs` carries the sub-second part. A header near the double limit plus a positive elapsed overflows the sum to `Infinity`, so non-finite sums name no instant either and fall back to `wallMs`, as every other unusable reading does. */
   now(wallMs: number, monoMs: number): number {
     if (this.anchorEpochMs === null || !Number.isFinite(monoMs)) return wallMs;
     const elapsed = monoMs - this.anchorMonoMs;
-    return Number.isFinite(elapsed) && elapsed >= 0 ? this.anchorEpochMs + elapsed : wallMs;
+    if (!Number.isFinite(elapsed) || elapsed < 0) return wallMs;
+    const anchored = this.anchorEpochMs + elapsed;
+    return Number.isFinite(anchored) ? anchored : wallMs;
   }
 }
 

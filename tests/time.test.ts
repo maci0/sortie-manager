@@ -105,3 +105,12 @@ test("ServerClock ages remote stamps by the server clock, not the skewed browser
   clock.observe(null, 9_000);
   expect(clock.now(wall, 70_000)).toBe(header + 65_000);
 });
+
+test("ServerClock falls back to the wall reading when anchor plus elapsed overflows", () => {
+  // A hostile header near the double limit: anchor+elapsed is Infinity, which
+  // names no instant, so the reading falls back like every other unusable one.
+  const clock = new ServerClock();
+  clock.observe(1e308, 0);
+  expect(clock.now(42, 1e308)).toBe(42);
+  expect(clock.now(42, 1)).toBe(1e308 + 1);
+});

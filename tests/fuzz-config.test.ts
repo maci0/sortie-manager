@@ -1,0 +1,221 @@
+/**
+ * Seeded structure-aware fuzzing for startup configuration (`src/config.ts`)
+ * and the bounded route labels (`src/route.ts`).
+ *
+ * Both take untrusted strings the unit suites only sample: a hand-written
+ * `.env` (case variants, Turkish İ spellings, padded names, huge numerics)
+ * and the request path (session ids under mutation, over-long profile
+ * segments). The invariants are model-exact, not just "does not throw":
+ * `loadConfig` accepts iff an independent re-implementation of its documented
+ * rules accepts, with the same values, and rejects with its own
+ * `ConfigError` naming the expected variable; `sessionEnv` strips exactly
+ * the keys that fold to the manager prefix or `XDG_CONFIG_HOME`, so a
+ * spelling startup rejects can never ride into a terminal child. `routeOf`
+ * may only ever return its enumerated labels, so metric cardinality stays
+ * bounded however malformed the path. Set FUZZ_SEED / FUZZ_ITERS to replay
+ * or extend; a failing iteration prints its seed and input.
+ */
+import { expect, test } from "bun:test";
+import { isAbsolute, join } from "node:path";
+import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { ConfigError, loadConfig, sessionEnv } from "../src/config.ts";
+import { routeOf } from "../src/route.ts";
+
+const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
+const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+
+// Independent model of loadConfig's rules (config.test.ts states them in
+// prose; this re-derives them so a drift in either direction fails here).
+
+const KNOWN_KEYS = new Set(["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
+const fold = (k: string): string => k.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
+const trimmed = (raw: string | undefined): string | undefined => {
+  const v = raw?.trim();
+  return v === "" ? undefined : v;
+};
+
+type ModelLoad = { ok: true; port: number; intervalS: number; sortie: string; profilesDir: string } | { ok: false; name: string; unknownKey?: string };
+
+function modelLoadConfig(env: Record<string, string>): ModelLoad {
+  for (const k of Object.keys(env).sort()) {
+    if (KNOWN_KEYS.has(k) || trimmed(env[k]) === undefined) continue;
+    if (fold(k).startsWith("SORTIE_MANAGER_")) return { ok: false, name: k, unknownKey: k };
+  }
+  const profilesDirRaw = trimmed(env.SORTIE_MANAGER_PROFILES_DIR);
+  const absDir = (name: string, raw: string | undefined): { err: string } | { v: string } => {
+    const v = trimmed(raw);
+    return v === undefined || !isAbsolute(v) || v.includes("\u0000") ? { err: name } : { v };
+  };
+  let configHome: string;
+  if (profilesDirRaw !== undefined) {
+    configHome = "/unused-when-profiles-dir-is-explicit";
+  } else if (trimmed(env.XDG_CONFIG_HOME) !== undefined) {
+    const r = absDir("XDG_CONFIG_HOME", env.XDG_CONFIG_HOME);
+    if ("err" in r) return { ok: false, name: r.err };
+    configHome = r.v;
+  } else if (trimmed(env.HOME) !== undefined) {
+    const r = absDir("HOME", env.HOME);
+    if ("err" in r) return { ok: false, name: r.err };
+    configHome = join(r.v, ".config");
+  } else {
+    // Generation forbids this branch (it would consult the host homedir());
+    // reaching it means the generator, not the model, is wrong.
+    throw new Error("generation invariant violated: no profiles-dir source");
+  }
+  const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
+  if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.includes("\u0000")) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
+  if ((sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
+  let profilesDir: string;
+  if (profilesDirRaw !== undefined) {
+    const r = absDir("SORTIE_MANAGER_PROFILES_DIR", env.SORTIE_MANAGER_PROFILES_DIR);
+    if ("err" in r) return { ok: false, name: r.err };
+    profilesDir = r.v;
+  } else {
+    profilesDir = join(configHome, "sortie-manager", "profiles");
+  }
+  // ensureUsableDir rejects only an existing non-directory; generation names
+  // nonexistent paths or existing directories only (its file case is
+  // unit-tested in config.test.ts), so it never fires here.
+  const intIn = (name: string, raw: string | undefined, fallback: number, min: number, max: number): { err: string } | { v: number } => {
+    const v = trimmed(raw);
+    if (v === undefined) return { v: fallback };
+    if (!/^\d+$/.test(v)) return { err: name };
+    const n = Number(v);
+    return !Number.isSafeInteger(n) || n < min || n > max ? { err: name } : { v: n };
+  };
+  const port = intIn("SORTIE_MANAGER_PORT", env.SORTIE_MANAGER_PORT, 7777, 1, 65535);
+  if ("err" in port) return { ok: false, name: port.err };
+  const intervalS = intIn("SORTIE_MANAGER_INTERVAL", env.SORTIE_MANAGER_INTERVAL, 2, 1, 60);
+  if ("err" in intervalS) return { ok: false, name: intervalS.err };
+  return { ok: true, port: port.v, intervalS: intervalS.v, sortie, profilesDir };
+}
+
+const BASE_KEYS = ["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_PROFILES_DIR", "SORTIE_MANAGER_TOKEN", "SORTIE_MANAGER_PROT", "SORTIE_MANAGER_PORTS", "XDG_CONFIG_HOME", "HOME", "PATH", "EDITOR"] as const;
+const VALUES = ["", " ", "9999", "7777", "1", "65535", "65536", "0", "61", "60", "2", "abc", "1.5", "-1", "+1", "007", "1e3", "sortie", "/opt/s", "rel/path", "bin/sortie", ".", "..", "a b", "a\tb", "x\u0000y", "/abs/path", "/xdg-fuzz", "/home-fuzz", "relative", "tok", "/", "/tmp", "/nonexistent-fuzz/profiles", "bin\\sortie", "9".repeat(40), "9".repeat(5000), "9007199254740993"] as const;
+
+function mutateKey(rand: () => number, key: string): string {
+  let out = "";
+  for (const ch of key) {
+    const r = rand();
+    if (r < 0.1) out += pick(rand, ["i", "\u0131", "\u0130", "s", "\u017f", "o", "a", "e", "_", " "] as const);
+    else if (r < 0.2) out += ch.toLowerCase();
+    else if (r < 0.24) out += ch + "\u0307"; // precomposed-vs-combining İ spellings
+    else out += ch;
+  }
+  if (rand() < 0.15) out = pick(rand, [" ", "\t", ""] as const) + out;
+  if (rand() < 0.1) out += pick(rand, [" ", "\t", ""] as const);
+  return out;
+}
+
+function fuzzConfigEnv(rand: () => number): Record<string, string> {
+  const env: Record<string, string> = { XDG_CONFIG_HOME: "/xdg-fuzz", HOME: "/home-fuzz" };
+  for (let i = 0, n = 1 + Math.floor(rand() * 4); i < n; i++) {
+    const base = pick(rand, BASE_KEYS);
+    env[rand() < 0.4 ? mutateKey(rand, base) : base] = pick(rand, VALUES);
+  }
+  // Generation invariant (see the model): keep one profiles-dir source so
+  // loadConfig never takes its host-homedir fallback branch.
+  if (trimmed(env.SORTIE_MANAGER_PROFILES_DIR) === undefined && trimmed(env.XDG_CONFIG_HOME) === undefined && trimmed(env.HOME) === undefined) env.XDG_CONFIG_HOME = "/xdg-fuzz";
+  return env;
+}
+
+test("fuzz: loadConfig matches an independent model and sessionEnv strips exactly the folded manager keys", () => {
+  const rand = rng(SEED);
+  for (let i = 0; i < ITERS; i++) {
+    const env = fuzzConfigEnv(rand);
+    const where = `iter ${i} seed ${SEED} env ${JSON.stringify(env).slice(0, 400)}`;
+    const want = modelLoadConfig(env);
+    if (want.ok) {
+      let cfg: ReturnType<typeof loadConfig>;
+      try {
+        cfg = loadConfig(env);
+      } catch (e) {
+        throw new Error(`${where} model accepts but loadConfig threw: ${e}`);
+      }
+      expect([cfg.port, cfg.intervalS, cfg.sortie, cfg.profilesDir], `${where} accepted config`).toEqual([want.port, want.intervalS, want.sortie, want.profilesDir]);
+    } else {
+      let err: unknown = null;
+      try {
+        loadConfig(env);
+      } catch (e) {
+        err = e;
+      }
+      expect(err, `${where} rejected`).toBeInstanceOf(ConfigError);
+      const msg = (err as Error).message;
+      expect(msg, `${where} names the variable`).toContain(want.name);
+      if (want.unknownKey !== undefined) expect(msg, `${where} unknown-key wording`).toContain("is not a known configuration variable");
+    }
+    // Pair across the terminal boundary: a spelling startup rejects by the
+    // fold must be stripped from the child environment by the same fold.
+    const childEnv: Record<string, string | undefined> = { ...env };
+    if (rand() < 0.3) childEnv.PATH = undefined;
+    if (rand() < 0.3) childEnv[mutateKey(rand, "SORTIE_MANAGER_TOKEN")] = "x";
+    const expected: Record<string, string> = {};
+    for (const [k, v] of Object.entries(childEnv)) {
+      if (v === undefined) continue;
+      const f = fold(k);
+      if (f === "XDG_CONFIG_HOME" || f.startsWith("SORTIE_MANAGER_")) continue;
+      expected[k] = v;
+    }
+    expected.TERM = "xterm-256color";
+    const child = sessionEnv(childEnv);
+    expect(child, `${where} sessionEnv`).toEqual(expected);
+    for (const k of Object.keys(child)) {
+      const f = fold(k);
+      expect(f.startsWith("SORTIE_MANAGER_") || f === "XDG_CONFIG_HOME", `${where} no manager key reaches a terminal: ${JSON.stringify(k)}`).toBe(false);
+    }
+  }
+});
+
+// routeOf fuzz
+
+const FIXED_ROUTES = new Set(["/api/meta", "/api/perf", "/api/sessions", "/api/prune", "/api/gauntlet", "/api/doctor", "/api/launch", "/api/profiles"]);
+const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill))?$/;
+const PROFILE_ROUTE = /^\/api\/profiles\/([a-z0-9][a-z0-9-]{0,63})$/;
+const ROUTE_LABELS = new Set([...FIXED_ROUTES, "/metrics", "/api/sessions/:id", "/api/profiles/:name", "/api/sessions/:id/probe", "/api/sessions/:id/pull", "/api/sessions/:id/release", "/api/sessions/:id/components", "/api/sessions/:id/kill", "other"]);
+const MAX_LABEL_LEN = Math.max(...[...ROUTE_LABELS].map((l) => l.length));
+
+function modelRouteOf(p: string): string {
+  if (p === "/metrics") return "/metrics";
+  if (FIXED_ROUTES.has(p)) return p;
+  const s = SESSION_ROUTE.exec(p);
+  if (s) return s[1] ? `/api/sessions/:id/${s[1]}` : "/api/sessions/:id";
+  if (PROFILE_ROUTE.test(p)) return "/api/profiles/:name";
+  return "other";
+}
+
+const VALID_PATHS = ["/api/sessions/20261211-122115", "/api/sessions/20261211-122115/probe", "/api/sessions/1211-122115/kill", "/api/profiles/demo-1", "/api/sessions", "/api/gauntlet", "/api/profiles", "/metrics"] as const;
+const ROUTE_SEGMENTS = ["api", "sessions", "profiles", "metrics", "meta", "perf", "prune", "gauntlet", "doctor", "launch", "20261211-122115", "1211-122115", "20261211-12211", "20261211-1221155", "probe", "pull", "release", "components", "kill", "evil", "demo", "a", "0", "-", "..", "%2F", "a%20b", "a;b", "A", "DEMO", "\u00e9", "e\u0301", "\u0000", "", "a".repeat(41), "a".repeat(64), "a".repeat(65), "a".repeat(5000)] as const;
+
+function mutatePath(rand: () => number, s: string): string {
+  const cut = rand();
+  if (cut < 0.25) return s.slice(0, Math.floor(rand() * (s.length + 1)));
+  if (cut < 0.5) return s + pick(rand, ["/", "/evil", "x", "-x", "/probe", "%2f", ";x", "\u0000"] as const);
+  if (cut < 0.7 && s.length) {
+    const i = Math.floor(rand() * s.length);
+    return s.slice(0, i) + s[i]!.toUpperCase() + s.slice(i + 1);
+  }
+  if (cut < 0.85 && s.length) {
+    const i = Math.floor(rand() * s.length);
+    return s.slice(0, i) + pick(rand, ["0", "9", "-", "/", "."] as const) + s.slice(i + 1);
+  }
+  return pick(rand, ["/api", "//api", "api", "/API", ""] as const) + s;
+}
+
+function fuzzPath(rand: () => number): string {
+  if (rand() < 0.45) return mutatePath(rand, pick(rand, VALID_PATHS));
+  const segs = Array.from({ length: Math.floor(rand() * 6) }, () => pick(rand, ROUTE_SEGMENTS));
+  return (rand() < 0.85 ? "/" : "") + segs.join("/");
+}
+
+test("fuzz: routeOf returns only its enumerated labels on mutated and hostile paths, promptly", () => {
+  const rand = rng(SEED ^ 0x207e);
+  for (let i = 0; i < ITERS; i++) {
+    const p = fuzzPath(rand);
+    const label = routeOf(p);
+    const where = `iter ${i} seed ${SEED} path ${JSON.stringify(p.slice(0, 200))}`;
+    expect(ROUTE_LABELS.has(label), `${where} within the label allowlist`).toBe(true);
+    expect(label, `${where} model label`).toBe(modelRouteOf(p));
+    expect(label.length, `${where} bounded label`).toBeLessThanOrEqual(MAX_LABEL_LEN);
+  }
+});
