@@ -2,6 +2,7 @@ import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
 import { siAlmalinux, siAlpinelinux, siArchlinux, siCentos, siDebian, siFedora, siGentoo, siLinux, siNixos, siOpensuse, siRedhat, siRockylinux, siSuse, siUbuntu, type SimpleIcon } from "simple-icons";
+import { breakdown, head, type Breakdown } from "./dashboard.ts";
 import { Dock } from "./term.ts";
 import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
@@ -21,7 +22,10 @@ const LAUNCH_KEY = "sortie-manager.launch";
 const BULK_PARALLEL = 4;
 const BULK_FAILURES_SHOWN = 3;
 const TIP_OFFSET_PX = 14;
-const PICK_HINT = "Pick a machine in the fleet or on the map, or launch one.";
+const NO_PICK_TITLE = "Fleet summary";
+const PICK_HINT = "Pick a machine in the fleet or on the map for its detail, or launch one.";
+/** Rows per start-page card before "and N more". */
+const DASH_ROWS = 6;
 
 type Item = {
   id: string;
@@ -305,7 +309,7 @@ const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
 function queried(): Item[] {
   const q = fleetQuery.trim().toLowerCase();
   if (!q) return items;
-  return items.filter((i) => [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id].some((f) => f?.toLowerCase().includes(q)));
+  return items.filter((i) => [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].some((f) => f?.toLowerCase().includes(q)));
 }
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
@@ -409,6 +413,67 @@ function renderFleet() {
   else if (focus?.group !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focus.group)?.focus();
   syncBulk();
   drawTopology();
+  renderDashboard();
+}
+
+// ---- start page: the fleet at a glance, shown while no machine is picked ----
+function setFilter(text: string) {
+  const filter = $<HTMLInputElement>("fleet-filter");
+  filter.value = fleetQuery = text;
+  renderFleet();
+}
+
+/** One breakdown row: its name, a bar split by state, and the count. Clicking it filters the fleet to that group. */
+function breakdownRow(r: Breakdown, filterText: string): HTMLElement {
+  const bar = el("span", { className: "stack" });
+  for (const lamp of LAMP_ORDER) {
+    if (!r.lamps[lamp]) continue;
+    const part = el("span", { className: lamp, title: `${r.lamps[lamp]} ${LAMP_NAME[lamp]}` });
+    part.style.flexGrow = String(r.lamps[lamp]);
+    bar.append(part);
+  }
+  const b = el("button", { type: "button", className: "dash-row", title: `Filter the fleet to ${filterText}` }, el("span", { className: "name" }, r.key), bar, el("span", { className: "num" }, String(r.total)));
+  b.addEventListener("click", () => setFilter(filterText));
+  return el("li", {}, b);
+}
+
+function dashCard(title: string, ...body: HTMLElement[]): HTMLElement {
+  return el("section", { className: "card" }, el("h4", {}, title), ...body);
+}
+
+function breakdownCard(title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k): HTMLElement {
+  const h = head(rows, DASH_ROWS);
+  return dashCard(title, el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key))), ...(h.restGroups ? [el("li", { className: "hint" }, `and ${h.restGroups} more with ${h.restMachines} machines`)] : [])));
+}
+
+/** A machine as a start-page row: lamp, name, a figure, and where it runs. Clicking it opens the machine. */
+function machineRow(i: Item, figure: string): HTMLElement {
+  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: `lamp ${lampOf(i.machine)}` }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
+  b.addEventListener("click", () => select(i.id));
+  return el("li", {}, b);
+}
+
+function machineCard(title: string, list: Item[], figure: (i: Item) => string, empty: string): HTMLElement {
+  const more = list.length - DASH_ROWS;
+  return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(i, figure(i))), ...(more > 0 ? [el("li", { className: "hint" }, `and ${more} more`)] : [])) : el("p", { className: "status-line good" }, empty));
+}
+
+function renderDashboard() {
+  const box = $("dashboard");
+  box.hidden = selected !== null || items.length === 0;
+  if (box.hidden) return;
+  const attention = items.filter((i) => lampRank(i) < LAMP_ORDER.indexOf("running")).sort(SORTERS.state);
+  const fastest = items.filter((i) => tokRate(i.id) !== null).sort(SORTERS.rate);
+  const oldest = [...items].sort((a, b) => a.created.localeCompare(b.created));
+  box.replaceChildren(
+    machineCard("Needs attention", attention, (i) => i.machine, "Every machine is running or stopped."),
+    breakdownCard("By backend", breakdown(items, hubOf), (k) => k.split(" ").pop() ?? k),
+    breakdownCard("By profile", breakdown(items, (i) => i.profile)),
+    breakdownCard("By repo", breakdown(items, (i) => i.repo ?? "no repo")),
+    machineCard("Top throughput", fastest, (i) => `${tok(tokRate(i.id) ?? 0)} tok/s`, "No gauntlet rates yet."),
+    breakdownCard("gauntlet versions", breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? na)),
+    machineCard("Longest running", oldest, (i) => since(i.created), "No machines."),
+  );
 }
 
 function syncBulk() {
@@ -550,6 +615,7 @@ function select(id: string) {
   $("machine-hint").textContent = [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   $("machine-body").hidden = false;
   $("machine-actions").hidden = false;
+  $("dashboard").hidden = true;
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
   $("profile-title").textContent = `Profile: ${i.profile}`;
@@ -577,13 +643,14 @@ function deselect() {
   statsWS?.close();
   if (probeTimer) clearInterval(probeTimer);
   selected = null;
-  $("machine-title").textContent = "No machine selected";
+  $("machine-title").textContent = NO_PICK_TITLE;
   $("machine-hint").textContent = PICK_HINT;
   $("machine-body").hidden = true;
   $("machine-actions").hidden = true;
   history.replaceState(null, "", location.pathname);
   setStatus("action-status", "");
   drawTopology();
+  renderDashboard();
 }
 
 // ---- telemetry ----

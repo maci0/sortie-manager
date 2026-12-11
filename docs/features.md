@@ -5,6 +5,7 @@ What is built, and what could be. Planned items name the sortie or kernel source
 ## Built
 
 - Fleet list, one line per machine: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and the selected machine kept in the URL hash.
+- Start page (`web/dashboard.ts`): fleet summary cards in the detail panel while no machine is picked; the text filter also matches the gauntlet version.
 - Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. A bulk release never forces; a forced release is per machine.
 - Left-to-right topology diagram (this computer, backend or SSH host, machines), state lamps from sortie's machine states. Past one labelled row per machine, each backend's machines pack into a dot grid, named on hover (`web/viz/model.ts` `layout`).
 - The server runs at most 16 `sortie ssh` probes at once (`SSH_PARALLEL`), so a 200-machine gauntlet refresh queues instead of opening 400 SSH connections.

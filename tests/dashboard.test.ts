@@ -1,0 +1,26 @@
+import { expect, test } from "bun:test";
+import { breakdown, head } from "../web/dashboard.ts";
+
+const fleet = [
+  { machine: "running", backend: "grok" },
+  { machine: "failed", backend: "grok" },
+  { machine: "refused", backend: "grok" },
+  { machine: "unknown", backend: "ssh" },
+  { machine: "stopped", backend: "ssh" },
+  { machine: "running", backend: "agy" },
+];
+
+test("breakdown counts machines and states per key, largest group first", () => {
+  expect(breakdown(fleet, (i) => i.backend)).toEqual([
+    { key: "grok", total: 3, lamps: { running: 1, caution: 0, failed: 2, idle: 0 } },
+    { key: "ssh", total: 2, lamps: { running: 0, caution: 1, failed: 0, idle: 1 } },
+    { key: "agy", total: 1, lamps: { running: 1, caution: 0, failed: 0, idle: 0 } },
+  ]);
+  expect(breakdown([], () => "x")).toEqual([]);
+});
+
+test("head keeps the first rows and counts what it left out", () => {
+  const rows = breakdown(fleet, (i) => i.backend);
+  expect(head(rows, 1)).toEqual({ shown: [rows[0]!], restGroups: 2, restMachines: 3 });
+  expect(head(rows, 9)).toEqual({ shown: rows, restGroups: 0, restMachines: 0 });
+});

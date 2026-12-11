@@ -76,8 +76,8 @@
   <section class="machine" id="machine" aria-labelledby="machine-title">
     <header class="machine-head">
       <div class="machine-name">
-        <h2 id="machine-title">No machine selected</h2>
-        <p class="hint" id="machine-hint">Pick a machine in the fleet or on the map, or launch one.</p>
+        <h2 id="machine-title">Fleet summary</h2>
+        <p class="hint" id="machine-hint">Pick a machine in the fleet or on the map for its detail, or launch one.</p>
       </div>
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
         <button type="button" data-act="attach" class="primary">Attach</button>
@@ -89,6 +89,7 @@
         <button type="button" data-act="release" class="danger">Release</button>
       </div>
     </header>
+    <div class="dashboard" id="dashboard"></div>
     <div id="machine-body" hidden>
       <p class="status-line" id="action-status" role="status"></p>
       <dl class="facts wide" id="facts"></dl>
