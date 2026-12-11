@@ -71,6 +71,16 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   expect(vars.get("--grid")).toBe(COLORS.grid.toLowerCase());
 });
 
+test("cockpit corners stay square: meters take no radius, cards stay flat on the panel", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  expect(css).not.toContain("border-radius: 0.25rem;");
+  expect(css).not.toContain("border-radius: 0.1875rem");
+  expect(css).toContain("border: 1px solid var(--hair); border-radius: var(--radius-control);");
+  expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
+  expect(css).toContain("border-left: 0.25rem solid var(--magenta);");
+  expect(css).toContain("border-left: 2px solid var(--rule);");
+});
+
 test("scope series use the trace colours, never the state or selection colours", () => {
   const app = readFileSync("web/app.ts", "utf8");
   const drawScope = app.slice(app.indexOf("function drawScope"), app.indexOf("const GROUPINGS"));
