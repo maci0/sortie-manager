@@ -12,16 +12,18 @@ import {
   LineSegments,
   Mesh,
   MeshBasicNodeMaterial,
+  NoToneMapping,
   OrthographicCamera,
+  SRGBColorSpace,
   Scene,
   Vector2,
   WebGPURenderer,
   type Material,
   type Object3D,
 } from "three/webgpu";
-import { abs, color, exp, float, fract, mix, pow, smoothstep, time, uniform, uv } from "three/tsl";
+import { abs, color, exp, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { COLORS, LAMP_COLOR, dotRadius, groupByBackend, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { advancePhase, COLORS, LAMP_COLOR, dotRadius, groupByBackend, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -43,14 +45,24 @@ type Flow = ReturnType<typeof flowUniform>;
 async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string }> {
   const r = new WebGPURenderer({ antialias: true, alpha: true });
   await r.init();
+  // Stored bytes end to end: sRGB hex decodes to linear working space in Color, the canvas encodes back.
+  r.outputColorSpace = SRGBColorSpace;
+  r.toneMapping = NoToneMapping;
   r.setPixelRatio(Math.min(window.devicePixelRatio, MAX_PIXEL_RATIO));
   r.setClearColor(0x000000, 0);
-  r.onDeviceLost = () => onLost();
+  // Keep three's handler: it sets the lost flag that makes later renders no-ops. Replacing it left renders submitting to a dead device.
+  const threeLost = r.onDeviceLost;
+  r.onDeviceLost = (info) => {
+    threeLost(info);
+    onLost();
+  };
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", width: "100%", height: "100%" })) r.domElement.style.setProperty(k, v);
   canvasHost.prepend(r.domElement);
-  const backend = r.backend as { isWebGPUBackend?: boolean };
-  return { r, name: backend.isWebGPUBackend ? "WebGPU" : "WebGL2" };
+  const backend = r.backend as { isWebGPUBackend?: boolean; isWebGLBackend?: boolean };
+  const name = backend.isWebGPUBackend === true ? "WebGPU" : backend.isWebGLBackend === true ? "WebGL2" : "GPU";
+  return { r, name };
 }
+
 
 /**
  * A link as a glowing line; with `flow`, bright pulses travel from source (uv.x 0) to target
@@ -65,8 +77,10 @@ function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNo
     m.opacityNode = line.mul(base);
     return m;
   }
-  const phase = fract(uv().x.mul(PULSES_PER_LINK).sub(time.mul(flow).mul(PULSES_PER_LINK)));
-  const pulse = smoothstep(0.62, 0.92, phase).mul(smoothstep(1.0, 0.94, phase)); // short head, sharp tail
+  // `flow` carries the CPU-accumulated pulse phase (cycles), wrapped in JS so its float32 step stays bounded for long sessions.
+  const phase = fract(uv().x.mul(PULSES_PER_LINK).sub(flow));
+  // smoothstep needs low < high (WGSL and GLSL leave low >= high undefined): 1 minus the ramp reads the same way round.
+  const pulse = smoothstep(0.62, 0.92, phase).mul(float(1).sub(smoothstep(0.94, 1.0, phase))); // short head, sharp tail
   m.opacityNode = line.mul(float(base).add(pulse.mul(1.4)));
   return m;
 }
@@ -80,8 +94,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   // Pixel space, y up: world (x, -y) is pixel (x, y).
   const scene = new Scene();
   const camera = new OrthographicCamera(0, 1, 0, -1, -10, 10);
-  const routeFlow = flowUniform(IDLE_FLOW);
-  const idleFlow = flowUniform(IDLE_FLOW);
+  const routeFlow = flowUniform(0);
+  const idleFlow = flowUniform(0);
   let graph: Graph | null = null;
   let L: Layout | null = null;
   let pick: ((id: string) => void) | null = null;
@@ -130,7 +144,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     clear();
     const w = host.clientWidth;
     const h = host.clientHeight;
-    if (!graph || !w || !h) return;
+    if (!graph || !w || !h) return; // keep the old targets on a zero-size host; the next non-zero resize rebuilds them
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     r.setSize(w, h, false);
     labels.setSize(w, h);
     camera.right = w;
@@ -180,12 +195,21 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   });
   let drawn = "";
   let lastFrame = 0;
+  let idlePhase = 0;
+  let routePhase = 0;
   r.setAnimationLoop((now: number) => {
     if (now - lastFrame < FRAME_MS) return;
+    const dt = lastFrame === 0 ? 0 : now - lastFrame;
     lastFrame = now;
     const still = reducedMotion();
-    idleFlow.value = still ? 0 : IDLE_FLOW;
-    routeFlow.value = still ? 0 : IDLE_FLOW + (graph?.activity ?? 0) * BUSY_FLOW;
+    const routeSpeed = still ? 0 : IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW;
+    idlePhase = advancePhase(idlePhase, dt, still ? 0 : IDLE_FLOW, PULSES_PER_LINK);
+    routePhase = advancePhase(routePhase, dt, routeSpeed, PULSES_PER_LINK);
+    idleFlow.value = still ? 0 : idlePhase;
+    routeFlow.value = still ? 0 : routePhase;
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    if (!w || !h) return; // minimized or detached: hold the last frame instead of sizing targets to zero
     r.render(scene, camera);
   });
 
@@ -222,10 +246,13 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   const uvs: number[] = [];
   const idx: number[] = [];
   const half = widthPx / 2;
+  let prevT = new Vector2(1, 0);
   points.forEach((p, i) => {
     const a = points[Math.max(i - 1, 0)] ?? p;
     const b = points[Math.min(i + 1, points.length - 1)] ?? p;
-    const t = new Vector2(b.x - a.x, b.y - a.y).normalize();
+    const t = new Vector2(b.x - a.x, b.y - a.y);
+    if (t.lengthSq() > 0 && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT = t.normalize();
+    else t.copy(prevT);
     const nx = -t.y * half;
     const ny = t.x * half;
     pos.push(p.x + nx, p.y + ny, 0, p.x - nx, p.y - ny, 0);
@@ -258,9 +285,9 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
       const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
       const age = uv().x; // 0 oldest sample, 1 newest
-      m.colorNode = mix(color(hex), color(COLORS.text), smoothstep(0.25, 0, d).mul(0.5));
+      m.colorNode = mix(color(hex), color(COLORS.text), float(1).sub(smoothstep(0, 0.25, d)).mul(0.5));
       // Phosphor: a hot core, a soft halo, and older samples fading like a scope's afterglow.
-      m.opacityNode = exp(d.mul(d).mul(-9)).add(smoothstep(0.18, 0, d)).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
+      m.opacityNode = exp(d.mul(d).mul(-9)).add(float(1).sub(smoothstep(0, 0.18, d))).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
       materials.set(hex, m);
     }
     return m;
@@ -271,7 +298,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
   const draw = (charts: Chart[], rows: HTMLElement[]) => {
     const w = host.clientWidth;
     const h = host.clientHeight;
-    if (!w || !h) return;
+    if (!w || !h) return; // keep the old targets on a zero-size host
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO));
     r.setSize(w, h, false);
     camera.right = w;
     camera.top = h;
@@ -300,7 +328,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
           run = [];
         };
         s.values.forEach((v, j) => {
-          if (v === null) return flush(); // a gap stays a gap
+          if (v === null || !Number.isFinite(v)) return flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
           const u = j / Math.max(n - 1, 1); // true age for the shader's old-to-new fade
           run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(v, chart.max)) / chart.max, u });
         });

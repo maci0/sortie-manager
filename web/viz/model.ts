@@ -233,6 +233,19 @@ export function autoscale(series: Series[], min: number): number {
   return peak > 0 ? peak : 1;
 }
 
+/**
+ * Pulse phase in cycles, accumulated in JS double precision and kept in [0, 1) so the
+ * float32 uniform's step never grows with session length (a shader `time` in seconds
+ * loses a millisecond of phase after about 2.3 hours, a frame after about 36).
+ * `cyclesPerSecond` is the pulse speed before the per-link pulse count is folded in.
+ */
+export function advancePhase(phase: number, dtMs: number, cyclesPerSecond: number, pulsesPerLink: number): number {
+  const wrapped = Number.isFinite(phase) ? ((phase % 1) + 1) % 1 : 0;
+  if (!Number.isFinite(dtMs) || !Number.isFinite(cyclesPerSecond) || !Number.isFinite(pulsesPerLink) || dtMs <= 0) return wrapped;
+  const next = (wrapped + (dtMs / 1000) * cyclesPerSecond * pulsesPerLink) % 1;
+  return next < 0 ? next + 1 : next;
+}
+
 export interface TopologyView {
   readonly renderer: string;
   render(g: Graph): void;
