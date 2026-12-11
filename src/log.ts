@@ -92,7 +92,7 @@ export class Registry {
 
   /** One finished HTTP request. `seconds` is its duration. */
   observeHttp(route: string, status: number, seconds: number): void {
-    const cls = Number.isFinite(status) ? statusClass(status) : "0xx";
+    const cls = statusClass(status);
     const key = `${route}\x00${cls}`;
     this.http.set(key, (this.http.get(key) ?? 0) + 1);
     if (status >= 500) this.httpErr.set(key, (this.httpErr.get(key) ?? 0) + 1);

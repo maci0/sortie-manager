@@ -27,23 +27,6 @@ function hasControlOrLoneSurrogate(v: string): boolean {
   return false;
 }
 
-export type LaunchSpec = {
-  /** Launch cwd determines repo and branch. */
-  dir: string;
-  backend?: string;
-  host?: string;
-  provider?: string;
-  providerOpts?: string[];
-  profile?: string;
-  profileFile?: string;
-  envFile?: string;
-  image?: string;
-  message?: string;
-  keep?: boolean;
-  detach?: boolean;
-  args?: string[];
-};
-
 export class LaunchError extends Error {}
 
 function text(name: string, v: unknown, allowEmpty = false): string | undefined {

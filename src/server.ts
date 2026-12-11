@@ -317,34 +317,46 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     for (const [k, v] of cache) if (t - v.at >= ttlMs) cache.delete(k);
   }
 
+  /**
+   * TTL cache shared by journal, scrape and ls: concurrent and recent asks share one promise.
+   * A settled answer matching `evict` (spawn failures, probe errors) drops its own entry at once,
+   * so a failure never poisons the TTL; other failures stay cached, so a broken remote cannot turn
+   * every ask into a fresh probe. `current()` in `make` is false once this entry was superseded.
+   */
+  function ttlCached<V>(
+    cache: Map<string, { at: number; answer: Promise<V> }>,
+    key: string,
+    ttlMs: number,
+    make: (current: () => boolean) => Promise<V>,
+    evict: (v: V) => boolean,
+  ): Promise<V> {
+    const hit = cache.get(key);
+    if (hit && now() - hit.at < ttlMs) return hit.answer;
+    pruneExpired(cache, ttlMs);
+    const entry: { at: number; answer: Promise<V> } = { at: now(), answer: undefined as unknown as Promise<V> };
+    const current = () => cache.get(key) === entry;
+    entry.answer = make(current);
+    cache.set(key, entry);
+    void entry.answer.then(
+      (v) => {
+        if (evict(v) && current()) cache.delete(key);
+      },
+      () => {
+        if (current()) cache.delete(key);
+      },
+    );
+    return entry.answer;
+  }
+
   /** One machine's gauntlet journal stats; concurrent and recent asks share one SSH call. */
   function journal(id: string): Promise<RunStats | { error: string; spawn?: boolean }> {
-    const hit = journals.get(id);
-    if (hit && now() - hit.at < JOURNAL_TTL_MS) return hit.answer;
-    pruneExpired(journals, JOURNAL_TTL_MS);
-    let answer!: Promise<RunStats | { error: string; spawn?: boolean }>;
-    answer = (async (): Promise<RunStats | { error: string; spawn?: boolean }> => {
+    return ttlCached(journals, id, JOURNAL_TTL_MS, async () => {
       const { out, err, code, spawn } = await sshProbe(id, journalScript(id));
       const stats = parseJournal(out);
       if (stats) return stats;
-      // A missing sortie binary must not poison the cache for the TTL (sshProbe never rejects): evict this entry so the next ask retries at once.
-      if (spawn && journals.get(id)?.answer === answer) journals.delete(id);
       const error = lastLines(err, 1) || `journal probe exited ${code}`;
       return spawn ? { error, spawn: true } : { error };
-    })();
-    const entry = { at: now(), answer };
-    journals.set(id, entry);
-    // A failed probe (e.g. sortie missing) must not poison the cache for the whole TTL: evict it so the next ask retries.
-    // Evict only this entry: a release/re-probe may already have replaced it with a fresh one.
-    void answer.then(
-      (r) => {
-        if ("error" in r && journals.get(id) === entry) journals.delete(id);
-      },
-      () => {
-        if (journals.get(id) === entry) journals.delete(id);
-      },
-    );
-    return answer;
+    }, (r) => "error" in r);
   }
   type Scrape = { ok: true; text: string } | { ok: false; error: string; spawn?: boolean };
   const scrapes = new Map<string, { at: number; answer: Promise<Scrape> }>();
@@ -353,76 +365,29 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
 
   /** One machine's gauntlet Prometheus page over `sortie ssh`; concurrent and recent asks share one call. */
   function scrape(id: string): Promise<Scrape> {
-    const hit = scrapes.get(id);
-    if (hit && now() - hit.at < SCRAPE_TTL_MS) return hit.answer;
-    const at = now();
-    pruneExpired(scrapes, SCRAPE_TTL_MS);
-    for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
-    let answer!: Promise<Scrape>;
-    answer = (async (): Promise<Scrape> => {
+    return ttlCached(scrapes, id, SCRAPE_TTL_MS, async (current) => {
+      const at = now();
+      for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
       const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id));
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
-      if (scrapes.get(id)?.answer === answer) {
-        // A missing sortie binary must not poison the cache for the TTL (sshProbe never rejects): evict so the next ask retries at once.
-        if (spawn) scrapes.delete(id);
+      if (current()) {
         const next = addReading(readings.get(id) ?? [], at, code === 0 ? counterSum(out, TOKENS_METRIC, OUTPUT_TOKENS) : null, RATE_KEEP_MS);
         if (next.length) readings.set(id, next);
         else readings.delete(id);
       }
       if (code !== 0) {
-        // As in journal(): a failed probe answers this caller only; the next
-        // ask retries instead of serving the failure for the scrape TTL.
-        if (scrapes.get(id)?.answer === answer) scrapes.delete(id);
         const error = lastLines(err, 1) || `metrics scrape exited ${code}`;
         return spawn ? { ok: false, error, spawn: true } : { ok: false, error };
       }
       return { ok: true, text: out };
-    })();
-    const entry = { at, answer };
-    scrapes.set(id, entry);
-    // As in journal(): never retain a failed scrape for the TTL, and evict only this entry.
-    void answer.then(
-      (r) => {
-        if (!r.ok && scrapes.get(id) === entry) scrapes.delete(id);
-      },
-      () => {
-        if (scrapes.get(id) === entry) scrapes.delete(id);
-      },
-    );
-    return answer;
+    }, (r) => !r.ok);
   }
 
   const liveRate = (id: string) => ratePerS(readings.get(id) ?? [], RATE_SPAN_MS);
 
-  let lsCache: { at: number; answer: Promise<SortieResult> } | null = null;
+  const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
   function lsCached(): Promise<SortieResult> {
-    if (!lsCache || now() - lsCache.at >= LS_TTL_MS) {
-      let entry!: { at: number; answer: Promise<SortieResult> };
-      const answer = (async (): Promise<SortieResult> => {
-        const r = await sortieJSON(cfg, ["ls"]);
-        // A spawn failure is this caller's answer only: drop the cache entry
-        // so the next scrape retries at once. Other failures (nonzero exit,
-        // protocol) stay cached for the TTL, so a broken remote cannot turn
-        // every Prometheus scrape into a fresh `ls`.
-        if (!r.ok && r.kind === "spawn" && lsCache === entry) lsCache = null;
-        return r;
-      })();
-      entry = { at: now(), answer };
-      lsCache = entry;
-      // Why an attached eviction handler, not only the in-function one above: the in-function check
-      // runs before `entry` is assigned (entry is set after the async fn starts), so a fast failure
-      // can miss it; the attached .then runs after lsCache is set.
-      // A spawn failure is a resolved {ok:false} (sortieJSON never rejects): evict it at once so /metrics retries on the next scrape. A failed (nonzero) one retries after the TTL, not per scrape.
-      void entry.answer.then(
-        (r) => {
-          if (!r.ok && r.kind === "spawn" && lsCache === entry) lsCache = null;
-        },
-        () => {
-          if (lsCache === entry) lsCache = null;
-        },
-      );
-    }
-    return lsCache.answer;
+    return ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"]), (r) => !r.ok && r.kind === "spawn");
   }
 
   /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */

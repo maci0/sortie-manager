@@ -126,7 +126,6 @@ export type Reading = { at: number; tokens: number };
  * (gauntlet re-executed itself). Null until the readings span `spanMs`.
  */
 export function ratePerS(r: Reading[], spanMs: number): number | null {
-  if (!(spanMs > 0)) return null;
   const last = r.at(-1);
   if (!last || !Number.isFinite(spanMs) || spanMs <= 0) return null;
   if (!Number.isFinite(last.at) || !Number.isFinite(last.tokens)) return null;
