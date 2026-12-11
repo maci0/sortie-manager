@@ -505,6 +505,23 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     if (m === "GET" && p.join("/") === "meta") {
       return json({ ...schema, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
     }
+    // Field load sample (web/app.ts reportLoadTiming): log-only, no retention, no fan-out.
+    // A malformed sample is a 400 the page ignores; nothing here reaches a client identifier.
+    if (m === "POST" && p.join("/") === "perf") {
+      const b = (await body(req)) as { ttfb?: unknown; domContentLoaded?: unknown; load?: unknown; transfer?: unknown; encoded?: unknown; decoded?: unknown; type?: unknown; saveData?: unknown };
+      const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 3_600_000 ? Math.round(v) : null);
+      const ttfb = num(b.ttfb);
+      const domContentLoaded = num(b.domContentLoaded);
+      const loadMs = num(b.load);
+      const transfer = num(b.transfer);
+      const encoded = num(b.encoded);
+      const decoded = num(b.decoded);
+      const type = b.type === "cache" || b.type === "http" || b.type === "h2" || b.type === "h3" ? b.type : "http";
+      const saveData = b.saveData === true;
+      if (ttfb === null || domContentLoaded === null || loadMs === null) return bad("perf sample needs ttfb, domContentLoaded and load timings");
+      logLine("info", "perf sample", { ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData });
+      return json({ ok: true });
+    }
     if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["ls"]));
     if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id]));
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
@@ -671,7 +688,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
         if (no) return no;
         try {
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
-          return assetResponse(assetCache, req, xtermCss, "text/css; charset=utf-8", "public, max-age=31536000", 9, "xterm.css");
+          // Hashed like every other asset name: the pin in bun.lock is the filename version, so it never changes under this URL.
+          return assetResponse(assetCache, req, xtermCss, "text/css; charset=utf-8", IMMUTABLE_CC, 9, "xterm.css");
         } catch {
           return bad("not found", 404);
         }

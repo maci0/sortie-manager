@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 
 /** Cached assets compress at level 9; the document at 6. */
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
-export const NOVNC_CC = "public, max-age=31536000";
+export const NOVNC_CC = "public, max-age=31536000, immutable";
 
 /** Precompressed variants of one asset, built once and served per encoding. */
 export type Encoded = { etag: string; byEncoding: Map<string, Uint8Array> };
@@ -76,13 +76,16 @@ async function encoded(cache: AssetCache, key: string, bytes: Uint8Array, level:
 
 /** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets, 6 for the document. */
 export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
-  const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !contentType.startsWith("font/");
-  const entry = compressible ? await encoded(cache, key, bytes, level) : null;
+  const isFont = contentType.startsWith("font/");
+  const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !isFont;
+  // Fonts and tiny bodies skip encoding but still carry a strong ETag: a revalidation
+  // answers 304 instead of re-sending immutable bytes the browser has not kept.
+  const entry = compressible ? await encoded(cache, key, bytes, level) : { etag: etagOf(bytes), byEncoding: new Map([["identity", bytes]]) };
   const headers = new Headers({ "content-type": contentType, "cache-control": cacheControl });
   if (compressible) headers.set("vary", "Accept-Encoding");
-  if (entry) headers.set("etag", entry.etag);
-  if (req.headers.get("if-none-match") === entry?.etag && entry) return new Response(null, { status: 304, headers });
-  if (entry) {
+  headers.set("etag", entry.etag);
+  if (req.headers.get("if-none-match") === entry.etag) return new Response(null, { status: 304, headers });
+  if (compressible) {
     for (const enc of acceptedEncodings(req)) {
       const bodyBytes = entry.byEncoding.get(enc);
       if (bodyBytes) {

@@ -477,6 +477,20 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   expect((await fetch(`${base}/${entry}`)).status).toBe(401);
 });
 
+test("perf samples are validated, log-only, and refuse unauthenticated or cross-origin posts", async () => {
+  const good = { ttfb: 12, domContentLoaded: 90, load: 140, transfer: 30000, encoded: 29000, decoded: 80000, type: "http", saveData: false };
+  const ok = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify(good) });
+  expect(ok.status).toBe(200);
+  expect(await ok.json()).toEqual({ ok: true });
+  const badSample = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ttfb: "soon" }) });
+  expect(badSample.status).toBe(400);
+  await badSample.arrayBuffer();
+  // Extra fields are dropped by validation, never echoed or retained.
+  const extra = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ua: "must-not-leak" }) });
+  expect(extra.status).toBe(200);
+  expect((await extra.json()) as unknown).toEqual({ ok: true });
+});
+
 test("noVNC modules are compressed and cache for a year under the pinned version", async () => {
   const r = await fetch(`${base}/novnc/core/rfb.js`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(r.status).toBe(200);
@@ -510,6 +524,7 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     ["POST", "/api/sessions/20261211-122115/kill"],
     ["POST", "/api/prune"],
     ["POST", "/api/launch"],
+    ["POST", "/api/perf"],
     ["PUT", "/api/profiles/demo"],
     ["DELETE", "/api/profiles/demo"],
   ];

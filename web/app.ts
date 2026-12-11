@@ -132,6 +132,36 @@ function storeSet(k: string, v: string): boolean {
   }
 }
 
+/**
+ * One field sample of how this page actually loaded on this device: Navigation Timing, sent
+ * once to the server log on first paint. No endpoint, no cookie, no fleet data; a failed send
+ * is silent. Future passes judge rewrites against these numbers instead of a fast LAN.
+ */
+function reportLoadTiming(): void {
+  const run = () => {
+    try {
+      const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      if (!nav) return;
+      const sample = {
+        ttfb: Math.round(nav.responseStart),
+        domContentLoaded: Math.round(nav.domContentLoadedEventEnd || nav.domContentLoadedEventStart),
+        load: Math.round(nav.loadEventEnd || nav.loadEventStart),
+        transfer: nav.transferSize,
+        encoded: nav.encodedBodySize,
+        decoded: nav.decodedBodySize,
+        type: nav.transferSize === 0 ? "cache" : nav.nextHopProtocol || "http",
+        saveData: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ?? false,
+      };
+      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true }).catch(() => {});
+    } catch {
+      // No measurement: the page is already usable; reporting must never delay or break it.
+    }
+  };
+  if (document.readyState === "complete") run();
+  else addEventListener("load", run, { once: true });
+}
+reportLoadTiming();
+
 const na = "n/a";
 function bytes(v: number | null, suffix = ""): string {
   if (v === null || !Number.isFinite(v)) return na;

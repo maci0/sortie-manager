@@ -56,6 +56,7 @@ through `sortie ssh`, never opened by this app (`src/metrics.ts`,
 | `GET /api/gauntlet?ids=` (≤512) | cookie + Host | Journal + scrape per machine (45 s / 10 s caches) | `src/server.ts`, `src/gauntlet.ts` |
 | `GET /api/doctor?backend&profile&dir` | cookie + Host | `sortie doctor`; `dir` must be an existing absolute directory | `src/server.ts` |
 | `GET /api/profiles` | cookie + Host | Built-ins plus every custom script body | `src/server.ts`, `src/profiles.ts` |
+| `POST /api/perf` | cookie + Host + Origin | Navigation Timing sample (timings, byte counts, protocol, save-data); validated numbers only, logged, never retained or returned | `src/server.ts`, `web/app.ts` `reportLoadTiming` |
 | `POST /api/sessions/:id/pull` | cookie + Host + Origin | `sortie pull` | `src/server.ts` |
 | `POST /api/sessions/:id/release` `{force}` | cookie + Host + Origin | Stops telemetry, `sortie rm` (deletes the deploy key, per UI text) | `src/server.ts`, `web/app.ts` |
 | `POST /api/sessions/:id/components` `{mode}` | cookie + Host + Origin | Remote `gauntlet update` / `microagent update` (check or update), output tail returned | `src/server.ts` |
