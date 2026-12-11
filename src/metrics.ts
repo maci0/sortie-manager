@@ -2,6 +2,7 @@
  * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
  * labels and merge pages by metric family, as Prometheus exposition requires.
  */
+import { escLabel } from "./promlabel.ts";
 import { redact } from "./redact.ts";
 import { SESSION_ID } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
@@ -146,7 +147,7 @@ function parseSample(line: string): Sample | null {
 type Family = { help?: string; type?: string; samples: string[]; seen?: Set<string> };
 export type Page = Map<string, Family>;
 
-const escapeLabel = (v: string) => replaceLoneSurrogates(redact(v).normalize("NFC")).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+const escapeLabel = (v: string) => escLabel(replaceLoneSurrogates(redact(v).normalize("NFC")));
 
 /** Undo exposition escaping so a value can fold to NFC as text: normalizing the escaped form would
  * compose an escape letter with a following combining mark, changing the value. A NUL placeholder

@@ -21,6 +21,7 @@ cut on this tree without moving these entries under that new heading.
 Every commit since that reconciliation that changes `src/` or `web/` must
 also change this file in the same commit (enforced by
 `tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
+- [Internal] Minimalism pass: one shared Prometheus label escaper (`src/promlabel.ts`) for the self-metrics and fleet-page writers, and `age()` computes `since()` once.
 
 ### Breaking changes
 

@@ -4,6 +4,7 @@
  * Kept apart from `log.ts` so the log sink stays a sink and this stays the
  * only `/metrics` surface.
  */
+import { escLabel } from "./promlabel.ts";
 
 function statusClass(status: number): string {
   if (!Number.isFinite(status) || status < 100 || status >= 600) return "0xx";
@@ -202,10 +203,6 @@ export class Registry {
     this.observe(this.sshDur, k, seconds);
   }
 
-  private static esc(v: string): string {
-    return v.replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
-  }
-
   private histLines(name: string, labels: string, h: Histogram): string[] {
     const out: string[] = [];
     LE.forEach((le, i) => {
@@ -219,7 +216,7 @@ export class Registry {
   }
 
   renderInto(lines: string[]): void {
-    const esc = Registry.esc;
+    const esc = escLabel;
     if (this.http.size) {
       lines.push(`# HELP sortie_manager_http_requests_total HTTP requests finished, by route and status class.`, `# TYPE sortie_manager_http_requests_total counter`);
       for (const [key, n] of [...this.http].sort()) {

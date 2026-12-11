@@ -253,7 +253,7 @@ function localTime(iso: string): string {
   const at = parseInstantMs(iso);
   return at === null ? na : new Date(at).toLocaleString(undefined, { timeZoneName: "short" });
 }
-const age = (iso: string) => (since(iso) === na ? na : `${since(iso)} ago`);
+const age = (iso: string): string => { const s = since(iso); return s === na ? na : `${s} ago`; };
 
 type ElProps<K extends keyof HTMLElementTagNameMap> = Partial<HTMLElementTagNameMap[K]> & Record<`aria-${string}`, string>;
 
