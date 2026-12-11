@@ -461,20 +461,33 @@ function drawTopology() {
 
 /** Names the machine under the pointer: the packed grid draws no labels. */
 function hoverTopology(e: MouseEvent) {
-  const host = $("topology");
-  const tip = $("topo-tip");
-  const r = host.getBoundingClientRect();
-  const id = lastGraph && pickMachine(layoutOf(lastGraph, r.width, r.height), e.clientX - r.left, e.clientY - r.top);
-  const i = id ? items.find((x) => x.id === id) : undefined;
-  host.style.cursor = i ? "pointer" : "";
-  tip.hidden = !i;
-  if (!i) return;
-  const rate = tokRate(i.id);
-  tip.textContent = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" · ");
-  const box = tip.parentElement!.getBoundingClientRect();
-  tip.style.left = `${Math.max(0, Math.min(e.clientX - box.left + TIP_OFFSET_PX, box.width - tip.offsetWidth - TIP_OFFSET_PX))}px`;
-  tip.style.top = `${e.clientY - box.top + TIP_OFFSET_PX}px`;
+  // mousemove fires faster than the frame rate; coalesce to one layout-thrashing pick
+  // per animation frame (read bounds, then write the tip) instead of one per event.
+  // The latest coordinates win, so the tip still tracks the pointer at display rate.
+  hoverPos = { clientX: e.clientX, clientY: e.clientY };
+  if (hoverFrame !== null) return;
+  hoverFrame = requestAnimationFrame(() => {
+    hoverFrame = null;
+    const { clientX, clientY } = hoverPos;
+    const host = $("topology");
+    const tip = $("topo-tip");
+    const r = host.getBoundingClientRect();
+    const id = lastGraph && pickMachine(layoutOf(lastGraph, r.width, r.height), clientX - r.left, clientY - r.top);
+    const i = id ? items.find((x) => x.id === id) : undefined;
+    host.style.cursor = i ? "pointer" : "";
+    tip.hidden = !i;
+    if (!i) return;
+    const rate = tokRate(i.id);
+    tip.textContent = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" · ");
+    const box = tip.parentElement!.getBoundingClientRect();
+    tip.style.left = `${Math.max(0, Math.min(clientX - box.left + TIP_OFFSET_PX, box.width - tip.offsetWidth - TIP_OFFSET_PX))}px`;
+    tip.style.top = `${clientY - box.top + TIP_OFFSET_PX}px`;
+  });
 }
+/** Pending hover frame id, or null when idle (see hoverTopology). */
+let hoverFrame: number | null = null;
+/** Latest pointer position awaiting that frame. */
+let hoverPos = { clientX: 0, clientY: 0 };
 
 function drawScope() {
   const s = (label: string, color: string, values: (number | null)[]): Series => ({ label, color, values: pad(values) });
