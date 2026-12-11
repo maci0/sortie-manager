@@ -78,6 +78,16 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   expect(miss.status).toBe(200);
   expect(miss.headers.get("etag")).toBe(etag); // same bytes under one key: same strong tag
   await miss.arrayBuffer();
+  // RFC 9110: If-None-Match is a list (or `*`), compared weakly: a tag anywhere in
+  // the list, a weak spelling of it, or `*` against a current representation all match.
+  for (const inm of [`"0000000000000000", ${etag}`, `W/${etag}`, "*"]) {
+    const hit2 = await call(new Request("http://x/", { headers: { "if-none-match": inm } }), big, CT, CC, 9, k);
+    expect(hit2.status, inm).toBe(304);
+    await hit2.arrayBuffer();
+  }
+  const listMiss = await call(new Request("http://x/", { headers: { "if-none-match": '"0000000000000000", "1111111111111111"' } }), big, CT, CC, 9, k);
+  expect(listMiss.status).toBe(200);
+  await listMiss.arrayBuffer();
 });
 
 test("assetResponse serves small and font bodies identity (no encoding, no Vary) but still revalidates by ETag", async () => {

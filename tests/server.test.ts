@@ -758,6 +758,31 @@ test("perf samples are validated, log-only, and refuse unauthenticated or cross-
   expect((await extra.json()) as unknown).toEqual({ ok: true });
 });
 
+test("a JSON null body is a refused request, not an internal error, on every body-reading route", async () => {
+  const post = (path: string, headers: Record<string, string> = { ...authed, origin: base, "content-type": "application/json" }) =>
+    fetch(`${base}${path}`, { method: "POST", headers, body: "null", redirect: "manual" });
+  // Each route already answers its missing-field shape with 400 (release runs rm on the
+  // fake sortie, which fails 502); a null body names no fields, so it must land there
+  // too instead of throwing past the guard.
+  for (const [path, want] of [
+    ["/api/perf", 400],
+    ["/api/sessions/20261211-122115/release", 502],
+    ["/api/sessions/20261211-122115/components", 400],
+    ["/api/sessions/20261211-122115/kill", 400],
+  ] as const) {
+    const res = await post(path);
+    expect(res.status, path).toBe(want);
+    await res.arrayBuffer();
+  }
+  const profile = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base, "content-type": "application/json" }, body: "null" });
+  // ProfileError path: a missing script is a 400, never a 500.
+  expect(profile.status).toBe(400);
+  await profile.arrayBuffer();
+  const login = await post("/login", { "content-type": "application/json", origin: base });
+  expect(login.status).toBe(401);
+  await login.arrayBuffer();
+});
+
 test("every href and src in the built page serves its file, fonts byte-exact", async () => {
   const html = await (await fetch(`${base}/`, { headers: authed })).text();
   const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]!).filter((u) => !u.startsWith("data:") && !u.startsWith("#"));

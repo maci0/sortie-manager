@@ -295,11 +295,14 @@ export function warpX(j: number, n: number): number {
  * the per-sample call, its log1p, and its guards ran twice per sample per draw.
  */
 export function warpRow(n: number): number[] {
+  // A length naming no samples (negative, fractional, non-finite) is the empty row:
+  // `new Array(n)` would throw RangeError before the guard below could run.
+  if (!Number.isInteger(n) || n < 0) return [];
   const row = new Array<number>(n);
   // `n` is frame-constant for the row: its guards, `n - 1`, and the denominator run once
   // here instead of per sample. The age expression, clamp, log1p and final subtraction stay
   // verbatim, so each entry equals `warpX(j, n)` bit for bit (see tests/scope.test.ts).
-  if (!Number.isFinite(n) || n <= 1) {
+  if (n <= 1) {
     row.fill(1);
     return row;
   }

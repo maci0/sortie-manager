@@ -203,6 +203,20 @@ test("bare bearer, colon headers, URL and curl-user passwords are redacted; ordi
   expect(redact("time: 12:30 meeting")).toBe("time: 12:30 meeting");
 });
 
+test("JSON-shaped credential fields are redacted whole, quotes and comma included", () => {
+  // Serialized JSON is the shape `result` cards and run logs most often carry: a quoted
+  // key with a quoted value must not slip past the name-based patterns above.
+  expect(redact('{"password":"hunter2"}')).toBe('{"password":"[redacted]"}');
+  expect(redact('{"password": "hunter2", "token": "abc def"}')).toBe('{"password": "[redacted]", "token": "[redacted]"}');
+  expect(redact('{"api_key":"xyz","ok":1}')).toBe('{"api_key":"[redacted]","ok":1}');
+  expect(redact('{"Authorization":"Bearer abc123"}')).toBe('{"Authorization":"[redacted]"}');
+  expect(redact('{"client_secret":"s3cr3t"}')).toBe('{"client_secret":"[redacted]"}');
+  expect(redact('{"note":"hello","password":"hunter2"}')).toBe('{"note":"hello","password":"[redacted]"}');
+  // A JSON object whose credential value is not a string keeps its shape.
+  expect(redact('{"token":42,"ok":true}')).toBe('{"token":42,"ok":true}');
+  expect(redact('{"password":null}')).toBe('{"password":null}');
+});
+
 test("quoted credential values are redacted whole, not just their first word", () => {
   const out = '@@runlog\nwave --token "abc def" done\nwave --api-key=\'x y z\' done\n@@end\n';
   const cards = parseProbe("gauntlet", out);

@@ -100,3 +100,12 @@ test("warpRow is bit-exact against warpX per sample", async () => {
     for (let j = 0; j < n; j++) expect(row[j]).toBe(warpX(j, n));
   }
 });
+
+test("warpRow returns an empty row for a length naming no samples instead of throwing", async () => {
+  const { warpRow } = await import("../web/viz/model.ts");
+  // warpX already answers 1 for these n (no history); the row form must not throw
+  // RangeError from `new Array(n)` before its own guard can run.
+  for (const n of [-1, -100, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(warpRow(n)).toEqual([]);
+  }
+});

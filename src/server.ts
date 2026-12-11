@@ -251,7 +251,9 @@ async function body(req: Request): Promise<unknown> {
   if (!text) return {};
   if (text.startsWith("\uFEFF")) throw new LaunchError("request body is not JSON");
   try {
-    return JSON.parse(text) as unknown;
+    // A literal `null` body names no fields: hand back the empty object every
+    // route's missing-field guard already answers, never a null to dereference.
+    return (JSON.parse(text) as unknown) ?? {};
   } catch {
     throw new LaunchError("request body is not JSON");
   }

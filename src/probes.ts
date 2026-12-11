@@ -56,6 +56,13 @@ const SECRET_BEARER = /\b(Bearer\s+)("[^"\n]*"|'[^'\n]*'|\S+)/gi;
 const SECRET_URL_PASSWORD = /\b([a-z][a-z0-9+.-]*:\/\/[^/\s:@]+:)([^/\s@]+)(@)/gi;
 /** `curl -u user:pass` and its attached/long spellings (`-uuser:pass`, `--user user:pass`): only the password half is a credential. */
 const SECRET_CURL_USER = /(^|\s)(--user(?:=|\s+)|-u\s*)([^\s:]+):(\S+)/g;
+/**
+ * A JSON string field with a credential name (`{"password":"x"}`, `{"Authorization":"Bearer x"}`):
+ * the quoted key defeats the assignment/colon patterns (the colon follows a quote, and the value
+ * would end at its closing quote), so the whole quoted value is replaced, quotes kept. Only a
+ * string value matches; numbers, booleans and null keep their shape.
+ */
+const SECRET_JSON = /("(?:[\w-]*(?:token|secret|password|passwd|api[-_]?key|key|credential|authorization)[\w-]*)"\s*:\s*")(?:[^"\\]|\\.)*(")/gi;
 
 /** Prefilter: most remote lines carry no credential shape, so skip all eight scans on those. */
 const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u(?:\s|$)/i;
@@ -64,6 +71,7 @@ const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer
 export function redact(line: string): string {
   if (!REDACT_HINT.test(line)) return line;
   return line
+    .replace(SECRET_JSON, (_m, head: string, tail: string) => `${head}[redacted]${tail}`)
     .replace(SECRET_URL_PASSWORD, (_m, head: string, _pass: string, at: string) => `${head}[redacted]${at}`)
     .replace(SECRET_FLAG, (_m, flag: string, sep: string) => `${flag}${sep}[redacted]`)
     .replace(SECRET_ASSIGN, (_m, name: string) => `${name}=[redacted]`)

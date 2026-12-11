@@ -101,6 +101,22 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
   return build;
 }
 
+/**
+ * Whether an `If-None-Match` value matches `etag`: RFC 9110 lists entity-tags
+ * (or `*`, matching any current representation) and compares them weakly, so
+ * a weak spelling of the tag matches too. Our tags are 16 hex digits in quotes,
+ * never a comma, so splitting the list on commas cannot split one of ours; a
+ * client tag holding a comma merely never equals ours.
+ */
+function ifNoneMatchHits(header: string | null, etag: string): boolean {
+  if (header === null) return false;
+  for (const part of header.split(",")) {
+    const tag = part.trim();
+    if (tag === "*" || tag === etag || tag === `W/${etag}`) return true;
+  }
+  return false;
+}
+
 /** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets, 6 for the document. */
 export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
   const isFont = contentType.startsWith("font/");
@@ -113,7 +129,7 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
     // when a client actually asks for it, so first-request CPU is one variant, not three.
     const etag = cache.get(key)?.etag ?? etagOf(bytes);
     headers.set("etag", etag);
-    if (req.headers.get("if-none-match") === etag) return new Response(null, { status: 304, headers });
+    if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
     for (const enc of acceptedEncodings(req)) {
       const bodyBytes = await variant(cache, key, bytes, level, enc);
       if (bodyBytes) {
@@ -128,8 +144,9 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
   }
   // Fonts and tiny bodies skip encoding but still carry a strong ETag: a revalidation
   // answers 304 instead of re-sending immutable bytes the browser has not kept.
-  headers.set("etag", etagOf(bytes));
-  if (req.headers.get("if-none-match") === headers.get("etag")) return new Response(null, { status: 304, headers });
+  const etag = etagOf(bytes);
+  headers.set("etag", etag);
+  if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
   headers.set("content-length", String(bytes.byteLength));
   return new Response(Buffer.from(bytes), { headers });
 }
