@@ -73,12 +73,6 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
 }
 
 /**
- * Drops input messages (keys, pointer, clipboard, XVP, QEMUExtendedKeyEvent) from RFB
- * client-to-server bytes for a view-only desktop. Display messages pass through. A chunk that
- * ends mid-message holds its tail in `carry` for the next chunk; an unknown type holds the
- * whole remainder (it cannot be framed). Returns the bytes to forward.
- */
-/**
  * Largest RFB client message the filter frames whole. SetExtendedDesktopSize carries
  * 16 bytes per screen (at most 255 screens in its one-byte count), ClientCutText is the
  * only unbounded one, so its payload is capped here: a larger clipboard message is held
@@ -86,6 +80,12 @@ export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
  */
 const VIEW_ONLY_MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
 
+/**
+ * Drops input messages (keys, pointer, clipboard, XVP, QEMUExtendedKeyEvent) from RFB
+ * client-to-server bytes for a view-only desktop. Display and fence messages pass through. A chunk that
+ * ends mid-message holds its tail in `carry` for the next chunk; an unknown type holds the
+ * whole remainder (it cannot be framed). Returns the bytes to forward.
+ */
 export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uint8Array; carry: Uint8Array } {
   const buf = new Uint8Array(carry.length + chunk.length);
   buf.set(carry, 0);
