@@ -101,7 +101,8 @@ export type Sample = {
   procsRunning: number | null;
   procsTotal: number | null;
   cpu: CpuTimes | null;
-  cores: CpuTimes[];
+  /** Indexed by core number; a malformed core line holds its slot as null so later cores keep their index. */
+  cores: (CpuTimes | null)[];
   /** Null when the ctxt read was malformed (negative/non-numeric): the rate is missing, never fabricated from 0. */
   ctxt: number | null;
   mem: Record<string, number>;
@@ -186,6 +187,8 @@ function cpuTimes(fields: string[]): CpuTimes | null {
   // this sample — busy = total - idle would otherwise exceed total and clamp to a fabricated 100%.
   if ([user, nice, system, idle, iowait, irq, softirq, steal].some((v) => v < 0)) return null;
   const total = user + nice + system + idle + iowait + irq + softirq + steal;
+  // Eight finite fields near 1e308 sum to Infinity: that read is malformed, not a CPU at infinite ticks.
+  if (!Number.isFinite(total)) return null;
   return { busy: total - idle - iowait, total, iowait, steal };
 }
 
@@ -252,8 +255,11 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const f = line.split(/\s+/);
     if (f[0] === "cpu") sample.cpu = cpuTimes(f.slice(1));
     else if (/^cpu\d+$/.test(f[0] ?? "")) {
-      const core = cpuTimes(f.slice(1));
-      if (core) sample.cores.push(core);
+      // cores[] is indexed by core number downstream (toMetrics pairs cores[i] with prev.cores[i]):
+      // a malformed core must hold its slot as null, not shift every later core one slot down
+      // and attribute its delta to the wrong core.
+      const coreIndex = Number(f[0]!.slice(3));
+      if (Number.isSafeInteger(coreIndex)) sample.cores[coreIndex] = cpuTimes(f.slice(1));
     } else if (f[0] === "ctxt") {
       const v = numField(f[1], NaN);
       sample.ctxt = Number.isFinite(v) && v >= 0 ? v : null;
@@ -261,7 +267,11 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   }
   for (const line of s.get("meminfo") ?? []) {
     const m = line.match(/^(\w+(?:\(\w+\))?):\s+(\d+)/);
-    if (m?.[1] && m[2]) sample.mem[m[1]] = numField(m[2]);
+    // A digit run past the float range overflows to Infinity, which numField's 0 fallback would
+    // store as a fabricated "0 kB" total (displayed as a real zero, and a 0 denominator for shares):
+    // the field is missing instead, like every other unmeasured counter.
+    const v = m?.[1] && m[2] ? numField(m[2], NaN) : NaN;
+    if (m?.[1] && Number.isFinite(v)) sample.mem[m[1]] = v;
   }
   for (const line of s.get("netdev") ?? []) {
     const m = line.match(/^\s*([^:\s]+):\s*(.*)$/);
@@ -271,7 +281,9 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // A line cut before field 11 (torn read) is missing too: `f[8] ?? 0` would fabricate tx=0
     // and a spurious rate into the next whole sample.
     if (f.length < 12 || f.some((v) => v < 0)) continue;
-    sample.net.set(replaceLoneSurrogates(m[1]).normalize("NFC"), { rx: f[0] ?? 0, tx: f[8] ?? 0, bad: (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0) });
+    const bad = (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0);
+    if (!Number.isFinite(bad)) continue; // four finite counters can still sum past the float range
+    sample.net.set(replaceLoneSurrogates(m[1]).normalize("NFC"), { rx: f[0] ?? 0, tx: f[8] ?? 0, bad });
   }
   for (const line of s.get("diskstats") ?? []) {
     const f = line.trim().split(/\s+/);
@@ -282,10 +294,15 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const busyMs = numField(f[12], NaN);
     // Sector and busy counters are non-negative: a negative read is malformed, so the disk is missing this sample.
     if (!Number.isFinite(readSectors) || !Number.isFinite(writtenSectors) || !Number.isFinite(busyMs) || readSectors < 0 || writtenSectors < 0 || busyMs < 0) continue;
-    sample.disk.set(replaceLoneSurrogates(name).normalize("NFC"), { read: readSectors * SECTOR_BYTES, written: writtenSectors * SECTOR_BYTES, busyMs });
+    const read = readSectors * SECTOR_BYTES;
+    const written = writtenSectors * SECTOR_BYTES;
+    if (!Number.isFinite(read) || !Number.isFinite(written)) continue; // a sector count past ~3.5e305 overflows the byte product
+    sample.disk.set(replaceLoneSurrogates(name).normalize("NFC"), { read, written, busyMs });
   }
   const tcp = s.get("sockstat")?.find((l) => l.startsWith("TCP:"))?.match(/inuse (\d+)/);
-  if (tcp) sample.tcpInUse = numField(tcp[1]);
+  // Same overflow as meminfo: a digit run past the float range is missing, never a fabricated 0 sockets.
+  const tcpInUse = tcp?.[1] ? numField(tcp[1], NaN) : NaN;
+  if (Number.isFinite(tcpInUse)) sample.tcpInUse = tcpInUse;
   // /proc/net/snmp gives a line of names and a line of values per protocol.
   const [names, values] = (s.get("snmp") ?? []).map((l) => l.split(" "));
   const at = names?.indexOf("RetransSegs") ?? -1;

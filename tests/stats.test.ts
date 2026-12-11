@@ -296,6 +296,37 @@ test("malformed counters never yield negative used memory or >100% CPU", () => {
   expect(m.cpuPct).toBe(100); // busy delta 500 of total delta 100 clamps, never 500%
 });
 
+test("counters that overflow on sum or scaling are missing, never stored as Infinity or a fabricated zero", () => {
+  const fr = (stat: string, extra: string) =>
+    `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${stat}\n@@meminfo\nMemTotal: 1000 kB\n${extra}@@end\n`;
+  const one = (txt: string) => parseSample(splitFrames(txt).frames[0]!, null, null)!;
+  // Eight finite fields near 1e308 sum to Infinity: the CPU read is missing, not infinite ticks.
+  expect(one(fr("cpu 1e308 1e308 1e308 1e308 1e308 1e308 1e308 1e308 0 0", "")).cpu).toBeNull();
+  // Four finite error/drop counters sum past the float range: the interface is missing this sample.
+  expect(one(fr("cpu 0 0 0 1000 0 0 0 0", "@@netdev\neth0: 0 0 1e308 1e308 0 0 0 0 0 0 1e308 1e308 0 0 0 0\n")).net.size).toBe(0);
+  // A sector count past ~3.5e305 overflows the byte product (sectors * 512).
+  expect(one(fr("cpu 0 0 0 1000 0 0 0 0", "@@diskstats\n 253 0 vda 100 0 1e306 10 50 0 1e306 20 0 30 40 0 0 0 0 0 0\n")).disk.size).toBe(0);
+  // A digit run past the float range is missing, not a fabricated "0 kB" total or 0 sockets.
+  const huge = "9".repeat(400);
+  const m = one(fr("cpu 0 0 0 1000 0 0 0 0", `@@sockstat\nTCP: inuse ${huge} orphan 0\n`).replace("MemTotal: 1000 kB", `MemTotal: ${huge} kB`));
+  expect(toMetrics(m, null).memTotalKiB).toBeNull();
+  expect(m.tcpInUse).toBeNull();
+  // A genuine zero still reads as zero.
+  const zero = one(fr("cpu 0 0 0 1000 0 0 0 0", "@@sockstat\nTCP: inuse 0 orphan 0\n").replace("MemTotal: 1000 kB", "MemTotal: 0 kB"));
+  expect(zero.tcpInUse).toBe(0);
+  expect(toMetrics(zero, null).memTotalKiB).toBe(0);
+});
+
+test("a malformed per-core line holds its core slot instead of shifting later cores onto the wrong index", () => {
+  const fr = (up: string, cpu0: string, cpu1: string) =>
+    `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 2000 0 0 2000 0 0 0 0 0 0\ncpu0 ${cpu0}\ncpu1 ${cpu1}\n@@meminfo\n@@end\n`;
+  const a = parseSample(splitFrames(fr("100", "1000 0 0 1000 0 0 0 0 0 0", "1000 0 0 1000 0 0 0 0 0 0")).frames[0]!, null, null)!;
+  // cpu0 malformed (negative idle): cpu1's 100%-busy delta must not land on core 0.
+  const b = parseSample(splitFrames(fr("200", "-5 0 0 1000 0 0 0 0 0 0", "2000 0 0 1000 0 0 0 0 0 0")).frames[0]!, a, null)!;
+  expect(b.cores).toHaveLength(2);
+  expect(toMetrics(b, a).corePct).toEqual([null, 100]);
+});
+
 test("non-decimal and empty remote fields are malformed, not hex or zero counters", () => {
   const fr = (snmp: string) => `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@snmp\n${snmp}\n@@end\n`;
   const head = "Tcp: RtoAlgorithm RetransSegs InErrs";

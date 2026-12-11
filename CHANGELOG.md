@@ -137,6 +137,11 @@ also change this file in the same commit (enforced by
 - Malformed telemetry and fleet counters clamp or read as missing instead
   of fabricating values: a negative CPU field makes that CPU read missing
   (no fabricated 100%), a malformed `ctxt` makes `ctxtPerS` missing, a
+  counter that overflows on sum or scaling (CPU field totals, network
+  error sums, disk sectors converted to bytes) reads as missing instead
+  of being stored as `Infinity`, an over-range meminfo/TCP count reads as
+  missing instead of a fabricated zero, and a malformed per-core CPU line
+  holds its core's slot so later cores keep their own index, a
   negative/fractional pid row is dropped from `top`, fleet totals floor
   and clamp counts at zero, and a torn network line (cut before field 11)
   is missing instead of a fabricated `tx=0` rate. A mid-line `@@end` in
