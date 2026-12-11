@@ -28,7 +28,7 @@ test("a script still running shows no exit status", () => {
 test("blender progress comes from the frame range and the last Fra: line", () => {
   const out = '@@processes\n 812 600 blender --background --disable-autoexec /s.blend -o /out/frame-###### -F PNG -x 1 -f 10..19\n@@exit\n@@result\n@@runlog\nFra:12 Mem:1.2G\nFra:14 Mem:1.3G\n@@end\n';
   const p = parseProbe("blender", out).find((c) => c.kind === "progress");
-  expect(p).toEqual({ kind: "progress", title: "Render", done: 4, total: 10, label: "frame 14 of 10..19" });
+  expect(p).toEqual({ kind: "progress", title: "Render", done: 5, total: 10, label: "frame 14 of 10..19" });
 });
 
 test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
@@ -122,6 +122,13 @@ test("blender reversed or overflowing frame ranges show no progress card", () =>
   expect(parseProbe("blender", rev).find((c) => c.kind === "progress")).toBeUndefined();
   const huge = "@@processes\n1 1 blender -f 0..99999999999999999999\n@@runlog\nFra:5\n@@end\n";
   expect(parseProbe("blender", huge).find((c) => c.kind === "progress")).toBeUndefined();
+});
+
+test("blender progress counts the frame in progress, from the first frame to the last", () => {
+  const at = (fra: number) => parseProbe("blender", `@@processes\n1 1 blender -f 10..19\n@@runlog\nFra:${fra}\n@@end\n`).find((c) => c.kind === "progress");
+  expect(at(10)).toMatchObject({ done: 1, total: 10 });
+  expect(at(19)).toMatchObject({ done: 10, total: 10 });
+  expect(at(99)).toMatchObject({ done: 10, total: 10 });
 });
 
 test("the tailscale probe trusts a beside-daemon client only when owned by this user or root", async () => {

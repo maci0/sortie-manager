@@ -231,7 +231,10 @@ export function stepMachine(L: Layout, current: string | null, steps: number): s
 
 /** Cubic link with horizontal tangents at both ends, sampled into `steps + 1` points. */
 export function link(a: Point, b: Point, steps: number): Point[] {
-  const n = Number.isFinite(steps) ? Math.max(1, Math.floor(steps)) : 1;
+  // A finite `steps` past the array-length limit would make the allocation throw
+  // RangeError instead of sampling: clamp to a safe count (renderers pass a fixed
+  // small constant; this guards the exported helper's contract, as the NaN case does).
+  const n = Number.isFinite(steps) ? Math.min(1_000_000, Math.max(1, Math.floor(steps))) : 1;
   // Locals keep the sampled expressions verbatim: regrouping them (u*u*u, 3*u*u*t)
   // changes the last bit, so only the repeated property loads are hoisted.
   const ax = a.x;

@@ -199,7 +199,10 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   }
   const total = last - first + 1;
   if (!Number.isSafeInteger(total) || total <= 0) return null;
-  const done = current === null ? 0 : Math.min(total, Math.max(0, current - first));
+  // `Fra:N` is logged when frame N starts rendering, so reaching frame `last` is not
+  // finished and reaching `first` has one frame of progress, not zero: frames are
+  // first..last inclusive, hence the +1 clamped to total.
+  const done = current === null ? 0 : Math.min(total, Math.max(0, current - first + 1));
   return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first}..${last}` };
 }
 

@@ -188,6 +188,9 @@ function bytes(v: number | null, suffix = ""): string {
 }
 const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : bytes(v * 1024));
 const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);
+/** Lines changed: each side is its own measurement, so an unmeasured side reads n/a, never 0. */
+const linesChanged = (s: { linesAdded: number | null; linesRemoved: number | null }): string =>
+  s.linesAdded === null && s.linesRemoved === null ? na : `+${s.linesAdded ?? na} / -${s.linesRemoved ?? na}`;
 function duration(s: number): string {
   if (!Number.isFinite(s) || s < 0) return na;
   s = Math.floor(s);
@@ -937,7 +940,7 @@ async function refreshGauntlet() {
     kpi(tok(f.tokens), "tokens", `${f.tokens ? Math.min(100, Math.round((f.thinking / f.tokens) * 100)) : 0}% thinking`),
     kpi(String(f.reviews), "reviews done", outcomes(f)),
     kpi(String(f.inFlight), "in flight"),
-    kpi(f.linesAdded === null ? na : `+${f.linesAdded} / -${f.linesRemoved ?? 0}`, "lines changed"),
+    kpi(linesChanged(f), "lines changed"),
   );
   const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens);
   const top = agents[0]?.[1].tokens || 1;
@@ -964,7 +967,7 @@ function renderRunCard() {
     kpi(tok(r.tokens), "tokens", `${tok(r.thinking)} thinking`),
     kpi(String(r.reviews), "reviews done", `${outcomes(r)}${r.truncated ? "; newest reviews only (long journal)" : ""}`),
     kpi(String(r.inFlight), "in flight"),
-    kpi(r.linesAdded === null ? na : `+${r.linesAdded} / -${r.linesRemoved ?? 0}`, "lines changed"),
+    kpi(linesChanged(r), "lines changed"),
     kpi(String(agents.length), agents.length === 1 ? "agent" : "agents", agents.map(([n, a]) => `${n} ${tok(a.tokens)}`).join(", ")),
     kpi(r.started ? since(r.started) : na, "run age", r.started ? localTime(r.started) : "no run yet"),
   );

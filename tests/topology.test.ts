@@ -133,4 +133,8 @@ test("link is the cubic with horizontal tangents: exact endpoints, midpoint pull
   // Degenerate steps collapse to a straight two-point segment, never NaN.
   expect(link({ x: 1, y: 2 }, { x: 3, y: 4 }, -2)).toEqual([{ x: 1, y: 2 }, { x: 3, y: 4 }]);
   expect(link({ x: 1, y: 2 }, { x: 3, y: 4 }, Number.NaN)).toHaveLength(2);
+  // A finite but unallocatable step count clamps instead of throwing RangeError.
+  const huge = link({ x: 0, y: 0 }, { x: 1, y: 1 }, 1e308);
+  expect(huge.length).toBeLessThanOrEqual(1_000_001);
+  expect(huge[0]).toEqual({ x: 0, y: 0 });
 });
