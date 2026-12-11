@@ -142,6 +142,16 @@ test("counterSum matches the full metric name at a line start, not a longer name
   expect(ratePerS([{ at: 1000, tokens: 10 }], 0)).toBeNull();
 });
 
+test("a hostile label set with no closing brace is dropped at once, not backtracked over (REDoS)", () => {
+  const hostile = `m{${' a="x"'.repeat(2000)}\n`;
+  const start = Date.now();
+  const page: Page = new Map();
+  addPage(page, `# TYPE m gauge\n${hostile}`, { machine: "20261211-122115" });
+  expect(render(page)).toBe("");
+  expect(counterSum(`gauntlet_tokens_total{${' a="x"'.repeat(2000)}\n`, "gauntlet_tokens_total", { a: "x" })).toBeNull();
+  expect(Date.now() - start).toBeLessThan(1000);
+});
+
 test("non-finite, negative and zero-span rates are null, never NaN or Infinity", () => {
   expect(ratePerS([{ at: 0, tokens: 0 }, { at: 60_000, tokens: 600 }], 0)).toBeNull();
   expect(ratePerS([{ at: 0, tokens: NaN }, { at: 60_000, tokens: 100 }], 60_000)).toBeNull();

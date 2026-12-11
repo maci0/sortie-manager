@@ -25,7 +25,14 @@ export function scrapeScript(id: string): string {
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);
 /** Suffixes a histogram or summary family's samples carry beyond the family name. */
 const FAMILY_SUFFIXES = ["_bucket", "_sum", "_count", "_total", "_created"];
-const SAMPLE = /^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{(?:\s*[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*"(?:[^"\\\n]|\\.)*"\s*,?)*\s*\})?\s+(\S+)(\s+-?\d+)?$/;
+/**
+ * Each label owns its surrounding spaces exactly once (`L` below), so no separator
+ * position is quantified twice. The old `\s*` inside and around the repeated group let
+ * a line with no closing brace backtrack exponentially (REDoS on a hostile metrics
+ * page: one `m{ a="x" a="x" …` line hung the event loop). Same accepted language.
+ */
+const SAMPLE_LABEL = `[ \\t]*[a-zA-Z_][a-zA-Z0-9_]*[ \\t]*=[ \\t]*"(?:[^"\\\\\\n]|\\\\.)*"[ \\t]*`;
+const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)(?:[ \\t]+-?\\d+)?$`);
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
 /** Prometheus sample value (float, ±Inf or NaN). */
 const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
@@ -36,7 +43,7 @@ type Sample = { name: string; labels: [string, string][]; value: string; ts: str
 function parseSample(line: string): Sample | null {
   const m = SAMPLE.exec(line);
   if (!m) return null;
-  const [, name = "", braces = "{}", value = "", ts = ""] = m;
+  const [, name = "", braces = "{}", , value = "", ts = ""] = m;
   const inner = braces.slice(1, -1);
   const labels: [string, string][] = [];
   LABEL.lastIndex = 0;

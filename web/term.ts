@@ -15,6 +15,25 @@ function loadXtermCss(): void {
   document.head.append(link);
 }
 
+/**
+ * Remote output chooses terminal links. xterm's default OSC 8 handler asks once, then
+ * opens the URI with no scheme check, so a javascript: (or data:) link printed by a
+ * machine, or by anything the machine runs, could execute in this origin on click,
+ * with the session cookie. Only http(s) opens, and only in a new tab (noopener severs
+ * the opener); everything else is ignored. Exported for tests.
+ */
+export function openTerminalLink(uri: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return false;
+  window.open(url.href, "_blank", "noopener,noreferrer");
+  return true;
+}
+
 const THEME = {
   background: COLORS.night,
   foreground: COLORS.text,
@@ -117,7 +136,7 @@ export class Dock {
     let dispose = () => {};
     const { n, pane, entry } = this.addTab(title, () => dispose());
 
-    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true });
+    const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);

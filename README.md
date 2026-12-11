@@ -18,7 +18,7 @@ bun start
 The server logs one JSON `ready` line on stderr (`version`, `profiles`, `port`, `sortie`, `intervalS`, `profilesDir`; never the token) and prints the login link on stdout:
 
 ```text
-open http://127.0.0.1:7777/login?t=<token>
+open http://127.0.0.1:7777/login#<token>
 ```
 
 Open the printed link. The token changes each start and is a bearer credential for the whole fleet: anyone who holds it can open a remote shell. Every route can open a remote shell, so the server binds only 127.0.0.1, rejects other `Host` headers on every route, rejects other `Origin` headers on writes and WebSockets, and requires the session cookie on `/api`, `/ws` and `/novnc` (`/metrics` without the cookie serves only this process's own `sortie_manager_*` series, `Host` check only; the fleet page requires the cookie). See [SECURITY.md](SECURITY.md) and the [threat model](docs/THREAT_MODEL.md).

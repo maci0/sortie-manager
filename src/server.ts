@@ -87,6 +87,52 @@ const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
 };
+/**
+ * Fragment login page: the printed link is `/login#<token>`. Fragments are never sent to a
+ * server, logged, or put in a Referer, so the credential stays out of every sink the query
+ * form hit. The page reads the fragment, clears it from the address bar, and posts the token
+ * to `/login`, which sets the cookie and redirects to `/`. No inline script in the app bundle
+ * sense: this page's own CSP still allows only same-origin scripts, and the script here is
+ * inline, so the page carries a nonce-free `script-src 'self'` would block it — hence the
+ * relaxed policy on this page only (`script-src 'unsafe-inline'`, still `default-src 'none'`,
+ * no framing, no objects). The script touches only `location.hash` and one same-origin fetch.
+ */
+const LOGIN_PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>sortie-manager sign-in</title>
+<meta name="referrer" content="no-referrer">
+</head>
+<body>
+<p>Signing in…</p>
+<script>
+(function () {
+  var t = "";
+  try { t = decodeURIComponent((location.hash || "").slice(1)); } catch (e) { t = (location.hash || "").slice(1); }
+  try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  if (!t) { document.body.textContent = "Open the link sortie-manager printed at startup."; return; }
+  fetch("/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ t: t })
+  }).then(function (r) {
+    if (r.redirected || r.ok) { location.href = "/"; return; }
+    document.body.textContent = "Sign-in refused. Open the link sortie-manager printed at startup.";
+  }).catch(function () {
+    document.body.textContent = "Sign-in refused. Open the link sortie-manager printed at startup.";
+  });
+})();
+</script>
+</body>
+</html>
+`;
+const LOGIN_HEADERS = {
+  ...SECURITY_HEADERS,
+  "content-security-policy":
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+};
+
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe"> };
 type WSData = TermData | StatsData | DesktopData;
@@ -765,11 +811,28 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       };
       if (url.pathname === "/login") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
-        if (!safeEqual(url.searchParams.get("t") ?? "", token)) return bad("wrong or missing token", 401);
-        return new Response(null, {
-          status: 303,
-          headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...SECURITY_HEADERS },
-        });
+        // The printed link carries the token in the fragment, which browsers never send to the
+        // server (no query log, no Referer, no proxy line). This small page reads it and posts
+        // it back; the POST reply sets the cookie and redirects to /. The query form stays only
+        // as the landing step's own target when a fragment is already in play — never printed.
+        if (req.method === "POST") {
+          if (!allowedOrigins.has(req.headers.get("origin") ?? "")) return bad("cross-origin request refused", 403);
+          const presented = ((await body(req)) as { t?: unknown }).t;
+          if (typeof presented !== "string" || !safeEqual(presented, token)) return bad("wrong or missing token", 401);
+          return new Response(null, {
+            status: 303,
+            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...SECURITY_HEADERS },
+          });
+        }
+        if (req.method !== "GET") return bad("no such endpoint", 404);
+        if (url.searchParams.has("t")) {
+          if (!safeEqual(url.searchParams.get("t") ?? "", token)) return bad("wrong or missing token", 401);
+          return new Response(null, {
+            status: 303,
+            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...SECURITY_HEADERS },
+          });
+        }
+        return new Response(LOGIN_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...LOGIN_HEADERS } });
       }
       if (url.pathname === "/" && req.method === "GET") {
         const no = denied(req, false);
@@ -1102,7 +1165,7 @@ async function main() {
   // The ready line carries the full effective config (token excluded) so a misconfigured
   // start (wrong sortie, unexpected profiles dir) is visible in the log, not downstream.
   logLine("info", "ready", { version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port, sortie: cfg.sortie, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
-  console.log(`open http://${BIND_HOST}:${server.port}/login?t=${token}`);
+  console.log(`open http://${BIND_HOST}:${server.port}/login#${token}`);
 }
 
 if (import.meta.main) await main();

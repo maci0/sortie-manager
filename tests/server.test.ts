@@ -32,6 +32,29 @@ test("login sets an HttpOnly SameSite=Strict cookie only for the right token", a
   expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Path=/`);
 });
 
+test("fragment login: the bare page posts the fragment token; only that exchange sets the cookie", async () => {
+  const page = await fetch(`${base}/login`);
+  expect(page.status).toBe(200);
+  const html = await page.text();
+  // The credential arrives in the fragment and is posted back same-origin; no query token is printed anywhere.
+  expect(html).toContain("location.hash");
+  expect(html).toContain('"/login"');
+  expect(html).not.toContain(token);
+  expect(page.headers.get("referrer-policy")).toBe("no-referrer");
+  expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+  // Wrong token, missing token, and cross-origin posts all refuse; the cookie is never set.
+  const post = (body: unknown, origin?: string) =>
+    fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
+  expect((await post({ t: "wrong" }, base)).status).toBe(401);
+  expect((await post({}, base)).status).toBe(401);
+  expect((await post({ t: token }, "http://evil.example")).status).toBe(403);
+  expect((await post({ t: token })).status).toBe(403);
+  const ok = await post({ t: token }, base);
+  expect(ok.status).toBe(303);
+  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Path=/`);
+  expect(ok.headers.get("location")).toBe("/");
+});
+
 test("the API refuses a missing cookie, a foreign Host and a cross-origin write", async () => {
   expect((await fetch(`${base}/api/sessions`)).status).toBe(401);
   expect((await fetch(`${base}/api/sessions`, { headers: { ...authed, host: "evil.example:80" } })).status).toBe(421);
