@@ -1125,7 +1125,8 @@ function select(id: string, focusDetail = false) {
   // On a stacked (small-viewport) page the detail sits below the fleet/map: a tap
   // that changes nothing visible reads as a missed tap. Bring it into view; on
   // desktop the panels are side by side and the page never scrolls, so stay put.
-  if (window.matchMedia("(max-width: 60rem)").matches) $("machine").scrollIntoView({ behavior: "smooth", block: "start" });
+  // prefers-reduced-motion: an instant jump, never the smooth scroll (WCAG 2.3.3).
+  if (window.matchMedia("(max-width: 60rem)").matches) $("machine").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
   $("dashboard").hidden = true;
   history.replaceState(null, "", `#${id}`);
@@ -1867,9 +1868,14 @@ async function deleteChosenPreset() {
 }
 
 function syncLaunchCount() {
-  // attaching follows one machine's terminal tab; copies have none
+  // attaching follows one machine's terminal tab; copies have none. The label says
+  // why the checkbox is dimmed (WCAG 3.3.1), so a disabled control is never unexplained.
   const many = Number($<HTMLInputElement>("launch-count").value) > 1;
-  $<HTMLInputElement>("launch-attach").disabled = many;
+  const attach = $<HTMLInputElement>("launch-attach");
+  attach.disabled = many;
+  // The hint explains the dimmed state (WCAG 3.3.1); describe it only while shown, or every SR hears it at count=1.
+  if (many) attach.setAttribute("aria-describedby", "launch-attach-hint");
+  else attach.removeAttribute("aria-describedby");
   $<HTMLParagraphElement>("launch-attach-hint").hidden = !many;
 }
 
@@ -2167,7 +2173,22 @@ async function boot() {
   $("preset-delete").addEventListener("click", () => void guard(deleteChosenPreset(), "launch-status"));
   $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
     const f = e.target as HTMLFormElement;
-    if ((e.submitter as HTMLButtonElement | null)?.value === "launch") void guard(launch(f), "launch-status");
+    if ((e.submitter as HTMLButtonElement | null)?.value !== "launch") return;
+    // Native validation (required, count range) cannot see a field syncLaunchFields
+    // hid: an off-screen required-message strands a keyboard/SR user (WCAG 3.3.1).
+    // Name the first invalid visible field in the status line and move focus there.
+    const invalid = [...f.elements].filter((el): el is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement => el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement).filter((el) => !el.disabled && !el.closest("[hidden]") && !el.checkValidity());
+    if (invalid.length) {
+      e.preventDefault();
+      const first = invalid[0]!;
+      const id = first.id || first.name;
+      setStatus("launch-status", `Check “${id}” before launching.`, "bad");
+      first.setAttribute("aria-invalid", "true");
+      first.focus();
+      return;
+    }
+    for (const el of f.querySelectorAll("[aria-invalid]")) el.removeAttribute("aria-invalid");
+    void guard(launch(f), "launch-status");
   });
   $("open-profiles").addEventListener("click", () => void guard(openProfiles(), "action-status"));
   $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));

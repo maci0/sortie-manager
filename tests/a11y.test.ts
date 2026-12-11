@@ -21,8 +21,11 @@ test("every id the page script dereferences exists in index.html (launch dialog 
   expect(open.indexOf("syncLaunchCount()")).toBeLessThan(open.indexOf("showModal()"));
 });
 
-test("attach checkbox is described by its hint for screen readers", () => {
-  expect(html).toContain('id="launch-attach" checked aria-describedby="launch-attach-hint"');
+test("attach checkbox is described by its hint only when several machines disable it", () => {
+  // Static aria-describedby would narrate the hidden hint at count=1; syncLaunchCount
+  // adds it when the hint shows, so a disabled control is never unexplained (WCAG 3.3.1).
+  expect(html).toContain('id="launch-attach" checked>');
+  expect(app).toContain('attach.setAttribute("aria-describedby", "launch-attach-hint")');
 });
 
 test("doctor results announce once via the status region, not a nested live list", () => {
@@ -180,7 +183,9 @@ test("targets, disabled legibility, reflow and forced-colors rules are present",
   expect(css).toContain("input[type=\"checkbox\"], input[type=\"radio\"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }");
   expect(css).toContain("input[type=\"checkbox\"]:indeterminate { accent-color: var(--amber); }");
   expect(css).toContain(".xterm-accessibility {");
-  expect(css).toContain("button:disabled { opacity: 0.55;");
+  // Disabled text must stay >=4.5:1: 0.55 opacity blends --dim to 2.90:1 on --panel (WCAG 1.4.3).
+  expect(css).not.toContain("opacity: 0.55");
+  expect(css).toContain("button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }");
   expect(css).toContain(".tab .close { border: 1px solid var(--rule);");
   expect(css).toContain(".grid .close { border: 1px solid var(--rule);");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");

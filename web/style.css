@@ -96,9 +96,9 @@ button.primary { border-color: var(--magenta); color: var(--text); background: v
 button.primary:hover:not(:disabled) { border-color: var(--magenta); }
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
 button.danger:hover:not(:disabled) { border-color: var(--red); }
-button:disabled { opacity: 0.55; cursor: not-allowed; }
-/* Forced colors discard opacity-tuned text contrast anyway; keep disabled labels at full system contrast (WCAG 1.4.3). */
-@media (forced-colors: active) { button:disabled { opacity: 1; } }
+/* Opacity is a 4.5:1 floor, not a dimmer: 0.55 blends #d7e2f0 to 4.70:1 on --panel but --dim text to 2.90:1 (WCAG 1.4.3). Reaching 4.5:1 for --dim needs ~0.8, so no opacity survives (3.3.1 holds for disabled controls whose reason is visible text). */
+button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }
+/* Forced colors keep disabled labels at full system contrast (WCAG 1.4.3). */
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 @media (forced-colors: active) {
   :focus-visible { outline: 2px solid Highlight; outline-offset: 1px; }
@@ -123,6 +123,8 @@ input, select, textarea {
   padding: 0.3125rem 0.5rem;
 }
 input:focus, select:focus, textarea:focus { border-color: var(--cyan); }
+/* The 1px cyan border alone is thin (WCAG 2.4.7/1.4.11); keep the amber focus-visible ring so a focused field is unmistakable without relying on input modality heuristics. */
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 textarea { font-family: var(--num); font-size: var(--step--1); resize: vertical; }
 input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }
 input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
