@@ -118,6 +118,19 @@ export function link(a: Point, b: Point, steps: number): Point[] {
 
 export const HISTORY = 150;
 
+// SCOPE_TIME_WARP bends the scope's time axis (tmog-style): older samples pack toward the left
+// while the live edge keeps full width, so a long history fits and recent detail stays legible.
+// 0 would be linear time; higher curves more sharply.
+export const SCOPE_TIME_WARP = 6;
+
+// warpX maps a sample index (0 oldest, n-1 newest) to a normalized x in [0,1], compressing older
+// time toward the left. Both scope renderers place samples through it.
+export function warpX(j: number, n: number): number {
+  if (n <= 1) return 1;
+  const age = (n - 1 - j) / (n - 1); // 0 at the newest sample, 1 at the oldest
+  return 1 - Math.log1p(SCOPE_TIME_WARP * age) / Math.log1p(SCOPE_TIME_WARP);
+}
+
 export type Series = { label: string; color: string; values: (number | null)[] };
 export type Chart = { key: string; max: number; series: Series[] };
 

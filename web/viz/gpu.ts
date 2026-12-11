@@ -24,7 +24,7 @@ import {
 } from "three/webgpu";
 import { abs, color, exp, float, fract, length, mix, pow, smoothstep, time, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { COLORS, LAMP_COLOR, LINK_OF, layout, link, pickMachine, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, LINK_OF, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -290,8 +290,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
         };
         s.values.forEach((v, j) => {
           if (v === null) return flush(); // a gap stays a gap
-          const u = j / Math.max(n - 1, 1);
-          run.push({ x: x0 + cw * u, y: y0 + (ch * Math.min(v, chart.max)) / chart.max, u });
+          const u = j / Math.max(n - 1, 1); // true age for the shader's old-to-new fade
+          run.push({ x: x0 + cw * warpX(j, n), y: y0 + (ch * Math.min(v, chart.max)) / chart.max, u });
         });
         flush();
       }

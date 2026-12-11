@@ -1,5 +1,5 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, LINK_OF, layout, pickMachine, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, LINK_OF, layout, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } {
@@ -156,7 +156,7 @@ export class PotatoScope implements ScopeView {
               pen = false; // a gap stays a gap
               return;
             }
-            const x = x0 + (cw * j) / Math.max(n - 1, 1);
+            const x = x0 + cw * warpX(j, n);
             const y = y0 + ch - (ch * Math.min(v, chart.max)) / chart.max;
             if (pen) ctx.lineTo(x, y);
             else ctx.moveTo(x, y);
