@@ -1247,6 +1247,13 @@ function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?:
   sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen }, label)));
 }
 
+/** The schema value to pre-select: the saved choice when sortie still offers it, else the preferred one, else the first offered. A remembered choice from an older sortie (a removed backend) must not leave the spec naming a value the select does not hold. */
+function pickOption(values: readonly string[], saved: string | undefined, preferred?: string): string {
+  if (saved !== undefined && values.includes(saved)) return saved;
+  if (preferred !== undefined && values.includes(preferred)) return preferred;
+  return values[0] ?? "";
+}
+
 function launchProfiles(): [string, string][] {
   return [...meta.profiles.map((p) => [p, p] as [string, string]), ...customs.map((c) => [`custom:${c.name}`, `${c.name} (yours)`] as [string, string])];
 }
@@ -1286,8 +1293,8 @@ async function openLaunch() {
   } catch {
     // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here
   }
-  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), last.backend ?? "grok");
-  fillSelect($("launch-profile"), launchProfiles(), last.profile ?? "gauntlet");
+  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
+  fillSelect($("launch-profile"), launchProfiles(), pickOption(meta.profiles, last.profile, "gauntlet"));
   const form = $<HTMLFormElement>("launch-form");
   for (const k of LAUNCH_REMEMBERED) {
     const input = form.elements.namedItem(k) as HTMLInputElement;
@@ -1686,8 +1693,8 @@ async function boot() {
   $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
   $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
   $("open-doctor").addEventListener("click", () => {
-    fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), $<HTMLSelectElement>("launch-backend").value || "grok");
-    fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), "gauntlet");
+    fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, $<HTMLSelectElement>("launch-backend").value || undefined, "grok"));
+    fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), pickOption(meta.profiles, undefined, "gauntlet"));
     const dialog = $<HTMLDialogElement>("doctor");
     dialog.showModal();
     $(

@@ -733,13 +733,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       // counts) and the SSH fan-out that fetches them require the session cookie.
       if (url.pathname === "/metrics" && req.method === "GET") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
+        // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
+        const metricsHeaders = { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
         if (!hasSession(req)) {
-          return finish(new Response(selfMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } }));
+          return finish(new Response(selfMetrics(), { headers: metricsHeaders }));
         }
         srv.timeout(req, 0);
         try {
-          // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
-          return finish(new Response(await fleetMetrics(), { headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } }));
+          return finish(new Response(await fleetMetrics(), { headers: metricsHeaders }));
         } catch (e) {
           return fail500("fleet metrics failed", e);
         }

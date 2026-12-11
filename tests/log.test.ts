@@ -74,6 +74,22 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
   expect(text).not.toContain('machine="');
 });
 
+test("Registry ssh outcomes stay a bounded label set: an unlisted outcome folds to error", () => {
+  const r = new Registry();
+  r.sshStart();
+  r.sshEnd("exit_255", 0.1);
+  r.sshStart();
+  r.sshEnd("exit_" + "9".repeat(40), 0.1);
+  r.sshStart();
+  r.sshEnd("machine-20261211-122115", 0.1);
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_ssh_probes_total{outcome="exit_255"} 1');
+  expect(text).toContain('sortie_manager_ssh_probes_total{outcome="error"} 2');
+  expect(text).not.toContain("20261211-122115");
+});
+
 test("Registry histogram sums stay finite for NaN, negative and infinite durations", () => {
   const r = new Registry();
   r.observeHttp("/api/sessions", 200, NaN);

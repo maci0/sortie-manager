@@ -2,7 +2,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
-import { registry, Registry } from "../src/server.ts";
+import { Registry } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
@@ -22,8 +22,7 @@ afterAll(() => server.stop(true));
 
 const base = `http://127.0.0.1:${port}`;
 const authed = { cookie: `sortie_manager=${token}` };
-// One registry for every server in the process (server.ts): other test files'
-// scrapes would otherwise inflate the exact counts asserted below.
+// This server's own registry: other test files' scrapes must not inflate the exact counts asserted below.
 beforeEach(() => serverRegistry.reset());
 
 test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {

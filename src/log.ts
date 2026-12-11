@@ -121,7 +121,11 @@ export class Registry {
 
   sshEnd(outcome: string, seconds: number): void {
     this.sshInFlight = Math.max(0, this.sshInFlight - 1);
-    this.sshTotal.set(outcome, (this.sshTotal.get(outcome) ?? 0) + 1);
+    // Bounded label: the caller already buckets to ok/timeout/spawn/error/exit_<code>, but an
+    // exit code is only ever a small ssh status; anything else folds to `error` so a future
+    // caller cannot mint a series per distinct string.
+    const label = /^(ok|timeout|spawn|error)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
+    this.sshTotal.set(label, (this.sshTotal.get(label) ?? 0) + 1);
     if (!this.sshDur) this.sshDur = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 };
     const h = this.sshDur;
     const s = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
