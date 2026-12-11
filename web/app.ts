@@ -598,16 +598,28 @@ function launchProfiles(): [string, string][] {
   return [...meta.profiles.map((p) => [p, p] as [string, string]), ...customs.map((c) => [`custom:${c.name}`, `${c.name} (yours)`] as [string, string])];
 }
 
-function syncBackendFields() {
+// sortie rejects --env-file/--image for gauntlet and shell (internal/cli/cli.go), and --message
+// for the ssh and provider backends, so the dialog shows each only where it applies.
+function scriptProfile(profile: string): boolean {
+  return profile !== "gauntlet" && profile !== "shell";
+}
+function cloudBackend(backend: string): boolean {
+  return backend !== "ssh" && backend !== "provider";
+}
+
+function syncLaunchFields() {
   const backend = $<HTMLSelectElement>("launch-backend").value;
+  const profile = $<HTMLSelectElement>("launch-profile").value;
   for (const l of document.querySelectorAll<HTMLElement>("[data-for-backend]")) l.hidden = l.dataset.forBackend !== backend;
+  for (const l of document.querySelectorAll<HTMLElement>("[data-script-only]")) l.hidden = !scriptProfile(profile);
+  for (const l of document.querySelectorAll<HTMLElement>("[data-cloud-only]")) l.hidden = !cloudBackend(backend);
 }
 
 async function openLaunch() {
   customs = (await api<{ custom: Custom[] }>("profiles").catch(() => ({ custom: [] }))).custom;
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), "grok");
   fillSelect($("launch-profile"), launchProfiles(), "gauntlet");
-  syncBackendFields();
+  syncLaunchFields();
   setStatus("launch-status", "");
   $<HTMLDialogElement>("launch").showModal();
 }
@@ -625,9 +637,9 @@ function launchSpec(f: HTMLFormElement): Record<string, unknown> {
     provider: backend === "provider" ? s("provider") : "",
     profile: custom ? "" : profile,
     profileFile: custom?.path ?? "",
-    envFile: s("envFile"),
-    image: s("image"),
-    message: s("message"),
+    envFile: scriptProfile(profile) ? s("envFile") : "",
+    image: scriptProfile(profile) ? s("image") : "",
+    message: cloudBackend(backend) ? s("message") : "",
     keep: d.get("keep") === "on",
     args: s("args") ? s("args").split("\n").map((x) => x.trim()).filter(Boolean) : [],
   };
@@ -735,7 +747,8 @@ async function boot() {
   await mountGraphics();
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void act(b.dataset.act ?? ""));
   $("open-launch").addEventListener("click", () => void openLaunch());
-  $("launch-backend").addEventListener("change", syncBackendFields);
+  $("launch-backend").addEventListener("change", syncLaunchFields);
+  $("launch-profile").addEventListener("change", syncLaunchFields);
   $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
     const f = e.target as HTMLFormElement;
     if ((e.submitter as HTMLButtonElement | null)?.value === "launch") void launch(f);

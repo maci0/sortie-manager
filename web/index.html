@@ -122,9 +122,9 @@
     </div>
     <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off"></label>
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
-    <label>Env file <input name="envFile" placeholder="/home/you/k0s.env" autocomplete="off"></label>
-    <label>Container image <input name="image" placeholder="optional" autocomplete="off"></label>
-    <label>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="no secrets: the provider reads this"></textarea></label>
+    <label data-script-only>Env file <input name="envFile" placeholder="/home/you/k0s.env" autocomplete="off"></label>
+    <label data-script-only>Container image <input name="image" placeholder="optional" autocomplete="off"></label>
+    <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="no secrets: the provider reads this"></textarea></label>
     <label>Profile arguments, one per line <textarea name="args" rows="3"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
