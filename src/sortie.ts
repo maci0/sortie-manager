@@ -36,7 +36,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string): Pro
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   try {
     proc = Bun.spawn([cfg.sortie, "-o", "json", ...args], {
-      cwd,
+      ...(cwd !== undefined ? { cwd } : {}),
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",

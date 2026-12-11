@@ -626,7 +626,7 @@ export function startServer(cfg: Config, schema: Schema, token: string): Server<
         let proc: Subprocess;
         try {
           proc = Bun.spawn([cfg.sortie, ...d.argv], {
-            cwd: d.cwd,
+            ...(d.cwd !== undefined ? { cwd: d.cwd } : {}),
             env: sessionEnv(process.env, token),
             terminal: {
               cols: d.cols,

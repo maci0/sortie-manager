@@ -24,7 +24,7 @@ Browser cockpit for sortie. The Bun server (`src/`) wraps `sortie -o json` and b
 
 ## Gates
 
-- `bun run check` (tsc, tests) and `bun run validate` (VNU, zero errors and warnings) before every commit.
+- `bun run check` (tsc strict, tests, `bash -n` on the shell scripts) and `bun run validate` (VNU, zero errors and warnings) before every commit. `skipLibCheck` stays on: lib.dom and `@webgpu/types` declare the same GPU types.
 - Use `sortieJSON` or server-built argv for new sortie calls. Never accept browser-supplied argv.
 
 ## Rules

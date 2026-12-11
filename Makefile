@@ -1,4 +1,4 @@
-.PHONY: install run check test typecheck validate demo
+.PHONY: install run check test typecheck validate demo shellcheck
 
 install:
 	bun install --frozen-lockfile
@@ -20,3 +20,6 @@ validate:
 
 demo:
 	SORTIE_MANAGER_SORTIE=$(CURDIR)/scripts/demo-sortie bun start
+
+shellcheck:
+	bash -n scripts/demo-sortie tests/fixtures/fake-sortie
