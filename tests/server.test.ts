@@ -149,6 +149,33 @@ test("login outcomes are counted on /metrics and a success logs at info", async 
   expect(text).toContain("sortie_manager_logins_total{outcome=\"refused\"}");
   expect(text).toContain("sortie_manager_page_failures_total{label=\"login_refused\"}");
 });
+test("refusals outside /api (bad Host/Origin on /login and /metrics, ?t= query token) log with rid+route+reason and never the token value", async () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    const cases: [string, RequestInit][] = [
+      [`${base}/metrics`, { headers: { host: "evil.example:9999", "x-request-id": "rid-metrics-deny" } }],
+      [`${base}/login`, { method: "POST", headers: { host: "evil.example:9999", origin: base, "x-request-id": "rid-login-host" } }],
+      [`${base}/login`, { method: "POST", headers: { origin: "http://evil.example", "x-request-id": "rid-login-origin" } }],
+      [`${base}/login?t=${token}`, { redirect: "manual", headers: { "x-request-id": "rid-login-query" } }],
+    ];
+    for (const [u, init] of cases) { const r = await fetch(u, init); await r.text(); }
+    const d = await fetch(base + "/api/sessions", { headers: { host: "evil.example:9999", "x-request-id": "rid-api-deny" } });
+    await d.text();
+  } finally { process.stderr.write = orig; }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const denyFor = (rid: string) => objs.find((o) => o.rid === rid);
+  expect(denyFor("rid-metrics-deny")?.msg).toBe("request denied");
+  expect(denyFor("rid-metrics-deny")?.route).toBe("/metrics");
+  expect(denyFor("rid-metrics-deny")?.reason).toBe("bad host");
+  expect(denyFor("rid-login-host")?.route).toBe("other");
+  expect(denyFor("rid-login-origin")?.reason).toBe("bad origin");
+  expect(denyFor("rid-login-query")?.msg).toBe("login refused");
+  expect(denyFor("rid-login-query")?.reason).toBe("query token");
+  expect(denyFor("rid-api-deny")?.route).toBe("/api/sessions");
+  expect(seen.join("")).not.toContain(token);
+});
 test("login sets an HttpOnly SameSite=Strict cookie only for the right token", async () => {
   // A query token is refused even when correct: it would land in logs, history and Referer.
   expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);

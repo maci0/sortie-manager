@@ -85,6 +85,15 @@ also change this file in the same commit (enforced by
 
 ### Added
 
+- Refusals outside `/api` now log. Before: a bad-Host or bad-Origin refusal on
+  `/login` and a bad-Host refusal on `/metrics` answered 421/403 with no log
+  line, and a `GET /login?t=` query-token probe was refused silently, so a
+  guessing burst against those paths left no trace (only `/api` denials and
+  `POST /login` refusals logged). After: each logs `request denied`/`login
+  refused` with `rid`, `route` and `reason` (`bad host`, `bad origin`,
+  `query token`); the presented token value is never logged. `/api` denial
+  lines now carry `route` too, and a missing-font error carries the request id.
+
 - Misspelled configuration names now stop startup in every spelling, and a
   profiles dir naming an existing file stops startup too. Before: a padded
   ` SORTIE_MANAGER_PORT=9999` was silently ignored (server ran on 7777),

@@ -678,7 +678,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // A pinned-package font missing at runtime is a broken install, not a missing URL:
       // log it (once per file, since successes cache and failures do not) so the 404 is diagnosable.
       reg.pageFailure("font_file");
-      logLine("error", "font file unavailable", { file, ...errFields(e) }, undefined, ts);
+      logLine("error", "font file unavailable", { ...ridField(), file, ...errFields(e) }, undefined, ts);
       return null;
     }
   }
@@ -732,7 +732,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   /** Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie. */
   function denied(req: Request, acts: boolean): Response | null {
-    const deny = (res: Response, reason: string): Response => { logLine("warn", "request denied", { ...ridField(), reason }, undefined, ts); return res; };
+    const deny = (res: Response, reason: string): Response => { let route = "other"; try { route = routeOf(new URL(req.url).pathname); } catch { /* unparseable target: route stays "other" */ } logLine("warn", "request denied", { ...ridField(), route, reason }, undefined, ts); return res; };
     if (!allowedHosts.has(req.headers.get("host") ?? "")) return deny(bad("unexpected Host header", 421), "bad host");
     if (acts && !allowedOrigins.has(req.headers.get("origin") ?? "")) return deny(bad("cross-origin request refused", 403), "bad origin");
     const c = cookieOf(req, COOKIE);
@@ -1055,14 +1055,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
       };
       if (url.pathname === "/login") {
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) return bad("unexpected Host header", 421);
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return bad("unexpected Host header", 421); }
         // The printed link carries the token in the fragment, which browsers never send to the
         // server (no query log, no Referer, no proxy line). This small page reads it and posts
         // it back; the POST reply sets the cookie and redirects to /. A query `?t=` is refused
         // outright: accepting the bearer token in the query puts it in server/proxy logs,
         // browser history and Referer headers, for no gain — the fragment POST is the login.
         if (req.method === "POST") {
-          if (!allowedOrigins.has(req.headers.get("origin") ?? "")) return bad("cross-origin request refused", 403);
+          if (!allowedOrigins.has(req.headers.get("origin") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return bad("cross-origin request refused", 403); }
           // Throttle first, no await in between: prune, then refuse while the window is full.
           // The full-window refusal is the same 401 as a wrong token, so a guesser learns nothing
           // (not even that the throttle tripped); a success clears the window. Claiming before
@@ -1105,7 +1105,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           });
         }
         if (req.method !== "GET") return bad("no such endpoint", 404);
-        if (url.searchParams.has("t")) return bad("wrong or missing token", 401);
+        // A `?t=` guess must not be logged with its value, but the attempt pivot (rid + reason) is the only trace of a query-token probe that never reaches the POST throttle counter.
+        if (url.searchParams.has("t")) { logLine("warn", "login refused", { rid, reason: "query token" }, undefined, ts); return bad("wrong or missing token", 401); }
         return new Response(LOGIN_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) } });
       }
       if (url.pathname === "/" && req.method === "GET") {
@@ -1251,7 +1252,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // cookie-free page is this process's own series only: fleet pages (machine/repo labels, token
       // counts) and the SSH fan-out that fetches them require the session cookie.
       if (url.pathname === "/metrics" && req.method === "GET") {
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
         const metricsHeaders = { "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer" };
         if (!hasSession(req)) {
