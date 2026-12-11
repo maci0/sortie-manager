@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { errFields, logLine, Registry, requestId, routeOf } from "../src/log.ts";
+import { errFields, logLine, requestId, routeOf } from "../src/log.ts";
+import { Registry } from "../src/registry.ts";
 
 test("logLine writes one JSON object with ts, level, msg and fields", () => {
   const lines: string[] = [];

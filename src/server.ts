@@ -17,7 +17,8 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
-import { errFields, logLine, Registry, requestId, routeOf, withRequestId } from "./log.ts";
+import { errFields, logLine, requestId, routeOf, withRequestId } from "./log.ts";
+import { Registry } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
 const COOKIE = "sortie_manager";

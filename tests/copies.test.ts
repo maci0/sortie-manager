@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { bounded, copyCount, launchCopies } from "../src/copies.ts";
+import { copyCount, launchCopies } from "../src/copies.ts";
+import { bounded } from "../src/spawn.ts";
 import { sortieJSON } from "../src/sortie.ts";
 
 test("bounded runs every copy in order and never more than the limit at once", async () => {

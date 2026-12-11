@@ -5,7 +5,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 ## Security
 
 - Binds `127.0.0.1` only (`BIND_HOST`, `src/config.ts`). Never widen.
-- `denied()` (`src/server.ts`) gates `/api/*`, `/ws/*` and page assets including `/novnc/`: Host allowlist always, Origin allowlist for non-GET/HEAD `/api` and all `/ws`, session cookie always. Exceptions: `GET /login` checks Host (Origin on POST) and sets the cookie instead of requiring it; cookie-free `GET /metrics` checks Host only and serves only this process's own `Registry` (`src/log.ts`) series with no SSH fan-out — keep that page to read-only self counts; the fleet page (`fleetMetrics`) requires the cookie. Paths matching no route 404 without these checks.
+- `denied()` (`src/server.ts`) gates `/api/*`, `/ws/*` and page assets including `/novnc/`: Host allowlist always, Origin allowlist for non-GET/HEAD `/api` and all `/ws`, session cookie always. Exceptions: `GET /login` checks Host (Origin on POST) and sets the cookie instead of requiring it; cookie-free `GET /metrics` checks Host only and serves only this process's own `Registry` (`src/registry.ts`) series with no SSH fan-out — keep that page to read-only self counts; the fleet page (`fleetMetrics`) requires the cookie. Paths matching no route 404 without these checks.
 - Per-start token (`/login#<token>`): bearer credential for shells on the whole fleet. Never log it, share it, or expose the port beyond loopback.
 - Route or control change: update `docs/THREAT_MODEL.md` in the same change. `SECURITY.md` states only claims the code backs.
 - Remote shell splices — only these values, each guarded in its builder: `SESSION_ID` (`src/session.ts`; builders in `src/probes.ts`, `src/metrics.ts`, `src/gauntlet.ts`, `src/components.ts`, `src/collector.ts`), terminal `show` commit id (`COMMIT_ID`, `src/server.ts`), `pid` (`POST .../kill`, integer 2..4194304, range-checked in `src/server.ts`). Pass every other value as an argv element. Browser supplies specs and kinds only; server builds argv (`launchArgv`, `termArgv`); never accept browser-supplied argv.
@@ -29,10 +29,10 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 - `src/gauntlet.ts`: gauntlet journal script, per-machine stats, fleet totals (served at `/api/gauntlet` by `server.ts`).
 - `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge, live token rate.
 - `src/launch.ts`: launch form validation to `sortie run` argv, or `sortie up` argv when `sortie schema` reports the pre-0.17 form.
-- `src/copies.ts`: N detached copies of one argv, bounded concurrency (`/api/launch`).
+- `src/copies.ts`: N detached copies of one argv (`/api/launch`), over `bounded()` from `src/spawn.ts` (the shared capped-concurrency primitive).
 - `src/desktop.ts`: remote command joining `sortie ssh` stdio to the machine's VNC port (`/ws/desktop`), noVNC module allowlist (`/novnc/`).
 - `src/profiles.ts`: custom profile scripts (one `.sh` per profile), read/write/delete in the profiles dir.
-- `src/log.ts`: structured stderr log lines, request-id minting, and this process's Prometheus series (`sortie_manager_http_*`, `sortie_manager_ssh_*`, uptime on `/metrics`).
+- `src/log.ts`: structured stderr log lines, request-id minting. `src/registry.ts`: this process's Prometheus series (`sortie_manager_http_*`, `sortie_manager_ssh_*`, uptime on `/metrics`).
 - `src/text.ts`: grapheme-safe tails/heads (`tailChars`, `headChars`), line tails, UTF-8 byte truncation, lone-surrogate handling; use it for any cut of remote or user text.
 - `src/time.ts`: strict instant parsing (`parseInstantMs`); browser twin `web/time.ts` (also `ServerClock`) — `web/` never imports `src/`.
 - `web/`: `app.ts` page logic, `presets.ts`, `term.ts` tab dock, `desktop.ts` noVNC view. Non-obvious: `alerts.ts` fleet-change diff/toasts/notifications/title count, `dashboard.ts` `breakdown`, `distro.ts` OS marks, `gauntlet.ts` browser copy of `src/gauntlet.ts` `RunStats`/`FleetStats` (keep in step), `viz/` (`model.ts` shared; `gpu.ts`, `potato.ts`).
