@@ -18,8 +18,11 @@ jobs:
       - name: Install shellcheck
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck=0.10.0-2
       - name: Install vnu.jar
+        # vnu publishes only a floating `latest` release; pin its sha256 so a
+        # moved or replaced jar fails here instead of running unverified.
         run: |
           curl -fsSL https://github.com/validator/validator/releases/download/latest/vnu.jar -o "$RUNNER_TEMP/vnu.jar"
+          echo "92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191  $RUNNER_TEMP/vnu.jar" | sha256sum -c -
           echo "VNU_JAR=$RUNNER_TEMP/vnu.jar" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:

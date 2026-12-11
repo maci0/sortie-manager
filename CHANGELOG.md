@@ -16,6 +16,24 @@ release commit (a test fails when they drift).
 
 ## [0.4.0] - 2026-12-11
 
+### Changed
+
+- Dependency hygiene: `@types/three` removed (three 0.187.0 ships its own
+  types; the `@types/three` metadata dragged in unused runtime packages --
+  rapier3d-compat, tween.js, fflate, meshoptimizer, webxr types -- that no
+  runtime code loaded), `@fontsource/b612` and `@fontsource/b612-mono`
+  moved from production to dev dependencies (only their build-time CSS
+  inlining is used; the server strips it and serves the checked-in
+  `web/fonts/*.woff2` copies, which stay byte-identical by test), and CI
+  now verifies the sha256 of the downloaded `vnu.jar` before running it
+  (vnu publishes only a floating `latest` release). No page behavior
+  changes; `bun install --frozen-lockfile` installs 33 packages instead
+  of 40 and `bun audit` is clean. The meta hint is now
+  `<link rel="preload" as="fetch">` (was `rel="prefetch"`, which the Nu
+  checker rejects for `as="fetch"` -- the preload is the valid form and
+  fetches identically) and the redundant `aria-hidden` on the hidden
+  topology tip is gone, so `make verify` passes against the pinned jar.
+
 ### Breaking changes
 
 - **Unknown `SORTIE_MANAGER_*` variables now stop startup instead of being

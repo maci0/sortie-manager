@@ -27,8 +27,11 @@ Production dependencies (bundled or served as-is):
 
 - @fontsource/b612 5.3.1 and @fontsource/b612-mono 5.3.1 — SIL Open
   Font License 1.1. Copyright 2012 The B612 Project Authors
-  (https://github.com/polarsys/b612). Bundled through the `@fontsource`
-  stylesheets imported in `web/app.ts`.
+  (https://github.com/polarsys/b612). Development-only: `web/app.ts`
+  imports their stylesheets so Bun inlines the faces, but the server
+  strips the inlined fonts and serves the checked-in `web/fonts/*.woff2`
+  copies (byte-identical, enforced by `tests/release.test.ts`), so no
+  font bytes or CSS from these packages reach the page at runtime.
 
 - Distro marks in `web/distro.ts`: 14 SVG paths copied
   from Simple Icons 16.40.0 (Ubuntu, Debian, Fedora, Arch Linux, Alpine
@@ -42,6 +45,8 @@ Production dependencies (bundled or served as-is):
 Development-only dependencies (never bundled or served):
 
 - typescript 7.0.2 — Apache-2.0.
-- @types/three 0.187.0, @types/bun 1.4.5, @webgpu/types 0.1.74 — MIT
-  (BSD-3-Clause for @webgpu/types). Type declarations only; they also
-  pull type-only transitive packages that no runtime code loads.
+- @types/bun 1.4.5 — MIT. @webgpu/types 0.1.74 — BSD-3-Clause. Type
+  declarations only; they also pull type-only transitive packages that
+  no runtime code loads. three 0.187.0 ships its own types, so no
+  @types/three is needed (it dragged in unused runtime packages:
+  rapier3d-compat, tween.js, fflate, meshoptimizer).

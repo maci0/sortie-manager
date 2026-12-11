@@ -16,8 +16,6 @@
     "validate": "test -n \"$VNU_JAR\" && test -f \"$VNU_JAR\" || { echo \"validate: set VNU_JAR to the path of vnu.jar (see README Develop)\" >&2; exit 2; }; java -jar \"$VNU_JAR\" --format text --also-check-css web/index.html web/style.css"
   },
   "dependencies": {
-    "@fontsource/b612": "5.3.1",
-    "@fontsource/b612-mono": "5.3.1",
     "@novnc/novnc": "1.7.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-webgl": "0.19.0",
@@ -25,8 +23,9 @@
     "three": "0.187.0"
   },
   "devDependencies": {
+    "@fontsource/b612": "5.3.1",
+    "@fontsource/b612-mono": "5.3.1",
     "@types/bun": "1.4.5",
-    "@types/three": "0.187.0",
     "@webgpu/types": "0.1.74",
     "typescript": "7.0.2"
   }

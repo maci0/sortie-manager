@@ -9,7 +9,7 @@
 <link rel="preload" href="./fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./fonts/b612-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
-<link rel="prefetch" href="/api/meta">
+<link rel="preload" href="/api/meta" as="fetch">
 <script type="module" src="./app.ts"></script>
 </head>
 <body>
@@ -90,7 +90,7 @@
     </div>
     <p class="status-line" id="totals-note" role="status"></p>
     <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Enter to select. Every machine is also in the fleet list."></div>
-    <p class="topo-tip" id="topo-tip" hidden aria-hidden="true"></p>
+    <p class="topo-tip" id="topo-tip" hidden></p>
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
   </section>
 
