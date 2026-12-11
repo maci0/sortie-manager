@@ -60,8 +60,10 @@ const escapeLabel = (v: string) => replaceLoneSurrogates(v.normalize("NFC")).rep
  */
 export function addPage(into: Page, text: string, labels: Record<string, string>): void {
   const extra = Object.entries(labels).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
-  const lines = text.split("\n");
-  if (!text.endsWith("\n")) lines.pop(); // a torn last line
+  // Walk lines in place: split("\n") copies every line of a 2 MB page (and the page is merged per scrape).
+  const lines: string[] = [];
+  for (let pos = 0, nl = text.indexOf("\n"); nl >= 0; pos = nl + 1, nl = text.indexOf("\n", pos)) lines.push(text.slice(pos, nl));
+  // A tail without "\n" is a torn last line and is dropped, as split+pop did.
   let current = "";
   const fam = (name: string) => {
     let f = into.get(name);
@@ -109,8 +111,21 @@ export function counterSum(text: string, name: string, where: Record<string, str
   // be this sample skip the full label parse.
   const needle = `${name}{`;
   const needleBare = `${name} `;
-  for (const line of text.split("\n")) {
-    if (!line.startsWith(needle) && !line.startsWith(needleBare)) continue;
+  // Scan for a line start carrying the needle instead of splitting the page into an array of lines:
+  // only candidate lines are sliced and parsed, and no array of ~10k strings is allocated per scrape.
+  let pos = 0;
+  for (;;) {
+    let at = text.indexOf(needle, pos);
+    const bare = text.indexOf(needleBare, pos);
+    if (bare >= 0 && (at < 0 || bare < at)) at = bare;
+    if (at < 0) break;
+    if (at > 0 && text[at - 1] !== "\n") {
+      pos = at + 1;
+      continue;
+    }
+    const nl = text.indexOf("\n", at);
+    const line = nl < 0 ? text.slice(at) : text.slice(at, nl);
+    pos = nl < 0 ? text.length : nl + 1;
     const s = parseSample(line);
     if (!s || s.name !== name) continue;
     if (!pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && lv === v))) continue;
@@ -139,7 +154,8 @@ export function ratePerS(r: Reading[], spanMs: number): number | null {
   if (!start) return null;
   let gained = 0;
   let prev = start.tokens;
-  for (const x of r.slice(from + 1)) {
+  for (let i = from + 1; i < r.length; i++) {
+    const x = r[i]!;
     if (!Number.isFinite(x.at) || !Number.isFinite(x.tokens)) return null;
     gained += x.tokens >= prev ? x.tokens - prev : x.tokens;
     if (!Number.isFinite(gained)) return null;

@@ -449,8 +449,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
     return m && fontByName.has(`${m[1]}.woff2`) ? `${m[1]}.woff2` : null;
   };
   // Cache by resolved file name, never by request pathname: hashed-variant URLs are
-  // attacker-chosen (any suffix before .woff2 matches fontBaseOf), so a pathname key
-  // would hold one copy of the same bytes per distinct URL without bound.
+  // attacker-chosen (any [A-Za-z0-9_-]+ suffix before .woff2 matches fontBaseOf), so a pathname key
+  // would hold one copy of the same bytes per distinct URL without bound — unbounded copies of three files.
+  // The canonical file is also the asset-cache key, so ETag/304 identity is unchanged.
   const fontBytes = new Map<string, Uint8Array>();
   function fontFile(pathname: string): Uint8Array | null {
     const base = pathname.split("/").pop() ?? "";
@@ -725,9 +726,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, reg: Reg
       if (req.method === "GET" && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
         if (no) return no;
+        const file = fontBaseOf(url.pathname.split("/").pop() ?? "") ?? FONTS[url.pathname]?.split("/").pop();
+        if (!file) return bad("not found", 404);
         const bytes = fontFile(url.pathname);
         if (!bytes) return bad("not found", 404);
-        return assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, url.pathname);
+        return assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, `/fonts/${file}`);
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);

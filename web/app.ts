@@ -457,11 +457,25 @@ const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
  * (ß folds to ss), and final sigma to σ. İ still folds to i̇, so ASCII "i" does not match it. */
 const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().replaceAll("ς", "σ");
 
+/** Folded search fields per item, keyed by the item object: `items` is replaced wholesale on
+ * each poll and never mutated in place, so identity is a sound memo key. Folding is
+ * normalize+upper+lower per field; one render folds every field several times over
+ * (queried, visibleItems, chips) and pays it again on every 15 s poll. */
+const foldedFields = new WeakMap<Item, (string | null)[]>();
+function foldFields(i: Item): (string | null)[] {
+  let hit = foldedFields.get(i);
+  if (!hit) {
+    hit = [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].map((f) => (f == null ? null : fold(f)));
+    foldedFields.set(i, hit);
+  }
+  return hit;
+}
+
 /** The text filter alone: a case-insensitive substring over the fields a row shows. */
 function queried(): Item[] {
   const q = fold(fleetQuery.trim());
   if (!q) return items;
-  return items.filter((i) => [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].some((f) => f != null && fold(f).includes(q)));
+  return items.filter((i) => foldFields(i).some((f) => f !== null && f.includes(q)));
 }
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
@@ -473,11 +487,20 @@ const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
   rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || compareCreated(b.created, a.created),
 };
 
-/** What the list and the map show: the text filter, the state chip, then the chosen order. */
+/** The filtered and sorted fleet, memoized on its inputs: one render asks several times
+ * (list, topology, bulk bar, dashboard), and each ask re-sorted O(n log n) and re-folded
+ * the query. `items` is replaced wholesale per poll; `runs` is replaced wholesale per
+ * gauntlet poll (visibleItems reads rates only under the rate sorter, so the memo keys on
+ * `runs` only there); query, chip and sort are the remaining inputs. */
+let visibleMemo: { items: Item[]; runs: typeof runs; q: string; state: Lamp | null; sort: SortBy; out: Item[] } | null = null;
 function visibleItems(): Item[] {
-  return queried()
+  const keyRuns = sortBy === "rate" ? runs : null;
+  if (visibleMemo && visibleMemo.items === items && visibleMemo.q === fleetQuery && visibleMemo.state === stateFilter && visibleMemo.sort === sortBy && (sortBy !== "rate" || visibleMemo.runs === keyRuns)) return visibleMemo.out;
+  const out = queried()
     .filter((i) => !stateFilter || lampOf(i.machine) === stateFilter)
     .sort(SORTERS[sortBy]);
+  visibleMemo = { items, runs: keyRuns as typeof runs, q: fleetQuery, state: stateFilter, sort: sortBy, out };
+  return out;
 }
 
 function groupOf(i: Item): string {
@@ -1073,7 +1096,11 @@ function renderMetrics(m: Metrics) {
   push(hist.tx, m.netTxBps);
   push(hist.rd, m.diskReadBps);
   push(hist.wr, m.diskWriteBps);
-  netPeak = Math.max(NET_FLOOR_BPS, ...[...hist.rx, ...hist.tx].filter((v): v is number => v !== null));
+  // Loop max over both rings: spread copies 300 slots and a filter array per sample, and would overflow on a longer history.
+  let peak = NET_FLOOR_BPS;
+  for (const v of hist.rx) if (v !== null && v > peak) peak = v;
+  for (const v of hist.tx) if (v !== null && v > peak) peak = v;
+  netPeak = peak;
   $("v-cpu").textContent = `${pct(m.cpuPct)} busy, ${pct(m.iowaitPct)} iowait, ${pct(m.stealPct)} steal`;
   $("v-mem").textContent = `${kib(m.memUsedKiB)} of ${kib(m.memTotalKiB)}, cache ${kib(m.memCachedKiB)}, swap ${kib(m.swapUsedKiB)}`;
   $("v-net").textContent = `in ${bytes(m.netRxBps, "/s")}, out ${bytes(m.netTxBps, "/s")}, TCP ${m.tcpInUse ?? na}`;

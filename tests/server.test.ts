@@ -491,6 +491,16 @@ test("perf samples are validated, log-only, and refuse unauthenticated or cross-
   expect((await extra.json()) as unknown).toEqual({ ok: true });
 });
 
+test("hashed font names serve the canonical file and share its identity", async () => {
+  // Any hash suffix is accepted for the bundled url(); distinct names must not
+  // retain distinct copies (fontBytes is keyed by canonical file, not pathname).
+  const a = await fetch(`${base}/fonts/b612-latin-400-normal-abc123.woff2`, { headers: authed });
+  const b = await fetch(`${base}/fonts/b612-latin-400-normal-xyz789.woff2`, { headers: authed });
+  expect(a.status).toBe(200);
+  expect(b.status).toBe(200);
+  expect(new Uint8Array(await b.arrayBuffer())).toEqual(new Uint8Array(await a.arrayBuffer()));
+});
+
 test("noVNC modules are compressed and cache for a year under the pinned version", async () => {
   const r = await fetch(`${base}/novnc/core/rfb.js`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(r.status).toBe(200);

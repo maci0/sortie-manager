@@ -102,9 +102,15 @@ export class Registry {
     const s = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
     h.sum += s;
     h.count++;
-    BUCKETS.forEach((bound, i) => {
-      if (s <= bound) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
-    });
+    // Cumulative buckets: binary search for the first bound >= s, then bump the suffix. Same counts as the per-bucket scan.
+    let lo = 0;
+    let hi = BUCKETS.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (s <= BUCKETS[mid]!) hi = mid;
+      else lo = mid + 1;
+    }
+    for (let i = lo; i < BUCKETS.length; i++) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
   }
 
   sshStart(): void {
@@ -131,9 +137,15 @@ export class Registry {
     const s = Number.isFinite(seconds) && seconds >= 0 ? seconds : 0;
     h.sum += s;
     h.count++;
-    BUCKETS.forEach((bound, i) => {
-      if (s <= bound) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
-    });
+    // Cumulative buckets: binary search for the first bound >= s, then bump the suffix. Same counts as the per-bucket scan.
+    let lo = 0;
+    let hi = BUCKETS.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (s <= BUCKETS[mid]!) hi = mid;
+      else lo = mid + 1;
+    }
+    for (let i = lo; i < BUCKETS.length; i++) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
   }
 
   private static esc(v: string): string {

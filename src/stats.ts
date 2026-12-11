@@ -343,7 +343,15 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     ifaces,
     diskReadBps: prev ? sum(disks.map((x) => x.r)) : null,
     diskWriteBps: prev ? sum(disks.map((x) => x.w)) : null,
-    diskBusyPct: prev && disks.length && disks.every((x) => x.busy !== null) ? Math.min(100, (Math.max(...disks.map((x) => x.busy ?? 0)) / MS_PER_S) * 100) : null,
+    // Loop max, not Math.max(...spread): spread can overflow the argument limit on a many-disk machine, and the map allocated an array just to read it.
+    diskBusyPct: (() => {
+      let peak: number | null = null;
+      for (const x of disks) {
+        if (x.busy === null) return null;
+        if (peak === null || x.busy > peak) peak = x.busy;
+      }
+      return peak === null || !prev ? null : Math.min(100, (peak / MS_PER_S) * 100);
+    })(),
     netBadPerS: prev ? sum(bad) : null,
     oomKills: cur.oomKills,
     tcpInUse: cur.tcpInUse,
