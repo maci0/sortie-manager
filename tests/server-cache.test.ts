@@ -31,13 +31,14 @@ test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntle
   const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
 
   // Broken binary: probes fail. /metrics has no fleet to show (503); /api/gauntlet
-  // answers 200 with a per-machine error, as it does for one dead machine among
-  // live ones (sshProbe never rejects, so the run completes) — the failure must not be cached either way.
+  // answers 502 kind spawn when every probe failed to spawn (sshProbe never
+  // rejects, so the run completes) — the failure must not be cached either way.
   expect((await metrics()).status).toBe(503);
   const broken = await gauntlet();
-  expect(broken.status).toBe(200);
-  const brokenBody = (await broken.json()) as { machines: Record<string, { error?: string }> };
-  expect(brokenBody.machines["20261211-122115"]?.error).toContain("/nonexistent/sortie-manager-test");
+  expect(broken.status).toBe(502);
+  const brokenBody = (await broken.json()) as { error?: { kind?: string; message?: string } };
+  expect(brokenBody.error?.kind).toBe("spawn");
+  expect(brokenBody.error?.message).toContain("/nonexistent/sortie-manager-test");
 
   // Binary repaired within the same TTL window: both must answer without waiting out
   // the 15 s ls cache or the 45 s journal cache held by a poisoned rejected promise.

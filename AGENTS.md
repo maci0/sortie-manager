@@ -1,41 +1,48 @@
 # sortie-manager
 
-Browser cockpit for sortie. The Bun server (`src/`) wraps `sortie -o json` and bundles `web/` via HTML import. `CLAUDE.md` symlinks here; edit `AGENTS.md` only. Ledger: [docs/provenance.md](docs/provenance.md).
+Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sortie via `sortieJSON` (`-o json`) and direct `ssh` spawns, and bundles `web/` with `Bun.build` (entry `web/index.html`, code splitting). `CLAUDE.md` symlinks here; edit `AGENTS.md` only. Ledger: [docs/provenance.md](docs/provenance.md) (append-only).
 
-## Layout
+## Security
 
-- `src/server.ts`: entry, auth, REST (`/api/*`), terminal and telemetry WebSockets (`/ws/*`).
-- `src/config.ts`: startup config from `SORTIE_MANAGER_*` env vars.
-- `src/sortie.ts`: runs `sortie -o json`, parses its error line and `schema`.
-- `src/stats.ts`: telemetry collector script, `/proc` parser, rates.
-- `src/probes.ts`: per-profile probe scripts and cards.
-- `src/gauntlet.ts`: gauntlet run journal script, per-machine stats and fleet totals (`/api/gauntlet`).
-- `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge (`/metrics`), live token rate.
-- `src/text.ts`: surrogate-pair-safe tails/heads and UTF-8 byte truncation; use it for any cut of remote or user text.
-- `src/launch.ts`: launch form validation to `sortie run` (or, before 0.17, `sortie up`) argv.
-- `src/copies.ts`: N detached copies of one argv with bounded concurrency (`/api/launch`).
-- `src/desktop.ts`: remote command joining `sortie ssh` stdio to the machine's VNC port (`/ws/desktop`), noVNC module path (`/novnc/`).
-- `src/profiles.ts`: custom profile scripts.
-- `src/log.ts`: structured stderr log lines, request-id minting, and this process's Prometheus series (`sortie_manager_http_*`, `sortie_manager_ssh_*` on `/metrics`).
-- `web/dashboard.ts`: start page figures (`breakdown`).
-- `web/app.ts`: page logic; `web/presets.ts`: launch preset storage and validation; `web/term.ts`: dock of terminal and desktop tabs; `web/desktop.ts`: noVNC desktop view; `web/viz/`: renderers (`model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D).
-- `web/alerts.ts`: fleet change diff, Activity strip, toasts, notifications, title count.
-- `tests/`: `bun test`; `tests/fixtures/fake-sortie` stands in for sortie.
-- `docs/THREAT_MODEL.md`: living threat model (entry points, boundaries, mitigations with file references). Update it when routes or controls change; `SECURITY.md` states only claims the code backs.
+- Binds `127.0.0.1` only (`BIND_HOST`, `src/config.ts`). Never widen.
+- Every route checks `Host`; non-GET `/api` and all `/ws` also check `Origin`; the session cookie gates `/api/*`, `/ws/*` and page assets including `/novnc/`. Sole exception: `GET /metrics` (Host check only, no cookie) — keep it read-only counts.
+- The per-start token is a bearer credential for shells on the whole fleet. Never log it, share it, or expose the port beyond loopback.
+- Route or control change: update `docs/THREAT_MODEL.md` in the same change. `SECURITY.md` states only claims the code backs.
+- Validate values spliced into remote shell commands first (`SESSION_ID` in `src/sortie.ts`, `COMMIT_ID` for terminal `show` mode in `src/server.ts`). Pass every other value as an argv element. The browser supplies specs and kinds only; the server builds argv (`launchArgv`, `termArgv`). Never accept browser-supplied argv.
+- Every spawn uses `GROUP_SPAWN` and bounded collection from `src/spawn.ts` (`collectOutput`, `killGroup`): capped output, timeouts kill the process group. Never spawn unbounded.
 
 ## Gates
 
-- `bun run check` (tsc strict, tests, `bash -n` on the shell scripts) and `bun run validate` (VNU, zero errors and warnings) before every commit. `skipLibCheck` stays on: lib.dom and `@webgpu/types` declare the same GPU types.
-- Use `sortieJSON` or server-built argv for new sortie calls. Never accept browser-supplied argv.
+- Before every commit: `bun run check` (tsc strict, `bun test`, `bash -n` on `scripts/demo-sortie` and `tests/fixtures/fake-sortie`) and `bun run validate` (VNU on `web/index.html` + `web/style.css`, zero errors/warnings). `validate` exits 2 when `VNU_JAR` is unset: report that instead of claiming a pass, and never weaken a gate to pass it — fix the code.
+- `skipLibCheck: true` stays: lib.dom and `@webgpu/types` declare the same GPU types. Never loosen strict flags to pass typecheck.
+- `tests/fixtures/fake-sortie` stands in for sortie in tests; `make demo` runs the demo fleet (`scripts/demo-sortie`).
 
-## Rules
+## Layout
 
-- The server binds 127.0.0.1 only and checks Host, Origin (for writes and WebSockets) and the session cookie on every `/api` and `/ws` route. `/metrics` checks Host only, so Prometheus can scrape it: keep it read-only counts.
-- Validate interpolated remote command values first (`SESSION_ID`). Pass all others as argv elements.
-- Missing telemetry is `null` end to end and `n/a` on screen.
-- Both renderers implement `TopologyView` and `ScopeView` (`web/viz/model.ts`): a visual change lands in both.
-- Remote paths follow sortie's layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`); `src/probes.ts` names them, except `env`, which `src/metrics.ts` and `src/gauntlet.ts` read.
+- `src/server.ts`: entry, auth, REST (`/api/*`), WebSockets (`/ws/stats`, `/ws/term`, `/ws/launch`, `/ws/desktop`), `/metrics`, `/novnc/`.
+- `src/config.ts`: startup config from `SORTIE_MANAGER_*` env vars.
+- `src/sortie.ts`: `sortieJSON`, error-line parsing, `schema`, `SESSION_ID`.
+- `src/spawn.ts`: `GROUP_SPAWN`, bounded output collection, process-group kill.
+- `src/stats.ts`: telemetry collector script, `/proc` parser, rates.
+- `src/probes.ts`: per-profile probe scripts and cards.
+- `src/gauntlet.ts`: gauntlet journal script, per-machine stats, fleet totals (served at `/api/gauntlet` by `server.ts`).
+- `src/metrics.ts`: gauntlet Prometheus scrape over `sortie ssh`, fleet page merge, live token rate.
+- `src/launch.ts`: launch form validation to `sortie run` (or, before 0.17, `sortie up`) argv.
+- `src/copies.ts`: N detached copies of one argv, bounded concurrency (`/api/launch`).
+- `src/desktop.ts`: remote command joining `sortie ssh` stdio to the machine's VNC port (`/ws/desktop`), noVNC module allowlist (`/novnc/`).
+- `src/profiles.ts`: custom profile scripts.
+- `src/log.ts`: structured stderr log lines, request-id minting, and this process's Prometheus series (`sortie_manager_http_*`, `sortie_manager_ssh_*` on `/metrics`).
+- `src/text.ts`: grapheme-safe tails/heads, UTF-8 byte truncation, lone-surrogate handling; use it for any cut of remote or user text.
+- `web/app.ts`: page logic. `web/presets.ts`: launch presets. `web/term.ts`: terminal/desktop tab dock. `web/desktop.ts`: noVNC view. `web/alerts.ts`: fleet-change diff, toasts, notifications, title count. `web/dashboard.ts`: start-page `breakdown`. `web/distro.ts`: OS marks. `web/viz/`: `model.ts` shared, `gpu.ts` three.js, `potato.ts` Canvas 2D.
+
+## Invariants
+
+- Missing telemetry is `null` end to end (`src/stats.ts`) and `n/a` on screen (`web/app.ts`). Never coerce missing to zero.
+- A visual change lands in both renderers: `TopologyView` and `ScopeView` (`web/viz/model.ts`) implemented by `gpu.ts` and `potato.ts`.
+- Remote paths follow sortie's layout under `~/.sortie/<id>/`: `run.log` and `exit-code` named in `src/probes.ts`, `bin/` in `componentsScript` (`src/server.ts`), `env` read by `src/metrics.ts` and `src/gauntlet.ts`. Grep `~/.sortie/` before assuming.
+- Failed probes are answers for the caller, not cache entries: `journal`, `scrape` and `lsCached` in `src/server.ts` evict failures instead of holding them for the TTL, and `sshProbe` never rejects. One dead machine must not poison a fleet answer.
+- Per-server state lives in `startServer` (metrics `Registry`, encoded-asset cache); the module-level `registry` export only mirrors the latest server for tests. Do not move shared mutable state back to module scope.
 
 ## Documentation
 
-Whenever editing documentation or code comments, remove redundancy and unnecessary qualifiers. Combine overlapping rules only when meaning, intent, technical precision, scope and precedence remain exact. Prefer compact, unambiguous wording. Preserve constraints, invariants, requirements, prohibitions, exceptions, verification steps, paths, commands, references, statuses and decisions. Keep machine-readable directives and functional code unchanged. Introduce no assumptions or loss of actionable detail.
+Remove redundancy and unnecessary qualifiers. Preserve constraints, invariants, requirements, prohibitions, exceptions, paths, commands, references and decisions; keep machine-readable directives and functional code unchanged; combine rules only when meaning, scope and precedence stay exact; lose no actionable detail.
