@@ -188,3 +188,14 @@ test("non-finite, negative and zero-span rates are null, never NaN or Infinity",
   expect(counterSum('m{x="y"} -50\n', "m", { x: "y" })).toBeNull();
   expect(counterSum('m{x="y"} 1e308\nm{x="y"} 1e308\n', "m", { x: "y" })).toBeNull();
 });
+
+test("addPage and render redact credential-shaped remote text from the fleet page", () => {
+  // A remote page is attacker-shaped text: its own label values, HELP text and the
+  // injected repo label must not carry credential values to the fleet page verbatim.
+  const secret = "hunter2-secret";
+  const page: Page = new Map();
+  addPage(page, `# HELP weird --token ${secret}\n# TYPE weird gauge\nweird{path="--api-key=${secret}"} 1\n`, { machine: "20261211-122115", repo: `--token=${secret}` });
+  const out = render(page);
+  expect(out).not.toContain(secret);
+  expect(out).toContain("[redacted]");
+});

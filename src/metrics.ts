@@ -2,6 +2,7 @@
  * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
  * labels and merge pages by metric family, as Prometheus exposition requires.
  */
+import { redact } from "./probes.ts";
 import { SESSION_ID } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
@@ -60,7 +61,7 @@ function parseSample(line: string): Sample | null {
 export type Family = { help?: string; type?: string; samples: string[] };
 export type Page = Map<string, Family>;
 
-const escapeLabel = (v: string) => replaceLoneSurrogates(v.normalize("NFC")).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
+const escapeLabel = (v: string) => replaceLoneSurrogates(redact(v).normalize("NFC")).replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\n", "\\n").replaceAll("\r", "\\r");
 
 /** Undo exposition escaping so a value can fold to NFC as text: normalizing the escaped form would
  * compose an escape letter with a following combining mark, changing the value. A NUL placeholder
@@ -121,7 +122,7 @@ export function render(page: Page): string {
   const out: string[] = [];
   for (const [name, f] of page) {
     if (!f.samples.length) continue;
-    if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(f.help).replaceAll("\r", " ").replaceAll("\n", " ")}`);
+    if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ")}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
     out.push(...f.samples);
   }

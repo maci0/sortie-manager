@@ -96,7 +96,7 @@ function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: n
 }
 
 /** Document policy: same-origin scripts, styles and fonts only; no framing or objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch and the stats, terminal and desktop sockets, which the page opens only on its own origin over loopback ws — the explicit loopback hosts, not bare `ws:`/`wss:`, so injected or compromised page code cannot exfiltrate over an arbitrary socket. The page has no inline script or style and no eval path, so `script-src 'self'` holds; three.js compiles shaders via WebGL/WebGPU programs, not JS eval. */
-const CSP = `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws://127.0.0.1:* ws://[::1]:* ws://localhost:*; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+const CSP = `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ws://127.0.0.1:7777 ws://localhost:7777 ws://[::1]:7777; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "content-security-policy": CSP,
   "x-content-type-options": "nosniff",
@@ -164,7 +164,9 @@ function json(body: unknown, status = 200): Response {
 function fromSortie(r: SortieResult): Response {
   if (r.ok) return json(r.data);
   // usage errors are the caller's fault; everything else is sortie or the machine failing.
-  return json({ error: { kind: r.kind, message: r.message } }, r.kind === "usage" ? 400 : 502);
+  // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
+  // other displayed remote tail (probes, components), keeping the error shape unchanged.
+  return json({ error: { kind: r.kind, message: redact(r.message) } }, r.kind === "usage" ? 400 : 502);
 }
 
 function bad(message: string, status = 400): Response {
@@ -571,7 +573,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const { out, err, code, spawn } = await sshProbe(id, journalScript(id), "journal", rid);
       const stats = parseJournal(out);
       if (stats) return stats;
-      const error = lastLines(err, 1) || `journal probe exited ${code}`;
+      const error = redact(lastLines(err, 1)) || `journal probe exited ${code}`;
       return spawn ? { error, spawn: true } : { error };
     }, (r) => "error" in r);
   }
@@ -600,7 +602,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         else readings.delete(id);
       }
       if (code !== 0) {
-        const error = lastLines(err, 1) || `metrics scrape exited ${code}`;
+        const error = redact(lastLines(err, 1)) || `metrics scrape exited ${code}`;
         return spawn ? { ok: false, error, spawn: true } : { ok: false, error };
       }
       return { ok: true, text: out };
@@ -831,7 +833,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // Overlapping kills of one pid (double-click) send one SIGTERM, not two.
       const done = await killActions.coalesce(`kill:${id}:${pid}`, `kill:${id}:${pid}`, async () => {
         const { err, code } = await sshProbe(id, `kill ${pid}`, "kill", rid);
-        return code === 0 ? { ok: true as const } : { ok: false as const, message: lastLines(err, 1) || `kill exited ${code}` };
+        return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
       });
       if (done.kind === "mismatch") return bad("kill already in progress for this process", 409);
       return done.value.ok ? json({ ok: true }) : bad(done.value.message, 502);

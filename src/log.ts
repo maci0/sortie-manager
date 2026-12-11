@@ -9,6 +9,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { redact } from "./probes.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 import type { Registry } from "./registry.ts";
 
@@ -54,13 +55,13 @@ export function logLine(level: "info" | "warn" | "error", msg: string, fields: R
   // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
   // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way
   // any UTF-8 encoding of the line would.
-  sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(v) : v])) }));
+  sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(redact(v)) : v])) }));
 }
 
-/** `err` as log fields: message always, stack only for errors (never a bare String(err)). */
+/** `err` as log fields: message always, stack only for errors (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. */
 export function errFields(e: unknown): Record<string, LogField> {
-  if (e instanceof Error) return { error: e.message, stack: e.stack ?? null };
-  return { error: String(e) };
+  if (e instanceof Error) return { error: redact(e.message), stack: e.stack ? redact(e.stack) : null };
+  return { error: redact(String(e)) };
 }
 
 /**

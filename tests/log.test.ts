@@ -425,3 +425,17 @@ test("the streams_live gauge is always present, like uptime", () => {
   r.renderInto(lines);
   expect(lines.join("\n")).toContain("sortie_manager_streams_live 0");
 });
+
+test("logLine and errFields redact credential-shaped remote text in fields", () => {
+  // Remote stderr tails reach log fields verbatim from probe and collector failures;
+  // a credential-shaped value there must not persist into the stderr log.
+  const secret = "hunter2-secret";
+  const lines: string[] = [];
+  logLine("warn", "ssh probe failed", { stderr: `ssh: --token ${secret} failed https://user:${secret}@host/` }, (l) => lines.push(l));
+  expect(lines[0]).not.toContain(secret);
+  expect(lines[0]).toContain("[redacted]");
+  const f = errFields(new Error(`cannot run sortie --api-key=${secret}: boom`));
+  expect(f.error).not.toContain(secret);
+  expect(String(f.stack)).not.toContain(secret);
+  expect(errFields(`Bearer ${secret}`).error).not.toContain(secret);
+});

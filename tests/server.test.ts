@@ -827,7 +827,8 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(csp).not.toContain("unsafe-eval");
   // Sockets stay loopback: bare ws:/wss: would let any page code exfiltrate anywhere.
   expect(csp).not.toContain("connect-src 'self' ws: ");
-  expect(csp).toContain("ws://127.0.0.1:*");
+  expect(csp).toContain("ws://127.0.0.1:7777");
+  expect(csp).not.toContain("127.0.0.1:*");
   expect(csp).not.toContain("wss:");
   const apiRes = await fetch(`${base}/api/meta`, { headers: authed });
   expect(apiRes.headers.get("x-content-type-options")).toBe("nosniff");
