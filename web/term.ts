@@ -9,7 +9,7 @@ const THEME = {
   background: COLORS.night,
   foreground: COLORS.text,
   cursor: COLORS.magenta,
-  selectionBackground: "#3a1f4a",
+  selectionBackground: COLORS.selection,
   cyan: COLORS.cyan,
   magenta: COLORS.magenta,
   yellow: COLORS.amber,

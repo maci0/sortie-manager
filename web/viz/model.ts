@@ -18,8 +18,12 @@ export function lampOf(machine: string): Lamp {
   }
 }
 
+/** Same values as the `--night` etc. custom properties in web/style.css; keep them in step. */
 export const COLORS = {
   night: "#0a1424",
+  panel: "#12203a",
+  selection: "#3a1f4a",
+  grid: "#1d3350",
   rule: "#223a5c",
   text: "#d7e2f0",
   dim: "#8fa4bf",

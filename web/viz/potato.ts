@@ -150,7 +150,7 @@ export class PotatoScope implements ScopeView {
       const y0 = r.top - base.top + 20;
       const cw = r.width - 2;
       const ch = r.height - 22;
-      ctx.strokeStyle = "#1d3350";
+      ctx.strokeStyle = COLORS.grid;
       ctx.lineWidth = 1;
       for (const f of [0.25, 0.5, 0.75]) {
         ctx.beginPath();

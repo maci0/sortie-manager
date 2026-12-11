@@ -14,14 +14,12 @@ import {
   MeshBasicNodeMaterial,
   OrthographicCamera,
   Scene,
-  Sprite,
-  SpriteNodeMaterial,
   Vector2,
   WebGPURenderer,
   type Material,
   type Object3D,
 } from "three/webgpu";
-import { abs, color, exp, float, fract, length, mix, pow, smoothstep, time, uniform, uv } from "three/tsl";
+import { abs, color, exp, float, fract, mix, pow, smoothstep, time, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { COLORS, LAMP_COLOR, dotRadius, hubCaption, layout, link, pickMachine, warpX, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
@@ -35,7 +33,7 @@ const IDLE_FLOW = 0.12;
 const BUSY_FLOW = 1.2;
 /** The topology animates at this rate: pulses read the same, and the page keeps frames for scrolling. */
 const FRAME_MS = 1000 / 30;
-/** Above this, extra device pixels cost fill rate and show no detail in glows and lines. */
+/** Above this, extra device pixels cost fill rate and show no detail in lines. */
 const MAX_PIXEL_RATIO = 2;
 
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -52,15 +50,6 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   canvasHost.prepend(r.domElement);
   const backend = r.backend as { isWebGPUBackend?: boolean };
   return { r, name: backend.isWebGPUBackend ? "WebGPU" : "WebGL2" };
-}
-
-/** Radial glow for sprites: bright core, soft falloff. */
-function glowMaterial(hex: string, strength: number): SpriteNodeMaterial {
-  const m = new SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
-  const d = length(uv().sub(0.5)).mul(2);
-  m.colorNode = color(hex);
-  m.opacityNode = exp(d.mul(d).mul(-5)).mul(smoothstep(1, 0.7, d)).mul(strength);
-  return m;
 }
 
 /**
@@ -122,12 +111,6 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     m.position.set(...at(p, z));
     scene.add(m);
   };
-  const glow = (p: Point, sizePx: number, hex: string, strength: number) => {
-    const s = new Sprite(once(`glow ${hex} ${strength}`, () => glowMaterial(hex, strength)));
-    s.scale.set(sizePx, sizePx, 1);
-    s.position.set(...at(p, 0.5));
-    scene.add(s);
-  };
   const wire = (a: Point, b: Point, hex: string, base: number, flow: "route" | "idle" | null) => {
     const mat = once(`link ${hex} ${base} ${flow}`, () => linkMaterial(hex, base, flow === "route" ? routeFlow : flow === "idle" ? idleFlow : null));
     const pts = link(a, b, LINK_STEPS).map((p, i) => ({ x: p.x, y: -p.y, u: i / LINK_STEPS }));
@@ -174,12 +157,13 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
         const sel = m.id === g.selected;
         const hex = LAMP_COLOR[m.lamp];
         if (!dense || sel) wire(b, mp, sel ? COLORS.magenta : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? "route" : "idle") : null);
-        // In the grid only the selected machine and failures glow: 200 halos would hide the states.
-        if (!dense || sel || m.lamp === "failed") glow(mp, dot * (sel ? 9 : 6), sel ? COLORS.magenta : hex, sel ? 0.9 : 0.6);
+        if (sel) { // selection ring behind the dot, as potato strokes one
+          disc(mp, dot * 2.2, COLORS.magenta, 0.8);
+          disc(mp, dot * 1.9, COLORS.night, 0.9);
+        }
         disc(mp, sel ? dot * 1.3 : dot, hex, 1);
         if (!dense) label(m.label, sel ? "selected" : "", { x: mp.x + 16, y: mp.y }, 0, 0.5, m.detail);
       }
-      glow(b, 40, COLORS.cyan, 0.5);
       disc(b, 9, COLORS.cyan, 1);
       disc(b, 7.5, COLORS.night, 2);
       if (dense) label(`${bname} · ${ms.length}`, "hub", { x: b.x - 16, y: b.y }, 1, 0.5);
@@ -188,7 +172,6 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
         label(hubCaption(bname, ms.length), "dim", { x: b.x, y: b.y + 16 }, 0.5, 0);
       }
     }
-    glow(L.local, 48, COLORS.magenta, 0.9);
     disc(L.local, 7, COLORS.magenta, 1);
     label("this computer", "", { x: L.local.x, y: L.local.y + 16 }, 0.5, 0);
     labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
@@ -281,14 +264,14 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending });
       const d = abs(uv().y.sub(0.5)).mul(2); // 0 on the line, 1 at the ribbon edge
       const age = uv().x; // 0 oldest sample, 1 newest
-      m.colorNode = mix(color(hex), color("#ffffff"), smoothstep(0.25, 0, d).mul(0.5));
+      m.colorNode = mix(color(hex), color(COLORS.text), smoothstep(0.25, 0, d).mul(0.5));
       // Phosphor: a hot core, a soft halo, and older samples fading like a scope's afterglow.
       m.opacityNode = exp(d.mul(d).mul(-9)).add(smoothstep(0.18, 0, d)).mul(mix(float(0.25), float(1), pow(age, float(1.5))));
       materials.set(hex, m);
     }
     return m;
   };
-  const gridMaterial = new LineBasicNodeMaterial({ color: new Color("#1d3350") });
+  const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.grid) });
   let last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
 
   const draw = (charts: Chart[], rows: HTMLElement[]) => {
