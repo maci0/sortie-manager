@@ -39,6 +39,15 @@ gauntlet_reviews_in_flight{machine="20261211-122115",repo="o/a"} 3
 `);
 });
 
+test("a sample timestamp from the remote page survives the merge, so a skewed machine clock cannot masquerade as fresh", () => {
+  const page: Page = new Map();
+  addPage(page, "# TYPE gauntlet_tokens_total counter\ngauntlet_tokens_total{gen_ai_agent_name=\"x\"} 100 1796996340000\ngauntlet_tokens_total{gen_ai_agent_name=\"y\"} 200\n", { machine: "20261211-122115" });
+  expect(render(page)).toBe(`# TYPE gauntlet_tokens_total counter
+gauntlet_tokens_total{machine="20261211-122115",gen_ai_agent_name="x"} 100 1796996340000
+gauntlet_tokens_total{machine="20261211-122115",gen_ai_agent_name="y"} 200
+`);
+});
+
 test("token total sums the output samples (thinking is part of output); a page without it has none", () => {
   expect(counterSum(machineA, "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBe(1200);
   expect(counterSum("# TYPE x counter\n", "gauntlet_tokens_total", {})).toBeNull();

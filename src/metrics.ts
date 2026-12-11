@@ -32,7 +32,7 @@ const FAMILY_SUFFIXES = ["_bucket", "_sum", "_count", "_total", "_created"];
  * page: one `m{ a="x" a="x" …` line hung the event loop). Same accepted language.
  */
 const SAMPLE_LABEL = `[ \\t]*[a-zA-Z_][a-zA-Z0-9_]*[ \\t]*=[ \\t]*"(?:[^"\\\\\\n]|\\\\.)*"[ \\t]*`;
-const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)(?:[ \\t]+-?\\d+)?$`);
+const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)([ \\t]+-?\\d+)?$`);
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
 /** Prometheus sample value (float, ±Inf or NaN). */
 const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
