@@ -198,11 +198,16 @@ function digestOf(a: string): Buffer {
 }
 
 function cookieOf(req: Request, name: string): string | undefined {
+  // Last match wins: another loopback app can plant a same-name cookie (cookies are not
+  // port-scoped), and browsers order equal-path cookies by creation time, so a plant made
+  // before login precedes the login cookie forever. The login set is the later writer, so
+  // the last value is ours; a wrong last value still fails the digest compare (fail-closed).
+  let found: string | undefined;
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
     const [k, ...v] = part.trim().split("=");
-    if (k === name) return v.join("=");
+    if (k === name) found = v.join("=");
   }
-  return undefined;
+  return found;
 }
 
 function dim(v: string | null, fallback: number): number {
@@ -619,8 +624,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return build;
   }
 
-  const allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
-  const allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
+  // `let`: a configured port of 0 binds ephemeral, and these are re-scoped to the bound port
+  // next to `secHeaders` below, or every request bearing the real port's Host would 421.
+  let allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
+  let allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
   /** Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie. */
   function denied(req: Request, acts: boolean): Response | null {
@@ -1381,7 +1388,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // ephemeral one, and the headers must name the port actually listened on. Re-scoped once here,
   // before the server is returned; no request can arrive before that.
   const serverPort: number = server.port ?? cfg.port;
-  if (serverPort !== cfg.port) secHeaders = securityHeaders(serverPort);
+  if (serverPort !== cfg.port) {
+    secHeaders = securityHeaders(serverPort);
+    allowedHosts = new Set([`${BIND_HOST}:${serverPort}`, `localhost:${serverPort}`]);
+    allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
+  }
   const managerServer = server as ManagerServer;
   // Graceful shutdown seam: stop every telemetry collector and every live
   // terminal/desktop process group, then close the listener. Without the

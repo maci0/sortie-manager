@@ -164,6 +164,30 @@ test("a malformed login body is a refused sign-in, not a 500", async () => {
   expect(big.status).toBe(401);
 });
 
+test("a same-name cookie planted before login does not shadow the login cookie", async () => {
+  // Another loopback app can plant a `sortie_manager=junk` cookie (cookies are not port-scoped);
+  // browsers send equal-path cookies in creation order, so the plant precedes ours. cookieOf
+  // takes the last value (the login set), and a wrong last value still fails closed.
+  expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=junk; sortie_manager=${token}` } })).status).toBe(200);
+  expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=${token}; sortie_manager=junk` } })).status).toBe(401);
+});
+
+test("a port-0 server admits the Host bearing its bound port", async () => {
+  // The Host/Origin allow-list is built from cfg.port; with port 0 it must be re-scoped to the
+  // bound ephemeral port, or every real request to it 421s.
+  const eph = startServer(cfg, parseSchema(schemaDoc.data), token);
+  try {
+    const p = eph.port;
+    if (p === undefined) throw new Error("ephemeral server has no port");
+    expect(p).not.toBe(0);
+    expect((await fetch(`http://127.0.0.1:${p}/api/meta`, { headers: authed })).status).toBe(200);
+    expect((await fetch(`http://localhost:${p}/api/meta`, { headers: authed })).status).toBe(200);
+    expect((await fetch(`http://127.0.0.1:${p}/api/meta`, { headers: { ...authed, host: `127.0.0.1:${port}` } })).status).toBe(421);
+  } finally {
+    await eph.stop(true);
+  }
+});
+
 test("the API refuses a missing cookie, a foreign Host and a cross-origin write", async () => {
   expect((await fetch(`${base}/api/sessions`)).status).toBe(401);
   expect((await fetch(`${base}/api/sessions`, { headers: { ...authed, host: "evil.example:80" } })).status).toBe(421);
@@ -939,8 +963,10 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   // HEAD is read-only like GET: cookie required, Origin not checked, and no handler acts on it.
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD" })).status).toBe(401);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: authed })).status).toBe(404);
-  // A duplicated cookie header is read first-value-wins: a wrong first value never authenticates.
-  expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=wrong; sortie_manager=${token}` } })).status).toBe(401);
+  // A duplicated cookie header is read last-value-wins (see the planted-cookie test above):
+  // a wrong last value never authenticates, and a correct last value does.
+  expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=${token}; sortie_manager=wrong` } })).status).toBe(401);
+  expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=wrong; sortie_manager=${token}` } })).status).toBe(200);
 });
 
 test("document and api responses carry security headers; metrics is sniff-proof but CSP-free", async () => {
