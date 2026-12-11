@@ -265,12 +265,16 @@ test("Collector does not resurrect state from the next frame of a chunk whose se
   writeFileSync(fake, "#!/bin/sh\ncat " + payload + "\nsleep 60\n", { mode: 0o755 });
   chmodSync(fake, 0o755);
   const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
-  c.subs.add({ send: () => { throw new Error("dead socket"); } });
+  let closes = 0;
+  c.subs.add({ send: () => { throw new Error("dead socket"); }, close: () => { closes++; } });
   try {
     c.start();
     const deadline = Date.now() + 5_000;
     while (c.subs.size > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(c.subs.size).toBe(0);
+    // The dead socket is closed at drop time, not left counted live until a
+    // close event that may never arrive for a half-dead peer.
+    expect(closes).toBeGreaterThanOrEqual(1);
     await new Promise((r) => setTimeout(r, 200));
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
     expect(c.info).toBeNull();

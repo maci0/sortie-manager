@@ -81,6 +81,13 @@ const STREAMING_MAX = 256;
  * grace; a client that exits first just clears the timer.
  */
 const ORPHAN_MS = 30_000;
+/**
+ * How long a desktop socket that stopped draining may pin its VNC pipe before the
+ * stream is torn down (`wsDesktopSend` below). A slow thumbnail reader throttles the
+ * pipe read (backpressure); a dead one never drains, so past this bound the child is
+ * killed instead of holding a streaming slot and its fds for the socket's life.
+ */
+const DESKTOP_STALL_MS = 30_000;
 
 /**
  * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can show.
@@ -180,7 +187,8 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
 }
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null };
-type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void };
+type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: (() => void) | undefined };
+type BoundWs = { readyState: number; send(data: string): number; sendBinary(data: Uint8Array): number; pause(): void; resume(): void; close(code?: number, reason?: string): void };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
@@ -222,6 +230,49 @@ function dim(v: string | null, fallback: number): number {
   if (v === null || !/^\d+$/.test(v)) return fallback;
   const n = Number(v);
   return n > 0 && n <= MAX_DIM ? n : fallback;
+}
+
+/**
+ * One desktop frame onto its socket, with backpressure: Bun's `sendBinary` returns
+ * the queued byte count, or -1 once its send buffer is full (the frame is dropped by
+ * the transport, never queued). Dropping here would silently discard every frame past
+ * the buffer while the read loop keeps pulling from the VNC pipe, so a slow or dead
+ * thumbnail reader pins unbounded loss behind a socket that reads as healthy.
+ * Pausing stops the producer at the pipe (kernel backpressure on the child), `drain`
+ * resumes it, and the stall timer bounds a reader that never drains at all — torn
+ * down instead of holding a streaming slot and its fds forever. The waiter is parked
+ * on the socket's `ws.data` (`d.resumeDesktop`), released by `drain` or by `close`
+ * (which clears the timer), so no dangling resolve survives a socket close.
+ */
+export function wsDesktopSend(ws: BoundWs & { data: DesktopData }, data: Uint8Array, onStall: () => void): Promise<void> {
+  const d = ws.data;
+  if (ws.readyState !== WebSocket.OPEN) return Promise.resolve();
+  let queued: number;
+  try {
+    queued = ws.sendBinary(data);
+  } catch {
+    return Promise.resolve();
+  }
+  if (queued >= 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (d.resumeDesktop === finish) d.resumeDesktop = undefined;
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      if (d.resumeDesktop === finish) d.resumeDesktop = undefined;
+      onStall();
+      resolve();
+    }, DESKTOP_STALL_MS);
+    d.resumeDesktop = finish;
+    ws.pause();
+  });
 }
 
 async function body(req: Request): Promise<unknown> {
@@ -1229,6 +1280,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             if (c.last && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "m", m: c.last }));
           } catch (e) {
             c.subs.delete(ws);
+            // Same release as the collector's send-failure drop: close the dead
+            // socket now rather than leaving its fd counted live until a close
+            // event that may never come.
+            try { ws.close(1011, "stats replay failed"); } catch { /* already closing */ }
             logLine("warn", "stats replay failed", { id: d.id, ...errFields(e) }, undefined, ts);
             if (c.subs.size === 0) c.stop();
           }
@@ -1268,26 +1323,25 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const stdoutReader = vnc.stdout.getReader();
           const stopStdout = () => void stdoutReader.cancel().catch(() => {});
           d.stopStdout = stopStdout;
-          // Desktop delivery guard: a socket can go non-OPEN between the readyState
-          // check and the send (the peer closes mid-flight), and an unguarded send
-          // would then throw out of this read loop, defeating the catch below that
-          // treats only a cancelled read as the normal end. A send refusal is the
-          // normal peer-gone race: drop the frame, the close handler owns teardown.
-          // The terminal and exited paths below carry the same guard inline.
-          const sendWs = (fn: () => void, what: string): void => {
-            if (ws.readyState !== WebSocket.OPEN) return;
-            try {
-              fn();
-            } catch (e) {
-              logLine("warn", `${what} send failed, frame dropped`, { id: d.id, ...errFields(e) }, undefined, ts);
-            }
+          // Desktop delivery is backpressured (`wsDesktopSend`): a frame the socket
+          // buffer refuses (-1) parks this read until `drain` (or the stall teardown),
+          // so a slow reader throttles the child at its pipe instead of discarding
+          // frames behind a socket that reads as healthy. The stall callback ends
+          // the child and the socket: the exited path below then frees the slot.
+          const onDesktopStall = (): void => {
+            logLine("warn", "desktop socket stalled, ending stream", { id: d.id }, undefined, ts);
+            d.stopStdout?.();
+            try { vnc.stdin.end(); } catch { /* already closed */ }
+            killGroup(vnc);
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, "desktop reader stalled");
           };
           void (async () => {
             try {
               for (;;) {
                 const { done, value } = await stdoutReader.read();
                 if (done) break;
-                sendWs(() => ws.sendBinary(value), "desktop");
+                await wsDesktopSend(ws as BoundWs & { data: DesktopData }, value, onDesktopStall);
+                if (ws.readyState !== WebSocket.OPEN) break;
               }
             } catch (e) {
               // A cancel from the socket's close is the normal end, not a read failure.
@@ -1454,6 +1508,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         if (d.kind === "desktop") {
           streamProcs.delete(d);
+          // Release a backpressured pipe read parked in `wsDesktopSend`: its
+          // stall timer would otherwise outlive the socket and fire on a dead
+          // child. `resumeDesktop` clears that timer and resolves the waiter.
+          d.resumeDesktop?.();
           // Cancel the stdout reader first: the child's pipes outlive the group kill
           // when a grandchild holds them, and a reader left pending pins its stream.
           d.stopStdout?.();
@@ -1472,6 +1530,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // socket left to end it, so reap the local group (never the remote run).
           d.orphan = setTimeout(() => { d.orphan = null; if (d.proc && d.proc.exitCode === null) killGroup(d.proc); }, cfg.orphanMs ?? ORPHAN_MS);
         } else streamProcs.delete(d);
+      },
+      drain(ws) {
+        // A backpressured desktop read (`wsDesktopSend`) resumes here. Other
+        // kinds never pause, so this is a no-op for them.
+        const d = ws.data;
+        if (d.kind === "desktop") d.resumeDesktop?.();
       },
     },
   });

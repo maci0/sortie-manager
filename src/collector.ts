@@ -34,9 +34,15 @@ export function stallMsFor(intervalS: number): number {
 export const STALL_TEST_MS = 250;
 
 
+/** One stats subscriber: the sending half is all the collector needs, plus an
+ * optional close for a socket dropped after a send failure — without it a dead
+ * socket whose close event never arrives stays subscribed (and counted live)
+ * for the collector's life, pinning its fd past the peer's departure. */
+export type StatsSubscriber = { send(s: string): void; close?: () => void };
+
 /** All browsers watching a machine share one `sortie ssh` telemetry stream. */
 export class Collector {
-  readonly subs: Set<{ send(s: string): void }> = new Set<{ send(s: string): void }>();
+  readonly subs: Set<StatsSubscriber> = new Set<StatsSubscriber>();
   info: Info | null = null;
   last: Metrics | null = null;
   private prev: Sample | null = null;
@@ -97,6 +103,11 @@ export class Collector {
         // (it otherwise reads as a stream that simply stopped).
         logLine("warn", "telemetry subscriber send failed, dropping it", { id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
         this.subs.delete(ws);
+        // Closing here re-enters the server's close handler, which removes the
+        // subscriber again (harmless: already gone) and stops the collector if
+        // it was the last one — so a half-dead socket that failed its send is
+        // released now, not only when its close event eventually arrives.
+        try { ws.close?.(); } catch { /* already closing: the drop above stands */ }
         dropped = true;
       }
     }
