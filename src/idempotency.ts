@@ -79,8 +79,12 @@ export class DedupLedger<T> {
       // claims) must not swallow a fresh run as a replay: reporting it would hand the
       // duplicate the operation's outcome without the operation ever running.
       if (hit.claim && t - hit.at < this.ttlMs) return { kind: "mismatch" };
-      if (hit.claim) this.entries.delete(key);
+      // Hash before deleting: an expired claim is taken over only by its own payload
+      // (the claim() takeover rule). Deleting first would let a different-payload
+      // duplicate kill the holder's guard and install its own entry while the
+      // holder's operation still runs, admitting a second copy of the side effect.
       if (hit.hash !== hash) return { kind: "mismatch" };
+      if (hit.claim) this.entries.delete(key);
       return { kind: "ran", value: await hit.promise };
     }
     this.cap();
@@ -97,7 +101,7 @@ export class DedupLedger<T> {
     });
     // A run nobody joined must not surface as an unhandled rejection on this branch.
     void entryPromise.catch(() => {});
-    const entry: Entry<T> = { hash, at: t, promise: entryPromise };
+    const entry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise };
     this.entries.set(key, entry);
     let promise: Promise<T>;
     try {

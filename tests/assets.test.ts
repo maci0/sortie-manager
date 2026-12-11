@@ -29,6 +29,21 @@ async function unbrotli(b: Uint8Array): Promise<string> {
   return new TextDecoder().decode(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("brotli" as CompressionFormat))).arrayBuffer());
 }
 
+test("assetResponse never serves one payload's bytes or ETag for different bytes under the same URL key", async () => {
+  // URL keys outlive their bytes across an upgrade (unhashed URLs, fonts, xterm.css):
+  // a second payload under the same key must not inherit the first payload's cached
+  // compressed variant or answer a revalidation with the first payload's ETag.
+  const k = key();
+  const other = enc.encode("a different payload entirely ".repeat(200));
+  const first = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), big, CT, CC, 9, k);
+  const etagFirst = first.headers.get("etag")!;
+  await first.arrayBuffer();
+  const reval = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip", "if-none-match": etagFirst } }), other, CT, CC, 9, k);
+  expect(reval.status).toBe(200);
+  expect(reval.headers.get("etag")).not.toBe(etagFirst);
+  expect(await gunzip(new Uint8Array(await reval.arrayBuffer()))).toBe(new TextDecoder().decode(other));
+});
+
 test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 304s only on an exact ETag match", async () => {
   const k = key();
   const gz = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), big, CT, CC, 9, k);

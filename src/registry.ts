@@ -159,7 +159,10 @@ export class Registry {
   }
 
   streamEnd(kind = "other", outcome = "ended"): void {
-    this.streamingLive = Math.max(0, this.streamingLive - 1);
+    // A spawn failure never claimed the gauge (streamStart runs only on a successful
+    // spawn), so ending it would steal another stream's live count; the clamp only
+    // hid the theft at zero. Every other outcome ends a stream that did start.
+    if (outcome !== "spawn") this.streamingLive = Math.max(0, this.streamingLive - 1);
     const k = streamKind(kind);
     const label = /^(ok|ended|spawn|error|refused)$/.test(outcome) ? outcome : "error";
     const key = `${k}\x00${label}`;

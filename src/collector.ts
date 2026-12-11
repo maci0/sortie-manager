@@ -125,6 +125,8 @@ export class Collector {
       });
     } catch (e) {
       // A spawn failure must not crash open(), which has already registered the watcher.
+      // streamEnd("spawn") counts the attempt without ending a live gauge: streamStart
+      // runs only on a successful spawn below, so this attempt claimed nothing to end.
       this.metrics?.streamEnd("telemetry", "spawn");
       this.failures++;
       logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, wallClock(this.cfg));

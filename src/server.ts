@@ -1207,6 +1207,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
           } catch (e) {
             streamDone();
+            // Counted like the collector's spawn failure (collector.ts): the attempt is in the
+            // total, but no live gauge was claimed (streamStart below never ran), so no end.
+            reg.streamEnd("desktop", "spawn");
             logLine("error", "desktop spawn failed", { id: d.id, ...errFields(e) }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run ${cfg.sortie} ssh ${d.id}`, CLOSE_REASON_MAX));
             return;
@@ -1306,6 +1309,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           });
         } catch (e) {
           streamDone();
+          // Counted like the collector's spawn failure (collector.ts): the attempt is in the
+          // total, but no live gauge was claimed (streamStart below never ran), so no end.
+          reg.streamEnd("terminal", "spawn");
           // The launch never started, so its key is free for the caller's retry.
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);

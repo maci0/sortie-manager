@@ -57,8 +57,13 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
 
 /** One asset's precompressed variants, built lazily per asked encoding and then cached; brotli is async. */
 async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level: number, enc: string): Promise<Uint8Array | undefined> {
-  let entry = cache.get(key);
-  if (!entry) cache.set(key, (entry = { etag: etagOf(bytes), byEncoding: new Map([["identity", bytes]]), building: new Map() }));
+  // The entry is content-keyed, not URL-keyed: `key` names the URL (e.g. /fonts/<file>,
+  // xterm.css), whose bytes change across upgrades while the URL does not. Entry identity
+  // from the first caller's bytes would serve that caller's etag (a false 304 for a client
+  // holding the old tag) and its compressed variants for different bytes under the same URL.
+  const contentKey = `${key}\x00${etagOf(bytes)}`;
+  let entry = cache.get(contentKey);
+  if (!entry) cache.set(contentKey, (entry = { etag: etagOf(bytes), byEncoding: new Map([["identity", bytes]]), building: new Map() }));
   const hit = entry.byEncoding.get(enc);
   if (hit) return hit;
   // Concurrent asks for one cold variant join the first build instead of each
@@ -131,7 +136,9 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
     // The ETag comes from the cached entry when there is one; hashing is the only cold cost.
     // A 304 (or an identity-only client) never compresses, and each encoding is built only
     // when a client actually asks for it, so first-request CPU is one variant, not three.
-    const etag = cache.get(key)?.etag ?? etagOf(bytes);
+    // Content-keyed like variant(): a cached entry for this URL's *previous* bytes has a
+    // different etag and must not answer this request's revalidation.
+    const etag = cache.get(`${key}\x00${etagOf(bytes)}`)?.etag ?? etagOf(bytes);
     headers.set("etag", etag);
     if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
     for (const enc of acceptedEncodings(req)) {

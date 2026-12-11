@@ -442,7 +442,8 @@ test("Registry counts sortie calls, streams and page failures under bounded labe
   r.streamRefused("desktop");
   r.streamStart();
   r.streamEnd("terminal", "ok");
-  r.streamStart();
+  // A spawn failure never started a stream, so it counts without ending a live gauge:
+  // pairing it with a start would silently spend that start's decrement.
   r.streamEnd("telemetry", "spawn");
   r.pageFailure("page_build");
   r.pageFailure("caller-minted-label");

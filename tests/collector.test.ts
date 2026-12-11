@@ -294,6 +294,23 @@ test("Collector counts a spawn failure and a clean stop in the registry, without
   c.stop();
 });
 
+test("Collector spawn failure counts without stealing another stream's live gauge", () => {
+  // The spawn-fail path ends a stream that never started (streamStart runs only on a
+  // successful spawn): decrementing would steal the gauge of any stream started
+  // elsewhere and drive streams_live one low per failed spawn, clamped at zero.
+  const reg = new Registry();
+  reg.streamStart(); // a real stream elsewhere
+  const c = new Collector({ port: 0, sortie: "/nonexistent-sortie-collector", intervalS: 1, profilesDir: "" }, "20261211-122115", undefined, reg);
+  c.subs.add({ send: () => {} });
+  c.start();
+  const lines: string[] = [];
+  reg.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_streams_total{kind="telemetry",outcome="spawn"} 1');
+  expect(text).toContain("sortie_manager_streams_live 1");
+  c.stop();
+});
+
 test("Collector ends the live gauge on a clean stop, counted once as ended", async () => {
   // A stopped stream's exit must still end what streamStart claimed: ending it only on the
   // live-error path leaked one live gauge per clean stop (watch, close the pane), so the
