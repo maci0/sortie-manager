@@ -111,6 +111,18 @@ export type Sample = {
 };
 type Proc = { ticks: number; start: number; rssPages: number; comm: string };
 
+/**
+ * One-decimal rounding that cannot manufacture Infinity: `Math.round(v * 10) / 10` overflows for a
+ * finite `v` above ~1.8e307 (JSON would then carry null where a number is typed), so a value that
+ * large is already far past one-decimal precision and is kept unrounded. Non-finite or non-positive
+ * rates floor at 0. `+ 0` folds -0 into 0.
+ */
+function round1(v: number): number {
+  if (!Number.isFinite(v) || v <= 0) return 0;
+  const scaled = v * 10;
+  return (Number.isFinite(scaled) ? Math.round(scaled) / 10 : v) + 0;
+}
+
 function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTotalKiB: number | undefined, pageKiB: number | null): Sample["top"] {
   if (!prev || !(cur.at > prev.at)) return [];
   const rows: Sample["top"] = [];
@@ -121,16 +133,18 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     if (base === null || p.ticks < base) continue;
     // `+ 0` folds the -0 a negative-tick reading rounds to into the 0 the wire form carries.
     const cpuPct = ((p.ticks - base) / USER_HZ / (cur.at - prev.at)) * 100;
-    // Negative or overflowing ticks are malformed readings, not percentages: floor at 0 (a multithreaded process legitimately exceeds 100).
-    const cpu = Number.isFinite(cpuPct) && cpuPct > 0 ? Math.round(cpuPct * 10) / 10 + 0 : 0;
+    const cpu = round1(cpuPct);
+    // Ratio first, then the page factor, then *100: rssPages/memTotalKiB is the share, and forming
+    // rss*page first overflows a finite share at the top of the range into Infinity (handled below).
     const memPct = pageKiB !== null && memTotalKiB && Number.isFinite(p.rssPages) ? (p.rssPages / memTotalKiB) * pageKiB * 100 : null;
     // A resident set cannot be negative or exceed RAM: clamp the malformed cases instead of printing them as a percentage.
-    const mem = memPct !== null && Number.isFinite(memPct) ? Math.round(Math.min(100, Math.max(0, memPct)) * 10) / 10 + 0 : null;
+    // A finite rss share that times out to Infinity still clamps to 100: overflow here means over-full, not unknown.
+    const mem = memPct === null ? null : round1(Number.isFinite(memPct) ? Math.min(100, Math.max(0, memPct)) : memPct > 0 ? 100 : 0);
     rows.push({
       pid,
       cpu,
       mem,
-      elapsedS: Math.max(0, Math.round(cur.at - p.start / USER_HZ)),
+      elapsedS: Number.isFinite(cur.at - p.start / USER_HZ) ? Math.max(0, Math.round(cur.at - p.start / USER_HZ)) : 0,
       comm: p.comm,
     });
   }

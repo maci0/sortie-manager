@@ -46,7 +46,7 @@ export function withRequestId(res: Response, id: string): Response {
 }
 
 export function statusClass(status: number): string {
-  if (!Number.isFinite(status)) return "0xx";
+  if (!Number.isFinite(status) || status < 100 || status >= 600) return "0xx";
   return `${Math.floor(status / 100)}xx`;
 }
 

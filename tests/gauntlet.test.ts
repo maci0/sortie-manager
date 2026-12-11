@@ -141,4 +141,7 @@ test("journal fields that are strings, negative or overflowing never reach total
   expect(Number.isFinite(o.tokPerS)).toBe(true);
   expect(JSON.stringify(o)).not.toContain("Infinity");
   expect(JSON.stringify(aggregate([o]))).not.toContain("Infinity");
+  // Fleet sums saturate at the largest exact integer: two clamped machines must not read back past it.
+  expect(aggregate([o, o]).tokens).toBe(Number.MAX_SAFE_INTEGER);
+  expect(aggregate([o, o]).byAgent.a?.tokens).toBe(Number.MAX_SAFE_INTEGER);
 });

@@ -73,6 +73,11 @@ test("statusClass buckets by hundred", () => {
   expect(statusClass(200)).toBe("2xx");
   expect(statusClass(404)).toBe("4xx");
   expect(statusClass(503)).toBe("5xx");
+  // Out-of-range statuses fold to the unknown bucket instead of minting labels like "1e+306xx" or "-1xx".
+  expect(statusClass(-5)).toBe("0xx");
+  expect(statusClass(99)).toBe("0xx");
+  expect(statusClass(600)).toBe("0xx");
+  expect(statusClass(1e308)).toBe("0xx");
 });
 
 test("Registry renders RED counters, latency histograms and SSH series, gauge always present", () => {

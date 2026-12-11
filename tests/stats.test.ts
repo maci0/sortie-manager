@@ -220,6 +220,20 @@ test("a busy delta at counter scale reads as 100%, not missing, and wild RSS/tic
   expect(c.top?.[0]?.mem).toBe(100);
 });
 
+test("top percentages stay finite at counter scale: huge ticks round without Infinity, huge RSS clamps to 100%", () => {
+  const fr = (up: string, pid: string, mt = "100000") =>
+    `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: ${mt} kB\n@@pids\n${pid}\n@@end\n`;
+  const a = parseSample(splitFrames(fr("100", "5 0 0 1000 100 proc")).frames[0]!, null, 4)!;
+  // A finite tick delta whose percentage * 10 overflows: the rounded value must stay a finite number (never Infinity -> JSON null).
+  const b = parseSample(splitFrames(fr("102", "5 1e308 0 1000 100 proc")).frames[0]!, a, 4)!;
+  expect(Number.isFinite(b.top[0]!.cpu)).toBe(true);
+  expect(b.top[0]!.cpu).toBeGreaterThan(0);
+  expect(JSON.stringify(b.top)).not.toContain("null");
+  // RSS share that overflows intermediate arithmetic (rss 1e308 pages against 1 KiB total) is over-full, not unknown.
+  const c = parseSample(splitFrames(fr("102", "5 200 0 1000 1e308 proc", "1")).frames[0]!, a, 4)!;
+  expect(c.top[0]!.mem).toBe(100);
+});
+
 test("malformed counters never yield negative used memory or >100% CPU", () => {
   const bad = (up: string, mem: string, cpu: string) =>
     `@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${cpu}\n@@meminfo\n${mem}\n@@end\n`.replace("@uptime", "@@uptime");

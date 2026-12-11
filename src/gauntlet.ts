@@ -15,8 +15,8 @@ export const RATE_WINDOW_S = 600;
 const REVIEW_EVENTS = `'"ev":"(review_start|review_end)"'`;
 // Journal numbers are untrusted: only finite numbers count, so a string or object cannot poison a total.
 const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
-/** Sums are clamped: JSON cannot carry Infinity. */
-const fin = (v: number): number => (Number.isFinite(v) ? v : Number.MAX_SAFE_INTEGER);
+/** Sums are clamped: JSON cannot carry Infinity, and a sum past 2^53 invents precision (MAX + MAX reads back 2^54 - 2). */
+const fin = (v: number): number => (Number.isFinite(v) ? Math.min(v, Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER);
 
 /**
  * The run's start, its newest review events and their total count. `moved` names (never values)
