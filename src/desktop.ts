@@ -115,7 +115,13 @@ export function viewOnlyFilter(chunk: Uint8Array, carry: Uint8Array): { fwd: Uin
     fwd.set(c, at);
     at += c.length;
   }
-  return { fwd, carry: buf.subarray(off, Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES)) };
+  // Copy the held tail: a subarray would pin the whole chunk's buffer (one WS
+  // message, up to Bun's 16 MB payload cap) behind at most
+  // VIEW_ONLY_MAX_MESSAGE_BYTES of carry for the socket's life.
+  const heldEnd = Math.min(buf.length, off + VIEW_ONLY_MAX_MESSAGE_BYTES);
+  const carryOut = new Uint8Array(heldEnd - off);
+  carryOut.set(buf.subarray(off, heldEnd));
+  return { fwd, carry: carryOut };
 }
 
 /** TigerVNC's port for display :1, used when no VNC server names its port on its command line. */

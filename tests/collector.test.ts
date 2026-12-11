@@ -142,3 +142,40 @@ test("Collector stops a stream whose only subscriber died on send", async () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Collector releases its streaming slot once: on stop, and on a dead stream with no retry pending", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-slot");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  let released = 0;
+  const seen: unknown[] = [];
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", (col) => {
+    released++;
+    seen.push(col);
+  });
+  c.subs.add({ send: () => {} });
+  try {
+    c.start();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(released).toBe(0);
+    c.stop();
+    expect(released).toBe(1);
+    expect(seen).toEqual([c]);
+    // A second stop (close handler, then release) must not double-release.
+    c.stop();
+    expect(released).toBe(1);
+    // A fresh stream on the same collector re-takes the slot.
+    c.subs.add({ send: () => {} });
+    c.start();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(released).toBe(1);
+    c.stop();
+    expect(released).toBe(2);
+  } finally {
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

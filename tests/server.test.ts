@@ -357,6 +357,38 @@ test("denied /api and bad-Host /metrics replies still carry x-request-id and cou
   expect(badHost.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 });
 
+test("streaming spawns are capped: past the cap a desktop socket is closed, not spawned", async () => {
+  const socks: WebSocket[] = [];
+  const opened = (ws: WebSocket) =>
+    new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("desktop socket never opened")), 15_000);
+      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = () => { clearTimeout(timer); reject(new Error("desktop socket failed to open")); };
+    });
+  try {
+    // The cap is 256 live streaming spawns; 260 sockets must leave at least 4 refused.
+    for (let i = 0; i < 260; i++) {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/desktop?id=20261211-122115&v=${i}`, { headers: { ...authed, origin: base } } as unknown as string[]);
+      ws.binaryType = "arraybuffer";
+      socks.push(ws);
+      await opened(ws);
+    }
+    // Refused sockets are closed by the server at once (1011); accepted ones stay open
+    // on the fake's echo pipe. Poll briefly: closes land asynchronously after open.
+    const deadline = Date.now() + 10_000;
+    let refused = 0;
+    while (Date.now() < deadline) {
+      refused = socks.filter((w) => w.readyState === WebSocket.CLOSED).length;
+      if (refused >= 4) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(refused).toBeGreaterThanOrEqual(4);
+    expect(socks.filter((w) => w.readyState === WebSocket.OPEN).length).toBeLessThanOrEqual(256);
+  } finally {
+    for (const w of socks) try { w.close(); } catch { /* already closed */ }
+  }
+}, 30_000);
+
 test("a missing sortie binary answers spawn errors instead of crashing the server", async () => {
   const probe2 = startServer({ ...cfg, sortie: "/nonexistent/sortie-xyz-123" }, parseSchema(schemaDoc.data), token);
   const ghostPort = probe2.port;

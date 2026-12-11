@@ -32,11 +32,29 @@ export class Collector {
   // attempt N in the log instead of N identical "telemetry stream ended" lines. Reset on the
   // first parsed sample: a stream that ran fine and later died is a new incident, not attempt 9.
   private failures = 0;
+  private slots = 0;
+  private readonly onRelease: ((c: Collector) => void) | null;
 
   constructor(
     private readonly cfg: Config,
     readonly id: string,
-  ) {}
+    onRelease?: (c: Collector) => void,
+  ) {
+    this.onRelease = onRelease ?? null;
+  }
+
+  /** Claim one streaming slot at the first spawn; every exit path releases it once. */
+  private takeSlot(): void {
+    if (this.slots === 0 && this.onRelease) this.slots = 1;
+  }
+
+  /** Release the streaming slot when the stream is gone for good: stopped, or a dead proc with no retry pending. */
+  private dropSlot(): void {
+    if (this.slots === 1) {
+      this.slots = 0;
+      this.onRelease?.(this);
+    }
+  }
 
   private send(msg: unknown) {
     const s = JSON.stringify(msg);
@@ -64,6 +82,7 @@ export class Collector {
       this.retry = null;
     }
     this.stopped = false;
+    this.takeSlot();
     let proc: Subprocess<"ignore", "pipe", "pipe">;
     try {
       proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS)], {
@@ -78,6 +97,7 @@ export class Collector {
       logLine("error", "telemetry spawn failed", { id: this.id, attempt: this.failures, ...errFields(e) }, undefined, this.cfg.now ?? (() => Date.now()));
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${(e as Error).message}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
+      else this.dropSlot();
       return;
     }
     this.proc = proc;
@@ -136,10 +156,12 @@ export class Collector {
       logLine("warn", "telemetry stream ended", { id: this.id, exitCode: code, attempt: this.failures, stderr: tail || null }, undefined, this.cfg.now ?? (() => Date.now()));
       this.send({ t: "down", message: tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
-      this.retry = setTimeout(() => {
-        this.retry = null;
-        if (this.subs.size && !this.stopped) this.start();
-      }, STATS_RETRY_MS);
+      if (this.subs.size && !this.stopped) {
+        this.retry = setTimeout(() => {
+          this.retry = null;
+          if (this.subs.size && !this.stopped) this.start();
+        }, STATS_RETRY_MS);
+      } else this.dropSlot();
     })();
   }
 
@@ -152,6 +174,7 @@ export class Collector {
     this.last = null;
     if (this.retry) clearTimeout(this.retry);
     this.retry = null;
+    this.dropSlot();
     if (this.proc) killGroup(this.proc);
     this.proc = null;
   }

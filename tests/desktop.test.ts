@@ -68,6 +68,19 @@ test("view-only filter frames multi-screen SetExtendedDesktopSize whole, so payl
   expect(viewOnlyMessageLen(u8(248, 0, 0, 0, 0, 0, 0, 2, 5, 65, 66, 67, 68, 69), 248)).toBe(14);
 });
 
+test("view-only filter copies the held tail instead of pinning the whole chunk buffer", () => {
+  // A 16 MiB WS chunk (Bun's max payload) holding one allowed message then unknown
+  // bytes: the <=4096-byte carry must not keep the 16 MiB buffer alive for the
+  // socket's life, nor let later messages grow it.
+  const chunk = new Uint8Array(16 * 1024 * 1024 + 10);
+  chunk.set([3, 1, 0, 0, 0, 0, 0, 10, 0, 10], 0);
+  chunk.fill(99, 10);
+  const { fwd, carry } = viewOnlyFilter(chunk, new Uint8Array(0));
+  expect(fwd).toEqual(new Uint8Array([3, 1, 0, 0, 0, 0, 0, 10, 0, 10]));
+  expect(carry.length).toBe(4096);
+  expect(carry.buffer.byteLength).toBe(4096);
+});
+
 test("view-only filter does not grow the carry without bound on unknown or oversized messages", () => {
   const cutHead = u8(6, 0, 0, 0, 0x80, 0, 0, 0);
   let held = viewOnlyFilter(cutHead, u8()).carry;

@@ -61,6 +61,14 @@ const COMPONENTS_DEDUP_MAX = 1024;
 /** Fleet-action dedup window: a keyed retry of one logical release replays within it; overlapping unkeyed pull/prune/kill coalesce. */
 const FLEET_ACTION_DEDUP_TTL_MS = 10 * 60_000;
 const FLEET_ACTION_DEDUP_MAX = 512;
+/**
+ * Streaming spawns alive at once (`/ws/term`, `/ws/desktop`, one collector stream
+ * per watched machine): each is a `sortie` process plus its fds pinned for the
+ * socket's life, so the count is bounded here instead of by however many sockets
+ * a client opens. Refused at once past the cap, never queued: a queued socket
+ * holds its upgrade and a wedged fleet would pile them up.
+ */
+const STREAMING_MAX = 256;
 
 /** Default clock for a server's elapsed-time reads: monotonic, and the one Registry uptime is built on when no `reg` is passed. See `wallClock` for the log-stamp instant. */
 function serverClock(cfg: Config): () => number {
@@ -410,6 +418,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // not a replayable JSON body, so the two transports keep separate key spaces.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
+  /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
+  let streamingLive = 0;
+  const streamSlot = (): boolean => {
+    if (streamingLive >= STREAMING_MAX) return false;
+    streamingLive++;
+    return true;
+  };
+  const streamDone = (): void => { streamingLive = Math.max(0, streamingLive - 1); };
 
   let sshFree = SSH_PARALLEL;
   const sshWaiting: (() => void)[] = [];
@@ -1127,7 +1143,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (d.kind === "stats") {
           let c = collectors.get(d.id);
           if (!c) {
-            c = new Collector(cfg, d.id);
+            if (!streamSlot()) {
+              logLine("warn", "telemetry stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
+              if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
+              return;
+            }
+            c = new Collector(cfg, d.id, (col) => {
+              // Slot released means the stream is gone for good (stop, or a dead proc with
+              // no retry pending): evict the parked collector too, or the map would hold it
+              // forever and a re-watch would re-take a slot the server never re-charged.
+              streamDone();
+              if (collectors.get(d.id) === col) collectors.delete(d.id);
+            });
             collectors.set(d.id, c);
           }
           // Subscribe before start(): a spawn failure broadcasts `down` and schedules
@@ -1140,11 +1167,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         if (d.kind === "desktop") {
+          if (!streamSlot()) {
+            logLine("warn", "desktop stream refused: streaming cap reached", { id: d.id, live: streamingLive }, undefined, ts);
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
+            return;
+          }
           // Raw RFB both ways: the page's VNC client talks to the machine's server through this pipe.
           let vnc: Subprocess<"pipe", "pipe", "pipe">;
           try {
             vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
           } catch (e) {
+            streamDone();
             logLine("error", "desktop spawn failed", { id: d.id, ...errFields(e) }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run ${cfg.sortie} ssh ${d.id}`, CLOSE_REASON_MAX));
             return;
@@ -1164,10 +1197,26 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
             const code = await vnc.exited;
+            streamDone();
+            // EOF on the child's stdin: the DESKTOP_SCRIPT's `cat >&3` then sees the
+            // client side is gone and the script exits even if the VNC read never ends.
+            // Without this the open pipe fd outlives the socket whenever this process
+            // (not the kill in `close`) is what ends the stream.
+            try { vnc.stdin.end(); } catch { /* already closed */ }
             const last = lastLines(stderr, 1);
             logLine(code === 0 ? "info" : "warn", "desktop stream ended", { id: d.id, exitCode: code, stderr: tailChars(last, 500) || null }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(last, CLOSE_REASON_MAX) || "desktop stream ended");
           })();
+          return;
+        }
+        if (!streamSlot()) {
+          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
+          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
+          logLine("warn", "terminal stream refused: streaming cap reached", { argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ t: "exit", code: -1 }));
+            ws.close(1011, "too many live streams");
+          }
           return;
         }
         let proc: Subprocess;
@@ -1185,6 +1234,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             },
           });
         } catch (e) {
+          streamDone();
           // The launch never started, so its key is free for the caller's retry.
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
@@ -1197,6 +1247,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         d.proc = proc;
         void proc.exited.then((code) => {
+          streamDone();
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           // The launch ran (or the backend refused it): keep the launch claim for the dedup
           // window so a retried socket cannot provision a second machine.
@@ -1248,7 +1299,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         if (d.kind === "desktop") {
-          if (d.proc) killGroup(d.proc);
+          if (d.proc) {
+            try { d.proc.stdin.end(); } catch { /* already closed */ }
+            killGroup(d.proc);
+          }
           return;
         }
         // attach/logs/shell end with their tab (the remote run keeps going in tmux).
