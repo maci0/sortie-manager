@@ -67,6 +67,16 @@ test("preset name length counts code points, not UTF-16 units", () => {
   expect(validName("\u{1f600}".repeat(65))).toBe(false);
 });
 
+test("the 201st preset is refused, but overwriting an existing name at the cap is allowed", () => {
+  let all = parsePresets(JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ name: `p${i}`, form }))));
+  expect(all).toHaveLength(200);
+  expect(() => savePreset(all, "overflow", form)).toThrow("at most 200 presets");
+  all = savePreset(all, "p0", { ...form, dir: "/other" });
+  expect(all).toHaveLength(200);
+  expect(all.find((p) => p.name === "p0")?.form.dir).toBe("/other");
+  expect(parsePresets(JSON.stringify([...all, { name: "overflow", form }]))).toEqual([]); // 201 stored: wrong shape reads as none
+});
+
 test("a blank or padded name is refused", () => {
   expect(() => savePreset([], "", form)).toThrow("preset name");
   expect(() => savePreset([], " a", form)).toThrow("preset name");

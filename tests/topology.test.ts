@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { layout, pickMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
+import { dotRadius, hubCaption, lampOf, layout, pickMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
 
 function fleet(n: number): Graph {
   const machines: MachineNode[] = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running", backend: i % 3 ? "grok" : "ssh host" }));
@@ -51,4 +51,27 @@ test("an empty fleet and a one-machine fleet lay out without NaN", () => {
   expect(layout(fleet(0), W, H).machines.size).toBe(0);
   const p = layout(fleet(1), W, H).machines.get("m0")!;
   expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+});
+
+test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
+  expect(dotRadius(layout(fleet(2), W, H))).toBe(5);
+  expect(dotRadius(layout(fleet(200), W, H))).toBeGreaterThanOrEqual(1.5);
+  expect(hubCaption("grok", 3)).toBe("tailcat relay \u00b7 3");
+  expect(hubCaption("ssh host-1", 2)).toBe("SSH \u00b7 2");
+  expect(hubCaption("mystery", 1)).toBe("link \u00b7 1");
+  expect(lampOf("running")).toBe("running");
+  expect(lampOf("finished")).toBe("caution");
+  expect(lampOf("unknown")).toBe("caution");
+  expect(lampOf("failed")).toBe("failed");
+  expect(lampOf("refused")).toBe("failed");
+  expect(lampOf("stopped")).toBe("idle");
+  expect(lampOf("anything-else")).toBe("idle");
+});
+
+test("a grid with empty backends lays out no NaN hubs", () => {
+  const L = layout({ machines: [], selected: null, activity: null }, W, 300);
+  expect(L.backends.size).toBe(0);
+  const small = layout({ machines: [], selected: null, activity: null }, W, H);
+  expect(small.backends.size).toBe(0);
+  expect(Number.isFinite(small.local.x) && Number.isFinite(small.local.y)).toBe(true);
 });

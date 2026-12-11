@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { bounded, launchCopies } from "../src/copies.ts";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { bounded, copyCount, launchCopies } from "../src/copies.ts";
 import { sortieJSON } from "../src/sortie.ts";
 
 test("bounded runs every copy in order and never more than the limit at once", async () => {
@@ -32,6 +34,28 @@ test("bounded runs every copy in order and never more than the limit at once", a
 test("bounded with fewer copies than the limit starts only those", async () => {
   let calls = 0;
   expect(await bounded(1, 4, async () => ++calls)).toEqual([1]);
+});
+
+test("copyCount takes only integers from 1 to 20", () => {
+  expect(copyCount(1)).toBe(1);
+  expect(copyCount(20)).toBe(20);
+  for (const bad of [0, 21, -1, 1.5, Number.NaN, "3", undefined, null]) {
+    expect(() => copyCount(bad)).toThrow("count must be an integer from 1 to 20");
+  }
+});
+
+test("launchCopies passes --detach as the second argv element (after run/up) to every copy", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "copies-argv");
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, "calls.log");
+  writeFileSync(log, "");
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${join(import.meta.dir, "fixtures", "fake-sortie")}" "$@"\n`, { mode: 0o755 });
+  const cfg = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: "" };
+  const results = await launchCopies(cfg, ["run", "--backend=ssh", "shell", "--labels", "a=b"], ".", 3);
+  expect(results.every((r) => r.ok)).toBe(true);
+  const lines = readFileSync(log, "utf8").split("\n").filter(Boolean);
+  expect(lines).toEqual(Array(3).fill("-o json run --detach --backend=ssh shell --labels a=b"));
 });
 
 test("a missing sortie binary is a per-call result, not a throw, so every copy still reports", async () => {

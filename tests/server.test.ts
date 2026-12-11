@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { registry, startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
@@ -239,3 +239,99 @@ test("a missing sortie binary answers spawn errors instead of crashing the serve
     await ghost.stop(true);
   }
 });
+
+test("doctor refuses an unknown backend/profile and a non-directory dir, and passes a valid one through", async () => {
+  expect((await fetch(`${base}/api/doctor?backend=nope`, { headers: authed })).status).toBe(400);
+  expect((await fetch(`${base}/api/doctor?profile=nope`, { headers: authed })).status).toBe(400);
+  expect((await fetch(`${base}/api/doctor?dir=relative`, { headers: authed })).status).toBe(400);
+  expect((await fetch(`${base}/api/doctor?dir=${join(import.meta.dir, "fixtures", "fake-sortie")}`, { headers: authed })).status).toBe(400); // a file, not a directory
+  const dir = join(import.meta.dir, "..", ".scratch", "doctor-home");
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, "calls.log");
+  writeFileSync(log, "");
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\necho "$PWD|$@" >> "${log}"\nif [ "$3" = doctor ]; then printf '%s\\n' '{"checks":[]}'; else exec "${fake}" "$@"; fi\n`, { mode: 0o755 });
+  const docCfg = { ...cfg, sortie: wrapper, profilesDir: dir };
+  const docSchema = await sortieJSON(docCfg, ["schema"]);
+  if (!docSchema.ok) throw new Error(docSchema.message);
+  const docServer = startServer({ ...docCfg, port: 0 }, parseSchema(docSchema.data), token);
+  const docPort = docServer.port;
+  if (docPort === undefined) throw new Error("doctor test server has no port");
+  await docServer.stop(true);
+  const docServer2 = startServer({ ...docCfg, port: docPort }, parseSchema(docSchema.data), token);
+  try {
+    const docBase = `http://127.0.0.1:${docPort}`;
+    const ok = await fetch(`${docBase}/api/doctor?backend=grok&profile=shell&dir=${import.meta.dir}`, { headers: authed });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ checks: [] });
+    const lines = readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+    expect(lines.at(-1)).toBe(`${import.meta.dir}|-o json doctor --backend=grok --profile=shell`);
+  } finally {
+    await docServer2.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("release forwards --force only for force:true", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "release-home");
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, "calls.log");
+  writeFileSync(log, "");
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${fake}" "$@"\n`, { mode: 0o755 });
+  const relCfg = { ...cfg, sortie: wrapper, profilesDir: dir };
+  const relSchema = await sortieJSON(relCfg, ["schema"]);
+  if (!relSchema.ok) throw new Error(relSchema.message);
+  const relServer = startServer({ ...relCfg, port: 0 }, parseSchema(relSchema.data), token);
+  const relPort = relServer.port;
+  if (relPort === undefined) throw new Error("release test server has no port");
+  await relServer.stop(true);
+  const relServer2 = startServer({ ...relCfg, port: relPort }, parseSchema(relSchema.data), token);
+  try {
+    const relBase = `http://127.0.0.1:${relPort}`;
+    const post = (b: unknown) => fetch(`${relBase}/api/sessions/20261211-122115/release`, { method: "POST", headers: { ...authed, origin: relBase }, body: JSON.stringify(b) });
+    expect((await post({})).status).toBe(502);
+    expect((await post({ force: true })).status).toBe(502);
+    expect((await post({ force: "yes" })).status).toBe(502);
+    const lines = readFileSync(log, "utf8").split("\n").filter((l) => l.includes(" rm "));
+    expect(lines).toEqual(["-o json rm 20261211-122115", "-o json rm --force 20261211-122115", "-o json rm 20261211-122115"]);
+  } finally {
+    await relServer2.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a launch websocket carries the validated spec with --detach second, and refuses a bad spec", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "launch-home");
+  mkdirSync(dir, { recursive: true });
+  const log = join(dir, "calls.log");
+  writeFileSync(log, "");
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${fake}" "$@"\n`, { mode: 0o755 });
+  const lauCfg = { ...cfg, sortie: wrapper, profilesDir: dir };
+  const lauSchema = await sortieJSON(lauCfg, ["schema"]);
+  if (!lauSchema.ok) throw new Error(lauSchema.message);
+  const lauServer = startServer({ ...lauCfg, port: 0 }, parseSchema(lauSchema.data), token);
+  const lauPort = lauServer.port;
+  if (lauPort === undefined) throw new Error("launch test server has no port");
+  await lauServer.stop(true);
+  const lauServer2 = startServer({ ...lauCfg, port: lauPort }, parseSchema(lauSchema.data), token);
+  try {
+    const lauBase = `http://127.0.0.1:${lauPort}`;
+    const wsOf = (spec: unknown) => new WebSocket(`ws://127.0.0.1:${lauPort}/ws/launch?spec=${encodeURIComponent(JSON.stringify(spec))}`, { headers: { ...authed, origin: lauBase } } as unknown as string[]);
+    const bad = wsOf({ dir: import.meta.dir, profile: "nope" });
+    const badStatus = await new Promise<number>((resolve) => { bad.onerror = () => resolve(400); bad.onopen = () => resolve(200); });
+    bad.close();
+    // The upgrade is refused before open; Bun reports it as an error, so fall back to the HTTP status check below.
+    expect(badStatus).toBeGreaterThanOrEqual(400);
+    const ws = wsOf({ dir: import.meta.dir, profile: "shell" });
+    await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("launch socket failed")); });
+    await new Promise<void>((resolve) => { ws.onmessage = () => resolve(); setTimeout(resolve, 2000); });
+    ws.close();
+    const lines = readFileSync(log, "utf8").split("\n").filter((l) => l.trim().startsWith("run --detach") || l.trim().startsWith("up --detach"));
+    expect(lines).toEqual(["run --detach shell"]);
+  } finally {
+    await lauServer2.stop(true);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 10000);

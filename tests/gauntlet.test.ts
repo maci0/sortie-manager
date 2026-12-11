@@ -40,6 +40,20 @@ test("an agent named __proto__ is counted, not a prototype", () => {
   expect(aggregate([s]).byAgent["__proto__"]).toEqual({ reviews: 1, tokens: 100 });
 });
 
+test("journal stats count timeout, skipped and other outcomes, and a review ended before the rate window adds no recent tokens", () => {
+  const ends = [
+    ev({ ev: "review_end", ts: iso(7000), review: "old", agent: "microagent", attempt: 1, status: "ok", elapsed_s: 100, tokens: 1000 }),
+    ev({ ev: "review_end", ts: iso(60), review: "t", agent: "microagent", attempt: 1, status: "timeout", elapsed_s: 100, tokens: 10000 }),
+    ev({ ev: "review_end", ts: iso(60), review: "s", agent: "codex", attempt: 1, status: "skipped", elapsed_s: 100, tokens: 20000 }),
+    ev({ ev: "review_end", ts: iso(60), review: "u", agent: "codex", attempt: 1, status: "weird", elapsed_s: 100, tokens: 30000 }),
+  ].join("\n");
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "run_start", ts: iso(8000) })}\n${ends}\n@@end\n`) as RunStats;
+  expect([s.reviews, s.ok, s.failed, s.timeouts, s.skipped, s.other]).toEqual([4, 1, 0, 1, 1, 1]);
+  expect(s.tokens).toBe(61000);
+  expect(s.tokPerS).toBeCloseTo(60000 / RATE_WINDOW_S); // the 7000 s-old end is outside the window; the last three are not
+  expect(s.tokPerAgentS).toBeCloseTo(61000 / 400);
+});
+
 test("a machine with no journal yet reports zero work and no agent rate", () => {
   const s = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`) as RunStats;
   expect([s.started, s.reviews, s.tokPerAgentS, s.linesAdded]).toEqual([null, 0, null, null]);

@@ -68,4 +68,6 @@ test("troubles: a full disk, memory pressure and a new OOM kill, each under a st
     ["oom:4", "the kernel killed a process for memory (4 since boot)"],
   ]);
   expect(troubles({ fs: [], psiMemory: null, oomKills: 4 }, null).size).toBe(0); // first sample: no earlier count to compare
+  expect(troubles({ fs: [], psiMemory: 20, oomKills: 4 }, 4).has("oom:4")).toBe(false); // unchanged count is not a new kill
+  expect(troubles({ fs: [{ mount: "/nan", sizeKiB: Number.NaN, usedKiB: 1 }], psiMemory: null, oomKills: null }, null).size).toBe(0);
 });

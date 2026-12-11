@@ -105,6 +105,18 @@ test("a counter that went backwards reports no rate instead of a negative one", 
   expect(m.cpuPct).toBeNull();
 });
 
+test("steal time is reported, and a zero-length window reports no counter rate instead of dividing by it", () => {
+  // cpu fields user nice system idle iowait irq softirq steal; steal 0 -> 40, and the total grows by
+  // the same 40 (2000 -> 2440), so steal is 40 of the +440.
+  const stolen = second.replace("cpu  1150 0 250 900 100 0 0 0 0 0", "cpu  1150 0 250 900 100 0 0 40 0 0");
+  const [a, b] = splitFrames(first + stolen).frames.map((f) => parseSample(f, null, 4));
+  expect(toMetrics(b!, a!).stealPct).toBeCloseTo((100 * 40) / 440);
+  const same = splitFrames(first + first.replace("100.00 9000", "100.00 9000")).frames.map((f) => parseSample(f, null, 4));
+  const m0 = toMetrics(same[1]!, same[0]!);
+  expect([m0.cpuPct, m0.netRxBps, m0.diskReadBps, m0.ctxtPerS, m0.diskBusyPct]).toEqual([null, null, null, null, null]);
+  expect(m0.oomKills).toBeNull();
+});
+
 test("info frame", () => {
   const [f] = splitFrames('@@info\n@@ostype\nLinux\n@@osrelease\n6.12.115+\n@@arch\nx86_64\n@@hostname\nvm-1\n@@cpuinfo\nprocessor\t: 0\nmodel name\t: AMD EPYC 7B13\nprocessor\t: 1\n@@os-release\nPRETTY_NAME="Ubuntu 24.04.1 LTS"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n').frames;
   expect(parseInfo(f!)).toEqual({ kernel: "Linux 6.12.115+ x86_64", hostname: "vm-1", cpus: 2, cpuModel: "AMD EPYC 7B13", os: "Ubuntu 24.04.1 LTS", pageKiB: 4 });

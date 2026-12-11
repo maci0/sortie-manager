@@ -37,23 +37,29 @@ afterAll(() => server.stop(true));
 
 const base = `http://127.0.0.1:${port}`;
 const authed = { cookie: `sortie_manager=${token}` };
-const journalProbes = () =>
-  (existsSync(log) ? readFileSync(log, "utf8").split("\n") : []).filter((l) => l.includes("@@journal")).length;
+const probes = (needle: string) =>
+  (existsSync(log) ? readFileSync(log, "utf8").split("\n") : []).filter((l) => l.includes(needle)).length;
+const journalProbes = () => probes("@@journal");
+const scrapeProbes = () => probes("/metrics");
 
 test("journal and scrape caches expire on the injected clock, not the wall clock", async () => {
   const gauntlet = () => fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed });
   expect((await gauntlet()).status).toBe(200);
-  const first = journalProbes();
-  expect(first).toBeGreaterThan(0);
+  const firstJournal = journalProbes();
+  const firstScrape = scrapeProbes();
+  expect(firstJournal).toBeGreaterThan(0);
+  expect(firstScrape).toBeGreaterThan(0);
 
-  // 1 ms of simulated time later the 45 s journal cache still holds: no new probe.
+  // 1 ms of simulated time later both TTLs (45 s journal, 10 s scrape) still hold: no new probe.
   nowMs += 1;
   expect((await gauntlet()).status).toBe(200);
-  expect(journalProbes()).toBe(first);
+  expect(journalProbes()).toBe(firstJournal);
+  expect(scrapeProbes()).toBe(firstScrape);
 
-  // Past the TTL on the simulated clock, the journal is probed again even though
-  // almost no wall-clock time passed.
+  // Past both TTLs on the simulated clock, journal and scrape are probed again even
+  // though almost no wall-clock time passed.
   nowMs += 46_000;
   expect((await gauntlet()).status).toBe(200);
-  expect(journalProbes()).toBe(first + 1);
+  expect(journalProbes()).toBe(firstJournal + 1);
+  expect(scrapeProbes()).toBe(firstScrape + 1);
 });
