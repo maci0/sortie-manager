@@ -24,6 +24,11 @@ async function gunzip(b: Uint8Array): Promise<string> {
   return new TextDecoder().decode(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
+async function unbrotli(b: Uint8Array): Promise<string> {
+  const buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
+  return new TextDecoder().decode(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("brotli" as CompressionFormat))).arrayBuffer());
+}
+
 test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 304s only on an exact ETag match", async () => {
   const k = key();
   const gz = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), big, CT, CC, 9, k);
@@ -41,16 +46,21 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   expect(q0.headers.get("content-encoding")).toBeNull();
   expect(new Uint8Array(await q0.arrayBuffer())).toEqual(big);
 
-  // Equal q: zstd outranks gzip by rank. A higher q wins over rank.
+  // Equal q: zstd outranks gzip by rank (zstd 3 > br 2 > gzip 1 in acceptedEncodings).
+  // Pin the winner: accepting either would let a broken rank table (gzip served to a
+  // zstd-capable client) pass, and the body must still round-trip under that encoding.
   const tie = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip, zstd" } }), big, CT, CC, 9, k);
-  const tieEnc = tie.headers.get("content-encoding") ?? "";
-  expect(["zstd", "gzip"]).toContain(tieEnc);
-  if (tieEnc === "zstd") {
-    const z = new Uint8Array(await tie.arrayBuffer());
-    expect(new TextDecoder().decode(Bun.zstdDecompressSync(Buffer.from(z)))).toBe(new TextDecoder().decode(big));
-  } else {
-    expect(await gunzip(new Uint8Array(await tie.arrayBuffer()))).toBe(new TextDecoder().decode(big));
-  }
+  expect(tie.headers.get("content-encoding")).toBe("zstd");
+  const z = new Uint8Array(await tie.arrayBuffer());
+  expect(new TextDecoder().decode(Bun.zstdDecompressSync(Buffer.from(z)))).toBe(new TextDecoder().decode(big));
+  // Equal q: br outranks gzip, and a lone br offer is served as br (not skipped to identity).
+  const brTie = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip, br" } }), big, CT, CC, 9, k);
+  expect(brTie.headers.get("content-encoding")).toBe("br");
+  expect(await unbrotli(new Uint8Array(await brTie.arrayBuffer()))).toBe(new TextDecoder().decode(big));
+  const brOnly = await call(new Request("http://x/", { headers: { "accept-encoding": "br" } }), big, CT, CC, 9, k);
+  expect(brOnly.headers.get("content-encoding")).toBe("br");
+  expect(await unbrotli(new Uint8Array(await brOnly.arrayBuffer()))).toBe(new TextDecoder().decode(big));
+  // A higher q wins over rank.
   const ranked = await call(new Request("http://x/", { headers: { "accept-encoding": "zstd;q=0.1, gzip;q=0.9" } }), big, CT, CC, 9, k);
   expect(ranked.headers.get("content-encoding")).toBe("gzip");
   await ranked.arrayBuffer();

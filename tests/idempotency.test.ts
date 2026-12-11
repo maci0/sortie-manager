@@ -184,7 +184,7 @@ test("idempotencyKey accepts only a bounded token", () => {
 });
 
 import { afterAll } from "bun:test";
-import { chmodSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
@@ -195,9 +195,13 @@ const countFile = join(import.meta.dir, "..", ".scratch", "test-launch-count");
 const wrapper = join(import.meta.dir, "..", ".scratch", "counting-sortie");
 const updateFile = join(import.meta.dir, "..", ".scratch", "test-update-count");
 const rmFile = join(import.meta.dir, "..", ".scratch", "test-rm-count");
+// Gate for the terminal components update: while this file exists the wrapper's
+// ssh branch sleeps, holding the terminal claim open deterministically (instead
+// of racing the fake's instant exit, which made the overlap assertions either/or).
+const gateFile = join(import.meta.dir, "..", ".scratch", "test-components-gate");
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
-await Bun.write(wrapper, "#!/usr/bin/env bash\nset -euo pipefail\nif [[ ${1:-} == -o && ${2:-} == json ]]; then shift 2; fi\ncase ${1:-} in\n  run|up) echo launch >> \"" + countFile + "\" ;;\n  rm) echo rm >> \"" + rmFile + "\" ;;\n  ssh) for a in \"$@\"; do [[ $a == *\"gauntlet update\"* ]] && { echo update >> \"" + updateFile + "\"; break; }; done ;;\nesac\nexec \"" + fake + "\" -o json \"$@\"\n");
+await Bun.write(wrapper, "#!/usr/bin/env bash\nset -euo pipefail\nif [[ ${1:-} == -o && ${2:-} == json ]]; then shift 2; fi\ncase ${1:-} in\n  run|up) echo launch >> \"" + countFile + "\" ;;\n  rm) echo rm >> \"" + rmFile + "\" ;;\n  ssh) for a in \"$@\"; do [[ $a == *\"gauntlet update\"* ]] && { echo update >> \"" + updateFile + "\"; while [[ -e \"" + gateFile + "\" ]]; do sleep 0.05; done; break; }; done ;;\nesac\nexec \"" + fake + "\" -o json \"$@\"\n");
 chmodSync(wrapper, 0o755);
 const cfg: ServerConfig = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-idem-profiles") };
 const schemaDoc = await sortieJSON(cfg, ["schema"]);
@@ -215,6 +219,7 @@ afterAll(async () => {
   rmSync(wrapper, { force: true });
   rmSync(updateFile, { force: true });
   rmSync(rmFile, { force: true });
+  rmSync(gateFile, { force: true });
 });
 const idemBase = `http://127.0.0.1:${port}`;
 const idemAuthed = { cookie: `sortie_manager=${token}`, origin: idemBase, "content-type": "application/json" };
@@ -303,27 +308,40 @@ test("component updates coalesce: concurrent duplicates run once, a later update
   expect((await post("update")).status).toBe(200);
   expect(updates()).toBe(2);
   // Terminal components update claims the same key: while it runs, the HTTP update is refused.
+  // The wrapper sleeps while the gate file exists, so the terminal proc (and its claim, held
+  // until proc exit in server.ts) stays live deterministically — no race on the fake's exit.
+  writeFileSync(gateFile, "held\n");
   const ws = await new Promise<{ ws: WebSocket; ok: boolean }>((resolve) => {
     const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
     s.onopen = () => resolve({ ws: s, ok: true });
     s.onerror = () => resolve({ ws: s, ok: false });
   });
   expect(ws.ok).toBe(true);
-  const during = await post("update");
-  // The fake terminal exits at once, so the claim may already be released; if refused it is 409.
-  expect([200, 409]).toContain(during.status);
-  // A second terminal update while the first still runs is refused outright.
-  const dup = await new Promise<boolean>((resolve) => {
-    const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
-    s.onopen = () => {
-      s.close();
-      resolve(true);
-    };
-    s.onerror = () => resolve(false);
-  });
-  expect([true, false]).toContain(dup);
-  ws.ws.close();
+  try {
+    // Wait until the gated update has actually started (wrapper recorded it), so the
+    // claim is certainly held, then pin both refusals: HTTP coalesce sees the claim
+    // entry and answers 409 mismatch; a second terminal socket never opens.
+    const deadline = Date.now() + 5_000;
+    while (updates() < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(updates()).toBe(3);
+    const during = await post("update");
+    expect(during.status).toBe(409);
+    expect(updates()).toBe(3); // refused, not run: a second remote update would race the renames
+    const dup = await new Promise<boolean>((resolve) => {
+      const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+      s.onopen = () => {
+        s.close();
+        resolve(true);
+      };
+      s.onerror = () => resolve(false);
+    });
+    expect(dup).toBe(false);
+  } finally {
+    rmSync(gateFile, { force: true });
+    ws.ws.close();
+  }
   expect(launches()).toBe(before);
+  expect(existsSync(gateFile)).toBe(false);
 });
 
 const rms = () => {

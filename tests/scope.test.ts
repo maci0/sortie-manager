@@ -83,7 +83,10 @@ test("warpX stays bit-exact against recomputing its denominator per call", () =>
 test("autoscale and link survive non-finite samples and steps", async () => {
   const { autoscale } = await import("../web/viz/model.ts");
   expect(autoscale([{ label: "x", color: "#fff", values: [Infinity, 10] }], 5)).toBe(10);
-  expect(autoscale([{ label: "x", color: "#fff", values: [NaN] }], 0)).toBeGreaterThan(0);
+  // No finite peak and min 0: autoscale's documented floor is exactly 1 (peak > 0 ? peak : 1),
+  // not merely "some positive number" — returning NaN or 0 would invert the chart via chartScale.
+  expect(autoscale([{ label: "x", color: "#fff", values: [NaN] }], 0)).toBe(1);
+  expect(autoscale([{ label: "x", color: "#fff", values: [NaN, null] }], Number.NaN)).toBe(1);
   const pts = link({ x: 0, y: 0 }, { x: 10, y: 10 }, 0);
   expect(pts).toHaveLength(2);
   expect(pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);

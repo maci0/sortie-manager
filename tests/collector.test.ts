@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Collector, STALL_TEST_MS } from "../src/collector.ts";
 import { componentsScript } from "../src/components.ts";
-import { splitFrames } from "../src/frames.ts";
 
 // Goal: pin the two things Collector's tests otherwise take on trust —
 // that componentsScript runs gauntlet first and still exits with its code even
@@ -94,9 +93,6 @@ test("Collector streams parsed info and metrics to subscribers and stops without
     expect(c.last).not.toBeNull();
   } finally {
     c.stop();
-    // splitFrames sanity for the fixture shape, read before the tree is removed (guards the test's own premise).
-    expect(readFileSync(fake, "utf8")).toContain("@@info");
-    expect(splitFrames("@@end\n").frames[0]).toBeDefined();
     rmSync(dir, { recursive: true, force: true });
   }
 });
