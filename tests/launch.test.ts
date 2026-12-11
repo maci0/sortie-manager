@@ -76,6 +76,13 @@ test("field length counts code points, not UTF-16 units", () => {
   expect(() => launchArgv({ dir, message: "\u{1f600}".repeat(4097) }, schema)).toThrow("longer than 4096 characters");
 });
 
+test("envFile and image refuse the gauntlet and shell profiles under both launch forms", () => {
+  expect(() => launchArgv({ dir, profile: "shell", envFile: import.meta.path }, schema)).toThrow("script profiles only");
+  expect(() => launchArgv({ dir, profile: "gauntlet", image: "alpine" }, schema)).toThrow("script profiles only");
+  expect(() => launchArgv({ dir, profile: "shell", envFile: import.meta.path }, runSchema)).toThrow("script profiles only");
+  expect(() => launchArgv({ dir, profile: "gauntlet", image: "alpine" }, runSchema)).toThrow("script profiles only");
+});
+
 test("run needs a profile or a profile file", () => {
   expect(() => launchArgv({ dir }, runSchema)).toThrow("choose a profile or a profile file");
 });

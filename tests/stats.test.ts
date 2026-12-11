@@ -266,8 +266,8 @@ test("non-decimal and empty remote fields are malformed, not hex or zero counter
   // (it reads as the malformed fallback 0, never 16), and a double space is an empty
   // utime field, not a shift that misaligns stime/start/rss/comm.
   const pidsOf = (pids: string) => parseSample(splitFrames(`@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@pids\n${pids}\n@@end\n`).frames[0]!, null, null)!.procs!.byPid;
+  // A hex pid reads as the fallback 0, which the kill cap then drops like any other unkillable pid.
   expect([...pidsOf("0x10 5 5 1000 10 A\n11 0 0 1000 10 B").entries()]).toEqual([
-    [0, { ticks: 10, start: 1000, rssPages: 10, comm: "A" }],
     [11, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }],
   ]);
   expect([...pidsOf("12  5 1000 10 A").entries()]).toEqual([[12, { ticks: 5, start: 1000, rssPages: 10, comm: "A" }]]);
@@ -295,6 +295,14 @@ test("negative cpu fields, ctxt reads, and pid rows are malformed readings, neve
   // Negative, fractional, and unsafe pids never reach `top` as killable rows.
   const e = parseSample(splitFrames(fr("108", "cpu 500 0 0 400 0 0 0 0", "3000", "-1 100 0 5 evil\n7.5 100 0 5 frac\n1e21 100 0 5 huge\n7 400 0 5 good")).frames[0]!, d, null)!;
   expect(e.top.map((r) => r.pid)).toEqual([7]);
+});
+
+test("pids the kill endpoint would refuse (0, or past its 4194304 cap) never reach top as killable rows", () => {
+  const fr = (up: string, pids: string) =>
+    `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@pids\n${pids}\n@@end\n`;
+  const a = parseSample(splitFrames(fr("100", "0 0 0 0 100 zero\n4194305 0 0 0 100 over\n5 0 0 0 100 good")).frames[0]!, null, null)!;
+  const b = parseSample(splitFrames(fr("102", "0 100 0 0 100 zero\n4194305 100 0 0 100 over\n5 100 0 0 100 good")).frames[0]!, a, null)!;
+  expect(b.top.map((r) => r.pid)).toEqual([5]);
 });
 
 test("a df mount point containing a space is kept whole", () => {

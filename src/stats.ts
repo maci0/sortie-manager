@@ -381,8 +381,10 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos));
       // The pid is the row's identity (the kill guard trusts it): a negative, fractional, or
       // unsafe pid is a malformed row, dropped — never shown in `top` as a killable pid.
+      // 0 and pids past the kill endpoint's 4194304 cap (`PID_MAX` in src/server.ts) are
+      // refused there too, so they must not reach `top` as rows whose end button 400s.
       // Negative ticks/RSS stay: `busiest` already skips ticks below base and clamps RSS share.
-      if (!Number.isSafeInteger(pid) || pid < 0) continue;
+      if (!Number.isSafeInteger(pid) || pid < 2 || pid > 4194304) continue;
       byPid.set(pid, { ticks, start, rssPages, comm });
     }
     sample.procs = { at: sample.uptime, byPid };
