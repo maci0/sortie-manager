@@ -253,6 +253,16 @@ test("the fleet empty state clears the profile-view scope as well as the text/st
   expect(app).not.toContain('"Clear filter"');
 });
 
+test("the profile view folds NFC: one option and one scope per profile, not per spelling", () => {
+  // queried() scopes by the profile view and refreshFleet rebuilds its options each
+  // poll: an NFD spelling (a macOS-written sortie config) beside the NFC one must be
+  // the same profile (like groupOf and the custom-profile match), never two identical
+  // options each hiding the other spelling's machines.
+  expect(app).toContain('i.profile.normalize("NFC") === view.value.normalize("NFC")');
+  expect(app).toContain('new Set(items.map((i) => i.profile.normalize("NFC")))');
+  expect(app).not.toContain("items.filter((i) => i.profile === view.value)");
+});
+
 test("action failures name the action and the retry, never a bare error line", () => {
   expect(app).toContain("Could not complete the bulk action —");
   expect(app).toContain("Could not open artifacts —");

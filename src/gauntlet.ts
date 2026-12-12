@@ -8,16 +8,17 @@ import { defined } from "../defined.ts";
 import { splitFrames } from "./frames.ts";
 import { redact } from "./redact.ts";
 import { requireSessionId } from "./session.ts";
-import { headChars, replaceLoneSurrogates } from "./text.ts";
+import { headGraphemes, replaceLoneSurrogates } from "./text.ts";
 import { parseInstantMs } from "./time.ts";
 
 /** Newest review events kept per machine: bounds one probe's transfer. */
 const MAX_EVENTS = 5000;
 /** Window for the wall-clock token rate. */
 export const RATE_WINDOW_S = 600;
-/** Agent-name cap: the name is a display identity (web/gauntlet.ts rows), never a key other code
- * matches on, so a journal line carrying an 8 MiB `agent` (the probe's kept tail) is cut with
- * `headChars`, never inside a grapheme cluster or surrogate pair. */
+/** Agent-name cap in graphemes (the character unit every other "characters" cap names,
+ * `src/launch.ts`): the name is a display identity (web/gauntlet.ts rows), never a key other
+ * code matches on, so a journal line carrying an 8 MiB `agent` (the probe's kept tail) is cut
+ * with `headGraphemes`, never inside a grapheme cluster or surrogate pair. */
 const MAX_AGENT_CHARS = 128;
 const REVIEW_EVENTS = `'"ev":"(review_start|review_end)"'`;
 // Journal numbers are untrusted: only finite numbers count, so a string or object cannot poison a total.
@@ -199,7 +200,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       // workload controls, and a credential-shaped name (`Bearer …`, `token=…`) must not ride
       // to the page as a byAgent key — the wire keys are displayed verbatim (`web/app.ts`).
       const rawAgent = typeof e.agent === "string" && e.agent ? e.agent : "unknown";
-      const agentKey = redact(replaceLoneSurrogates(headChars(rawAgent, MAX_AGENT_CHARS).normalize("NFC")));
+      const agentKey = redact(replaceLoneSurrogates(headGraphemes(rawAgent, MAX_AGENT_CHARS).normalize("NFC")));
       st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
       const a = st.byAgent[agentKey];
       a.reviews++;
@@ -269,7 +270,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
       // Same cap as parseJournal's agentKey: a crafted record's over-long name must not ride
       // the fleet wire either (cut before NFC/redact, surrogate-safe).
-      const agentKey = redact(replaceLoneSurrogates(headChars(agent, MAX_AGENT_CHARS).normalize("NFC")));
+      const agentKey = redact(replaceLoneSurrogates(headGraphemes(agent, MAX_AGENT_CHARS).normalize("NFC")));
       f.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
       const t = f.byAgent[agentKey];
       t.reviews += intCount(a?.reviews);

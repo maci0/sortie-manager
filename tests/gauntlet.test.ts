@@ -91,13 +91,17 @@ test("a credential-shaped agent name is redacted before it keys byAgent", () => 
 test("an over-long agent name is cut at 128 chars (grapheme-safe) in the run and fleet maps, never riding the wire whole", () => {
   // The probe tail can carry an 8 MiB `agent` (a model-generated name from a workload the
   // journal describes); byAgent keys are display identities only, so the cap cuts before
-  // NFC/redact: an over-long credential-shaped name also shrinks unredacted, and a cut
-  // inside an emoji cluster drops the partial cluster whole (`src/text.ts` headChars).
+  // NFC/redact: an over-long credential-shaped name also shrinks unredacted. The cap counts
+  // graphemes (characters), so a ZWJ family emoji is one character whole, never a partial
+  // cluster and never 8 UTF-16 units (`src/text.ts` headGraphemes).
   const long = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a".repeat(500), attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
   expect(Object.keys(long.byAgent)).toEqual(["a".repeat(128)]);
   expect(Object.keys(aggregate([long]).byAgent)).toEqual(["a".repeat(128)]);
-  const emoji = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a".repeat(127) + "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}\u200d\u{1F466}".repeat(4), attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
-  expect(Object.keys(emoji.byAgent)).toEqual(["a".repeat(127)]);
+  const family = "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}\u200d\u{1F466}";
+  const emoji = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a".repeat(127) + family.repeat(4), attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
+  expect(Object.keys(emoji.byAgent)).toEqual(["a".repeat(127) + family]); // 128th grapheme kept whole
+  const combining = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "e\u0301".repeat(200), attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
+  expect(Object.keys(combining.byAgent)).toEqual(["\u00e9".repeat(128)]); // 128 graphemes, NFC-folded after the cut
   const cred = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: `token=${"s".repeat(500)}`, attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
   expect(JSON.stringify(cred)).not.toContain("ssss");
   expect(Object.keys(cred.byAgent)).toEqual(["token=[redacted]"]);

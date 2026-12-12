@@ -142,6 +142,42 @@ export function headChars(s: string, max: number): string {
   return s.slice(0, headBound(s, max));
 }
 
+/**
+ * First `max` grapheme clusters of `s` — the unit the "characters" caps name
+ * (`src/launch.ts`, `web/presets.ts`): a flag pair, a ZWJ sequence, or a letter
+ * with combining marks is one character, not 2-5 code points, so `headChars`
+ * (UTF-16 units) would cap 128 combining-mark characters at 64. Whole clusters
+ * only, like `headChars`. Without a segmenter (older runtime) falls back to code
+ * points, which at least never split a pair (the `web/nomad.ts` fallback).
+ * Fast path: short strings (`s.length <= max` units, hence at most `max`
+ * graphemes) return untouched, so the common ASCII name never segments; the
+ * scan stops at the (`max`+1)-th cluster, so an 8 MiB tail costs O(max), not O(s).
+ */
+export function headGraphemes(s: string, max: number): string {
+  max = clampMax(max);
+  if (s.length <= max) return s;
+  if (!graphemes) {
+    let units = 0;
+    let count = 0;
+    for (const ch of s) {
+      if (count >= max) break;
+      units += ch.length;
+      count++;
+    }
+    return s.slice(0, units);
+  }
+  // The segmenter is lazy over the whole string, but breaking out of the loop
+  // stops it there: clusters past the cap are never produced.
+  let end = 0;
+  let count = 0;
+  for (const { index, segment } of graphemes.segment(s)) {
+    if (count >= max) return s.slice(0, end);
+    end = index + segment.length;
+    count++;
+  }
+  return s;
+}
+
 /** Last `lines` lines of trimmed `s`, joined by "\n"; "" when none. Non-positive or non-finite `lines` is 0, never `slice(-0)` (all lines). Scans backwards so an 8 MB stderr tail costs O(tail), not O(split) over every line. */
 export function lastLines(s: string, lines: number): string {
   const t = s.trim();

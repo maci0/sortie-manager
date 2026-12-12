@@ -270,7 +270,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     // Name order, not JSON key order: Nomad may spell TaskStates in any order, so a replay
     // of the same status must list tasks byte-for-byte regardless of key order (like
     // `byAgent` in gauntlet.ts and the sorted Registry/metrics pages).
-    const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task)).sort();
+    const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task)).sort(codepoint);
     const event = tasks.flatMap(task => a.TaskStates?.[task]?.Events ?? [])
       .filter(e => typeof e.DisplayMessage === "string" && e.DisplayMessage)
       .sort((a, b) => byIndexDesc(a.Time, b.Time) || codepoint(String(a.DisplayMessage ?? ""), String(b.DisplayMessage ?? "")))[0];

@@ -1,8 +1,37 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8, utf8ByteLengthCapped } from "../src/text.ts";
+import { codepoint } from "../codepoint.ts";
+import { hasLoneSurrogate, headChars, headGraphemes, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8, utf8ByteLengthCapped } from "../src/text.ts";
 
 const SMILE = "\u{1f600}"; // one code point, two UTF-16 units, four UTF-8 bytes
+
+test("codepoint orders by code point, not UTF-16 code unit (astral meets U+E000-U+FFFF)", () => {
+  // `<` is code-unit order: every astral lead surrogate (U+D800-U+DBFF) sorts before
+  // U+E000-U+FFFF, so U+10000 precedes U+E000 by units but follows it by code points.
+  expect(codepoint("\uE000", "\u{10000}")).toBe(-1);
+  expect(codepoint("\u{10000}", "\uE000")).toBe(1);
+  expect(codepoint("\uFFFF", "\u{10000}")).toBe(-1);
+  expect(codepoint("", "\u{10000}")).toBe(-1);
+  expect(codepoint("a\u{10000}", "a\u{10000}")).toBe(0);
+  expect(codepoint("ab", "a")).toBe(1);
+  expect(["\u{10000}", "\uE000", "z", "\uFFFF"].sort(codepoint)).toEqual(["z", "\uE000", "\uFFFF", "\u{10000}"]);
+});
+
+test("headGraphemes counts characters (graphemes), not UTF-16 units or code points", () => {
+  const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"; // 1 grapheme, 5 code points, 8 units
+  expect(headGraphemes(`${family.repeat(200)}x`, 128)).toBe(family.repeat(128));
+  expect(headGraphemes(`${"e\u0301".repeat(200)}x`, 128)).toBe("e\u0301".repeat(128)); // not 64 (units)
+  expect(headGraphemes(`${"\u{1F1FA}\u{1F1F8}".repeat(3)}x`, 2)).toBe("\u{1F1FA}\u{1F1F8}".repeat(2)); // flags whole
+  expect(headGraphemes(`${SMILE.repeat(10)}x`, 3)).toBe(SMILE.repeat(3));
+  expect(headGraphemes("hello", 10)).toBe("hello");
+  expect(headGraphemes("hello", 0)).toBe("");
+  expect(headGraphemes("hello", -1)).toBe("");
+  expect(headGraphemes("hello", NaN)).toBe("");
+  // One grapheme longer than the cap window is kept whole, never sliced inside it.
+  const huge = `e${"\u0301".repeat(10000)}x`;
+  expect(headGraphemes(huge, 1)).toBe(`e${"\u0301".repeat(10000)}`);
+  expect(headGraphemes(huge, 2)).toBe(huge);
+});
 
 test("tails and heads never split a surrogate pair", () => {
   expect(tailChars(`ab${SMILE}cd`, 3)).toBe("cd"); // the cut lands between the pair's halves

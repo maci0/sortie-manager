@@ -599,10 +599,14 @@ function foldFields(i: Item): (string | null)[] {
   return hit;
 }
 
-/** The text filter alone: a case-insensitive substring over the fields a row shows. */
+/** The text filter alone: a case-insensitive substring over the fields a row shows. The
+ * profile scope folds NFC like every other profile identity here (`groupOf`, the custom-profile
+ * match below): one machine reporting NFD and another NFC — a macOS-written sortie config — is
+ * one profile, so the view option (NFC, built in `refreshFleet`) scopes both spellings instead
+ * of hiding the NFD fleet behind an identical-looking twin option. */
 function queried(): Item[] {
   const q = fold(fleetQuery.trim());
-  const scope = view.value ? items.filter((i) => i.profile === view.value) : items;
+  const scope = view.value ? items.filter((i) => i.profile.normalize("NFC") === view.value.normalize("NFC")) : items;
   return q ? scope.filter((i) => foldFields(i).some((f) => f?.includes(q))) : scope;
 }
 
@@ -669,8 +673,9 @@ async function refreshFleet() {
     const fresh = body.items;
     if (gen !== fleetGen) return;
     items = fresh;
-    const active = view.value;
-    const profiles = new Set(items.map((i) => i.profile));
+    // NFC-folded (see `queried`): one option per profile, not per spelling.
+    const active = view.value.normalize("NFC");
+    const profiles = new Set(items.map((i) => i.profile.normalize("NFC")));
     if (active) profiles.add(active);
     view.replaceChildren(new Option("All profiles", ""), ...[...profiles].sort(natural).map((name) => new Option(name, name)));
     view.value = active;

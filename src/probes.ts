@@ -8,7 +8,7 @@
 import { codepoint } from "../codepoint.ts";
 import { splitFrames } from "./frames.ts";
 import { requireSessionId } from "./session.ts";
-import { headChars, replaceLoneSurrogates } from "./text.ts";
+import { headChars, headGraphemes, replaceLoneSurrogates } from "./text.ts";
 import { redact } from "./redact.ts";
 
 
@@ -18,6 +18,10 @@ const GIT_STATUS_LINES = 40;
 const NOMAD_API = "http://127.0.0.1:4646";
 const KUBELET_HEALTHZ = "http://127.0.0.1:10248/healthz";
 const K0S_DATA_DIR = "/var/lib/k0s-sortie";
+// The remote `cut -c` count and the server re-cut share this number, in graphemes
+// (characters, the unit `cut -c` names in a UTF-8 locale): the server re-cut counts
+// graphemes (`headGraphemes` in parseProbe), never UTF-16 units, so a line of 200
+// combining-mark characters is not halved to 100.
 const PS_ARGS_CHARS = 200;
 const BLENDER_PS_ARGS_CHARS = 300;
 const TAILSCALE_JSON_BYTES = 400_000;
@@ -85,7 +89,7 @@ export function probeScript(profile: string, id: string): string | null {
         // No `ps -C` (procps-only; BSD/BusyBox ps have no -C and would print usage
         // or nothing): list all, keep rows whose command word is exactly the agent.
         `echo @@processes; ${PSLIST}pslist | awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
-        // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headChars in parseProbe).
+        // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headGraphemes in parseProbe).
       ].join(" ");
       break;
     case "k0s":
@@ -253,7 +257,8 @@ function resultCard(line: string | undefined): Card | null {
 export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];
-  // Remote `cut -c` counts bytes under a C locale: re-cut here so no displayed line ends mid-character.
+  // Remote `cut -c` counts bytes under a C locale: re-cut here by grapheme, so no
+  // displayed line ends mid-character and the cap counts characters, not UTF-16 units.
   const psLimit = profile === "blender" ? BLENDER_PS_ARGS_CHARS : PS_ARGS_CHARS;
   // Credential-flag values are redacted from every displayed remote line (processes, run log,
   // result, commits/worktree): a workload can print a flag-shaped secret anywhere it controls
@@ -268,7 +273,7 @@ export function parseProbe(profile: string, output: string): Card[] {
   const get = (k: string): string[] => {
     let hit = memo.get(k);
     if (!hit) {
-      hit = (s.get(k) ?? []).map((l) => (k === "processes" ? headChars(redact(replaceLoneSurrogates(l)), psLimit) : redact(replaceLoneSurrogates(l))));
+      hit = (s.get(k) ?? []).map((l) => (k === "processes" ? headGraphemes(redact(replaceLoneSurrogates(l)), psLimit) : redact(replaceLoneSurrogates(l))));
       memo.set(k, hit);
     }
     return hit;
