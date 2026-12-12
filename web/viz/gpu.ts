@@ -97,7 +97,10 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
     console.warn("sortie-manager: GPU device/context lost, using Canvas 2D");
     onLost();
   };
-  const threeLost = r.onDeviceLost;
+  // three's defaults are prototype methods that set flags on `this` (lost: `_isDeviceLost`), so they
+  // must stay bound: called unbound in strict-mode modules they throw, `_isDeviceLost` never sets (later
+  // renders keep submitting to the dead device), and the fireLost below never runs.
+  const threeLost = r.onDeviceLost.bind(r);
   r.onDeviceLost = (info) => {
     threeLost(info);
     fireLost();
@@ -105,7 +108,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   // A link/compile failure on one material variant leaves that variant drawing nothing (WebGL2) or a
   // validation error per frame (WebGPU): never present it — drop to the potato path, which draws correctly.
   r.debug.onShaderError = () => fireLost();
-  const threeError = r.onError;
+  const threeError = r.onError.bind(r);
   r.onError = (info) => {
     threeError(info);
     fireLost();

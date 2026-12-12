@@ -383,7 +383,14 @@ async function mountGraphics() {
       // A probe context is cheap and its failure is the same answer the chunk's
       // own renderer init would give, one download later.
       const gpuCapable = "gpu" in navigator || (() => {
-        try { return !!document.createElement("canvas").getContext("webgl2"); } catch { return false; }
+        try {
+          const probe = document.createElement("canvas").getContext("webgl2");
+          // Free the probe context at once: a live-but-unreachable context still counts against the
+          // browser's WebGL context quota, and an over-quota browser force-loses the oldest context —
+          // which could be a real renderer's, not this probe's.
+          probe?.getExtension("WEBGL_lose_context")?.loseContext();
+          return !!probe;
+        } catch { return false; }
       })();
       if (!gpuCapable) return;
       const gpu = await import("./viz/gpu.ts");

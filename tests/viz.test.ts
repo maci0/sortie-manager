@@ -243,6 +243,33 @@ test("GPU shader and backend errors drop to the potato fallback instead of prese
   expect(gpu).toContain("if (disposed || lostFired) return;"); // the fallback still fires exactly once
 });
 
+test("the GPU device-loss handlers stay bound to three's prototype methods", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  // three's onDeviceLost sets `_isDeviceLost` on `this`; captured unbound it throws in strict
+  // mode, so the flag never sets (renders keep submitting to the dead device) and fireLost never
+  // runs — the stale GPU picture presents forever instead of dropping to potato.
+  expect(gpu).toContain("r.onDeviceLost.bind(r)");
+  expect(gpu).toContain("r.onError.bind(r)");
+  expect(gpu).not.toContain("const threeLost = r.onDeviceLost;\n");
+  expect(gpu).not.toContain("const threeError = r.onError;\n");
+});
+
+test("the WebGL capability probe frees its context instead of leaking one against the quota", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  expect(app).toContain('getExtension("WEBGL_lose_context")');
+  expect(app).toContain("loseContext()");
+});
+
+test("the potato views repaint on a device-pixel-ratio change, like the GPU loop polls", () => {
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  // A display-scale change at the same CSS size fires no ResizeObserver: without the watcher the
+  // bitmap kept the old scale until the next data redraw, while the GPU path rebuilds on the poll.
+  expect(potato).toContain("function watchScale(");
+  expect(potato.match(/[=] watchScale\(/g)?.length).toBe(2); // one subscription per view
+  expect(potato).toContain("this.unwatchScale();"); // both views unsubscribe on dispose
+  expect(potato).toContain("(resolution:");
+});
+
 test("the GPU scope trace rises from the bottom edge, matching potato", () => {
   // Potato (canvas y-down) plots y = (y0 + ch) - ch * frac: zero on the bottom edge,
   // max on the top. GPU scope is GL y-up over the same box (y0..y0+ch), so the trace

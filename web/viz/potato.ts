@@ -14,6 +14,38 @@ export function canvasScale(): number {
 /** Above this, extra device pixels cost fill rate and show no detail in lines (the GPU path caps at 2 too). */
 const MAX_CANVAS_SCALE = 2;
 
+/**
+ * Redraw `draw` when the device-pixel ratio changes: moving the window across displays or zooming
+ * at the same CSS size fires no ResizeObserver, so the bitmap keeps the old scale (stretched soft
+ * or clipped) until the next data redraw. The watcher subscribes to a resolution media query at the
+ * current capped scale; on change it re-subscribes at the new scale and redraws. The GPU path polls
+ * its ratio per frame the same way (`appliedRatio` in gpu.ts); this is the potato counterpart, so
+ * the two paths cannot disagree on when a scale change repaints. Returns the unsubscribe.
+ */
+function watchScale(draw: () => void): () => void {
+  if (typeof matchMedia !== "function") return () => {};
+  let disposed = false;
+  let query: MediaQueryList | null = null;
+  const onChange = () => {
+    if (disposed) return;
+    query?.removeEventListener("change", onChange);
+    subscribe();
+    draw();
+  };
+  const subscribe = () => {
+    // The raw ratio names the query (the capped scale only sizes the bitmap), so a move between
+    // two displays both above the cap still fires instead of matching neither.
+    const dpr = window.devicePixelRatio;
+    query = matchMedia(`(resolution: ${Number.isFinite(dpr) && dpr > 0 ? dpr : 1}dppx)`);
+    query.addEventListener("change", onChange);
+  };
+  subscribe();
+  return () => {
+    disposed = true;
+    query?.removeEventListener("change", onChange);
+  };
+}
+
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
   const dpr = canvasScale();
   const w = canvas.clientWidth;
@@ -35,6 +67,7 @@ export class PotatoTopology implements TopologyView {
   readonly renderer = "Canvas 2D";
   private readonly canvas = document.createElement("canvas");
   private readonly ro: ResizeObserver;
+  private readonly unwatchScale: () => void;
   private graph: Graph | null = null;
   private layout: Layout | null = null;
   private pick: ((id: string) => void) | null = null;
@@ -44,6 +77,7 @@ export class PotatoTopology implements TopologyView {
     host.append(this.canvas);
     this.ro = new ResizeObserver(() => this.graph && this.render(this.graph));
     this.ro.observe(host);
+    this.unwatchScale = watchScale(() => this.graph && this.render(this.graph));
     this.canvas.addEventListener("click", (e) => {
       // Pick in CSS pixels like GPU topology. layout() uses clientWidth/Height under the dpr
       // transform. Scaling by bitmap ratio selects the wrong machine on scaled displays.
@@ -146,6 +180,7 @@ export class PotatoTopology implements TopologyView {
 
   dispose(): void {
     this.ro.disconnect();
+    this.unwatchScale();
     this.canvas.remove();
   }
 }
@@ -154,6 +189,7 @@ export class PotatoScope implements ScopeView {
   readonly renderer = "Canvas 2D";
   private readonly canvas = document.createElement("canvas");
   private readonly ro: ResizeObserver;
+  private readonly unwatchScale: () => void;
   private last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
 
   constructor(host: HTMLElement) {
@@ -163,6 +199,10 @@ export class PotatoScope implements ScopeView {
       else fit(this.canvas); // a display-scale change alone re-sizes the bitmap
     });
     this.ro.observe(host);
+    this.unwatchScale = watchScale(() => {
+      if (this.last) this.render(this.last.charts, this.last.rows);
+      else fit(this.canvas);
+    });
   }
 
   render(charts: Chart[], rows: HTMLElement[]): void {
@@ -244,6 +284,7 @@ export class PotatoScope implements ScopeView {
 
   dispose(): void {
     this.ro.disconnect();
+    this.unwatchScale();
     this.canvas.remove();
   }
 }
