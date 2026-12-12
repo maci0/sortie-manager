@@ -1,5 +1,5 @@
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, chartScale, dotRadius, hubCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, chartScale, dotRadius, routeCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 /** Full-circle end angle for ctx.arc, hoisted out of the per-dot calls. */
 const TAU = 2 * Math.PI;
@@ -44,9 +44,8 @@ export class PotatoTopology implements TopologyView {
     this.ro = new ResizeObserver(() => this.graph && this.render(this.graph));
     this.ro.observe(host);
     this.canvas.addEventListener("click", (e) => {
-      // Layout points are CSS pixels (layout() runs on clientWidth/Height, drawn under the dpr
-      // transform): pick in the same unit. Scaling by the bitmap ratio aims at the wrong machine
-      // on scaled displays; GPU topology picks in CSS pixels for the same reason.
+      // Pick in CSS pixels like GPU topology. layout() uses clientWidth/Height under the dpr
+      // transform. Scaling by bitmap ratio selects the wrong machine on scaled displays.
       const r = this.canvas.getBoundingClientRect();
       const id = this.layout && pickMachine(this.layout, e.clientX - r.left, e.clientY - r.top);
       if (id) this.pick?.(id);
@@ -86,12 +85,6 @@ export class PotatoTopology implements TopologyView {
     const dot = dotRadius(L);
     for (const [name, b] of L.backends) {
       const ms = L.groups.get(name) ?? [];
-      const onRoute = ms.some((m) => m.id === g.selected);
-      ctx.strokeStyle = onRoute ? COLORS.magenta : COLORS.cyan;
-      ctx.globalAlpha = onRoute ? 1 : 0.5;
-      ctx.lineWidth = onRoute ? 2 : 1.25;
-      curve(L.local, b);
-      ctx.globalAlpha = 1;
       // In packed grids only the first dot in each row needs a connector.
       const firstX = ms.length ? L.machines.get(ms[0]!.id)?.x : undefined;
       for (const m of ms) {
@@ -145,26 +138,9 @@ export class PotatoTopology implements TopologyView {
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = COLORS.cyan;
-      if (dense) {
-        ctx.textAlign = "right";
-        const caption = `${name} · ${ms.length}`;
-        const width = Math.min(ctx.measureText(caption).width, Math.max(1, b.x - 16 - L.local.x * 2));
-        ctx.clearRect(b.x - width - 20, b.y - 8, width + 8, 16);
-        ctx.fillText(caption, b.x - 16, b.y, width);
-        continue;
-      }
-      ctx.textAlign = "center";
-      ctx.fillText(name, b.x, b.y - 20);
-      ctx.fillStyle = COLORS.dim;
-      ctx.fillText(hubCaption(name, ms.length), b.x, b.y + 21);
+      ctx.textAlign = "right";
+      ctx.fillText(routeCaption(name, ms, b.x - 40), b.x - 16, b.y, Math.max(1, b.x - 28));
     }
-    ctx.fillStyle = COLORS.magenta;
-    ctx.beginPath();
-    ctx.arc(L.local.x, L.local.y, 7, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = COLORS.text;
-    ctx.textAlign = "center";
-    ctx.fillText(L.local.x < 70 ? "local" : "this computer", L.local.x, L.local.y + 22);
   }
 
   dispose(): void {

@@ -1,17 +1,12 @@
 /**
  * Seeded structure-aware fuzzing for the credential redactor (`src/redact.ts`).
  *
- * `redact` is the only thing standing between a remote machine's process
- * command lines, run logs and error tails and the operator's screen and logs:
- * every remote line passes through it (`src/probes.ts`, `src/log.ts`,
- * `src/server.ts`). Two failure shapes matter, and both are quiet. A missed
- * shape prints the secret; a quadratic pattern on a crafted long word stalls
- * the single-threaded event loop serving every other machine. So the
- * invariants are stronger than "does not throw": a secret planted in any
- * known credential shape never survives, redacting twice changes nothing
- * more, ordinary text passes through untouched, and hostile long words
- * finish promptly. Set FUZZ_SEED / FUZZ_ITERS to replay or extend; a failing
- * iteration prints its input.
+ * Every remote line (process commands, run logs, error tails) relies on `redact` before
+ * display or logging (`src/probes.ts`, `src/log.ts`, `src/server.ts`). Missed shapes leak
+ * secrets. Quadratic matching stalls the single-threaded loop for all machines. Remove
+ * planted secrets in every known credential shape, preserve ordinary text, leave repeated
+ * redaction unchanged and finish hostile long words promptly. Set FUZZ_SEED / FUZZ_ITERS to
+ * replay or extend. Failures print the input.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";

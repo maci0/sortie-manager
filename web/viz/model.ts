@@ -75,7 +75,7 @@ export type Point = { x: number; y: number };
 /** Vertical room per machine row, in pixels; rows spread wider when the panel has space. */
 const MIN_ROW_PX = 30;
 const MAX_ROW_PX = 64;
-/** Margins: room for "this computer" on the left and machine labels on the right. */
+/** Margins: room for backend labels on the left and machine labels on the right. */
 const PAD_LEFT_PX = 70;
 const PAD_RIGHT_PX = 280;
 const PAD_Y_PX = 24;
@@ -88,7 +88,7 @@ const MIN_CELL_PX = 6;
 const GROUP_GAP_PX = 8;
 /** A block is at least this tall while the panel has room, so hub names on neighbouring rows stay apart. */
 const MIN_BLOCK_PX = 22;
-/** Room left of the grid for this computer and the hub names, and the hub's distance from its block. */
+/** Room left of the grid for the hub names, and the hub's distance from its block. */
 const GRID_LABEL_PX = 400;
 const GRID_HUB_GAP_PX = 22;
 const PAD_GRID_RIGHT_PX = 20;
@@ -121,7 +121,7 @@ export function groupByBackend<T extends { backend: string }>(machines: T[]): Ma
 }
 
 /**
- * Left-to-right pixel layout (y down): this computer, backend or SSH host, then machines.
+ * Left-to-right pixel layout (y down): backend or SSH host, then machines.
  * Use one labelled machine per row in a single column while they fit. Otherwise pack each
  * hub's machines in a grid to its right, with hub name and count on one line to its left.
  */
@@ -224,6 +224,14 @@ export function hubCaption(backend: string, machines: number): string {
   return `${LINK_OF[backend.split(" ")[0] ?? backend] ?? "link"} · ${machines}`;
 }
 
+/** Compact labels keep the running count on screen when the transport cannot fit. */
+export function routeCaption(name: string, nodes: MachineNode[], width: number): string {
+  const running = nodes.filter(m => m.lamp === "running").length;
+  const count = running + "/" + nodes.length;
+  const full = name + " · " + hubCaption(name, running) + "/" + nodes.length + " running";
+  return full.length * 8 <= width ? full : count + " · " + name;
+}
+
 const PICK_HALF_ROW_PX = 14;
 const LABEL_REACH_PX = 280;
 
@@ -313,12 +321,10 @@ export function warpX(j: number, n: number): number {
  * place samples through `warpX`; potato strokes each series twice (wide under thin), so
  * the per-sample call, its log1p, and its guards ran twice per sample per draw.
  *
- * A draw's series all share lengths drawn from a short set (the 30-sample pad, then up to
- * HISTORY as a stream fills), so the row is a pure function of `n` alone: memoised rows
- * skip the per-sample `log1p` on every draw but the first at that length. The memo holds
- * only rows for `n <= HISTORY` (series are capped there by `pad`/`push` in app.ts) and is
- * emptied whole when full, so its bound is HISTORY-sized rows, never unbounded growth.
- * Callers only read the row, so sharing one array is safe; it is frozen against mutation.
+ * Series lengths run from the 30-sample pad to HISTORY (app.ts pad/push). Rows depend only
+ * on `n`, so cache frozen arrays for read-only sharing and pay per-sample log1p only on the
+ * first draw per cached length. Cache only `n <= HISTORY` and clear the whole memo when full
+ * to bound storage.
  */
 const warpRowMemo = new Map<number, readonly number[]>();
 /** Frozen memoised `warpX` row for a series of length `n`; see the block above. `n` that names no samples reads as the empty row. */

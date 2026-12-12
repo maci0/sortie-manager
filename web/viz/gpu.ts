@@ -24,7 +24,7 @@ import {
 } from "three/webgpu";
 import { abs, color, exp, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, hubCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, routeCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -40,12 +40,10 @@ const FRAME_MS = 1000 / 30;
 const MAX_PIXEL_RATIO = 2;
 
 /**
- * Drawing size in CSS pixels, or null when the host has no usable size.
- * `clientWidth`/`clientHeight` are finite in a live layout, but a zero size must hold the
- * last picture instead of sizing targets to zero (§4), and a non-finite size must hold it
- * too: `!NaN` is true yet `NaN <= 0` is false, so a bare zero check lets NaN reach
- * `setSize`/camera/buffer geometry and poisons the frame (§3, projected float with no
- * finite/range check).
+ * Return CSS pixels or null to retain the last picture for zero (@4) or non-finite sizes
+ * (@3). Live clientWidth/clientHeight are finite, but guard projected floats before setSize,
+ * camera and buffer geometry. !NaN is true while NaN <= 0 is false, so a range check alone
+ * can corrupt the frame.
  */
 function hostSize(host: HTMLElement): { w: number; h: number } | null {
   const w = host.clientWidth;
@@ -183,7 +181,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     el.className = `topo-label ${cls}`;
     el.textContent = text;
     if (cls === "hub" && L) {
-      el.style.maxWidth = `${Math.max(1, p.x - L.local.x * 2)}px`;
+      el.style.maxWidth = `${Math.max(1, p.x - 12)}px`;
       el.style.overflow = "hidden";
       el.style.textOverflow = "ellipsis";
     }
@@ -254,9 +252,6 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     const dot = dotRadius(L);
     for (const [bname, b] of L.backends) {
       const ms = L.groups.get(bname) ?? [];
-      const onRoute = ms.some((m) => m.id === g.selected);
-      const live = ms.some((m) => m.lamp === "running");
-      wire(L.local, b, onRoute ? COLORS.magenta : COLORS.cyan, onRoute ? 0.9 : 0.45, live ? (onRoute ? "route" : "idle") : null);
       // In packed grids only the first dot in each row needs a connector.
       const firstX = ms.length ? L.machines.get(ms[0]!.id)?.x : undefined;
       for (const m of ms) {
@@ -277,14 +272,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
       }
       disc(b, 9, COLORS.cyan, 1);
       disc(b, 7.5, COLORS.night, 2);
-      if (dense) label(`${bname} · ${ms.length}`, "hub", { x: b.x - 16, y: b.y }, 1, 0.5);
-      else {
-        label(bname, "", { x: b.x, y: b.y - 16 }, 0.5, 1);
-        label(hubCaption(bname, ms.length), "dim", { x: b.x, y: b.y + 16 }, 0.5, 0);
-      }
+      label(routeCaption(bname, ms, b.x - 40), "hub", { x: b.x - 16, y: b.y }, 1, 0.5);
     }
-    disc(L.local, 7, COLORS.magenta, 1);
-    label(L.local.x < 70 ? "local" : "this computer", "", { x: L.local.x, y: L.local.y + 16 }, 0.5, 0);
     labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
     sceneDirty = true; // the animation loop presents this rebuild on its next tick (also while reduced-motion still)
   }

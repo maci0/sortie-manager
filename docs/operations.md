@@ -2,7 +2,7 @@
 
 Select machines in the fleet and choose **Pull work**, **Check updates**, **Update**, or **Release**. The progress bar counts finished requests, including failures. **Cancel queued targets** stops dispatching work. Requests already sent can finish, including releases. The final status lists the number skipped and identifies failed targets.
 
-**Retry failed targets** uses the failures from the last bulk action that are still eligible. Successful and skipped targets are excluded. To run a skipped target, select it for a new action. Release and update retries ask for confirmation again. Bulk release uses the normal release checks and carries the same idempotency key across retries. Inspect the fleet after losing a release response, especially if the manager restarted.
+**Retry failed targets** retries only eligible failures from the last bulk action. Successful and skipped targets are excluded. To run a skipped target, select it for a new action. Release and update retries require fresh confirmation. Bulk release retains normal release checks and reuses the idempotency key across retries. Inspect the fleet after losing a release response, especially after a manager restart.
 
 ## Paseo
 

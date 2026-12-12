@@ -38,10 +38,10 @@ const streamKind = (kind: string): string => folded(STREAM_KINDS, kind);
 const pageFailureLabel = (label: string): string => folded(PAGE_FAILURE_LABELS, label);
 
 /**
- * RED counters and latency histograms, plus SSH probe gauges. Bounded labels: route, status class, outcome. One instance per server: tests start several servers in one process and must not read each other's counts.
- * The uptime clock is bound once here (`bindClock`): a registry handed to `startServer` with no
- * clock of its own takes the server's `cfg.now`, so uptime, TTLs and durations all read the one
- * injected instant instead of a second real clock the test cannot advance.
+ * Each server has isolated RED counters, latency histograms and SSH probe gauges, even in
+ * multi-server tests. Bound labels to route, status class and outcome. `bindClock` binds
+ * uptime once. Without its own clock, a registry passed to `startServer` uses `cfg.now` so
+ * tests advance uptime, TTLs and durations together.
  */
 export class Registry {
   private clock: () => number = () => performance.now();

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { dotRadius, groupByBackend, hubCaption, lampOf, layout, link, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
+import { dotRadius, groupByBackend, hubCaption, routeCaption, lampOf, layout, link, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
 
 function fleet(n: number): Graph {
   const machines: MachineNode[] = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running", backend: i % 3 ? "grok" : "ssh host" }));
@@ -164,4 +164,11 @@ test("link is the cubic with horizontal tangents: exact endpoints, midpoint pull
   const huge = link({ x: 0, y: 0 }, { x: 1, y: 1 }, 1e308);
   expect(huge.length).toBeLessThanOrEqual(1_000_001);
   expect(huge[0]).toEqual({ x: 0, y: 0 });
+});
+
+test("connection captions distinguish running and total machines at both widths", () => {
+  const nodes = fleet(3).machines;
+  nodes[0]!.lamp = "failed";
+  expect(routeCaption("grok", nodes, 500)).toBe("grok · tailcat relay · 2/3 running");
+  expect(routeCaption("grok", nodes, 120)).toBe("2/3 · grok");
 });

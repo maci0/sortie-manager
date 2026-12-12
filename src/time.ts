@@ -3,12 +3,10 @@
  *
  * Server copy; `web/time.ts` is the browser twin (`web/` never imports `src/`).
  *
- * Both emit UTC ISO 8601 (`...Z`); sortie may emit an explicit offset. A stamp
- * without an offset names no instant: `Date.parse` reads it in the host or
- * browser zone, so the same journal would age by hours on a machine in another
- * zone, and a fall-back hour is ambiguous. `Date.parse` also rolls invalid
- * calendar dates over (2026-02-29 becomes 2026-03-01). Accept only stamps with
- * an explicit zone and a date that round-trips; anything else is `null`.
+ * Both emit UTC ISO 8601 (`...Z`). Sortie may specify an offset. Require an explicit zone
+ * and a date that round-trips, else return `null`. `Date.parse` assumes local time for
+ * unzoned timestamps, shifting journal ages across zones and making fall-back hours
+ * ambiguous. It also rolls invalid dates forward (2026-02-29 to 2026-03-01).
  */
 
 const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?([Zz]|[+-]\d{2}:?\d{2})$/;

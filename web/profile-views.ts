@@ -1,34 +1,39 @@
-import type { Item, Run } from "./app.ts";
-import { dashCard } from "./dashboard.ts";
+import type { Card, Item, Run } from "./app.ts";
+import { runBulk } from "./bulk.ts";
+import { disclosure as dashCard } from "./disclosure.ts";
 import { el, svg } from "./dom.ts";
+import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
 
-type Focus = { title: string; note: string; field: "workspace" | "runner" | "host" | "checkout" | "version" | "reviews" };
-
-// Defaults describe the launch contract. A running machine alone cannot confirm service readiness.
-const profiles: Record<string, Focus> = {
-  shell: { title: "Interactive workspaces", note: "Select a session to attach or inspect live resource use.", field: "workspace" },
-  devcontainer: { title: "Dev containers", note: "Check startup logs before opening the workspace.", field: "workspace" },
-  "code-server": { title: "Editor hosts", note: "Default editor port 8080. Check startup logs before forwarding.", field: "workspace" },
-  jupyter: { title: "Notebook hosts", note: "Default JupyterLab port 8888. Inspect memory and GPU use per session.", field: "workspace" },
-  gauntlet: { title: "Review queue", note: "Review counts come from the latest available journal.", field: "reviews" },
-  paseo: { title: "Agent hosts", note: "Open a host for daemon version, agent counts and local forwarding.", field: "host" },
-  docker: { title: "Docker hosts", note: "Inspect disk, memory and setup logs before scheduling builds.", field: "host" },
-  buildkit: { title: "Build outputs", note: "Open a build to check its exit status, logs and artifacts.", field: "checkout" },
-  playwright: { title: "Browser workers", note: "Check the WebSocket endpoint in the worker log. Default port 3000.", field: "host" },
-  postgres: { title: "Database hosts", note: "Default port 5432. Check initialization logs and disk capacity.", field: "host" },
-  redis: { title: "Cache hosts", note: "Default port 6379. Inspect memory, disk and snapshot logs.", field: "host" },
-  ollama: { title: "Ollama hosts", note: "Default port 11434. Check model loading and GPU memory per host.", field: "host" },
-  vllm: { title: "Inference hosts", note: "Default port 8000. Check model loading, GPU use and memory per host.", field: "host" },
-  ray: { title: "Ray jobs", note: "Open a job to inspect processes, script output and artifacts.", field: "checkout" },
-  ghrunner: { title: "GitHub Actions runners", note: "Expected registration names. Check GitHub Actions for online status and assigned jobs.", field: "runner" },
-  blender: { title: "Render workers", note: "Select a worker for frame progress, render logs and GPU activity.", field: "host" },
-  nomad: { title: "Nomad clients", note: "Select a client for agent health. Use Nomad for jobs and allocations when configured.", field: "host" },
-  k0s: { title: "Kubernetes workers", note: "Open a worker for kubelet health and observed Tailscale paths. Machine state does not establish node readiness.", field: "host" },
-  bench: { title: "Benchmark runs", note: "Open a run to compare CPU, memory, disk and network results.", field: "version" },
-  geekbench: { title: "Geekbench runs", note: "Open a run to check the report and any published result.", field: "version" },
+const metrics = {
+  cpu: "CPU", memory: "RAM", gpu: "GPU", vram: "VRAM", temperature: "GPU temp",
+  disk: "Root disk", read: "Read", write: "Write", receive: "Net in", send: "Net out",
 };
-const script: Focus = { title: "Script runs", note: "Select a run to inspect its log, exit status and artifacts.", field: "checkout" };
+type Metric = keyof Snapshot;
+type Focus = { title: string; field: string; metrics: Metric[]; probe?: boolean };
+const profiles: Record<string, Focus> = {
+  blender: { title: "Render farm", field: "Frame progress", metrics: ["gpu", "vram", "cpu", "write"], probe: true },
+  gauntlet: { title: "Review queue", field: "Review outcomes", metrics: [] },
+  k0s: { title: "Kubernetes workers", field: "Kubelet and peer paths", metrics: ["cpu", "memory", "receive", "send"], probe: true },
+  nomad: { title: "Nomad clients", field: "Placement and allocations", metrics: ["cpu", "memory", "disk"], probe: true },
+  paseo: { title: "Agent hosts", field: "Agents and daemon", metrics: ["cpu", "memory", "receive"], probe: true },
+  bench: { title: "Benchmark results", field: "Reported measurements", metrics: ["cpu", "memory", "write"], probe: true },
+  geekbench: { title: "Geekbench results", field: "Report", metrics: ["cpu", "memory"], probe: true },
+  ghrunner: { title: "GitHub Actions runners", field: "Expected runner", metrics: ["cpu", "memory", "disk", "write"], probe: true },
+  shell: { title: "Interactive workspaces", field: "Checkout", metrics: ["cpu", "memory", "receive", "send"] },
+  devcontainer: { title: "Dev containers", field: "Checkout", metrics: ["cpu", "memory", "disk"] },
+  "code-server": { title: "Editor workspaces", field: "Checkout", metrics: ["memory", "cpu", "send"] },
+  jupyter: { title: "Notebook compute", field: "Checkout", metrics: ["memory", "gpu", "vram", "cpu"] },
+  docker: { title: "Container hosts", field: "Host", metrics: ["disk", "write", "cpu", "memory"] },
+  buildkit: { title: "Build workers", field: "Build and exit", metrics: ["cpu", "write", "disk"], probe: true },
+  playwright: { title: "Browser workers", field: "Host", metrics: ["memory", "cpu", "receive", "send"] },
+  postgres: { title: "Database I/O", field: "Host", metrics: ["read", "write", "disk", "memory"] },
+  redis: { title: "Cache pressure", field: "Host", metrics: ["memory", "receive", "send", "write"] },
+  ollama: { title: "Ollama compute", field: "Host", metrics: ["gpu", "vram", "temperature", "memory"] },
+  vllm: { title: "Inference capacity", field: "Host", metrics: ["gpu", "vram", "temperature", "send"] },
+  ray: { title: "Ray jobs", field: "Job and exit", metrics: ["cpu", "gpu", "memory", "write"], probe: true },
+};
+const script: Focus = { title: "Script runs", field: "Script and exit", metrics: ["cpu", "memory", "write"], probe: true };
 
 export function profileFocus(name: string): Focus {
   return Object.hasOwn(profiles, name) ? profiles[name]! : script;
@@ -70,30 +75,396 @@ function network(): HTMLElement {
   return card;
 }
 
-export function profilePanel(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void): HTMLElement[] {
-  const { field, title, note } = profileFocus(profile);
-  const headings = { workspace: "Branch", checkout: "Repository", host: "Host / backend", version: "Sortie version", runner: "Expected runner", reviews: "In flight / completed" };
-  const body = el("tbody");
-  const table = el("table", { className: "grid", "aria-label": title },
-    el("thead", {}, el("tr", {}, ...["Session", headings[field], "Machine state"].map((name) => el("th", { scope: "col" }, name)))), body);
-  for (const i of items) {
-    const run = runs[i.id];
-    const value = field === "runner" ? "sortie-" + i.id
-      : field === "reviews" ? run && !("error" in run) ? `${run.inFlight} / ${run.reviews}` : null
-      : field === "workspace" ? i.branch
-      : field === "checkout" ? i.repo
-      : field === "version" ? i.sortie_version
-      : i.host || i.backend;
-    const open = el("button", { type: "button", className: "mini" }, i.name ? `${i.name} · ${i.id}` : i.id);
-    open.dataset.focusKey = "session:" + i.id;
-    open.onclick = () => select(i.id, true);
-    body.append(el("tr", {}, el("td", {}, open), el("td", {}, value || "n/a"),
-      el("td", {}, el("span", { className: "lamp " + lampOf(i.machine), "aria-hidden": "true" }), i.machine)));
+export type Sampling = {
+  api: <T>(path: string, init?: RequestInit) => Promise<T>;
+  interval: number;
+};
+
+type Render = Extract<Card, { kind: "progress" }>;
+type Daemon = { version: string | null; localPort: number | null; agents: { running: number; total: number } | null };
+type Reading = { cards?: Card[]; daemon?: Daemon; failed?: boolean };
+
+export function renderTotals(frames: Render[]): { started: number; total: number } | null {
+  if (!frames.length) return null;
+  let started = 0, total = 0;
+  for (const frame of frames) {
+    if (frame.done < 0 || frame.total < 1 || frame.done > frame.total) return null;
+    started += frame.done;
+    total += frame.total;
+    if (!Number.isSafeInteger(started) || !Number.isSafeInteger(total)) return null;
   }
-  const scroll = el("div", {}, table);
+  return { started, total };
+}
+
+function meter(label: string, fraction: number, color: string): HTMLElement {
+  const bar = el("div", { className: "progress", "aria-hidden": "true" });
+  const fill = el("span");
+  fill.style.width = `${100 * fraction}%`;
+  fill.style.background = color;
+  bar.style.marginTop = "0.25rem";
+  bar.append(fill);
+  return el("div", {}, label, bar);
+}
+
+function metric(key: Metric, value: number | null | undefined): HTMLElement | string {
+  if (value == null) return "n/a";
+  if (key === "temperature") return `${value.toFixed(1)} °C`;
+  if (["read", "write", "receive", "send"].includes(key)) return formatRate(value);
+  return meter(`${value.toFixed(0)}%`, value / 100, key === "gpu" || key === "cpu" ? "var(--cyan)" : "var(--magenta)");
+}
+
+export function compareReading(a: number | null | undefined, b: number | null | undefined, ascending: boolean): number {
+  if (a == null || b == null) return Number(a == null) - Number(b == null);
+  return ascending ? a - b : b - a;
+}
+
+function trend(key: Metric, values: (number | null)[]): SVGElement {
+  const rates = ["read", "write", "receive", "send"].includes(key);
+  const peak = Math.max(rates || key === "temperature" ? 1 : 100, ...values.map(v => v ?? 0));
+  const labels = values.map(v => v == null ? "n/a" : rates ? formatRate(v) : v.toFixed(1) + (key === "temperature" ? " °C" : "%"));
+  const description = metrics[key] + " averages by scan, oldest first: " + labels.join(", ");
+  const chart = svg("svg", { viewBox: "0 0 120 28", width: 120, height: 28, role: "img", "aria-label": description });
+  const title = svg("title", {});
+  title.textContent = description;
+  chart.append(title);
+  if (values.length < 6) {
+    const count = svg("text", { x: 0, y: 19, fill: "var(--dim)", "font-size": 11 });
+    count.textContent = values.length + " scans";
+    chart.append(count);
+  }
+  const step = Math.min(12, 120 / values.length);
+  values.forEach((value, index) => {
+    if (value == null) return;
+    const height = Math.max(1, 26 * value / peak);
+    chart.append(svg("rect", { x: 120 - (values.length - index) * step, y: 27 - height, width: step - 2, height,
+      fill: index === values.length - 1 ? "var(--cyan)" : "var(--magenta)", rx: 1 }));
+  });
+  return chart;
+}
+
+function frameOf(reading: Reading): Render | undefined {
+  return reading.cards?.find((c) => c.kind === "progress");
+}
+
+function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HTMLElement {
+  const box = el("div");
+  const line = (text: string) => box.append(el("div", {}, text));
+  const { cards, daemon } = reading;
+  if (i.profile === "gauntlet") {
+    if (run) {
+      if (run.truncated) line("Recent reviews only");
+      line(`${run.inFlight} active · ${run.reviews} completed`);
+      line(`${run.ok} passed · ${run.failed} failed · ${run.timeouts} timed out`);
+      line(`${(run.live ?? run.tokPerS).toFixed(1)} tok/s${run.live == null ? " (10 min)" : ""}`);
+    } else line("Review data n/a");
+  } else if (daemon) {
+    line(daemon.agents ? `${daemon.agents.running} running / ${daemon.agents.total} agents` : "Agents n/a");
+    line(`${daemon.version ?? "n/a"} · ${daemon.localPort ? "localhost:" + daemon.localPort : "No tunnel"}`);
+  } else if (i.profile === "blender") {
+    const frame = frameOf(reading);
+    if (frame) box.append(meter(frame.label, frame.done / frame.total, "var(--green)"));
+    else line("Frame range n/a");
+  } else if (i.profile === "ghrunner") {
+    line("sortie-" + i.id);
+  } else if (!profileFocus(i.profile).probe) {
+    line(profileFocus(i.profile).field === "Checkout" ? [i.repo, i.branch].filter(Boolean).join(" · ") || "n/a" : i.host || i.backend);
+  } else if (!["k0s", "nomad", "bench", "geekbench", "paseo"].includes(i.profile)) {
+    line(i.repo || i.name || i.profile);
+  }
+  // Card titles identify server-defined sections. Remote labels and values are display-only.
+  for (const card of cards ?? []) {
+    if (card.kind !== "kv") continue;
+    if (card.title === "Profile") {
+      if (card.rows[0]) line("Run · " + card.rows[0][1]);
+      continue;
+    }
+    if (card.title === "Nomad client") {
+      const placement = el("dl", {});
+      placement.style.display = "grid";
+      placement.style.gridTemplateColumns = "repeat(auto-fit, minmax(8rem, 1fr))";
+      placement.style.gap = "0.4rem";
+      placement.style.margin = "0.3rem 0";
+      for (const [name, value] of card.rows) {
+        const data = el("dd", {}, value);
+        data.style.margin = "0";
+        placement.append(el("div", {}, el("dt", { className: "hint" }, name), data));
+      }
+      box.prepend(placement);
+      continue;
+    }
+    const limit = 4;
+    const rows = path && card.paths ? card.rows.filter((_, n) => card.paths?.[n] === path) : card.rows;
+    for (const [key, value] of rows.slice(0, limit)) line(`${key} · ${value}`);
+    if (rows.length > limit) line(`+${rows.length - limit} more in details`);
+  }
+  if (reading.failed) line("Probe unavailable");
+  if (!box.childNodes.length) line("n/a");
+  return box;
+}
+
+let active: { key: string; reorder: (items: Item[]) => void; panel: HTMLElement; controller: AbortController; update: () => void } | undefined;
+
+export function stopSampling(): void {
+  active?.controller.abort();
+  active = undefined;
+}
+
+export function profilePanel(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling): HTMLElement[] {
+  const key = JSON.stringify(items.map(i => JSON.stringify([i.id, i.created, i.profile, i.machine, i.name, i.host, i.backend, i.repo, i.branch])).sort());
+  if (active?.key !== key || profile === "gauntlet") {
+    const offset = active?.panel.querySelector("table")?.parentElement?.scrollTop ?? 0;
+    stopSampling();
+    const controller = new AbortController();
+    active = { key, controller, ...board(profile, items, runs, select, context, controller.signal) };
+    const scroll = active.panel.querySelector("table")?.parentElement;
+    if (scroll && offset) requestAnimationFrame(() => { scroll.scrollTop = offset; });
+  } else active.reorder(items);
+  active.update();
+  return profile === "k0s" ? [active.panel, network()] : [active.panel];
+}
+
+function board(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling, lifetime: AbortSignal) {
+  const focus = profileFocus(profile);
+  const summary = el("div", { className: "kpis" });
+  summary.style.display = "grid";
+  summary.style.gridTemplateColumns = "repeat(auto-fit, minmax(min(9rem, 100%), 1fr))";
+  const status = el("span", { className: "hint" });
+  const refresh = el("button", { type: "button", className: "mini" }, "Refresh readings");
+  const body = el("tbody");
+  const columns = ["Machine", focus.field, ...focus.metrics.map(k => metrics[k])];
+  const table = el("table", { className: "grid", "aria-label": focus.title },
+    el("thead", {}, el("tr", {}, ...columns.map(name => el("th", { scope: "col" }, name)))), body);
+  const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": focus.title + " readings" }, table);
+  table.tHead!.style.position = "sticky";
+  table.tHead!.style.top = "0";
+  table.tHead!.style.background = "var(--night)";
+  table.tHead!.style.zIndex = "1";
   scroll.style.overflow = "auto";
-  scroll.style.maxHeight = "13rem";
-  const card = dashCard(title, el("p", { className: "hint" }, note), scroll);
-  card.classList.add("wide");
-  return profile === "k0s" ? [network(), card] : [card];
+  scroll.style.maxHeight = "24rem";
+  const panel = dashCard(focus.title, summary, scroll);
+  panel.classList.add("wide");
+  const rows = new Map<string, HTMLTableRowElement>();
+  const readings = new Map<string, Partial<Snapshot> & { progress: number | null }>();
+  const cluster = profile === "k0s";
+  const states = new Map<string, string[]>();
+  const peerRows = new Map<string, () => void>();
+  const paths = el("div", { className: "hint" });
+  const filters = el("select", { "aria-label": cluster ? "Workers by peer path" : "Render workers" });
+  const none = el("p", { className: "hint", hidden: true }, "No matching workers. Choose All workers to see the full table.");
+  function filterWorkers() {
+    let visible = 0;
+    for (const [id, row] of rows) {
+      row.hidden = !!filters.value && !states.get(id)?.includes(filters.value);
+      if (!row.hidden) visible++;
+    }
+    none.hidden = visible !== 0;
+  }
+  function updateFilters() {
+    const names = cluster ? ["", "Peer relay", "Direct", "DERP", "Offline", "Idle", "Unknown", "No path data", "Probe unavailable", "Not running"]
+      : ["", "Frames started", "Waiting for first frame", "No frame range", "Probe unavailable", "Not running"];
+    const counts = new Map<string, number>();
+    const observations = new Map<string, number>();
+    for (const tags of states.values()) {
+      for (const tag of new Set(tags)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      if (cluster) for (const tag of tags) observations.set(tag, (observations.get(tag) ?? 0) + 1);
+    }
+    if (cluster) {
+      const totals = names.slice(1, 7).filter(name => observations.has(name)).map(name => name + " " + observations.get(name));
+      paths.textContent = totals.length ? "Peer observations · " + totals.join(" · ") : "Peer paths n/a";
+    }
+    const selected = filters.value;
+    filters.replaceChildren(...names.map(name => {
+      const count = name ? counts.get(name) ?? 0 : rows.size;
+      return new Option((name || "All workers") + " · " + count, name, false, selected === name);
+    }));
+    filterWorkers();
+    filters.disabled = false;
+  }
+  let fleetOrder = items;
+  let sort: Metric | "progress" | undefined;
+  let ascending = false;
+  function reorder(order: Item[]) {
+    fleetOrder = order;
+    const key = sort;
+    const sorted = key ? order.toSorted((a, b) => compareReading(readings.get(a.id)?.[key], readings.get(b.id)?.[key], ascending)) : order;
+    if (sorted.some((i, n) => rows.get(i.id) !== body.rows[n])) {
+      const active = document.activeElement;
+      body.replaceChildren(...sorted.map(i => rows.get(i.id)!));
+      if (active instanceof HTMLElement && body.contains(active)) active.focus({ preventScroll: true });
+    }
+  }
+  const workers = items.map(i => {
+    const button = el("button", { type: "button", className: "mini", title: i.id }, i.name || i.id);
+    button.dataset.focusKey = "session:" + i.id;
+    button.onclick = () => select(i.id, true);
+    const identity = el("td", {}, button, el("div", { className: "hint" },
+      el("span", { className: "lamp " + lampOf(i.machine) }), " " + i.machine + " · " + i.backend));
+    identity.style.minWidth = "10rem";
+    if (i.name) identity.append(el("div", { className: "hint" }, i.id));
+    const info = el("td");
+    info.style.whiteSpace = "normal";
+    info.style.overflowWrap = "anywhere";
+    info.style.minWidth = "10rem";
+    const cells = focus.metrics.map(() => el("td", { className: "num" }, "n/a"));
+    const row = el("tr", {}, identity, info, ...cells);
+    rows.set(i.id, row);
+    if ((cluster || profile === "blender") && i.machine !== "running") states.set(i.id, ["Not running"]);
+    body.append(row);
+    const run = runs[i.id];
+    function paint(reading: Reading) {
+      const show = () => info.replaceChildren(details(i, reading, run && !("error" in run) ? run : undefined, cluster ? filters.value : ""));
+      if (cluster) peerRows.set(i.id, show);
+      show();
+    }
+    paint({});
+    return { i, paint, cells };
+  }).filter(({ i }) => i.machine === "running");
+  if (!focus.metrics.length || !workers.length) {
+    summary.remove();
+    return { panel, reorder, update() {} };
+  }
+  const tools = el("div", { className: "row" }, refresh, status);
+  summary.after(tools);
+  if (cluster || profile === "blender") {
+    if (cluster) tools.before(paths);
+    filters.style.width = "auto";
+    filters.style.maxWidth = "100%";
+    filters.style.marginRight = "auto";
+    filters.disabled = true;
+    filters.append(new Option("Checking workers", ""));
+    filters.onchange = () => {
+      filterWorkers();
+      for (const show of peerRows.values()) show();
+      scroll.scrollTop = 0;
+    };
+    tools.prepend(filters);
+    tools.after(none);
+  }
+  const sortable: (Metric | "progress")[] = [...focus.metrics];
+  if (profile === "blender") sortable.unshift("progress");
+  const headers = sortable.map((key, n) => {
+    const cell = table.tHead!.rows[0]!.cells[columns.length - sortable.length + n]!;
+    const label = key === "progress" ? "Frame progress" : metrics[key];
+    const button = el("button", { type: "button", className: "mini", title: "Sort by " + label }, label + " ↕");
+    button.dataset.focusKey = "metric:" + key;
+    button.style.whiteSpace = "nowrap";
+    cell.replaceChildren(button);
+    button.onclick = () => {
+      if (sort !== key) { sort = key; ascending = false; }
+      else if (!ascending) ascending = true;
+      else sort = undefined;
+      for (const h of headers) {
+        const selected = sort === h.key;
+        h.cell.setAttribute("aria-sort", selected ? ascending ? "ascending" : "descending" : "none");
+        h.button.textContent = h.label + (selected ? ascending ? " ↑" : " ↓" : " ↕");
+      }
+      reorder(fleetOrder);
+      scroll.scrollTop = 0;
+    };
+    return { button, cell, key, label };
+  });
+  const history = focus.metrics.map(() => [] as (number | null)[]);
+  let next = 0;
+  let pending: number | undefined;
+  let current: AbortController | undefined;
+  async function scan() {
+    if (!panel.open || lifetime.aborted || refresh.disabled || document.hidden) return;
+    current = new AbortController();
+    const signal = AbortSignal.any([lifetime, current.signal]);
+    refresh.disabled = true;
+    const frames: Render[] = [];
+    let count = 0;
+    const sums = focus.metrics.map(() => ({ sum: 0, count: 0 }));
+    function report() {
+      status.textContent = count === workers.length ? "Checked " + new Date().toLocaleTimeString() : `Checking ${count} / ${workers.length}`;
+      if (count !== workers.length && history[0]?.length) return;
+      summary.replaceChildren();
+      if (profile === "blender") {
+        const totals = renderTotals(frames);
+        const lead = el("div", { className: "kpi lead" },
+          el("div", { className: "kpi-name" }, "Frames started"),
+          el("div", { className: "kpi-value" }, totals ? meter(`${totals.started} / ${totals.total}`, totals.started / totals.total, "var(--green)") : "n/a"),
+          el("div", { className: "kpi-sub" }, `Ranges summed · ${frames.length} / ${workers.length} reporting`));
+        summary.append(lead);
+      }
+      focus.metrics.forEach((k, n) => {
+        const s = sums[n]!;
+        const average = s.count ? s.sum / s.count : null;
+        const series = history[n]!;
+        if (count === workers.length) {
+          series.push(average);
+          if (series.length > 24) series.shift();
+        }
+        summary.append(el("div", { className: "kpi" },
+          el("div", { className: "kpi-name" }, "Avg " + metrics[k]),
+          el("div", { className: "kpi-value" }, metric(k, average)),
+          ...(series.length > 1 && series.some(v => v !== null) ? [trend(k, series)] : []),
+          el("div", { className: "kpi-sub" }, `${s.count} / ${workers.length} reporting`)));
+      });
+    }
+    const partial = new Set<string>();
+    function complete(id: string) {
+      if (!focus.probe || partial.delete(id)) count++;
+      else partial.add(id);
+      report();
+    }
+    report();
+    // Independent queues let a slow workload probe finish without delaying the next OS sample.
+    const probes = focus.probe && runBulk(workers, 4, signal, async ({ i, paint }) => {
+      const reading: Reading = {};
+      try {
+        const path = "sessions/" + encodeURIComponent(i.id);
+        const init = { signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) };
+        if (profile === "paseo") reading.daemon = await context.api<Daemon>(path + "/paseo", init);
+        else {
+          const data = await context.api<{ cards: Card[] }>(path + "/probe?profile=" + encodeURIComponent(profile), init);
+          reading.cards = data.cards.filter(c => c.kind === "kv" || c.kind === "progress");
+        }
+      } catch {
+        reading.failed = true;
+      }
+      if (signal.aborted) return;
+      paint(reading);
+      const frame = frameOf(reading);
+      if (profile === "blender") {
+        states.set(i.id, [reading.failed ? "Probe unavailable" : !frame ? "No frame range"
+          : frame.done === 0 ? "Waiting for first frame" : "Frames started"]);
+      } else if (cluster) {
+        const peers = reading.cards?.find(c => c.kind === "kv" && c.paths);
+        states.set(i.id, peers?.kind === "kv" && peers.paths ? peers.paths : [reading.failed ? "Probe unavailable" : "No path data"]);
+      }
+      readings.set(i.id, { ...readings.get(i.id), progress: frame ? frame.done / frame.total : null });
+      if (frame) frames.push(frame);
+      complete(i.id);
+    });
+    const samples = runBulk(workers, focus.probe ? 4 : 8, signal, async ({ i, cells }) => {
+      const sample = await sampleMachine(i.id, (context.interval * 2 + 10) * 1000, signal, true).catch(() => undefined);
+      if (signal.aborted) return;
+      readings.set(i.id, { ...sample, progress: readings.get(i.id)?.progress ?? null });
+      focus.metrics.forEach((k, n) => {
+        const value = sample?.[k];
+        cells[n]!.replaceChildren(metric(k, value));
+        if (value != null) { sums[n]!.sum += value; sums[n]!.count++; }
+      });
+      complete(i.id);
+    });
+    await Promise.all([probes, samples]);
+    if (!signal.aborted && (cluster || profile === "blender")) updateFilters();
+    if (!signal.aborted && sort) reorder(fleetOrder);
+    current = undefined;
+    next = signal.aborted ? 0 : performance.now() + 30000;
+    refresh.disabled = false;
+    if (signal.aborted && !lifetime.aborted) update();
+  }
+  refresh.onclick = scan;
+  panel.addEventListener("toggle", () => {
+    if (panel.open) update();
+    else current?.abort();
+  });
+  function update() {
+    if (panel.open && performance.now() >= next && !refresh.disabled && !pending) {
+      pending = window.setTimeout(() => { pending = undefined; void scan(); }, 250);
+    }
+  }
+  return { panel, reorder, update };
 }

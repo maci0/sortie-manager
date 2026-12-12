@@ -1,10 +1,8 @@
 /**
- * Bounded dedup ledger for one logical operation retried under one idempotency key.
- * A duplicate (sequential or concurrent) joins the first execution's promise and
- * replays its settled response body instead of re-running the side effect.
- * Keys expire after `ttlMs` and the ledger caps at `maxEntries`, oldest evicted
- * first, so retention cannot grow without bound. A caller that reuses a key with
- * a different payload hash gets `mismatch`, never the first payload's side effects.
+ * Sequential and concurrent retries with the same key and payload join the first promise and
+ * replay its settled response body without repeating effects. A different payload hash
+ * yields `mismatch` without replay or execution. Keys expire after `ttlMs`. Evict oldest
+ * first at `maxEntries`.
  */
 export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 

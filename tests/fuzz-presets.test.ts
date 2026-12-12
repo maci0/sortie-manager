@@ -1,17 +1,12 @@
 /**
  * Seeded structure-aware fuzzing for the preset store (`web/presets.ts`).
  *
- * Presets are full launch forms persisted as localStorage JSON and read back
- * on every load. The file's own contract treats other tabs, older builds and
- * hand edits as untrusted: invalid JSON or shape yields no presets. The
- * invariants are stronger than "does not throw": anything `parsePresets`
- * accepts must be a list of at most 200 presets whose names are valid stored
- * identities (NFC, no invisible format characters, no lone surrogates, no
- * two spellings of one name), whose forms carry exactly the known fields
- * with the right types, and which survives a storage round-trip unchanged —
- * so a hostile or corrupt store can never smuggle extra keys, duplicate
- * identities, or a half-valid list into the launch form. Set FUZZ_SEED /
- * FUZZ_ITERS to replay or extend; a failing iteration prints its input.
+ * Each load reads full launch forms from localStorage JSON. Treat other tabs, older builds
+ * and hand edits as untrusted. Invalid JSON or shape yields no presets, never a partial
+ * list. `parsePresets` accepts at most 200 unique NFC names without invisible format
+ * characters or lone surrogates. Forms must contain exactly the known fields with correct
+ * types. Storage round-trips must preserve the list unchanged. Set FUZZ_SEED / FUZZ_ITERS to
+ * replay or extend. Failures print the input.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";

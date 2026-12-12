@@ -1,15 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
 import { distroIcon } from "../web/distro.ts";
 
-// Goal: pin distroIcon's observable behaviour (which mark, which fill, which
-// SVG attrs) rather than its source text. The old dashboard.test.ts check
-// (`not.toMatch(/hex:/)` + `toContain("var(--dim)")`) passes even if the
-// table is reordered (openSUSE shadowed by SUSE), a pattern is dropped (every
-// OS gets the Linux fallback), or the fill is applied to the wrong element —
-// each of those is a wrong mark on screen with a green suite.
-// Method: a minimal fake DOM capturing createElementNS/setAttribute/append,
-// so the real exported function runs unmocked and only the DOM surface it
-// touches is faked. Bun has no document, and web/ code never imports src/.
+// Test distroIcon marks, fills and SVG attributes directly. The old dashboard.test.ts checks
+// (`not.toMatch(/hex:/)` and `toContain("var(--dim)")`) missed SUSE shadowing openSUSE after
+// reordering, dropped patterns giving every OS the Linux fallback and fills on the wrong
+// element. Bun lacks document and web/ never imports src/. Run the real export with only
+// createElementNS/setAttribute/append faked.
 
 type FakeEl = {
   tag: string;

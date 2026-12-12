@@ -115,7 +115,7 @@ export function probeScript(profile: string, id: string): string | null {
 }
 
 export type Card =
-  | { kind: "kv"; title: string; rows: [string, string][] }
+  | { kind: "kv"; title: string; rows: [string, string][]; paths?: string[] }
   | { kind: "lines"; title: string; lines: string[] }
   | { kind: "progress"; title: string; done: number; total: number; label: string };
 
@@ -158,17 +158,17 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
 type TailscalePeer = { HostName?: string; Online?: boolean; Active?: boolean; CurAddr?: string; Relay?: string; PeerRelay?: string };
 
 /** How packets reach a peer: a peer relay ahead of a direct address, DERP when neither is set. */
-function peerPath(p: TailscalePeer): string {
+function peerPath(p: TailscalePeer): [kind: string, label: string] {
   const str = (v: unknown): string => (typeof v === "string" ? replaceLoneSurrogates(v) : "");
   const peerRelay = str(p.PeerRelay);
   const curAddr = str(p.CurAddr);
   const relay = str(p.Relay);
-  if (p.Online === false) return "offline";
-  if (peerRelay) return `peer relay ${peerRelay}`;
-  if (curAddr) return `direct ${curAddr}`;
+  if (p.Online === false) return ["Offline", "offline"];
+  if (peerRelay) return ["Peer relay", `peer relay ${peerRelay}`];
+  if (curAddr) return ["Direct", `direct ${curAddr}`];
   // tailscaled records a path only for a peer it exchanged packets with in the last two minutes.
-  if (p.Active !== true) return `idle${relay ? `, home DERP ${relay}` : ""}`;
-  return relay ? `DERP ${relay}` : "n/a";
+  if (p.Active !== true) return ["Idle", `idle${relay ? `, home DERP ${relay}` : ""}`];
+  return relay ? ["DERP", `DERP ${relay}`] : ["Unknown", "n/a"];
 }
 
 /** One row per tailnet peer with its current path, so a worker that fell back from a peer relay to DERP shows. */
@@ -181,8 +181,16 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     // line-level clean cannot see, so clean the parsed value (see nomadCards).
     const peers = Object.values(doc.Peer ?? {}).filter((p): p is TailscalePeer => typeof p === "object" && p !== null);
     // Codepoint order, not localeCompare: this card is server-rendered, so its row order must not vary with the host locale/ICU.
-    const rows = peers.map((p): [string, string] => [typeof p.HostName === "string" && p.HostName ? replaceLoneSurrogates(p.HostName) : "n/a", peerPath(p)]).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-    return rows.length ? { kind: "kv", title: "Tailscale paths", rows } : { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
+    if (!peers.length) return { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
+    const entries = peers.map(p => ({
+      name: typeof p.HostName === "string" && p.HostName ? replaceLoneSurrogates(p.HostName) : "n/a",
+      path: peerPath(p),
+    })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    return {
+      kind: "kv", title: "Tailscale paths",
+      rows: entries.map(({ name, path }) => [name, path[1]]),
+      paths: entries.map(({ path }) => path[0]),
+    };
   } catch {
     // not JSON: tailscale printed an error (stopped daemon, no permission), shown as it came
     return { kind: "lines", title: "Tailscale paths", lines: [headChars(statusJSON, 300)] };

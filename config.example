@@ -1,10 +1,8 @@
-# sortie-manager runtime configuration template (placeholders only).
-# The real environment wins; Bun also auto-loads a .env file from the working
-# directory before the server starts. This file is never loaded: copy the
-# lines you need into your shell or a .env file beside the checkout.
-# No variable here is a secret: the session token is minted per start and
-# is never read from the environment. Invalid values (and any other
-# SORTIE_MANAGER_* name) stop startup naming the variable.
+# sortie-manager placeholders only. This template never loads. Copy needed lines to your
+# shell or a .env beside the checkout. Bun loads .env from the working directory before
+# startup. The real environment wins. No variable here is secret. Each start mints a session
+# token, never read from the environment. Invalid values or unknown SORTIE_MANAGER_* names
+# stop startup and identify the variable.
 
 # Port to bind on 127.0.0.1. Default 7777, range 1..65535.
 SORTIE_MANAGER_PORT=7777

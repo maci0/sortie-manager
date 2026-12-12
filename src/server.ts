@@ -277,9 +277,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   reg.bindClock(now);
   const assetCache: AssetCache = new Map();
   const collectors = new Map<string, Collector>();
+  const idle = new Map<Collector, Timer>();
+  function unpark(c: Collector) {
+    const timer = idle.get(c);
+    if (timer) clearTimeout(timer);
+    idle.delete(c);
+  }
   let history: MetricHistory | undefined;
   let nextHistoryError = 0;
-  const historySubscriber = { send() {} };
+  const historySubscriber = {};
   const provisioning = new Provisioning();
   const launchBudget = new LocalLaunchBudget();
   const reserveLaunch = async (count: number) => {
@@ -307,6 +313,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
   const streamSlot = (): boolean => {
+    if (streamingLive >= STREAMING_MAX) idle.keys().next().value?.stop();
     if (streamingLive >= STREAMING_MAX) return false;
     streamingLive++;
     return true;
@@ -489,6 +496,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
 
   const liveRate = (id: string) => ratePerS(readings.get(id) ?? [], RATE_SPAN_MS);
+
+  // Concurrent dashboards and machine details share only identical in-flight reads.
+  const pendingProbes = new Map<string, ReturnType<typeof sshProbe>>();
+  function profileProbe(id: string, script: string, paseo = false) {
+    const key = id + ":" + script;
+    const hit = pendingProbes.get(key);
+    if (hit) return hit;
+    const request = sshProbe(id, script, paseo ? "paseo" : "probe", paseo)
+      .finally(() => pendingProbes.delete(key));
+    pendingProbes.set(key, request);
+    return request;
+  }
 
   const paseoTunnels = new PaseoTunnels(cfg.sortie);
   const readPaseo = async (id: string) => {
@@ -685,6 +704,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (!streamSlot()) return null;
     const collector = new Collector(cfg, id, (released) => {
       streamDone();
+      unpark(released);
       if (collectors.get(id) === released) collectors.delete(id);
     }, reg, history ? (metrics) => {
       try {
@@ -814,10 +834,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const session = Array.isArray(rows) ? rows.find((row) => row?.id === id) : undefined;
         if (session?.profile !== "paseo") return bad("A Paseo session is required", 409);
         if (m === "GET") {
-          const info = session.machine === "running" ? await readPaseo(id) : null;
-          const counts = info && await sshProbe(id, paseoProbe(id, true), "paseo", true);
+          const result = session.machine === "running" ? await profileProbe(id, paseoProbe(id, true), true) : null;
+          const out = result?.out ?? "";
+          const split = out.indexOf("\n") + 1;
+          const info = parsePaseoProbe(out.slice(0, split));
           return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id),
-            agents: counts?.code === 0 ? parsePaseoAgents(counts.out) : null });
+            agents: info && result?.code === 0 ? parsePaseoAgents(out.slice(split)) : null });
         }
         if (session.machine !== "running") return bad("A running Paseo session is required", 409);
         const local = (await body(req) as { localPort?: unknown } | null)?.localPort;
@@ -832,7 +854,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const profile = url.searchParams.get("profile") ?? "";
       const script = probeScript(profile, id);
       if (script === null) return json({ cards: [] });
-      const { out, err, code } = await sshProbe(id, script, "probe");
+      const { out, err, code } = await profileProbe(id, script);
       if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redact(tailChars(err.trim(), 500)) || `probe exited ${code}` } }, 502);
       return json({ cards: parseProbe(profile, out) });
     }
@@ -934,8 +956,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return fromSortie(done.value);
     }
     if (m === "GET" && route === "gauntlet") {
-      const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
-      if (ids.length > MAX_FLEET_IDS || !ids.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
+      const requested = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean);
+      if (requested.length > MAX_FLEET_IDS || !requested.every((x) => SESSION_ID.test(x))) return bad(`ids must be up to ${MAX_FLEET_IDS} session ids`);
+      const ids = [...new Set(requested)];
       const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
       // A missing sortie binary is not a per-machine answer: when every journal probe failed to spawn, say so as 502.
       // The spawn error already names the binary (`cannot run <sortie>: …`); fall back to the bare form if it ever does not.
@@ -1271,7 +1294,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         let data: WSData;
         if (url.pathname === "/ws/stats") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
-          data = { kind: "stats", id };
+          const mode = url.searchParams.get("summary");
+          data = { kind: "stats", id, summary: mode === "watch" ? "watch" : mode === "1" };
         } else if (url.pathname === "/ws/desktop") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
           // viewOnly=1 (thumbnails) drops RFB input server-side; absent means full input.
@@ -1405,7 +1429,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // its retry only to current subscribers, so the first watcher must already be in.
           const first = c.subs.size === 0;
           c.subs.add(ws);
-          if (first) c.start();
+          if (first && !idle.has(c)) c.start(history ? false : d.summary);
+          else {
+            unpark(c);
+            c.resume(!d.summary);
+          }
           // A socket can go non-OPEN between upgrade and this replay: sending then
           // throws out of open(), and the subscriber would stay registered to a
           // dead socket with no close handler to remove it.
@@ -1649,6 +1677,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (c && c.subs.has(ws)) {
             c.subs.delete(ws);
             if (c.subs.size === 0) {
+              // Cover one 30s profile refresh. Idle streams hold a slot but perform no sampling.
+              if (c.waiting && idle.size < 32) {
+                idle.set(c, setTimeout(() => c.stop(), 45000));
+                return;
+              }
               c.stop();
               if (collectors.get(d.id) === c) collectors.delete(d.id);
             }

@@ -12,14 +12,10 @@ const DEFAULT_INTERVAL_S = 2;
 const MAX_INTERVAL_S = 60;
 
 /**
- * A child (terminal sortie) must not inherit the manager's own settings.
- * The whole SORTIE_MANAGER_* prefix is stripped, not a name list: a variable
- * added to loadConfig later must not leak to terminals by omission. No session
- * token is stamped: a terminal is a shell reading `env`/`printenv` anyway, so
- * the cookie secret must never be readable from inside one. A terminal child
- * reaching a remote machine must not carry a fleet-wide credential its
- * workload can read from its own environment or `/proc/<pid>/environ`.
- * XDG_CONFIG_HOME goes too: it only relocates this manager's profiles dir.
+ * Strip all SORTIE_MANAGER_* settings from terminal sortie children, including future
+ * loadConfig additions. Never set the session token. Local shells (env/printenv) and remote
+ * workloads (environment or /proc/<pid>/environ) must never read this fleet-wide credential.
+ * Strip XDG_CONFIG_HOME too. It only relocates manager profiles.
  */
 export function sessionEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};

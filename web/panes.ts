@@ -1,0 +1,100 @@
+import { el } from "./dom.ts";
+
+/** Grid splitters occupy the existing gaps without changing the panel order. */
+export function mountPanes(): void {
+  const deck = document.querySelector<HTMLElement>(".deck")!;
+  const actions = document.querySelector<HTMLElement>(".bar-actions")!;
+  const fleet = document.querySelector<HTMLElement>(".fleet")!;
+  const compact = matchMedia("(max-width: 60rem), (max-height: 42rem)");
+  const tools = el("div", { role: "group", "aria-label": "Layout" });
+  actions.before(tools);
+  deck.style.position = "relative";
+  tools.style.display = "flex";
+  tools.style.gap = "0.25rem";
+
+  function pane(target: HTMLElement, name: string, side: boolean) {
+    const toggle = el("button", { type: "button", className: "mini" }, name);
+    target.id ||= side ? "sidebar" : "fleet-map";
+    toggle.setAttribute("aria-controls", target.id);
+    tools.append(toggle);
+    const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": "Resize " + name,
+      "aria-orientation": side ? "vertical" : "horizontal", "aria-controls": target.id,
+      title: "Drag or use arrow keys to resize. Double-click or press Home to reset." });
+    const axis = side ? "width" : "height";
+    const template = side ? "--columns" : "--rows";
+    const coordinate = side ? "clientX" : "clientY";
+    const key = "sortie-manager." + name;
+    let size = 0;
+    try { size = Number(localStorage.getItem(key)); } catch { /* Optional preference. */ }
+    Object.assign(grip.style, {
+      position: "absolute", inset: side ? "0 0 0 auto" : "auto 0 0 0",
+      gridColumn: side ? "1" : "-2 / -1", gridRow: side ? "1 / -1" : "1",
+      justifySelf: side ? "end" : "stretch", alignSelf: side ? "stretch" : "end",
+      transform: side ? "translateX(100%)" : "translateY(100%)",
+      [axis]: "var(--gap)", zIndex: "1", display: "grid", placeItems: "center",
+      cursor: side ? "col-resize" : "row-resize", touchAction: "none",
+    });
+    const mark = el("span");
+    Object.assign(mark.style, { width: side ? "4px" : "3rem", height: side ? "3rem" : "4px",
+      borderRadius: "4px", background: "var(--rule)" });
+    grip.append(mark);
+    deck.append(grip);
+    const min = side ? 300 : 170;
+    const max = () => Math.max(min, deck.getBoundingClientRect()[axis] - (side ? 490 : 260));
+    const clamp = (n: number) => Math.min(max(), Math.max(min, n));
+    function layout() {
+      const hidden = target.hidden;
+      toggle.setAttribute("aria-expanded", String(!hidden));
+      toggle.style.color = hidden ? "var(--dim)" : "var(--cyan)";
+      toggle.title = (hidden ? "Show " : "Hide ") + name;
+      target.style.display = hidden ? "none" : "";
+      grip.style.display = hidden || compact.matches ? "none" : "grid";
+      if (!side) fleet.style.gridRow = hidden && !compact.matches ? "1" : "";
+      deck.style.setProperty(template, hidden ? "minmax(0, 1fr)"
+        : size > 0 ? clamp(size) + "px minmax(0, 1fr)" : "");
+      grip.setAttribute("aria-valuemin", String(min));
+      grip.setAttribute("aria-valuemax", String(max()));
+      grip.setAttribute("aria-valuenow", String(clamp(Math.round(target.getBoundingClientRect()[axis]))));
+    }
+    function save() {
+      try { localStorage.setItem(key, String(size)); } catch { /* Optional preference. */ }
+    }
+    function reset() { size = 0; layout(); save(); }
+    toggle.onclick = () => { target.hidden = !target.hidden; layout(); };
+    grip.ondblclick = reset;
+    grip.onkeydown = e => {
+      if (e.key === "Home") return reset();
+      const direction = e.key === (side ? "ArrowRight" : "ArrowDown") ? 1
+        : e.key === (side ? "ArrowLeft" : "ArrowUp") ? -1 : 0;
+      if (!direction) return;
+      e.preventDefault();
+      size = clamp(target.getBoundingClientRect()[axis] + direction * 24);
+      layout();
+      save();
+    };
+    let offset = 0;
+    grip.onpointerdown = e => {
+      if (e.button !== 0) return;
+      offset = e[coordinate] - target.getBoundingClientRect()[axis];
+      grip.setPointerCapture(e.pointerId);
+    };
+    grip.onpointermove = e => {
+      if (!grip.hasPointerCapture(e.pointerId)) return;
+      size = clamp(e[coordinate] - offset);
+      layout();
+    };
+    grip.onlostpointercapture = save;
+    new ResizeObserver(layout).observe(deck);
+    compact.addEventListener("change", layout);
+    layout();
+    if (side) {
+      const reveal = () => { if (target.hidden) toggle.click(); };
+      document.querySelector('a[href="#fleet-filter"]')!.addEventListener("click", reveal);
+      document.addEventListener("keydown", e => {
+        if (e.key === "/" && e.target instanceof Element && !e.target.closest("input, textarea, select, dialog, .dock")) reveal();
+      }, true);
+    }
+  }
+  pane(fleet, "Machines", true);
+  pane(document.querySelector<HTMLElement>(".map")!, "Topology", false);
+}

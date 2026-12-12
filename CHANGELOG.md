@@ -1,11 +1,26 @@
 # Changelog
 
-All notable consumer-visible changes to sortie-manager are recorded here,
-grouped by impact. The format follows [Keep a Changelog](https://keepachangelog.com/).
-Version numbers follow semantic versioning with pre-1.0 semantics: minor
-releases may contain breaking changes, which are marked **Breaking** below.
+All notable consumer-visible sortie-manager changes follow [Keep a Changelog](https://keepachangelog.com/), grouped by impact. Under pre-1.0 semantic versioning, minor releases may break compatibility. All such changes are marked **Breaking**.
 
 ## [Unreleased]
+
+- Display profile details and resource metrics independently, share simultaneous probes and fetch Paseo status in one SSH call. Preserve keyboard focus when an overview finishes loading.
+- Reuse SSH connections between recurring profile scans and when opening details. Idle collectors stop polling and expire after 45 seconds.
+- Show active AMD GPU utilization, VRAM and temperature through Linux sysfs. Defer host inventory for snapshots and avoid a second full journal scan.
+- Reduce fleet snapshot CPU and traffic by skipping process scans and redundant filesystem and GPU reads. Count each session once in Gauntlet totals.
+- Wrap fleet and machine metrics on narrow screens and enlarge mobile action buttons.
+- Return keyboard focus to the original machine control when leaving details.
+- Place backend labels beside connection nodes and show running and total machine counts in both renderers.
+- Wrap workload metrics on narrow screens, keep worker table headings visible and group Nomad placement fields.
+- Show observed k0s peer paths and filter workers by direct, peer relay, DERP, idle, offline or unknown paths.
+- Condense repository documentation and comments. Require a clarity and completeness review whenever documentation changes.
+- Filter Blender workers by frame reporting and sort by the fraction of each assigned range started.
+- Sort workload tables by resource use and compare average readings across the last 24 completed scans.
+- Fold individual dashboard cards. Pause workload sampling while folded and retain readings when sorting.
+- Preview large machine groups inline and expand them individually without losing the selected machine.
+- Fold Machines and Topology independently. Drag either divider or use arrow keys to resize it. The browser remembers both sizes.
+- Group the fleet by workload, backend, repository or health. Keep connections available separately.
+- Show workload readings for the selected profile, including Blender frame ranges, worker utilization, cluster health and job results.
 
 ## [0.8.0] - 2026-12-12
 
@@ -29,14 +44,7 @@ releases may contain breaking changes, which are marked **Breaking** below.
 - Compare fleet CPU, GPU, memory and filesystem snapshots. Save copy count and attachment in named presets, queue detached launches, and track or cancel queued copies.
 - Persist opt-in SQLite metric history for session and workload comparisons. Route alerts to history and local logs. Show NVIDIA VRAM and temperature alongside utilization.
 
-Add entries here in the same change that ships them; move the section under
-a new version heading at release time, and bump `package.json` in the same
-commit so the manifest, the tag, and this file cannot drift.
-`package.json` `version` is the single source: `SECURITY.md` and
-`docs/THREAT_MODEL.md` name it in prose and must be updated in that same
-release commit (a test fails when they drift). Every commit that changes
-`src/` or `web/` must also change this file in the same commit (enforced by
-`tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
+Add entries with the change they ship. Every commit touching `src/` or `web/` must update this file (`tests/release.test.ts`). Test-, docs- and CI-only commits are exempt. At release, move the section under a new version heading and bump `package.json` `version`, the single source for the manifest, tag and changelog. Update `SECURITY.md` and `docs/THREAT_MODEL.md` in that commit (a test fails when they drift).
 
 ## [0.6.0] - 2026-12-12
 
@@ -49,7 +57,7 @@ release commit (a test fails when they drift). Every commit that changes
 ## [0.5.0] - 2026-12-12
 
 - [Internal] Module-boundary pass: request context leaves the log sink (`src/requestctx.ts`, structural `SortieCounter`, so `log.ts` no longer imports `registry.ts`), capped concurrency leaves process spawning (`src/concurrency.ts` `bounded()`), and desktop socket delivery plus login-page bytes leave the entry file (`src/desktopws.ts` `wsDesktopSend`, `src/loginpage.ts` `LOGIN_PAGE`); `src/server.ts` keeps auth, routing and wiring only. No behavior change.
-- [Internal] Minimalism pass: one shared Prometheus label escaper (`src/promlabel.ts`) for the self-metrics and fleet-page writers, and `age()` computes `since()` once.
+- [Internal] Self-metrics and fleet-page writers share Prometheus label escaping (`src/promlabel.ts`). `age()` computes `since()` once.
 - [Internal] Documentation audit: desktop connector doc now names both branches (bash `/dev/tcp`, else a `python3` socket pump); `src/log.ts` names `enterRequest` (in `src/server.ts`) as the request-context binder, not the removed `runInRequest`; docstrings added for exported APIs that had none (`parseInfo`/`toMetrics`, `routeOf`, `redact`/`redactDeep`, `buildPage`, `parseProbe`, `copyCount`, `PROFILE_NAME` and the profile CRUD functions, `HISTORY`/`warpRow`/`LAMP_COLOR`); `AGENTS.md` module map completed for `src/promlabel.ts` and the desktop connector.
 - [Internal] Test-quality pass: direct pins for `termArgv` (every kind's exact argv, `show`'s 7-40 lowercase-hex window at both boundaries, `components` check/update verbatim), `redactDeep` (nested values and keys), `escLabel` and `cleanLoneSurrogates`; tightened loose assertions (cached-ls replay `kind`/`exitCode`, ssh failure-line count, byte-exact served fonts, journal/scrape probe deltas) and made the `stopAll` desktop test assert the stream process dies, not only the socket closes.
 - [Internal] Agent-rules pass: `AGENTS.md` Layout now names `src/promlabel.ts`, and its login, streaming-cap, CI/validate and changelog claims match the code and the `make` targets.
@@ -530,10 +538,8 @@ release commit (a test fails when they drift). Every commit that changes
 
 ### Security fixes
 
-- Unauthenticated `/metrics` confinement and terminal-credential stripping
-  (see Breaking changes).
-- VNC view-only bypass blocked server-side; hardening headers added;
-  token leak through terminal environments closed.
+- Restricted unauthenticated `/metrics` and stripped terminal credentials to prevent token leaks through terminal environments (see Breaking changes).
+- Blocked the VNC view-only bypass server-side and added hardening headers.
 
 ## [0.3.0] - 2026-12-11
 
@@ -541,10 +547,9 @@ release commit (a test fails when they drift). Every commit that changes
 
 - Machine desktops over VNC (`/ws/desktop`), a desktop wall of view-only
   previews, and Clone (prefills the launch form from a machine).
-- Desktop tab tools: fullscreen, Ctrl+Alt+Del, clipboard send, screenshot.
-  Desktop Reconnect after the stream ends.
-- Commit diff (`git show` from the machine) and kernel log (`dmesg
-  --follow`) terminal tabs.
+- Desktop tab tools include fullscreen, Ctrl+Alt+Del, clipboard send,
+  screenshot and Reconnect after stream end.
+- Terminal tabs for remote commit diffs (`git show`) and kernel logs (`dmesg --follow`).
 - End-process button (SIGTERM) per busiest-process row.
 - Fleet activity strip: lamp changes, arrivals, and departures between
   polls, with toasts, opt-in browser notifications, and a failed count in
@@ -581,8 +586,7 @@ release commit (a test fails when they drift). Every commit that changes
   live `/proc` telemetry, terminals, launch form, gauntlet totals,
   profile panels (gauntlet, k0s, nomad, bench, geekbench, blender, custom
   scripts), component updates, preflight (`sortie doctor`), and prune.
-  No `CHANGELOG.md` shipped with this release; this section was added
-  retrospectively with the 0.4.0 changelog.
+  This release shipped without `CHANGELOG.md`. The 0.4.0 changelog added this section retrospectively.
 - Fleet Prometheus page at `/metrics` merging every running gauntlet's
   loopback metrics, labelled `machine` and `repo`, with live tok/s from
   gauntlet's output-token counter falling back to the 10-minute journal

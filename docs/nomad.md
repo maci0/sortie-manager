@@ -1,6 +1,6 @@
 # Schedule jobs from sortie-manager
 
-Leave `SORTIE_MANAGER_NOMAD` unset for the standard SSH workflow. For an on-demand server, set `SORTIE_NOMAD_IP` to the trusted private IPv4 address on the manager host or use its Tailscale interface. Launch `sortie run -d nomad`. The manager and CLI must share the same user, state directory and Sortie build. Set `managed` to true in the catalog below. Submit and stop call `sortie nomad start` to ensure the local server is available. Viewing status leaves a sleeping server alone. The default idle timeout is ten minutes after all managed sessions, live workers and unfinished jobs clear. Set `SORTIE_NOMAD_IDLE` before the server starts to change it.
+Leave `SORTIE_MANAGER_NOMAD` unset for standard SSH. For an on-demand server, set `SORTIE_NOMAD_IP` to the trusted private IPv4 address on the manager host or use its Tailscale interface. Launch `sortie run -d nomad`. Manager and CLI must share user, state directory and Sortie build. Set `managed` to true in the catalog below. Submit and stop ensure local availability via `sortie nomad start`. Status leaves sleeping servers alone. The server defaults to sleeping ten minutes after all managed sessions, live workers and unfinished jobs clear. Override with `SORTIE_NOMAD_IDLE` before startup.
 
 For an external cluster, omit `managed` and run a Nomad server separately with its HTTP API on trusted loopback. Clients need a private route to the server RPC port. On Linux x86_64 with root or passwordless sudo, join a worker with Sortie.
 

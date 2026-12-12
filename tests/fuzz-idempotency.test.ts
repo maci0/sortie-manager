@@ -1,17 +1,12 @@
 /**
  * Seeded stateful fuzzing for the dedup ledger (`src/idempotency.ts`).
  *
- * The ledger guards side effects money cannot undo lightly (provisioning a
- * machine per launch copy, installing binaries, removing a machine), so its
- * contract is a safety property over arbitrary interleavings, not a handful
- * of hand-picked sequences: within the TTL and cap, one key with one payload
- * runs its effect at most once and replays that result; one key with a
- * different payload never runs and never replays; a rejected run frees its
- * key; a claim refuses duplicates until released or expired, and a stale
- * holder cannot free its successor. The model below is written from that
- * contract, independently of the ledger's internals, and every operation is
- * checked against it after the fact. Set FUZZ_SEED / FUZZ_ITERS to replay or
- * extend; a failing iteration prints its seed and the operation trace.
+ * Model arbitrary interleavings independently and check each operation afterward. Effects
+ * include provisioning per launch copy, installing binaries and removing machines. Within
+ * TTL and cap, each key executes one payload at most once and replays its result. Different
+ * payloads neither run nor replay. Rejection frees the key. Claims block duplicates until
+ * release or expiry. Stale holders cannot release successors. Set FUZZ_SEED / FUZZ_ITERS to
+ * replay or extend. Failures print seed and operation trace.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";

@@ -35,7 +35,7 @@ const INFO_FILTER = [
   'FNR==1{s=FILENAME; sub(".*/","",s); print "@@" s}',
   's=="cpuinfo"&&!/^processor/&&!(/^model name/&&!m++){next}',
   's=="os-release"&&!/^PRETTY_NAME=/{next}',
-  's=="smaps"&&!(/^KernelPageSize/&&!k++){next}',
+  's=="smaps"{if(/^KernelPageSize/){print; exit} next}',
   "{print}",
 ].join(" ");
 /** /proc/<pid>/stat to `pid utime stime starttime rss comm`; comm sits in parentheses and may itself hold spaces and parentheses. */
@@ -49,25 +49,56 @@ const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 
 /** Remote loop; `sortie ssh` runs it in the machine user's login shell, so it stays POSIX. */
-export function collectorScript(intervalS: number): string {
+export function collectorScript(intervalS: number, summary: boolean | "watch" = false): string {
   if (!Number.isInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
+  const sample = `awk '${PROC_FILTER}' "$@" 2>/dev/null;`;
+  // df stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
+  // `-T` (print the type) is GNU-only: BSD/BusyBox df reject it and print
+  // nothing, so fall back to plain `df -k` (no type column; the parser
+  // below detects the missing column from the shifted numeric fields).
+  const df = (path: "" | "/") => `echo @@df; df -kPT ${path} 2>/dev/null || df -kP ${path} 2>/dev/null || df -k ${path} 2>/dev/null;`;
+  const nvidia = 'if [ "$gpu" -eq 1 ]; then if gpu_sample=$(timeout -s KILL 1 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "%s\\n" "$gpu_sample"; fi; fi;';
+  // Shell builtins only. Skip suspended devices so a poll cannot wake an idle GPU.
+  const gpu = [
+    'echo @@gpu;', nvidia,
+    'if [ -d /sys/class/drm ]; then for card in /sys/class/drm/*; do',
+    'case "$card" in *-*) continue;; */card[0-9]*) ;; *) continue;; esac;',
+    'dev=$card/device; [ -r "$dev/gpu_busy_percent" ] || continue;',
+    'if read -r state < "$dev/power/runtime_status" && [ "$state" = suspended ]; then continue; fi;',
+    'read -r busy < "$dev/gpu_busy_percent" || busy=;',
+    'read -r used < "$dev/mem_info_vram_used" || used=;',
+    'read -r total < "$dev/mem_info_vram_total" || total=;',
+    'temp=; if [ -d "$dev/hwmon" ]; then for hw in "$dev"/hwmon/*; do read -r temp < "$hw/temp1_input" && break; done; fi;',
+    'printf "sysfs,%s,%s,%s,%s\\n" "$busy" "$used" "$total" "$temp";',
+    'done 2>/dev/null; fi;',
+  ].join(" ");
+  const tick = `echo @@end; sleep ${intervalS};`;
+  const inputs = (files: string[]) => `set --; for f in ${files.join(" ")}; do [ -r $f ] && set -- "$@" $f; done;`;
+  // Snapshots need only aggregate rates, RAM and capacity. Defer host inventory until detail.
+  const brief = `awk 'FNR==1{s=FILENAME;sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);print "@@" s} s=="stat"&&$1!="cpu"{next} s=="meminfo"&&!/^Mem(Total|Available):/{next} {print}' "$@" 2>/dev/null;`;
   return [
-    // Only files this kernel has: awk stops at an unreadable operand.
-    `echo @@info; set --; for f in ${INFO_FILES.join(" ")}; do [ -r $f ] && set -- "$@" $f; done; awk '${INFO_FILTER}' "$@" 2>/dev/null; echo @@end;`,
+    `read_gpu() { ${gpu} };`,
     'gpu=0; if command -v timeout >/dev/null 2>&1 && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
-    `set --; for f in ${PROC_FILES.join(" ")}; do [ -r $f ] && set -- "$@" $f; done;`,
+    ...(summary ? [
+      inputs(["/proc/uptime", "/proc/loadavg", "/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/diskstats"]),
+      `brief() { ${brief} };`,
+      ...(summary === "watch" ? ["while :; do"] : []),
+      'brief "$@";', tick, 'brief "$@";', df("/"), "read_gpu;",
+      summary === "watch"
+        ? 'echo @@ready; echo @@end; read -r mode || exit 0; [ "$mode" = next ] || break; done;'
+        : tick,
+    ] : []),
+    // Only files this kernel has: awk stops at an unreadable operand.
+    `echo @@info; ${inputs(INFO_FILES)} awk '${INFO_FILTER}' "$@" 2>/dev/null; echo @@end;`,
+    inputs(PROC_FILES),
     "n=0; while :; do",
-    // One awk per sample reads all selected /proc files and emits only lines parseSample uses.
-    `awk '${PROC_FILTER}' "$@" 2>/dev/null;`,
-    // df stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
-    // `-T` (print the type) is GNU-only: BSD/BusyBox df reject it and print
-    // nothing, so fall back to plain `df -k` (no type column; the parser
-    // below detects the missing column from the shifted numeric fields).
-    `if [ $n -lt 2 ] || [ $((n % ${SLOW_EVERY})) -eq 0 ]; then echo @@df; df -kPT 2>/dev/null || df -kP 2>/dev/null || df -k 2>/dev/null;`,
+    sample,
+    `if [ $n -lt 2 ] || [ $((n % ${SLOW_EVERY})) -eq 0 ]; then`,
+    df(""),
     // cat, not awk, opens the stat files: a process that exited after the glob must not end the read.
     `echo @@pids; cat /proc/[0-9]*/stat 2>/dev/null | awk '${PID_FILTER}'; fi;`,
-    'if [ "$gpu" -eq 1 ]; then if gpu_sample=$(timeout -s KILL 1 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "@@gpu\\n%s\\n" "$gpu_sample"; fi; fi;',
-    `n=$((n + 1)); echo @@end; sleep ${intervalS}; done`,
+    "read_gpu;",
+    "n=$((n + 1));", tick, "done",
   ].join(" ");
 }
 
@@ -268,10 +299,15 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     top: prev?.top ?? [],
   };
   for (const line of s.get("gpu") ?? []) {
-    const [pct, used, total, temp] = line.split(",").map((v) => numField(v.trim(), NaN));
+    const sysfs = line.startsWith("sysfs,");
+    const [pct, rawUsed, rawTotal, rawTemp] = (sysfs ? line.slice(6) : line).split(",").map((v) => numField(v.trim(), NaN));
+    const scale = sysfs ? 1048576 : 1;
+    const used = (rawUsed ?? NaN) / scale;
+    const total = (rawTotal ?? NaN) / scale;
+    const temp = (rawTemp ?? NaN) / (sysfs ? 1000 : 1);
     if (pct !== undefined && pct >= 0 && pct <= 100) sample.gpuPct = Math.max(pct, sample.gpuPct ?? 0);
-    if (temp !== undefined && temp >= 0 && temp <= 150) sample.gpuTemperatureC = Math.max(temp, sample.gpuTemperatureC ?? 0);
-    if (used !== undefined && total !== undefined && used >= 0 && used <= total && total > 0 && total <= 1_000_000) {
+    if (temp >= 0 && temp <= 150) sample.gpuTemperatureC = Math.max(temp, sample.gpuTemperatureC ?? 0);
+    if (used >= 0 && used <= total && total > 0 && total <= 1_000_000) {
       sample.gpuMemoryUsedMiB = (sample.gpuMemoryUsedMiB ?? 0) + used;
       sample.gpuMemoryTotalMiB = (sample.gpuMemoryTotalMiB ?? 0) + total;
     }

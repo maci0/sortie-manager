@@ -5,13 +5,9 @@ import { Collector, STALL_TEST_MS, stallMsFor } from "../src/collector.ts";
 import { Registry } from "../src/registry.ts";
 import { componentsScript } from "../src/components.ts";
 
-// Goal: pin the two things Collector's tests otherwise take on trust —
-// that componentsScript runs gauntlet first and still exits with its code even
-// when microagent succeeds (and --check reaches both), and that a Collector
-// delivers parsed info/sample frames to subscribers and stops cleanly.
-// Method: exact-string assertions for the script (its exit-code plumbing is
-// the behaviour), and a fake sortie on disk feeding real @@framed output
-// through the real Collector stream.
+// Check componentsScript literally for gauntlet-first order, its exit code even on
+// microagent success and --check reaching both. A fake sortie executable feeds real @@framed
+// output through Collector to verify parsed info/sample delivery and clean shutdown.
 
 test("componentsScript runs gauntlet first, preserves its exit code, and --check reaches both", () => {
   const id = "20261211-122115";

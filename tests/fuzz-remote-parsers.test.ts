@@ -1,12 +1,10 @@
 /**
  * Seeded structure-aware fuzzing for parsers of remote-machine output.
  *
- * No native JS fuzzer is available in this toolchain (no Jazzer/AFL), so these
- * targets run under the ordinary `bun test`: a deterministic PRNG generates
- * inputs from seed corpora shaped like the committed fixtures (journal lines,
- * probe frames, /proc samples, Prometheus pages), applies byte mutations, and
- * asserts the invariants the browser tier relies on. Set FUZZ_SEED / FUZZ_ITERS
- * to replay or extend a run; a failing iteration prints its seed.
+ * Without a native JS fuzzer (Jazzer/AFL), use `bun test`. A deterministic PRNG generates
+ * inputs from seed corpora matching committed fixtures (journal lines, probe frames, /proc
+ * samples, Prometheus pages), mutates bytes and checks browser invariants. Set FUZZ_SEED /
+ * FUZZ_ITERS to replay or extend. Failures print the seed.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";

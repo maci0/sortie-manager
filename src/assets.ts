@@ -19,13 +19,10 @@ export type AssetCache = Map<string, Encoded>;
 const COMPRESS_MIN_BYTES = 1024;
 
 /**
- * Content hash for the ETag, so a changed file revalidates instead of serving stale bytes.
- * Memoised by buffer identity: the server hands the same `Uint8Array` back on every request
- * for one asset, so this WeakMap turns a per-request SHA-256 over up to ~1 MB (measured
- * ~1.6 ms for the largest chunk) into one hash per distinct bytes object. Weak keys: a
- * dropped asset's tag goes with it, never pinned for the process life. A different buffer
- * with equal bytes hashes again and yields the same tag, so identity-memoisation can
- * never serve one payload's tag for another's.
+ * Content ETags force revalidation on change. The server reuses each asset’s Uint8Array, so
+ * a WeakMap hashes each buffer once instead of per request (SHA-256 over up to ~1 MB,
+ * measured ~1.6 ms for the largest chunk). Dropping the asset releases its tag. Equal bytes
+ * in another buffer hash independently to the same tag.
  */
 const etagMemo = new WeakMap<Uint8Array, string>();
 function etagOf(bytes: Uint8Array): string {

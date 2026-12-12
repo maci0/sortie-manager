@@ -13,20 +13,17 @@ import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Met
 import { lastLines, tailChars } from "./text.ts";
 
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. */
-export type StatsData = { kind: "stats"; id: string };
+export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch" };
 
 const STATS_RETRY_MS = 5_000;
 const STDERR_KEEP = 2048;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
 /**
- * Production stall bound, derived from the configured sample interval: a healthy
- * stream samples every `intervalS` (up to the 60 s config max), needs two samples
- * for a measured rate, and its first pass may be slow, so a fixed 60 s bound raced
- * the second sample at interval 60 and killed healthy streams. Two intervals plus
- * 30 s headroom keeps the bound above the sample period at every config value. A
- * stream with no parsed sample for this long is hung (ssh accepted the channel,
- * the remote loop wedged), not slow: kill it so the exited path reports `down`
- * and retries instead of leaving the pane on "opening…" forever.
+ * A healthy stream samples every intervalS (max 60 s). Rates need two samples and startup
+ * may lag, so a fixed 60 s timeout killed healthy streams racing their second sample. Allow
+ * two intervals plus 30 s headroom. With no parsed sample by then, kill the hung stream (SSH
+ * connected but remote loop wedged) so the exit path reports `down` and retries instead of
+ * hanging on "opening…".
  */
 export function stallMsFor(intervalS: number): number {
   return Math.max(60_000, 2 * intervalS * 1000 + 30_000);
@@ -39,7 +36,7 @@ export const STALL_TEST_MS = 250;
  * optional close for a socket dropped after a send failure — without it a dead
  * socket whose close event never arrives stays subscribed (and counted live)
  * for the collector's life, pinning its fd past the peer's departure. */
-export type StatsSubscriber = { send(s: string): void; close?: () => void };
+export type StatsSubscriber = { send?(s: string): void; close?: () => void };
 
 /** All browsers watching a machine share one `sortie ssh` telemetry stream. */
 export class Collector {
@@ -47,13 +44,15 @@ export class Collector {
   info: Info | null = null;
   last: Metrics | null = null;
   private prev: Sample | null = null;
-  private proc: Subprocess<"ignore", "pipe", "pipe"> | null = null;
+  private proc: Subprocess<"ignore" | "pipe", "pipe", "pipe"> | null = null;
   private retry: Timer | null = null;
   /** Stall watchdog for `this.proc`: armed on spawn, re-armed on each parsed sample, cleared on stop/exit. */
   private stall: Timer | null = null;
   /** Which stream's watchdog `this.stall` is: a superseded stream's exit path must not clear (or fire through) its successor's timer. */
-  private stallProc: Subprocess<"ignore", "pipe", "pipe"> | null = null;
+  private stallProc: Subprocess<"ignore" | "pipe", "pipe", "pipe"> | null = null;
   private stopped = false;
+  private interactive = false;
+  waiting = false;
   // Consecutive failures since the stream last went healthy, so a flapping machine reads as
   // attempt N in the log instead of N identical "telemetry stream ended" lines. The first
   // failure logs at warn; repeats at debug (the metrics counter still counts every exit).
@@ -96,11 +95,11 @@ export class Collector {
   }
 
   private send(msg: unknown) {
-    const s = JSON.stringify(msg);
+    let s: string | undefined;
     let dropped = false;
     for (const ws of [...this.subs]) {
       try {
-        ws.send(s);
+        ws.send?.(s ??= JSON.stringify(msg));
       } catch (e) {
         // Named, not silent: a persistently failing send is a dead socket the
         // close event never delivered, and the operator needs its cause here
@@ -121,7 +120,23 @@ export class Collector {
     if (dropped && this.subs.size === 0 && this.proc) this.stop();
   }
 
-  start(): void {
+  /** Recurring snapshots block on shell input between requests. Detail permanently leaves that loop. */
+  resume(detail: boolean): void {
+    if (!this.interactive || !this.proc || (!detail && !this.waiting)) return;
+    if (this.waiting) this.prev = this.last = null;
+    this.waiting = false;
+    if (detail) this.interactive = false;
+    const proc = this.proc;
+    try {
+      proc.stdin!.write(detail ? "detail\n" : "next\n");
+      const flushed = proc.stdin!.flush();
+      if (typeof flushed !== "number") void flushed.catch(() => { if (this.proc === proc) killGroup(proc); });
+    } catch {
+      killGroup(proc);
+    }
+  }
+
+  start(summary: StatsData["summary"] = false): void {
     // One live stream per machine: a retry must not overlap a running proc, or two
     // readers race on prev/info/last and the orphaned proc is never tracked or killed.
     if (this.proc) return;
@@ -130,11 +145,13 @@ export class Collector {
       this.retry = null;
     }
     this.stopped = false;
+    this.interactive = summary === "watch";
+    this.waiting = false;
     this.takeSlot();
-    let proc: Subprocess<"ignore", "pipe", "pipe">;
+    let proc: Subprocess<"ignore" | "pipe", "pipe", "pipe">;
     try {
-      proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS)], {
-        stdin: "ignore",
+      proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS, summary)], {
+        stdin: this.interactive ? "pipe" : "ignore",
         stdout: "pipe",
         stderr: "pipe",
         ...GROUP_SPAWN,
@@ -216,6 +233,7 @@ export class Collector {
             if (!sample) continue;
             armStall();
             this.failures = 0;
+            this.waiting = this.interactive && f.has("ready");
             this.last = toMetrics(sample, this.prev);
             this.prev = sample;
             this.observe?.(this.last);
@@ -246,7 +264,7 @@ export class Collector {
       // Only the stream that still owns the collector may schedule the retry; a superseded
       // one must not clear the current proc. The dead proc is detached before the wait so
       // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
-      if (this.proc === proc) this.proc = null;
+      if (this.proc === proc) { this.proc = null; this.waiting = false; }
       else return;
       const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
       // The stream is down: drop its readings before `down` (and before the retry's
@@ -273,6 +291,7 @@ export class Collector {
 
   stop(): void {
     this.stopped = true;
+    this.waiting = false;
     // A stopped stream has no fresh state to replay: clearing here means a later watcher
     // on this collector (parked in the map after a send()-stop) cannot be replayed stale
     // info if its restart's spawn throws before `start` clears.

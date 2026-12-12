@@ -34,19 +34,13 @@ export interface DesktopWs {
 export const DESKTOP_STALL_MS = 30_000;
 
 /**
- * One desktop frame onto its socket, with backpressure: Bun's `sendBinary` returns
- * the queued byte count, or -1 once its send buffer is full (the frame is dropped by
- * the transport, never queued). Dropping here would silently discard every frame past
- * the buffer while the read loop keeps pulling from the VNC pipe, so a slow or dead
- * thumbnail reader pins unbounded loss behind a socket that reads as healthy.
- * Pausing stops the producer at the pipe (kernel backpressure on the child), `drain`
- * resumes it, and the stall timer bounds a reader that never drains at all — torn
- * down instead of holding a streaming slot and its fds forever. Waiters park in a
- * FIFO queue on the socket's `ws.data` (`d.resumeDesktop`): a second stalled send
- * must never overwrite the first waiter's slot, or the drain would release only the
- * newest send and the earlier one would hang until its stall timer tore down a
- * healthy stream. `drain` releases every parked waiter; `close` does the same, so
- * no dangling resolve (or live stall timer) survives a socket close.
+ * Bun’s `sendBinary` returns queued bytes or -1 when full (transport drops the frame).
+ * Continuing to read VNC would silently lose unbounded frames on a slow or dead socket that
+ * appears healthy. Pause reads to backpressure the child through the kernel pipe. A stall
+ * timer tears down non-draining readers to free stream slots and descriptors. Queue waiters
+ * FIFO in `ws.data` (`d.resumeDesktop`). Overwriting a waiter would strand it until its
+ * timer killed a healthy stream. Both `drain` and `close` release all waiters so no pending
+ * resolves or timers survive closure.
  */
 export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => void): Promise<void> {
   const d = ws.data;

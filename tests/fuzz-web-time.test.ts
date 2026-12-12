@@ -1,18 +1,12 @@
 /**
  * Seeded differential fuzzing for the browser time twin (`web/time.ts`).
  *
- * `src/time.ts` `parseInstantMs` is fuzzed in fuzz-remote-parsers.test.ts;
- * the browser copy must agree with it on every stamp (the journal ages on
- * whichever side parses it, so a divergence is a wrong age, not a crash).
- * `ServerClock` is the unanchored half of that copy: it anchors remote ages
- * to a reply's HTTP `Date` header plus monotonic elapsed, and its inputs
- * (header value, monotonic readings, wall readings) are the hostile ones —
- * a skewed or stepped browser clock must never move an age backwards or
- * poison it with a non-finite sum. The overflow edge is pinned: anchoring
- * near 1e308 must fall back, never yield `Infinity`, and a finite sum past
- * the last instant a `Date` can hold (±8.64e15 ms) falls back the same way.
- * Set FUZZ_SEED /
- * FUZZ_ITERS to replay or extend; a failing iteration prints its seed.
+ * Match `src/time.ts` `parseInstantMs` (fuzz-remote-parsers.test.ts) on every browser
+ * timestamp to avoid divergent journal ages. `ServerClock` anchors ages to HTTP `Date` plus
+ * monotonic elapsed time. Treat headers, monotonic and wall readings as hostile. Browser
+ * skew or clock steps must never reverse ages or yield non-finite sums. Fall back on
+ * overflow near 1e308 (never `Infinity`) and finite sums outside `Date` range (±8.64e15 ms).
+ * Set FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print the seed.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";

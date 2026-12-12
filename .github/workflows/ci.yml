@@ -7,19 +7,16 @@ on:
 permissions:
   contents: read
 
-# One run per ref: a superseded push cancels instead of racing the same
-# branch to completion (PR runs key on the PR head ref).
+# One run per ref (PR head ref for PRs). Cancel superseded pushes.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
-    # README claims Linux or macOS server hosts; test both, or the claim is untested.
-    # Pin both runner releases, not the floating latest labels: a floating label
-    # moves OS majors (ubuntu-latest to the next LTS, macos-latest 15 to 26 in
-    # 2026) under the gate without a commit here. Pin ubuntu-24.04 and macos-26
-    # (the arm64 image macos-latest currently resolves to), bump deliberately.
+    # Test both README server hosts. Pin ubuntu-24.04 and macos-26 (currently macos-latest
+    # arm64). Bump deliberately. Floating labels change OS majors without a commit
+    # (ubuntu-latest to the next LTS, macos-latest from 15 to 26 in 2026).
     strategy:
       fail-fast: false
       matrix:
@@ -30,13 +27,11 @@ jobs:
           - os: macos-26
             runs-on: macos-26
     runs-on: ${{ matrix.runs-on }}
-    # No tests run past this: a wedged step fails in minutes, not at the
-    # 6-hour platform default.
+    # Fail stalled steps in minutes instead of the platform default of 6 hours.
     timeout-minutes: 15
     steps:
-      # contents:read above already limits the token, but do not persist it
-      # in the checkout: later steps download and run third-party code
-      # (vnu.jar) in this job, which must not inherit a usable credential.
+      # Even with contents:read, keep the checkout token out of reach of later third-party
+      # code (vnu.jar).
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -46,16 +41,12 @@ jobs:
       - name: Install shellcheck
         if: runner.os != 'Windows'
         timeout-minutes: 5
-        # One pinned 0.10.0 tarball on both legs, sha256-checked like
-        # vnu.jar below: the old Linux leg pinned the noble apt build
-        # (0.10.0-2, gone once its pocket rotates) and the macOS leg floated
-        # on Homebrew, so the two legs linted different shellcheck versions
-        # and either could break or drift with no commit here. Bump the
-        # version and both hashes together.
+        # Pin shellcheck 0.10.0 tarballs by sha256 on both legs, like vnu.jar. Noble apt
+        # 0.10.0-2 disappears on pocket rotation and Homebrew floats, risking mismatched
+        # versions or failures without a commit. Bump version and both hashes together.
         env:
-          # Architecture follows the runner, not the OS: macos-26 is arm64 today, but a
-          # deliberate bump to an Intel image must not silently fetch the arm64 tarball
-          # (exec format error) — fail the fetch instead. runner.arch is AMD64/ARM64.
+          # Use runner.arch (AMD64/ARM64). If macos-26 (arm64) changes to Intel, fail the
+          # fetch rather than run an arm64 binary (exec format error).
           SHELLCHECK_ARCH: ${{ runner.os == 'Linux' && 'x86_64' || runner.arch == 'ARM64' && 'aarch64' || '' }}
           SHELLCHECK_HOSTOS: ${{ runner.os == 'Linux' && 'linux' || 'darwin' }}
           SHELLCHECK_SHA256: ${{ runner.os == 'Linux' && '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87' || 'bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81' }}
@@ -71,9 +62,8 @@ jobs:
           shellcheck --version
       - name: Install vnu.jar
         timeout-minutes: 5
-        # One fetch everywhere: Makefile fetch-vnu owns the URL, retries and
-        # sha256 pin (vnu publishes only a floating `latest` release); CI just
-        # points VNU_JAR at $RUNNER_TEMP and exports it for later steps.
+        # Makefile fetch-vnu owns URL, retries and sha256 for VNU’s floating `latest`. CI
+        # exports VNU_JAR under $RUNNER_TEMP for later steps.
         run: |
           export VNU_JAR="$RUNNER_TEMP/vnu.jar"
           make fetch-vnu
@@ -81,26 +71,22 @@ jobs:
       - uses: actions/setup-java@6a0805fcefea3d4657a47ac4c165951e33482018 # v4.2.2
         with:
           distribution: temurin
-          # Full patch pin, not the floating major "21": setup-java resolves a
-          # major-only pin to whatever 21.x patch is newest at run time, so the
-          # VNU gate's JVM drifts between runs (and from the local JRE) with no
-          # commit here. Bump deliberately, like the runner labels above.
-          # Adoptium semver spelling: a pin with build metadata must equal the
-          # release exactly (setup-java compareBuild), so "21.0.5+11" never matches.
+          # Pin the patch and bump deliberately like runner labels. "21" selects the latest
+          # 21.x at runtime, risking VNU drift across runs and from local JREs. Use Adoptium
+          # semver spelling. setup-java compareBuild requires exact release metadata, so
+          # "21.0.5+11" never matches.
           java-version: "21.0.5+11.0.LTS"
-      # Bun's global install cache, keyed on the lockfile: a cold
-      # `bun install` re-downloads every tarball on every run; the frozen
-      # lockfile is the exact input, so a lockfile change misses once and
-      # re-saves. setup-bun above already restored the bun binary itself.
+      # Key Bun’s global install cache on the frozen lockfile. Cold `bun install` downloads
+      # all tarballs. Each lockfile change misses once and saves again. setup-bun already
+      # restored Bun.
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
-      # Gates run through make (check-bun/check-deps/check-vnu), the same
-      # entry points a clean local clone uses, so CI cannot drift from
-      # `make verify` by skipping a prerequisite the make targets enforce.
+      # Use make so CI enforces the same check-bun/check-deps/check-vnu prerequisites as
+      # local `make verify` on a clean clone.
       - run: make install
       - run: make check
       - run: make validate

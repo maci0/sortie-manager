@@ -494,3 +494,13 @@ test("GPU memory sums valid devices and temperature uses the hottest reading", (
     gpuPct: 40, gpuMemoryUsedMiB: 300, gpuMemoryTotalMiB: 800, gpuTemperatureC: 79,
   });
 });
+
+test("DRM sysfs and NVIDIA readings combine with matching units and preserve missing data", () => {
+  const gpu = (rows: string) => parseSample(splitFrames(first.replace("@@end", "@@gpu\n" + rows + "\n@@end")).frames[0]!, null, null)!;
+  expect(gpu("sysfs,42,1572864,4194304,56500\n12,1,2,50")).toMatchObject({
+    gpuPct: 42, gpuMemoryUsedMiB: 2.5, gpuMemoryTotalMiB: 6, gpuTemperatureC: 56.5,
+  });
+  expect(gpu("sysfs,,12,,")).toMatchObject({
+    gpuPct: null, gpuMemoryUsedMiB: null, gpuMemoryTotalMiB: null, gpuTemperatureC: null,
+  });
+});

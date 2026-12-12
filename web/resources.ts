@@ -24,7 +24,7 @@ const markup = `<dialog id="resources" aria-labelledby="resources-title">
 </dialog>`;
 
 type Machine = { id: string; name: string; machine: string };
-type Measure = { cpu: number | null; gpu: number | null; memory: number | null; disk: number | null; read: number | null; write: number | null; receive: number | null; send: number | null };
+export type Measure = { cpu: number | null; gpu: number | null; memory: number | null; disk: number | null; read: number | null; write: number | null; receive: number | null; send: number | null };
 export type ResourceRow = Machine & Measure;
 export type ResourceSort = keyof ResourceRow;
 
@@ -55,11 +55,13 @@ export function sortResources(rows: ResourceRow[], field: ResourceSort, ascendin
   });
 }
 
-function sampleMachine(id: string, timeout: number, signal: AbortSignal): Promise<Measure> {
+export type Snapshot = Measure & { vram?: number; temperature?: number };
+
+export function sampleMachine(id: string, timeout: number, signal: AbortSignal, recurring = false): Promise<Snapshot> {
   if (signal.aborted) return Promise.resolve(empty);
   return new Promise((resolve) => {
-    const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}`);
-    let sample = empty;
+    const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}&summary=${recurring ? "watch" : "1"}`);
+    let sample: Snapshot = empty;
     let count = 0;
     const finish = () => {
       clearTimeout(timer);
@@ -80,7 +82,11 @@ function sampleMachine(id: string, timeout: number, signal: AbortSignal): Promis
         const frame = JSON.parse(String(event.data)) as { t?: string; m?: unknown } | null;
         if (frame?.t === "down") finish();
         if (frame?.t !== "m") return;
-        sample = resourceSample(frame.m);
+        const m = frame.m as { gpuMemoryUsedMiB?: number; gpuMemoryTotalMiB?: number; gpuTemperatureC?: number } | undefined;
+        sample = { ...resourceSample(m) };
+        const used = m?.gpuMemoryUsedMiB, total = m?.gpuMemoryTotalMiB;
+        if (typeof used === "number" && typeof total === "number" && total > 0 && used >= 0 && used <= total) sample.vram = 100 * used / total;
+        if (typeof m?.gpuTemperatureC === "number" && Number.isFinite(m.gpuTemperatureC)) sample.temperature = m.gpuTemperatureC;
         if (++count >= 2 || (sample.cpu !== null && sample.read !== null && sample.write !== null && sample.receive !== null && sample.send !== null)) finish();
       } catch {
         // Ignore malformed frames until the bounded sample window closes.
@@ -89,7 +95,7 @@ function sampleMachine(id: string, timeout: number, signal: AbortSignal): Promis
   });
 }
 
-function formatRate(value: number | null): string {
+export function formatRate(value: number | null): string {
   if (value === null) return "n/a";
   const units = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
   let index = 0;

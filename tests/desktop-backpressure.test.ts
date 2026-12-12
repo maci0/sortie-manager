@@ -89,9 +89,8 @@ test("wsDesktopSend tears down on stall only once, and a late drain is a no-op",
 });
 
 test("wsDesktopSend parks concurrent stalled sends in a queue a drain releases together", async () => {
-  // The bug: a second stalled send overwrote the single resumeDesktop slot, so the
-  // drain released only the newest waiter and the first hung until its stall timer
-  // tore down a healthy stream.
+  // Overwriting resumeDesktop on a second stall let drain wake only the newest waiter. The
+  // first then timed out and killed a healthy stream.
   const ws = fakeWs(() => -1);
   let stalls = 0;
   const first = wsDesktopSend(ws, new Uint8Array([1]), () => { stalls++; });

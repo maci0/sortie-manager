@@ -192,6 +192,7 @@ test("k0s: tailscale peers show their path, a peer relay ahead of a direct addre
   expect(card(`@@processes\n@@kubelet\nok\n@@datadir\n@@tailscale\n${status}\n@@exit\n@@result\n@@runlog\n@@end\n`)).toEqual({
     kind: "kv",
     title: "Tailscale paths",
+    paths: ["Direct", "DERP", "Offline", "Idle", "Peer relay"],
     rows: [["control", "direct 198.51.100.7:41641"], ["fallback", "DERP nyc"], ["gone", "offline"], ["quiet", "idle, home DERP iad"], ["worker-d", "peer relay 203.0.113.40:40000:vni:7"]],
   });
   expect(card("@@processes\n@@kubelet\nok\n@@datadir\n@@tailscale\n@@exit\n@@result\n@@runlog\n@@end\n")).toBeUndefined(); // no tailscaled: no card

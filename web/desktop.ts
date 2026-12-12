@@ -20,8 +20,9 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   note.textContent = "Connecting…";
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
-  // A thumbnail is a silent preview: its tile button names it, and the stream carries no text alternative.
-  // The full pane holds noVNC's keyboard-operable canvas, so it is a labelled group, never role=img (WCAG 4.1.2).
+  // The tile button names the silent thumbnail preview. Its stream has no text alternative.
+  // The full pane contains noVNC’s keyboard-operable canvas and must be a labelled group,
+  // never role=img (WCAG 4.1.2).
   if (thumbnail) {
     screen.setAttribute("aria-hidden", "true");
     screen.tabIndex = -1;

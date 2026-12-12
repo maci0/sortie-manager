@@ -1,17 +1,13 @@
 /**
- * The fragment login page (`/login#<token>`): presentation only. Auth, routing
- * and the relaxed CSP headers stay in `src/server.ts` (`loginHeaders`); this
- * module owns the page bytes so the entry file carries no inline HTML/CSS/JS.
- */
-/**
- * Fragment login page: the printed link is `/login#<token>`. Fragments are never sent to a
- * server, logged, or put in a Referer, so the credential stays out of every sink the query
- * form hit. The page reads the fragment, clears it from the address bar, and posts the token
- * to `/login`, which sets the cookie and redirects to `/`. No inline script in the app bundle
- * sense: this page's own CSP still allows only same-origin scripts, and the script here is
- * inline, so the page carries a nonce-free `script-src 'self'` would block it — hence the
- * relaxed policy on this page only (`script-src 'unsafe-inline'`, still `default-src 'none'`,
- * no framing, no objects). The script touches only `location.hash` and one same-origin fetch.
+ * Keep page bytes here so `src/server.ts` contains no inline HTML/CSS/JS.
+ * Auth, routing and relaxed CSP headers (`loginHeaders`) stay there.
+ *
+ * The printed `/login#<token>` keeps the credential out of requests for the page, logs and
+ * Referer headers, unlike query login. The inline script reads `location.hash`, clears the
+ * fragment and posts the token in one same-origin fetch to `/login`, which sets the cookie
+ * and redirects to `/`. Nonce-free `script-src 'self'` would block it. Only this page allows
+ * `script-src 'unsafe-inline'`, retaining `default-src 'none'` and bans on framing and
+ * objects.
  */
 export const LOGIN_PAGE = `<!doctype html>
 <html lang="en">

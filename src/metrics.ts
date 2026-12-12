@@ -27,7 +27,8 @@ const SCRAPE_TIMEOUT_S = 5;
  */
 export function scrapeScript(id: string): string {
   if (!SESSION_ID.test(id)) throw new Error("invalid session id");
-  return `p=$(sed -n "s/^OTEL_EXPORTER_PROMETHEUS_PORT=//p" ~/.sortie/${id}/env 2>/dev/null | tail -n 1 | tr -d " \\t"); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; if command -v curl >/dev/null 2>&1; then exec curl -fsS --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi`;
+  // Keep the last setting in sed's hold space, including an empty override.
+  return `p=$(sed -n -e '/^OTEL_EXPORTER_PROMETHEUS_PORT=/{' -e 's/^[^=]*=//' -e 's/[[:blank:]]//g' -e h -e '}' -e '$ {' -e x -e p -e '}' ~/.sortie/${id}/env 2>/dev/null); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; if command -v curl >/dev/null 2>&1; then exec curl -fsS --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp) || exit 1; trap 'rm -f "$f"' EXIT; wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi`;
 }
 
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);

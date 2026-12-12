@@ -93,6 +93,14 @@
     </div>
     <div class="map-head">
       <h2 id="map-title">Fleet topology</h2>
+      <select id="map-view" aria-label="Topology view">
+        <option value="auto">Automatic</option>
+        <option value="profile">Workloads</option>
+        <option value="backend">Backends</option>
+        <option value="repo">Repositories</option>
+        <option value="state">Health</option>
+        <option value="links">Connections</option>
+      </select>
       <fieldset class="render-mode">
         <legend>Graphics</legend>
         <label title="3D map and charts; falls back to plain if unavailable"><input type="radio" name="render" value="auto"> Full</label>
@@ -100,7 +108,8 @@
         <output id="renderer" class="renderer"></output>
       </fieldset>
     </div>
-    <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Home and End for the first and last, Enter or Space to select, Escape to clear the marked machine. Every machine is also in the fleet list." aria-describedby="topo-live"></div>
+    <div id="lanes" class="topology" role="group" aria-label="Machine groups"></div>
+    <div hidden id="topology" class="topology" role="group" tabindex="0" aria-label="Connections. Arrows to move, Home and End to jump, Enter or Space to select, Escape to clear." aria-describedby="topo-live"></div>
     <p class="topo-tip" id="topo-tip" hidden></p>
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
   </section>

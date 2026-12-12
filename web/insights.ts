@@ -1,8 +1,10 @@
-import { profilePanel } from "./profile-views.ts";
+import { disclosure as dashCard } from "./disclosure.ts";
+export { stopSampling } from "./profile-views.ts";
+import { profilePanel, type Sampling } from "./profile-views.ts";
 import type { Item, Run } from "./app.ts";
 import { lampOf, LAMP_COLOR } from "./viz/model.ts";
 import { el, svg } from "./dom.ts";
-import { breakdown, head, dashCard, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
+import { breakdown, head, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
 import { parseInstantMs } from "./time.ts";
 
 type Session = { machine: string; created: string; profile: string };
@@ -156,7 +158,7 @@ function insights(view: string, items: Session[], now: number, duration: (second
   return host;
 }
 
-type Context = {
+type Context = Sampling & {
   view: string;
   now: number;
   duration: (s: number) => string;
@@ -191,7 +193,7 @@ export function overview(items: Item[], ctx: Context): HTMLElement[] {
   const fastest = items.filter((i) => tokRate(i.id) !== null).sort(sorters.rate);
   const oldest = [...items].sort(sorters.oldest);
   return [
-    ...(view ? profilePanel(view, items, runs, select) : []),
+    ...(view ? profilePanel(view, items, runs, select, ctx) : []),
     insights(view, items, now, duration, view ? setFilter : changeView),
     ...(attention.length ? [machineCard("Needs attention", attention, (i) => i.machine, "")] : []),
     breakdownCard(setFilter, "Backends", breakdown(items, hubOf), (k) => k.split(" ").pop() ?? k),

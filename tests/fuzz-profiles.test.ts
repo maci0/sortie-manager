@@ -1,17 +1,13 @@
 /**
  * Seeded structure-aware fuzzing for the custom-profile boundary (`src/profiles.ts`).
  *
- * `PUT /api/profiles/:name` turns browser JSON into a file on disk that sortie
- * later executes on remote machines, and `GET /api/profiles` reads the whole
- * directory back. Two invariants matter beyond "does not throw":
- *  - a rejected save writes nothing (no file, no tmp leftover, nothing outside
- *    the profiles dir), and an accepted save round-trips byte-for-byte through
- *    `listProfiles` (what was validated is what sortie runs);
- *  - `listProfiles` survives a directory holding whatever else landed there
- *    (foreign files, subdirectories, symlinks, oversized or non-UTF-8 scripts):
- *    it returns only regular in-cap UTF-8 scripts with valid names, promptly.
- * Set FUZZ_SEED / FUZZ_ITERS to replay or extend; a failing iteration prints
- * its seed.
+ * `PUT /api/profiles/:name` saves browser JSON as a script sortie executes remotely.
+ * Rejection must write nothing, even temporary files or paths outside the profiles
+ * directory. Accepted bytes must round-trip exactly through `listProfiles`.
+ * `GET /api/profiles` reads the directory. Despite foreign files, subdirectories, symlinks,
+ * oversized or non-UTF-8 scripts, `listProfiles` must promptly return only regular, in-cap
+ * UTF-8 scripts with valid names. Set FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures
+ * print the seed.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";

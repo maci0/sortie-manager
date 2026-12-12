@@ -1,10 +1,8 @@
 /**
- * Runs `run` for 0..count-1, at most `parallel` at once; results keep index order.
- * On the first failure no new item starts and running items settle before that
- * failure throws, so no item is still launching after the caller has been told
- * the batch failed. The concurrency primitive both launch copies and probe
- * fan-out share; a leaf module (no process spawning) so pure-batch callers
- * need not import `spawn.ts`.
+ * Run `run` for 0..count-1 with at most `parallel` active. Return results in index order. On
+ * first failure stop scheduling, await all running items, then throw that failure. Launch
+ * copies and probe fan-out share this leaf so pure batches need no process spawning or
+ * `spawn.ts` import.
  */
 export async function bounded<T>(count: number, parallel: number, run: (i: number) => Promise<T>): Promise<T[]> {
   // A count or parallelism that is not a positive integer could never settle or would run unbounded:

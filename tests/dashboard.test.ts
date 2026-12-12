@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { sessionAges } from "../web/insights.ts";
-import { profileFocus } from "../web/profile-views.ts";
+import { compareReading, profileFocus, renderTotals } from "../web/profile-views.ts";
 import { breakdown, head, natural, compareCreated } from "../web/dashboard.ts";
 
 const fleet = [
@@ -26,8 +26,8 @@ test("head keeps the first rows and counts what it left out", () => {
   const rows = breakdown(fleet, (i) => i.backend);
   expect(head(rows, 1)).toEqual({ shown: [rows[0]!], restGroups: 2, restMachines: 3 });
   expect(head(rows, 9)).toEqual({ shown: rows, restGroups: 0, restMachines: 0 });
-  // Boundaries a caller passing the dashboard row cap (DASH_ROWS) can hit on an empty fleet:
-  // keeping 0 rows reports every group as rest, and a negative keep must not slice from the end.
+  // Empty-fleet DASH_ROWS boundaries. Keeping 0 rows puts every group in rest. Negative keep
+  // must never slice from the end.
   expect(head(rows, 0)).toEqual({ shown: [], restGroups: 3, restMachines: 6 });
   expect(head(rows, -1)).toEqual({ shown: [], restGroups: 3, restMachines: 6 });
   expect(head([], 6)).toEqual({ shown: [], restGroups: 0, restMachines: 0 });
@@ -61,4 +61,17 @@ test("profile views cover the launch catalog and arbitrary script names", () => 
   const names = "shell devcontainer code-server jupyter gauntlet paseo docker buildkit playwright postgres redis ollama vllm ray ghrunner blender nomad k0s bench geekbench custom".split(" ");
   expect(new Set(names.map((name) => profileFocus(name).title)).size).toBe(names.length);
   expect(profileFocus("__proto__")).toEqual(profileFocus("custom"));
+});
+
+test("render farm sums reported worker ranges and rejects invalid counts", () => {
+  const frame = { kind: "progress", title: "Render", label: "frame 14 of 10..19", done: 5, total: 10 } as const;
+  expect(renderTotals([])).toBeNull();
+  expect(renderTotals([frame, { ...frame, done: 0 }])).toEqual({ started: 5, total: 20 });
+  expect(renderTotals([{ ...frame, done: 11 }])).toBeNull();
+});
+
+test("workload metric sorting keeps zero and puts missing samples last in both directions", () => {
+  const data = [null, 0, 77, 23, null];
+  expect(data.toSorted((a, b) => compareReading(a, b, false))).toEqual([77, 23, 0, null, null]);
+  expect(data.toSorted((a, b) => compareReading(a, b, true))).toEqual([0, 23, 77, null, null]);
 });

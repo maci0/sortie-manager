@@ -1,6 +1,6 @@
 # Machine telemetry
 
-Select a machine to open its telemetry stream. The live scope shows CPU busy and I/O wait, memory used, disk read/write, network receive/send and the busiest GPU. The GPU row also shows video memory and the hottest reported temperature. GPU readings use NVIDIA's `nvidia-smi` with a one-second `timeout` where both are available. Unsupported hardware, failed reads and unmeasured values appear as `n/a`.
+Select a machine to stream telemetry. The live scope shows CPU busy and I/O wait, memory used, disk read/write, network receive/send and the busiest GPU. The GPU row adds video memory and the hottest reported temperature. Where both tools are available, GPU readings use NVIDIA’s `nvidia-smi` with a one-second `timeout`. On Linux, the collector reads active DRM cards that expose `gpu_busy_percent` directly through sysfs, including AMD utilization, VRAM and temperature where available. It skips suspended cards. Unsupported hardware, failed reads and unmeasured values show as `n/a`.
 
 On unified-memory GPUs such as NVIDIA GB10, `nvidia-smi` can report `[N/A]` for both VRAM fields. The GPU row still shows measured utilization and temperature alongside `VRAM n/a`. The VRAM chart and persistent history leave a gap when no GPU reports a valid memory pair. System RAM and per-process GPU memory are never used to estimate VRAM.
 
@@ -9,3 +9,11 @@ The detail pane shows sample averages over the last 150 chart slots and the dura
 The selected machine raises toasts for full filesystems, memory pressure, new OOM kills and telemetry disconnects. One disconnect toast covers an outage until a fresh sample arrives. An SSH loss is retried by the collector. If the WebSocket itself closes, select the machine again to reopen it.
 
 Enable [persistent metric history](metric-history.md) to compare sessions, inspect sampled workloads, or route alerts while the browser is closed.
+
+## Snapshot cost
+
+Resource scans request `summary=1` and close after two samples. On a fresh stream without history, both frames read kernel counters for rates. Only the second queries the root filesystem and available GPUs. Host inventory, per-core counters and process scans wait for a detail subscriber. A viewer still connected after that gets the regular detailed loop, including process CPU after two more readings. Existing streams continue unchanged.
+
+Recurring profile scans request `summary=watch`. After two samples the remote shell waits for input without polling. The next scan starts a fresh rate window, and opening details switches the same SSH connection to continuous sampling. The manager retains up to 32 idle connections for 45 seconds and closes them sooner if an active stream needs a slot. Closing a one-time resource scan leaves no new idle connection.
+
+Run `bun tests/bench-collector.ts` on Linux to compare median shell CPU time and stdout bytes over 11 pairs of two-frame reads. The benchmark removes idle sleeps and excludes SSH transport and browser work.

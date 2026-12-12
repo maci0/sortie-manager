@@ -168,9 +168,8 @@ test("bounded refuses a count or parallelism that could never settle", async () 
 });
 
 test("launchCopies stamps the caller's rid on every failed-copy line", async () => {
-  // Self-contained: this test creates its own failing binary (it previously read
-  // fail-sortie created by an earlier test, so `-t "stamps"` alone on a clean
-  // tree passed only because a missing binary fails every copy the same way).
+  // Create the failing binary here. Depending on an earlier test’s fail-sortie let `-t
+  // "stamps"` pass on clean trees because a missing binary also fails every copy.
   const dir = join(import.meta.dir, "..", ".scratch", "copies-rid-log");
   mkdirSync(dir, { recursive: true });
   const failing = join(dir, "fail-sortie");

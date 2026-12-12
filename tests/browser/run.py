@@ -4,14 +4,16 @@
 """Run the manager against local fixtures in headless Chromium."""
 
 from contextlib import suppress
+import json
 import os
+import re
 from pathlib import Path
 import secrets
 import selectors
 import subprocess
 import tempfile
 
-from playwright.sync_api import Page, expect, sync_playwright
+from playwright.sync_api import Page, Route, expect, sync_playwright
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,7 +29,85 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page).to_have_url(base + "/")
     expect(page.locator("#fleet .pick")).to_have_count(6)
     expect(page.locator("#dashboard svg")).to_have_count(2)
+    topology = page.get_by_label("Topology view", exact=True)
+    tiles = page.locator("#lanes button[data-machine]")
+    expect(tiles).to_have_count(6)
     capture("01-fleet")
+    sidebar = page.locator(".fleet")
+    machine_toggle = page.get_by_role("button", name="Machines", exact=True)
+    machine_toggle.click()
+    expect(sidebar).to_be_hidden()
+    page.keyboard.press("/")
+    expect(page.locator("#fleet-filter")).to_be_focused()
+    for name, selector, axis, key in (("Machines", ".fleet", "width", "ArrowRight"),
+                                      ("Topology", ".map", "height", "ArrowDown")):
+        grip = page.get_by_role("separator", name="Resize " + name)
+        pane = page.locator(selector)
+        original = pane.evaluate(f"el => el.getBoundingClientRect().{axis}")
+        grip.press(key)
+        assert pane.evaluate(f"el => el.getBoundingClientRect().{axis}") > original
+        grip.press("Home")
+        rect = grip.bounding_box()
+        assert rect
+        x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 45, y + 45)
+        page.mouse.up()
+        assert pane.evaluate(f"el => el.getBoundingClientRect().{axis}") > original
+        grip.dblclick()
+        assert pane.evaluate(f"el => el.getBoundingClientRect().{axis}") == original
+    map_toggle = page.get_by_role("button", name="Topology", exact=True)
+    map_toggle.click()
+    machine_toggle.click()
+    expect(page.locator(".map")).to_be_hidden()
+    assert page.locator("#machine").evaluate("el => el.clientWidth > innerWidth * 0.9")
+    machine_toggle.click()
+    map_toggle.click()
+    for mode, heading in (("profile", "gauntlet"), ("repo", "acme/docs"), ("state", "Running"), ("backend", "grok")):
+        topology.select_option(mode)
+        expect(tiles).to_have_count(6)
+        expect(page.locator("#lanes strong").filter(has_text=heading).first).to_be_visible()
+    topology.select_option("links")
+    expect(page.locator("#topology canvas").first).to_be_visible()
+    if os.environ.get("TEST_FULL_GRAPHICS") == "1":
+        page.get_by_role("radio", name="Full").check()
+        expect(page.locator("#renderer")).to_have_text(re.compile(r"^(WebGL2|WebGPU)$"), timeout=15000)
+        print("Full renderer:", page.locator("#renderer").inner_text(), flush=True)
+        host = page.locator("#topology")
+        grip = page.get_by_role("separator", name="Resize Topology")
+        for _ in range(5):
+            grip.press("ArrowDown")
+        expect(host.locator(".topo-label").filter(has_text="ledger")).to_be_visible()
+        expect(host.locator(".hub").filter(has_text="4/4 running")).to_be_visible()
+        assert host.locator(".hub").evaluate_all("els => els.every(el => el.scrollWidth <= el.clientWidth)")
+        storefront = host.locator(".topo-label").filter(has_text="storefront")
+        expect(storefront).to_be_visible()
+        label = storefront.evaluate("el => el.getBoundingClientRect().toJSON()")
+        assert label["width"] > 0 and label["height"] > 0
+        page.mouse.click(label["x"] + 12, label["y"] + label["height"] / 2)
+        expect(page.locator("#machine-title")).to_contain_text("storefront")
+        page.locator("#back-to-summary").click()
+        host.press("Home")
+        expect(page.locator("#topo-live")).to_contain_text("ledger")
+        host.press("Enter")
+        expect(page.locator("#machine-title")).to_contain_text("ledger")
+        page.locator("#back-to-summary").click()
+        expect(host).to_be_focused()
+        page.evaluate("window.scrollTo(0, 0)")
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        capture("08-connections")
+        grip.press("Home")
+        page.get_by_role("radio", name="Plain").check()
+        expect(page.locator("#renderer")).to_have_text("Canvas 2D")
+        expect(host.locator("canvas")).to_have_count(1)
+        expect(host.locator(".topo-label")).to_have_count(0)
+    topology.select_option("auto")
+    expect(tiles.first).to_be_visible()
+    tiles.first.press("Enter")
+    expect(page.locator("#machine-title")).to_be_focused()
+    page.locator("#back-to-summary").press("Enter")
+    expect(tiles.first).to_be_focused()
     view = page.locator("#fleet-view")
     page.locator("#fleet input").first.check()
     view.select_option("gauntlet")
@@ -41,6 +121,9 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     sort.select_option("state")
     for width in (390, 1024, 1440):
         page.set_viewport_size({"width": width, "height": 960})
+        expect(page.locator("#totals")).to_be_visible()
+        assert page.locator("#totals").evaluate("el => el.scrollWidth <= el.clientWidth")
+        assert page.locator("#lanes").evaluate("el => el.scrollWidth <= el.clientWidth")
         assert page.locator("#fleet").evaluate("el => el.scrollWidth <= el.clientWidth")
         assert page.locator(".pick .repo").first.evaluate("el => el.clientWidth > 60")
         expect(page.locator("#bulk-release")).to_be_hidden()
@@ -76,6 +159,36 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.locator("#fleet .pick").click()
     page.locator("#back-to-summary").click()
     expect(page.locator("#fleet [aria-current]")).to_have_count(0)
+    expect(page.locator("#fleet .pick")).to_be_focused()
+    expect(page.locator("#fleet-filter")).to_have_value("acme/ledger")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#fleet .pick").press("Enter")
+    expect(page.locator("#machine-title")).to_be_focused()
+    expect(page.locator("#machine-title")).to_be_in_viewport()
+    expect(page.locator("#v-mem")).to_contain_text("GiB")
+    page.locator("#machine").evaluate("el => el.scrollIntoView({behavior: 'instant', block: 'start'})")
+    capture("09-mobile-detail")
+    expect(page.locator("#run-card .kpi")).to_have_count(8)
+    expect(page.locator("#run-traces .kpi-value")).to_have_text(["1", "2", "1"])
+    run = page.request.get(base + "/api/gauntlet?ids=20261101-090000").json()["machines"]["20261101-090000"]
+    rate = run["live"] if run["live"] is not None else run["tokPerS"]
+    expect(page.locator("#run-card .kpi-value").first).to_have_text(str(int(rate + 0.5)))
+    page.locator("#run-card").screenshot(path=output / "10-mobile-metrics.png")
+    for width in (320, 390):
+        page.set_viewport_size({"width": width, "height": 844})
+        for panel in ("#run-card", "#run-traces", "#machine-actions"):
+            assert page.locator(panel).evaluate("el => el.scrollWidth <= el.clientWidth"), (panel, width)
+        assert page.locator("#machine-actions button:visible").evaluate_all(
+            "buttons => buttons.every(b => b.offsetHeight >= 44 && b.scrollWidth <= b.clientWidth)")
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+    page.locator("#back-to-summary").click()
+    expect(page.locator("#fleet .pick")).to_be_in_viewport()
+    page.locator("#fleet .pick").press("Enter")
+    machine_toggle.click()
+    page.locator("#back-to-summary").click()
+    expect(page.locator("#machine-title")).to_be_focused()
+    machine_toggle.click()
+    page.set_viewport_size({"width": 1440, "height": 960})
     page.locator("#fleet .pick").click()
     expect(page.locator("#machine-title")).to_contain_text("ledger")
     expect(page.locator("#v-mem")).to_contain_text("GiB")
@@ -112,6 +225,188 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     queue = page.get_by_role("dialog", name="Provisioning queue")
     expect(queue.get_by_text("0 queued, 0 running, 2 started, 0 failed, 0 cancelled")).to_be_visible()
     capture("04-provisioning")
+
+    sessions = page.request.get(base + "/api/sessions").json()
+    for n, item in enumerate(sessions["items"], 1):
+        item.update(profile="blender", name=f"render-{n:02}", machine="running")
+        started, total = [(0, 25), (8, 10), (12, 25), (16, 25), (24, 40), (0, 0)][n - 1]
+        label = f"frame {started} of 1..{total}" if started else "waiting for the first frame"
+        cards = [] if not total else [dict(kind="progress", title="Render", done=started,
+                                          total=total, label=label)]
+        page.route(f"**/sessions/{item['id']}/probe?profile=blender",
+                   lambda route, *, rows=cards: route.fulfill(json={"cards": rows}))
+    page.route("**/api/sessions", lambda route: route.fulfill(json=sessions))
+    page.goto(base + "/")
+    view.select_option("blender")
+    farm = page.get_by_role("table", name="Render farm")
+    expect(farm.locator("tbody tr")).to_have_count(6)
+    expect(page.get_by_text("60 / 125", exact=True)).to_be_visible(timeout=30000)
+    expect(farm.get_by_text("Frame range n/a")).to_have_count(1)
+    workers = page.get_by_label("Render workers", exact=True)
+    workers.select_option("Waiting for first frame")
+    expect(farm.locator("tbody tr:visible")).to_have_count(1)
+    expect(farm.locator("tbody tr:visible")).to_contain_text("render-01")
+    workers.select_option("No frame range")
+    expect(farm.locator("tbody tr:visible")).to_contain_text("render-06")
+    workers.select_option("Probe unavailable")
+    expect(farm.locator("tbody tr:visible")).to_have_count(0)
+    workers.select_option("")
+    farm.get_by_role("button", name="Frame progress ↕").click()
+    expect(farm.locator("tbody tr").first).to_contain_text("render-02")
+    expect(farm.locator("tbody tr").last).to_contain_text("render-06")
+    farm.get_by_role("button", name="Frame progress ↓").click()
+    expect(farm.locator("tbody tr").first).to_contain_text("render-01")
+    farm.get_by_role("button", name="Frame progress ↑").click()
+    capture("05-render-farm")
+    render_toggle = page.locator("summary").filter(has_text="Render farm")
+    render_toggle.press("Enter")
+    expect(farm).to_be_hidden()
+    page.locator("#fleet-sort").select_option("oldest")
+    expect(farm).to_be_hidden()
+    render_toggle.press("Space")
+    expect(farm).to_be_visible()
+    expect(render_toggle).to_be_focused()
+    assert page.get_by_text("60 / 125", exact=True).is_visible()
+    expect(farm.locator("tbody tr").first).to_contain_text("render-06")
+    timeline = page.locator("summary").filter(has_text="Current sessions")
+    timeline.click()
+    expect(page.locator("#dashboard svg:visible")).to_have_count(1)
+    capture("05-folded-charts")
+    timeline.click()
+    cpu = farm.get_by_role("button", name="CPU ↕")
+    cpu.click()
+    expect(farm.locator("th[aria-sort=descending]")).to_contain_text("CPU")
+    farm.get_by_role("button", name="CPU ↓").click()
+    expect(farm.locator("th[aria-sort=ascending]")).to_contain_text("CPU")
+    farm.get_by_role("button", name="CPU ↑").click()
+    expect(farm.locator("tbody tr").first).to_contain_text("render-06")
+    page.get_by_role("button", name="Refresh readings").click()
+    expect(page.locator('svg[aria-label^="CPU averages by scan"]')).to_be_visible(timeout=30000)
+    expect(page.locator('svg[aria-label^="GPU averages by scan"]')).to_have_count(0)
+    map_toggle.click()
+    page.locator("#machine").evaluate("el => el.scrollTop = 0")
+    capture("05-trends")
+    map_toggle.click()
+    machine_toggle.click()
+    worker_button = farm.locator("tbody button").last
+    worker_button.press("Enter")
+    expect(page.locator("#machine-title")).to_be_focused()
+    page.locator("#back-to-summary").click()
+    expect(worker_button).to_be_focused()
+    expect(view).to_have_value("blender")
+    machine_toggle.click()
+    view.select_option("")
+    expect(farm).to_have_count(0)
+
+    for item in sessions["items"]:
+        item.update(profile="k0s", name=None)
+    worker = dict(kind="kv", title="Worker", rows=[["Kubelet health", "ok"]])
+    for n, item in enumerate(sessions["items"]):
+        rows = [[f"peer-{j}", "peer relay lab"] for j in range(4)]
+        paths = ["Peer relay"] * 4
+        if n == 0:
+            rows.append(["worker-z", "DERP sin"])
+            paths.append("DERP")
+        peers = dict(kind="kv", title="Tailscale paths", rows=rows, paths=paths)
+        page.route(f"**/sessions/{item['id']}/probe?profile=k0s",
+                   lambda route, *, card=peers: route.fulfill(json={"cards": [worker, card]}))
+    page.goto(base + "/")
+    view.select_option("k0s")
+    cluster = page.get_by_role("table", name="Kubernetes workers")
+    expect(cluster.get_by_text("Kubelet health · ok")).to_have_count(6, timeout=30000)
+    expect(page.get_by_text("EC2 peer relay")).to_be_visible()
+    expect(page.get_by_text("Peer observations · Peer relay 24 · DERP 1")).to_be_visible()
+    path_filter = page.get_by_label("Workers by peer path")
+    path_filter.select_option("DERP")
+    expect(cluster.locator("tbody tr:visible")).to_have_count(1)
+    expect(cluster.get_by_text("worker-z · DERP sin")).to_be_visible()
+    map_toggle.click()
+    capture("06-cluster")
+    map_toggle.click()
+    path_filter.select_option("Peer relay")
+    expect(cluster.locator("tbody tr:visible")).to_have_count(6)
+
+    seed = sessions["items"][0]
+    sessions["items"] = [
+        dict(seed, id=f"20261101-09{n // 60:02}{n % 60:02}", name=f"worker-{n:02}",
+             profile="shell" if n < 32 else "custom" if n < 61 else "ghrunner",
+             machine="failed" if n == 51 else "running")
+        for n in range(69)
+    ]
+    page.goto(base + "/")
+    expect(tiles).to_have_count(69)
+    more = page.get_by_role("button", name="+28 more in shell")
+    expect(more).to_be_visible()
+    expect(page.locator("#lanes button[data-machine]:visible")).to_have_count(12)
+    assert page.locator("#lanes").evaluate("el => el.scrollHeight <= el.clientHeight")
+    capture("07-large-fleet")
+    more.click()
+    expect(page.locator("#lanes button[data-machine]:visible")).to_have_count(40)
+    page.get_by_role("button", name="Show less in shell").click()
+    topology.select_option("state")
+    expect(page.locator("#lanes strong").first).to_have_text("Failed")
+    sidebar_grip = page.get_by_role("separator", name="Resize Machines")
+    sidebar_grip.press("ArrowRight")
+    resized = sidebar.evaluate("el => el.clientWidth")
+    page.reload()
+    expect(sidebar_grip).to_be_visible()
+    assert sidebar.evaluate("el => el.clientWidth") == resized
+
+    # Exercise every profile without opening remote collectors.
+    profiles = ("shell devcontainer code-server jupyter gauntlet paseo docker buildkit playwright "
+                "postgres redis ollama vllm ray ghrunner blender nomad k0s bench geekbench custom").split()
+    sessions["items"] = [
+        dict(seed, id=f"20261102-0910{n:02}", profile=name, name=f"{name}-01", machine="running",
+             repo="acme/worker", branch="feature/long-running-jobs")
+        for n, name in enumerate(profiles)
+    ]
+    sample = dict(cpuPct=42, memUsedKiB=45, memTotalKiB=100, gpuPct=72, gpuMemoryUsedMiB=8,
+                  gpuMemoryTotalMiB=16, gpuTemperatureC=65, diskReadBps=1048576, diskWriteBps=524288,
+                  netRxBps=4096, netTxBps=2048, fs=[dict(mount="/", sizeKiB=100, usedKiB=67)])
+    page.route_web_socket("**/ws/stats?*", lambda ws: ws.send(json.dumps(dict(t="m", m=sample))))
+    page.route("**/sessions/*/paseo", lambda route: route.fulfill(json=dict(
+        version="1.0", localPort=4030, agents=dict(total=5, running=3))))
+    for name in profiles:
+        sections = [dict(kind="kv", title="Profile", rows=[["Exit status", "still running"]])]
+        if name == "nomad":
+            sections.append(dict(kind="kv", title="Nomad client", rows=[
+                ["Node", "worker-a"], ["Datacenter", "west"], ["Node class", "compute"],
+                ["Known servers", "server-1"], ["Allocations", "3"], ["Last heartbeat", "2s"]]))
+        elif name in ("bench", "geekbench", "custom"):
+            sections.append(dict(kind="kv", title="Result", rows=[["Score", "4350"]]))
+        elif name == "blender":
+            sections.append(dict(kind="progress", title="Render", done=4, total=10, label="frame 4 of 1..10"))
+        elif name == "k0s":
+            sections.append(worker)
+        page.route(f"**/probe?profile={name}",
+                   lambda route, *, cards=sections: route.fulfill(json={"cards": cards}))
+    # Withhold a workload response until its independent system metrics are visible.
+    waiting: list[Route] = []
+    page.route("**/probe?profile=custom", lambda route: waiting.append(route))
+    page.goto(base + "/")
+    expect(tiles).to_have_count(len(profiles))
+    map_toggle.click()
+    for name in profiles:
+        view.select_option(name)
+        board = page.locator("#dashboard > details").first
+        expect(board.locator("tbody tr")).to_have_count(1)
+        expect(board.locator("tbody")).to_contain_text(name + "-01")
+        if name == "custom":
+            expect(board.locator("tbody")).to_contain_text("42%")
+            assert len(waiting) == 1
+            waiting.pop().fulfill(json={"cards": [dict(kind="kv", title="Result", rows=[["Score", "4350"]])]})
+            expect(board.locator("tbody")).to_contain_text("4350")
+        if name != "gauntlet":
+            expect(board.get_by_text("1 / 1 reporting").first).to_be_visible()
+        for width in (390, 1440):
+            page.set_viewport_size({"width": width, "height": 960})
+            assert board.evaluate("el => el.scrollWidth <= el.clientWidth"), (name, width)
+            assert board.evaluate("el => el.clientWidth > 280"), (name, width)
+            assert board.locator(".kpis").count() == 0 or board.locator(".kpis").evaluate(
+                "el => el.scrollWidth <= el.clientWidth"), (name, width)
+            if width == 390 and name == "shell":
+                board.screenshot(path=output / "mobile.png")
+        board.screenshot(path=output / f"profile-{name}.png", animations="disabled")
 
 
 def main() -> None:

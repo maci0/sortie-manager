@@ -1,14 +1,14 @@
 # Features
 
-Planned features use the named sortie or kernel sources without inferring unavailable data.
+Planned features use the named sortie or kernel sources without inferring missing data.
 
 ## Built
 
-- Fleet list, one line per machine: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and selection in the URL hash.
+- Fleet list with machine identity and session details: state chips, text filter, grouping (repo, backend, profile, state), sorting (age, name, state, tok/s), keyboard (`/`, arrows, Escape), and selection in the URL hash.
 - Start page (`web/dashboard.ts`): fleet summary cards in the detail panel when nothing is selected. The text filter also matches the branch and the gauntlet version.
 - Bulk pull and release for ticked machines, four at a time (`BULK_PARALLEL`), each failure named. Only individual releases allow force.
 - Bulk update check and update of gauntlet and microagent on ticked running gauntlet machines (`POST /api/sessions/:id/components`, the terminal tab's remote command without a terminal), four at a time; a check counts a machine as behind when its output has a `New release:` line. Overlapping same-mode checks and updates of one machine (HTTP or terminal) coalesce to one run; a later deliberate call runs again. The update response keeps the last 20 lines, at most 4096 bytes.
-- Left-to-right topology diagram (this computer, backend or SSH host, machines), state lamps from sortie's machine states. Past one labelled row per machine, each backend's machines pack into a dot grid, named on hover (`web/viz/model.ts` `layout`).
+- Topology groups visible machines by workload, backend, repository or health. Connections draws routes from each backend or SSH host to machines with state lamps. When labelled rows no longer fit, each backend uses a dot grid with names on hover (`web/viz/model.ts` `layout`).
 - The server runs at most 16 `sortie ssh` probes at once (`SSH_PARALLEL`), so a 200-machine gauntlet refresh queues instead of opening 400 SSH connections.
 - Profile cards replace credential flag values in process command lines with `[redacted]`; the gauntlet card lists processes by command name.
 - Distro mark beside the OS name (Simple Icons paths in `web/distro.ts`, drawn in `--dim` so the mark stays in the cockpit palette, CC0; see `NOTICE`), Linux mark for a distro not in the list.

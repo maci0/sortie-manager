@@ -19,18 +19,18 @@ const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFin
 const fin = (v: number): number => (Number.isFinite(v) ? Math.min(v, Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER);
 
 /**
- * The run's start, its newest review events and their total count. `moved` names (never values)
+ * The run's start, its newest review events and one overflow sentinel. `moved` names (never values)
  * any env file key that moves gauntlet's state root.
  */
 export function journalScript(id: string): string {
   if (!SESSION_ID.test(id)) throw new Error("invalid session id");
   return [
     "echo @@now; date -u +%s;",
-    `echo @@moved; grep -E '^(GAUNTLET_HOME|XDG_STATE_HOME)=.' ~/.sortie/${id}/env 2>/dev/null | cut -d= -f1;`,
+    `echo @@moved; awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}' ~/.sortie/${id}/env 2>/dev/null;`,
     // Latest run by name, not mtime (`ls -t`): DAY is YYYY-MM-DD and RUN.jsonl names sort by start instant (20261211T120000Z-...), so reverse name order is chronological and immune to a remote clock step (fall-back repeat, NTP) or a touched/copied file reordering mtimes to pick a stale run. LC_ALL=C pins byte order, so a remote locale collation cannot reorder the name separators.
     "echo @@journal; f=$(LC_ALL=C ls -r ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | head -n 1);",
-    `[ -n "$f" ] && { grep -m 1 '"ev":"run_start"' "$f"; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS}; };`,
-    `echo @@events; [ -n "$f" ] && grep -cE ${REVIEW_EVENTS} "$f";`,
+    // One extra event detects truncation without scanning the entire journal again.
+    `[ -n "$f" ] && { grep -m 1 '"ev":"run_start"' "$f"; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1}; };`,
     "echo @@end",
   ].join(" ");
 }
@@ -100,6 +100,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   const nowRaw = Number(s.get("now")?.[0]);
   const now = nowRaw > 4102444800 && nowRaw <= 4102444800000 ? nowRaw / 1000 : nowRaw;
   const lines = s.get("journal") ?? [];
+  const reviews = s.get("reviews") ?? [];
+  for (let i = Math.max(0, reviews.length - MAX_EVENTS); i < reviews.length; i++) lines.push(reviews[i]!);
   const st: RunStats = {
     started: null,
     reviews: 0,
@@ -117,7 +119,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     linesRemoved: null,
     // Null prototype: an agent named __proto__ or constructor is data, not a prototype to mutate.
     byAgent: Object.create(null) as RunStats["byAgent"],
-    truncated: Number(s.get("events")?.[0] ?? 0) > MAX_EVENTS,
+    truncated: reviews.length > MAX_EVENTS || Number(s.get("events")?.[0] ?? 0) > MAX_EVENTS,
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
   const open = new Map<string, number>();

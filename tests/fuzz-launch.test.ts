@@ -1,13 +1,11 @@
 /**
  * Seeded structure-aware fuzzing for the browser-to-argv boundary.
  *
- * `launchArgv` turns untrusted JSON (REST body or /ws/launch query) into a
- * `sortie run|up` argv with no shell. The invariant under test is stronger
- * than "does not throw": every accepted spec must produce argv where each
- * user value stays inside exactly one element, no element carries a control
- * character, and flag-looking values only appear where the schema intends
- * them (after `--` for `up`, or after the profile positional for `run`).
- * Set FUZZ_SEED / FUZZ_ITERS to replay or extend; failures print the spec.
+ * `launchArgv` maps untrusted REST JSON or /ws/launch queries to shell-free `sortie run|up`
+ * argv. Every accepted spec must keep each user value in exactly one element, exclude
+ * controls from all elements and allow flag-like values only where intended (after `--` for
+ * `up` or the profile positional for `run`). Set FUZZ_SEED / FUZZ_ITERS to replay or extend.
+ * Failures print the spec.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";

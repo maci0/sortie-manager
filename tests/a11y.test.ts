@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-// Goal: pin the WCAG 2.2 AA barriers fixed in the a11y pass so a rebuild
-// cannot silently reintroduce them. These are static source pins (the
-// harness has no DOM), in the style of viz.test.ts / alerts.test.ts.
+// Guard WCAG 2.2 AA fixes against regressions with static source checks like viz.test.ts /
+// alerts.test.ts. The harness lacks a DOM.
 
 const html = readFileSync("web/index.html", "utf8");
 const css = readFileSync("web/style.css", "utf8");

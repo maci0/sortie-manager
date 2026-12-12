@@ -7,7 +7,7 @@ mkdir -p -m 700 "$HOME/.local/state/sortie-manager"
 SORTIE_MANAGER_HISTORY="$HOME/.local/state/sortie-manager/metrics.sqlite" make run
 ```
 
-History is off by default. When enabled, the manager records sessions while their live stats stream runs. Set `SORTIE_MANAGER_HISTORY_WATCH` to a comma-separated list of up to 16 session IDs to record those sessions with the browser closed. The collectors share SSH streams with browser subscribers. Unavailable configured sessions retry through the stats collector. Remove retired IDs from the list before restarting the manager. An explicit release stops collection for that session in the running manager.
+History defaults to off. When enabled, it records sessions while their live stats streams run. To record with the browser closed, list up to 16 comma-separated session IDs in `SORTIE_MANAGER_HISTORY_WATCH`. Collectors share SSH streams with browser subscribers and retry unavailable configured sessions. Remove retired IDs before restarting the manager. Explicit release stops that session’s collection in the running manager.
 
 The database saves one reading per session per 15-second slot. A fresh CPU reading can replace an initial gauge-only point in the same slot. Reads and recording trigger hourly cleanup of points and recorded alerts older than seven days. SQLite can reuse freed pages. The database is limited to 65,536 pages and records storage failures in the local manager log. A write failure leaves live telemetry available.
 

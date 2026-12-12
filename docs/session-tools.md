@@ -12,6 +12,6 @@ The authenticated route is `GET /api/sessions/ID/artifacts`. It accepts `mode=li
 
 ## Paseo
 
-The running Paseo profile shows its detected version, active agent total, and running count when the daemon supports the structured agent list. The manager queries the daemon on the remote host's loopback through SSH and returns only the counts. Counts include background agents and exclude archived agents. An unavailable count can indicate an older build, a missing `timeout` utility, or a daemon that has yet to respond.
+When the daemon supports structured agent lists, the running Paseo profile shows its detected version, active agent total and running count. The manager queries remote loopback over SSH and returns only counts, including background agents and excluding archived ones. Missing counts may indicate an older build, missing `timeout` or a pending daemon response.
 
 Use **Start Paseo forward** to connect a local client. See [Fleet operations](operations.md#paseo) for the loopback and shutdown behavior.

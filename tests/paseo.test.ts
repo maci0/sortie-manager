@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePaseoProbe, paseoProbe, PaseoTunnels } from "../src/paseo.ts";
@@ -59,10 +59,13 @@ if (cmd === "-o") {
   console.log(spec === "ls" ? ${JSON.stringify(JSON.stringify({ items: entries }))} : "{}");
 } else if (cmd === "ssh") {
   if (spec !== "--") process.exit(2);
+  console.log(${JSON.stringify(build + " 7680")});
   if (process.argv[5]?.includes("agent ls")) {
+    require("node:fs").appendFileSync(import.meta.dir + "/calls", "x");
+    await Bun.sleep(150);
+    if (id === "${second}") process.exit(124);
     console.log(JSON.stringify([{ status: "running", private: "hidden" }, { status: "idle" }]));
-  } else {
-    console.log(${JSON.stringify(build + " 7680")});
+
   }
 } else if (cmd === "port") {
   const [local, remote] = spec.split(":");
@@ -79,11 +82,17 @@ if (cmd === "-o") {
   const start = (localPort: number, target = id) => fetch(route(target), { method: "POST", headers: auth, body: JSON.stringify({ localPort }) });
   const local = await reservePort();
   try {
+    const probe = () => fetch(route(), { headers: auth });
+    const results = await Promise.all([probe(), probe(), probe()]);
+    expect(results.every(r => r.ok)).toBe(true);
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("x");
     expect((await fetch(route())).status).toBe(401);
     expect((await fetch(route(), { method: "DELETE", headers: { ...auth, origin: "http://example.invalid" } })).status).toBe(403);
     expect((await start(local, "20261212-140002")).status).toBe(409);
     expect((await start(0)).status).toBe(400);
     expect(await (await fetch(route(), { headers: auth })).json()).toEqual({ version: "1.2.3-bun.4", localPort: null, agents: { total: 2, running: 1 } });
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("xx");
+    expect(await (await fetch(route(second), { headers: auth })).json()).toEqual({ version: "1.2.3-bun.4", localPort: null, agents: null });
     expect(await (await start(local)).json()).toEqual({ localPort: local });
     expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
     expect((await start(local, second)).status).toBe(502);

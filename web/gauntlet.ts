@@ -1,7 +1,7 @@
 /**
- * The `/api/gauntlet` wire shapes as the page reads them. Mirrors `RunStats`/`FleetStats`
- * in `src/gauntlet.ts` (the server computes them): keep the two in step when a field changes.
- * The page owns its copy, like `Metrics` and `Card` in app.ts, so web/ never imports src/.
+ * Keep the page’s `/api/gauntlet` wire types in sync with server-computed
+ * `RunStats`/`FleetStats` in `src/gauntlet.ts`. Like `Metrics` and `Card` in app.ts, copy
+ * them because web/ never imports src/.
  */
 
 export type RunStats = {

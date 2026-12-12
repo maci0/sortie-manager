@@ -7,7 +7,7 @@ Set either environment variable before starting sortie-manager. Leaving both uns
 | `SORTIE_MANAGER_MAX_MACHINES` | Integer from 1 to 10,000 | The manager admits launches only when saved local sessions and reserved copies fit within this ceiling. |
 | `SORTIE_MANAGER_MAX_TTL_SECONDS` | Integer from 1 to 2,592,000 | Detached workloads get this lifetime by default. A request may select a shorter lifetime. |
 
-The machine budget uses the local session store count from `sortie -o json info`. All saved sessions count, including stopped ones. The manager serializes admission across both launch APIs and the terminal launch route and reserves slots for queued and provisioning copies. A session that has already been saved while its request is pending may temporarily count both as saved and as reserved. Insufficient capacity returns HTTP 429. A missing or unreadable count returns HTTP 503. This budget covers one manager process and its local sortie store. Direct CLI launches and other manager processes can change that store independently.
+The machine budget counts all saved local sessions, including stopped ones, via `sortie -o json info`. The manager serializes admission across both launch APIs and the terminal launch route, reserving slots for queued and provisioning copies. A saved session with a pending request may temporarily count twice (saved and reserved). Insufficient capacity returns HTTP 429. A missing or unreadable count returns HTTP 503. The budget covers one manager process and its local sortie store. Direct CLI launches and other managers can change the store independently.
 
 ## Workload lifetime
 

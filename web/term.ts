@@ -16,11 +16,10 @@ function loadXtermCss(): void {
 }
 
 /**
- * Remote output chooses terminal links. xterm's default OSC 8 handler asks once, then
- * opens the URI with no scheme check, so a javascript: (or data:) link printed by a
- * machine, or by anything the machine runs, could execute in this origin on click,
- * with the session cookie. Only http(s) opens, and only in a new tab (noopener severs
- * the opener); everything else is ignored. Exported for tests.
+ * Remote output controls terminal links. xterm’s default OSC 8 handler prompts once without
+ * checking schemes. Clicking javascript: or data: from a machine or its workloads could
+ * execute in this origin with the session cookie. Open only http(s) in a new tab with
+ * noopener to sever the opener. Ignore all other schemes. Exported for tests.
  */
 export function openTerminalLink(uri: string): boolean {
   let url: URL;

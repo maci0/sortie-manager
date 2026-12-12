@@ -1,15 +1,11 @@
 #!/usr/bin/env bash
-# Requires bash (arrays): macOS ships bash 3.2, which this
-# script stays compatible with (no bash-4 constructs); on a host without
-# bash it fails at the shebang instead of half-running under sh.
-# Synthetic sortie fleet for screenshots and demos:
+# Synthetic screenshot/demo fleet. Requires bash arrays, supports macOS bash 3.2
+# (no bash-4 constructs). Without bash the shebang fails before sh can run it.
 #   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
-# DEMO_FLEET_SIZE=200 generates 200 machines with mixed backends, profiles and states.
-# DEMO_NOW=<epoch seconds> pins every timestamp; DEMO_SEED=<n> seeds the telemetry
-# jitter, so a pinned demo replays byte-for-byte. Unset, both stay live. The jitter
-# is drawn from a small LCG keyed by DEMO_SEED, not bash RANDOM: RANDOM's sequence
-# differs between bash 3.2 (macOS) and bash 5 (Linux), so a seeded demo would differ
-# per platform the script claims to run on.
+# DEMO_FLEET_SIZE=200 mixes backends, profiles and states across 200 machines.
+# Pin DEMO_NOW=<epoch seconds> (all timestamps) and DEMO_SEED=<n> (telemetry
+# jitter) for byte-exact replay. Both default to live. Use a small seeded LCG
+# because RANDOM differs between bash 3.2 (macOS) and bash 5 (Linux).
 # Names, numbers, commits, telemetry, journals and metrics are synthetic.
 set -euo pipefail
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2

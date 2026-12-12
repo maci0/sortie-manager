@@ -47,7 +47,7 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 
 ## Documentation
 
-Remove redundancy and unnecessary qualifiers. Preserve constraints, invariants, requirements, prohibitions, exceptions, paths, commands, references and decisions; keep machine-readable directives and functional code unchanged; combine rules only when meaning, scope and precedence stay exact; lose no actionable detail.
+Whenever documentation changes, review the affected text, including Markdown and code comments, against these rules. Use concise, precise language and compact structure. Remove redundancy and needless qualifiers. Merge rules only if meaning, scope and precedence stay exact. Preserve intent, constraints, invariants, requirements, prohibitions, exceptions, verification steps, paths, commands, references, statuses, decisions and all actionable details. Add no assumptions. Leave machine-readable directives, functional code and behavior unchanged.
 
 ## Maintenance
 

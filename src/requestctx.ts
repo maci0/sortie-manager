@@ -1,12 +1,9 @@
 /**
- * Request-scoped context bound once per `/api` or `/metrics` handling
- * (`runInRequest` / `enterRequest`, bound in `src/server.ts`), read by
- * dependency instrumentation deep in the call tree (`sshProbe`,
- * `sortieJSON`) so a failure line pivots on the response's `x-request-id`
- * and a finished local call lands on the serving registry without
- * threading either through every helper. Absent outside a request
- * (startup, WebSocket streams, tests). Request-scoped, never a shared log
- * context: one store, bound once per request.
+ * `src/server.ts` binds one store per `/api` or `/metrics` request via `runInRequest` /
+ * `enterRequest`. Deep calls (`sshProbe`, `sortieJSON`) can log failures with the response’s
+ * `x-request-id` and count completed local calls in the serving registry without passing
+ * either through helpers. Never share log context. Startup, WebSocket streams and tests lack
+ * request context.
  *
  * A leaf module: it names the registry only through the structural
  * `SortieCounter` surface `sortie.ts` actually calls, so the log sink

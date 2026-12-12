@@ -59,15 +59,11 @@ function completePrefixLen(chunk: Uint8Array, take: number): number {
  * Both streams are read concurrently and capped at `maxBytes` each: output past the
  * cap is dropped, never buffered, so a child cannot grow the server's memory.
  *
- * A child can exit while a grandchild (the ssh under `sortie ssh`) still holds its
- * pipes, and the pipes then stay open until that grandchild exits: the collect waits
- * only a short grace for them, then kills the child's whole process group (the child
- * runs detached, its own group leader) and settles with what was read. The group
- * kill closes the pipes, and anything still arriving in that window is kept.
- * `timeoutMs` bounds the whole run the same way: at the deadline the group is killed
- * and the collect settles once the child has exited, or on the same grace.
- * `timedOut` reports a deadline kill, so callers can name it instead of trusting the
- * exit code (`-1`, or 137 from the kill itself).
+ * After child exit, a grandchild (ssh under `sortie ssh`) can hold pipes open until it
+ * exits. Collect through a short grace period, then kill the detached child’s process group
+ * to close pipes and settle with all bytes read. `timeoutMs` bounds the whole run. At
+ * deadline kill the group and settle on child exit or the same grace limit. Check `timedOut`
+ * to identify deadline kills regardless of exit code (`-1` or 137 from the kill).
  */
 export async function collectOutput(
   proc: Pick<Subprocess<"ignore", "pipe", "pipe">, "pid" | "kill" | "stdout" | "stderr" | "exited" | "exitCode">,

@@ -48,8 +48,8 @@ export type Item = {
 type Status = { run: string | null; machine: string; machine_error: string | null };
 type Meta = { workloadTTL?: boolean; launchLimits?: { maxMachines?: number; maxTtlSeconds?: number }; metricHistory?: boolean; nomadJobs?: string[]; version: string; profiles: string[]; backends: string[]; intervalS: number; profilesDir: string };
 type Custom = { name: string; path: string; script: string };
-type Card =
-  | { kind: "kv"; title: string; rows: [string, string][] }
+export type Card =
+  | { kind: "kv"; title: string; rows: [string, string][]; paths?: string[] }
   | { kind: "lines"; title: string; lines: string[] }
   | { kind: "progress"; title: string; done: number; total: number; label: string };
 type Metrics = TelemetrySample & {
@@ -221,12 +221,9 @@ function since(iso: string): string {
   // zone (it would shift by hours, and a fall-back hour is ambiguous); it shows as n/a.
   const at = parseInstantMs(iso);
   if (at === null) return na;
-  // Elapsed age is an absolute difference, never a wall-clock field difference: across a DST
-  // transition the same wall fields can be 23 h or 25 h of elapsed time apart. `duration`'s
-  // 86400 s day is an elapsed-time unit here, not "same time tomorrow". "Now" is the server's
-  // clock (HTTP Date + monotonic elapsed, see ServerClock): this browser's wall clock skew
-  // must not age remote stamps, and a future stamp still clamps to 0 only for genuine skew
-  // between the machine that minted it and this server.
+  // Measure absolute elapsed time. A `duration` day is 86400 s, though matching wall times
+  // across DST can be 23 or 25 h apart. Use ServerClock (HTTP Date plus monotonic elapsed)
+  // to exclude browser skew. Clamp future stamps to 0 only for genuine machine/server skew.
   return duration(Math.max(0, (serverClock.now(Date.now(), performance.now()) - at) / 1000));
 }
 
@@ -344,7 +341,7 @@ async function mountGraphics() {
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
         storeSet(MODE_KEY, "potato");
-        setStatus("action-status", "The GPU device was lost; switched to potato graphics.", "bad");
+        setStatus("action-status", "GPU lost. Using plain graphics.", "bad");
         syncModeRadios();
         void mountGraphics();
       };
@@ -429,7 +426,15 @@ function drawTopology() {
   // layout and its grouping pass run once per draw instead of once per side. The renderer
   // re-measures the same host element, so the size is the one it would compute with.
   const host = $("topology");
+  void guard(import("./lanes.ts").then(({ lanes }) => {
+    if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology);
+  }), "action-status");
   topo?.render(g, layoutOf(g, host.clientWidth, host.clientHeight));
+}
+
+function topologyName(i: Item) {
+  const rate = tokRate(i.id);
+  return [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" · ");
 }
 
 /** Names the machine under the pointer: the packed grid draws no labels. */
@@ -450,8 +455,7 @@ function hoverTopology(e: MouseEvent) {
     host.style.cursor = i ? "pointer" : "";
     tip.hidden = !i;
     if (!i) return;
-    const rate = tokRate(i.id);
-    tip.textContent = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" · ");
+    tip.textContent = topologyName(i);
     const box = tip.parentElement!.getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(clientX - box.left + TIP_OFFSET_PX, box.width - tip.offsetWidth - TIP_OFFSET_PX))}px`;
     tip.style.top = `${clientY - box.top + TIP_OFFSET_PX}px`;
@@ -620,7 +624,7 @@ async function refreshFleet() {
     // The machine vanished mid-watch (released elsewhere, pruned, or a failed poll that dropped it):
     // say so where the detail was, instead of silently landing on the summary.
     activity.toast(`${goneName ?? "The selected machine"} is no longer in the fleet`);
-    $("machine-hint").textContent = `${goneName ?? "That machine"} is no longer in the fleet. Pick another machine, or launch one.`;
+    $("machine-hint").textContent = `${goneName ?? "That machine"} left the fleet.`;
   }
   renderFleet();
   if (selected) renderFacts(lastStatus);
@@ -651,6 +655,7 @@ function fleetRow(i: Item): HTMLLIElement {
   b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}`);
   b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
   b.dataset.id = i.id;
+  b.dataset.focusKey = "pick:" + i.id;
   if (i.id === selected) b.setAttribute("aria-current", "true");
   const state = el("span", { className: "visually-hidden" }, ` (${i.machine})`);
   b.append(state,
@@ -661,7 +666,7 @@ function fleetRow(i: Item): HTMLLIElement {
     el("span", { className: "profile" }, `${i.profile} · ${hubOf(i)}${i.branch ? ` · ${i.branch}` : ""}`),
     el("span", { className: "age" }, since(i.created)),
   );
-  b.addEventListener("click", () => select(i.id));
+  b.addEventListener("click", (e) => select(i.id, e.detail === 0));
   return el("li", { className: "row" }, box, b);
 }
 
@@ -785,7 +790,7 @@ function wallCard(): HTMLElement {
       });
     }
     if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list."));
-    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; tick machines or filter the fleet to choose others`));
+    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; select or filter machines`));
     toggle.textContent = "Hide";
     toggle.disabled = false;
     toggle.removeAttribute("aria-busy");
@@ -799,28 +804,31 @@ function wallCard(): HTMLElement {
   return wall.card;
 }
 
+let stopWorkload = () => {};
+
 function renderDashboard() {
   const box = $("dashboard");
   const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
   $("fleet-stats").hidden = !!scoped || !!selected;
   if (!selected) $("machine-title").textContent = view.value ? view.value + " overview" : NO_PICK_TITLE;
   box.hidden = selected !== null || items.length === 0;
+  if (box.hidden || !view.value) stopWorkload();
   if (box.hidden) return hideWall();
-  void guard(import("./insights.ts").then(paintDashboard), "action-status");
+  return guard(import("./insights.ts").then(paintDashboard), "action-status");
 }
 
-function paintDashboard({ overview }: typeof import("./insights.ts")) {
+function paintDashboard({ overview, stopSampling }: typeof import("./insights.ts")) {
   const box = $("dashboard");
   if (box.hidden) return;
-  const offset = box.querySelector("tbody")?.closest("div")?.scrollTop ?? 0;
+  stopWorkload = stopSampling;
   const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const shown = visibleItems();
+  if (!shown.length) stopWorkload();
   box.replaceChildren(...(shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(Date.now(), performance.now()), duration, since,
-    setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView,
+    setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
   }) : [el("p", { className: "hint" }, "No matching sessions.")]), wallCard());
-  const table = box.querySelector("tbody")?.closest("div");
-  if (table) table.scrollTop = offset;
+
   refocus(dashFocus, box);
 }
 
@@ -1094,8 +1102,11 @@ function renderFacts(status?: Status) {
   $("facts").replaceChildren(...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
 }
 
+let openerKey: string | undefined;
+
 function select(id: string, focusDetail = false) {
   if (id === selected) { deselect(); return; }
+  openerKey = document.activeElement?.getAttribute("data-focus-key") ?? undefined;
   selected = id;
   $<HTMLDetailsElement>("job-timeline").open = false;
   document.getElementById("job-timeline-results")?.replaceChildren();
@@ -1116,6 +1127,7 @@ function select(id: string, focusDetail = false) {
   // prefers-reduced-motion: an instant jump, never the smooth scroll (WCAG 2.3.3).
   if (window.matchMedia("(max-width: 60rem), (max-height: 42rem)").matches) $("machine").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
+  stopWorkload();
   $("dashboard").hidden = true;
   $("fleet-stats").hidden = true;
   $("machine").scrollTop = 0;
@@ -1163,7 +1175,7 @@ function deselect() {
   history.replaceState(null, "", location.pathname);
   setStatus("action-status", "");
   drawTopology();
-  renderDashboard();
+  return renderDashboard();
 }
 
 function watchStats(id: string) {
@@ -1304,7 +1316,7 @@ function endButton(pid: number, started: number, comm: string): HTMLElement {
 
 /** Focused element detached by a rebuild below: restored by identity after, so a telemetry tick never drops keyboard focus to body (WCAG 2.4.3). */
 function refocus(before: HTMLElement | null, container: HTMLElement): void {
-  if (!before || before.isConnected) return;
+  if (!before || before === document.activeElement) return;
   const key = before.getAttribute("data-focus-key");
   if (!key) return;
   container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus();
@@ -2147,13 +2159,13 @@ async function boot() {
   // pane is also reached with the "/" filter arrows or the fleet list; every machine stays there.
   let topoFocus: string | null = null;
   const topoHost = $("topology");
+  topoHost.dataset.focusKey = "map";
   const topoName = (id: string | null) => {
     const i = id ? items.find((x) => x.id === id) : undefined;
     const tip = $("topo-tip");
     tip.hidden = !i;
     if (!i) { $("topo-live").textContent = ""; return; }
-    const rate = tokRate(i.id);
-    const name = [i.repo ?? i.id, i.profile, hubOf(i), i.machine, rate === null ? "" : `${tok(rate)} tok/s`].filter(Boolean).join(" \u00b7 ");
+    const name = topologyName(i);
     tip.textContent = name;
     // The tip is visual hover text; the live region carries the same focused machine to a screen reader (WCAG 4.1.3).
     $("topo-live").textContent = name;
@@ -2299,7 +2311,14 @@ async function boot() {
   bindDialogKey($<HTMLDialogElement>("profiles"), "profile-save");
   bindDialogKey($<HTMLDialogElement>("doctor"), "doctor-run");
   bindDialogKey($<HTMLDialogElement>("confirm"), "confirm-ok");
-  $("back-to-summary").addEventListener("click", deselect);
+  $("back-to-summary").onclick = async () => {
+    const pending = deselect();
+    const before = document.activeElement;
+    await pending;
+    if (selected || before !== document.activeElement) return;
+    $("machine-title").focus();
+    if (openerKey) document.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(openerKey)}"]`)?.focus();
+  };
   $("prune").addEventListener("click", async (e) => {
     const pruneBtn = e.currentTarget as HTMLButtonElement;
     if (pruneBtn.disabled) return; // double-click while the confirm/first prune runs: one prune per submit

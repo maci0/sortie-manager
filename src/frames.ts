@@ -1,7 +1,6 @@
 /**
- * `@@name` sections terminated by `@@end`: the framing every remote probe script
- * prints and every parser here reads (telemetry collector, profile probes,
- * gauntlet journal). One splitter, so a framing change lands everywhere at once.
+ * Telemetry collectors, profile probes and gauntlet journals share one splitter for remote
+ * `@@name` sections terminated by `@@end`.
  */
 
 export type Sections = Map<string, string[]>;

@@ -1,14 +1,11 @@
 import { expect, test } from "bun:test";
 import { splitFrames } from "../src/frames.ts";
 
-// Goal: pin splitFrames' framing contract directly, instead of the vacuous
-// `expect(splitFrames("@@end\n").frames[0]).toBeDefined()` that used to sit in
-// collector.test.ts's finally block. That assertion passes for any return
-// shape (even a frame with the terminator leaked as a section), so a framing
-// regression — dropping the last section, keeping a partial tail as a frame,
-// treating a lone CR as a line break — shipped green everywhere it is used
-// (collector, probes, gauntlet journal).
-// Method: exact frame/rest equality for each framing rule in the doc comment.
+// Check exact frame/rest equality for every documented splitFrames rule used by collector,
+// probes and gauntlet journal. The old collector.test.ts finally assertion
+// `expect(splitFrames("@@end\n").frames[0]).toBeDefined()` missed leaked terminators,
+// dropped final sections, partial tails counted as frames and lone CRs treated as line
+// breaks.
 
 test("splitFrames returns complete frames and keeps an unterminated tail as rest", () => {
   const { frames, rest } = splitFrames("@@a\n1\n2\n@@end\n@@b\n3\n");

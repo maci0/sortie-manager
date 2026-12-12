@@ -1,28 +1,16 @@
 # Threat model: sortie-manager
 
-Last reviewed: 2026-12-12 (manager integration in §8; sync pass against the code at release 0.8.0: redaction in T9/§4/§5 now includes doctor reports, launch-copy results and `fromSortie` successes (`cleanDoctorReport`/`cleanLaunchResult`/`redactDeep`); prior sync 2026-12-11: fragment-only
-login and its relaxed page CSP, the CI build boundary, the loopback-scoped
-`connect-src` at the bound port only, credential redaction on error/log/label paths, and bounded
-telemetry/journal counters — corrections after the query-token login was refused;
-re-verified against HEAD the same day after the redaction widening in T9, with no
-new threat row: the telemetry/journal counter bounds stay inside T3's parser caps;
-login-throttle, splice-inventory, and T3 negative-counter corrections in this pass;
-sync pass later the same day: login throttle and last-match cookie reading (T1,
-boundary 1), bare credential prefixes in redaction (T9), negative/torn telemetry
-counters and mid-line `@@end` framing (T3), deny-by-default fall-through and the
-keepOnClose orphan reap (§5) — no new threat row, correcting T3's stale residual,
-T8's round-number cap, and the stale `SECURITY_HEADERS`/`LOGIN_HEADERS` names;
-later the same day: desktop backpressure/stall teardown and dead-stats-socket close
-(T5, §5), metrics rename-collision sample drop (§4, §5), telemetry overflow-to-missing
-and percent saturation (T3, §5) — no new threat row;
-2026-12-11: fractional telemetry counts and per-process CPU cap (T3, §5), login/stream
-and outside-`/api` refusal logging (T1, T11, boundary 1, §5, §6), terminal-send pause
-(T5, §5), custom-profile skip logging (§5), and pinned no-sourcemap page build
-(boundary 5, §5) — no new threat row).
-Release state: `package.json` version 0.8.0, tagged `v0.8.0`. Version 0.4.0
-was never tagged; its changelog heading names the manifest at that time.
-Owner and review cadence: none named in this repository; assign both before
-relying on this document. `SECURITY.md` makes no claim beyond this document.
+Last reviewed: 2026-12-12 (manager integration in §8). Checked against the code at release 0.8.0. T9/§4/§5 redaction now covers doctor reports, launch-copy results and `fromSortie` successes (`cleanDoctorReport`/`cleanLaunchResult`/`redactDeep`).
+
+2026-12-11 review history, in order:
+
+- After query-token login was refused, corrected fragment-only login and relaxed page CSP, CI build boundary, loopback `connect-src` restricted to the bound port, error/log/label credential redaction and telemetry/journal counter bounds.
+- Rechecked HEAD after T9 redaction widened. Telemetry/journal bounds remain within T3 parser caps. Corrected login throttle, splice inventory and T3 negative counters.
+- Updated login throttle and last-match cookie reading (T1, boundary 1), bare credential prefixes (T9), negative/torn telemetry counters and mid-line `@@end` framing (T3), deny-by-default fall-through and keepOnClose orphan reap (§5). Corrected T3 residual, T8 round-number cap and stale `SECURITY_HEADERS`/`LOGIN_HEADERS` names.
+- Updated desktop backpressure/stall teardown and dead stats socket closure (T5, §5), metrics rename-collision sample drops (§4, §5), telemetry overflow-to-missing and percent saturation (T3, §5).
+- Covered fractional telemetry counts and per-process CPU cap (T3, §5), login/stream and outside-`/api` refusal logging (T1, T11, boundary 1, §5, §6), terminal-send pause (T5, §5), custom-profile skip logging (§5) and pinned no-sourcemap page build (boundary 5, §5).
+
+No new threat rows from the HEAD recheck or subsequent 2026-12-11 passes. `package.json` version 0.8.0 is tagged `v0.8.0`. Version 0.4.0 was never tagged. Its changelog heading reflects the then-current manifest. Assign an owner and review cadence before relying on this document. The repository names neither. `SECURITY.md` makes no broader claim.
 
 This is a living, risk-ranked map, not a vulnerability list. Point fixes belong
 to sec-review; this document records where they belong. Every entry point,
@@ -95,7 +83,7 @@ optional Nomad catalog uses a separate local HTTP or HTTPS listener (§8).
 | `POST /api/provisioning`, `DELETE /api/provisioning/:id` | cookie + Host + Origin | Enqueue a validated detached launch or cancel a job's queued copies | `src/server.ts`, `src/provisioning.ts`, §8 |
 | `PUT`/`DELETE /api/profiles/:name` | cookie + Host + Origin | Write/delete a launch script in the profiles dir | `src/profiles.ts` |
 | `GET /metrics` | Host only without cookie; cookie for fleet page | Without cookie: this process's `sortie_manager_*` series only, no SSH. With cookie: merged fleet Prometheus page; triggers fleet scrape fan-out | `src/server.ts`, `src/metrics.ts` |
-| `/ws/stats?id=` | cookie + Host + Origin | Persistent telemetry stream; one shared `sortie ssh` per machine id | `src/server.ts`, `src/collector.ts`, `src/stats.ts` |
+| `/ws/stats?id=` | cookie + Host + Origin | One shared `sortie ssh` per machine id. `summary=1` selects a fixed two-frame warmup on new streams without history. Recurring profile scans use `summary=watch` to wait for fixed server commands on stdin. At most 32 idle connections share the streaming cap, yield to active streams and expire after 45 seconds. No client script input | `src/server.ts`, `src/collector.ts`, `src/stats.ts` |
 | `/ws/term?kind=&id=&mode=` | cookie + Host + Origin | Terminal: attach, logs, shell, session shell, components, dmesg, git show; a components update overlapping one for the same machine is refused (409) | `src/server.ts`, `src/idempotency.ts` |
 | `/ws/launch?spec=&idem=` (query JSON) | cookie + Host + Origin | Detached launch with terminal; spec validated like `POST /api/launch`; a valid `idem` key claims the launch so a retry under it cannot provision twice (409 on duplicate or payload clash) | `src/server.ts`, `src/launch.ts`, `src/idempotency.ts` |
 | `/ws/desktop?id=` | cookie + Host + Origin | Raw RFB pipe to the machine's VNC server | `src/server.ts`, `src/desktop.ts` |
@@ -463,7 +451,7 @@ With `managed: true`, POST can start or reuse the local server through the fixed
 
 ### Paseo
 
-`GET /api/sessions/:id/paseo` and same-origin POST require a running Paseo session in the fleet. GET probes the daemon version over SSH and queries agent counts against the remote loopback. The response omits agent records. POST accepts a local port in 1–65535. The remote port comes from a validated native Paseo process listening on remote loopback. The manager runs `sortie port` with those numeric ports and the validated session ID. The forward binds local loopback and any local process can reach the daemon through it. Use a trusted manager host.
+`GET /api/sessions/:id/paseo` and same-origin POST require a running Paseo session in the fleet. GET collects the daemon version and loopback agent counts in one SSH call. The remote script validates the release build and port before querying counts. Concurrent identical profile reads share an in-flight probe, and completed reads are discarded. The response omits agent records. POST accepts a local port in 1–65535. The remote port comes from a validated native Paseo process listening on remote loopback. The manager runs `sortie port` with those numeric ports and the validated session ID. The forward binds local loopback and any local process can reach the daemon through it. Use a trusted manager host.
 
 The manager caps forwards at 16 with one per session and a 20-second startup deadline. Same-origin DELETE stops a forward. A successful session release or graceful manager shutdown also stops it.
 
@@ -496,3 +484,21 @@ Metric history opens an explicitly configured, private user-owned SQLite file. K
 ## Local launch budgets
 
 When configured, the manager serializes admission and counts saved local sortie sessions plus pending reservations before it launches through REST or WebSocket. A failed count closes admission. This protects one manager process and its local store from exceeding its configured admission budget. External launches can still change the store. A configured workload TTL rejects unsupported launch modes and uses sortie’s local supervisor for ordinary removal. The supervisor must remain operational and the backend must respond for expiry to stop the workload.
+
+Profile dashboards reuse authenticated stats streams and profile probes for visible running sessions, up to four machines at a time. Changing scope cancels browser sampling. Only structured fields feed charts. Remote text is displayed as text.
+
+Topology views group the existing filtered session list locally. Selecting a machine uses the same detail action as the fleet list.
+
+Layout controls store only numerical panel sizes in browser storage. The client clamps restored sizes to the available space. Folding a pane does not stop sessions or change the selected machines.
+
+Expanding a topology group reveals machines already in the visible fleet. It does not change the filter, bulk selection or sampling scope.
+
+Folding a workload table cancels browser sampling for that table and prevents new scans while folded. Sorting an unchanged group reorders existing readings locally.
+
+Workload mini charts retain up to 24 numerical averages per displayed metric in memory. Sorting and drawing use existing samples without additional requests or browser storage.
+
+The render worker filter only hides table rows. It leaves the fleet scope, bulk selections and sample targets unchanged. Frame comparisons use numerical progress fields only.
+
+The k0s probe pairs each displayed peer row with a category from the same structured status record. Browser filters use these categories without parsing display labels or issuing new commands.
+
+Returning to the summary restores focus by an escaped control key. It does not activate the control or issue a machine action.

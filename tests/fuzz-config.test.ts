@@ -2,18 +2,14 @@
  * Seeded structure-aware fuzzing for startup configuration (`src/config.ts`)
  * and the bounded route labels (`src/route.ts`).
  *
- * Both take untrusted strings the unit suites only sample: a hand-written
- * `.env` (case variants, Turkish İ spellings, padded names, huge numerics)
- * and the request path (session ids under mutation, over-long profile
- * segments). The invariants are model-exact, not just "does not throw":
- * `loadConfig` accepts iff an independent re-implementation of its documented
- * rules accepts, with the same values, and rejects with its own
- * `ConfigError` naming the expected variable; `sessionEnv` strips exactly
- * the keys that fold to the manager prefix or `XDG_CONFIG_HOME`, so a
- * spelling startup rejects can never ride into a terminal child. `routeOf`
- * may only ever return its enumerated labels, so metric cardinality stays
- * bounded however malformed the path. Set FUZZ_SEED / FUZZ_ITERS to replay
- * or extend; a failing iteration prints its seed and input.
+ * Go beyond unit samples of untrusted .env strings (case variants, Turkish İ, padded names,
+ * huge numerics) and request paths (mutated session IDs, overlong profile segments).
+ * `loadConfig` must match an independent model of documented acceptance and values,
+ * rejecting with its own `ConfigError` naming the expected variable. `sessionEnv` strips
+ * exactly keys folding to the manager prefix or `XDG_CONFIG_HOME`, keeping rejected
+ * spellings out of terminal children. `routeOf` must return only enumerated labels even for
+ * malformed paths to bound metric cardinality. Set FUZZ_SEED / FUZZ_ITERS to replay or
+ * extend. Failures print seed and input.
  */
 import { expect, test } from "bun:test";
 import { isAbsolute, join } from "node:path";

@@ -1,10 +1,8 @@
 /**
- * The remote command that updates gauntlet and microagent on one machine.
- * gauntlet and microagent both update themselves (checksum-verified, atomic rename);
- * a running gauntlet loop hot-reloads the new binary at its next review boundary.
- * Both always run; the exit status is non-zero when either failed.
- * Callers pass `check` for a check-only run; `id` must match `SESSION_ID`, guarded
- * here before the shell splice.
+ * Update gauntlet and microagent on one machine. Both always run, verify checksums and
+ * rename atomically. Either failure gives nonzero status. A running gauntlet loop reloads at
+ * the next review boundary. Pass `check` for checks only. Validate `id` against `SESSION_ID`
+ * here before shell interpolation.
  */
 import { SESSION_ID } from "./session.ts";
 

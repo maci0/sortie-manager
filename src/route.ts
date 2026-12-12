@@ -1,9 +1,8 @@
 /**
- * Bounded route labels for RED metrics and access logs (`routeOf`). Extracted from `src/log.ts`:
- * the label allowlist is routing knowledge — it enumerates this server's API shapes — not log-sink
- * behaviour, so the sink stays a sink and only `src/server.ts` (and `src/registry.ts` series via the
- * server) names routes. Session ids collapse to `:id` so cardinality stays bounded however
- * malformed the path is. Anything else is `other`.
+ * `routeOf` supplies bounded RED and access-log labels. Keep the API allowlist out of the
+ * `src/log.ts` sink. Only `src/server.ts` names routes, including for `src/registry.ts`
+ * series. Collapse session IDs to `:id` and map unknown paths to `other` to bound even
+ * malformed input.
  */
 const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill|paseo|artifacts|timeline))?$/;
 // Bounded length, not PROFILE_NAME's exact length: an over-long name is answered by the

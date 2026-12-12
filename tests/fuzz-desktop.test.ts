@@ -1,13 +1,10 @@
 /**
  * Seeded structure-aware fuzzing for the view-only RFB filter (`src/desktop.ts`).
  *
- * This is the server-side enforcement that a thumbnail desktop cannot inject
- * keys, pointer, clipboard or control messages into a machine's VNC server:
- * browser bytes arrive as WebSocket chunks that may split a message at any
- * offset, so the filter must frame identically whole or chunked, forward only
- * display messages whole, and never let payload bytes land on a message
- * boundary at the server. Set FUZZ_SEED / FUZZ_ITERS to replay or extend a
- * run; a failing iteration prints its seed and the input hex.
+ * Prevent thumbnail clients from injecting keys, pointer, clipboard or control messages into
+ * VNC. WebSocket chunks can split anywhere. Server framing must match whole input, forward
+ * only complete display messages and never expose payload bytes as message boundaries. Set
+ * FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print seed and input hex.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";

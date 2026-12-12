@@ -12,9 +12,14 @@ export function paseoProbe(id: string, agents = false): string {
     'build=${exe%/paseo-bun}',
     'build=${build##*/}',
     'port=$(tr "\\000" "\\n" < "/proc/$pid/environ" | sed -n "s/^PASEO_LISTEN=127\\.0\\.0\\.1:\\([0-9][0-9]*\\)$/\\1/p")',
-    agents
-      ? 'case "$port" in ""|*[!0-9]*) exit 1;; esac; timeout 5 "$exe" agent ls --host "127.0.0.1:$port" --global --background --json'
-      : 'printf "%s %s\\n" "$build" "$port"',
+    'case "$port" in ""|*[!0-9]*|??????*) exit 1;; esac',
+    '[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1',
+    'printf "%s %s\\n" "$build" "$port"',
+    ...(agents ? [
+      'case "$build" in *[!0-9a-fbun.-]*) exit 1;; esac',
+      `printf '%s\\n' "$build" | LC_ALL=C grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+-bun[.][0-9]+-[a-f0-9]{64}$' || exit 1`,
+      'timeout 5 "$exe" agent ls --host "127.0.0.1:$port" --global --background --json',
+    ] : []),
   ].join("\n");
 }
 

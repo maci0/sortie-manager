@@ -13,19 +13,11 @@ See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) for the
 risk-ranked model, entry points, and known gaps; this file makes no claim
 beyond that document.
 
-Possession of the session token is equivalent to shell access on every
-machine in the fleet. Treat the printed login link and the
-`sortie_manager` cookie as credentials: do not share them, and do not expose
-the port beyond loopback (for example, forward it yourself over SSH if you
-need remote access).
+The session token grants shell access to every fleet machine. Never share the printed login link or `sortie_manager` cookie. Keep the port on loopback. For remote access, forward it yourself over SSH, for example.
 
 ## Reporting a vulnerability
 
-This repository names no security contact, disclosure address, or
-response timeline. Do not invent one from this file: report a suspected
-vulnerability to whoever operates your checkout (the maintainer who gave
-it to you), through a channel they already use with you. Nothing in this
-repository automates intake, triage, or announcing fixes.
+This repository specifies no security contact, disclosure address or response timeline. Do not infer one. Report suspected vulnerabilities to your checkout’s operator (the maintainer who supplied it) through an established channel. Intake, triage and fix announcements are manual here.
 
 ## Supported versions
 

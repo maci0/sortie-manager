@@ -117,9 +117,8 @@ test("dense grid layout stays bit-exact against the closure form", () => {
 });
 
 test("layout carries the groups it placed, so a draw groups the fleet once", () => {
-  // The topology draw used to group the fleet twice (`layout` plus each renderer's own pass
-  // to iterate members). The layout now carries its sorted groups home; both renderers read
-  // them, and the caller hands its layout in instead of the renderer recomputing it.
+  // Both renderers reuse the caller’s layout and its sorted groups. Previously `layout` and
+  // each renderer grouped the fleet separately to iterate members.
   for (const [g, w, h] of [
     [fleet(6, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
     [fleet(200, (i) => (i % 3 ? "grok" : "ssh host")), 900, 400],
@@ -169,7 +168,7 @@ test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
   expect(gpu).not.toContain("invChartMax");
   // arc end angle is the module TAU constant, same value as the verbatim 2 * Math.PI.
   expect(potato).toContain("const TAU = 2 * Math.PI;");
-  expect(potato.match(/0, TAU\)/g)?.length).toBe(6);
+  expect(potato.match(/0, TAU\)/g)?.length).toBe(5);
   expect(2 * Math.PI).toBe(6.283185307179586);
   // wire() samples link() points with a plain loop: same `-p.y` and `i / LINK_STEPS`
   // values ribbon() received from the map form, no per-point closure call.
