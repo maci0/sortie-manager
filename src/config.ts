@@ -19,18 +19,9 @@ const MAX_INTERVAL_S = 60;
  * Strip XDG_CONFIG_HOME too. It only relocates manager profiles.
  */
 export function sessionEnv(env: Record<string, string | undefined>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) {
-    // Spellings loadConfig rejects (case variants, Turkish İ, padded names) never take effect,
-    // but a terminal child reads `env` literally: strip by the same folded/trimmed key, not only
-    // the exact prefix, or a lowercase `sortie_manager_port` would ride into every terminal.
-    if (v === undefined) continue;
-    const folded = foldedKey(k);
-    if (folded === "XDG_CONFIG_HOME" || folded.startsWith("SORTIE_MANAGER_")) continue;
-    out[k] = v;
-  }
-  out.TERM = "xterm-256color";
-  return out;
+  // Same folded/trimmed strip as `childEnv` (a terminal child reads `env` literally, so a
+  // lowercase `sortie_manager_port` must not ride in), plus the pinned TERM only terminals get.
+  return { ...childEnv(env), TERM: "xterm-256color" };
 }
 
 /**
@@ -40,7 +31,10 @@ export function sessionEnv(env: Record<string, string | undefined>): Record<stri
  * OTLP bearer must never reach those children — a remote workload can read its own
  * `/proc/<pid>/environ`, and a local `sortie` shim can too — and deleting the one
  * exact spelling from the parent env left every case/Turkish/padded variant behind.
- * `TERM` is untouched here: only terminals pin it.
+ * `TERM` is untouched here: only terminals pin it (`sessionEnv`).
+ * Spellings loadConfig rejects (case variants, Turkish İ, padded names) never take
+ * effect, but a child reads `env` literally: strip by the same folded/trimmed key,
+ * not only the exact prefix, or a lowercase `sortie_manager_port` would ride along.
  */
 export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};

@@ -23,17 +23,7 @@ export function hasLoneSurrogate(s: string): boolean {
 
 /** `s` with each lone surrogate replaced by U+FFFD, as any UTF-8 encoding of it would produce. */
 export function replaceLoneSurrogates(s: string): string {
-  if (!hasLoneSurrogate(s)) return s;
-  let out = "";
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c >= 0xd800 && c <= 0xdbff && s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) <= 0xdfff) {
-      out += s.slice(i, i + 2);
-      i++;
-    } else if (c >= 0xd800 && c <= 0xdfff) out += "\uFFFD";
-    else out += s[i];
-  }
-  return out;
+  return s.toWellFormed();
 }
 
 /**

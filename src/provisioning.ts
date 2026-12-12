@@ -7,7 +7,6 @@ import { redact } from "./redact.ts";
 import { tailChars } from "./text.ts";
 
 export const PROVISION_RUNTIME_MS: number = 10 * 60_000;
-const WAIT_MS = 10 * 60_000;
 const RETAIN_MS = 30 * 60_000;
 const MAX_JOBS = 64;
 
@@ -41,7 +40,7 @@ export class Provisioning {
   // `now`/`mintId` are the injectable seams (mirroring `Config.now`/`Config.jobId`): production
   // defaults keep real monotonic time and crypto UUIDs; a test or simulation passes its clock
   // and a counter so retention expiry and listed job ids replay byte-for-byte. Neither is a credential.
-  constructor(parallel = 4, waitMs: number = WAIT_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID()) {
+  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID()) {
     this.parallel = parallel;
     this.waitMs = waitMs;
     this.now = now;
