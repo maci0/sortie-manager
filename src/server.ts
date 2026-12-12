@@ -1266,14 +1266,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     if (m === "GET" && route === "doctor") {
       const args = ["doctor"];
-      const backend = url.searchParams.get("backend");
-      if (backend) {
-        if (!schema.backends.includes(backend)) return bad("unknown backend");
+      const backendIn = url.searchParams.get("backend");
+      if (backendIn) {
+        const backend = schema.backends.find((b) => b.normalize("NFC") === backendIn.normalize("NFC"));
+        if (!backend) return bad("unknown backend");
         args.push(`--backend=${backend}`);
       }
-      const profile = url.searchParams.get("profile");
-      if (profile) {
-        if (!schema.profiles.includes(profile)) return bad("unknown profile");
+      const profileIn = url.searchParams.get("profile");
+      if (profileIn) {
+        const profile = schema.profiles.find((p) => p.normalize("NFC") === profileIn.normalize("NFC"));
+        if (!profile) return bad("unknown profile");
         args.push(`--profile=${profile}`);
       }
       // doctor checks the checkout it runs in; without one it checks the server's cwd.

@@ -307,6 +307,14 @@ test("empty results, a busy single-machine action, and the Nomad submit name the
   expect(nomad).not.toContain('id="nomad-run">Submit<');
 });
 
+test("lane titles capitalize the first code point and Nomad id prefixes count code points", () => {
+  const lanes = readFileSync("web/lanes.ts", "utf8");
+  expect(lanes).toContain("String.fromCodePoint(defined(name.codePointAt(0)))");
+  expect(lanes).not.toContain("name.charAt(0)");
+  expect(nomad).toContain("const head8");
+  expect(app).toContain("meta?.profiles.some");
+});
+
 test("lanes duplicate labels fold to NFC: NFD and NFC spellings of one label both disambiguate", () => {
   const lanes = readFileSync("web/lanes.ts", "utf8");
   // The label identity folds like the group names beside it: "cafe\u0301" (NFD) and "caf\u00e9"

@@ -1,5 +1,9 @@
 import { showDialogRestoringFocus } from "./dom.ts";
 
+/** First 8 code points: `slice(0, 8)` counts UTF-16 units and can cut an astral
+ * character in half, leaving a lone surrogate in the display. */
+const head8 = (s: string): string => [...s].slice(0, 8).join("");
+
 const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
   <form method="dialog">
     <h2 id="nomad-title">Nomad jobs</h2>
@@ -112,7 +116,7 @@ export function mountNomad(
         ].join(" · ")),
         `Latest ${r.allocations.length} of ${r.total} allocations`,
         ...r.allocations.map(a => [
-          a.id.slice(0, 8), a.node ? `Node ${a.node.slice(0, 8)}` : "Unplaced", a.session ? `Session ${a.session}` : "",
+          head8(a.id), a.node ? `Node ${head8(a.node)}` : "Unplaced", a.session ? `Session ${a.session}` : "",
           a.state, a.cpu === null ? "" : `${a.cpu.toFixed(1)}% CPU`,
           a.rss === null ? "" : `${(a.rss / 1048576).toFixed(1)} MiB RSS`, a.reason,
         ].filter(Boolean).join(" · ")),
@@ -125,10 +129,10 @@ export function mountNomad(
       if (taskFocused) {
         // Defer: remember the fresh snapshot and apply it when focus leaves the select.
         pendingText = text;
-        pendingChoices = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${a.id.slice(0, 8)} · ${t}`] as [string, string]));
+        pendingChoices = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`] as [string, string]));
       } else {
         if (rows.textContent !== text) rows.textContent = text;
-        const choices: [string, string][] = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${a.id.slice(0, 8)} · ${t}`]));
+        const choices: [string, string][] = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`]));
         const previous = task.value;
         fillSelect(task, choices, previous);
         if (previous && previous !== task.value) { logRequest++; logText.textContent = ""; }

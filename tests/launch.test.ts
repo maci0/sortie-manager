@@ -189,3 +189,10 @@ test("an NFC-spelled dir for an NFD-on-disk directory resolves to an openable sp
   const { cwd } = launchArgv({ dir: nfc, profile: "shell" }, runSchema);
   expect(cwd).toBe(insensitive ? nfc : onDisk);
 });
+test("an NFD spelling of a schema profile/backend matches by NFC identity and argv carries the schema spelling", () => {
+  const accentedSchema: Schema = { version: "0.17.0", launch: "run", profiles: ["caf\u00e9", "shell"], backends: ["dock\u00e9r", "ssh"] };
+  const nfd = "cafe\u0301";
+  expect(nfd).not.toBe("caf\u00e9");
+  expect(launchArgv({ dir, profile: nfd, backend: "docke\u0301r" }, accentedSchema).argv).toEqual(["run", "--backend=dock\u00e9r", "caf\u00e9"]);
+  expect(() => launchArgv({ dir, profile: "nope" }, accentedSchema)).toThrow("profile must be one of");
+});

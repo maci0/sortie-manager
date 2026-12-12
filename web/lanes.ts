@@ -5,10 +5,13 @@ import { LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { el, natural } from "./dom.ts";
 import type { Graph, MachineNode } from "./viz/model.ts";
 
-/** State lane titles: `LAMP_NAME` capitalized, in worst-first `LAMP_ORDER`. */
+/** State lane titles: `LAMP_NAME` capitalized, in worst-first `LAMP_ORDER`. Capitalizes the
+ * first code point, not UTF-16 unit: `charAt(0)` on an astral letter yields a lone surrogate,
+ * whose `toUpperCase()` is a no-op, so the letter never capitalizes. */
 const titleOf = (lamp: (typeof LAMP_ORDER)[number]): string => {
   const name = LAMP_NAME[lamp];
-  return name.charAt(0).toUpperCase() + name.slice(1);
+  const first = String.fromCodePoint(defined(name.codePointAt(0)));
+  return first.toUpperCase() + name.slice(first.length);
 };
 
 export function lanes(graph: Graph, items: Item[], select: (id: string, focus: boolean) => void, redraw: () => void): void {

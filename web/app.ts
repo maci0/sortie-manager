@@ -1672,8 +1672,8 @@ async function act(what: string, opener?: HTMLElement | null) {
     case "clone": {
       await openLaunch();
       const form = $<HTMLFormElement>("launch-form");
-      const custom = customs.find((c) => c.path === i.profile) ?? (meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile));
-      const profile = custom ? `custom:${custom.name}` : i.profile;
+      const custom = customs.find((c) => c.path === i.profile) ?? (meta?.profiles.some((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ? undefined : customs.find((c) => c.name.normalize("NFC") === i.profile.normalize("NFC")));
+      const profile = custom ? `custom:${custom.name}` : (meta?.profiles.find((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ?? i.profile);
       for (const [k, v] of Object.entries({ dir: i.dir ?? "", backend: i.backend, host: i.host ?? "", profile })) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement).value = v;
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
