@@ -119,6 +119,8 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
   const region = defined(dialog.querySelector<HTMLElement>("[role=region]"));
   region.style.overflow = "auto";
   region.style.maxHeight = "56vh";
+  // Keyboard-reachable scroller (WCAG 2.1.1): the view scrolls a wide table the keyboard can reach.
+  region.tabIndex = 0;
   const header = defined(dialog.querySelector("thead"));
   header.style.position = "sticky";
   header.style.top = "0";

@@ -88,6 +88,9 @@ button.primary:hover:not(:disabled) { background: var(--route-hover); border-col
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
 button.danger:hover:not(:disabled) { border-color: var(--red); }
 button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }
+/* Bulk gates use aria-disabled so their describedby reason stays reachable (WCAG 2.1.1/3.3.1):
+   no fade, since a faded label falls below 4.5:1 (WCAG 1.4.3); the .bulk rule below carries the cue. */
+button[aria-disabled="true"] { cursor: not-allowed; }
 /* Forced colors keep disabled labels at full system contrast (WCAG 1.4.3). */
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 @media (forced-colors: active) {
@@ -182,7 +185,7 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 #bulk-cancel:disabled, .fleet > .row:has(#bulk-progress[hidden] + #bulk-cancel:disabled + #bulk-retry[hidden]),
 #fleet-action-status:empty, #bulk-status:empty, #totals-note:empty { display: none; }
 .status-line:empty { min-height: 0; margin: 0; }
-.bulk button:disabled { background: transparent; color: var(--dim); border-color: var(--hair); }
+.bulk button:disabled, .bulk button[aria-disabled="true"] { background: transparent; color: var(--dim); border-color: var(--hair); }
 @media (forced-colors: none) {
   .fleet input[type="checkbox"] {
     appearance: none; display: grid; place-items: center; padding: 0; border: none; background: transparent; cursor: pointer;
@@ -352,6 +355,9 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 }
 .card h4, .dashboard .card h3 { margin: 0 0 0.375rem; }
 .card pre { margin: 0; font: var(--step--1)/1.4 var(--num); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow: auto; }
+/* Disclosure summaries are buttons: keep the amber ring on them too (WCAG 2.4.7). */
+summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; border-radius: var(--radius-control); }
+@media (forced-colors: active) { summary:focus-visible { outline: 2px solid Highlight; } }
 .card .status-line { margin: 0; }
 .commits { list-style: none; margin: 0; padding: 0; max-height: 9rem; overflow: auto; font-size: var(--step--1); }
 .commits li { display: grid; grid-template-columns: 4.5rem 1fr; gap: 0.5rem; padding: 0.125rem 0; border-bottom: 1px solid var(--grid); }

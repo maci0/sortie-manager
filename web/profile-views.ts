@@ -70,7 +70,7 @@ function network(): HTMLElement {
   label(138, 40, "Direct UDP", blue);
   label(386, 82, "Public DERP fallback", gold);
   label(658, 40, "Encrypted worker traffic", signal);
-  const scroll = el("div", {}, diagram);
+  const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": "k0s network diagram" }, diagram);
   scroll.style.overflowX = "auto";
   card.append(scroll);
   return card;

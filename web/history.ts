@@ -93,6 +93,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
   status.setAttribute("role", "status");
   const graph = make("canvas");
   graph.className = "history-graph";
+  // Decorative only: the series summary list beside it carries the same values as text (WCAG 1.1.1).
   graph.setAttribute("aria-hidden", "true");
   // Reserve the chart's height before the first answer lands: `.history-graph`
   // sizes only a drawn canvas, so the summary and alerts below jumped down

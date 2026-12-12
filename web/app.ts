@@ -876,10 +876,12 @@ function syncBulk() {
   const check = $<HTMLButtonElement>("bulk-check");
   const update = $<HTMLButtonElement>("bulk-update");
   const release = $<HTMLButtonElement>("bulk-release");
-  pull.disabled = bulking || gauntlet.length === 0;
-  check.disabled = bulking || runningGauntlet.length === 0;
-  update.disabled = bulking || runningGauntlet.length === 0;
-  release.disabled = bulking || ticked.length === 0;
+  // aria-disabled, not disabled: bulk-hint explains why each gate is shut, and a
+  // natively disabled button leaves the tab order so that reason is unreachable (WCAG 2.1.1).
+  // bulk() re-checks `bulking` and bulkOnce() re-checks targets, so inertness holds without `disabled`.
+  for (const [btn, off] of [[pull, bulking || gauntlet.length === 0], [check, bulking || runningGauntlet.length === 0], [update, bulking || runningGauntlet.length === 0], [release, bulking || ticked.length === 0]] as const) {
+    btn.setAttribute("aria-disabled", String(off));
+  }
   $<HTMLButtonElement>("bulk-cancel").disabled = !bulkCancel || bulkCancel.signal.aborted;
   const retry = $<HTMLButtonElement>("bulk-retry");
   retry.hidden = !bulkRetry;
@@ -903,10 +905,10 @@ async function bulk(verb: BulkVerb, retry?: Item[]) {
     return;
   }
   bulking = true;
-  syncBulk(); // disables the sibling bulk buttons for the run, so they cannot be clicked into silence
+  syncBulk(); // aria-disables the sibling bulk buttons for the run; bulk() re-checks `bulking`, so a second click says why instead of queuing
   const btn = $(defined(BULK_BTN[verb]));
   btn.setAttribute("aria-busy", "true");
-  btn.setAttribute("disabled", "");
+  btn.setAttribute("aria-disabled", "true");
   // finally below clears the guard on every exit, including a cancelled confirm.
   try { await bulkOnce(verb, retry); } catch (e) {
     setStatus("bulk-status", `Could not complete the bulk action — ${errMessage(e)}. Tick the machines again and retry.`, "bad");
@@ -914,7 +916,6 @@ async function bulk(verb: BulkVerb, retry?: Item[]) {
     bulkCancel = undefined;
     bulking = false;
     btn.removeAttribute("aria-busy");
-    btn.removeAttribute("disabled");
     syncBulk();
   }
 }
@@ -1455,7 +1456,8 @@ function linesBody(lines: string[]): HTMLElement {
         return el("li", {}, open, m?.[2] ?? "");
       }),
     );
-  return el("pre", {}, lines.join("\n") || "nothing");
+  // Scrollable card text is keyboard-reachable (WCAG 2.1.1), like the peer-table region.
+  return el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output" }, lines.join("\n") || "nothing");
 }
 
 /** Bumped per probe ask: the 30 s interval can overlap a slow probe, and only the newest may paint. */
@@ -1490,7 +1492,7 @@ async function probe(id: string, profile: string) {
     box.replaceChildren(
       ...(cards.length
         ? cards.map((c) => {
-            const card = el("section", { className: "card" }, el("h4", {}, c.title));
+            const card = el("section", { className: "card" }, el("h3", {}, c.title));
             if (c.kind === "kv") card.append(el("dl", { className: "facts" }, ...c.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
             if (c.kind === "lines") card.append(linesBody(c.lines));
             if (c.kind === "progress") {

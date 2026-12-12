@@ -5,7 +5,7 @@ import { natural } from "./dashboard.ts";
 import { el } from "./dom.ts";
 import type { Graph, Lamp, MachineNode } from "./viz/model.ts";
 
-const states: Record<Lamp, string> = { failed: "Failed", caution: "Finished / unknown", running: "Running", idle: "Stopped" };
+const states: Record<Lamp, string> = { failed: "Failed", caution: "Finished or unknown", running: "Running", idle: "Stopped" };
 const order = Object.keys(states) as Lamp[];
 
 export function lanes(graph: Graph, items: Item[], select: (id: string, focus: boolean) => void, redraw: () => void): void {
@@ -26,6 +26,8 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   defined(picker.options[0]).textContent = auto === "profile" ? "Auto · Workloads" : "Auto · Backends";
   if (panel.hidden) return;
   panel.style.overflow = "auto";
+  // The group list scrolls; make the scroller itself keyboard-reachable (WCAG 2.1.1).
+  panel.tabIndex = 0;
   const mode = picker.value === "auto" ? auto : picker.value;
   const groups = new Map<string, MachineNode[]>();
   const labels = new Set<string>();

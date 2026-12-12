@@ -289,3 +289,19 @@ test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension,
   expect(css).toContain("animation: blink 3.2s");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 });
+
+test("a11y round 6: selection announced, scroll regions focusable, bulk gates reachable, headings unskipped", () => {
+  expect(html).toContain('id="machine-hint" role="status"');
+  expect(app).toContain('if (focusDetail) $("machine-title").focus()');
+  expect(app).toContain('"aria-label": "Machine output"');
+  expect(readFileSync("web/lanes.ts", "utf8")).toContain("panel.tabIndex = 0");
+  expect(readFileSync("web/resources.ts", "utf8")).toContain("region.tabIndex = 0");
+  expect(profileViews).toContain('"aria-label": "k0s network diagram"');
+  expect(html).toContain('id="bulk-pull" aria-disabled="true"');
+  expect(app).toContain('btn.setAttribute("aria-disabled", String(off))');
+  expect(css).not.toContain("opacity: 0.55");
+  expect(app).not.toContain('el("h4"');
+  expect(readFileSync("web/lanes.ts", "utf8")).toContain("Finished or unknown");
+  expect(readFileSync("web/lanes.ts", "utf8")).not.toContain("Finished / unknown");
+  expect(css).toContain("summary:focus-visible");
+});
