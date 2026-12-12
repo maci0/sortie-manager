@@ -23,16 +23,48 @@ test("Paseo probe accepts only the native release and a valid loopback port", ()
   expect(agents).toContain("command -v timeout");
 });
 
-test("stopping a pending forward prevents a late probe from starting it", async () => {
+test("duplicate Paseo starts join one forward; stopping a pending forward prevents a late probe from starting it", async () => {
   const tunnels = new PaseoTunnels("/no/such/sortie");
   const probe = Promise.withResolvers<number>();
   const starting = tunnels.start(id, 6767, () => probe.promise);
-  expect(await tunnels.start(id, 6767, () => probe.promise)).toBe(false);
+  // Same logical start retried while in flight joins it (resolves with its outcome on
+  // stop below); a different local port for the same session is refused, not a second forward.
+  let dupSettled: boolean | null = null;
+  void tunnels.start(id, 6767, () => probe.promise).then((v) => { dupSettled = v; });
+  expect(await tunnels.start(id, 9999, () => probe.promise)).toBe(false);
+  await Bun.sleep(10);
+  expect(dupSettled).toBeNull(); // still joined on the pending forward, not refused
   tunnels.stopAll();
   expect(await starting).toBe(false);
-  probe.resolve(6767);
-  expect(await tunnels.start(id, 6767, () => probe.promise)).toBe(false);
+  expect(await tunnels.start(id, 6767, () => probe.promise)).toBe(false); // closed after stopAll
   expect(tunnels.port(id)).toBeNull();
+  probe.resolve(6767);
+});
+
+test("a retried Paseo start for a ready forward replays success without a second forward", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-idem-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(join(dir, "calls"), "");
+  writeFileSync(sortie, `#!/usr/bin/env bun
+const [cmd, id, spec] = process.argv.slice(2);
+if (cmd !== "port") process.exit(2);
+const fs = require("node:fs");
+fs.appendFileSync(import.meta.dir + "/calls", "x");
+const [local, remote] = spec.split(":");
+Bun.serve({ hostname: "127.0.0.1", port: Number(local), fetch: () => new Response("forward") });
+process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
+`, { mode: 0o700 });
+  const tunnels = new PaseoTunnels(sortie);
+  try {
+    expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
+    expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("x");
+    expect(await tunnels.start(id, 6768, async () => 7680)).toBe(false);
+    expect(readFileSync(join(dir, "calls"), "utf8")).toBe("x");
+  } finally {
+    tunnels.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 const reservePort = async () => {

@@ -472,7 +472,7 @@ With `managed: true`, POST can start or reuse the local server through the fixed
 
 `GET /api/sessions/:id/paseo` and same-origin POST require a running Paseo session in the fleet. GET collects the daemon version and loopback agent counts in one SSH call. The remote script validates the release build and port before querying counts. Concurrent identical profile reads share an in-flight probe, and completed reads are discarded. The response omits agent records. POST accepts a local port in 1–65535. The remote port comes from a validated native Paseo process listening on remote loopback. The manager runs `sortie port` with those numeric ports and the validated session ID. The forward binds local loopback and any local process can reach the daemon through it. Use a trusted manager host.
 
-The manager caps forwards at 16 with one per session and a 20-second startup deadline. Same-origin DELETE stops a forward. A successful session release or graceful manager shutdown also stops it.
+The manager caps forwards at 16 with one per session and a 20-second startup deadline. POST start is idempotent per session+local port: a retry for the port already live (or pending) joins/replays that one forward instead of spawning a second `sortie port`, and a different port while a forward stands is refused. Same-origin DELETE stops a forward. A successful session release or graceful manager shutdown also stops it.
 
 ### Session files and terminal
 

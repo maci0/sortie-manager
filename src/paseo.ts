@@ -59,6 +59,7 @@ type Tunnel = {
   proc?: Subprocess<"ignore", "ignore", "pipe">;
   port: number;
   ready: boolean;
+  readyPromise: Promise<boolean>;
   cancel: () => void;
 };
 
@@ -80,11 +81,16 @@ export class PaseoTunnels {
   }
 
   async start(id: string, local: number, remote: () => Promise<number | null>): Promise<boolean> {
-    if (this.closed || this.tunnels.size >= 16 || this.tunnels.has(id) ||
-      !SESSION_ID.test(id) || !validPort(local)) return false;
+    if (this.closed || !SESSION_ID.test(id) || !validPort(local)) return false;
+    // Idempotent start: a retry (lost response, double-click) for the same requested
+    // local port joins the live/pending forward instead of failing; a different port
+    // for a session that already has a forward is refused, never a second forward.
+    const existing = this.tunnels.get(id);
+    if (existing) return existing.port === local ? existing.readyPromise : false;
+    if (this.tunnels.size >= 16) return false;
 
     const ready = Promise.withResolvers<boolean>();
-    const tunnel: Tunnel = { port: local, ready: false, cancel: () => ready.resolve(false) };
+    const tunnel: Tunnel = { port: local, ready: false, readyPromise: ready.promise, cancel: () => ready.resolve(false) };
     this.tunnels.set(id, tunnel);
     const timer = setTimeout(() => this.stop(id), this.timeout);
     void (async () => {

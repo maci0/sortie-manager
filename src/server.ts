@@ -912,6 +912,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (session.machine !== "running") return bad("A running Paseo session is required", 409);
         const local = (await body(req) as { localPort?: unknown } | null)?.localPort;
         if (!validPort(local)) return bad("localPort must be an integer from 1 to 65535");
+        // A retried start for the forward already live on this port replays without re-probing.
+        if (paseoTunnels.port(id) === local) return json({ localPort: local });
         if (!(await paseoTunnels.start(id, local, async () => (await readPaseo(id))?.port ?? null))) {
           return bad("Could not start the Paseo forward. Check the selected port, running daemon and sortie port support.", 502);
         }
