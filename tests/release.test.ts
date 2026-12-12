@@ -1113,11 +1113,16 @@ test("config.example matches the documented defaults and loads", async () => {
   // the always-on keys, so dropping an optional key from either side passed.
   for (const key of [
     "SORTIE_MANAGER_PORT=", "SORTIE_MANAGER_SORTIE=", "SORTIE_MANAGER_INTERVAL=",
-    "SORTIE_MANAGER_PROFILES_DIR=", "XDG_CONFIG_HOME=",
+    "SORTIE_MANAGER_PROFILES_DIR=", "#XDG_CONFIG_HOME=",
     "SORTIE_MANAGER_NOMAD=", "SORTIE_MANAGER_OTLP_TOKEN=", "SORTIE_MANAGER_HISTORY=",
     "SORTIE_MANAGER_HISTORY_WATCH=", "SORTIE_MANAGER_ALERT_ROUTES=",
     "SORTIE_MANAGER_MAX_MACHINES=", "SORTIE_MANAGER_MAX_TTL_SECONDS=",
   ]) expect(template, `config.example names ${key}`).toContain(key);
+  // XDG_CONFIG_HOME stays commented while PROFILES_DIR is set above it:
+  // an active XDG line beside an active PROFILES_DIR is ignored, so an
+  // operator editing only the XDG path silently keeps the old profiles
+  // dir (the template's own comment names that precondition).
+  expect(template).not.toMatch(/^XDG_CONFIG_HOME=/m);
   // No other SORTIE_MANAGER_* key is named: a retired key left in the template
   // would be silently ignored by loadConfig only until startup aborts on it.
   const named = new Set([...template.matchAll(/SORTIE_MANAGER_[A-Z_]+/g)].map((m) => m[0]));

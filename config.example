@@ -21,8 +21,10 @@ SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 
 # Only relocates the default profiles dir above; validated only when
 # SORTIE_MANAGER_PROFILES_DIR is unset. Default $HOME/.config. HOME is
-# validated the same way when XDG_CONFIG_HOME is unset.
-XDG_CONFIG_HOME=/home/you/.config
+# validated the same way when XDG_CONFIG_HOME is unset. Leave commented
+# while SORTIE_MANAGER_PROFILES_DIR above is set: it is ignored then, so
+# editing this line alone moves no profiles (unset the line above first).
+#XDG_CONFIG_HOME=/home/you/.config
 
 # Optional features, off unless set. Uncomment and fill in to enable:
 #SORTIE_MANAGER_NOMAD=/absolute/path/to/jobs.json
