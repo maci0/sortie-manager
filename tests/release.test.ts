@@ -609,7 +609,11 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // output order for the content-hash name.
   expect(read("src/page.ts")).toContain("[...raw.keys()].sort((a, b) => b.length - a.length)");
   // Ordering is load-bearing: plain prerequisites carry no order under -j, so
-  expect(make).toContain("verify: check-bun check-deps check-tools\n\t$(MAKE) check && $(MAKE) validate");
+  expect(make).toContain("verify: check-bun check-deps check-tools\n\t$(MAKE) check && $(MAKE) validate && $(MAKE) sbom");
+  // test-one names a no-match name pattern itself instead of Bun's filter dump,
+  // and warns before install that page-building suites need node_modules.
+  expect(make).toContain("test-one: no test file matches FILE=");
+  expect(make).toContain("node_modules missing; page-building suites fail");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
   // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
   // Node is undeclared in README/engines, so a bun-only clean clone must not

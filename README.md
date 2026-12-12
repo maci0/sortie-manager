@@ -102,8 +102,8 @@ Install make and Bun 1.4.5, then `make install`. Tests also need `python3` on `P
 ```sh
 make install       # bun install --frozen-lockfile
 make check         # tsc --noEmit, bun test, bash -n on the shell scripts
-make verify        # make check + make validate
-make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name (works before make install for pure suites)
+make verify        # make check + make validate + make sbom (everything CI runs)
+make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name (works before make install for pure suites; a no-match pattern names itself)
 make test          # all tests (needs make install first)
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states

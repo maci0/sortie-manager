@@ -55,7 +55,7 @@ help:
 	  'make test-browser  Chromium E2E against local fixtures (see docs/browser-e2e.md)' \
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
-	  'make verify      make check + make validate (full pre-commit gate)' \
+	  'make verify      make check + make validate + make sbom (full pre-commit gate; mirrors CI)' \
 	  'make validate    Biome lint on TypeScript, HTML, CSS and JSON' \
 	  'make shellcheck  bash -n plus shellcheck when installed' \
 	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked)'
@@ -69,9 +69,10 @@ run: check-bun check-deps
 check: check-bun check-deps check-tools
 	bun run check
 
-# Run sequentially even with make -j.
+# Run sequentially even with make -j. sbom joins check+validate so the documented
+# full gate runs everything CI runs (CI's SBOM step had no local counterpart here).
 verify: check-bun check-deps check-tools
-	$(MAKE) check && $(MAKE) validate
+	$(MAKE) check && $(MAKE) validate && $(MAKE) sbom
 
 test: check-bun check-deps check-tools
 	NODE_ENV=test BUN_ENV=test bun test $(TEST_ARGS)
@@ -80,6 +81,8 @@ test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
 	@case "$(FILE)" in */*) test -f "$(FILE)" || { echo "test-one: no such test file: $(FILE) (patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac
 	@case "$(FILE)" in tests/browser/*|*run.py) echo "test-one: FILE=$(FILE) launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
+	@case "$(FILE)" in */*) ;; *) ls tests/*"$(FILE)"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$(FILE); a name pattern must match a tests/*.test.ts basename (e.g. FILE=text)" >&2; exit 2; } ;; esac
+	@if test ! -d node_modules/typescript; then case "$(FILE)" in tests/text.test.ts|tests/*[Tt]ext*|text) ;; *) echo "test-one: warning: node_modules missing; page-building suites fail with resolve errors until 'make install' (pure suites like tests/text.test.ts run before install)" >&2 ;; esac; fi
 	NODE_ENV=test BUN_ENV=test bun test $(FILE)
 
 test-browser: check-bun check-deps

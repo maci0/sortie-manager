@@ -13,7 +13,7 @@ make install     # bun install --frozen-lockfile, after the bun version check
 ## Edit–test loop
 
 ```sh
-make test-one FILE=tests/text.test.ts   # one file; FILE=text also matches by name (works before make install for pure suites)
+make test-one FILE=tests/text.test.ts   # one file; FILE=text also matches by name (works before make install for pure suites; a no-match pattern names itself)
 make test                                # all tests (needs make install first)
 make test TEST_ARGS="-t <name-regex>"   # only tests whose name matches (e.g. -t tails)
 make typecheck                           # tsc --noEmit
@@ -29,10 +29,10 @@ Run `make test-browser` for the Chromium suite. See the [browser walkthrough](do
 Run the full gate before committing.
 
 ```sh
-make verify   # tests and Biome validation
+make verify   # tests, Biome validation and SBOM (everything CI runs)
 ```
 
-At minimum, run `make check` (tsc, all tests, `bash -n` on shell scripts and `shellcheck` when installed). Without `node_modules`, `make check`/`test`/`typecheck` point to `make install` and stop; `make test-one` still runs pure suites before install. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Never silently skip a gate or weaken it to pass. CI runs the same `check` and `validate` with shellcheck and Biome installed on every push and pull request. Failures block merge.
+At minimum, run `make check` (tsc, all tests, `bash -n` on shell scripts and `shellcheck` when installed). Without `node_modules`, `make check`/`test`/`typecheck` point to `make install` and stop; `make test-one` still runs pure suites before install. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Never silently skip a gate or weaken it to pass. CI runs the same `check`, `validate` and `sbom` with shellcheck and Biome installed on every push and pull request. Failures block merge.
 
 ## Releasing
 
