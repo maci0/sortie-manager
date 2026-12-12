@@ -67,6 +67,19 @@ test("journal epoch-ms now reads as the same instant in seconds, not the far fut
   expect(inMsPlus1.tokPerS).toBeCloseTo(600 / RATE_WINDOW_S);
 });
 
+test("journal epoch-microsecond and epoch-nanosecond now read as the same instant, not the far future", () => {
+  // A remote emitting `date +%s%6N` (µs) or ns reads as ~56M/~56B years ahead in
+  // seconds, zeroing the rate forever exactly as the ms case did; normalize each
+  // unambiguous window, while a reading past 2100 in that unit stays far-future.
+  const at = (s: number) => new Date((NOW - s) * 1000).toISOString();
+  for (const raw of [NOW * 1_000_000, NOW * 1_000_000_000]) {
+    const stats = parseJournal(`@@now\n${raw}\n@@journal\n${end(at(60), 600)}\n@@end\n`) as RunStats;
+    expect(stats.tokPerS, String(raw)).toBeCloseTo(600 / RATE_WINDOW_S);
+  }
+  const far = parseJournal(`@@now\n4102444800000001\n@@journal\n${end(at(60), 600)}\n@@end\n`) as RunStats;
+  expect(far.tokPerS).toBe(0);
+});
+
 test("journal started keeps only stamps that name an instant", () => {
   const start = (ts: unknown) => journal([ev({ ev: "run_start", ts })]).started;
   expect(start("2026-12-11T12:40:00Z")).toBe("2026-12-11T12:40:00Z");

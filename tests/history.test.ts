@@ -68,6 +68,31 @@ test("history persists downsampled host and workload data across restarts and ex
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("history retention resumes promptly after a wall-clock step back, instead of freezing until real time repasses the stepped future", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-step-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));
+  const store = new MetricHistory(cfg, () => {});
+  try {
+    const m = metrics();
+    const stepped = t + 30 * 86400000;
+    store.sample(a, t, m);
+    // A forward step (bad NTP, a future-dated snapshot) reads as elapsed time to
+    // the wall-clock retention: rows past the window expire on the stepped reading.
+    store.sample(a, stepped, m);
+    expect(store.read(query({ range: "7d" }), stepped + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 40]]);
+    // Stepped back: the next sweep schedules from the current reading, not from
+    // stepped-future + 1 h, so a sample an hour later (and its read) already
+    // reaps at the stepped-back now instead of waiting out the old pin.
+    store.sample(a, t + 3600000, m);
+    store.sample(b, t + 8 * 86400000, m);
+    const read = store.read(query({ range: "7d" }), t + 8 * 86400000 + 40_000);
+    expect(read.points.map(({ id, value }) => [id, value])).toEqual([[b, 40]]);
+    // `a`'s stepped-future stamp is still inside its retention window, so the
+    // session lists (at its future stamp) with no points in range yet.
+    expect(read.sessions).toEqual([{ id: a, at: stepped }, { id: b, at: t + 8 * 86400000 }]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("history stores a non-finite memory or GPU-memory ratio as missing, never an infinite REAL", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-finite-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));

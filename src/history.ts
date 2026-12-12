@@ -212,7 +212,7 @@ export class MetricHistory {
   private readonly insertWorkload: Statement;
   private readonly pruneHost: Statement;
   private readonly pruneAlert: Statement;
-  private nextPrune = 0;
+  private lastPrune: number | null = null;
 
   constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void) {
     this.db = privateDatabase(config.file);
@@ -359,11 +359,20 @@ export class MetricHistory {
   }
 
   private prune(now: number): void {
-    if (now < this.nextPrune) return;
+    // Retention runs on the wall clock, which persists across restarts in the stored
+    // stamps (see `sample`), so a forward step (bad NTP, a future-dated snapshot)
+    // prunes exactly as that much elapsed time would — the two are indistinguishable
+    // here. A step back must not pin the sweep, though: scheduling the next prune at
+    // stepped-future + 1 h would freeze retention (and the orphan sweep below) until
+    // real time repassed the stepped reading, however long the step was. Trigger on
+    // the absolute gap since the last sweep instead: either direction re-prunes
+    // promptly at the current reading, hourly in honest time.
+    if (!Number.isFinite(now)) return;
+    if (this.lastPrune !== null && Math.abs(now - this.lastPrune) < 3600000) return;
+    this.lastPrune = now;
     this.pruneHost.run(now - RETENTION_MS);
     this.pruneAlert.run(now - RETENTION_MS);
     for (const [id, state] of this.incidents) if (state.seen < now - ORPHAN_WINDOW_MS) this.incidents.delete(id);
-    this.nextPrune = now + 3600000;
   }
 
   read(query: HistoryQuery, now: number): HistoryResult {

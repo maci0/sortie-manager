@@ -433,3 +433,14 @@ x{machine="m",a="s"} 1 1796996340000
 x{machine="m",a="zero"} 5 0
 `);
 });
+
+test("sample timestamps in epoch microseconds normalize to ms; past-2100 microseconds drop", () => {
+  // A µs reading of a modern instant sits past the 2100 ms ceiling and was dropped
+  // as far-future like a skewed clock; normalize its unambiguous window instead.
+  const page: Page = new Map();
+  addPage(page, "# TYPE x gauge\nx{a=\"us\"} 1 1796996340000000\nx{a=\"farus\"} 2 4102444800001000\n", { machine: "m" });
+  expect(render(page)).toBe(`# TYPE x gauge
+x{machine="m",a="farus"} 2
+x{machine="m",a="us"} 1 1796996340000
+`);
+});

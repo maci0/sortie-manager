@@ -21,6 +21,15 @@ const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFin
 /** Sums are clamped: JSON cannot carry Infinity, and a sum past 2^53 invents precision (MAX + MAX reads back 2^54 - 2). */
 const fin = (v: number): number => (Number.isFinite(v) ? Math.min(v, Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER);
 
+/** Epoch seconds for a remote `date`-style reading in s/ms/µs/ns, or the raw value when it names no plausible instant. Values past 2100 in seconds (4102444800) can only be a finer unit of a real instant; each window ends at 2100 in that unit, so a far-future reading stays raw and ages every stamp out instead of landing in-window. */
+function epochSeconds(raw: number): number {
+  if (!Number.isFinite(raw) || raw <= 4102444800) return raw;
+  if (raw <= 4102444800000) return raw / 1000;
+  if (raw <= 4102444800000000) return raw / 1e6;
+  if (raw <= 4102444800000000000) return raw / 1e9;
+  return raw;
+}
+
 /**
  * The run's start, its newest review events and one overflow sentinel. `moved` names (never values)
  * any env file key that moves gauntlet's state root.
@@ -101,11 +110,12 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   // `date -u +%s` speaks epoch seconds. A value 1000x larger is the same instant in
   // milliseconds (a remote that switches to `date +%s%3N`): read as seconds it sits
   // ~56k years ahead, so every stamp looks ancient and tokPerS reads 0 forever with
-  // no error anywhere. Normalize only the unambiguous millisecond range: seconds
-  // past year 2100 (4102444800) up to the same date in ms cannot be a real seconds
-  // stamp from a journal whose events name 4-digit years.
+  // no error anywhere. Normalize only the unambiguous ranges: past year 2100
+  // (4102444800) up to that date in ms, microseconds, or nanoseconds cannot be a
+  // real seconds stamp from a journal whose events name 4-digit years — a remote
+  // speaking epoch µs (`%s%6N`) or ns read as seconds is equally far-future.
   const nowRaw = Number(s.get("now")?.[0]);
-  const now = nowRaw > 4102444800 && nowRaw <= 4102444800000 ? nowRaw / 1000 : nowRaw;
+  const now = epochSeconds(nowRaw);
   const lines = s.get("journal") ?? [];
   const reviews = s.get("reviews") ?? [];
   for (let i = Math.max(0, reviews.length - MAX_EVENTS); i < reviews.length; i++) lines.push(defined(reviews[i]));

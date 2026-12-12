@@ -68,14 +68,19 @@ const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[
 /** Prometheus sample timestamps are epoch milliseconds. A modern seconds-range
  * value (2001-09-09 to 2100 in seconds) would read as 1970 and be dropped as
  * ancient; a negative or far-future stamp is a skewed remote clock that must
- * not masquerade as fresh. Normalize only that unambiguous seconds window to
- * ms (its ms form is >= 1e12, so a re-parse never multiplies twice); drop the rest. */
+ * not masquerade as fresh. Normalize only the unambiguous seconds and
+ * microseconds windows to ms (a seconds-range value's ms form is >= 1e12, so a
+ * re-parse never multiplies twice; a µs reading of the same instant sits past
+ * the 2100 ms ceiling and would be dropped as far-future); drop the rest. A
+ * nanosecond reading exceeds the safe-integer guard and drops with it. */
 const TS_MAX_MS = 4102444800000; // 2100-01-01 in epoch ms
 function promTs(ts: string): string {
   if (!ts) return "";
   const n = Number(ts.trim());
   if (!Number.isSafeInteger(n) || n < 0) return "";
-  const ms = n >= 1e9 && n <= 4102444800 ? n * 1000 : n;
+  const ms = n >= 1e9 && n <= 4102444800 ? n * 1000
+    : n > TS_MAX_MS && n <= 4102444800000000 ? Math.round(n / 1000)
+    : n;
   return ms <= TS_MAX_MS ? ` ${ms}` : "";
 }
 
