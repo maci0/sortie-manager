@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterAll, expect, test } from "bun:test";
 import { formatRate, resourceSample, sampleMachine, sortResources } from "../web/resources.ts";
 import { formatBytes, formatCount } from "../web/bytes.ts";
@@ -25,6 +27,17 @@ test("resource measurements distinguish zero from missing and use the root files
     expect(sortResources(rows2, "cpu", true).map((row) => row.id)).toEqual(["b", "c", "a", "d"]);
     expect(sortResources(rows2, "cpu", false).map((row) => row.id)).toEqual(["c", "b", "a", "d"]);
   }
+});
+
+test("resource row ties break in codepoint order, not the browser locale", () => {
+  const prefix = { name: "machine", machine: "running", ...resourceSample(null) };
+  // Equal measures tie-break on id; `localeCompare` orders the non-ASCII id
+  // differently in en/de vs sv, so the rows would swap between browsers.
+  const rows = [{ ...prefix, id: "\u00c4", cpu: 5 }, { ...prefix, id: "b", cpu: 5 }, { ...prefix, id: "a", cpu: 5 }];
+  expect(sortResources(rows, "cpu", true).map((row) => row.id)).toEqual(["a", "b", "\u00c4"]);
+  expect(sortResources(rows, "cpu", false).map((row) => row.id)).toEqual(["a", "b", "\u00c4"]);
+  expect(readFileSync(join(import.meta.dir, "..", "web", "resources.ts"), "utf8")).not.toContain(".localeCompare(");
+  expect(readFileSync(join(import.meta.dir, "..", "web", "presets.ts"), "utf8")).not.toContain(".localeCompare(");
 });
 
 test("named fleet presets persist count and attach and read old stored forms", () => {

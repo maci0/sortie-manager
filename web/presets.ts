@@ -78,7 +78,9 @@ export function savePreset(all: Preset[], name: string, form: PresetForm): Prese
   const stored = presetName(name);
   const rest = all.filter((p) => presetName(p.name) !== stored);
   if (rest.length >= MAX_PRESETS) throw new Error(`at most ${MAX_PRESETS} presets`);
-  return [...rest, { name: stored, form: pickForm(form) }].sort((a, b) => a.name.localeCompare(b.name));
+  // Codepoint order, not localeCompare: preset order must not move between
+  // browsers/locales (ICU default locale is host-dependent; server lists pin codepoint).
+  return [...rest, { name: stored, form: pickForm(form) }].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 export function deletePreset(all: Preset[], name: string): Preset[] {
@@ -131,7 +133,7 @@ export function mergePresets(all: Preset[], raw: string | null): Preset[] | null
   const byName = new Map(all.map((p) => [presetName(p.name), p]));
   for (const p of incoming) byName.set(presetName(p.name), p);
   if (byName.size > MAX_PRESETS) return null;
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)); // codepoint, like savePreset
 }
 
 export function setupLaunchBudget(form: HTMLFormElement, meta: {

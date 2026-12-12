@@ -33,10 +33,10 @@ const MS_PER_S = 1000;
 const USER_HZ = 100;
 /** Read once per connection, in place of uname, hostname, nproc and grep. `arch` exists from Linux 6.1. */
 const INFO_FILES = ["/proc/sys/kernel/ostype", "/proc/sys/kernel/osrelease", "/proc/sys/kernel/arch", "/proc/sys/kernel/hostname", "/proc/cpuinfo", "/etc/os-release", "/proc/self/smaps"];
-/** Sections named by file name; keeps every `processor` line, the first `model name` and `KernelPageSize`, and `PRETTY_NAME`. */
+/** Sections named by file name; keeps every per-CPU line, the first `model name` and `KernelPageSize`, and `PRETTY_NAME`. x86/ARM64 `processor : N` (ARM32/S390), or ARM64's per-CPU `CPU implementer` block (no `processor` line there). */
 const INFO_FILTER = [
   'FNR==1{s=FILENAME; sub(".*/","",s); print "@@" s}',
-  's=="cpuinfo"&&!/^processor/&&!(/^model name/&&!m++){next}',
+  's=="cpuinfo"&&!/^processor/&&!/^CPU implementer/&&!(/^model name/&&!m++){next}',
   's=="os-release"&&!/^PRETTY_NAME=/{next}',
   's=="smaps"{if(/^KernelPageSize/){print; exit} next}',
   "{print}",
@@ -122,13 +122,18 @@ export function parseInfo(s: Sections): Info | null {
   if (!s.has("info")) return null;
   const one = (name: string) => s.get(name)?.[0] ?? "";
   const cpuinfo = s.get("cpuinfo") ?? [];
-  // One pass: model is the first "model name" line, cpus counts "processor" lines.
+  // One pass: model is the first "model name" line. cpus counts per-CPU lines:
+  // `processor : N` on x86/ARM32/S390, `CPU implementer` blocks on ARM64 (no
+  // `processor` line there, so a processor count alone read 0 on arm64 hosts).
   let model: string | undefined;
   let cpus = 0;
+  let armCpus = 0;
   for (const x of cpuinfo) {
     if (model === undefined && x.startsWith("model name")) model = x;
     if (x.startsWith("processor")) cpus++;
+    if (x.startsWith("CPU implementer")) armCpus++;
   }
+  if (cpus === 0) cpus = armCpus;
   const os = s.get("os-release")?.[0];
   // Anchored to the smaps line the awk filter emits (`^KernelPageSize`): an unanchored
   // search would read the digits after a shift (`4.5 kB` -> 5, `0x10 kB` -> 10) as a

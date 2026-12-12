@@ -58,9 +58,10 @@ export function sortResources(rows: ResourceRow[], field: ResourceSort, ascendin
     // overflowing upstream average could): last in both directions, like null.
     const am = av === null || (typeof av === "number" && !Number.isFinite(av));
     const bm = bv === null || (typeof bv === "number" && !Number.isFinite(bv));
-    if (am || bm) return Number(am) - Number(bm) || a.id.localeCompare(b.id);
+    // Codepoint tie-break, not localeCompare: equal rows must not swap with the browser locale.
+    if (am || bm) return Number(am) - Number(bm) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
     const order = typeof av === "number" && typeof bv === "number" ? av - bv : natural(String(av), String(bv));
-    return order * direction || a.id.localeCompare(b.id);
+    return order * direction || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   });
 }
 

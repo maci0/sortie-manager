@@ -13,6 +13,18 @@ test("presets round-trip through their stored JSON, sorted by name", () => {
   ]);
 });
 
+test("preset order is codepoint, not the browser locale", () => {
+  // `localeCompare` would interleave the non-ASCII name after "apple" in en/de
+  // but last in sv; a stored export must read back in one order on every browser.
+  let all = savePreset([], "beta", form);
+  all = savePreset(all, "\u00c4ra", form);
+  all = savePreset(all, "apple", form);
+  all = savePreset(all, "Alpha", form);
+  expect(all.map((p) => p.name)).toEqual(["Alpha", "apple", "beta", "\u00c4ra"]);
+  const merged = mergePresets([], JSON.stringify(all));
+  expect(merged?.map((p) => p.name)).toEqual(["Alpha", "apple", "beta", "\u00c4ra"]);
+});
+
 test("missing or corrupt JSON reads as no presets", () => {
   expect(parsePresets(null)).toEqual([]);
   expect(parsePresets("{not json")).toEqual([]);

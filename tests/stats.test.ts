@@ -161,6 +161,14 @@ test("info frame", () => {
   expect(smaps("KernelPageSize: 999999999999999999999 kB")?.pageKiB).toBeNull();
 });
 
+test("info frame counts ARM64 CPUs, which carry no processor line", () => {
+  // aarch64 /proc/cpuinfo repeats a per-CPU block headed by `CPU implementer`
+  // (no `processor : N`, no `model name`); a processor-only count reads 0 there.
+  const arm = "@@info\n@@ostype\nLinux\n@@osrelease\n6.8.0\n@@arch\naarch64\n@@hostname\narm-1\n@@cpuinfo\nCPU implementer\t: 0x41\nCPU architecture: 8\nCPU variant\t: 0x0\nCPU part\t: 0xd41\nCPU revision\t: 1\nfeatures\t: fp asimd evtstrm aes pmull sha1 sha2 crc32\nCPU implementer\t: 0x41\nCPU part\t: 0xd41\nCPU implementer\t: 0x41\nCPU part\t: 0xd41\nCPU implementer\t: 0x41\nCPU part\t: 0xd41\n@@os-release\nPRETTY_NAME=\"Debian 12\"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n";
+  const [f] = splitFrames(arm).frames;
+  expect(parseInfo(defined(f))).toEqual({ kernel: "Linux 6.8.0 aarch64", hostname: "arm-1", cpus: 4, cpuModel: null, os: "Debian 12", pageKiB: 4 });
+});
+
 test("info and sample text folds NFC and drops lone surrogates", () => {
   const [f] = splitFrames('@@info\n@@ostype\ncafe\u0301x\n@@osrelease\n6\n@@arch\nx86_64\n@@hostname\ncafe\u0301box-\ud800x\n@@cpuinfo\nprocessor\t: 0\nmodel name\t: CPU cafe\u0301\n@@os-release\nPRETTY_NAME="Deb cafe\u0301"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n').frames;
   const info = parseInfo(defined(f));
