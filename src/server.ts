@@ -2166,7 +2166,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       history = new MetricHistory(cfg.history, (id, kind, detail) => {
         reg.telemetryAlert(kind);
         logLine("warn", "telemetry alert", { id, kind, detail }, undefined, ts);
-      }, ts);
+      }, ts, now);
     } catch (error) {
       server.stop(true);
       throw error;

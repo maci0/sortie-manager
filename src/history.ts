@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { ageOf } from "./clock.ts";
 import { Database, type Statement } from "bun:sqlite";
 import { constants, closeSync, fsyncSync, fstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
@@ -196,13 +197,14 @@ export type HistoryResult = {
   buckets: number;
 };
 
-type Incident = { uptime: number; oom: number | null; active: Set<string>; down: boolean; seen: number };
+type Incident = { uptime: number; oom: number | null; active: Set<string>; down: boolean; seenMono: number; seenWall: number };
 
 export class MetricHistory {
   private readonly db: Database;
   private readonly incidents = new Map<string, Incident>();
   private readonly emit: (session: string, kind: AlertKind, detail: string) => void;
   private readonly ts: (() => number) | undefined;
+  private readonly mono: () => number;
   private readonly routes: HistoryConfig["routes"];
   // Fixed SQL prepared once per instance: `sample()` runs per telemetry frame per
   // watched machine, so re-preparing its transaction's statements every call was
@@ -216,8 +218,9 @@ export class MetricHistory {
   private readonly pruneAlert: Statement;
   private lastPrune: number | null = null;
 
-  constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void, ts?: () => number) {
+  constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void, ts?: () => number, mono: () => number = () => performance.now()) {
     this.ts = ts;
+    this.mono = mono;
     this.db = privateDatabase(config.file, ts);
     this.routes = config.routes;
     this.emit = emit;
@@ -241,8 +244,9 @@ export class MetricHistory {
     // by the first fresh sample that shows the condition gone (zero `active`
     // keys also clear `oom` once a count reads back), so a pre-restart
     // incident that has genuinely cleared is not suppressed past that sample.
-    // `seen` keeps the alert stamp so the 512-incident eviction and the
-    // orphan prune order this entry by its last real evidence, not startup.
+    // `seenMono` keeps the alert's monotonic reading so the 512-incident eviction and the
+    // orphan prune order this entry by its last real evidence, not startup; `seenWall` keeps
+    // the stored stamp (its only cross-restart meaning) until a fresh sample refreshes both.
     for (const row of this.db.query<{ session: string; kind: AlertKind; detail: string; at: number }, []>(
       "SELECT session, kind, detail, at FROM history_alert WHERE seq IN (SELECT MAX(seq) FROM history_alert GROUP BY session, kind, detail)",
     ).all()) {
@@ -256,7 +260,7 @@ export class MetricHistory {
         const count = Number(row.detail.slice("Kernel OOM kills increased to ".length));
         if (Number.isSafeInteger(count) && count >= 0) state.oom = count;
       }
-      state.seen = Math.max(state.seen, row.at);
+      state.seenWall = Math.max(state.seenWall, row.at);
     }
   }
 
@@ -314,11 +318,18 @@ export class MetricHistory {
 
   private incident(session: string, now: number): Incident {
     let state = this.incidents.get(session);
+    const monoNow = this.mono();
     if (!state) {
-      state = { uptime: 0, oom: null, active: new Set(), down: false, seen: now };
+      state = { uptime: 0, oom: null, active: new Set(), down: false, seenMono: monoNow, seenWall: now };
       this.incidents.set(session, state);
     }
-    state.seen = now;
+    // `seenMono` is the orphan prune's elapsed clock: a wall-clock step (a forward
+    // NTP step would read as hours of age and evict a live dedup guard, re-alerting
+    // an active condition; a back step would pin it forever) must not move it. The
+    // production caller passes the server's monotonic clock; the default above keeps
+    // the test seam honest (a stepped test wall clock reads as no elapsed time here).
+    state.seenMono = monoNow;
+    state.seenWall = now;
     if (this.incidents.size > 512) this.incidents.delete(defined(this.incidents.keys().next().value));
     return state;
   }
@@ -400,7 +411,13 @@ export class MetricHistory {
     this.lastPrune = now;
     this.pruneHost.run(now - RETENTION_MS);
     this.pruneAlert.run(now - RETENTION_MS);
-    for (const [id, state] of this.incidents) if (state.seen < now - ORPHAN_WINDOW_MS) this.incidents.delete(id);
+    // DB retention stays wall-clock (stored stamps persist across restarts, above), but the
+    // in-memory orphan sweep measures elapsed time and so reads the monotonic stamp: a
+    // forward wall step evicted live guards (re-alerting active conditions) and a back
+    // step pinned them, either way for the step's size. `ageOf` floors a backwards
+    // monotonic reading (an injected test clock) at no age.
+    const monoNow = this.mono();
+    for (const [id, state] of this.incidents) if (ageOf(monoNow, state.seenMono) >= ORPHAN_WINDOW_MS) this.incidents.delete(id);
   }
 
   read(query: HistoryQuery, now: number): HistoryResult {

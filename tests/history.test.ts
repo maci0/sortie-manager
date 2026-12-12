@@ -304,6 +304,35 @@ test("history alerts are not re-notified when a sample replays after a restart",
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a forward wall-clock step does not evict a live incident guard; real elapsed time still orphans it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-step-"));
+  const logged: string[] = [];
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
+  let mono = 0;
+  const store = new MetricHistory(cfg, (_id, kind) => logged.push(kind), undefined, () => mono);
+  try {
+    const m = metrics();
+    store.sample(a, t, m);
+    expect(logged).toEqual(["disk-full"]);
+    // NTP steps the wall clock forward 2 h one real second later: the DB
+    // retention prune runs (its gate reads the absolute wall gap), but the
+    // in-memory orphan sweep measures monotonic elapsed time, so the active
+    // guard survives and the condition does not re-alert.
+    const stepped = t + 2 * 3600000;
+    mono += 1000;
+    store.read(query({}), stepped);
+    store.sample(a, stepped + 1000, m);
+    expect(logged).toEqual(["disk-full"]);
+    // Ten real minutes later the guard does orphan (read at a wall reading an
+    // hour past the stepped one, so the prune gate opens again) and the
+    // still-active condition alerts afresh.
+    mono += 10 * 60000;
+    store.read(query({}), stepped + 3600000);
+    store.sample(a, stepped + 3601000, m);
+    expect(logged).toEqual(["disk-full", "disk-full"]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("history rejects invalid filters and private file violations", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-private-"));
   const file = join(dir, "metrics.db");

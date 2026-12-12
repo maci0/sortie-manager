@@ -5,6 +5,45 @@ export { DATE_MAX_MS, parseInstantMs } from "../instant.ts";
 /** Production browser clocks: the wall and monotonic sources, read at call time. A seeded harness constructs `ServerClock` with its own pair instead, so one seed replays every age and stamp. */
 export const browserClocks = { wall: (): number => Date.now(), mono: (): number => performance.now() } as const;
 
+const HTTP_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 } as const;
+// RFC 9110 HTTP-date, the only three forms a `Date` header may carry (IMF-fixdate, RFC 850,
+// asctime). `Date.parse` is not used for it: engines accept zone-less and ISO spellings there,
+// reading a zone-less stamp in the browser's zone (off by the zone offset, and ambiguous in a
+// fall-back hour) and anchoring every age by the wrong offset. Each form is read as UTC here.
+const IMF_FIXDATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (\d{2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const RFC850_DATE = /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (\d{2})-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\d{2}) (\d{2}):(\d{2}):(\d{2}) GMT$/;
+const ASCTIME_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ([ \d]\d) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+
+/** Epoch ms for one HTTP-date header value, or `null` when it names no valid GMT instant. Day/time fields are range-checked like `parseInstantMs` (no rollover: Feb 30, hour 24). A two-digit RFC 850 year reads as 2000s below 70 and 1900s from 70 (RFC 9110 §5.1.1). */
+export function parseHttpDateMs(header: string | null): number | null {
+  if (header === null) return null;
+  const s = header.trim();
+  let day = 0, mon = 0, year = 0, hh = 0, mm = 0, ss = 0;
+  const fix = IMF_FIXDATE.exec(s);
+  if (fix) {
+    day = Number(fix[1]); mon = HTTP_MONTHS[fix[2] as keyof typeof HTTP_MONTHS]; year = Number(fix[3]);
+    hh = Number(fix[4]); mm = Number(fix[5]); ss = Number(fix[6]);
+  } else {
+    const rfc = RFC850_DATE.exec(s);
+    if (rfc) {
+      day = Number(rfc[1]); mon = HTTP_MONTHS[rfc[2] as keyof typeof HTTP_MONTHS];
+      const yy = Number(rfc[3]); year = yy < 70 ? 2000 + yy : 1900 + yy;
+      hh = Number(rfc[4]); mm = Number(rfc[5]); ss = Number(rfc[6]);
+    } else {
+      const asc = ASCTIME_DATE.exec(s);
+      if (!asc) return null;
+      mon = HTTP_MONTHS[asc[1] as keyof typeof HTTP_MONTHS]; day = Number(asc[2]);
+      hh = Number(asc[3]); mm = Number(asc[4]); ss = Number(asc[5]); year = Number(asc[6]);
+    }
+  }
+  if (hh > 23 || mm > 59 || ss > 59) return null;
+  const ms = Date.UTC(year, mon, day, hh, mm, ss);
+  // Reject rollover (Feb 30 -> Mar 2): the read-back fields must name the parsed date. (Years
+  // 0-99 map to 1900s in Date.UTC; HTTP years are modern, and the check still catches overflow.)
+  const back = new Date(ms);
+  return back.getUTCFullYear() === year && back.getUTCMonth() === mon && back.getUTCDate() === day ? ms : null;
+}
+
 /**
  * "Now" for elapsed ages, anchored to the server's HTTP `Date` header plus
  * monotonic elapsed time since that reply, never the browser wall clock: a

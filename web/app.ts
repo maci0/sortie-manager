@@ -15,7 +15,7 @@ import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount } from "./bytes.ts";
-import { browserClocks, parseInstantMs, ServerClock } from "./time.ts";
+import { browserClocks, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
 import type { Card, Item, Run } from "./types.ts";
 
 const FLEET_POLL_MS = 15_000;
@@ -100,9 +100,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // Anchor elapsed ages (`since`) to the server's own clock: the stamps they
     // age were minted remotely, so the browser wall clock is the wrong clock
     // whenever this device is skewed or stepped (see ServerClock in time.ts).
-    // `?? null` on NaN only: `|| null` would also drop a valid epoch-0 header (and read as a falsy-default idiom).
-    const httpDateMs = Date.parse(res.headers.get("date") ?? "");
-    serverClock.observe(Number.isNaN(httpDateMs) ? null : httpDateMs, browserClocks.mono());
+    // HTTP-date only (GMT forms in `parseHttpDateMs`): a zone-less spelling must
+    // not anchor by the browser's zone, and a valid epoch-0 header must anchor
+    // (hence null, never a falsy-default idiom).
+    serverClock.observe(parseHttpDateMs(res.headers.get("date")), browserClocks.mono());
   } catch (e) {
     clearTimeout(timer);
     // Name a timeout distinctly: an aborted fetch otherwise reads as a

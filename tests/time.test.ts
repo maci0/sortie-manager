@@ -99,7 +99,7 @@ test("fleet order by instant, not by string (offsets and fractional seconds diff
   expect(b.localeCompare("2026-12-11T12:21:15Z")).toBeLessThan(0);
 });
 
-import { parseInstantMs as parseWebInstantMs, ServerClock } from "../web/time.ts";
+import { parseInstantMs as parseWebInstantMs, parseHttpDateMs, ServerClock } from "../web/time.ts";
 
 test("browser time twin computes instants from fields, not Date.parse", () => {
   // Forms Date.parse leaves implementation-defined (space, lowercase, +0100, >3 frac digits) and years 0-99 must agree with the server twin.
@@ -109,6 +109,21 @@ test("browser time twin computes instants from fields, not Date.parse", () => {
   for (const s of ["2026-02-29T00:00:00Z", "2026-12-11T25:00:00Z", "2026-12-11T13:39:00", "2026-12-11T13:39:00+24:00"]) {
     expect(parseWebInstantMs(s), s).toBeNull();
   }
+});
+
+test("parseHttpDateMs reads only GMT HTTP-date forms, as UTC in any browser zone", () => {
+  const at = Date.parse("2026-12-11T13:40:00Z");
+  expect(parseHttpDateMs("Fri, 11 Dec 2026 13:40:00 GMT")).toBe(at); // IMF-fixdate (what Bun emits)
+  expect(parseHttpDateMs("Friday, 11-Dec-26 13:40:00 GMT")).toBe(at); // RFC 850
+  expect(parseHttpDateMs("Fri Dec 11 13:40:00 2026")).toBe(at); // asctime
+  expect(parseHttpDateMs("Thu, 01 Jan 1970 00:00:00 GMT")).toBe(0); // epoch 0 anchors; no falsy drop
+  expect(parseHttpDateMs("Sat, 29 Feb 2024 00:00:00 GMT")).toBe(Date.parse("2024-02-29T00:00:00Z"));
+  // Zone-less / ISO spellings `Date.parse` would read in the browser zone (off by its offset,
+  // ambiguous on a fall-back): never an anchor. Rollovers and garbage name no instant either.
+  for (const s of ["Fri, 11 Dec 2026 13:40:00", "2026-12-11T13:40:00Z", "Fri, 30 Feb 2026 13:40:00 GMT", "Mon, 29 Feb 2026 00:00:00 GMT", "Fri, 11 Dec 2026 24:00:00 GMT", "garbage", ""]) {
+    expect(parseHttpDateMs(s), s).toBeNull();
+  }
+  expect(parseHttpDateMs(null)).toBeNull();
 });
 
 test("ServerClock ages remote stamps by the server clock, not the skewed browser wall clock", () => {
