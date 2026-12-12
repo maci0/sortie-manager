@@ -2,6 +2,7 @@ import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { graphemeSegmenter } from "../grapheme.ts";
 import { hasInvisible } from "../invisible.ts";
+import { MAX_TTL_SECONDS } from "../launchlimits.ts";
 /**
  * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
  * builds and hand edits as untrusted. Invalid JSON or shape yields no presets here; the
@@ -15,11 +16,8 @@ const MAX_PRESETS = 200;
 
 export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & { keep: boolean; count?: number; attach?: boolean; ttlSeconds?: number };
 
-/** Workload lifetime cap, mirroring `MAX_TTL_SECONDS` in `src/launchlimits.ts` (web/ never imports src/). */
-const MAX_PRESET_TTL_SECONDS = 2_592_000;
-
 function validTtl(ttl: unknown): ttl is number {
-  return typeof ttl === "number" && Number.isInteger(ttl) && ttl >= 1 && ttl <= MAX_PRESET_TTL_SECONDS;
+  return typeof ttl === "number" && Number.isInteger(ttl) && ttl >= 1 && ttl <= MAX_TTL_SECONDS;
 }
 export type Preset = { name: string; form: PresetForm };
 
@@ -88,7 +86,7 @@ function validCount(count: unknown): count is number {
 
 function pickForm(f: PresetForm): PresetForm {
   if (f.count !== undefined && !validCount(f.count)) throw new Error("Machine count must be from 1 to 20");
-  if (f.ttlSeconds !== undefined && !validTtl(f.ttlSeconds)) throw new Error(`Workload lifetime must be from 1 to ${MAX_PRESET_TTL_SECONDS} seconds`);
+  if (f.ttlSeconds !== undefined && !validTtl(f.ttlSeconds)) throw new Error(`Workload lifetime must be from 1 to ${MAX_TTL_SECONDS} seconds`);
   return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, f[k]])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: f.keep, ...(f.count === undefined ? {} : { count: f.count }), ...(f.attach === undefined ? {} : { attach: f.attach }), ...(f.ttlSeconds === undefined ? {} : { ttlSeconds: f.ttlSeconds }) };
 }
 
@@ -172,6 +170,6 @@ export function setupLaunchBudget(form: HTMLFormElement, meta: {
   }
   const ttl = form.elements.namedItem("ttlSeconds") as HTMLInputElement;
   const limit = meta.launchLimits?.maxTtlSeconds;
-  ttl.max = String(limit ?? 2_592_000);
+  ttl.max = String(limit ?? MAX_TTL_SECONDS);
   ttl.placeholder = limit === undefined ? "" : String(limit);
 }
