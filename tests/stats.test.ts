@@ -311,6 +311,22 @@ test("top percentages stay finite at counter scale: huge ticks round without Inf
   expect(defined(c.top[0]).mem).toBe(100);
 });
 
+test("a malformed pids tick base never fabricates a top CPU share, and a later well-formed pair rates again", () => {
+  const fr = (up: string, pid: string) =>
+    `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: 100000 kB\n@@pids\n${pid}\n@@end\n`;
+  // Negative utime in the first sample: delta against it fabricated a 1,000,010% top row.
+  const a = defined(parseSample(defined(splitFrames(fr("100", "5 -1000000 0 1000 100 proc")).frames[0]), null, 4));
+  const b = defined(parseSample(defined(splitFrames(fr("101", "5 10 0 1000 100 proc")).frames[0]), a, 4));
+  expect(b.top).toEqual([]);
+  // Fractional ticks are likewise no whole-counter base this window.
+  const c = defined(parseSample(defined(splitFrames(fr("100", "5 1.5 0 1000 100 proc")).frames[0]), null, 4));
+  const d = defined(parseSample(defined(splitFrames(fr("101", "5 200 0 1000 100 proc")).frames[0]), c, 4));
+  expect(d.top).toEqual([]);
+  // The rows stay in `byPid` (the kill identity), so the next well-formed pair rates: 10 ticks over 1 s at 100 Hz is 10%.
+  const e = defined(parseSample(defined(splitFrames(fr("102", "5 20 0 1000 100 proc")).frames[0]), b, 4));
+  expect(e.top[0]?.cpu).toBe(10);
+});
+
 test("malformed counters never yield negative used memory or >100% CPU", () => {
   const bad = (up: string, mem: string, cpu: string) =>
     `@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${cpu}\n@@meminfo\n${mem}\n@@end\n`.replace("@uptime", "@@uptime");

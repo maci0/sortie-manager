@@ -43,11 +43,15 @@ export class LogSearch {
     // Copy field-by-field so the stored row is a `LogEntry` by construction:
     // `ts`/`level`/`msg` are the required strings, every other field only when
     // it is a `LogField` (non-string fields pass through untruncated).
-    const row: LogEntry = {
+    // Null-prototype row like `logLine`'s (`src/log.ts`): a `__proto__` field key on a
+    // plain object would invoke the setter, replacing the row's prototype and silently
+    // swallowing the field instead of storing it as data (a `constructor` key would
+    // shadow likewise). `Object.entries` still lists such a key as data.
+    const row: LogEntry = Object.assign(Object.create(null), {
       ts: truncateUtf8(entry.ts, 2048),
       level: entry.level,
       msg: truncateUtf8(entry.msg, 2048),
-    };
+    });
     for (const [key, value] of Object.entries(entry)) {
       // A stack is an operator-log diagnostic (absolute install paths, captured values), never
       // a page field: the ring is served at /api/logs, so drop it here however it was logged.

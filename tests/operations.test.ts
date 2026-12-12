@@ -52,6 +52,18 @@ test("the log ring never serves a stack field to the page", () => {
   expect(row && "stack" in row).toBe(false);
 });
 
+test("the log ring stores a __proto__ field as data on a null-prototype row, never as the row's prototype", () => {
+  const search = new LogSearch();
+  // A parsed-JSON-shaped entry: `__proto__` as an own data key, like the fuzz feeds `logLine`.
+  search.append(JSON.parse('{"ts":"","level":"info","msg":"x","__proto__":{"polluted":1},"constructor":"c"}') as never);
+  const [row] = search.search(defined(logQuery(new URLSearchParams())));
+  expect(row && Object.getPrototypeOf(row)).toBeNull();
+expect(row && Object.hasOwn(row, "__proto__")).toBe(true);
+  // biome-ignore lint/complexity/useLiteralKeys lint/suspicious/noProto: reading the stored data key back, not the prototype accessor
+  expect(JSON.parse(JSON.stringify(row))["__proto__"]).toEqual({ polluted: 1 });
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+});
+
 test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma spellings match", () => {
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "Café Straße ΟΣ" });
