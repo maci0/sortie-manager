@@ -339,7 +339,15 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   // check-deps: ungated on a bare clone it exits 0 having stamped
   // NOASSERTION on every component instead of naming the missing install.
   expect(read("Makefile")).toContain("sbom: check-bun check-deps");
-  expect(read("Makefile")).toContain("bun scripts/sbom.ts");
+  expect(read("Makefile")).toContain("LC_ALL=C TZ=UTC bun scripts/sbom.ts");
+  // A lockfile-format change must fail the generator, not emit a partial
+  // inventory: it counts every package line before testing the sha512
+  // shape and exits 1 naming the mismatch. Ordering is codepoint, not
+  // localeCompare (ICU default locale is host-dependent, every gate
+  // export pins LC_ALL=C but a bare `bun scripts/sbom.ts` does not).
+  expect(sbomGen).toContain("pkgLines");
+  expect(sbomGen).toContain("refusing to emit a partial inventory");
+  expect(sbomGen).not.toContain(".localeCompare(");
   expect(read(".gitignore")).toContain("sbom.cdx.json");
   // The generator must run in CI, not only by hand: a lockfile-format break
   // in scripts/sbom.ts otherwise merges green until an audit runs it.
@@ -403,6 +411,10 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   expect(read("bunfig.toml")).toContain('[install]');
   expect(read("bunfig.toml")).toContain('registry = "https://registry.npmjs.org"');
   expect(read("bun.lock")).toContain('"trustedDependencies": []');
+  // A Makefile install must name the registry itself: BUN_CONFIG_REGISTRY
+  // still overrides bunfig.toml, so the frozen-lockfile gate honors the
+  // in-tree pin only when the recipe passes it explicitly.
+  expect(read("Makefile")).toContain("--registry=https://registry.npmjs.org");
   expect(pkg.scripts?.check).toContain("bun audit");
   expect(read(".github/workflows/ci.yml")).toContain("make check");
 });

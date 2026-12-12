@@ -89,7 +89,13 @@ interface Component {
 }
 
 const components: Component[] = [];
+let pkgLines = 0;
 for (const line of read("bun.lock").split("\n")) {
+  // Count every package entry before the integrity shape is tested, so a
+  // lockfile-format change that drops the sha512 shape fails here (naming
+  // the mismatch) instead of emitting a plausible SBOM with silently
+  // missing components and exit 0.
+  if (/^ {4}"[^"]+": \[/.test(line)) pkgLines++;
   const m = /^ {4}"([^"]+)": \["([^"]+@[^"]+)", .*?, "(sha512-[^"]+)"\]/.exec(line);
   if (!m) continue;
   const [, key, resolved, integrity] = m as unknown as [string, string, string, string];
@@ -122,7 +128,18 @@ if (pw) {
     properties: [{ name: "test-harness", value: "tests/browser/run.py (PEP 723)" }],
   });
 }
-components.sort((a, b) => a.bomRef.localeCompare(b.bomRef));
+if (components.length !== pkgLines + (pw ? 1 : 0)) {
+  process.stderr.write(
+    `sbom: parsed ${components.length - (pw ? 1 : 0)} of ${pkgLines} bun.lock packages (expected ${pkgLines + (pw ? 1 : 0)} with playwright); lockfile shape changed, refusing to emit a partial inventory\n`,
+  );
+  process.exit(1);
+}
+// Codepoint order, not localeCompare: `make sbom` runs without the
+// LC_ALL=C/TZ=UTC pin the gate scripts carry, and localeCompare follows
+// the runtime default locale (ICU), so the same lockfile could sort
+// differently per host. A plain `<` comparison is locale-free, matching
+// the probe-card ordering rule in src/probes.ts.
+components.sort((a, b) => (a.bomRef < b.bomRef ? -1 : a.bomRef > b.bomRef ? 1 : 0));
 
 const sbom = {
   bomFormat: "CycloneDX",

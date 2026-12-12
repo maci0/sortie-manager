@@ -61,7 +61,7 @@ help:
 	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked)'
 
 install: check-bun
-	bun install --frozen-lockfile
+	bun install --frozen-lockfile --registry=https://registry.npmjs.org
 
 run: check-bun check-deps
 	bun start
@@ -113,4 +113,4 @@ shellcheck:
 # (exit 0, plausible-looking file) instead of naming the missing install.
 # Output is gitignored: regenerating is the point, committing it would drift.
 sbom: check-bun check-deps
-	bun scripts/sbom.ts
+	LC_ALL=C TZ=UTC bun scripts/sbom.ts
