@@ -79,6 +79,8 @@ function network(): HTMLElement {
 export type Sampling = {
   api: <T>(path: string, init?: RequestInit) => Promise<T>;
   interval: number;
+  /** Epoch-ms source for the panel's "Checked" stamp: the server-anchored clock (`ServerClock` in app.ts). The browser wall clock would stamp the scan by its skew (see web/time.ts). Called at report time, never a paint-time snapshot. (`nowMs`, not `now`: insights' Context carries a paint-time `now` number and extends this type.) */
+  nowMs: () => number;
 };
 
 type Render = Extract<Card, { kind: "progress" }>;
@@ -396,7 +398,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     let count = 0;
     const sums = focus.metrics.map(() => ({ sum: 0, count: 0 }));
     function report() {
-      status.textContent = count === workers.length ? `Checked ${new Date().toLocaleTimeString(undefined, { timeZoneName: "short" })}` : `Checking ${count} / ${workers.length}`;
+      status.textContent = count === workers.length ? `Checked ${new Date(context.nowMs()).toLocaleTimeString(undefined, { timeZoneName: "short" })}` : `Checking ${count} / ${workers.length}`;
       if (count !== workers.length && history[0]?.length) return;
       summary.replaceChildren();
       if (profile === "blender") {

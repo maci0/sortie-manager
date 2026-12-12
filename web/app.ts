@@ -842,6 +842,7 @@ function paintDashboard({ overview, stopSampling }: typeof import("./insights.ts
   box.replaceChildren(...(shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(Date.now(), performance.now()), duration, since,
     setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
+    nowMs: () => serverClock.now(Date.now(), performance.now()),
   }) : [el("p", { className: "hint" }, "No machines match the current filter, profile view or state. Clear the fleet search (/) and the state chips to see the full fleet.")]), wallCard());
 
   refocus(dashFocus, box);
