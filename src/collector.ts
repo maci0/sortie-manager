@@ -87,7 +87,22 @@ export class Collector {
     if (this.slots === 0 && this.onRelease) this.slots = 1;
   }
 
-  /** Release the streaming slot when the stream is gone for good: stopped, or a dead proc with no retry pending. */
+  /**
+   * Notify the history observer, isolating its failure: a throwing write (disk full, locked
+   * or closed DB) must not escape into the spawn-fail return, the frame loop or the exit
+   * path — there it would skip the `down` send and the retry, or crash `start()` callers
+   * (`open()`, `watchHistory`) that already registered the watcher. Logged here so a dropped
+   * sample/disconnect is diagnosable; the stream itself keeps running.
+   */
+  private notify(metrics: Metrics | null): void {
+    try {
+      this.observe?.(metrics);
+    } catch (e) {
+      logLine("warn", "telemetry history observe failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
+    }
+  }
+
+  /** Release the streaming slot once the stream is gone for good: stopped, or a dead proc with no retry pending. */
   private dropSlot(): void {
     if (this.slots === 1) {
       this.slots = 0;
@@ -171,7 +186,7 @@ export class Collector {
       this.info = null;
       this.last = null;
       this.prev = null;
-      this.observe?.(null);
+      this.notify(null);
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${errMessage(e)}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       else this.dropSlot();
@@ -240,7 +255,7 @@ export class Collector {
             this.waiting = this.interactive && f.has("ready");
             this.last = toMetrics(sample, this.prev);
             this.prev = sample;
-            this.observe?.(this.last);
+            this.notify(this.last);
             this.send({ t: "m", m: this.last });
           }
         }
@@ -281,7 +296,7 @@ export class Collector {
       // A stall already logged its watchdog `error` line, so its `ended` line is debug; a
       // first plain failure warns, repeats of a flapping stream go debug (counter still moves).
       logLine(stalled || this.failures > 1 ? "debug" : "warn", "telemetry stream ended", { ...ridField(), id: this.id, kind: "telemetry", outcome: stalled ? "error" : this.stopped ? "ended" : "error", exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
-      this.observe?.(null);
+      this.notify(null);
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       if (this.subs.size && !this.stopped) {

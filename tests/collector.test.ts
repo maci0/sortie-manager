@@ -427,3 +427,31 @@ test("a stop+start restart counts the superseded stream as ended, not error", as
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a throwing history observer is logged and isolated: spawn retry and down still happen", async () => {
+  const sent: string[] = [];
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  const c = new Collector(
+    { port: 0, sortie: "/nonexistent-sortie-observe", intervalS: 1, profilesDir: "" },
+    "20261211-122115",
+    undefined,
+    undefined,
+    () => { throw new Error("history db gone"); },
+  );
+  c.subs.add({ send: (s: string) => sent.push(s) });
+  try {
+    expect(() => c.start()).not.toThrow();
+    expect(sent.some((s) => s.includes('"t":"down"'))).toBe(true);
+    const lines = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } }).filter((o) => o.msg === "telemetry history observe failed");
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0]?.error)).toContain("history db gone");
+  } finally {
+    process.stderr.write = orig;
+    c.stop();
+  }
+});

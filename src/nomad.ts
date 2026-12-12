@@ -7,6 +7,8 @@ import { bounded } from "./concurrency.ts";
 import { redact } from "./redact.ts";
 import { SESSION_ID } from "./session.ts";
 import { truncateUtf8 } from "./text.ts";
+import { errFields, logLine } from "./log.ts";
+import { ridField } from "./requestctx.ts";
 
 type Job = { ID: string; Namespace?: string; Region?: string; Stop?: boolean };
 export type Nomad = { port: number; managed?: boolean; token?: string; tls?: BunFetchRequestInitTLS; jobs: Job[] };
@@ -121,6 +123,15 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     return redact(cfg.token ? text.replaceAll(cfg.token, "[redacted]") : text);
   }
   const description = (value: unknown) => typeof value === "string" ? truncateUtf8(clean(value), 512) : "";
+  // Optional status enrichment (evaluations, node session, per-allocation stats) degrades
+  // to null/undefined instead of failing the whole status answer — but a failure must not
+  // vanish: a dead Nomad endpoint otherwise reads as "no scheduling data" with no trace.
+  function optional<T>(what: string, run: () => Promise<T>): Promise<T | undefined> {
+    return run().catch((e: unknown) => {
+      logLine("warn", "nomad optional read failed", { ...ridField(), job: job.ID, what, ...errFields(e) });
+      return undefined;
+    });
+  }
   async function read(path: string, limit: number, method = "GET", body?: string) {
     const res = await fetch(`${origin}/v1/${path}`, {
       ...(cfg.tls ? { tls: cfg.tls } : {}), method, signal, redirect: "error", proxy: "", headers: {
@@ -165,17 +176,17 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     const text = truncateUtf8(redacted, logLimit);
     return { text, truncated: truncated || text !== redacted };
   }
-  const evaluations = call<Evaluation[] | null>(`${path}/evaluations`).catch(() => undefined);
+  const evaluations = optional("evaluations", () => call<Evaluation[] | null>(`${path}/evaluations`));
   const rows = (list ?? []).filter(a => typeof a.ID === "string" && uuid.test(a.ID))
     .sort((a, b) => b.CreateIndex - a.CreateIndex).slice(0, 32);
   const nodes = new Map<string, Promise<string | null>>();
   function sessionFor(node: string) {
     let result = nodes.get(node);
     if (!result) {
-      result = call<{ Meta?: Record<string, unknown> }>(`node/${node}`).then(n => {
-        const id = n.Meta?.sortie_session_id;
+      result = optional(`node ${node}`, () => call<{ Meta?: Record<string, unknown> }>(`node/${node}`)).then(n => {
+        const id = n?.Meta?.sortie_session_id;
         return typeof id === "string" && SESSION_ID.test(id) && sessions.has(id) ? id : null;
-      }).catch(() => null);
+      });
       nodes.set(node, result);
     }
     return result;
@@ -184,7 +195,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     const a = defined(rows[i]);
     const node = typeof a.NodeID === "string" && uuid.test(a.NodeID) ? a.NodeID : null;
     const [stats, session] = await Promise.all([
-      a.ClientStatus === "running" ? call<Stats>(`client/allocation/${a.ID}/stats`).catch(() => null) : null,
+      a.ClientStatus === "running" ? optional(`allocation ${a.ID} stats`, () => call<Stats>(`client/allocation/${a.ID}/stats`)) : null,
       node && sessions.size ? sessionFor(node) : null,
     ]);
     const usage = stats?.ResourceUsage;

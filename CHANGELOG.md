@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- Surface dropped-error causes instead of swallowing them: a throwing telemetry history write no longer escapes collector startup or skips its retry, a failed provisioning copy names its cause, and failed optional Nomad status reads are logged before degrading.
+
 - Check TypeScript, tests and JSON with Biome. Validate required values at runtime and preserve gaps in chart data.
 - Terminal and launch-copy builders now enforce their own session-id, command and copy-count rules for every caller, not only the HTTP entry points.
 - [Internal] Harden the CI gate wiring: full-history checkout so the changelog/tag tests run in CI instead of silently skipping, per-ref concurrency that never cancels a release-tag run, fail-closed shellcheck platform pairing (OS+arch) instead of an arch-blind chained expression, arch-scoped Bun cache keys, and a `make test-browser` uv check plus a named-path `CHROMIUM` failure.

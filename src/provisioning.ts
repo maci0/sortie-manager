@@ -1,6 +1,10 @@
 import { defined } from "../defined.ts";
 import { SESSION_ID } from "./session.ts";
 import type { SortieResult } from "./sortie.ts";
+import { errFields, errMessage, logLine } from "./log.ts";
+import { ridField } from "./requestctx.ts";
+import { redact } from "./redact.ts";
+import { tailChars } from "./text.ts";
 
 export const PROVISION_RUNTIME_MS: number = 10 * 60_000;
 const WAIT_MS = 10 * 60_000;
@@ -111,9 +115,14 @@ export class Provisioning {
         if (copy.state !== "queued") continue;
         copy.state = "running";
         this.active++;
-        void Promise.resolve().then(() => defined(job.run)(index, this.controller.signal)).catch(() =>
-          failure("internal", "Provisioning worker failed")
-        ).then((result) => {
+        void Promise.resolve().then(() => defined(job.run)(index, this.controller.signal)).catch((e: unknown) => {
+          // A thrown worker error is the copy's answer, but its cause must not vanish: surface
+          // it in the per-copy message (redacted, bounded like every remote line) and log it
+          // with the job/copy so the operator can pivot from the UI state to the cause.
+          const cause = tailChars(redact(errMessage(e)), 500);
+          logLine("warn", "provisioning copy failed", { ...ridField(), job: job.id, copy: index, ...errFields(e) });
+          return failure("internal", cause ? `Provisioning worker failed: ${cause}` : "Provisioning worker failed");
+        }).then((result) => {
           copy.result = result;
           copy.state = result.ok ? "started" : "failed";
           this.active--;

@@ -172,3 +172,29 @@ test("secure managed catalog requires private local credentials and verifies mut
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
+
+test("Nomad optional status reads log their failure instead of vanishing silently", async () => {
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => {
+    seen.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith("/allocations")) return Response.json([{ ...list[0], ClientStatus: "running" }]);
+    throw Error(`nomad endpoint down: ${path}`);
+  }, { preconnect: fetch.preconnect }));
+  try {
+    // Optional reads degrade (null session/cpu, null scheduling) but each failure is logged.
+    const status = await nomad(cfg, job, "status", new Set([session]));
+    expect(status).toMatchObject({ allocations: [{ session: null, cpu: null }], scheduling: null });
+    const lines = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } }).filter((o) => o.msg === "nomad optional read failed");
+    expect(lines.map((l) => l.what).sort()).toEqual([`allocation ${allocation} stats`, "evaluations", `node ${node}`].sort());
+    expect(lines.every((l) => String(l.error).includes("nomad endpoint down"))).toBe(true);
+    expect(lines.every((l) => l.job === "example")).toBe(true);
+  } finally {
+    get.mockRestore();
+    process.stderr.write = orig;
+  }
+});
