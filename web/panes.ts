@@ -18,7 +18,7 @@ export function mountPanes(): void {
     target.id ||= side ? "sidebar" : "fleet-map";
     toggle.setAttribute("aria-controls", target.id);
     tools.append(toggle);
-    const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": `Resize ${name}`,
+    const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": `${name} panel resize`,
       "aria-orientation": side ? "vertical" : "horizontal", "aria-controls": target.id,
       title: "Drag or use arrow keys to resize. Double-click or press Home to reset." });
     const axis = side ? "width" : "height";

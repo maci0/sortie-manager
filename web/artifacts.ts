@@ -10,7 +10,7 @@ const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
       <button type="button" class="primary" id="artifact-read" disabled>Preview text</button>
     </div>
     <p class="status-line" id="artifact-status" role="status"></p>
-    <div class="card" hidden><pre id="artifact-preview"></pre></div>
+    <div class="card" hidden><pre id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview"></pre></div>
   </form>
 </dialog>`;
 

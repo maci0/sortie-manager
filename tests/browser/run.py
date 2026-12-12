@@ -133,7 +133,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#fleet-filter")).to_be_focused()
     for name, selector, axis, key in (("Machines", ".fleet", "width", "ArrowRight"),
                                       ("Topology", ".map", "height", "ArrowDown")):
-        grip = page.get_by_role("separator", name="Resize " + name)
+        grip = page.get_by_role("separator", name=name + " panel resize")
         pane = page.locator(selector)
         original = pane.evaluate(f"el => el.getBoundingClientRect().{axis}")
         grip.press(key)
@@ -178,7 +178,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         assert_presented_canvas(page, "topology")
         assert_presented_canvas(page, "scope")
         host = page.locator("#topology")
-        grip = page.get_by_role("separator", name="Resize Topology")
+        grip = page.get_by_role("separator", name="Topology panel resize")
         for _ in range(5):
             grip.press("ArrowDown")
         expect(host.locator(".topo-label").filter(has_text="ledger")).to_be_visible()
@@ -451,7 +451,7 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.get_by_role("button", name="Show less in shell").click()
     topology.select_option("state")
     expect(page.locator("#lanes strong").first).to_have_text("Failed")
-    sidebar_grip = page.get_by_role("separator", name="Resize Machines")
+    sidebar_grip = page.get_by_role("separator", name="Machines panel resize")
     sidebar_grip.press("ArrowRight")
     resized = sidebar.evaluate("el => el.clientWidth")
     page.reload()

@@ -305,3 +305,31 @@ test("a11y round 6: selection announced, scroll regions focusable, bulk gates re
   expect(readFileSync("web/lanes.ts", "utf8")).not.toContain("Finished / unknown");
   expect(css).toContain("summary:focus-visible");
 });
+
+test("a11y round 7: preset import button, wall inert, separator name, paseo hint, artifact region, summary target", () => {
+  // Hidden file input behind a visible button: keyboard/touch users get a focusable
+  // 24px+ control (WCAG 2.1.1, 2.5.8); the input keeps the same name via labelledby.
+  expect(html).toContain('id="preset-import-button">Import presets');
+  expect(html).toContain('id="preset-import" class="visually-hidden"');
+  expect(html).toContain('aria-labelledby="preset-import-button"');
+  expect(html).not.toContain('id="preset-import" accept=".json,application/json" hidden>');
+  expect(app).toContain("preset-import-button");
+  // Wall thumbnails: aria-hidden must not hide noVNC's focusable canvas — inert
+  // removes it from tab order as well (WCAG 4.1.2).
+  expect(app).toContain('"aria-hidden": "true", tabIndex: -1, inert: true');
+  // Separator name reads as a control, not a verb fragment (WCAG 4.1.2).
+  expect(panes).toContain("panel resize");
+  expect(panes).not.toContain("Resize " + "${" + "name}");
+  // Paseo disabled reason is visible text tied by describedby, never title-only
+  // (WCAG 4.1.2, 3.3.1): title is invisible to keyboard/touch and inconsistent in AT.
+  const paseo = readFileSync("web/paseo.ts", "utf8");
+  expect(paseo).toContain('id="paseo-connect-hint"');
+  expect(paseo).toContain("The forward needs a running machine");
+  expect(paseo).toContain('aria-describedby="paseo-connect-hint"');
+  expect(paseo).not.toContain("connectBtn.title");
+  // Artifact preview is a focusable labelled scroll region (WCAG 2.1.1).
+  const artifacts = readFileSync("web/artifacts.ts", "utf8");
+  expect(artifacts).toContain('id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview"');
+  // Disclosure summaries meet the 24px target floor (WCAG 2.2 SC 2.5.8).
+  expect(css).toContain("summary { cursor: pointer; min-height: 1.5rem;");
+});

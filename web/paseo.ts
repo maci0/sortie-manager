@@ -1,8 +1,9 @@
 const markup = `<div class="row">
-  <label>Local Paseo port <input id="paseo-port" type="number" min="1" max="65535" step="1" value="6767" required></label>
-  <button type="button" id="paseo-connect">Start Paseo forward</button>
+  <label>Local Paseo port <input id="paseo-port" type="number" min="1" max="65535" step="1" value="6767" required aria-describedby="paseo-connect-hint"></label>
+  <button type="button" id="paseo-connect" aria-describedby="paseo-connect-hint">Start Paseo forward</button>
   <button type="button" id="paseo-disconnect" disabled>Stop Paseo forward</button>
 </div>
+<p class="hint" id="paseo-connect-hint">The forward needs a running machine. Start the machine, then start the forward on a free loopback port.</p>
 <p id="paseo-status" class="status-line" role="status"></p>`;
 
 type API = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -26,7 +27,8 @@ export function mountPaseo(
     $<HTMLInputElement>("paseo-port").disabled = !canStart;
     const connectBtn = $<HTMLButtonElement>("paseo-connect");
     connectBtn.disabled = !canStart;
-    connectBtn.title = stopped ? "Start the machine first — the forward needs a running machine" : "Start a loopback forward to Paseo on this machine";
+    // Reason stays in visible text (#paseo-connect-hint), not title: keyboard and
+    // touch users never see title, and AT exposes it inconsistently (WCAG 4.1.2, 3.3.1).
     $<HTMLButtonElement>("paseo-disconnect").disabled = busy || port === null;
     setStatus("paseo-status", message || (stopped ? "Paseo forward unavailable: this machine is not running. Start it, then start the forward." : port === null ? "" : `Paseo on this host: 127.0.0.1:${port}`));
   }

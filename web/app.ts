@@ -793,7 +793,12 @@ function wallCard(): HTMLElement {
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items.filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
     for (const i of running.slice(0, WALL_MAX)) {
-      const screen = el("div", { className: "wall-screen", "aria-hidden": "true", tabIndex: -1 });
+      // Thumbnails are view-only previews; the Open button beside each names it. The
+      // stream (incl. noVNC's focusable canvas) must leave tab order and the AT tree
+      // together: inert covers the canvas noVNC appends after this div is built,
+      // aria-hidden alone would hide focusable content (WCAG 4.1.2). showDesktop
+      // sets inert on its own screen; this wrapper keeps the wall tile inert too.
+      const screen = el("div", { className: "wall-screen", "aria-hidden": "true", tabIndex: -1, inert: true });
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
       open.setAttribute("aria-label", `Open desktop of ${shortName(i)}`);
       open.addEventListener("click", (e) => {
@@ -2457,6 +2462,11 @@ async function boot() {
   });
   $("preset-delete").addEventListener("click", () => void guard(deleteChosenPreset(), "launch-status"));
   $("preset-export").addEventListener("click", () => { void guard(Promise.resolve().then(exportPresets), "launch-status"); });
+  // The file input is visually hidden (the button above is the control): keyboard and
+  // touch users need a focusable, 24px+ target that opens the picker (WCAG 2.1.1,
+  // 2.5.8). Clicking the button forwards to the input; the input keeps its
+  // aria-labelledby so AT names it the same way.
+  $("preset-import-button").addEventListener("click", () => $<HTMLInputElement>("preset-import").click());
   $<HTMLInputElement>("preset-import").addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];

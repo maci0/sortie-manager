@@ -183,7 +183,10 @@ test("provisioning names its loading state and never shows a bare Error:", () =>
 
 test("a stopped Paseo machine names why the forward is unavailable", () => {
   expect(paseoWeb).toContain("Paseo forward unavailable: this machine is not running");
-  expect(paseoWeb).toContain("Start the machine first");
+  // The reason lives in visible hint text, not a hover-only title (WCAG 4.1.2):
+  // keyboard and touch users never see title.
+  expect(paseoWeb).toContain("The forward needs a running machine. Start the machine");
+  expect(paseoWeb).not.toContain("connectBtn.title");
 });
 
 test("launch validation names the on-screen label, not the field key", () => {

@@ -234,7 +234,8 @@
       <button type="button" id="preset-save">Save as preset</button>
       <button type="button" id="preset-delete" class="danger">Delete preset</button>
       <button type="button" id="preset-export">Export presets</button>
-      <label><input type="file" id="preset-import" accept=".json,application/json" hidden>Import presets</label>
+      <button type="button" id="preset-import-button">Import presets</button>
+      <input type="file" id="preset-import" class="visually-hidden" accept=".json,application/json" aria-labelledby="preset-import-button">
     </div>
     <div class="row" id="preset-name-row" hidden>
       <label>Preset name <span class="hint">(1–64 characters, no leading or trailing spaces)</span> <input id="preset-name" autocomplete="off" placeholder="batch of scout machines"></label>

@@ -537,7 +537,9 @@ dialog label, .fleet-tools label, .render-mode label { overflow-wrap: anywhere; 
 .commits .sha:hover { text-decoration: underline; }
 
 #log-search { color: var(--dim); padding-top: 0.625rem; font-size: var(--step--1); }
-summary { cursor: pointer; }
+/* Disclosures are buttons: keep the target at the WCAG 2.5.8 floor (24px) — a
+   text-only summary at step--2 can fall short on its own line-height. */
+summary { cursor: pointer; min-height: 1.5rem; display: flex; align-items: center; gap: 0.25rem; }
 /* Disclosure triangles paint the placard dim, like .group-head, not the UA default. */
 summary::marker { content: "▸ "; color: var(--dim); }
 details[open] > summary::marker { content: "▾ "; }
