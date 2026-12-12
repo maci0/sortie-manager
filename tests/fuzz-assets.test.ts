@@ -20,10 +20,10 @@
  */
 import { expect, test } from "bun:test";
 import { assetResponse, ifNoneMatchHits, negotiateJson, type AssetCache } from "../src/assets.ts";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 200);
+const ITERS = fuzzIters(200);
 
 const ENC = new TextEncoder();
 const BODY = ENC.encode("sortie-manager negotiation payload ".repeat(120)); // > COMPRESS_MIN_BYTES

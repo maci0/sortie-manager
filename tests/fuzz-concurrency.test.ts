@@ -8,11 +8,11 @@
  * extend; failures print seed and iteration.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { bounded } from "../src/concurrency.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 300);
+const ITERS = fuzzIters(300);
 
 const COUNTS = [0, 1, 2, 3, 5, 8, 20, -1, 1.5, NaN, Infinity, -Infinity, 2 ** 53, Number.MAX_SAFE_INTEGER + 1] as const;
 const PARALLELS = [1, 2, 3, 4, 0, -1, 1.5, NaN, Infinity, 2 ** 53, Number.MAX_SAFE_INTEGER + 1] as const;

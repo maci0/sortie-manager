@@ -30,10 +30,10 @@ import {
 	parseBody,
 } from "../src/httpbody.ts";
 import { LaunchError } from "../src/launcherror.ts";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 
 const COOKIE = "sortie_manager";
 

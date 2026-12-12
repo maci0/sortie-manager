@@ -10,11 +10,11 @@ import { defined } from "../defined.ts";
  * replay or extend. Failures print seed and operation trace.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { DedupLedger, validIdempotencyKey, type DedupResult } from "../src/idempotency.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 300);
+const ITERS = fuzzIters(300);
 
 const KEYS = ["k1", "k2", "k3", "__proto__", "a".repeat(40), ""] as const;
 const HASHES = ["h1", "h2"] as const;

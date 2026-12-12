@@ -10,12 +10,12 @@
  * Set FUZZ_SEED / FUZZ_ITERS to replay or extend; a failing iteration prints its input.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { parseSortieError } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 
 /** Same bound as the production tail arm (`STDERR_TAIL_CHARS` in `src/sortie.ts`). */
 const STDERR_TAIL_CHARS = 4096;

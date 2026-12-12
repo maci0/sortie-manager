@@ -21,10 +21,10 @@ import { readArtifacts } from "../src/artifacts.ts";
 import { readNomad } from "../src/nomad.ts";
 import { redact } from "../src/redact.ts";
 import { hasLoneSurrogate, truncateUtf8 } from "../src/text.ts";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 const ID = "20261212-120000";
 const PREVIEW_LIMIT = 32 * 1024;
 const DOWNLOAD_LIMIT = 4 * 1024 * 1024;

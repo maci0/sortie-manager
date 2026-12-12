@@ -16,10 +16,10 @@ import { LogSearch, logQuery } from "../src/log-search.ts";
 import type { LogEntry } from "../src/logtypes.ts";
 import { Registry } from "../src/registry.ts";
 import { hasLoneSurrogate, truncateUtf8 } from "../src/text.ts";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 
 const TEXTS = [
 	"plain", "", "x".repeat(5000), "é".repeat(3000), "\ud800 lone", "pair \u{1F600} ok",

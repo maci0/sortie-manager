@@ -9,12 +9,12 @@
  * Set FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print the seed.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { parseInstantMs as serverInstantMs } from "../src/time.ts";
 import { parseInstantMs as webInstantMs, ServerClock } from "../web/time.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 
 const YEARS = ["2026", "2024", "0001", "9999", "1900", "2099", "0000", "abcd", "202", "20266"] as const;
 const MONTHS = ["01", "02", "12", "13", "00", "1", ""] as const;

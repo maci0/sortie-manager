@@ -8,7 +8,7 @@ import { defined } from "../defined.ts";
  * FUZZ_ITERS to replay or extend. Failures print the seed.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { aggregate, parseJournal, type RunStats } from "../src/gauntlet.ts";
 import { addPage, counterSum, render, type Page } from "../src/metrics.ts";
 import { parseProbe, type Card } from "../src/probes.ts";
@@ -19,7 +19,7 @@ import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChar
 import { parseInstantMs } from "../src/time.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 400);
+const ITERS = fuzzIters(400);
 
 function assertFiniteWire(value: unknown, where: string): void {
   const walk = (v: unknown, path: string): void => {

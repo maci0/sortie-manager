@@ -24,10 +24,10 @@ import { scrapeScript } from "../src/metrics.ts";
 import { paseoProbe } from "../src/paseo.ts";
 import { probeScript } from "../src/probes.ts";
 import { SESSION_ID } from "../src/session.ts";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 
 const VALID_IDS = ["20261211-122115", "1211-122115", "00010101-000000", "99991231-235959"] as const;
 const KINDS = ["attach", "logs", "shell", "session-shell", "components", "dmesg", "show"] as const;

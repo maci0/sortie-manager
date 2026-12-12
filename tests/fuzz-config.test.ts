@@ -16,13 +16,13 @@ import { defined } from "../defined.ts";
  */
 import { expect, test } from "bun:test";
 import { isAbsolute, join } from "node:path";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import { sessionEnv } from "../src/childenv.ts";
 import { routeOf } from "../src/route.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 
 // Independent model of loadConfig's rules (config.test.ts states them in
 // prose; this re-derives them so a drift in either direction fails here).

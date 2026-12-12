@@ -9,11 +9,11 @@
  * replay or extend. Failures print the input.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { deletePreset, parsePresets, presetName, savePreset, validName, PRESET_TEXT_FIELDS, type Preset, type PresetForm } from "../web/presets.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 
 const FORM_KEYS = [...PRESET_TEXT_FIELDS, "keep"].sort().join(",");
 const EMPTY_FORM: PresetForm = { dir: "", backend: "", host: "", provider: "", profile: "", envFile: "", image: "", message: "", args: "", keep: false };

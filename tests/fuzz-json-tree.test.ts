@@ -26,10 +26,10 @@ import {
 	MAX_JSON_DEPTH,
 } from "../src/sortie.ts";
 import { hasLoneSurrogate } from "../src/text.ts";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 
 const SECRET = "hunter2secret-value";
 const STRING_PIECES = [

@@ -8,13 +8,13 @@
  * Failures print the spec.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { launchArgv } from "../src/launch.ts";
 import { LaunchError } from "../src/launcherror.ts";
 import type { Schema } from "../src/sortie.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 const dir = import.meta.dir;
 
 const SCHEMAS: Schema[] = [

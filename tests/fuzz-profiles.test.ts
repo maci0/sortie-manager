@@ -10,14 +10,14 @@
  * print the seed.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "../src/profiles.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 300);
+const ITERS = fuzzIters(300);
 
 const EXT = ".sh";
 const MAX_SCRIPT_BYTES = 256 * 1024;

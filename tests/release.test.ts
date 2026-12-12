@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1520,8 +1520,41 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/stats.test.ts", "SKIP collector live-/proc: none of bash/zsh/sh on PATH"],
     ["Makefile", "SKIP shell lint: shellcheck not on PATH"],
     ["package.json", "SKIP shell lint: shellcheck not on PATH"],
+    ["tests/fixtures/fuzz-harness.ts", "FUZZ_ITERS must be a positive integer"],
   ] as const;
   for (const [file, needle] of named) expect(read(file), `${file} names its skip/prerequisite`).toContain(needle);
+  // Every fuzz suite draws its iteration count through fuzzIters, never the
+  // raw fuzzEnv spelling: FUZZ_ITERS=0 through fuzzEnv runs zero loops and
+  // passes every test in the file having checked nothing (15 of 20 fuzz
+  // files did; CI never sets the variable, so the defaults hid it). A new
+  // fuzz file reverting to fuzzEnv("FUZZ_ITERS", …) fails here.
+  for (const name of readdirSync(join(root, "tests")).filter((n) => /^fuzz-.*\.test\.ts$/.test(n))) {
+    const text = readFileSync(join(root, "tests", name), "utf8");
+    expect(text, `${name} draws ITERS through fuzzIters`).toContain("fuzzIters(");
+    expect(text, `${name} never draws ITERS through fuzzEnv`).not.toContain('fuzzEnv("FUZZ_ITERS"');
+  }
+});
+
+test("fuzzIters refuses FUZZ_ITERS=0 instead of passing every fuzz test vacuously", async () => {
+  const { fuzzEnv, fuzzIters } = await import("./fixtures/fuzz-harness.ts");
+  const saved = process.env.FUZZ_ITERS;
+  const savedSeed = process.env.FUZZ_SEED;
+  try {
+    process.env.FUZZ_ITERS = "0";
+    expect(() => fuzzIters(600), "zero iterations name the variable").toThrow("FUZZ_ITERS must be a positive integer");
+    expect(fuzzEnv("FUZZ_ITERS", 600), "the raw parser still reports 0; only the iteration wrapper refuses it").toBe(0);
+    process.env.FUZZ_ITERS = "5";
+    expect(fuzzIters(600)).toBe(5);
+    delete process.env.FUZZ_ITERS;
+    expect(fuzzIters(600), "unset falls back").toBe(600);
+    process.env.FUZZ_SEED = "0";
+    expect(fuzzEnv("FUZZ_SEED", 0x5eed), "seed 0 stays a legitimate seed").toBe(0);
+  } finally {
+    if (saved === undefined) delete process.env.FUZZ_ITERS;
+    else process.env.FUZZ_ITERS = saved;
+    if (savedSeed === undefined) delete process.env.FUZZ_SEED;
+    else process.env.FUZZ_SEED = savedSeed;
+  }
 });
 
 // A floating action tag can be retargeted upstream without a commit here.

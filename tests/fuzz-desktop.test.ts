@@ -8,11 +8,11 @@ import { defined } from "../defined.ts";
  * FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print seed and input hex.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 600);
+const ITERS = fuzzIters(600);
 /** Mirrors VIEW_ONLY_MAX_MESSAGE_BYTES in src/desktop.ts (not exported). */
 const MAX_MESSAGE_BYTES = 8 + 255 * 16 + 8;
 /** The display messages a view-only socket may forward (src/desktop.ts). */
