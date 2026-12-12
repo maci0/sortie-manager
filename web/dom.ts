@@ -37,12 +37,7 @@ export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => 
 /** Guarded showModal: captures the opener before opening, restores it on close (WCAG 2.4.3). */
 export function showDialogRestoringFocus(dialog: HTMLDialogElement, openerArg?: HTMLElement | null): void {
   if (dialog.open) return;
-  const opener = openerArg instanceof HTMLElement ? openerArg : document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  dialog.showModal();
-  dialog.addEventListener("close", () => {
-    const active = document.activeElement;
-    if (opener?.isConnected && (!active || active === document.body || dialog.contains(active))) opener.focus({ preventScroll: true });
-  }, { once: true });
+  void withRestoredFocus(dialog, () => dialog.showModal(), openerArg);
 }
 
 export function svg(tag: string, attrs: Record<string, string | number>): SVGElement {

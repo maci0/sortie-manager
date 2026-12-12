@@ -5,7 +5,7 @@
 import { monoClock, wallClock } from "./clock.ts";
 import { LaunchError } from "./launch.ts";
 import { errFields, logLine, type LogField } from "./log.ts";
-import { currentRequestId } from "./requestctx.ts";
+import { ridField } from "./requestctx.ts";
 import { redactDeep } from "./redact.ts";
 import { sortieJSON, type SortieConfig, type SortieResult } from "./sortie.ts";
 import { bounded } from "./concurrency.ts";
@@ -38,10 +38,9 @@ export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string,
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
   const started = now();
-  const rid = currentRequestId();
-  const ridField: Record<string, LogField> = rid !== null && rid !== "" ? { rid } : {};
+  const rid = ridField();
   const failLog = (kind: string, exitCode: number, extra: Record<string, LogField>): void =>
-    logLine("warn", "launch copy failed", { ...ridField, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: Math.round(now() - started), ...extra }, undefined, ts);
+    logLine("warn", "launch copy failed", { ...rid, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: Math.round(now() - started), ...extra }, undefined, ts);
   try {
     const r = await sortieJSON(cfg, detached, cwd, opts && { ...opts, maxBytes: 8192 });
     // `cancelled` is a shutdown abort, not a copy failure (see logSortieFailure).

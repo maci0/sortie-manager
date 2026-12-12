@@ -2,7 +2,7 @@ import { monoClock, wallClock } from "./clock.ts";
 import { childEnv } from "./childenv.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { logLine, type LogField } from "./log.ts";
-import { currentRegistry, currentRequestId } from "./requestctx.ts";
+import { currentRegistry, ridField } from "./requestctx.ts";
 import { mapJsonStrings, redact } from "./redact.ts";
 import { headChars, replaceLoneSurrogates, tailChars } from "./text.ts";
 
@@ -90,9 +90,8 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
   // `cancelled` is a shutdown abort, not a dependency failure: logging it at warn would
   // fill the log with a drain storm that reads as an outage. The counter still moves.
   if (r.ok || r.kind === "usage" || r.kind === "cancelled") return;
-  const bound = currentRequestId();
   const fields: Record<string, LogField> = {
-    ...(bound !== null && bound !== "" ? { rid: bound } : {}),
+    ...ridField(),
     cmd: args[0] ?? null,
     kind: r.kind,
     exitCode: r.exitCode,

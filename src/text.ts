@@ -10,15 +10,7 @@ const graphemes: Intl.Segmenter | null = (() => {
 
 /** Whether `s` holds a lone surrogate (JSON `"\ud800"`), which every UTF-8 encoding rewrites as U+FFFD. */
 export function hasLoneSurrogate(s: string): boolean {
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c >= 0xd800 && c <= 0xdbff) {
-      const n = s.charCodeAt(i + 1);
-      if (n >= 0xdc00 && n <= 0xdfff) i++;
-      else return true;
-    } else if (c >= 0xdc00 && c <= 0xdfff) return true;
-  }
-  return false;
+  return !s.isWellFormed();
 }
 
 /** `s` with each lone surrogate replaced by U+FFFD, as any UTF-8 encoding of it would produce. */
