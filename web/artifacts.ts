@@ -1,13 +1,14 @@
 const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
   <form method="dialog">
-    <h2 id="artifact-title">Session artifacts</h2>
-    <p id="artifact-session"></p>
+    <div class="map-head"><h2 id="artifact-title">Session artifacts</h2><button>Close</button></div>
+    <p class="hint" id="artifact-session"></p>
     <label>File <select id="artifact-file" disabled></select></label>
-    <button type="button" id="artifact-read" disabled>Preview text</button>
-    <button type="button" id="artifact-download" disabled>Download</button>
-    <button>Close</button>
-    <p id="artifact-status" role="status"></p>
-    <pre id="artifact-preview"></pre>
+    <div class="row end">
+      <button type="button" id="artifact-download" disabled>Download</button>
+      <button type="button" class="primary" id="artifact-read" disabled>Preview text</button>
+    </div>
+    <p class="status-line" id="artifact-status" role="status"></p>
+    <div class="card" hidden><pre id="artifact-preview"></pre></div>
   </form>
 </dialog>`;
 
@@ -28,6 +29,7 @@ export function openArtifacts(id: string): void {
   let busy = false;
 
   const controls = () => {
+    preview.parentElement!.hidden = !preview.textContent;
     files.disabled = busy || files.length === 0;
     show.disabled = download.disabled = files.disabled;
   };
@@ -83,7 +85,7 @@ export function openArtifacts(id: string): void {
   dialog.querySelector<HTMLElement>("#artifact-session")!.textContent = id;
   files.replaceChildren();
   preview.textContent = "";
-  files.onchange = () => { preview.textContent = ""; status.textContent = ""; };
+  files.onchange = () => { preview.textContent = ""; status.textContent = ""; controls(); };
   show.onclick = () => { preview.textContent = ""; void load("preview"); };
   download.onclick = () => void load("download");
   dialog.addEventListener("close", () => closed.abort(), { once: true });

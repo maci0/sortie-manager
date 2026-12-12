@@ -100,12 +100,6 @@
         <output id="renderer" class="renderer"></output>
       </fieldset>
     </div>
-    <div class="kpis" id="totals" hidden>
-      <div class="kpi lead"><span class="kpi-value" id="totals-rate">n/a</span><span class="kpi-name">gauntlet tok/s</span></div>
-      <div class="kpi-tiles" id="totals-list"></div>
-      <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
-    </div>
-    <p class="status-line" id="totals-note" role="status"></p>
     <div id="topology" class="topology" role="group" tabindex="0" aria-label="Fleet topology: this computer, each backend, and every machine it reaches. Use arrow keys to move between machines, Home and End for the first and last, Enter or Space to select, Escape to clear the marked machine. Every machine is also in the fleet list." aria-describedby="topo-live"></div>
     <p class="topo-tip" id="topo-tip" hidden></p>
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
@@ -132,6 +126,14 @@
         <button type="button" data-act="release" class="danger" title="Stop the run, release the machine and delete its deploy key">Release</button>
       </div>
     </header>
+    <div id="fleet-stats">
+      <div class="kpis" id="totals" hidden>
+        <div class="kpi lead"><span class="kpi-value" id="totals-rate">n/a</span><span class="kpi-name">gauntlet tok/s</span></div>
+        <div class="kpi-tiles" id="totals-list"></div>
+        <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
+      </div>
+      <p class="status-line" id="totals-note" role="status"></p>
+    </div>
     <div class="dashboard" id="dashboard"></div>
     <details id="log-search">
       <summary>Manager logs</summary>
@@ -262,12 +264,12 @@ set -euo pipefail
 </textarea></label>
         <p class="status-line" id="profile-status" role="status"></p>
         <div class="row" id="profile-unsaved-row" hidden>
-          <p class="hint" id="profile-unsaved">Unsaved edits — Save to keep them, or pick a profile on the left to discard them.</p>
+          <p class="hint" id="profile-unsaved">Unsaved edits. Save to keep them or select another profile to discard them.</p>
         </div>
         <div class="row end">
           <button type="button" id="profile-delete" class="danger">Delete profile</button>
-          <button type="button" id="profile-save" class="primary">Save profile</button>
           <button type="button" id="profiles-close">Close</button>
+          <button type="button" id="profile-save" class="primary">Save profile</button>
         </div>
       </div>
     </div>
@@ -284,12 +286,11 @@ set -euo pipefail
     </div>
     <p class="hint">Custom profiles are not checked here; open the Launch form to run one.</p>
     <div class="row end">
-      <button type="button" id="doctor-run" class="primary">Run checks</button>
       <button type="button" id="doctor-close-top">Close</button>
+      <button type="button" id="doctor-run" class="primary">Run checks</button>
     </div>
     <p class="visually-hidden" id="doctor-status" role="status"></p>
     <ul id="doctor-checks" class="checks-list"></ul>
-    <div class="row end"><button type="button" id="doctor-close">Close</button></div>
   </form>
 </dialog>
 </body>

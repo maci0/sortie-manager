@@ -162,6 +162,7 @@ export function layout(g: Graph, w: number, h: number): Layout {
     }
     return { local, backends, machines, cell: null, groups };
   }
+  if (w < 760) local.x = 24;
   // Reserve roughly half of narrow panels for dots so the grid still has multiple columns.
   const gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, Math.round(w * 0.53)));
   const gw = Math.max(MIN_CELL_PX, w - PAD_GRID_RIGHT_PX - gx);

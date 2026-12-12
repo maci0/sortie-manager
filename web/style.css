@@ -132,15 +132,15 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 .map-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; padding-block: 0.875rem; }
 .render-mode { display: flex; align-items: center; gap: 0.625rem; border: 0; margin: 0; padding: 0; font-size: var(--step--1); }
 .render-mode legend { float: left; }
-.renderer { font-family: var(--num); color: var(--cyan); min-width: 6ch; }
+.renderer { font-family: var(--num); color: var(--cyan); }
 
 .deck {
   display: grid;
   grid-template-columns: clamp(21rem, 28vw, 28rem) minmax(0, 1fr);
-  grid-template-rows: min(18rem, 46%) minmax(0, 1fr);
+  grid-template-rows: min(18rem, 48%) minmax(0, 1fr);
   gap: var(--gap); padding: var(--gap); min-height: 0;
 }
-.deck:has(#machine-body[hidden]) { grid-template-rows: min(40%, 26rem) minmax(0, 1fr); }
+.deck:has(#machine-body[hidden]) { grid-template-rows: clamp(18rem, 40%, 26rem) minmax(0, 1fr); }
 .fleet, .map, .machine {
   background: var(--panel);
   border: 1px solid var(--hair);
@@ -177,7 +177,8 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 #bulk-hint { margin-block: 0; font-size: var(--step--1); }
 .bulk:not(.has-selection) button, .bulk:not(.has-selection) + #bulk-hint,
 #bulk-cancel:disabled, .fleet > .row:has(#bulk-progress[hidden] + #bulk-cancel:disabled + #bulk-retry[hidden]),
-#fleet-action-status:empty, #bulk-status:empty { display: none; }
+#fleet-action-status:empty, #bulk-status:empty, #totals-note:empty { display: none; }
+.status-line:empty { min-height: 0; margin: 0; }
 .bulk button:disabled { background: transparent; color: var(--dim); border-color: var(--hair); }
 @media (forced-colors: none) {
   .fleet input[type="checkbox"] {
@@ -238,7 +239,7 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 .lamp.idle { background: var(--idle); }
 @keyframes blink { 50% { opacity: 0.35; } }
 
-.kpis { display: flex; overflow: auto; flex: none; padding-bottom: 0.625rem; align-items: stretch; gap: 0.5rem; }
+.kpis { display: flex; overflow: auto; flex: none; padding-block: 0.625rem; gap: 0.5rem; }
 .kpis[hidden] { display: none; }
 .kpi.lead { border-left: 0.25rem solid var(--magenta); }
 .kpi-tiles { display: contents; }
@@ -256,10 +257,10 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 .agent-tokens .agent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-tokens .num { color: var(--dim); font-family: var(--num); text-align: right; }
 #totals-note { margin: 0.25rem 0; min-height: 0; font-size: var(--step--2); }
-#totals-note:empty { display: none; }
+
 
 .topology {
-  position: relative; flex: 1; min-height: 9rem; overflow: hidden; border-radius: var(--radius-control);
+  position: relative; flex: 1; min-height: 7rem; overflow: hidden; border-radius: var(--radius-control);
   background: var(--night);
 }
 .topology canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
@@ -390,7 +391,7 @@ dialog label[hidden] { display: none; }
 #profiles { width: min(64rem, 96vw); }
 .profiles-split { display: grid; grid-template-columns: 12rem 1fr; gap: 1rem; }
 .profile-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; align-content: start; }
-.profile-list button { width: 100%; text-align: left; font-family: var(--num); }
+.profile-list button { overflow-wrap: anywhere; width: 100%; text-align: left; font-family: var(--num); }
 /* The editor's loaded profile is this dialog's active route (magenta, like a selected machine). */
 .profile-list button[aria-current="true"] { border-color: var(--magenta); background: var(--selection); }
 .profile-edit { display: grid; gap: 0.75rem; }
@@ -422,7 +423,7 @@ dialog label[hidden] { display: none; }
 
 /* Narrow screens stack the panels and let the page scroll. */
 @media (max-width: 75rem) {
-  .state-chips button { padding-right: 0; }
+  .state-chips button { padding-right: 0; font-size: 0.75rem; }
   .bar-actions { margin-left: 0; }
 }
 @media (max-width: 60rem), (max-height: 42rem) {
@@ -433,7 +434,6 @@ dialog label[hidden] { display: none; }
 
   .deck, .deck:has(#machine-body[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
   .fleet { grid-row: auto; height: max(28rem, 60vh); }
-  .bulk button { min-height: 2.75rem; }
   .panes { height: 60vh; }
   .toasts { top: auto; bottom: 1rem; }
   .machine-head { position: static; }
@@ -442,9 +442,7 @@ dialog label[hidden] { display: none; }
   .profiles-split { grid-template-columns: 1fr; }
   .grid td { white-space: normal; overflow-wrap: anywhere; }
   .readouts > section { overflow-x: visible; }
-  .dash-row { min-height: 2.75rem; }
-  .state-chips button, .tab-select, .tab .close { min-height: 2.75rem; }
-  .toast { min-height: 2.75rem; }
+  .bulk button, .dash-row, .state-chips button, .tab-select, .tab .close, .toast { min-height: 2.75rem; }
 }
 @media (max-width: 30rem) {
   .state-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }

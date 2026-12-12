@@ -9,6 +9,8 @@ test("resource measurements distinguish zero from missing and use the root files
     fs: [{ mount: "/tmp", usedKiB: 3, sizeKiB: 4 }, { mount: "/", usedKiB: 1, sizeKiB: 4 }],
   })).toEqual({ cpu: 0, gpu: null, memory: 50, disk: 25, read: 0, write: 8192, receive: null, send: null });
   const prefix = { name: "machine", machine: "running", ...resourceSample(null) };
+  const workers = [{ ...prefix, id: "a", name: "worker-10" }, { ...prefix, id: "b", name: "worker-2" }];
+  expect(sortResources(workers, "name", true).map((row) => row.id)).toEqual(["b", "a"]);
   const rows = [{ ...prefix, id: "a" }, { ...prefix, id: "b", cpu: 0 }, { ...prefix, id: "c", cpu: 42 }];
   expect(sortResources(rows, "cpu", true).map((row) => row.id)).toEqual(["b", "c", "a"]);
   expect(sortResources(rows, "cpu", false).map((row) => row.id)).toEqual(["c", "b", "a"]);

@@ -182,6 +182,11 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     const el = document.createElement("div");
     el.className = `topo-label ${cls}`;
     el.textContent = text;
+    if (cls === "hub" && L) {
+      el.style.maxWidth = `${Math.max(1, p.x - L.local.x * 2)}px`;
+      el.style.overflow = "hidden";
+      el.style.textOverflow = "ellipsis";
+    }
     if (detail) el.append(" ", Object.assign(document.createElement("span"), { className: "detail", textContent: detail }));
     const o = new CSS2DObject(el);
     o.center.set(cx, cy);

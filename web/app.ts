@@ -802,8 +802,7 @@ function wallCard(): HTMLElement {
 function renderDashboard() {
   const box = $("dashboard");
   const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
-  $("totals").style.display = scoped ? "none" : "";
-  $("totals-note").hidden = !!scoped;
+  $("fleet-stats").hidden = !!scoped || !!selected;
   if (!selected) $("machine-title").textContent = view.value ? view.value + " overview" : NO_PICK_TITLE;
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden) return hideWall();
@@ -984,6 +983,7 @@ async function refreshGauntlet() {
   const gen = ++gauntletGen;
   const box = $("totals");
   if (!ids.length) {
+    setStatus("totals-note", "");
     box.hidden = true; // no gauntlet runs: nothing to total
     runs = {}; // a machine whose gauntlet stopped must not keep showing its last stats
     agentTraces = {};
@@ -1117,6 +1117,8 @@ function select(id: string, focusDetail = false) {
   if (window.matchMedia("(max-width: 60rem), (max-height: 42rem)").matches) $("machine").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
   $("dashboard").hidden = true;
+  $("fleet-stats").hidden = true;
+  $("machine").scrollTop = 0;
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
   syncGauntletActions(i);
@@ -1151,6 +1153,8 @@ function deselect() {
   statsWS = null;
   if (probeTimer) clearInterval(probeTimer);
   selected = null;
+  $("fleet").querySelector("[aria-current]")?.removeAttribute("aria-current");
+  $("machine").scrollTop = 0;
   $("machine-title").textContent = NO_PICK_TITLE;
   $("machine-hint").textContent = PICK_HINT;
   $("machine-body").hidden = true;
@@ -2209,7 +2213,7 @@ async function boot() {
   let showResources: (() => void) | undefined;
   $("open-resources").addEventListener("click", () => void guard(import("./resources.ts").then(({ resourceOverview }) => {
     (showResources ??= resourceOverview(
-      () => items.map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
+      () => visibleItems().map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
       () => meta?.intervalS ?? 2,
     ))();
   }), "fleet-action-status"));
@@ -2290,8 +2294,7 @@ async function boot() {
   // Escape closes a native dialog without the click handler: keep the same draft either way out.
   $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
   $("profiles-close").addEventListener("click", () => $<HTMLDialogElement>("profiles").close());
-  $("doctor-close").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
-  document.getElementById("doctor-close-top")?.addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
+  $("doctor-close-top").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
   bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");
   bindDialogKey($<HTMLDialogElement>("profiles"), "profile-save");
   bindDialogKey($<HTMLDialogElement>("doctor"), "doctor-run");

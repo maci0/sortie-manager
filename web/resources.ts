@@ -1,22 +1,26 @@
+import { natural } from "./dashboard.ts";
+
 const markup = `<dialog id="resources" aria-labelledby="resources-title">
-  <h2 id="resources-title">Fleet resources</h2>
+  <div class="map-head">
+    <h2 id="resources-title">Fleet resources</h2>
+    <form method="dialog"><button>Close</button></form>
+  </div>
   <div class="row">
     <label>Sort by <select name="resource-sort">
       <option value="name">Machine</option><option value="machine">State</option><option value="cpu">CPU</option>
       <option value="gpu">GPU</option><option value="memory">Memory</option><option value="disk">Root filesystem</option><option value="read">Disk read</option><option value="write">Disk write</option>
       <option value="receive">Network receive</option><option value="send">Network send</option>
     </select></label>
-    <label><input type="checkbox" name="resource-ascending" checked> Ascending</label>
-    <button type="button" data-refresh>Refresh samples</button>
-    <form method="dialog"><button>Close</button></form>
+    <div class="row checks"><label><input type="checkbox" name="resource-ascending" checked> Ascending</label></div>
+    <button type="button" class="primary" data-refresh>Refresh samples</button>
   </div>
   <p class="status-line" role="status"></p>
-  <table>
+  <div tabindex="0" role="region" aria-label="Resource readings for filtered machines"><table class="grid">
     <thead><tr><th scope="col">Machine</th><th scope="col">Session</th><th scope="col">State</th><th scope="col">CPU</th>
       <th scope="col">GPU</th><th scope="col">Memory</th><th scope="col">Root filesystem</th><th scope="col">Disk read</th><th scope="col">Disk write</th>
       <th scope="col">Network receive</th><th scope="col">Network send</th></tr></thead>
     <tbody></tbody>
-  </table>
+  </table></div>
 </dialog>`;
 
 type Machine = { id: string; name: string; machine: string };
@@ -46,7 +50,7 @@ export function sortResources(rows: ResourceRow[], field: ResourceSort, ascendin
   return rows.toSorted((a, b) => {
     const av = a[field], bv = b[field];
     if (av === null || bv === null) return Number(av === null) - Number(bv === null) || a.id.localeCompare(b.id);
-    const order = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+    const order = typeof av === "number" && typeof bv === "number" ? av - bv : natural(String(av), String(bv));
     return order * direction || a.id.localeCompare(b.id);
   });
 }
@@ -99,8 +103,30 @@ function formatRate(value: number | null): string {
 export function resourceOverview(fleet: () => Machine[], interval: () => number): () => void {
   document.body.insertAdjacentHTML("beforeend", markup);
   const dialog = document.querySelector<HTMLDialogElement>("#resources")!;
+  dialog.style.width = "min(86rem, 96vw)";
+  const region = dialog.querySelector<HTMLElement>("[role=region]")!;
+  region.style.overflow = "auto";
+  region.style.maxHeight = "56vh";
+  const header = dialog.querySelector("thead")!;
+  header.style.position = "sticky";
+  header.style.top = "0";
+  header.style.background = "var(--panel)";
+  header.style.zIndex = "1";
+  function formatRow(row: HTMLTableRowElement) {
+    for (const cell of row.cells) {
+      cell.style.padding = "0.625rem";
+      cell.style.whiteSpace = "nowrap";
+      if (cell.cellIndex > 2) cell.style.textAlign = "right";
+    }
+    const first = row.cells[0]!;
+    first.style.position = "sticky";
+    first.style.left = "0";
+    first.style.background = "var(--panel)";
+  }
+  formatRow(header.rows[0]!);
   const table = dialog.querySelector("tbody")!;
   const sort = dialog.querySelector<HTMLSelectElement>("[name=resource-sort]")!;
+  sort.parentElement!.style.maxWidth = "16rem";
   const ascending = dialog.querySelector<HTMLInputElement>("[name=resource-ascending]")!;
   const status = dialog.querySelector<HTMLElement>("[role=status]")!;
   let controller: AbortController | undefined;
@@ -113,12 +139,23 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
       const label = document.createElement("th");
       label.scope = "row";
       label.textContent = row.name;
+      label.style.maxWidth = "10rem";
+      label.style.overflow = "hidden";
+      label.style.textOverflow = "ellipsis";
+      label.title = row.name;
+      label.style.font = "inherit";
+      label.style.fontWeight = "600";
+      label.style.textTransform = "none";
+      label.style.letterSpacing = "normal";
+      label.style.color = "var(--text)";
+      label.style.borderColor = "var(--grid)";
       tr.append(label);
       for (const value of [row.id, row.machine, row.cpu, row.gpu, row.memory, row.disk]) {
         const cell = tr.insertCell();
         cell.textContent = typeof value === "number" ? `${value.toFixed(1)}%` : (value ?? "n/a");
       }
       for (const rate of [row.read, row.write, row.receive, row.send]) tr.insertCell().textContent = formatRate(rate);
+      formatRow(tr);
       return tr;
     }));
   }

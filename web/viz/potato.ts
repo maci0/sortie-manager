@@ -148,7 +148,7 @@ export class PotatoTopology implements TopologyView {
       if (dense) {
         ctx.textAlign = "right";
         const caption = `${name} · ${ms.length}`;
-        const width = Math.min(ctx.measureText(caption).width, Math.max(1, b.x - 24));
+        const width = Math.min(ctx.measureText(caption).width, Math.max(1, b.x - 16 - L.local.x * 2));
         ctx.clearRect(b.x - width - 20, b.y - 8, width + 8, 16);
         ctx.fillText(caption, b.x - 16, b.y, width);
         continue;

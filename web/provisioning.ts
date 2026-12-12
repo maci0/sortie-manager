@@ -1,9 +1,11 @@
 const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
-  <h2 id="provisioning-title">Provisioning queue</h2>
+  <div class="map-head">
+    <h2 id="provisioning-title">Provisioning queue</h2>
+    <form method="dialog"><button>Close</button></form>
+  </div>
   <p class="hint">Cancellation removes queued copies. Any copy already running can still provision a machine.</p>
   <p class="status-line" role="status"></p>
-  <form method="dialog"><button>Close</button></form>
-  <ol></ol>
+  <ol class="checks-list"></ol>
 </dialog>`;
 
 type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; message?: string; session?: string };
@@ -38,10 +40,14 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
       const focused = (document.activeElement as HTMLElement | null)?.dataset.cancel;
       list.replaceChildren(...jobs.map((job) => {
         const li = document.createElement("li");
+        li.className = "card";
+        li.style.display = "block";
         const counts = (state: Copy["state"]) => job.copies.filter((copy) => copy.state === state).length;
         const queued = counts("queued");
         const running = counts("running");
         const progress = document.createElement("progress");
+        progress.style.width = "100%";
+        progress.style.accentColor = "var(--cyan)";
         progress.max = job.copies.length;
         progress.value = progress.max - queued - running;
         progress.setAttribute("aria-label", "Provisioning copies finished");
