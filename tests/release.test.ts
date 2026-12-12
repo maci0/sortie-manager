@@ -1121,10 +1121,12 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // PYTHONHASHSEED=0) plus the pinned uv version named: without them this
   // one-time install floats the interpreter/config/cache the pinned driver
   // runs under, even though the driver pin itself is exact.
-  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   expect(browser).toContain("uv 0.13.15");
   expect(browser).not.toContain("uvx playwright install chromium");
-  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(browser).not.toContain("uvx --no-config");
+  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).not.toContain("uvx --no-config");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.
@@ -1336,6 +1338,19 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).not.toContain("restore-keys:");
   expect(ci).toContain("$" + "{{ runner.arch }}-");
   expect(ci).toContain("bun-$" + "{{ runner.os }}-$" + "{{ runner.arch }}-");
+  // The install cache saves mid-job via `actions/cache/save`, not the
+  // combined action's post-job step (`post-if: success()`): a red gate on a
+  // lockfile bump would discard the freshly installed tarballs, so every
+  // retry re-downloaded them. The save runs after install regardless of
+  // gate outcome, guarded on the restore's cache-hit and keyed on its
+  // primary key; going back to the combined `actions/cache` uses-step (or
+  // dropping the save) must fail here.
+  expect(ci).toContain("- name: Save Bun install cache");
+  expect(ci).toContain("id: bun-cache-restore");
+  expect(ci).toContain("actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
+  expect(ci).toContain("steps.bun-cache-restore.outputs.cache-hit != 'true'");
+  expect(ci).toContain("steps.bun-cache-restore.outputs.cache-primary-key");
+  expect(ci).not.toContain("uses: actions/cache@");
   // The gate itself must still be what CI runs: same commands as `make verify`,
   // through make so check-bun/check-deps cannot be skipped by drift.
   expect(ci).toContain("make install");
@@ -1493,7 +1508,8 @@ test("CI pins every action to a full commit SHA", () => {
   expect(ci).toContain("test \"$(bun --version)\" = \"$(cat .bun-version)\"");
   expect(ci).toContain("- name: Verify pinned Bun version");
   expect(read(".bun-version").trim()).toMatch(/^\d+\.\d+\.\d+$/);
-  expect(ci).toContain("actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
+  expect(ci).toContain("actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
+  expect(ci).toContain("actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
   expect(ci).toContain("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2");
 });
 
