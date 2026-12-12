@@ -164,13 +164,10 @@ function hex4At(text: string, pos: number): number | null {
 export function cleanLoneSurrogates(v: unknown): unknown {
   if (typeof v === "string") return replaceLoneSurrogates(v);
   if (Array.isArray(v)) return v.map(cleanLoneSurrogates);
-  if (typeof v === "object" && v !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(v)) {
-      out[replaceLoneSurrogates(k)] = cleanLoneSurrogates(val);
-    }
-    return out;
-  }
+  // Object.fromEntries defines each key as an own property: a `__proto__` key stays data
+  // instead of mutating the result's prototype and vanishing from the wire (JSON.parse
+  // already produced it as an own key; assignment would undo that).
+  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, val]) => [replaceLoneSurrogates(k), cleanLoneSurrogates(val)]));
   return v;
 }
 
@@ -178,13 +175,8 @@ export function cleanLoneSurrogates(v: unknown): unknown {
 export function cleanDoctorReport(v: unknown): unknown {
   if (typeof v === "string") return redact(replaceLoneSurrogates(v));
   if (Array.isArray(v)) return v.map(cleanDoctorReport);
-  if (typeof v === "object" && v !== null) {
-    const out: Record<string, unknown> = {};
-    for (const [k, val] of Object.entries(v)) {
-      out[replaceLoneSurrogates(k)] = cleanDoctorReport(val);
-    }
-    return out;
-  }
+  // fromEntries keeps a `__proto__` key as data, as in cleanLoneSurrogates above.
+  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, val]) => [replaceLoneSurrogates(k), cleanDoctorReport(val)]));
   return v;
 }
 

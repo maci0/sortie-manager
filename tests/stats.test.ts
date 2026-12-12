@@ -409,6 +409,35 @@ test("fractional whole-count reads are missing, never truncated or shown as frac
   expect([whole.procsRunning, whole.procsTotal, whole.oomKills, whole.tcpInUse]).toEqual([6, 450, 3, 19]);
 });
 
+test("fractional ctxt and TCP retransmit counts are missing, never fractional rates", () => {
+  const fr = (up: string, ctxt: string, retrans: string) =>
+    `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\nctxt ${ctxt}\n@@snmp\nTcp: RtoAlgorithm RetransSegs InErrs\nTcp: 1 ${retrans} 0\n@@end\n`;
+  const a = parseSample(splitFrames(fr("100", "5000.5", "10.9")).frames[0]!, null, null)!;
+  const b = parseSample(splitFrames(fr("102", "7000.5", "20.9")).frames[0]!, a, null)!;
+  expect([a.ctxt, a.tcpRetrans, b.ctxt, b.tcpRetrans]).toEqual([null, null, null, null]);
+  expect([toMetrics(b, a).ctxtPerS, toMetrics(b, a).tcpRetransPerS]).toEqual([null, null]);
+  // Whole counts (including an exponent spelling of one, as elsewhere) still read.
+  const c = parseSample(splitFrames(fr("104", "1e3", "42")).frames[0]!, b, null)!;
+  expect([c.ctxt, c.tcpRetrans]).toEqual([1000, 42]);
+});
+
+test("fractional net and disk counters are missing rows, never fractional byte rates", () => {
+  const fr = (net: string, disk: string) =>
+    `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@netdev\n${net}\n@@diskstats\n${disk}\n@@end\n`;
+  const goodNet = "eth0: 1000 0 0 0 0 0 0 0 500 0 0 0";
+  const goodDisk = " 253 0 vda 0 0 10 0 0 0 20 0 0 0 0 0 0 0";
+  // Fractional rx, and a fractional disk-busy read, each drop only their own row.
+  const fracRx = parseSample(splitFrames(fr("eth0: 1000.5 0 0 0 0 0 0 0 500 0 0 0", goodDisk)).frames[0]!, null, null)!;
+  expect(fracRx.net.size).toBe(0);
+  expect(fracRx.disk.has("vda")).toBe(true);
+  const fracBusy = parseSample(splitFrames(fr(goodNet, " 253 0 vda 0 0 10 0 0 0 20 0 0 5.5 0 0 0 0")).frames[0]!, null, null)!;
+  expect(fracBusy.net.has("eth0")).toBe(true);
+  expect(fracBusy.disk.size).toBe(0);
+  const whole = parseSample(splitFrames(fr(goodNet, goodDisk)).frames[0]!, null, null)!;
+  expect(whole.net.get("eth0")).toEqual({ rx: 1000, tx: 500, bad: 0 });
+  expect(whole.disk.get("vda")).toEqual({ read: 5120, written: 10240, busyMs: 0 });
+});
+
 test("filesystem rows with fractional sizes or used past size are missing rows", () => {
   const fr = (row: string) =>
     `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: 1000 kB\n@@df\nFilesystem Type 1024-blocks\n${row}\n@@end\n`;

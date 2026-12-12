@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanLoneSurrogates, parseSortieError, sortieJSON } from "../src/sortie.ts";
+import { cleanDoctorReport, cleanLoneSurrogates, parseSortieError, sortieJSON } from "../src/sortie.ts";
 import { Registry } from "../src/registry.ts";
 import { enterRequest, runInRequest } from "../src/log.ts";
 import { SESSION_ID } from "../src/session.ts";
@@ -96,6 +96,20 @@ test("cleanLoneSurrogates replaces lone halves in keys and values at any depth, 
   expect(cleanLoneSurrogates({})).toEqual({});
   // A valid surrogate pair is one scalar, not two halves: it must survive untouched.
   expect(cleanLoneSurrogates({ emoji: "\u{1f600}" })).toEqual({ emoji: "\u{1f600}" });
+});
+
+test("the JSON tree walks keep a __proto__ key as data instead of setting the prototype", () => {
+  const doc = JSON.parse('{"__proto__":{"polluted":1},"a":"\\ud800x"}') as Record<string, unknown>;
+  const cleaned = cleanLoneSurrogates(doc) as Record<string, unknown>;
+  expect(Object.keys(cleaned)).toEqual(["__proto__", "a"]);
+  expect(cleaned["__proto__"]).toEqual({ polluted: 1 });
+  expect(Object.getPrototypeOf(cleaned)).toBe(Object.prototype);
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  expect(JSON.stringify(cleaned)).toBe('{"__proto__":{"polluted":1},"a":"\ufffdx"}');
+  const doctor = cleanDoctorReport(JSON.parse('{"__proto__":"--token hunter2"}') as Record<string, unknown>) as Record<string, unknown>;
+  expect(Object.keys(doctor)).toEqual(["__proto__"]);
+  expect(doctor["__proto__"]).toBe("--token [redacted]");
+  expect(JSON.stringify(doctor)).toBe('{"__proto__":"--token [redacted]"}');
 });
 
 test("SESSION_ID accepts the legacy MMDD form and rejects near-miss ids", () => {

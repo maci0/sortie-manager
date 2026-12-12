@@ -103,7 +103,7 @@ export type Sample = {
   cpu: CpuTimes | null;
   /** Indexed by core number; a malformed core line holds its slot as null so later cores keep their index. */
   cores: (CpuTimes | null)[];
-  /** Null when the ctxt read was malformed (negative/non-numeric): the rate is missing, never fabricated from 0. */
+  /** Null when the ctxt read was malformed (negative, fractional or non-numeric): the rate is missing, never fabricated from 0. */
   ctxt: number | null;
   mem: Record<string, number>;
   oomKills: number | null;
@@ -265,7 +265,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       if (Number.isSafeInteger(coreIndex)) sample.cores[coreIndex] = cpuTimes(f.slice(1));
     } else if (f[0] === "ctxt") {
       const v = numField(f[1], NaN);
-      sample.ctxt = Number.isFinite(v) && v >= 0 ? v : null;
+      // A context-switch count is a whole number: a fractional read is malformed, never a fraction of a switch.
+      sample.ctxt = Number.isSafeInteger(v) && v >= 0 ? v : null;
     }
   }
   for (const line of s.get("meminfo") ?? []) {
@@ -281,10 +282,12 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const m = line.match(/^\s*([^:\s]+):\s*(.*)$/);
     if (!m?.[1] || !m[2] || m[1] === "lo") continue;
     const f = m[2].trim().split(/\s+/).map((x) => numField(x));
-    // Counters are non-negative: a negative read is malformed, so the interface is missing this sample.
-    // A line cut before field 11 (torn read) is missing too: `f[8] ?? 0` would fabricate tx=0
-    // and a spurious rate into the next whole sample.
-    if (f.length < 12 || f.some((v) => v < 0)) continue;
+    // Counters are whole and non-negative: a negative or fractional read is malformed, so
+    // the interface is missing this sample. A line cut before field 11 (torn read) is missing
+    // too: `f[8] ?? 0` would fabricate tx=0 and a spurious rate into the next whole sample.
+    // Only the fields read below decide malformation: a fractional packet count the rates
+    // never use must not drop a whole interface (its counters are kernel integers regardless).
+    if (f.length < 12 || [f[0], f[2], f[3], f[8], f[10], f[11]].some((v) => v === undefined || !Number.isSafeInteger(v) || v < 0)) continue;
     const bad = (f[2] ?? 0) + (f[3] ?? 0) + (f[10] ?? 0) + (f[11] ?? 0);
     if (!Number.isFinite(bad)) continue; // four finite counters can still sum past the float range
     sample.net.set(replaceLoneSurrogates(m[1]).normalize("NFC"), { rx: f[0] ?? 0, tx: f[8] ?? 0, bad });
@@ -296,8 +299,9 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const readSectors = numField(f[5], NaN);
     const writtenSectors = numField(f[9], NaN);
     const busyMs = numField(f[12], NaN);
-    // Sector and busy counters are non-negative: a negative read is malformed, so the disk is missing this sample.
-    if (!Number.isFinite(readSectors) || !Number.isFinite(writtenSectors) || !Number.isFinite(busyMs) || readSectors < 0 || writtenSectors < 0 || busyMs < 0) continue;
+    // Sector and busy counters are whole and non-negative: a negative or fractional read is
+    // malformed, so the disk is missing this sample.
+    if (!Number.isSafeInteger(readSectors) || !Number.isSafeInteger(writtenSectors) || !Number.isSafeInteger(busyMs) || readSectors < 0 || writtenSectors < 0 || busyMs < 0) continue;
     const read = readSectors * SECTOR_BYTES;
     const written = writtenSectors * SECTOR_BYTES;
     if (!Number.isFinite(read) || !Number.isFinite(written)) continue; // a sector count past ~3.5e305 overflows the byte product
@@ -313,7 +317,8 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const at = names?.indexOf("RetransSegs") ?? -1;
   if (at >= 0 && values?.[at] !== undefined) {
     const v = numField(values[at], NaN);
-    sample.tcpRetrans = Number.isFinite(v) && v >= 0 ? v : null;
+    // A retransmit count is a whole number too (the oom_kill rule): fractional reads are missing.
+    sample.tcpRetrans = Number.isSafeInteger(v) && v >= 0 ? v : null;
   }
   const seen = new Set<string>();
   for (const line of (s.get("df") ?? []).slice(1)) {
