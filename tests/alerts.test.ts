@@ -83,7 +83,7 @@ test("toasts stay long enough to read and pause on hover or focus", () => {
 test("the title counts failed machines", () => {
   const alerts = readFileSync("web/alerts.ts", "utf8");
   expect(alerts).toContain('const TITLE = "sortie manager"');
-  expect(alerts).toContain("`(${failed} failed) ${TITLE}`");
+  expect(alerts).toContain(`\`(\${failed} failed) \${TITLE}\``);
 });
 
 test("an NFC/NFD re-spelling of one machine between polls is no fleet event", () => {

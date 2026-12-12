@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -155,10 +156,10 @@ test("desktop script connects through python3 where bash is absent, and fails cl
       },
     },
   });
-  const port = srv.port!;
+  const port = defined(srv.port);
   // A fake VNC server process whose cmdline names the port, as TigerVNC's does.
-  const fake = Bun.spawn(["bash", "-c", 'exec -a "vncserver -rfbport ' + port + '" sleep 30'], { stdout: "ignore", stderr: "ignore" });
-  const root = join(import.meta.dir, "..", ".scratch", "desktop-nobash-" + Bun.randomUUIDv7());
+  const fake = Bun.spawn(["bash", "-c", `exec -a "vncserver -rfbport ${port}" sleep 30`], { stdout: "ignore", stderr: "ignore" });
+  const root = join(import.meta.dir, "..", ".scratch", `desktop-nobash-${Bun.randomUUIDv7()}`);
   const binOnlyPy = join(root, "bin-py");
   const binNeither = join(root, "bin-none");
   mkdirSync(binOnlyPy, { recursive: true });
@@ -167,7 +168,7 @@ test("desktop script connects through python3 where bash is absent, and fails cl
     // PATH with grep/tr/python3 (python leg + discovery) but no bash.
     for (const [tool, dst] of [["grep", binOnlyPy], ["tr", binOnlyPy], ["cat", binOnlyPy], ["python3", binOnlyPy], ["grep", binNeither], ["tr", binNeither], ["cat", binNeither]] as const) {
       const real = Bun.which(tool);
-      if (!real) throw new Error("test prerequisite missing from PATH: " + tool);
+      if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
       await Bun.spawn(["ln", "-s", real, join(dst, tool)]).exited;
     }
     await new Promise((r) => setTimeout(r, 300)); // let the fake's cmdline land in /proc

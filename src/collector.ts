@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * The telemetry Collector: one persistent `sortie ssh` stream per watched machine,
  * shared by every browser subscribed to it.
@@ -99,7 +100,10 @@ export class Collector {
     let dropped = false;
     for (const ws of [...this.subs]) {
       try {
-        ws.send?.(s ??= JSON.stringify(msg));
+        if (ws.send) {
+          s ??= JSON.stringify(msg);
+          ws.send(s);
+        }
       } catch (e) {
         // Named, not silent: a persistently failing send is a dead socket the
         // close event never delivered, and the operator needs its cause here
@@ -128,8 +132,8 @@ export class Collector {
     if (detail) this.interactive = false;
     const proc = this.proc;
     try {
-      proc.stdin!.write(detail ? "detail\n" : "next\n");
-      const flushed = proc.stdin!.flush();
+      defined(proc.stdin).write(detail ? "detail\n" : "next\n");
+      const flushed = defined(proc.stdin).flush();
       if (typeof flushed !== "number") void flushed.catch(() => { if (this.proc === proc) killGroup(proc); });
     } catch {
       killGroup(proc);

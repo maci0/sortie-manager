@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Seeded structure-aware fuzzing for startup configuration (`src/config.ts`)
  * and the bounded route labels (`src/route.ts`).
@@ -95,7 +96,7 @@ function mutateKey(rand: () => number, key: string): string {
     const r = rand();
     if (r < 0.1) out += pick(rand, ["i", "\u0131", "\u0130", "s", "\u017f", "o", "a", "e", "_", " "] as const);
     else if (r < 0.2) out += ch.toLowerCase();
-    else if (r < 0.24) out += ch + "\u0307"; // precomposed-vs-combining İ spellings
+    else if (r < 0.24) out += `${ch}\u0307`; // precomposed-vs-combining İ spellings
     else out += ch;
   }
   if (rand() < 0.15) out = pick(rand, [" ", "\t", ""] as const) + out;
@@ -189,7 +190,7 @@ function mutatePath(rand: () => number, s: string): string {
   if (cut < 0.5) return s + pick(rand, ["/", "/evil", "x", "-x", "/probe", "%2f", ";x", "\u0000"] as const);
   if (cut < 0.7 && s.length) {
     const i = Math.floor(rand() * s.length);
-    return s.slice(0, i) + s[i]!.toUpperCase() + s.slice(i + 1);
+    return s.slice(0, i) + defined(s[i]).toUpperCase() + s.slice(i + 1);
   }
   if (cut < 0.85 && s.length) {
     const i = Math.floor(rand() * s.length);

@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
@@ -74,10 +75,10 @@ type Metrics = TelemetrySample & {
 type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`missing #${id}`);
-  return el as T;
+  return defined(document.getElementById(id)) as T;
 };
+
+const tbody = (id: string) => defined($(id).querySelector("tbody"));
 
 class ApiError extends Error {
   readonly kind: string;
@@ -138,7 +139,7 @@ function storeGet(k: string): string | null {
   try {
     return localStorage.getItem(k);
   } catch (e) {
-    console.warn(`sortie-manager: cannot read ${k} from localStorage`, e);
+    console.warn(`sortie-manager: cannot load ${k}`, e);
     return null;
   }
 }
@@ -147,7 +148,7 @@ function storeSet(k: string, v: string): boolean {
     localStorage.setItem(k, v);
     return true;
   } catch (e) {
-    console.warn(`sortie-manager: cannot save ${k} to localStorage`, e);
+    console.warn(`sortie-manager: cannot save ${k}`, e);
     return false;
   }
 }
@@ -163,7 +164,7 @@ function reportLoadTiming(): void {
       const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
       // No response, or load not yet fired (end 0 falls through to start 0): the sample
       // never reached the work, so sending the starts would pass an unloaded page as fast.
-      if (!nav || !nav.responseStart || !nav.loadEventEnd) return;
+      if (!nav?.responseStart || !nav.loadEventEnd) return;
       const sample = {
         ttfb: Math.round(nav.responseStart),
         domContentLoaded: Math.round(nav.domContentLoadedEventEnd || nav.domContentLoadedEventStart),
@@ -174,10 +175,10 @@ function reportLoadTiming(): void {
         type: nav.transferSize === 0 ? "cache" : nav.nextHopProtocol || "http",
         saveData: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ?? false,
       };
-      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true }).catch((e: unknown) => console.warn("sortie-manager: load-timing report failed", e));
+      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true }).catch((e: unknown) => console.warn("sortie-manager: timing report failed", e));
     } catch (e) {
       // No measurement: the page is already usable; reporting must never delay or break it.
-      console.warn("sortie-manager: load-timing sample unavailable", e);
+      console.warn("sortie-manager: timing unavailable", e);
     }
   };
   if (document.readyState === "complete") run();
@@ -352,7 +353,7 @@ async function mountGraphics() {
       }
       // GPU replaces the interim potato paint only once both views exist, so a
       // half-mounted GPU never blanks the map potato already drew.
-      let newScope;
+      let newScope: ScopeView;
       try {
         newScope = await gpu.createGpuScope(scopeHost, lost);
       } catch (e) {
@@ -456,7 +457,7 @@ function hoverTopology(e: MouseEvent) {
     tip.hidden = !i;
     if (!i) return;
     tip.textContent = topologyName(i);
-    const box = tip.parentElement!.getBoundingClientRect();
+    const box = defined(tip.parentElement).getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(clientX - box.left + TIP_OFFSET_PX, box.width - tip.offsetWidth - TIP_OFFSET_PX))}px`;
     tip.style.top = `${clientY - box.top + TIP_OFFSET_PX}px`;
   });
@@ -473,7 +474,7 @@ function drawScope() {
   telemetryView.history.textContent = samples
     ? `Average over ${elapsed} (${samples} samples) · CPU ${pct(means.cpu)} · Memory ${pct(means.mem)} · GPU ${pct(means.gpu)} · Network in ${bytes(means.rx, "/s")}, out ${bytes(means.tx, "/s")} · Disk read ${bytes(means.rd, "/s")}, write ${bytes(means.wr, "/s")}`
     : "";
-  scope?.render(charts, charts.map((c) => document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`)!));
+  scope?.render(charts, charts.map((c) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))));
 }
 
 const GROUPINGS = ["none", "repo", "backend", "profile", "state"] as const;
@@ -535,7 +536,7 @@ function foldFields(i: Item): (string | null)[] {
 function queried(): Item[] {
   const q = fold(fleetQuery.trim());
   const scope = view.value ? items.filter((i) => i.profile === view.value) : items;
-  return q ? scope.filter((i) => foldFields(i).some((f) => f !== null && f.includes(q))) : scope;
+  return q ? scope.filter((i) => foldFields(i).some((f) => f?.includes(q))) : scope;
 }
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
@@ -639,7 +640,7 @@ function fleetRow(i: Item): HTMLLIElement {
   box.setAttribute("aria-label", `Select ${shortName(i)} ${i.id}`);
   // Shift-click ticks or unticks every row from the last clicked one to this one.
   box.addEventListener("click", (e) => {
-    const shown = Array.from($("fleet").querySelectorAll<HTMLElement>(".pick"), (x) => x.dataset.id!);
+    const shown = Array.from($("fleet").querySelectorAll<HTMLElement>(".pick"), (x) => defined(x.dataset.id));
     const from = shown.indexOf(lastTicked ?? "");
     const to = shown.indexOf(i.id);
     const range = e.shiftKey && from >= 0 ? shown.slice(Math.min(from, to), Math.max(from, to) + 1) : [i.id];
@@ -655,7 +656,7 @@ function fleetRow(i: Item): HTMLLIElement {
   b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}`);
   b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
   b.dataset.id = i.id;
-  b.dataset.focusKey = "pick:" + i.id;
+  b.dataset.focusKey = `pick:${i.id}`;
   if (i.id === selected) b.setAttribute("aria-current", "true");
   const state = el("span", { className: "visually-hidden" }, ` (${i.machine})`);
   b.append(state,
@@ -676,7 +677,7 @@ function renderFleet() {
   const lampCounts = new Map<string, number>();
   for (const i of all) lampCounts.set(lampOf(i.machine), (lampCounts.get(lampOf(i.machine)) ?? 0) + 1);
   for (const chip of $("state-chips").querySelectorAll<HTMLButtonElement>("button")) {
-    chip.querySelector(".n")!.textContent = String(lampCounts.get(chip.dataset.lamp ?? "") ?? 0);
+    defined(chip.querySelector(".n")).textContent = String(lampCounts.get(chip.dataset.lamp ?? "") ?? 0);
     chip.setAttribute("aria-pressed", String(chip.dataset.lamp === stateFilter));
   }
   const shown = visibleItems();
@@ -810,7 +811,7 @@ function renderDashboard() {
   const box = $("dashboard");
   const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
   $("fleet-stats").hidden = !!scoped || !!selected;
-  if (!selected) $("machine-title").textContent = view.value ? view.value + " overview" : NO_PICK_TITLE;
+  if (!selected) $("machine-title").textContent = view.value ? `${view.value} overview` : NO_PICK_TITLE;
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden || !view.value) stopWorkload();
   if (box.hidden) return hideWall();
@@ -887,7 +888,7 @@ async function bulk(verb: BulkVerb, retry?: Item[]) {
   }
   bulking = true;
   syncBulk(); // disables the sibling bulk buttons for the run, so they cannot be clicked into silence
-  const btn = $(BULK_BTN[verb]!);
+  const btn = $(defined(BULK_BTN[verb]));
   btn.setAttribute("aria-busy", "true");
   btn.setAttribute("disabled", "");
   // finally below clears the guard on every exit, including a cancelled confirm.
@@ -1228,7 +1229,7 @@ function clearLiveTelemetry() {
   for (const key of ["cpu", "mem", "net", "disk"]) $(`v-${key}`).textContent = na;
   telemetryView.gpu.textContent = na;
   for (const key of ["cores", "pressure"]) $(key).replaceChildren();
-  for (const key of ["filesystems", "processes", "ifaces"]) $(key).querySelector("tbody")!.replaceChildren();
+  for (const key of ["filesystems", "processes", "ifaces"]) tbody(key).replaceChildren();
 }
 
 function renderInfo(i: Info) {
@@ -1376,7 +1377,7 @@ function renderMetrics(m: Metrics, counted = false) {
     ["Uptime", duration(m.uptimeS)],
   ];
   $("pressure").replaceChildren(...pressure.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
-  $("filesystems").querySelector("tbody")!.replaceChildren(
+  tbody("filesystems").replaceChildren(
     ...m.fs.map((f) =>
       el(
         "tr",
@@ -1388,12 +1389,12 @@ function renderMetrics(m: Metrics, counted = false) {
       ),
     ),
   );
-  $("processes").querySelector("tbody")!.replaceChildren(
+  tbody("processes").replaceChildren(
     ...m.top.map((p) =>
       el("tr", {}, el("td", { className: "num" }, String(p.pid)), el("td", {}, p.comm), el("td", { className: "num" }, `${p.cpu}%`), el("td", { className: "num" }, p.mem === null ? na : `${p.mem}%`), el("td", { className: "num" }, duration(p.elapsedS)), el("td", {}, endButton(p.pid, p.started, p.comm))),
     ),
   );
-  $("ifaces").querySelector("tbody")!.replaceChildren(
+  tbody("ifaces").replaceChildren(
     ...m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), el("td", { className: "num" }, bytes(f.rxBps, "/s")), el("td", { className: "num" }, bytes(f.txBps, "/s")))),
   );
   refocus(statsFocus, $("machine"));
@@ -1482,7 +1483,7 @@ function dock(): Promise<Dock> {
   // Drop a rejected load so the next terminal open retries instead of failing forever
   // on one transient chunk error (callers already report "did not load" per attempt).
   dockPromise ??= import("./term.ts")
-    .then(({ Dock }) => new Dock(document.querySelector(".dock")!, $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed))
+    .then(({ Dock }) => new Dock(defined(document.querySelector(".dock")), $("tabs"), $("panes"), $<HTMLButtonElement>("dock-toggle"), gpuAllowed))
     .catch((e: unknown) => {
       dockPromise = null;
       throw e;
@@ -1492,7 +1493,7 @@ function dock(): Promise<Dock> {
 function openDesktop(title: string, id: string) {
   void dock().then(
     (d) => d.desktop(title, id),
-    () => setStatus("action-status", "The desktop code did not load. Reload the page to try again.", "bad"),
+    () => setStatus("action-status", "The desktop import failed. Reload the page to try again.", "bad"),
   );
 }
 async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boolean): Promise<() => void> {
@@ -1500,8 +1501,8 @@ async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boole
     const { showDesktop } = await import("./desktop.ts");
     return showDesktop(target, id, thumbnail);
   } catch (e) {
-    console.warn("sortie-manager: desktop code did not load", e);
-    target.replaceChildren(el("p", { className: "hint" }, "The desktop code did not load. Reload the page to try again."));
+    console.warn("sortie-manager: desktop import failed", e);
+    target.replaceChildren(el("p", { className: "hint" }, "The desktop import failed. Reload the page to try again."));
     return () => {};
   }
 }
@@ -1514,7 +1515,7 @@ function term(kind: string, extra: Record<string, string> = {}) {
   return dock().then(
     (d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra }),
     () => {
-      setStatus("action-status", "The terminal code did not load. Reload the page to try again.", "bad");
+      setStatus("action-status", "The terminal import failed. Reload the page to try again.", "bad");
       return null;
     },
   );
@@ -1580,7 +1581,7 @@ async function act(what: string) {
       }
       return;
     case "release": {
-      if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost — Pull work first if you want to keep it.`, "Release", true))) return;
+      if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) return;
       if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
       setStatus("action-status", "releasing");
       try {
@@ -1691,7 +1692,7 @@ async function openLaunch() {
     const list = (await api<{ custom: Custom[] }>("profiles")).custom;
     if (gen === customsGen) customs = list;
   } catch (e) {
-    console.warn("sortie-manager: custom profiles unavailable, launch dialog lists built-ins only", e);
+    console.warn("sortie-manager: custom profiles unavailable", e);
   }
   // The last launch's choices come back, so launching the next machine of a batch is one click.
   let last: Record<string, string> = {};
@@ -1702,7 +1703,7 @@ async function openLaunch() {
   } catch (e) {
     // a corrupt saved launch is the same as none; JSON.parse is the only thing that throws here.
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
-    console.warn("sortie-manager: saved launch choices unreadable, starting fresh", e);
+    console.warn("sortie-manager: invalid launch choices", e);
   }
   if (!(await needMeta()) || !meta) { setStatus("launch-status", "still loading; try again in a moment", "bad"); return; }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
@@ -1714,7 +1715,7 @@ async function openLaunch() {
     const parsedDraft: unknown = JSON.parse(storeGet(LAUNCH_DRAFT_KEY) ?? "{}");
     if (typeof parsedDraft === "object" && parsedDraft !== null) draft = parsedDraft as Record<string, string>;
   } catch (e) {
-    console.warn("sortie-manager: saved launch draft unreadable, starting fresh", e);
+    console.warn("sortie-manager: invalid launch draft", e);
   }
   for (const k of LAUNCH_DRAFT_FIELDS) {
     const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement;
@@ -1812,11 +1813,11 @@ async function launchOnce(f: HTMLFormElement) {
   const before = new Set(items.map((i) => i.id));
   // Local checkout path: split on either separator so a Windows path titles correctly.
   const termDock = await dock().catch((e: unknown) => {
-    console.warn("sortie-manager: terminal code did not load", e);
+    console.warn("sortie-manager: terminal import failed", e);
     return null;
   });
   if (!termDock) {
-    setStatus("launch-status", "The terminal code did not load. Reload the page to try again.", "bad");
+    setStatus("launch-status", "The terminal import failed. Reload the page to try again.", "bad");
     return;
   }
   // One key per submit, held across retries (see `submitKey`): a reconnected or
@@ -1850,7 +1851,8 @@ async function launchOnce(f: HTMLFormElement) {
 let showProvisioning: (() => void) | undefined;
 async function openProvisioning() {
   const { provisioningPanel } = await import("./provisioning.ts");
-  (showProvisioning ??= provisioningPanel(api, () => void refreshFleet()))();
+  showProvisioning ??= provisioningPanel(api, () => void refreshFleet());
+  showProvisioning();
 }
 
 async function queueLaunch(spec: Record<string, unknown>, count: number) {
@@ -2066,7 +2068,7 @@ async function boot() {
   // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that
   // read meta await this promise first. A failed meta is fatal only here: no later poll refetches
   // it, so boot still stops with the retry rather than installing timers that would crash on read.
-  const metaReady = (bootMeta = (async (): Promise<boolean> => {
+  const metaReady = (async (): Promise<boolean> => {
     try {
       meta = await api<Meta>("meta");
       if (meta.metricHistory) {
@@ -2093,7 +2095,8 @@ async function boot() {
       $("fleet-count").replaceChildren(`startup failed: ${errMessage(e)} `, retry);
       return false;
     }
-  })());
+  })();
+  bootMeta = metaReady;
   syncModeRadios();
   for (const r of document.querySelectorAll<HTMLInputElement>('input[name="render"]')) {
     r.addEventListener("change", () => {
@@ -2224,10 +2227,11 @@ async function boot() {
   $("open-provisioning").addEventListener("click", () => void guard(openProvisioning(), "fleet-action-status"));
   let showResources: (() => void) | undefined;
   $("open-resources").addEventListener("click", () => void guard(import("./resources.ts").then(({ resourceOverview }) => {
-    (showResources ??= resourceOverview(
+    showResources ??= resourceOverview(
       () => visibleItems().map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
       () => meta?.intervalS ?? 2,
-    ))();
+    );
+    showResources();
   }), "fleet-action-status"));
   $("open-launch").addEventListener("click", () => void guard(openLaunch(), "action-status"));
   $("launch-count").addEventListener("input", syncLaunchCount);
@@ -2275,7 +2279,7 @@ async function boot() {
     const invalid = [...f.elements].filter((el): el is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement => el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement).filter((el) => !el.disabled && !el.closest("[hidden]") && !el.checkValidity());
     if (invalid.length) {
       e.preventDefault();
-      const first = invalid[0]!;
+      const first = defined(invalid[0]);
       const id = first.id || first.name;
       setStatus("launch-status", `Check “${id}” before launching.`, "bad");
       first.setAttribute("aria-invalid", "true");

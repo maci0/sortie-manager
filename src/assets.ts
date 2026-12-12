@@ -27,7 +27,10 @@ const COMPRESS_MIN_BYTES = 1024;
 const etagMemo = new WeakMap<Uint8Array, string>();
 function etagOf(bytes: Uint8Array): string {
   let etag = etagMemo.get(bytes);
-  if (!etag) etagMemo.set(bytes, (etag = `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`));
+  if (!etag) {
+    etag = `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
+    etagMemo.set(bytes, etag);
+  }
   return etag;
 }
 
@@ -76,7 +79,10 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
   const etag = etagOf(bytes);
   const contentKey = `${key}\x00${etag}`;
   let entry = cache.get(contentKey);
-  if (!entry) cache.set(contentKey, (entry = { etag, byEncoding: new Map([["identity", bytes]]), building: new Map() }));
+  if (!entry) {
+    entry = { etag, byEncoding: new Map([["identity", bytes]]), building: new Map() };
+    cache.set(contentKey, entry);
+  }
   const hit = entry.byEncoding.get(enc);
   if (hit) return hit;
   // Concurrent asks for one cold variant join the first build instead of each

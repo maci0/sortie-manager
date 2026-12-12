@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -114,7 +115,7 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
     if (/^[0-9a-f]{40}$/.test(line)) {
       commits.push({ hash: line, files: [] });
     } else if (line && commits.length) {
-      commits[commits.length - 1]!.files.push(line);
+      defined(commits[commits.length - 1]).files.push(line);
     }
   }
   // Stop at (including) the newest commit that touched CHANGELOG.md.
@@ -266,7 +267,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   const make = read("Makefile");
   const pkg = JSON.parse(read("package.json"));
   expect(pkg.devDependencies["@biomejs/biome"]).toMatch(/^\d+\.\d+\.\d+$/);
-  expect(pkg.scripts.validate).toContain("biome lint --error-on-warnings web/index.html web/style.css");
+  expect(pkg.scripts.validate).toContain("biome lint --error-on-warnings .");
   expect(JSON.parse(read("biome.json")).html.experimentalFullSupportEnabled).toBe(true);
   expect(make).toContain("bun run validate");
   expect(make).toContain("check-deps:");
@@ -311,7 +312,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   for (const name of ["start", "typecheck", "test", "check"] as const) {
     const script = pkg.scripts?.[name] ?? "";
     expect(script).toContain("LC_ALL=C TZ=UTC");
-    expect(script).toContain("SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0}");
+    expect(script).toContain(`SOURCE_DATE_EPOCH=\${SOURCE_DATE_EPOCH:-0}`);
   }
   expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
@@ -412,7 +413,7 @@ test("config.example matches the documented defaults and loads", async () => {
   const env: Record<string, string> = {};
   for (const line of template.split("\n")) {
     const m = /^([A-Z0-9_]+)=(.*)$/.exec(line.trim());
-    if (m) env[m[1]!] = m[2]!;
+    if (m) env[defined(m[1])] = defined(m[2]);
   }
   const { loadConfig } = await import("../src/config.ts");
   const cfg = loadConfig(env);
@@ -511,7 +512,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
   // and pin the gzip header mtime (bytes 4-7) to zero so a compressor that
   // starts embedding the wall clock fails instead of passing on identity.
   for (const [name, byEnc] of Object.entries(pinned.assets)) {
-    const identity = Buffer.from(byEnc.identity!.split("|")[1] ?? "", "base64");
+    const identity = Buffer.from(defined(byEnc.identity).split("|")[1] ?? "", "base64");
     expect(identity.length, name).toBeGreaterThan(1024); // above COMPRESS_MIN_BYTES, so variants must exist
     for (const enc of ["gzip", "zstd", "br"]) {
       const [ce, b64] = (byEnc[enc] ?? "").split("|");
@@ -520,7 +521,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       expect(body.length, `${name} ${enc}`).toBeLessThan(identity.length);
       if (enc === "gzip") expect([...body.subarray(4, 8)], `${name} gzip mtime`).toEqual([0, 0, 0, 0]);
     }
-    expect(byEnc.identity!.split("|")[0]).toBe("");
+    expect(defined(byEnc.identity).split("|")[0]).toBe("");
   }
   // Checkout-path leg: the same src/+web/ copied under a different-length
   // tmp path (node_modules symlinked, as in a second clone pointing at one
@@ -528,6 +529,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
   // `import.meta.dir`-relative entrypoints, which is where Bun embeds them.
   const alt = mkdtempSync(join(tmpdir(), "sortie-manager-alt-checkout-"));
   try {
+    cpSync(join(root, "defined.ts"), join(alt, "defined.ts"));
     cpSync(join(root, "src"), join(alt, "src"), { recursive: true });
     cpSync(join(root, "web"), join(alt, "web"), { recursive: true });
     symlinkSync(join(root, "node_modules"), join(alt, "node_modules"), "dir");
@@ -558,7 +560,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
     // also emits lazily-loaded chunks. Require every referenced chunk present
     // byte-identical in the alt build, and every alt chunk content-named.
     for (const name of Object.keys(pinned.assets)) {
-      const identity = Buffer.from(pinned.assets[name]!.identity!.split("|")[1] ?? "", "base64");
+      const identity = Buffer.from(defined(defined(pinned.assets[name]).identity).split("|")[1] ?? "", "base64");
       expect(altBuilt.assets[name], `alt-checkout ${name}`).toBe(identity.toString("base64"));
     }
     for (const name of Object.keys(altBuilt.assets)) expect(name, `alt chunk ${name}`).toMatch(/^chunk-[0-9a-f]{8}\.(js|css)$/);

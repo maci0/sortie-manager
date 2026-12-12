@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { dotRadius, groupByBackend, hubCaption, routeCaption, lampOf, layout, link, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
 
@@ -12,7 +13,7 @@ test("a small fleet keeps one labelled row per machine", () => {
   const L = layout(fleet(6), W, H);
   expect(L.cell).toBeNull();
   expect(new Set([...L.machines.values()].map((p) => p.x)).size).toBe(1);
-  const p = L.machines.get("m4")!;
+  const p = defined(L.machines.get("m4"));
   expect(pickMachine(L, p.x + 100, p.y)).toBe("m4"); // labels accept hits
 });
 
@@ -31,11 +32,11 @@ test("200 machines pack into a grid inside the panel, none overlapping, each one
   }
   expect(spots.size).toBe(200);
   expect(pickMachine(L, 5, 5)).toBeNull();
-  const hub = L.backends.get("grok")!;
-  const block = g.machines.filter((m) => m.backend === "grok").map((m) => L.machines.get(m.id)!);
+  const hub = defined(L.backends.get("grok"));
+  const block = g.machines.filter((m) => m.backend === "grok").map((m) => defined(L.machines.get(m.id)));
   expect(hub.x).toBeLessThan(Math.min(...block.map((p) => p.x))); // the hub sits left of its block
-  expect(hub.y).toBeGreaterThan(Math.min(...block.map((p) => p.y)) - L.cell!);
-  expect(hub.y).toBeLessThan(Math.max(...block.map((p) => p.y)) + L.cell!);
+  expect(hub.y).toBeGreaterThan(Math.min(...block.map((p) => p.y)) - defined(L.cell));
+  expect(hub.y).toBeLessThan(Math.max(...block.map((p) => p.y)) + defined(L.cell));
 });
 
 test("many hubs in a short panel stay inside it", () => {
@@ -67,7 +68,7 @@ test("a narrow panel keeps the packed grid on-canvas instead of past its right e
 
 test("an empty fleet and a one-machine fleet lay out without NaN", () => {
   expect(layout(fleet(0), W, H).machines.size).toBe(0);
-  const p = layout(fleet(1), W, H).machines.get("m0")!;
+  const p = defined(layout(fleet(1), W, H).machines.get("m0"));
   expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
 });
 
@@ -152,11 +153,11 @@ test("link is the cubic with horizontal tangents: exact endpoints, midpoint pull
   expect(pts[0]).toEqual({ x: 0, y: 0 });
   expect(pts[4]).toEqual({ x: 100, y: 40 });
   // At t=0.5 the cubic with both control points at mid-x (50) gives x=50, y=20 exactly.
-  expect(pts[2]!.x).toBeCloseTo(50, 12);
-  expect(pts[2]!.y).toBeCloseTo(20, 12);
+  expect(defined(pts[2]).x).toBeCloseTo(50, 12);
+  expect(defined(pts[2]).y).toBeCloseTo(20, 12);
   // Horizontal tangent at the start: the first step moves mostly in x, barely in y.
-  expect(Math.abs(pts[1]!.y - pts[0]!.y)).toBeLessThan(Math.abs(pts[1]!.x - pts[0]!.x) / 3);
-  expect(Math.abs(pts[4]!.y - pts[3]!.y)).toBeLessThan(Math.abs(pts[4]!.x - pts[3]!.x) / 3);
+  expect(Math.abs(defined(pts[1]).y - defined(pts[0]).y)).toBeLessThan(Math.abs(defined(pts[1]).x - defined(pts[0]).x) / 3);
+  expect(Math.abs(defined(pts[4]).y - defined(pts[3]).y)).toBeLessThan(Math.abs(defined(pts[4]).x - defined(pts[3]).x) / 3);
   // Degenerate steps collapse to a straight two-point segment, never NaN.
   expect(link({ x: 1, y: 2 }, { x: 3, y: 4 }, -2)).toEqual([{ x: 1, y: 2 }, { x: 3, y: 4 }]);
   expect(link({ x: 1, y: 2 }, { x: 3, y: 4 }, Number.NaN)).toHaveLength(2);
@@ -168,7 +169,7 @@ test("link is the cubic with horizontal tangents: exact endpoints, midpoint pull
 
 test("connection captions distinguish running and total machines at both widths", () => {
   const nodes = fleet(3).machines;
-  nodes[0]!.lamp = "failed";
+  defined(nodes[0]).lamp = "failed";
   expect(routeCaption("grok", nodes, 500)).toBe("grok · tailcat relay · 2/3 running");
   expect(routeCaption("grok", nodes, 120)).toBe("2/3 · grok");
 });

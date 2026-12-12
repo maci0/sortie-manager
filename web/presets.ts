@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
  * builds and hand edits as untrusted. Invalid JSON or shape yields no presets.
@@ -102,16 +103,16 @@ export function setupLaunchBudget(form: HTMLFormElement, meta: {
   workloadTTL?: boolean;
   launchLimits?: { maxMachines?: number; maxTtlSeconds?: number };
 }, sync: () => void): void {
-  const count = form.querySelector<HTMLInputElement>("#launch-count")!;
+  const count = defined(form.querySelector<HTMLInputElement>("#launch-count"));
   count.max = String(Math.min(20, meta.launchLimits?.maxMachines ?? 20));
-  form.querySelector("#launch-count-hint")!.textContent = `Machines: 1 to ${count.max} per submission.`;
+  defined(form.querySelector("#launch-count-hint")).textContent = `Machines: 1 to ${count.max} per submission.`;
   if (!meta.workloadTTL) return;
   if (!form.elements.namedItem("ttlSeconds")) {
-    count.closest(".row")!.insertAdjacentHTML("afterend", `<label>Workload lifetime in seconds
+    defined(count.closest(".row")).insertAdjacentHTML("afterend", `<label>Workload lifetime in seconds
       <input type="number" name="ttlSeconds" id="launch-ttl" min="1" step="1">
       <span class="hint">Detached workloads only. Requests safe removal on completion or expiry. Shell and Keep are incompatible.</span>
     </label>`);
-    form.querySelector("#launch-ttl")!.addEventListener("input", sync);
+    defined(form.querySelector("#launch-ttl")).addEventListener("input", sync);
   }
   const ttl = form.elements.namedItem("ttlSeconds") as HTMLInputElement;
   const limit = meta.launchLimits?.maxTtlSeconds;

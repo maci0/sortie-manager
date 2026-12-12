@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { assetResponse, IMMUTABLE_CC, REVALIDATE_CC, type AssetCache } from "../src/assets.ts";
 
@@ -37,7 +38,7 @@ test("assetResponse never serves one payload's bytes or ETag for different bytes
   const k = key();
   const other = enc.encode("a different payload entirely ".repeat(200));
   const first = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), big, CT, CC, 9, k);
-  const etagFirst = first.headers.get("etag")!;
+  const etagFirst = defined(first.headers.get("etag"));
   await first.arrayBuffer();
   const reval = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip", "if-none-match": etagFirst } }), other, CT, CC, 9, k);
   expect(reval.status).toBe(200);
@@ -52,7 +53,7 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   expect(gz.headers.get("content-encoding")).toBe("gzip");
   expect(gz.headers.get("cache-control")).toBe(CC);
   expect(gz.headers.get("vary")).toBe("Accept-Encoding");
-  const etag = gz.headers.get("etag")!;
+  const etag = defined(gz.headers.get("etag"));
   expect(gz.headers.get("content-length")).toBe(String((await gz.clone().arrayBuffer()).byteLength));
   expect(etag).toMatch(/^"[0-9a-f]{16}"$/);
   expect(await gunzip(new Uint8Array(await gz.arrayBuffer()))).toBe(new TextDecoder().decode(big));
@@ -136,7 +137,7 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
   expect(r.headers.get("etag")).toMatch(/^"[0-9a-f]{16}"$/);
   expect(r.headers.get("vary")).toBeNull();
   expect(new Uint8Array(await r.arrayBuffer())).toEqual(small);
-  const smallHit = await assetResponse(new Map(), new Request("http://x/", { headers: { "if-none-match": r.headers.get("etag")! } }), small, CT, CC, 9, key());
+  const smallHit = await assetResponse(new Map(), new Request("http://x/", { headers: { "if-none-match": defined(r.headers.get("etag")) } }), small, CT, CC, 9, key());
   expect(smallHit.status).toBe(304);
   expect(await smallHit.text()).toBe("");
 
@@ -145,7 +146,7 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
   expect(font.headers.get("etag")).toMatch(/^"[0-9a-f]{16}"$/);
   expect(font.headers.get("vary")).toBeNull();
   expect(new Uint8Array(await font.arrayBuffer())).toEqual(big);
-  const fontHit = await assetResponse(new Map(), new Request("http://x/", { headers: { "if-none-match": font.headers.get("etag")! } }), big, "font/woff2", CC, 9, key());
+  const fontHit = await assetResponse(new Map(), new Request("http://x/", { headers: { "if-none-match": defined(font.headers.get("etag")) } }), big, "font/woff2", CC, 9, key());
   expect(fontHit.status).toBe(304);
 });
 
@@ -220,7 +221,7 @@ test("the ETag follows the bytes, not the buffer: equal bytes in a fresh buffer 
   const sameBytes = enc.encode("memo payload ".repeat(200));
   const other = enc.encode("another payload ".repeat(200));
   const first = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), a, CT, CC, 9, k);
-  const etag = first.headers.get("etag")!;
+  const etag = defined(first.headers.get("etag"));
   await first.arrayBuffer();
   const again = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), sameBytes, CT, CC, 9, k);
   expect(again.headers.get("etag")).toBe(etag);
@@ -239,10 +240,10 @@ test("the ETag follows the bytes, not the buffer: equal bytes in a fresh buffer 
 test("the head preloads the first fleet poll, reusing the bodyless-GET shape", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
-  expect(src).toContain(String.raw`api<{ items: Item[] }>("sessions")`);
+  expect(src).toContain(`api<{ items: Item[] }>("sessions")`);
   const { buildPage } = await import("../src/page.ts");
   const built = await buildPage();
-  expect(built.html).toContain(String.raw`<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">`);
+  expect(built.html).toContain(`<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">`);
 });
 
 // Telemetry samples keep arriving over the stats stream while the tab is hidden, but

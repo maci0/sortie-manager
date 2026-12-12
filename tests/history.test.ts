@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -14,9 +15,9 @@ const b = "20261211-130000";
 const t = 1800000000000;
 
 function metrics(): Metrics {
-  const frame = splitFrames("@@uptime\n30 30\n@@loadavg\n0 0 0 1/1\n@@end\n").frames[0]!;
+  const frame = defined(splitFrames("@@uptime\n30 30\n@@loadavg\n0 0 0 1/1\n@@end\n").frames[0]);
   return {
-    ...toMetrics(parseSample(frame, null, null)!, null),
+    ...toMetrics(defined(parseSample(frame, null, null)), null),
     cpuPct: 40, gpuMemoryUsedMiB: 8, gpuMemoryTotalMiB: 16, gpuTemperatureC: 63, oomKills: 0,
     fs: [{ mount: "/", type: "ext4", usedKiB: 91, sizeKiB: 100 }],
     top: [
@@ -27,12 +28,12 @@ function metrics(): Metrics {
 }
 
 const query = (params: Record<string, string> = {}) =>
-  parseHistoryQuery(new URLSearchParams({ ids: `${a},${b}`, ...params }))!;
+  defined(parseHistoryQuery(new URLSearchParams({ ids: `${a},${b}`, ...params })));
 
 test("history persists downsampled host and workload data across restarts and expires old rows", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-"));
   const file = join(dir, "metrics.db");
-  const cfg = historyConfig(file, undefined, undefined)!;
+  const cfg = defined(historyConfig(file, undefined, undefined));
   let store = new MetricHistory(cfg, () => {});
   try {
     const m = metrics();
@@ -48,12 +49,12 @@ test("history persists downsampled host and workload data across restarts and ex
     store = new MetricHistory(cfg, () => {});
     const result = store.read(query(), t + 40_000);
     expect(result.points.map(({ id, value }) => [id, value])).toEqual([[a, 40], [a, 60], [b, 0]]);
-    expect(result.points[1]!.bucket).toBe(result.points[0]!.bucket + 1);
+    expect(defined(result.points[1]).bucket).toBe(defined(result.points[0]).bucket + 1);
     expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 50], [a, 50], [b, null]]);
     expect(store.read(query({ metric: "gpu" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [a, null], [b, 0]]);
     expect(store.read(query({ metric: "gpuTemperature" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 63], [a, 63], [b, 50]]);
-    expect(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]!.value).toBe(120);
-    expect(store.read(query({ metric: "workloadMemory", workload: "worker" }), t + 40_000).points[0]!.value).toBe(10);
+    expect(defined(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]).value).toBe(120);
+    expect(defined(store.read(query({ metric: "workloadMemory", workload: "worker" }), t + 40_000).points[0]).value).toBe(10);
     expect(store.read(query({ range: "7d", alerts: "1" }), t + 8 * 86400000)).toMatchObject({ sessions: [], events: [], points: [] });
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
@@ -61,7 +62,7 @@ test("history persists downsampled host and workload data across restarts and ex
 test("alert destinations receive deduplicated incidents and recover on fresh samples", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-alerts-"));
   const logged: HistoryResult["events"][number]["kind"][] = [];
-  const cfg = historyConfig(join(dir, "metrics.db"), undefined, "log,history")!;
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
   const store = new MetricHistory(cfg, (_id, kind) => logged.push(kind));
   try {
     const m = metrics();
@@ -87,13 +88,13 @@ test("history rejects invalid filters and private file violations", () => {
     expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "not-an-id" })).toThrow(/session IDs/);
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "remote" })).toThrow(/history and log/);
     for (const params of [{ metric: "cpu FROM elsewhere" }, { range: "constructor" }, { ids: "invalid" }, { workload: "worker" }]) {
-      expect(query(params)).toBeNull();
+      expect(parseHistoryQuery(new URLSearchParams({ ids: a, ...params }))).toBeNull();
     }
     writeFileSync(file, "", { mode: 0o600 });
-    symlinkSync(file, file + ".link");
-    expect(() => new MetricHistory({ ...load({}).history!, file: file + ".link" }, () => {})).toThrow();
+    symlinkSync(file, `${file}.link`);
+    expect(() => new MetricHistory({ ...defined(load({}).history), file: `${file}.link` }, () => {})).toThrow();
     chmodSync(file, 0o644);
-    expect(() => new MetricHistory(load({}).history!, () => {})).toThrow(/private/);
+    expect(() => new MetricHistory(defined(load({}).history), () => {})).toThrow(/private/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -107,16 +108,16 @@ test("history API requires the cockpit cookie and records configured sessions wi
 printf '%s\n' '@@uptime' '30 30' '@@loadavg' '0 0 0 1/1' '@@gpu' '18, 100, 200, 60' '@@end'
 exit 1
 `, { mode: 0o700 });
-  const server = startServer({ ...cfg, sortie: fake, history: historyConfig(join(dir, "metrics.db"), a, "history")! }, parseSchema(schema.data), "fixture");
+  const server = startServer({ ...cfg, sortie: fake, history: defined(historyConfig(join(dir, "metrics.db"), a, "history")) }, parseSchema(schema.data), "fixture");
   try {
     const url = `http://127.0.0.1:${server.port}/api/history`;
     expect((await fetch(url)).status).toBe(401);
     const headers = { cookie: "sortie_manager=fixture" };
-    expect((await fetch(url + "?metric=unknown", { headers })).status).toBe(400);
+    expect((await fetch(`${url}?metric=unknown`, { headers })).status).toBe(400);
     const meta = await (await fetch(url.replace("/history", "/meta"), { headers })).json();
     expect(meta).toMatchObject({ metricHistory: true });
     for (let i = 0; i < 50; i++) {
-      const response = await fetch(url + "?alerts=1&metric=gpuMemory&ids=" + a, { headers });
+      const response = await fetch(`${url}?alerts=1&metric=gpuMemory&ids=${a}`, { headers });
       expect(response.status).toBe(200);
       const data = await response.json() as HistoryResult;
       if (data.events.length) {

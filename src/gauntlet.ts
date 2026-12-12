@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Read each machine's gauntlet journal at ~/.local/state/gauntlet/runs/DAY/RUN.jsonl.
  * If its env file sets GAUNTLET_HOME or XDG_STATE_HOME, report the override and skip the read.
@@ -101,7 +102,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   const now = nowRaw > 4102444800 && nowRaw <= 4102444800000 ? nowRaw / 1000 : nowRaw;
   const lines = s.get("journal") ?? [];
   const reviews = s.get("reviews") ?? [];
-  for (let i = Math.max(0, reviews.length - MAX_EVENTS); i < reviews.length; i++) lines.push(reviews[i]!);
+  for (let i = Math.max(0, reviews.length - MAX_EVENTS); i < reviews.length; i++) lines.push(defined(reviews[i]));
   const st: RunStats = {
     started: null,
     reviews: 0,
@@ -167,7 +168,9 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + Math.floor(Math.max(0, e.ins));
       if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + Math.floor(Math.max(0, e.del));
       // Agent names are identities: one NFC form, so NFD and NFC spellings of one agent total together.
-      const a = (st.byAgent[replaceLoneSurrogates((typeof e.agent === "string" && e.agent ? e.agent : "unknown").normalize("NFC"))] ??= { reviews: 0, tokens: 0 });
+      const agentKey = replaceLoneSurrogates((typeof e.agent === "string" && e.agent ? e.agent : "unknown").normalize("NFC"));
+      st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
+      const a = st.byAgent[agentKey];
       a.reviews++;
       a.tokens += t;
       const atMs = parseInstantMs(e.ts);
@@ -224,7 +227,9 @@ export function aggregate(runs: RunStats[]): FleetStats {
     if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + Math.max(0, Math.floor(r.linesAdded));
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + Math.max(0, Math.floor(r.linesRemoved));
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
-      const t = (f.byAgent[replaceLoneSurrogates(agent.normalize("NFC"))] ??= { reviews: 0, tokens: 0 });
+      const agentKey = replaceLoneSurrogates(agent.normalize("NFC"));
+      f.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
+      const t = f.byAgent[agentKey];
       t.reviews += intCount(a?.reviews);
       t.tokens += intCount(a?.tokens);
     }

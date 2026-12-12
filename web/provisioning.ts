@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
   <div class="map-head">
     <h2 id="provisioning-title">Provisioning queue</h2>
@@ -14,9 +15,9 @@ type API = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 export function provisioningPanel(api: API, changed: () => void): () => void {
   document.body.insertAdjacentHTML("beforeend", markup);
-  const dialog = document.querySelector<HTMLDialogElement>("#provisioning")!;
-  const list = dialog.querySelector("ol")!;
-  const status = dialog.querySelector<HTMLElement>("[role=status]")!;
+  const dialog = defined(document.querySelector<HTMLDialogElement>("#provisioning"));
+  const list = defined(dialog.querySelector("ol"));
+  const status = defined(dialog.querySelector<HTMLElement>("[role=status]"));
   let timer: ReturnType<typeof setInterval> | undefined;
   let pending = false;
   let rendered = "";

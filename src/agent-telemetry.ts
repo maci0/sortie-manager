@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { SESSION_ID } from "./session.ts";
 
 const RETENTION_MS = 30 * 60 * 1000;
@@ -51,7 +52,7 @@ export class AgentTraces {
           if (previous && now - previous.seenAt < RETENTION_MS) continue;
           this.spans.delete(key);
           this.spans.set(key, { session, trace, id, parent: hex(parent, 16) ? parent : null, kind, seenAt: now });
-          if (this.spans.size > MAX_SPANS) this.spans.delete(this.spans.keys().next().value!);
+          if (this.spans.size > MAX_SPANS) this.spans.delete(defined(this.spans.keys().next().value));
         }
       }
     }

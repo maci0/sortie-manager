@@ -42,7 +42,7 @@ help:
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
 	  'make verify      make check + make validate (full pre-commit gate)' \
-	  'make validate    Biome lint on web/index.html and web/style.css' \
+	  'make validate    Biome lint on TypeScript, HTML, CSS and JSON' \
 	  'make shellcheck  bash -n plus shellcheck when installed'
 
 install: check-bun

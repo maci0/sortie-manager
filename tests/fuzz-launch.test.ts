@@ -70,6 +70,7 @@ function fuzzValidishSpec(rand: () => number): Record<string, unknown> {
   return out;
 }
 
+// biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 function assertArgv(spec: Record<string, unknown>, argv: string[], schema: Schema, where: string): void {

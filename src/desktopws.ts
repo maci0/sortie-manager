@@ -85,7 +85,8 @@ export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => vo
       onStall();
       resolve();
     }, DESKTOP_STALL_MS);
-    (d.resumeDesktop ??= []).push(finish);
+    d.resumeDesktop ??= [];
+    d.resumeDesktop.push(finish);
     ws.pause();
   });
 }

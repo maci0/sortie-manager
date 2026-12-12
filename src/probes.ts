@@ -53,7 +53,7 @@ const TAILSCALE_STATUS = [
   // user could not already do); otherwise PATH lookup decides. The socket must be a plain absolute path.
   `daemon=$(printf '%s' "$tsd" | grep -o '[^ ]*tailscale[d]' | head -n 1); ts=tailscale; case "$daemon" in /*) cand="$(dirname "$daemon")/tailscale"; me=$(id -u); if [ -x "$cand" ]; then cown=$(stat -L -c %u "$cand" 2>/dev/null || stat -L -f %u "$cand" 2>/dev/null); if [ "$cown" = "$me" ] || [ "$cown" = "0" ]; then ts="$cand"; fi; fi;; esac;`,
   `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p'); printf '%s' "$sock" | grep -Eq '^/[A-Za-z0-9_./-]+$' || sock="";`,
-  '"$ts" ${sock:+--socket="$sock"} status --json 2>&1 | head -c ' + TAILSCALE_JSON_BYTES + " | tr -d '\\n'; echo;",
+  `"$ts" \${sock:+--socket="$sock"} status --json 2>&1 | head -c ${TAILSCALE_JSON_BYTES} | tr -d '\\n'; echo;`,
   "fi;",
 ].join(" ");
 
@@ -97,7 +97,7 @@ export function probeScript(profile: string, id: string): string | null {
     case "nomad":
       body = [
         `echo @@health; ${fetchCmd(`'${NOMAD_API}/v1/agent/health?type=client'`)};`,
-        `echo @@agent; ${fetchCmd(NOMAD_API + "/v1/agent/self")} | head -c 200000; echo;`,
+        `echo @@agent; ${fetchCmd(`${NOMAD_API}/v1/agent/self`)} | head -c 200000; echo;`,
         scriptRunLog(id),
       ].join(" ");
       break;

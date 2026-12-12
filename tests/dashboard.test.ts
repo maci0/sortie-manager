@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { sessionAges } from "../web/insights.ts";
@@ -24,7 +25,7 @@ test("breakdown counts machines and states per key, largest group first", () => 
 
 test("head keeps the first rows and counts what it left out", () => {
   const rows = breakdown(fleet, (i) => i.backend);
-  expect(head(rows, 1)).toEqual({ shown: [rows[0]!], restGroups: 2, restMachines: 3 });
+  expect(head(rows, 1)).toEqual({ shown: [defined(rows[0])], restGroups: 2, restMachines: 3 });
   expect(head(rows, 9)).toEqual({ shown: rows, restGroups: 0, restMachines: 0 });
   // Empty-fleet DASH_ROWS boundaries. Keeping 0 rows puts every group in rest. Negative keep
   // must never slice from the end.

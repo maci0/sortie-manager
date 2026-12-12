@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
 import { lampOf, type Lamp } from "./viz/model.ts";
 
@@ -150,8 +151,8 @@ export class Activity {
 
   private renderHead() {
     const newest = this.log[0];
-    const head = this.toggle.querySelector<HTMLElement>(".activity-newest")!;
-    const count = this.toggle.querySelector<HTMLElement>(".activity-unseen")!;
+    const head = defined(this.toggle.querySelector<HTMLElement>(".activity-newest"));
+    const count = defined(this.toggle.querySelector<HTMLElement>(".activity-unseen"));
     head.replaceChildren(...(newest ? entry(newest) : ["no changes since this page loaded"]));
     count.textContent = `${this.unseen} new`;
     count.hidden = this.unseen === 0;
@@ -181,7 +182,7 @@ export class Activity {
   toast(text: string, severity: "failed" | "caution" | "plain" = "plain"): void {
     const box = byId("toasts");
     while (box.children.length >= TOASTS_MAX) {
-      const gone = box.firstElementChild!;
+      const gone = defined(box.firstElementChild);
       if (gone.contains(document.activeElement)) (gone.nextElementSibling as HTMLElement | null)?.focus();
       this.clearToastTimer(gone as HTMLElement);
       gone.remove();

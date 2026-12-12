@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
 import { SESSION_ID } from "./session.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
@@ -5,12 +6,12 @@ import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 export function paseoProbe(id: string, agents = false): string {
   if (!SESSION_ID.test(id)) throw new Error("invalid session id");
   return [
-    'IFS= read -r pid < "$HOME/.sortie/' + id + '/profile.pid" || exit 1',
+    `IFS= read -r pid < "$HOME/.sortie/${id}/profile.pid" || exit 1`,
     'case "$pid" in ""|*[!0-9]*) exit 1;; esac',
     'exe=$(readlink "/proc/$pid/exe") || exit 1',
     'case "$exe" in "$HOME/.sortie/paseo-bun/"*/paseo-bun) ;; *) exit 1;; esac',
-    'build=${exe%/paseo-bun}',
-    'build=${build##*/}',
+    `build=\${exe%/paseo-bun}`,
+    `build=\${build##*/}`,
     'port=$(tr "\\000" "\\n" < "/proc/$pid/environ" | sed -n "s/^PASEO_LISTEN=127\\.0\\.0\\.1:\\([0-9][0-9]*\\)$/\\1/p")',
     'case "$port" in ""|*[!0-9]*|??????*) exit 1;; esac',
     '[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1',
@@ -30,7 +31,7 @@ export function validPort(port: unknown): port is number {
 export function parsePaseoProbe(out: string): { version: string; port: number } | null {
   const m = /^([0-9]+\.[0-9]+\.[0-9]+-bun\.[0-9]+)-[a-f0-9]{64} ([0-9]{1,5})\n$/.exec(out);
   const port = Number(m?.[2]);
-  return m && validPort(port) ? { version: m[1]!, port } : null;
+  return m && validPort(port) ? { version: defined(m[1]), port } : null;
 }
 
 type AgentCounts = { total: number; running: number };
@@ -82,7 +83,7 @@ export class PaseoTunnels {
         const port = await remote();
         if (this.tunnels.get(id) !== tunnel) return;
         if (!validPort(port)) { this.stop(id); return; }
-        const proc = Bun.spawn([this.sortie, "port", id, local + ":" + port], {
+        const proc = Bun.spawn([this.sortie, "port", id, `${local}:${port}`], {
           stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN,
         });
         tunnel.proc = proc;
@@ -91,7 +92,7 @@ export class PaseoTunnels {
         });
 
         // Drain CLI diagnostics without buffering them after the startup line.
-        const expected = "==> 127.0.0.1:" + local + " -> 127.0.0.1:" + port + " on " + id;
+        const expected = `==> 127.0.0.1:${local} -> 127.0.0.1:${port} on ${id}`;
         let line = "";
         const decoder = new TextDecoder();
         await proc.stderr.pipeTo(new WritableStream<Uint8Array>({

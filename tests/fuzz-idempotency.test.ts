@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Seeded stateful fuzzing for the dedup ledger (`src/idempotency.ts`).
  *
@@ -55,7 +56,7 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
     };
     const settle = (key: string, value: string, coalesce: boolean) => {
       const e = model.get(key);
-      if (!e || e.form !== "inflight") return;
+      if (e?.form !== "inflight") return;
       if (coalesce) model.delete(key);
       else model.set(key, { form: "result", hash: e.hash, value, at: e.at });
     };
@@ -69,7 +70,7 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
       const op = pick(rand, ["once", "once", "coalesce", "claim", "release", "tick"] as const);
       expire();
       const pre = model.get(key);
-      trace.push(`step ${step}: ${op} key=${JSON.stringify(key)} hash=${hash} t=${t} model=${pre ? `${pre.form}/${pre.hash}${pre.form === "result" ? "=" + pre.value : ""}@${pre.at}` : "absent"} size=${model.size}`);
+      trace.push(`step ${step}: ${op} key=${JSON.stringify(key)} hash=${hash} t=${t} model=${pre ? `${pre.form}/${pre.hash}${pre.form === "result" ? `=${pre.value}` : ""}@${pre.at}` : "absent"} size=${model.size}`);
       try {
         if (op === "tick") {
           t += pick(rand, [0, 1, 50, 500, 2000] as const);
@@ -124,8 +125,8 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
           } else {
             // Settled replay: the candidate run is not executed, the stored value comes back.
             const r = (await guard("replay", p)) as DedupResult<string>;
-            const want = known!.form === "result" ? known.value : undefined;
-            if (known!.form === "result" && want !== undefined) expect(r, `${trace.join("\n")}\nreplay`).toEqual({ kind: "ran", value: want });
+            const want = known?.form === "result" ? known.value : undefined;
+            if (want !== undefined) expect(r, `${trace.join("\n")}\nreplay`).toEqual({ kind: "ran", value: want });
             else throw new Error(`${trace.join("\n")}\nmodel invariant broken`);
           }
         } else if (op === "claim") {
@@ -148,7 +149,7 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
             ledger.release(key, known.token);
             model.delete(key);
           } else if (mode === "stale" && stale.length) {
-            ledger.release(key, stale[0]!.token);
+            ledger.release(key, defined(stale[0]).token);
             // The model is unchanged: a forged release must not free a live claim.
           } else {
             ledger.release(key);
@@ -177,7 +178,7 @@ test("fuzz: validIdempotencyKey accepts exactly the bounded printable-token shap
   const alphabet = "abcXYZ019._- /\\\n\t\0é\"'=:;@#%";
   for (let i = 0; i < ITERS; i++) {
     let s = "";
-    for (let j = 0, n = Math.floor(rand() * 140); j < n; j++) s += alphabet[Math.floor(rand() * alphabet.length)]!;
+    for (let j = 0, n = Math.floor(rand() * 140); j < n; j++) s += defined(alphabet[Math.floor(rand() * alphabet.length)]);
     const nulled = rand() < 0.15;
     const got = validIdempotencyKey(nulled ? null : s);
     const want = nulled || s.length < 1 || s.length > 128 || !/^[A-Za-z0-9._-]+$/.test(s) ? null : s;

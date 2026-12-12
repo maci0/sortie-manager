@@ -28,10 +28,10 @@ const ZONES = ["Z", "z", "+01:00", "+0100", "-05:00", "+24:00", "+01:60", "+99:9
 
 function fuzzStamp(rand: () => number): string | unknown {
   if (rand() < 0.08) return pick(rand, [42, null, {}, [], true] as unknown[]);
-  const parts = pick(rand, YEARS) + "-" + pick(rand, MONTHS) + "-" + pick(rand, DAYS) + pick(rand, SEPS) + pick(rand, HOURS) + ":" + pick(rand, MINS) + ":" + pick(rand, SECS) + pick(rand, FRACS) + pick(rand, ZONES);
+  const parts = `${pick(rand, YEARS)}-${pick(rand, MONTHS)}-${pick(rand, DAYS)}${pick(rand, SEPS)}${pick(rand, HOURS)}:${pick(rand, MINS)}:${pick(rand, SECS)}${pick(rand, FRACS)}${pick(rand, ZONES)}`;
   const r = rand();
-  if (r < 0.1) return " " + parts + " ";
-  if (r < 0.15) return parts + "X";
+  if (r < 0.1) return ` ${parts} `;
+  if (r < 0.15) return `${parts}X`;
   return parts;
 }
 

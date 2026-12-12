@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { Database } from "bun:sqlite";
 import { constants, closeSync, fstatSync, openSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -73,6 +74,7 @@ function privateDatabase(path: string): Database {
 
 const percent = (used: number | null, total: number | null) =>
   used !== null && total !== null && total > 0 ? Math.max(0, Math.min(100, (used / total) * 100)) : null;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
 const label = (value: string) => truncateUtf8(redact(value.replace(/[\x00-\x1f\x7f]/g, "").normalize("NFC")), 80);
 
 export type HistoryQuery = { ids: string[]; range: number; field: string; workload: string | null; alerts: boolean };
@@ -85,7 +87,7 @@ export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
   const fields = workload ? WORK_FIELDS : HOST_FIELDS;
   if (!Object.hasOwn(RANGE_MS, q.get("range") ?? "1h") || !Object.hasOwn(fields, metric) ||
       ids.length > 8 || ids.some((id) => !SESSION_ID.test(id)) || (workload && new TextEncoder().encode(workload).length > 80)) return null;
-  const field = Object.entries(fields).find(([key]) => key === metric)![1];
+  const field = defined(Object.entries(fields).find(([key]) => key === metric))[1];
   return { ids, range, field, workload, alerts: q.get("alerts") === "1" };
 }
 
@@ -123,7 +125,7 @@ export class MetricHistory {
       this.incidents.set(session, state);
     }
     state.seen = now;
-    if (this.incidents.size > 512) this.incidents.delete(this.incidents.keys().next().value!);
+    if (this.incidents.size > 512) this.incidents.delete(defined(this.incidents.keys().next().value));
     return state;
   }
 
@@ -149,7 +151,7 @@ export class MetricHistory {
     for (const disk of m.fs.slice(0, 32)) {
       const fill = percent(disk.usedKiB, disk.sizeKiB);
       if (fill === null || fill < 90) continue;
-      const key = "disk:" + label(disk.mount);
+      const key = `disk:${label(disk.mount)}`;
       active.add(key);
       if (!state.active.has(key)) this.alert(session, now, "disk-full", `${key.slice(5)} is ${Math.floor(fill)}% full`);
     }

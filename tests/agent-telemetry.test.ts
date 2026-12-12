@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { AgentTraces } from "../src/agent-telemetry.ts";
@@ -46,15 +47,15 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
   if (!schema.ok) throw new Error(schema.message);
   const parsed = parseSchema(schema.data);
   const reservation = startServer(cfg, parsed, "fixture");
-  const port = reservation.port!;
+  const port = defined(reservation.port);
   await reservation.stop(true);
   const server = startServer({ ...cfg, port }, parsed, "fixture");
   try {
     const base = `http://127.0.0.1:${port}`;
     const headers = { "content-type": "application/json" };
-    const ingest = { ...headers, authorization: "Bearer " + cfg.otlpToken };
+    const ingest = { ...headers, authorization: `Bearer ${cfg.otlpToken}` };
     const cookie = "sortie_manager=fixture";
-    const post = (payload: unknown, headers: Record<string, string>) => fetch(base + "/api/otlp/v1/traces", {
+    const post = (payload: unknown, headers: Record<string, string>) => fetch(`${base}/api/otlp/v1/traces`, {
       method: "POST", headers, body: JSON.stringify(payload),
     });
     expect((await post(exportTrace(session, "gauntlet", review), headers)).status).toBe(401);
@@ -65,12 +66,12 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
     expect(accepted.status).toBe(200);
     expect(accepted.headers.get("x-request-id")).not.toContain(cfg.otlpToken);
     expect((await post(exportTrace(session, "microagent", root), ingest)).status).toBe(200);
-    expect((await fetch(base + "/api/gauntlet?ids=" + session, { headers: ingest })).status).toBe(401);
-    expect((await fetch(base + "/api/logs", { headers: ingest })).status).toBe(401);
-    expect((await fetch(base + "/api/sessions/" + session + "/timeline", { headers: ingest })).status).toBe(401);
-    const metrics = await (await fetch(base + "/metrics")).text();
+    expect((await fetch(`${base}/api/gauntlet?ids=${session}`, { headers: ingest })).status).toBe(401);
+    expect((await fetch(`${base}/api/logs`, { headers: ingest })).status).toBe(401);
+    expect((await fetch(`${base}/api/sessions/${session}/timeline`, { headers: ingest })).status).toBe(401);
+    const metrics = await (await fetch(`${base}/metrics`)).text();
     expect(metrics).toContain('sortie_manager_http_requests_total{route="/api/otlp/v1/traces",status="2xx"} 2');
-    const res = await fetch(base + "/api/gauntlet?ids=" + session, { headers: { cookie } });
+    const res = await fetch(`${base}/api/gauntlet?ids=${session}`, { headers: { cookie } });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       machines: { [session]: { reviews: expect.any(Number) } },

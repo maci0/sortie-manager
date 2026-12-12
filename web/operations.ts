@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 const timelineMarkup = `<button type="button" id="job-timeline-refresh">Refresh</button>
 <p id="job-timeline-status" class="status-line" role="status"></p>
 <ol id="job-timeline-results"></ol>`;
@@ -16,15 +17,15 @@ type LogEntry = { ts: string; level: string; msg: string; [key: string]: string 
 type TimelineEvent = { time: string; action: string; exit_code: number | null };
 
 export function mountOperations(api: Api, selected: () => string | null, localTime: (iso: string) => string): void {
-  const logs = document.querySelector<HTMLDetailsElement>("#log-search")!;
-  const timeline = document.querySelector<HTMLDetailsElement>("#job-timeline")!;
+  const logs = defined(document.querySelector<HTMLDetailsElement>("#log-search"));
+  const timeline = defined(document.querySelector<HTMLDetailsElement>("#job-timeline"));
   logs.insertAdjacentHTML("beforeend", logMarkup);
   timeline.insertAdjacentHTML("beforeend", timelineMarkup);
-  const form = document.querySelector<HTMLFormElement>("#log-search-form")!;
-  const logStatus = document.getElementById("log-search-status")!;
-  const logResults = document.getElementById("log-search-results")!;
-  const timelineStatus = document.getElementById("job-timeline-status")!;
-  const timelineResults = document.getElementById("job-timeline-results")!;
+  const form = defined(document.querySelector<HTMLFormElement>("#log-search-form"));
+  const logStatus = defined(document.getElementById("log-search-status"));
+  const logResults = defined(document.getElementById("log-search-results"));
+  const timelineStatus = defined(document.getElementById("job-timeline-status"));
+  const timelineResults = defined(document.getElementById("job-timeline-results"));
   let searchVersion = 0;
   let timelineVersion = 0;
 
@@ -35,7 +36,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     logResults.replaceChildren();
     logStatus.textContent = "Searching…";
     try {
-      const { items } = await api<{ items: LogEntry[] }>("logs?" + params);
+      const { items } = await api<{ items: LogEntry[] }>(`logs?${params}`);
       if (version !== searchVersion) return;
       logStatus.textContent = items.length ? `${items.length} matching log entries` : "No matching log entries";
       logResults.replaceChildren(...items.map(({ ts, level, msg, ...fields }) => {
@@ -85,7 +86,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     if (timeline.open) void refreshTimeline();
     else timelineVersion++;
   });
-  document.getElementById("job-timeline-refresh")!.addEventListener("click", () => void refreshTimeline());
+  defined(document.getElementById("job-timeline-refresh")).addEventListener("click", () => void refreshTimeline());
   if (logs.open) void search();
   if (timeline.open) void refreshTimeline();
 }

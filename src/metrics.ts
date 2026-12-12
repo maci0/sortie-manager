@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
  * labels and merge pages by metric family, as Prometheus exposition requires.
@@ -57,6 +58,7 @@ const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
  * (the unescape placeholder), so copying them verbatim would emit raw control bytes the
  * slow path never emits. The `-u` hint subsumes the attached `-uuser:pass` spelling.
  */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
 const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
 const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[ \t]+-?\d+)?$/y;
@@ -174,7 +176,10 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
   let current = "";
   const fam = (name: string) => {
     let f = into.get(name);
-    if (!f) into.set(name, (f = { samples: [] }));
+    if (!f) {
+      f = { samples: [] };
+      into.set(name, f);
+    }
     return f;
   };
   for (let pos = 0, nl = text.indexOf("\n"); nl >= 0; pos = nl + 1, nl = text.indexOf("\n", pos)) {
@@ -245,7 +250,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
 export function render(page: Page): string {
   const out: string[] = [];
   for (const name of [...page.keys()].sort()) {
-    const f = page.get(name)!;
+    const f = defined(page.get(name));
     if (!f.samples.length) continue;
     if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ")}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
@@ -302,7 +307,7 @@ export function ratePerS(r: Reading[], spanMs: number): number | null {
   let gained = 0;
   let prev = start.tokens;
   for (let i = from + 1; i < r.length; i++) {
-    const x = r[i]!;
+    const x = defined(r[i]);
     if (!Number.isFinite(x.at) || !Number.isFinite(x.tokens)) return null;
     gained += x.tokens >= prev ? x.tokens - prev : x.tokens;
     if (!Number.isFinite(gained)) return null;

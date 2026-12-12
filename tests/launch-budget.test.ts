@@ -72,9 +72,9 @@ exec sleep 30
     body: JSON.stringify({ count: 1, spec: { ...spec, dir, ...extra } }),
   });
   try {
-    expect(await (await fetch(base + "/api/meta", { headers })).json()).toMatchObject({ workloadTTL: true, launchLimits: cfg.launchLimits });
+    expect(await (await fetch(`${base}/api/meta`, { headers })).json()).toMatchObject({ workloadTTL: true, launchLimits: cfg.launchLimits });
     expect((await post("launch", "bad-ttl-value", { ttlSeconds: 121 })).status).toBe(400);
-    expect((await fetch(base + "/ws/launch?spec=" + encodeURIComponent(JSON.stringify({ ...spec, dir })), { headers })).status).toBe(400);
+    expect((await fetch(`${base}/ws/launch?spec=${encodeURIComponent(JSON.stringify({ ...spec, dir }))}`, { headers })).status).toBe(400);
     const first = await post("provisioning", "accepted-job", { ttlSeconds: 60 });
     expect(first.status).toBe(202);
     const job = await first.json();

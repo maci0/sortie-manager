@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { troubles, type Health } from "./alerts.ts";
 import { autoscale, COLORS, HISTORY, type Chart, type Series } from "./viz/model.ts";
 
@@ -43,7 +44,7 @@ export class TelemetryHistory {
     this.points = this.sessions.get(id) ?? [];
     this.sessions.delete(id);
     this.sessions.set(id, this.points);
-    if (this.sessions.size > MAX_SESSIONS) this.sessions.delete(this.sessions.keys().next().value!);
+    if (this.sessions.size > MAX_SESSIONS) this.sessions.delete(defined(this.sessions.keys().next().value));
     this.breakTrace();
     this.offline = false;
     this.health.clear();

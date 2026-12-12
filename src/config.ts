@@ -113,7 +113,7 @@ function absDir(name: string, raw: string | undefined, fallback: string): string
  * does not exist yet is fine here: `saveProfile` creates it with mode 0o700.
  */
 function ensureUsableDir(name: string, dir: string): void {
-  let st;
+  let st: import("node:fs").Stats;
   try {
     st = statSync(dir);
   } catch (e) {

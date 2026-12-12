@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import type { Card, Item, Run } from "./app.ts";
 import { runBulk } from "./bulk.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
@@ -36,7 +37,7 @@ const profiles: Record<string, Focus> = {
 const script: Focus = { title: "Script runs", field: "Script and exit", metrics: ["cpu", "memory", "write"], probe: true };
 
 export function profileFocus(name: string): Focus {
-  return Object.hasOwn(profiles, name) ? profiles[name]! : script;
+  return Object.hasOwn(profiles, name) ? defined(profiles[name]) : script;
 }
 
 function network(): HTMLElement {
@@ -122,14 +123,14 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
   const rates = ["read", "write", "receive", "send"].includes(key);
   const peak = Math.max(rates || key === "temperature" ? 1 : 100, ...values.map(v => v ?? 0));
   const labels = values.map(v => v == null ? "n/a" : rates ? formatRate(v) : v.toFixed(1) + (key === "temperature" ? " °C" : "%"));
-  const description = metrics[key] + " averages by scan, oldest first: " + labels.join(", ");
+  const description = `${metrics[key]} averages by scan, oldest first: ${labels.join(", ")}`;
   const chart = svg("svg", { viewBox: "0 0 120 28", width: 120, height: 28, role: "img", "aria-label": description });
   const title = svg("title", {});
   title.textContent = description;
   chart.append(title);
   if (values.length < 6) {
     const count = svg("text", { x: 0, y: 19, fill: "var(--dim)", "font-size": 11 });
-    count.textContent = values.length + " scans";
+    count.textContent = `${values.length} scans`;
     chart.append(count);
   }
   const step = Math.min(12, 120 / values.length);
@@ -159,13 +160,13 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
     } else line("Review data n/a");
   } else if (daemon) {
     line(daemon.agents ? `${daemon.agents.running} running / ${daemon.agents.total} agents` : "Agents n/a");
-    line(`${daemon.version ?? "n/a"} · ${daemon.localPort ? "localhost:" + daemon.localPort : "No tunnel"}`);
+    line(`${daemon.version ?? "n/a"} · ${daemon.localPort ? `localhost:${daemon.localPort}` : "No tunnel"}`);
   } else if (i.profile === "blender") {
     const frame = frameOf(reading);
     if (frame) box.append(meter(frame.label, frame.done / frame.total, "var(--green)"));
     else line("Frame range n/a");
   } else if (i.profile === "ghrunner") {
-    line("sortie-" + i.id);
+    line(`sortie-${i.id}`);
   } else if (!profileFocus(i.profile).probe) {
     line(profileFocus(i.profile).field === "Checkout" ? [i.repo, i.branch].filter(Boolean).join(" · ") || "n/a" : i.host || i.backend);
   } else if (!["k0s", "nomad", "bench", "geekbench", "paseo"].includes(i.profile)) {
@@ -175,7 +176,7 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
   for (const card of cards ?? []) {
     if (card.kind !== "kv") continue;
     if (card.title === "Profile") {
-      if (card.rows[0]) line("Run · " + card.rows[0][1]);
+      if (card.rows[0]) line(`Run · ${card.rows[0][1]}`);
       continue;
     }
     if (card.title === "Nomad client") {
@@ -232,13 +233,14 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const refresh = el("button", { type: "button", className: "mini" }, "Refresh readings");
   const body = el("tbody");
   const columns = ["Machine", focus.field, ...focus.metrics.map(k => metrics[k])];
-  const table = el("table", { className: "grid", "aria-label": focus.title },
-    el("thead", {}, el("tr", {}, ...columns.map(name => el("th", { scope: "col" }, name)))), body);
-  const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": focus.title + " readings" }, table);
-  table.tHead!.style.position = "sticky";
-  table.tHead!.style.top = "0";
-  table.tHead!.style.background = "var(--night)";
-  table.tHead!.style.zIndex = "1";
+  const heading = el("tr", {}, ...columns.map(name => el("th", { scope: "col" }, name)));
+  const header = el("thead", {}, heading);
+  const table = el("table", { className: "grid", "aria-label": focus.title }, header, body);
+  const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": `${focus.title} readings` }, table);
+  header.style.position = "sticky";
+  header.style.top = "0";
+  header.style.background = "var(--night)";
+  header.style.zIndex = "1";
   scroll.style.overflow = "auto";
   scroll.style.maxHeight = "24rem";
   const panel = dashCard(focus.title, summary, scroll);
@@ -269,13 +271,13 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       if (cluster) for (const tag of tags) observations.set(tag, (observations.get(tag) ?? 0) + 1);
     }
     if (cluster) {
-      const totals = names.slice(1, 7).filter(name => observations.has(name)).map(name => name + " " + observations.get(name));
-      paths.textContent = totals.length ? "Peer observations · " + totals.join(" · ") : "Peer paths n/a";
+      const totals = names.slice(1, 7).filter(name => observations.has(name)).map(name => `${name} ${observations.get(name)}`);
+      paths.textContent = totals.length ? `Peer observations · ${totals.join(" · ")}` : "Peer paths n/a";
     }
     const selected = filters.value;
     filters.replaceChildren(...names.map(name => {
       const count = name ? counts.get(name) ?? 0 : rows.size;
-      return new Option((name || "All workers") + " · " + count, name, false, selected === name);
+      return new Option(`${name || "All workers"} · ${count}`, name, false, selected === name);
     }));
     filterWorkers();
     filters.disabled = false;
@@ -289,16 +291,16 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const sorted = key ? order.toSorted((a, b) => compareReading(readings.get(a.id)?.[key], readings.get(b.id)?.[key], ascending)) : order;
     if (sorted.some((i, n) => rows.get(i.id) !== body.rows[n])) {
       const active = document.activeElement;
-      body.replaceChildren(...sorted.map(i => rows.get(i.id)!));
+      body.replaceChildren(...sorted.map(i => defined(rows.get(i.id))));
       if (active instanceof HTMLElement && body.contains(active)) active.focus({ preventScroll: true });
     }
   }
   const workers = items.map(i => {
     const button = el("button", { type: "button", className: "mini", title: i.id }, i.name || i.id);
-    button.dataset.focusKey = "session:" + i.id;
+    button.dataset.focusKey = `session:${i.id}`;
     button.onclick = () => select(i.id, true);
     const identity = el("td", {}, button, el("div", { className: "hint" },
-      el("span", { className: "lamp " + lampOf(i.machine) }), " " + i.machine + " · " + i.backend));
+      el("span", { className: `lamp ${lampOf(i.machine)}` }), ` ${i.machine} · ${i.backend}`));
     identity.style.minWidth = "10rem";
     if (i.name) identity.append(el("div", { className: "hint" }, i.id));
     const info = el("td");
@@ -343,10 +345,10 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const sortable: (Metric | "progress")[] = [...focus.metrics];
   if (profile === "blender") sortable.unshift("progress");
   const headers = sortable.map((key, n) => {
-    const cell = table.tHead!.rows[0]!.cells[columns.length - sortable.length + n]!;
+    const cell = defined(heading.cells[columns.length - sortable.length + n]);
     const label = key === "progress" ? "Frame progress" : metrics[key];
-    const button = el("button", { type: "button", className: "mini", title: "Sort by " + label }, label + " ↕");
-    button.dataset.focusKey = "metric:" + key;
+    const button = el("button", { type: "button", className: "mini", title: `Sort by ${label}` }, `${label} ↕`);
+    button.dataset.focusKey = `metric:${key}`;
     button.style.whiteSpace = "nowrap";
     cell.replaceChildren(button);
     button.onclick = () => {
@@ -376,7 +378,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     let count = 0;
     const sums = focus.metrics.map(() => ({ sum: 0, count: 0 }));
     function report() {
-      status.textContent = count === workers.length ? "Checked " + new Date().toLocaleTimeString() : `Checking ${count} / ${workers.length}`;
+      status.textContent = count === workers.length ? `Checked ${new Date().toLocaleTimeString()}` : `Checking ${count} / ${workers.length}`;
       if (count !== workers.length && history[0]?.length) return;
       summary.replaceChildren();
       if (profile === "blender") {
@@ -388,15 +390,15 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
         summary.append(lead);
       }
       focus.metrics.forEach((k, n) => {
-        const s = sums[n]!;
+        const s = defined(sums[n]);
         const average = s.count ? s.sum / s.count : null;
-        const series = history[n]!;
+        const series = defined(history[n]);
         if (count === workers.length) {
           series.push(average);
           if (series.length > 24) series.shift();
         }
         summary.append(el("div", { className: "kpi" },
-          el("div", { className: "kpi-name" }, "Avg " + metrics[k]),
+          el("div", { className: "kpi-name" }, `Avg ${metrics[k]}`),
           el("div", { className: "kpi-value" }, metric(k, average)),
           ...(series.length > 1 && series.some(v => v !== null) ? [trend(k, series)] : []),
           el("div", { className: "kpi-sub" }, `${s.count} / ${workers.length} reporting`)));
@@ -413,11 +415,11 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const probes = focus.probe && runBulk(workers, 4, signal, async ({ i, paint }) => {
       const reading: Reading = {};
       try {
-        const path = "sessions/" + encodeURIComponent(i.id);
+        const path = `sessions/${encodeURIComponent(i.id)}`;
         const init = { signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) };
-        if (profile === "paseo") reading.daemon = await context.api<Daemon>(path + "/paseo", init);
+        if (profile === "paseo") reading.daemon = await context.api<Daemon>(`${path}/paseo`, init);
         else {
-          const data = await context.api<{ cards: Card[] }>(path + "/probe?profile=" + encodeURIComponent(profile), init);
+          const data = await context.api<{ cards: Card[] }>(`${path}/probe?profile=${encodeURIComponent(profile)}`, init);
           reading.cards = data.cards.filter(c => c.kind === "kv" || c.kind === "progress");
         }
       } catch {
@@ -443,8 +445,12 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       readings.set(i.id, { ...sample, progress: readings.get(i.id)?.progress ?? null });
       focus.metrics.forEach((k, n) => {
         const value = sample?.[k];
-        cells[n]!.replaceChildren(metric(k, value));
-        if (value != null) { sums[n]!.sum += value; sums[n]!.count++; }
+        defined(cells[n]).replaceChildren(metric(k, value));
+        if (value != null) {
+          const total = defined(sums[n]);
+          total.sum += value;
+          total.count++;
+        }
       });
       complete(i.id);
     });

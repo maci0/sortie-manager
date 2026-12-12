@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:https";
@@ -25,7 +26,7 @@ describe("Nomad job inspection", () => {
         { CreateIndex: 5, Status: "blocked", StatusDescription: "Waiting for capacity" },
         { CreateIndex: 4, Status: "complete", FailedTGAllocs: { workers: { NodesExhausted: 1, DimensionExhausted: { cpu: 2 } } } },
       ]);
-      if (path.endsWith("/node/" + node)) return Response.json({ Name: "different-hostname", Meta: { sortie_session_id: session } });
+      if (path.endsWith(`/node/${node}`)) return Response.json({ Name: "different-hostname", Meta: { sortie_session_id: session } });
       throw Error(path);
     }, { preconnect: fetch.preconnect }));
     try {
@@ -46,11 +47,11 @@ describe("Nomad job inspection", () => {
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/allocations")) return Response.json(list);
-      expect(url.pathname).toBe("/v1/client/fs/logs/" + allocation);
+      expect(url.pathname).toBe(`/v1/client/fs/logs/${allocation}`);
       expect(url.searchParams.get("follow")).toBe("false");
       expect(url.searchParams.get("task")).toBe(task);
       expect(url.searchParams.get("type")).toBe("stderr");
-      return new Response("TOKEN=hidden\n" + cfg.token + "\n" + "unfinished".repeat(4096));
+      return new Response(`TOKEN=hidden\n${cfg.token}\n${"unfinished".repeat(4096)}`);
     }, { preconnect: fetch.preconnect }));
     try {
       expect(nomadLog(new URLSearchParams({ allocation, task, stream: "other" }))).toBeNull();
@@ -75,11 +76,11 @@ function tlsFixture(dir: string) {
     ["wrong-name", "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:server.global.nomad,IP:127.0.0.2"],
     ["cli", "extendedKeyUsage=clientAuth"],
   ] as const) {
-    const key = name + "-key.pem";
-    openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + name, "-keyout", key, "-out", name + ".csr"]);
+    const key = `${name}-key.pem`;
+    openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", `/CN=${name}`, "-keyout", key, "-out", `${name}.csr`]);
     chmodSync(join(dir, key), 0o600);
     writeFileSync(join(dir, "extensions"), usage);
-    openssl(["x509", "-req", "-days", "1", "-in", name + ".csr", "-CA", "ca.pem", "-CAkey", "ca-key.pem", "-CAcreateserial", "-extfile", "extensions", "-out", name + ".pem"]);
+    openssl(["x509", "-req", "-days", "1", "-in", `${name}.csr`, "-CA", "ca.pem", "-CAkey", "ca-key.pem", "-CAcreateserial", "-extfile", "extensions", "-out", `${name}.pem`]);
   }
 }
 
@@ -96,15 +97,15 @@ test("secure managed catalog requires private local credentials and verifies mut
   const listener = async (name: string, redirectPort?: number): Promise<number> => {
     const server = createServer({
       ca: readFileSync(join(dir, "ca.pem")),
-      cert: readFileSync(join(dir, name + ".pem")),
-      key: readFileSync(join(dir, name + "-key.pem")),
+      cert: readFileSync(join(dir, `${name}.pem`)),
+      key: readFileSync(join(dir, `${name}-key.pem`)),
       requestCert: true,
       rejectUnauthorized: true,
     }, (req, res) => {
       requests.push({ url: req.url, token: req.headers["x-nomad-token"] });
       if (req.url === "/sink") redirected++;
       if (req.method === "DELETE") res.writeHead(307, { Location: `https://127.0.0.1:${redirectPort}/sink` });
-      res.end(req.url?.includes("/logs/") ? token + "\n" : JSON.stringify(req.url?.endsWith("/allocations") ? list : { EvalID: allocation }));
+      res.end(req.url?.includes("/logs/") ? `${token}\n` : JSON.stringify(req.url?.endsWith("/allocations") ? list : { EvalID: allocation }));
     });
     servers.push(server);
     await new Promise<void>((resolve, reject) => {
@@ -117,7 +118,7 @@ test("secure managed catalog requires private local credentials and verifies mut
   };
   try {
     tlsFixture(dir);
-    writeFileSync(tokenFile, token + "\n", { mode: 0o600 });
+    writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
     for (const invalid of [
       { managed: false }, { tlsDir: undefined }, { tlsDir: "relative" }, { tokenFile: "relative" },
       { token: "inline" }, { port: 4647 },
@@ -148,7 +149,7 @@ test("secure managed catalog requires private local credentials and verifies mut
     const cfg = { ...readNomad(catalog), port };
     await expect(nomad({ ...cfg, port: unpinned }, job, "run")).rejects.toThrow();
     await expect(nomad({ ...cfg, tls: { ...cfg.tls, ca: expected } }, job, "run")).rejects.toThrow();
-    const { cert: _, key: _key, ...withoutClient } = cfg.tls!;
+    const { cert: _, key: _key, ...withoutClient } = defined(cfg.tls);
     await expect(nomad({ ...cfg, tls: withoutClient }, job, "run")).rejects.toThrow();
     expect(requests).toEqual([]);
     expect(await nomad(cfg, job, "run")).toEqual({ evaluation: allocation });

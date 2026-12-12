@@ -7,7 +7,7 @@ export function disclosure(title: string, ...content: HTMLElement[]): HTMLDetail
   const heading = el("h3", {}, title);
   heading.style.display = "inline";
   const summary = el("summary", {}, heading);
-  summary.dataset.focusKey = "card:" + title;
+  summary.dataset.focusKey = `card:${title}`;
   summary.style.lineHeight = "1.6rem";
   const card = el("details", { className: "card", open: !folded.has(title) }, summary, ...content);
   card.style.alignSelf = "start";

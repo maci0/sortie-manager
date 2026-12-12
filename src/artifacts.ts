@@ -13,11 +13,12 @@ type ArtifactResult =
 type Probe = (script: string, input: string) => Promise<{ out: string; code: number }>;
 
 function validPath(path: unknown): path is string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
   return typeof path === "string" && new TextEncoder().encode(path).length <= 512 && !/[\u0000-\u001f\u007f\ufffd]/.test(path) &&
     path.split("/").every(part => part && part !== "." && part !== "..");
 }
 
-const reader = String.raw`
+const reader = `
 import base64, json, os, stat, sys
 from contextlib import ExitStack
 
@@ -117,8 +118,8 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
   if (!SESSION_ID.test(id) || !(mode === "list" ? path === null : (mode === "preview" || mode === "download") && validPath(path))) {
     return { error: "Invalid artifact selection", status: 400 };
   }
-  const script = "python3 -I -c '" + reader.replaceAll("'", "'\\''") + "' " + id;
-  const { out, code } = await probe(script, JSON.stringify([mode, path]) + "\n");
+  const script = `python3 -I -c '${reader.replaceAll("'", "'\\''")}' ${id}`;
+  const { out, code } = await probe(script, `${JSON.stringify([mode, path])}\n`);
   if (code !== 0) return { error: "Could not read session artifacts. Check SSH and remote Python 3.", status: 502 };
   try {
     const payload = JSON.parse(out);
@@ -145,6 +146,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
     } catch {
       return { error: "Preview requires a UTF-8 text file", status: 415 };
     }
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
     const clean = redact(text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/g, ""));
     const preview = truncateUtf8(clean, previewLimit);
     return { text: preview, truncated: payload.truncated === true || preview !== clean };

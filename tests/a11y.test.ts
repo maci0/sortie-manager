@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
@@ -71,14 +72,14 @@ test("rebuilt panels restore detached focus by data-focus-key", () => {
   expect(app).toContain("refocus(statsFocus");
   expect(app).toContain("refocus(probeFocus");
   expect(app).toContain("refocus(dashFocus");
-  expect(app).toContain('b.dataset.focusKey = `end-${pid}`');
-  expect(app).toContain('open.dataset.focusKey = `commit-${sha}`');
+  expect(app).toContain(`b.dataset.focusKey = \`end-\${pid}\``);
+  expect(app).toContain(`open.dataset.focusKey = \`commit-\${sha}\``);
 });
 
 test("cores expose meter value/text; missing stays n/a, never zero", () => {
   expect(app).toContain('box.setAttribute("role", "meter")');
   expect(app).toContain('box.setAttribute("aria-valuetext", na)');
-  expect(app).not.toContain('aria-label", `core ${i}: ${pct(c)}`');
+  expect(app).not.toContain(`aria-label", \`core \${i}: \${pct(c)}\``);
 });
 
 test("filesystem bar has a text percent beside the decorative bar", () => {
@@ -92,12 +93,12 @@ test("dashboard state stack is one labelled image, not colour alone", () => {
 });
 
 test("commit buttons name the commit they show", () => {
-  expect(app).toContain('`Show commit ${sha}:');
+  expect(app).toContain(`\`Show commit \${sha}:`);
 });
 
 test("toasts are dismissible buttons, and evicting a focused toast moves focus", () => {
   expect(alerts).toContain('document.createElement("button")');
-  expect(alerts).toContain('t.setAttribute("aria-label", `${text}. Dismiss notification.`)');
+  expect(alerts).toContain(`t.setAttribute("aria-label", \`\${text}. Dismiss notification.\`)`);
   expect(alerts).not.toContain("t.tabIndex = -1;");
   expect(alerts).toContain("gone.contains(document.activeElement)");
 });
@@ -158,8 +159,8 @@ test("sign-in page announces through a live region without replacing body", () =
 
 test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () => {
   const lum = (hex: string) => {
-    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
-    return 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * defined(c[0]) + 0.7152 * defined(c[1]) + 0.0722 * defined(c[2]);
   };
   const cr = (a: string, b: string) => {
     const x = lum(a);
@@ -167,16 +168,16 @@ test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () =
     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
   };
   const vars = new Map<string, string>();
-  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) vars.set(m[1]!, m[2]!.toLowerCase());
+  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) vars.set(defined(m[1]), defined(m[2]).toLowerCase());
   for (const fg of ["--dim", "--text", "--cyan", "--green", "--amber", "--red", "--magenta"]) {
     for (const bg of ["--night", "--panel", "--panel-raised", "--selection"]) {
-      expect(cr(vars.get(fg)!, vars.get(bg)!), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+      expect(cr(defined(vars.get(fg)), defined(vars.get(bg))), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
     }
   }
   // idle/rule were below 4.5 for text and below 3:1 borders on raised surfaces.
-  expect(cr(vars.get("--idle")!, vars.get("--panel-raised")!)).toBeGreaterThanOrEqual(4.5);
-  expect(cr(vars.get("--rule")!, vars.get("--panel-raised")!)).toBeGreaterThanOrEqual(3);
-  expect(cr(vars.get("--rule")!, vars.get("--night")!)).toBeGreaterThanOrEqual(4.5);
+  expect(cr(defined(vars.get("--idle")), defined(vars.get("--panel-raised")))).toBeGreaterThanOrEqual(4.5);
+  expect(cr(defined(vars.get("--rule")), defined(vars.get("--panel-raised")))).toBeGreaterThanOrEqual(3);
+  expect(cr(defined(vars.get("--rule")), defined(vars.get("--night")))).toBeGreaterThanOrEqual(4.5);
 });
 
 test("targets, disabled legibility, reflow and forced-colors rules are present", () => {

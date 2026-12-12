@@ -166,7 +166,7 @@ test("Registry ssh outcomes stay a bounded label set: an unlisted outcome folds 
   r.sshStart("journal");
   r.sshEnd("exit_255", 0.1, "journal");
   r.sshStart("scrape");
-  r.sshEnd("exit_" + "9".repeat(40), 0.1, "scrape");
+  r.sshEnd(`exit_${"9".repeat(40)}`, 0.1, "scrape");
   r.sshStart("machine-20261211-122115");
   r.sshEnd("machine-20261211-122115", 0.1, "machine-20261211-122115");
   const lines: string[] = [];
@@ -414,7 +414,7 @@ test("Registry counts local sortie calls by command and outcome, labels stay bou
   // A machine id or a hostile outcome in command position folds, never mints a series.
   r.sortieEnd("machine-20261211-122115", "ok", 0.1);
   r.sortieEnd("ls", "machine-20261211-122115", 0.1);
-  r.sortieEnd("ls", "exit_" + "9".repeat(40), 0.1);
+  r.sortieEnd("ls", `exit_${"9".repeat(40)}`, 0.1);
   // A no-sample outcome still moves the counter, not the histogram.
   r.sortieEnd("prune", "error", NaN);
   const lines: string[] = [];

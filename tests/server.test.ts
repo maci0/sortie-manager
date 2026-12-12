@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -34,7 +35,7 @@ test("a dependency failure line carries the response request id, so the 502 pivo
   }) as typeof process.stderr.write;
   try {
     // release runs the failing rm: the sortie-command line must carry this request id.
-    const res = await fetch(base + "/api/sessions/20261211-122115/release", {
+    const res = await fetch(`${base}/api/sessions/20261211-122115/release`, {
       method: "POST",
       headers: { ...authed, origin: base, "x-request-id": "rid-release-1" },
       body: "{}",
@@ -43,7 +44,7 @@ test("a dependency failure line carries the response request id, so the 502 pivo
     expect(res.headers.get("x-request-id")).toBe("rid-release-1");
     await res.text();
     // A down machine journal + scrape: both ssh failure lines carry this request id.
-    const g = await fetch(base + "/api/gauntlet?ids=20261211-130000", { headers: { ...authed, "x-request-id": "rid-gauntlet-1" } });
+    const g = await fetch(`${base}/api/gauntlet?ids=20261211-130000`, { headers: { ...authed, "x-request-id": "rid-gauntlet-1" } });
     expect(g.headers.get("x-request-id")).toBe("rid-gauntlet-1");
     await g.text();
   } finally {
@@ -76,7 +77,7 @@ test("a refused login leaves one warn line naming the request id and the refusal
     return true;
   }) as typeof process.stderr.write;
   try {
-    const res = await fetch(base + "/login", {
+    const res = await fetch(`${base}/login`, {
       method: "POST",
       redirect: "manual",
       headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-1" },
@@ -105,8 +106,8 @@ test("a cached ls failure re-logs under the asking request rid, a fresh one only
   await probe.stop(true);
   const srv = startServer({ ...cfg, port: p3, sortie: falseBin }, parseSchema(schemaDoc.data), token);
   try {
-    const b3 = "http://127.0.0.1:" + p3;
-    const loginRes = await fetch(b3 + "/login", { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: b3 }, body: JSON.stringify({ t: token }) });
+    const b3 = `http://127.0.0.1:${p3}`;
+    const loginRes = await fetch(`${b3}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: b3 }, body: JSON.stringify({ t: token }) });
     expect(loginRes.status).toBe(303);
     const ck = loginRes.headers.get("set-cookie") ?? "";
     await loginRes.text();
@@ -114,10 +115,10 @@ test("a cached ls failure re-logs under the asking request rid, a fresh one only
     const orig = process.stderr.write.bind(process.stderr);
     process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
     try {
-      const first = await fetch(b3 + "/api/sessions", { headers: { cookie: ck, origin: b3, "x-request-id": "rid-ls-first" } });
+      const first = await fetch(`${b3}/api/sessions`, { headers: { cookie: ck, origin: b3, "x-request-id": "rid-ls-first" } });
       expect(first.status).toBe(502);
       await first.text();
-      const second = await fetch(b3 + "/api/sessions", { headers: { cookie: ck, origin: b3, "x-request-id": "rid-ls-second" } });
+      const second = await fetch(`${b3}/api/sessions`, { headers: { cookie: ck, origin: b3, "x-request-id": "rid-ls-second" } });
       expect(second.status).toBe(502);
       await second.text();
     } finally { process.stderr.write = orig; }
@@ -142,10 +143,10 @@ test("login outcomes are counted on /metrics and a success logs at info", async 
   const orig = process.stderr.write.bind(process.stderr);
   process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
   try {
-    const bad = await fetch(base + "/login", { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-bad-first" }, body: JSON.stringify({ t: "not-the-token" }) });
+    const bad = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-bad-first" }, body: JSON.stringify({ t: "not-the-token" }) });
     expect(bad.status).toBe(401);
     await bad.text();
-    const ok = await fetch(base + "/login", { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-ok" }, body: JSON.stringify({ t: token }) });
+    const ok = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-ok" }, body: JSON.stringify({ t: token }) });
     expect(ok.status).toBe(303);
     await ok.text();
   } finally { process.stderr.write = orig; }
@@ -153,7 +154,7 @@ test("login outcomes are counted on /metrics and a success logs at info", async 
   expect(objs).toHaveLength(1);
   expect(objs[0]?.rid).toBe("rid-login-ok");
   expect(objs[0]?.level).toBe("info");
-  const m = await fetch(base + "/metrics");
+  const m = await fetch(`${base}/metrics`);
   const text = await m.text();
   expect(text).toContain("sortie_manager_logins_total{outcome=\"ok\"}");
   expect(text).toContain("sortie_manager_logins_total{outcome=\"refused\"}");
@@ -171,7 +172,7 @@ test("refusals outside /api (bad Host/Origin on /login and /metrics, ?t= query t
       [`${base}/login?t=${token}`, { redirect: "manual", headers: { "x-request-id": "rid-login-query" } }],
     ];
     for (const [u, init] of cases) { const r = await fetch(u, init); await r.text(); }
-    const d = await fetch(base + "/api/sessions", { headers: { host: "evil.example:9999", "x-request-id": "rid-api-deny" } });
+    const d = await fetch(`${base}/api/sessions`, { headers: { host: "evil.example:9999", "x-request-id": "rid-api-deny" } });
     await d.text();
   } finally { process.stderr.write = orig; }
   const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
@@ -582,7 +583,7 @@ test("noVNC modules are served to the session only, and nothing else under that 
 });
 
 test("a body over the byte limit is refused in bytes, not UTF-16 units", async () => {
-  const big = JSON.stringify({ script: "#!\n" + "\u00e9".repeat(300000) }); // 300k units, 600k bytes
+  const big = JSON.stringify({ script: `#!\n${"\u00e9".repeat(300000)}` }); // 300k units, 600k bytes
   const r = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: big });
   expect(r.status).toBe(400);
   expect(((await r.json()) as { error: { message: string } }).error.message).toBe("request body too large");
@@ -796,15 +797,15 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
   mkdirSync(dir, { recursive: true });
   const pidFile = join(dir, "child.pid");
   const wrapper = join(dir, "fake-sortie-sleep");
-  writeFileSync(wrapper, "#!/bin/sh\nif [ \"${1:-}\" = \"-o\" ]; then shift 2; fi\ncase \"${1:-}\" in\n  schema) exec \"" + fake + "\" schema;;\nesac\necho $$ > \"" + pidFile + "\"\nexec sleep 60\n", { mode: 0o755 });
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "\${1:-}" = "-o" ]; then shift 2; fi\ncase "\${1:-}" in\n  schema) exec "${fake}" schema;;\nesac\necho $$ > "${pidFile}"\nexec sleep 60\n`, { mode: 0o755 });
   const stopCfg = { ...cfg, sortie: wrapper };
   const probe3 = startServer(stopCfg, parseSchema(schemaDoc.data), token);
   const p3 = probe3.port;
   if (p3 === undefined) throw new Error("stopAll probe has no port");
   await probe3.stop(true);
   const srv = startServer({ ...stopCfg, port: p3 }, parseSchema(schemaDoc.data), token);
-  const b3 = "http://127.0.0.1:" + p3;
-  const ws = new WebSocket("ws://127.0.0.1:" + p3 + "/ws/desktop?id=20261211-122115", { headers: { ...authed, origin: b3 } } as unknown as string[]);
+  const b3 = `http://127.0.0.1:${p3}`;
+  const ws = new WebSocket(`ws://127.0.0.1:${p3}/ws/desktop?id=20261211-122115`, { headers: { ...authed, origin: b3 } } as unknown as string[]);
   ws.binaryType = "arraybuffer";
   try {
     await new Promise<void>((resolve, reject) => {
@@ -1079,7 +1080,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   // chunk to parse before its request starts; boot reuses it as a bodyless GET.
   expect(html).toContain('<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">');
   expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
-  const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => m[1]!);
+  const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => defined(m[1]));
   expect(preloadFonts.length).toBe(3);
   // Only the above-fold 400 face preloads at default (high) priority: the 700 and mono
   // faces are headings/numbers, so they preload low and cannot crowd out the entry on a
@@ -1097,14 +1098,14 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     // empty or wrong-face body under a preloaded name passes >0 only if non-empty, and
     // the byte-exact href/src sweep below covers only refs it can see in this document.
     const served = new Uint8Array(await fr.arrayBuffer());
-    const face = f.split("/").pop()!;
+    const face = defined(f.split("/").pop());
     const canonical = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", face.includes("mono") ? "b612-mono" : "b612", "files", face));
     expect(served, f).toEqual(new Uint8Array(canonical));
   }
   const chunk = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(chunk.status).toBe(200);
   expect(chunk.headers.get("cache-control")).toContain("immutable");
-  const etag = chunk.headers.get("etag")!;
+  const etag = defined(chunk.headers.get("etag"));
   const again = await fetch(`${base}/${entry}`, { headers: { ...authed, "accept-encoding": "gzip", "if-none-match": etag } });
   expect(again.status).toBe(304);
   // Terminal and GPU code stay out of the entry chunk; both load on demand instead.
@@ -1126,7 +1127,7 @@ test("perf samples log at debug with the request rid, not info noise", async () 
   process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
   try {
     const good = { ttfb: 12, domContentLoaded: 90, load: 140, transfer: 30000, encoded: 29000, decoded: 80000, type: "http", saveData: false };
-    const res = await fetch(base + "/api/perf", { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json", "x-request-id": "rid-perf-1" }, body: JSON.stringify(good) });
+    const res = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json", "x-request-id": "rid-perf-1" }, body: JSON.stringify(good) });
     expect(res.status).toBe(200);
     await res.text();
   } finally { process.stderr.write = orig; }
@@ -1193,7 +1194,7 @@ test("a JSON null body is a refused request, not an internal error, on every bod
 
 test("every href and src in the built page serves its file, fonts byte-exact", async () => {
   const html = await (await fetch(`${base}/`, { headers: authed })).text();
-  const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]!).filter((u) => !u.startsWith("data:") && !u.startsWith("#"));
+  const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => defined(m[1])).filter((u) => !u.startsWith("data:") && !u.startsWith("#"));
   expect(refs.length).toBeGreaterThan(0);
   expect(refs).toContain("/fonts/b612-latin-400-normal.woff2");
   for (const u of refs) {
@@ -1201,7 +1202,7 @@ test("every href and src in the built page serves its file, fonts byte-exact", a
     expect(r.status, u).toBe(200);
     const bytes = new Uint8Array(await r.arrayBuffer());
     if (u.endsWith(".woff2")) {
-      const name = u.split("/").pop()!;
+      const name = defined(u.split("/").pop());
       const canonical = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", name.includes("mono") ? "b612-mono" : "b612", "files", name));
       expect(bytes, u).toEqual(canonical);
     }
@@ -1410,7 +1411,7 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
     term.close();
     // Let the server-side close handlers run.
     await new Promise((r) => setTimeout(r, 300));
-    const res = await fetch(base + "/api/meta", { headers: authed });
+    const res = await fetch(`${base}/api/meta`, { headers: authed });
     expect(res.status).toBe(200);
     await res.text();
   } finally {
@@ -1425,7 +1426,7 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
   mkdirSync(dir, { recursive: true });
   const pidFile = join(dir, "child.pid");
   const wrapper = join(dir, "fake-sortie-sleep");
-  writeFileSync(wrapper, "#!/bin/sh\nif [ \"${1:-}\" = \"-o\" ]; then shift 2; fi\ncase \"${1:-}\" in\n  schema) exec \"" + fake + "\" schema;;\nesac\necho $$ > \"" + pidFile + "\"\nprintf 'ready\\n'\nexec sleep 60\n", { mode: 0o755 });
+  writeFileSync(wrapper, `#!/bin/sh\nif [ "\${1:-}" = "-o" ]; then shift 2; fi\ncase "\${1:-}" in\n  schema) exec "${fake}" schema;;\nesac\necho $$ > "${pidFile}"\nprintf 'ready\\n'\nexec sleep 60\n`, { mode: 0o755 });
   const orphanCfg = { ...cfg, sortie: wrapper, orphanMs: 300 };
   const doc = await sortieJSON(orphanCfg, ["schema"]);
   if (!doc.ok) throw new Error(doc.message);
@@ -1435,8 +1436,8 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
   await orphanServer.stop(true);
   const srv = startServer({ ...orphanCfg, port: orphanPort }, parseSchema(doc.data), token);
   try {
-    const obase = "http://127.0.0.1:" + orphanPort;
-    const ws = new WebSocket("ws://127.0.0.1:" + orphanPort + "/ws/term?kind=components&id=20261211-122115&mode=update", { headers: { ...authed, origin: obase } } as unknown as string[]);
+    const obase = `http://127.0.0.1:${orphanPort}`;
+    const ws = new WebSocket(`ws://127.0.0.1:${orphanPort}/ws/term?kind=components&id=20261211-122115&mode=update`, { headers: { ...authed, origin: obase } } as unknown as string[]);
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("orphan terminal never opened")), 5_000);
       ws.onopen = () => { clearTimeout(timer); resolve(); };
@@ -1469,7 +1470,7 @@ test("Nomad limits submissions and log reads to the authenticated catalog", asyn
     hostname: "127.0.0.1", port: 0,
     async fetch(req) {
       const path = new URL(req.url).pathname;
-      calls.push(req.method + " " + path);
+      calls.push(`${req.method} ${path}`);
       if (req.method === "POST") submitted = await req.json();
       if (path.endsWith("/allocations")) return Response.json([{ ID: id, ClientStatus: "running", NodeID: id, TaskStates: { worker: {} } }]);
       if (path.endsWith("/evaluations")) return Response.json([]);
@@ -1478,38 +1479,38 @@ test("Nomad limits submissions and log reads to the authenticated catalog", asyn
       return Response.json({ EvalID: id });
     },
   });
-  const options = { ...cfg, nomad: { port: agent.port!, jobs: [job] } };
+  const options = { ...cfg, nomad: { port: defined(agent.port), jobs: [job] } };
   const probe = startServer(options, parseSchema(schemaDoc.data), token);
-  const port = probe.port!;
+  const port = defined(probe.port);
   await probe.stop(true);
   const app = startServer({ ...options, port }, parseSchema(schemaDoc.data), token);
   try {
-    const origin = "http://127.0.0.1:" + port;
-    const url = origin + "/api/nomad";
+    const origin = `http://127.0.0.1:${port}`;
+    const url = `${origin}/api/nomad`;
     const post = (action: string, name: string, from = origin) => fetch(url, {
       method: "POST", headers: { ...authed, origin: from, "content-type": "application/json" },
       body: JSON.stringify({ action, job: name, Job: { ID: "injected" } }),
     });
-    expect((await fetch(url + "?job=batch")).ok).toBe(false);
+    expect((await fetch(`${url}?job=batch`)).ok).toBe(false);
     expect((await post("run", "batch", "https://example.org")).ok).toBe(false);
     expect((await post("run", "unknown")).status).toBe(400);
     expect(calls).toEqual([]);
     expect(await (await post("run", "batch")).json()).toEqual({ evaluation: id });
     expect(submitted).toEqual({ Job: job });
-    const response = await fetch(url + "?job=batch", { headers: authed });
+    const response = await fetch(`${url}?job=batch`, { headers: authed });
     expect(await response.json()).toEqual({
       total: 1, allocations: [{ id, node: id, session: null, state: "running", reason: "", tasks: ["worker"], cpu: 5, rss: 99 }],
       scheduling: { reason: "", failures: [] },
     });
-    const log = url + "?job=batch&allocation=" + id + "&stream=stdout&task=";
-    expect((await fetch(log + "worker")).ok).toBe(false);
-    expect((await fetch(log + "foreign", { headers: authed })).status).toBe(404);
-    expect(await (await fetch(log + "worker", { headers: authed })).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: false });
+    const log = `${url}?job=batch&allocation=${id}&stream=stdout&task=`;
+    expect((await fetch(`${log}worker`)).ok).toBe(false);
+    expect((await fetch(`${log}foreign`, { headers: authed })).status).toBe(404);
+    expect(await (await fetch(`${log}worker`, { headers: authed })).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: false });
     expect((await post("stop", "batch")).status).toBe(202);
     expect(calls.sort()).toEqual([
       "POST /v1/jobs", "GET /v1/job/batch/allocations", "GET /v1/job/batch/evaluations",
-      "GET /v1/client/allocation/" + id + "/stats", "GET /v1/job/batch/allocations",
-      "GET /v1/job/batch/allocations", "GET /v1/client/fs/logs/" + id, "DELETE /v1/job/batch",
+      `GET /v1/client/allocation/${id}/stats`, "GET /v1/job/batch/allocations",
+      "GET /v1/job/batch/allocations", `GET /v1/client/fs/logs/${id}`, "DELETE /v1/job/batch",
     ].sort());
   } finally {
     await app.stop(true);

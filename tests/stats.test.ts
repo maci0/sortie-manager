@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { collectorScript, parseInfo, parseSample, toMetrics } from "../src/stats.ts";
@@ -69,7 +70,7 @@ test("frames split on @@end and keep a partial tail for the next read", () => {
 
 test("CRLF pairs normalize to LF; a lone CR is content, not a line break", () => {
   const { frames } = splitFrames("@@x\r\nline1\rline2\n@@end\n");
-  expect(frames[0]!.get("x")).toEqual(["line1\rline2"]);
+  expect(defined(frames[0]).get("x")).toEqual(["line1\rline2"]);
 });
 
 test("a truncated netdev line is missing, not a zero counter", () => {
@@ -82,26 +83,26 @@ test("a truncated netdev line is missing, not a zero counter", () => {
     ["netdev", ["eth0: 100 2 3 4"]],
   ]), null, null);
   expect(cur).not.toBeNull();
-  expect(cur!.net.has("eth0")).toBe(false);
+  expect(defined(cur).net.has("eth0")).toBe(false);
   const whole = parseSample(new Map([
     ["uptime", ["110 0"]],
     ["loadavg", ["0 0 0 1/2 1"]],
     ["netdev", ["eth0: 200 2 3 4 0 0 0 0 50 0 0 0"]],
   ]), cur, null);
   // No fabricated baseline: the interface has no previous counter, so its rates are null.
-  const m = toMetrics(whole!, cur);
+  const m = toMetrics(defined(whole), cur);
   expect(m.ifaces.find((i) => i.name === "eth0")?.txBps).toBeNull();
 });
 
 test("first sample has no rates; the second has them from counter deltas", () => {
   const [fa, fb] = splitFrames(first + second).frames;
-  const a = parseSample(fa!, null, 4);
-  const b = parseSample(fb!, a, 4);
-  const m0 = toMetrics(a!, null);
+  const a = parseSample(defined(fa), null, 4);
+  const b = parseSample(defined(fb), a, 4);
+  const m0 = toMetrics(defined(a), null);
   expect(m0.cpuPct).toBeNull();
   expect(m0.netRxBps).toBeNull();
   expect(m0.corePct).toEqual([null]);
-  const m = toMetrics(b!, a!);
+  const m = toMetrics(defined(b), defined(a));
   // total 2000 -> 2400: busy +200 (user 150, system 50), idle +100, iowait +100
   expect(m.cpuPct).toBeCloseTo(50);
   expect(m.iowaitPct).toBeCloseTo(25);
@@ -128,7 +129,7 @@ test("first sample has no rates; the second has them from counter deltas", () =>
 
 test("a counter that went backwards reports no rate instead of a negative one", () => {
   const [a, b] = splitFrames(second + first.replace("100.00 9000", "104.00 9000")).frames.map((f) => parseSample(f, null, 4));
-  const m = toMetrics(b!, a!);
+  const m = toMetrics(defined(b), defined(a));
   expect(m.netRxBps).toBeNull();
   expect(m.cpuPct).toBeNull();
 });
@@ -138,22 +139,22 @@ test("steal time is reported, and a zero-length window reports no counter rate i
   // the same 40 (2000 -> 2440), so steal is 40 of the +440.
   const stolen = second.replace("cpu  1150 0 250 900 100 0 0 0 0 0", "cpu  1150 0 250 900 100 0 0 40 0 0");
   const [a, b] = splitFrames(first + stolen).frames.map((f) => parseSample(f, null, 4));
-  expect(toMetrics(b!, a!).stealPct).toBeCloseTo((100 * 40) / 440);
+  expect(toMetrics(defined(b), defined(a)).stealPct).toBeCloseTo((100 * 40) / 440);
   const same = splitFrames(first + first.replace("100.00 9000", "100.00 9000")).frames.map((f) => parseSample(f, null, 4));
-  const m0 = toMetrics(same[1]!, same[0]!);
+  const m0 = toMetrics(defined(same[1]), defined(same[0]));
   expect([m0.cpuPct, m0.netRxBps, m0.diskReadBps, m0.ctxtPerS, m0.diskBusyPct]).toEqual([null, null, null, null, null]);
   expect(m0.oomKills).toBeNull();
 });
 
 test("info frame", () => {
   const [f] = splitFrames('@@info\n@@ostype\nLinux\n@@osrelease\n6.12.115+\n@@arch\nx86_64\n@@hostname\nvm-1\n@@cpuinfo\nprocessor\t: 0\nmodel name\t: AMD EPYC 7B13\nprocessor\t: 1\n@@os-release\nPRETTY_NAME="Ubuntu 24.04.1 LTS"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n').frames;
-  expect(parseInfo(f!)).toEqual({ kernel: "Linux 6.12.115+ x86_64", hostname: "vm-1", cpus: 2, cpuModel: "AMD EPYC 7B13", os: "Ubuntu 24.04.1 LTS", pageKiB: 4 });
-  expect(parseInfo(splitFrames(first).frames[0]!)).toBeNull();
+  expect(parseInfo(defined(f))).toEqual({ kernel: "Linux 6.12.115+ x86_64", hostname: "vm-1", cpus: 2, cpuModel: "AMD EPYC 7B13", os: "Ubuntu 24.04.1 LTS", pageKiB: 4 });
+  expect(parseInfo(defined(splitFrames(first).frames[0]))).toBeNull();
 });
 
 test("info and sample text folds NFC and drops lone surrogates", () => {
   const [f] = splitFrames('@@info\n@@ostype\ncafe\u0301x\n@@osrelease\n6\n@@arch\nx86_64\n@@hostname\ncafe\u0301box-\ud800x\n@@cpuinfo\nprocessor\t: 0\nmodel name\t: CPU cafe\u0301\n@@os-release\nPRETTY_NAME="Deb cafe\u0301"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n').frames;
-  const info = parseInfo(f!);
+  const info = parseInfo(defined(f));
   expect(info?.hostname).toBe("caf\u00e9box-\uFFFDx");
   expect(info?.kernel).toBe("caf\u00e9x 6 x86_64");
   expect(info?.cpuModel).toBe("CPU caf\u00e9");
@@ -180,12 +181,12 @@ test("new readings: disk busy, packet loss and OOM kills", () => {
   const withOom = (s: string, busyMs: number, drop: number) =>
     s.replace("@@netdev", "@@vmstat\noom_kill 3\n@@netdev").replace(/(vda .*) 0 30 40/, `$1 0 ${busyMs} 40`).replace(/(enp0s3:\d+\s+\d+\s+0\s+)0/, `$1${drop}`);
   const [a, b] = splitFrames(withOom(first, 30, 0) + withOom(second, 1030, 8)).frames.map((f) => parseSample(f, null, 4));
-  expect(toMetrics(a!, null).diskBusyPct).toBeNull();
-  const m = toMetrics(b!, a!);
+  expect(toMetrics(defined(a), null).diskBusyPct).toBeNull();
+  const m = toMetrics(defined(b), defined(a));
   expect(m.diskBusyPct).toBeCloseTo(50); // 1000 ms of I/O in a 2 s window
   expect(m.netBadPerS).toBe(4);
   expect(m.oomKills).toBe(3);
-  expect(toMetrics(parseSample(splitFrames(first).frames[0]!, null, 4)!, null).oomKills).toBeNull(); // no vmstat section
+  expect(toMetrics(defined(parseSample(defined(splitFrames(first).frames[0]), null, 4)), null).oomKills).toBeNull(); // no vmstat section
 });
 
 // The real script against this computer's /proc, in both login shells a machine may have.
@@ -206,7 +207,7 @@ for (const shell of hasProc ? ["bash", "zsh"].filter((s) => Bun.which(s)) : []) 
     proc.kill();
     expect(await new Response(proc.stderr).text()).toBe("");
     const [info, f1, f2] = frames;
-    const i = parseInfo(info!)!;
+    const i = defined(parseInfo(defined(info)));
     // The live host's exact values are not the contract; that the script read
     // /proc at all is — an empty parse (missing info section) yields cpus 0,
     // no hostname and a null page size, which these would catch. Pin the
@@ -222,16 +223,16 @@ for (const shell of hasProc ? ["bash", "zsh"].filter((s) => Bun.which(s)) : []) 
     // would pass the checks above.
     expect(i.pageKiB).toBe(Number((await Bun.$`getconf PAGESIZE`.text()).trim()) / 1024);
     expect(i.hostname).toBe((await Bun.$`hostname`.text()).trim());
-    expect(f1!.get("stat")!.every((l) => /^(cpu|ctxt )/.test(l))).toBe(true);
-    expect(f1!.get("meminfo")!.length).toBe(5);
-    expect(f1!.has("df") && f1!.has("pids") && f2!.has("pids")).toBe(true);
-    expect(f1!.get("pids")!.every((l) => /^\d+ \d+ \d+ \d+ -?\d+ ./.test(l))).toBe(true);
-    const a = parseSample(f1!, null, i.pageKiB)!;
-    const b = parseSample(f2!, a, i.pageKiB)!;
+    expect(defined(defined(f1).get("stat")).every((l) => /^(cpu|ctxt )/.test(l))).toBe(true);
+    expect(defined(defined(f1).get("meminfo")).length).toBe(5);
+    expect(defined(f1).has("df") && defined(f1).has("pids") && defined(f2).has("pids")).toBe(true);
+    expect(defined(defined(f1).get("pids")).every((l) => /^\d+ \d+ \d+ \d+ -?\d+ ./.test(l))).toBe(true);
+    const a = defined(parseSample(defined(f1), null, i.pageKiB));
+    const b = defined(parseSample(defined(f2), a, i.pageKiB));
     expect(a.top).toEqual([]);
     expect(b.top.length).toBeGreaterThan(0);
-    expect(b.top[0]!.mem).not.toBeNull();
-    expect(parseSample(splitFrames("@@uptime\n9 9\n@@loadavg\n1 1 1 1/1 1\n@@end\n").frames[0]!, b, 4)!.top).toBe(b.top); // carried over a sample without the walk
+    expect(defined(b.top[0]).mem).not.toBeNull();
+    expect(defined(parseSample(defined(splitFrames("@@uptime\n9 9\n@@loadavg\n1 1 1 1/1 1\n@@end\n").frames[0]), b, 4)).top).toBe(b.top); // carried over a sample without the walk
     const m = toMetrics(b, a);
     expect(m.cpuPct).not.toBeNull();
     expect(m.memTotalKiB).toBeGreaterThan(0);
@@ -252,8 +253,8 @@ test("a sample with a non-numeric uptime or load is rejected, and a zero window 
   expect(parseSample(bad("abc", "0 0 0 0/0 0"), null, null)).toBeNull();
   expect(parseSample(bad("100", "NaN 0 0 0/0 0"), null, null)).toBeNull();
   const [fa, fb] = splitFrames(first + first.replace("100.00 9000", "100.00 9000")).frames;
-  const a = parseSample(fa!, null, 4)!;
-  const b = parseSample(fb!, a, 4)!;
+  const a = defined(parseSample(defined(fa), null, 4));
+  const b = defined(parseSample(defined(fb), a, 4));
   const m = toMetrics(b, a);
   expect(m.netRxBps).toBeNull();
   expect(m.diskReadBps).toBeNull();
@@ -263,33 +264,33 @@ test("a sample with a non-numeric uptime or load is rejected, and a zero window 
 test("a busy delta at counter scale reads as 100%, not missing, and wild RSS/ticks clamp in top", () => {
   const fr = (up: string, cpu: string, pid: string) =>
     `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${cpu}\n@@meminfo\nMemTotal: 100000 kB\n@@pids\n${pid}\n@@end\n`;
-  const a = parseSample(splitFrames(fr("100", "cpu 0 0 0 1000 0 0 0 0", "5 100 0 1000 100 proc")).frames[0]!, null, 4)!;
-  const b = parseSample(splitFrames(fr("102", "cpu 1e308 0 0 1000 0 0 0 0", "5 200 0 1000 -500 proc")).frames[0]!, a, 4)!;
+  const a = defined(parseSample(defined(splitFrames(fr("100", "cpu 0 0 0 1000 0 0 0 0", "5 100 0 1000 100 proc")).frames[0]), null, 4));
+  const b = defined(parseSample(defined(splitFrames(fr("102", "cpu 1e308 0 0 1000 0 0 0 0", "5 200 0 1000 -500 proc")).frames[0]), a, 4));
   expect(toMetrics(b, a).cpuPct).toBe(100);
   expect(b.top).toEqual([{ pid: 5, started: 1000, cpu: 50, mem: 0, elapsedS: 92, comm: "proc" }]);
-  const c = parseSample(splitFrames(fr("102", "cpu 1e308 0 0 1000 0 0 0 0", "5 200 0 1000 999999999 proc")).frames[0]!, a, 4)!;
+  const c = defined(parseSample(defined(splitFrames(fr("102", "cpu 1e308 0 0 1000 0 0 0 0", "5 200 0 1000 999999999 proc")).frames[0]), a, 4));
   expect(c.top?.[0]?.mem).toBe(100);
 });
 
 test("top percentages stay finite at counter scale: huge ticks round without Infinity, huge RSS clamps to 100%", () => {
   const fr = (up: string, pid: string, mt = "100000") =>
     `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: ${mt} kB\n@@pids\n${pid}\n@@end\n`;
-  const a = parseSample(splitFrames(fr("100", "5 0 0 1000 100 proc")).frames[0]!, null, 4)!;
+  const a = defined(parseSample(defined(splitFrames(fr("100", "5 0 0 1000 100 proc")).frames[0]), null, 4));
   // A finite tick delta whose percentage * 10 overflows: the rounded value must stay a finite number (never Infinity -> JSON null).
-  const b = parseSample(splitFrames(fr("102", "5 1e308 0 1000 100 proc")).frames[0]!, a, 4)!;
-  expect(Number.isFinite(b.top[0]!.cpu)).toBe(true);
-  expect(b.top[0]!.cpu).toBeGreaterThan(0);
+  const b = defined(parseSample(defined(splitFrames(fr("102", "5 1e308 0 1000 100 proc")).frames[0]), a, 4));
+  expect(Number.isFinite(defined(b.top[0]).cpu)).toBe(true);
+  expect(defined(b.top[0]).cpu).toBeGreaterThan(0);
   expect(JSON.stringify(b.top)).not.toContain("null");
   // RSS share that overflows intermediate arithmetic (rss 1e308 pages against 1 KiB total) is over-full, not unknown.
-  const c = parseSample(splitFrames(fr("102", "5 200 0 1000 1e308 proc", "1")).frames[0]!, a, 4)!;
-  expect(c.top[0]!.mem).toBe(100);
+  const c = defined(parseSample(defined(splitFrames(fr("102", "5 200 0 1000 1e308 proc", "1")).frames[0]), a, 4));
+  expect(defined(c.top[0]).mem).toBe(100);
 });
 
 test("malformed counters never yield negative used memory or >100% CPU", () => {
   const bad = (up: string, mem: string, cpu: string) =>
     `@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${cpu}\n@@meminfo\n${mem}\n@@end\n`.replace("@uptime", "@@uptime");
-  const a = parseSample(splitFrames(bad("100", "MemTotal: 1000 kB\nMemAvailable: 500 kB\nSwapTotal: 100 kB\nSwapFree: 50 kB", "cpu 0 0 0 1000 0 0 0 0")).frames[0]!, null, null)!;
-  const b = parseSample(splitFrames(bad("102", "MemTotal: 1000 kB\nMemAvailable: 2000 kB\nSwapTotal: 100 kB\nSwapFree: 200 kB", "cpu 500 0 0 600 0 0 0 0")).frames[0]!, a, null)!;
+  const a = defined(parseSample(defined(splitFrames(bad("100", "MemTotal: 1000 kB\nMemAvailable: 500 kB\nSwapTotal: 100 kB\nSwapFree: 50 kB", "cpu 0 0 0 1000 0 0 0 0")).frames[0]), null, null));
+  const b = defined(parseSample(defined(splitFrames(bad("102", "MemTotal: 1000 kB\nMemAvailable: 2000 kB\nSwapTotal: 100 kB\nSwapFree: 200 kB", "cpu 500 0 0 600 0 0 0 0")).frames[0]), a, null));
   const m = toMetrics(b, a);
   expect(m.memUsedKiB).toBeNull(); // available > total is malformed, not negative used
   expect(m.swapUsedKiB).toBeNull();
@@ -299,7 +300,7 @@ test("malformed counters never yield negative used memory or >100% CPU", () => {
 test("counters that overflow on sum or scaling are missing, never stored as Infinity or a fabricated zero", () => {
   const fr = (stat: string, extra: string) =>
     `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${stat}\n@@meminfo\nMemTotal: 1000 kB\n${extra}@@end\n`;
-  const one = (txt: string) => parseSample(splitFrames(txt).frames[0]!, null, null)!;
+  const one = (txt: string) => defined(parseSample(defined(splitFrames(txt).frames[0]), null, null));
   // Eight finite fields near 1e308 sum to Infinity: the CPU read is missing, not infinite ticks.
   expect(one(fr("cpu 1e308 1e308 1e308 1e308 1e308 1e308 1e308 1e308 0 0", "")).cpu).toBeNull();
   // Four finite error/drop counters sum past the float range: the interface is missing this sample.
@@ -320,9 +321,9 @@ test("counters that overflow on sum or scaling are missing, never stored as Infi
 test("a malformed per-core line holds its core slot instead of shifting later cores onto the wrong index", () => {
   const fr = (up: string, cpu0: string, cpu1: string) =>
     `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 2000 0 0 2000 0 0 0 0 0 0\ncpu0 ${cpu0}\ncpu1 ${cpu1}\n@@meminfo\n@@end\n`;
-  const a = parseSample(splitFrames(fr("100", "1000 0 0 1000 0 0 0 0 0 0", "1000 0 0 1000 0 0 0 0 0 0")).frames[0]!, null, null)!;
+  const a = defined(parseSample(defined(splitFrames(fr("100", "1000 0 0 1000 0 0 0 0 0 0", "1000 0 0 1000 0 0 0 0 0 0")).frames[0]), null, null));
   // cpu0 malformed (negative idle): cpu1's 100%-busy delta must not land on core 0.
-  const b = parseSample(splitFrames(fr("200", "-5 0 0 1000 0 0 0 0 0 0", "2000 0 0 1000 0 0 0 0 0 0")).frames[0]!, a, null)!;
+  const b = defined(parseSample(defined(splitFrames(fr("200", "-5 0 0 1000 0 0 0 0 0 0", "2000 0 0 1000 0 0 0 0 0 0")).frames[0]), a, null));
   expect(b.cores).toHaveLength(2);
   expect(toMetrics(b, a).corePct).toEqual([null, 100]);
 });
@@ -330,11 +331,11 @@ test("a malformed per-core line holds its core slot instead of shifting later co
 test("a remote per-core index past the cap is a malformed line, not a sparse-array size", () => {
   const fr = (cores: string) =>
     `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 2000 0 0 2000 0 0 0 0 0 0\n${cores}@@meminfo\n@@end\n`;
-  const wild = parseSample(splitFrames(fr("cpu100000000 1 0 0 1000 0 0 0 0 0 0\n")).frames[0]!, null, null)!;
+  const wild = defined(parseSample(defined(splitFrames(fr("cpu100000000 1 0 0 1000 0 0 0 0 0 0\n")).frames[0]), null, null));
   expect(wild.cores).toHaveLength(0);
   expect(toMetrics(wild, null).corePct).toEqual([]);
   // A legitimate high core still lands at its true index.
-  const hi = parseSample(splitFrames(fr("cpu1024 1 0 0 1000 0 0 0 0 0 0\n")).frames[0]!, null, null)!;
+  const hi = defined(parseSample(defined(splitFrames(fr("cpu1024 1 0 0 1000 0 0 0 0 0 0\n")).frames[0]), null, null));
   expect(hi.cores).toHaveLength(1025);
   expect(hi.cores[1024]).not.toBeNull();
 });
@@ -343,16 +344,16 @@ test("non-decimal and empty remote fields are malformed, not hex or zero counter
   const fr = (snmp: string) => `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@snmp\n${snmp}\n@@end\n`;
   const head = "Tcp: RtoAlgorithm RetransSegs InErrs";
   // Empty value (double space): missing, never coerced to 0. Hex spelling: not a decimal counter.
-  expect(parseSample(splitFrames(fr(`${head}\nTcp: 1  0`)).frames[0]!, null, null)?.tcpRetrans).toBeNull();
-  expect(parseSample(splitFrames(fr(`${head}\nTcp: 1 0x10 0`)).frames[0]!, null, null)?.tcpRetrans).toBeNull();
-  expect(parseSample(splitFrames(fr(`${head}\nTcp: 1 0b101 0`)).frames[0]!, null, null)?.tcpRetrans).toBeNull();
-  expect(parseSample(splitFrames(fr(`${head}\nTcp: 1 42 0`)).frames[0]!, null, null)?.tcpRetrans).toBe(42);
+  expect(parseSample(defined(splitFrames(fr(`${head}\nTcp: 1  0`)).frames[0]), null, null)?.tcpRetrans).toBeNull();
+  expect(parseSample(defined(splitFrames(fr(`${head}\nTcp: 1 0x10 0`)).frames[0]), null, null)?.tcpRetrans).toBeNull();
+  expect(parseSample(defined(splitFrames(fr(`${head}\nTcp: 1 0b101 0`)).frames[0]), null, null)?.tcpRetrans).toBeNull();
+  expect(parseSample(defined(splitFrames(fr(`${head}\nTcp: 1 42 0`)).frames[0]), null, null)?.tcpRetrans).toBe(42);
   // An empty uptime token rejects the sample instead of reading as uptime 0.
-  expect(parseSample(splitFrames("@@uptime\n 0\n@@loadavg\n0 0 0 1/1 1\n@@end\n").frames[0]!, null, null)).toBeNull();
+  expect(parseSample(defined(splitFrames("@@uptime\n 0\n@@loadavg\n0 0 0 1/1 1\n@@end\n").frames[0]), null, null)).toBeNull();
   // The in-place pids scan parses strictly like every other field: hex is not a counter
   // (it reads as the malformed fallback 0, never 16), and a double space is an empty
   // utime field, not a shift that misaligns stime/start/rss/comm.
-  const pidsOf = (pids: string) => parseSample(splitFrames(`@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@pids\n${pids}\n@@end\n`).frames[0]!, null, null)!.procs!.byPid;
+  const pidsOf = (pids: string) => defined(defined(parseSample(defined(splitFrames(`@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@pids\n${pids}\n@@end\n`).frames[0]), null, null)).procs).byPid;
   // A hex pid reads as the fallback 0, which the kill cap then drops like any other unkillable pid.
   expect([...pidsOf("0x10 5 5 1000 10 A\n11 0 0 1000 10 B").entries()]).toEqual([
     [11, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }],
@@ -367,34 +368,34 @@ test("non-decimal and empty remote fields are malformed, not hex or zero counter
 test("negative cpu fields, ctxt reads, and pid rows are malformed readings, never fabricated percentages or pids", () => {
   const fr = (up: string, cpu: string, ctxt: string, pids: string) =>
     `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\n${cpu}\nctxt ${ctxt}\n@@pids\n${pids}\n@@end\n`;
-  const a = parseSample(splitFrames(fr("100", "cpu 0 0 0 0 0 0 0 0", "0", "7 0 0 5 good")).frames[0]!, null, null)!;
+  const a = defined(parseSample(defined(splitFrames(fr("100", "cpu 0 0 0 0 0 0 0 0", "0", "7 0 0 5 good")).frames[0]), null, null));
   // Negative idle would make busy exceed total and clamp to a fabricated 100%: the read is missing instead.
-  const b = parseSample(splitFrames(fr("102", "cpu 200 0 0 -100 0 0 0 0", "-50", "7 100 0 5 good")).frames[0]!, a, null)!;
+  const b = defined(parseSample(defined(splitFrames(fr("102", "cpu 200 0 0 -100 0 0 0 0", "-50", "7 100 0 5 good")).frames[0]), a, null));
   expect(b.cpu).toBeNull();
   expect(toMetrics(b, a).cpuPct).toBeNull();
   expect(b.ctxt).toBeNull();
   expect(toMetrics(b, a).ctxtPerS).toBeNull();
   // A later good ctxt still rates against the last good value only when both sides measured it.
-  const c = parseSample(splitFrames(fr("104", "cpu 300 0 0 200 0 0 0 0", "1000", "7 200 0 5 good")).frames[0]!, b, null)!;
+  const c = defined(parseSample(defined(splitFrames(fr("104", "cpu 300 0 0 200 0 0 0 0", "1000", "7 200 0 5 good")).frames[0]), b, null));
   expect(toMetrics(c, b).ctxtPerS).toBeNull(); // prev side unmeasured: no rate across the gap
-  const d = parseSample(splitFrames(fr("106", "cpu 400 0 0 300 0 0 0 0", "2000", "7 300 0 5 good")).frames[0]!, c, null)!;
+  const d = defined(parseSample(defined(splitFrames(fr("106", "cpu 400 0 0 300 0 0 0 0", "2000", "7 300 0 5 good")).frames[0]), c, null));
   expect(toMetrics(d, c).ctxtPerS).toBe(500);
   // Negative, fractional, and unsafe pids never reach `top` as killable rows.
-  const e = parseSample(splitFrames(fr("108", "cpu 500 0 0 400 0 0 0 0", "3000", "-1 100 0 5 evil\n7.5 100 0 5 frac\n1e21 100 0 5 huge\n7 400 0 5 good")).frames[0]!, d, null)!;
+  const e = defined(parseSample(defined(splitFrames(fr("108", "cpu 500 0 0 400 0 0 0 0", "3000", "-1 100 0 5 evil\n7.5 100 0 5 frac\n1e21 100 0 5 huge\n7 400 0 5 good")).frames[0]), d, null));
   expect(e.top.map((r) => r.pid)).toEqual([7]);
 });
 
 test("pids the kill endpoint would refuse (0, or past its 4194304 cap) never reach top as killable rows", () => {
   const fr = (up: string, pids: string) =>
     `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@pids\n${pids}\n@@end\n`;
-  const a = parseSample(splitFrames(fr("100", "0 0 0 0 100 zero\n4194305 0 0 0 100 over\n5 0 0 0 100 good")).frames[0]!, null, null)!;
-  const b = parseSample(splitFrames(fr("102", "0 100 0 0 100 zero\n4194305 100 0 0 100 over\n5 100 0 0 100 good")).frames[0]!, a, null)!;
+  const a = defined(parseSample(defined(splitFrames(fr("100", "0 0 0 0 100 zero\n4194305 0 0 0 100 over\n5 0 0 0 100 good")).frames[0]), null, null));
+  const b = defined(parseSample(defined(splitFrames(fr("102", "0 100 0 0 100 zero\n4194305 100 0 0 100 over\n5 100 0 0 100 good")).frames[0]), a, null));
   expect(b.top.map((r) => r.pid)).toEqual([5]);
 });
 
 test("a df mount point containing a space is kept whole", () => {
   const spaced = first.replace("6% /\n", "6% /mnt/my disk\n");
-  const s = parseSample(splitFrames(spaced).frames[0]!, null, 4)!;
+  const s = defined(parseSample(defined(splitFrames(spaced).frames[0]), null, 4));
   expect(s.fs.some((f) => f.mount === "/mnt/my disk")).toBe(true);
 });
 
@@ -404,14 +405,14 @@ test("df without a type column (BSD/BusyBox fallback) still parses, pseudo files
     .replace("/dev/vdc       ext4    265591976 15172676 250402916       6% /\n", "/dev/vdc 265591976 15172676 250402916 6% /mnt/my disk\n")
     .replace("shm            tmpfs     1048576        4   1048572       1% /dev/shm\n", "shm 1048576 4 1048572 1% /dev/shm\n")
     .replace("/dev/vdc       ext4    265591976 15172676 250402916       6% /workspace\n", "");
-  const s = parseSample(splitFrames(noType).frames[0]!, null, 4)!;
+  const s = defined(parseSample(defined(splitFrames(noType).frames[0]), null, 4));
   expect(s.fs).toEqual([{ mount: "/mnt/my disk", type: "", sizeKiB: 265591976, usedKiB: 15172676 }]);
 });
 
 test("fractional whole-count reads are missing, never truncated or shown as fractions", () => {
   const fr = (load: string, extra: string) =>
     `@@uptime\n100 0\n@@loadavg\n${load}\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: 1000 kB\n${extra}@@end\n`;
-  const one = (txt: string) => parseSample(splitFrames(txt).frames[0]!, null, null)!;
+  const one = (txt: string) => defined(parseSample(defined(splitFrames(txt).frames[0]), null, null));
   const frac = one(fr("0 0 0 1.9/2.9 1", "@@vmstat\noom_kill 2.9\n"));
   expect([frac.procsRunning, frac.procsTotal, frac.oomKills]).toEqual([null, null, null]);
   const mf = one(fr("0 0 0 1/2 1", "@@sockstat\nTCP: inuse 19.9 orphan 0\n").replace("1000 kB", "1000.9 kB"));
@@ -424,12 +425,12 @@ test("fractional whole-count reads are missing, never truncated or shown as frac
 test("fractional ctxt and TCP retransmit counts are missing, never fractional rates", () => {
   const fr = (up: string, ctxt: string, retrans: string) =>
     `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\nctxt ${ctxt}\n@@snmp\nTcp: RtoAlgorithm RetransSegs InErrs\nTcp: 1 ${retrans} 0\n@@end\n`;
-  const a = parseSample(splitFrames(fr("100", "5000.5", "10.9")).frames[0]!, null, null)!;
-  const b = parseSample(splitFrames(fr("102", "7000.5", "20.9")).frames[0]!, a, null)!;
+  const a = defined(parseSample(defined(splitFrames(fr("100", "5000.5", "10.9")).frames[0]), null, null));
+  const b = defined(parseSample(defined(splitFrames(fr("102", "7000.5", "20.9")).frames[0]), a, null));
   expect([a.ctxt, a.tcpRetrans, b.ctxt, b.tcpRetrans]).toEqual([null, null, null, null]);
   expect([toMetrics(b, a).ctxtPerS, toMetrics(b, a).tcpRetransPerS]).toEqual([null, null]);
   // Whole counts (including an exponent spelling of one, as elsewhere) still read.
-  const c = parseSample(splitFrames(fr("104", "1e3", "42")).frames[0]!, b, null)!;
+  const c = defined(parseSample(defined(splitFrames(fr("104", "1e3", "42")).frames[0]), b, null));
   expect([c.ctxt, c.tcpRetrans]).toEqual([1000, 42]);
 });
 
@@ -439,13 +440,13 @@ test("fractional net and disk counters are missing rows, never fractional byte r
   const goodNet = "eth0: 1000 0 0 0 0 0 0 0 500 0 0 0";
   const goodDisk = " 253 0 vda 0 0 10 0 0 0 20 0 0 0 0 0 0 0";
   // Fractional rx, and a fractional disk-busy read, each drop only their own row.
-  const fracRx = parseSample(splitFrames(fr("eth0: 1000.5 0 0 0 0 0 0 0 500 0 0 0", goodDisk)).frames[0]!, null, null)!;
+  const fracRx = defined(parseSample(defined(splitFrames(fr("eth0: 1000.5 0 0 0 0 0 0 0 500 0 0 0", goodDisk)).frames[0]), null, null));
   expect(fracRx.net.size).toBe(0);
   expect(fracRx.disk.has("vda")).toBe(true);
-  const fracBusy = parseSample(splitFrames(fr(goodNet, " 253 0 vda 0 0 10 0 0 0 20 0 0 5.5 0 0 0 0")).frames[0]!, null, null)!;
+  const fracBusy = defined(parseSample(defined(splitFrames(fr(goodNet, " 253 0 vda 0 0 10 0 0 0 20 0 0 5.5 0 0 0 0")).frames[0]), null, null));
   expect(fracBusy.net.has("eth0")).toBe(true);
   expect(fracBusy.disk.size).toBe(0);
-  const whole = parseSample(splitFrames(fr(goodNet, goodDisk)).frames[0]!, null, null)!;
+  const whole = defined(parseSample(defined(splitFrames(fr(goodNet, goodDisk)).frames[0]), null, null));
   expect(whole.net.get("eth0")).toEqual({ rx: 1000, tx: 500, bad: 0 });
   expect(whole.disk.get("vda")).toEqual({ read: 5120, written: 10240, busyMs: 0 });
 });
@@ -453,7 +454,7 @@ test("fractional net and disk counters are missing rows, never fractional byte r
 test("filesystem rows with fractional sizes or used past size are missing rows", () => {
   const fr = (row: string) =>
     `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: 1000 kB\n@@df\nFilesystem Type 1024-blocks\n${row}\n@@end\n`;
-  const fsOf = (row: string) => parseSample(splitFrames(fr(row)).frames[0]!, null, null)!.fs;
+  const fsOf = (row: string) => defined(parseSample(defined(splitFrames(fr(row)).frames[0]), null, null)).fs;
   expect(fsOf("/dev/x ext4 100.9 50 0 50% /")).toEqual([]);
   expect(fsOf("/dev/x ext4 100 200 0 200% /")).toEqual([]);
   expect(fsOf("/dev/x ext4 100 50 0 50% /")).toEqual([{ mount: "/", type: "ext4", sizeKiB: 100, usedKiB: 50 }]);
@@ -463,25 +464,25 @@ test("per-process CPU caps at 100% per reported core, and unkillable starttimes 
   const fr = (up: string, ut: string, start: string, cores: string) =>
     `@@uptime\n${up} 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n${cores}@@meminfo\nMemTotal: 100000 kB\n@@pids\n5 ${ut} 0 ${start} 100 proc\n@@end\n`;
   const oneCore = "cpu0 0 0 0 1000 0 0 0 0\n";
-  const a = parseSample(splitFrames(fr("100", "0", "1000", oneCore)).frames[0]!, null, 4)!;
-  const b = parseSample(splitFrames(fr("102", "1e308", "1000", oneCore)).frames[0]!, a, 4)!;
+  const a = defined(parseSample(defined(splitFrames(fr("100", "0", "1000", oneCore)).frames[0]), null, 4));
+  const b = defined(parseSample(defined(splitFrames(fr("102", "1e308", "1000", oneCore)).frames[0]), a, 4));
   expect(b.top[0]?.cpu).toBe(100);
   const four = "cpu0 0 0 0 0 0 0 0 0\ncpu1 0 0 0 0 0 0 0 0\ncpu2 0 0 0 0 0 0 0 0\ncpu3 0 0 0 0 0 0 0 0\n";
-  const c1 = parseSample(splitFrames(fr("100", "0", "1000", four)).frames[0]!, null, 4)!;
-  const c2 = parseSample(splitFrames(fr("102", "400", "1000", four)).frames[0]!, c1, 4)!;
+  const c1 = defined(parseSample(defined(splitFrames(fr("100", "0", "1000", four)).frames[0]), null, 4));
+  const c2 = defined(parseSample(defined(splitFrames(fr("102", "400", "1000", four)).frames[0]), c1, 4));
   expect(c2.top[0]?.cpu).toBe(200);
   for (const start of ["-500", "100.5", "1e21"]) {
-    const s1 = parseSample(splitFrames(fr("100", "0", start, oneCore)).frames[0]!, null, 4)!;
-    const s2 = parseSample(splitFrames(fr("102", "100", start, oneCore)).frames[0]!, s1, 4)!;
+    const s1 = defined(parseSample(defined(splitFrames(fr("100", "0", start, oneCore)).frames[0]), null, 4));
+    const s2 = defined(parseSample(defined(splitFrames(fr("102", "100", start, oneCore)).frames[0]), s1, 4));
     expect(s2.top, start).toEqual([]);
   }
 });
 
 test("GPU utilization is the highest valid reading and is never carried over", () => {
   const frames = splitFrames(first.replace("@@end", "@@gpu\n 12 \n[N/A]\n48\n101\n-1\n0x60\n@@end")).frames;
-  const measured = parseSample(frames[0]!, null, 4)!;
+  const measured = defined(parseSample(defined(frames[0]), null, 4));
   expect(toMetrics(measured, null).gpuPct).toBe(48);
-  const next = (values: string) => parseSample(splitFrames(first.replace("@@end", values + "@@end")).frames[0]!, measured, 4)!;
+  const next = (values: string) => defined(parseSample(defined(splitFrames(first.replace("@@end", `${values}@@end`)).frames[0]), measured, 4));
   expect(toMetrics(next("@@gpu\n0\n"), measured).gpuPct).toBe(0);
   expect(toMetrics(next(""), measured).gpuPct).toBeNull();
   expect(toMetrics(next("@@gpu\n[N/A]\n"), measured).gpuPct).toBeNull();
@@ -489,14 +490,14 @@ test("GPU utilization is the highest valid reading and is never carried over", (
 
 test("GPU memory sums valid devices and temperature uses the hottest reading", () => {
   const [frame] = splitFrames(first.replace("@@end", "@@gpu\n9, 100, 200, 57\n40, 200, 600, 79\n[N/A], 900, 400, 999\n@@end")).frames;
-  const sample = parseSample(frame!, null, 4)!;
+  const sample = defined(parseSample(defined(frame), null, 4));
   expect(toMetrics(sample, null)).toMatchObject({
     gpuPct: 40, gpuMemoryUsedMiB: 300, gpuMemoryTotalMiB: 800, gpuTemperatureC: 79,
   });
 });
 
 test("DRM sysfs and NVIDIA readings combine with matching units and preserve missing data", () => {
-  const gpu = (rows: string) => parseSample(splitFrames(first.replace("@@end", "@@gpu\n" + rows + "\n@@end")).frames[0]!, null, null)!;
+  const gpu = (rows: string) => defined(parseSample(defined(splitFrames(first.replace("@@end", `@@gpu\n${rows}\n@@end`)).frames[0]), null, null));
   expect(gpu("sysfs,42,1572864,4194304,56500\n12,1,2,50")).toMatchObject({
     gpuPct: 42, gpuMemoryUsedMiB: 2.5, gpuMemoryTotalMiB: 6, gpuTemperatureC: 56.5,
   });

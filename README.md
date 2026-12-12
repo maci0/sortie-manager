@@ -95,7 +95,7 @@ Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH h
 
 ## Develop
 
-Install make and Bun 1.4.5. Tests use Python 3 and a fake Sortie executable. The frozen lockfile pins Biome for HTML and CSS linting. Full HTML parsing is experimental. The stylesheet uses shared state and responsive selectors across components, so selector specificity order is outside this check.
+Install make and Bun 1.4.5. Tests use Python 3 and a fake Sortie executable. The frozen lockfile pins Biome for TypeScript, HTML, CSS and JSON linting. Full HTML parsing is experimental. The stylesheet uses shared state and responsive selectors across components, so selector specificity order is outside this check.
 
 ```sh
 make install       # bun install --frozen-lockfile
@@ -104,7 +104,7 @@ make verify        # make check + make validate
 make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states
-make validate      # lint web/index.html and web/style.css with Biome
+make validate      # lint application code, tests and configuration with Biome
 make help          # list every target
 ```
 

@@ -25,4 +25,8 @@ export function rng(seed: number): () => number {
   };
 }
 
-export const pick = <T,>(rand: () => number, xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)]!;
+export const pick = <T,>(rand: () => number, xs: readonly T[]): T => {
+  const i = Math.floor(rand() * xs.length);
+  if (!(i in xs)) throw new RangeError("Missing fuzz choice");
+  return xs[i] as T;
+};

@@ -25,9 +25,10 @@ test("boot fetches meta in parallel with the first fleet paint, not before it", 
   // The meta fetch is claimed (bootMeta) without awaiting it; the first fleet poll runs
   // before `await metaReady` gates timer installation, so the fleet no longer waterfalls
   // behind a response only dialogs and the version suffix need.
-  expect(boot).toContain("bootMeta = (async");
+  expect(boot).toContain("const metaReady = (async");
+  expect(boot.indexOf("bootMeta = metaReady")).toBeGreaterThan(boot.indexOf("const metaReady = (async"));
   expect(boot.indexOf("await refreshFleet()")).toBeLessThan(boot.indexOf("await metaReady"));
-  expect(app).toContain("meta ? `${items.length} machine");
+  expect(app).toContain(`meta ? \`\${items.length} machine`);
 });
 
 test("the fleet list loads before it claims the fleet is empty", () => {

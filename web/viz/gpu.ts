@@ -1,3 +1,4 @@
+import { defined } from "../../defined.ts";
 /**
  * three.js WebGPURenderer automatically falls back from WebGPU to WebGL2. TSL materials
  * compile for both. If neither initialises, the caller selects potato renderers.
@@ -171,7 +172,10 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   const shared = new Map<string, Material>();
   const once = <M extends Material>(key: string, make: () => M): M => {
     let m = shared.get(key) as M | undefined;
-    if (!m) shared.set(key, (m = make()));
+    if (!m) {
+      m = make();
+      shared.set(key, m);
+    }
     return m;
   };
   const discGeometry = new CircleGeometry(1, 24);
@@ -205,7 +209,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     const sampled = link(a, b, LINK_STEPS);
     const pts: TracePoint[] = new Array(sampled.length);
     for (let i = 0; i < sampled.length; i++) {
-      const p = sampled[i]!;
+      const p = defined(sampled[i]);
       pts[i] = { x: p.x, y: -p.y, u: i / LINK_STEPS };
     }
     scene.add(new Mesh(ribbon(pts, LINK_WIDTH_PX), mat));
@@ -215,7 +219,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     // Backward walk over the live children array: `scene.remove(o)` splices at o's index, so
     // visiting high-to-low never skips an unvisited child and needs no snapshot copy.
     for (let i = scene.children.length - 1; i >= 0; i--) {
-      const o = scene.children[i]!;
+      const o = defined(scene.children[i]);
       if (o instanceof CSS2DObject) o.element.remove();
       const m = o as Object3D & { geometry?: BufferGeometry };
       if (m.geometry !== discGeometry) m.geometry?.dispose();
@@ -253,7 +257,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     for (const [bname, b] of L.backends) {
       const ms = L.groups.get(bname) ?? [];
       // In packed grids only the first dot in each row needs a connector.
-      const firstX = ms.length ? L.machines.get(ms[0]!.id)?.x : undefined;
+      const firstX = ms.length ? L.machines.get(defined(ms[0]).id)?.x : undefined;
       for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
@@ -365,9 +369,9 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   const prevT = new Vector2(1, 0);
   const t = new Vector2();
   for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
-    const a = i > 0 ? points[i - 1]! : p;
-    const b = i < last ? points[i + 1]! : p;
+    const p = defined(points[i]);
+    const a = i > 0 ? defined(points[i - 1]) : p;
+    const b = i < last ? defined(points[i + 1]) : p;
     t.set(b.x - a.x, b.y - a.y);
     if (t.lengthSq() > 0 && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT.copy(t.normalize());
     else t.copy(prevT);
@@ -430,7 +434,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     // Backward walk over the live children array: `scene.remove(o)` splices at o's index, so
     // visiting high-to-low never skips an unvisited child and needs no snapshot copy.
     for (let i = scene.children.length - 1; i >= 0; i--) {
-      const o = scene.children[i]!;
+      const o = defined(scene.children[i]);
       (o as Mesh).geometry.dispose();
       scene.remove(o);
     }
@@ -465,7 +469,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
             // Scope points keep canvas y-down like potato's; only this disc is placed in GL y-up space, so it takes p.y
             // unnegated. Its uv.x is 0.5 at the centre (CircleGeometry), which the trace material reads as sample age:
             // keep the dot at full brightness like potato's lone dot, instead of the half-faded older-sample end.
-            const p = run[0]!;
+            const p = defined(run[0]);
             const g = new CircleGeometry(TRACE_WIDTH_PX / 2, 12);
             const m = new Mesh(g, traceMaterial(s.color, true));
             m.position.set(p.x, p.y, 0);
@@ -476,14 +480,14 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
         // Plain index loop, not forEach: no per-sample closure call in the scope's per-sample loop.
         // Divisor expressions stay verbatim; only the per-series constants are hoisted.
         for (let j = 0; j < n; j++) {
-          const v = s.values[j]!;
-          if (v === null || !Number.isFinite(v)) {
+          const v = s.values[j];
+          if (v == null || !Number.isFinite(v)) {
             flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
             continue;
           }
           const u = j / ageDenom; // true age for the shader's old-to-new fade
           // Share first: ch * clamped overflows to Infinity for a chartMax past ~1e307.
-          run.push({ x: x0 + cw * xs[j]!, y: yBase + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax), u });
+          run.push({ x: x0 + cw * defined(xs[j]), y: yBase + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax), u });
         }
         flush();
       }
@@ -509,7 +513,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     dispose() {
       ro.disconnect();
       for (let i = scene.children.length - 1; i >= 0; i--) {
-        const o = scene.children[i]!;
+        const o = defined(scene.children[i]);
         (o as Mesh).geometry.dispose();
         scene.remove(o);
       }

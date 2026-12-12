@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { getuid } from "node:process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
@@ -30,7 +31,7 @@ test("concurrent saves of one profile all land intact with no tmp leftovers", as
   expect(readdirSync(d)).toEqual(["demo.sh"]);
   const listed = await listProfiles(d);
   expect(listed).toEqual([{ name: "demo", path: join(d, "demo.sh"), script: readFileSync(join(d, "demo.sh"), "utf8") }]);
-  expect(bodies).toContain(listed[0]!.script);
+  expect(bodies).toContain(defined(listed[0]).script);
 });
 
 test("listProfiles tolerates a profile deleted after the directory read", async () => {
@@ -125,7 +126,7 @@ test("saveProfile sizes the stored LF form: a CRLF script over the cap on input 
   const d = dir();
   // Each CRLF line shrinks by one byte when stored as LF, so the stored form fits the cap
   // even though the CRLF input is over it: 11 + 2600*101 input bytes vs 10 + 2600*100 stored.
-  const body = "#!/bin/sh\r\n" + ("x".repeat(99) + "\r\n").repeat(2600);
+  const body = `#!/bin/sh\r\n${(`${"x".repeat(99)}\r\n`).repeat(2600)}`;
   expect(Buffer.byteLength(body)).toBeGreaterThan(256 * 1024);
   expect(Buffer.byteLength(body.replaceAll("\r\n", "\n"))).toBeLessThanOrEqual(256 * 1024);
   const saved = await saveProfile(d, "crlfcap", body);
@@ -204,7 +205,7 @@ test("listProfiles logs each silent skip form with its reason, so a missing prof
   await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
   const { writeFileSync: wf, mkdirSync: mk } = await import("node:fs");
   mk(join(d, "squat"+"."+"sh"), { recursive: true });
-  wf(join(d, "big"+"."+"sh"), "#!/bin/sh\n" + "x".repeat(256 * 1024) + "\n");
+  wf(join(d, "big"+"."+"sh"), `#!/bin/sh\n${"x".repeat(256 * 1024)}\n`);
   wf(join(d, "plain"+"."+"sh"), "echo hi\n");
   const seen: string[] = [];
   const orig = process.stderr.write.bind(process.stderr);

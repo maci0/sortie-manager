@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 type Result = {
   sessions: { id: string }[];
   workloads: { name: string }[];
@@ -27,7 +28,7 @@ function options(field: HTMLSelectElement, choices: [string, string][], selected
 }
 
 function label(text: string, field: HTMLElement): HTMLLabelElement {
-  const node = make("label", text + " ");
+  const node = make("label", `${text} `);
   node.append(field);
   return node;
 }
@@ -45,7 +46,7 @@ function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: num
   ctx.strokeStyle = "#7d9cc0";
   ctx.strokeRect(1, 1, width - 2, height - 2);
   for (const [index, id] of ids.entries()) {
-    ctx.fillStyle = ctx.strokeStyle = colors[index]!;
+    ctx.fillStyle = ctx.strokeStyle = defined(colors[index]);
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     let last = -2;
@@ -111,7 +112,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
       const query = new URLSearchParams({ range: range.value, metric: metric.value, alerts: "1" });
       if (ids.length) query.set("ids", ids.join(","));
       if (workload.value) query.set("workload", workload.value);
-      return api<Result>("history?" + query);
+      return api<Result>(`history?${query}`);
     };
     try {
       let result = await data();
@@ -133,7 +134,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
         ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0–${max.toPrecision(3)}`
         : choices.length ? "No readings for the selected sessions, metric and range." : "No sessions have recorded telemetry.";
       summary.replaceChildren(...ids.map((id, i) => {
-        const values = points.filter((point) => point.id === id).map(({ value }) => value!);
+        const values = points.filter((point) => point.id === id).map(({ value }) => defined(value));
         const mean = values.reduce((avg, value, index) => avg + (value - avg) / (index + 1), 0);
         return make("li", values.length ? `Series ${i + 1} · ${id} · average ${mean.toPrecision(3)} · peak ${Math.max(...values).toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
       }));
@@ -144,7 +145,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
       paint();
       for (const [index, row] of [...summary.children].entries()) {
         const key = make("span", "■ ");
-        key.style.color = colors[index]!;
+        key.style.color = defined(colors[index]);
         key.setAttribute("aria-hidden", "true");
         row.prepend(key);
       }
@@ -156,7 +157,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
   for (const field of [sessions, range, metric]) field.addEventListener("change", () => void load());
   workload.addEventListener("change", () => {
     const keys = Object.entries(workload.value ? workloadMetrics : hostMetrics);
-    options(metric, keys, [keys[0]![0]]);
+    options(metric, keys, [defined(keys[0])[0]]);
     void load();
   });
   refresh.onclick = () => void load();

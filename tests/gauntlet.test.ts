@@ -1,7 +1,10 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { aggregate, journalScript, parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
+
+const protoKey = "__proto__";
 
 const now = Date.parse("2026-12-11T13:40:00Z") / 1000;
 const iso = (agoS: number) => new Date((now - agoS) * 1000).toISOString();
@@ -22,21 +25,21 @@ const journal = [
 test("journal stats: outcomes, open reviews after a retry, token rates", () => {
   const s = parseJournal(`@@now\n${now}\n@@journal\n${journal}\n@@end\n`) as RunStats;
   expect(s).not.toBeNull();
-  expect(s!.started).toBe(iso(3600));
-  expect([s!.reviews, s!.ok, s!.failed, s!.inFlight]).toEqual([2, 1, 1, 1]);
-  expect(s!.tokens).toBe(36000);
-  expect(s!.thinking).toBe(10000);
-  expect(s!.tokPerS).toBeCloseTo(6000 / RATE_WINDOW_S); // only perf-review ended inside the window
-  expect(s!.tokPerAgentS).toBeCloseTo(36000 / 640);
-  expect([s!.linesAdded, s!.linesRemoved]).toEqual([12, 3]);
-  expect(s!.byAgent).toEqual({ microagent: { reviews: 1, tokens: 30000 }, claude: { reviews: 1, tokens: 6000 } });
+  expect(defined(s).started).toBe(iso(3600));
+  expect([defined(s).reviews, defined(s).ok, defined(s).failed, defined(s).inFlight]).toEqual([2, 1, 1, 1]);
+  expect(defined(s).tokens).toBe(36000);
+  expect(defined(s).thinking).toBe(10000);
+  expect(defined(s).tokPerS).toBeCloseTo(6000 / RATE_WINDOW_S); // only perf-review ended inside the window
+  expect(defined(s).tokPerAgentS).toBeCloseTo(36000 / 640);
+  expect([defined(s).linesAdded, defined(s).linesRemoved]).toEqual([12, 3]);
+  expect(defined(s).byAgent).toEqual({ microagent: { reviews: 1, tokens: 30000 }, claude: { reviews: 1, tokens: 6000 } });
 });
 
 test("fractional token and line counts are malformed reads, floored to whole counts", () => {
   const line = ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", elapsed_s: 10.5, tokens: 100.9, thinking: 10.5, ins: 3.7, del: 1.2 });
   const s = parseJournal(`@@now\n${now}\n@@journal\n${line}\n@@end\n`) as RunStats;
   expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved]).toEqual([100, 10, 3, 1]);
-  expect(s.byAgent["a"]).toEqual({ reviews: 1, tokens: 100 });
+  expect(s.byAgent.a).toEqual({ reviews: 1, tokens: 100 });
   expect(Number.isInteger(s.tokPerAgentS)).toBe(false); // elapsed_s stays a duration: 100 / 10.5
   expect(s.tokPerAgentS).toBeCloseTo(100 / 10.5);
 });
@@ -44,9 +47,9 @@ test("fractional token and line counts are malformed reads, floored to whole cou
 test("an agent named __proto__ is counted, not a prototype", () => {
   const line = ev({ ev: "review_end", ts: iso(0), review: "r", agent: "__proto__", attempt: 1, status: "ok", elapsed_s: 10, tokens: 100 });
   const s = parseJournal(`@@now\n${now}\n@@journal\n${line}\n@@end\n`) as RunStats;
-  expect(s.byAgent["__proto__"]).toEqual({ reviews: 1, tokens: 100 });
-  expect(JSON.parse(JSON.stringify(s.byAgent))["__proto__"]).toEqual({ reviews: 1, tokens: 100 });
-  expect(aggregate([s]).byAgent["__proto__"]).toEqual({ reviews: 1, tokens: 100 });
+  expect(s.byAgent[protoKey]).toEqual({ reviews: 1, tokens: 100 });
+  expect(JSON.parse(JSON.stringify(s.byAgent))[protoKey]).toEqual({ reviews: 1, tokens: 100 });
+  expect(aggregate([s]).byAgent[protoKey]).toEqual({ reviews: 1, tokens: 100 });
 });
 
 test("journal stats count timeout, skipped and other outcomes, and a review ended before the rate window adds no recent tokens", () => {
@@ -135,7 +138,7 @@ async function probeJournal(lines: string[], envFile: string | null) {
   const runs = join(home, ".local", "state", "gauntlet", "runs", "2026-12-11");
   mkdirSync(runs, { recursive: true });
   mkdirSync(join(home, ".sortie", id), { recursive: true });
-  writeFileSync(join(runs, "20261211T120000Z-1f4.jsonl"), lines.join("\n") + "\n");
+  writeFileSync(join(runs, "20261211T120000Z-1f4.jsonl"), `${lines.join("\n")}\n`);
   if (envFile !== null) writeFileSync(join(home, ".sortie", id, "env"), envFile);
   const p = Bun.spawn(["bash", "-c", journalScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
   const out = await new Response(p.stdout).text();

@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Stream kernel telemetry over one persistent `sortie ssh ID SCRIPT` per machine.
  * A new Grok VM connection costs ~4 s, ruling out per-sample SSH. Each sample
@@ -187,7 +188,7 @@ type TopRow = NonNullable<Sample["top"]>[number];
  * rows past the cap are dropped rather than displacing a kept one. */
 function keepTop(rows: TopRow[], row: TopRow): void {
   let i = 0;
-  while (i < rows.length && rows[i]!.cpu >= row.cpu) i++;
+  while (i < rows.length && defined(rows[i]).cpu >= row.cpu) i++;
   if (i >= TOP_PROCESSES) return;
   rows.splice(i, 0, row);
   if (rows.length > TOP_PROCESSES) rows.pop();
@@ -222,7 +223,7 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
       elapsedS: Number.isFinite(cur.at - p.start / USER_HZ) ? Math.max(0, Math.round(cur.at - p.start / USER_HZ)) : 0,
       comm: p.comm,
     });
-    if (rows.length >= TOP_PROCESSES) floor = rows[rows.length - 1]!.cpu;
+    if (rows.length >= TOP_PROCESSES) floor = defined(rows[rows.length - 1]).cpu;
   }
   return rows;
 }
@@ -241,7 +242,7 @@ function cpuTimes(fields: string[]): CpuTimes | null {
 }
 
 function psiAvg10(lines: string[] | undefined, kind: "some" | "full"): number | null {
-  const line = lines?.find((l) => l.startsWith(kind + " "));
+  const line = lines?.find((l) => l.startsWith(`${kind} `));
   const m = line?.match(/avg10=([\d]+(?:\.[\d]*)?|\.[\d]+)/);
   if (!m) return null;
   const v = Number(m[1]);
@@ -273,7 +274,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   const totalN = numField(total, NaN);
   const sample: Sample = {
     uptime: uptimeS,
-    load: [loads[0]!, loads[1]!, loads[2]!],
+    load: [defined(loads[0]), defined(loads[1]), defined(loads[2])],
     procsRunning: Number.isSafeInteger(runningN) && runningN >= 0 ? runningN : null,
     procsTotal: Number.isSafeInteger(totalN) && totalN >= 0 ? totalN : null,
     cpu: null,
@@ -325,7 +326,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // cores[] is indexed by core number downstream (toMetrics pairs cores[i] with prev.cores[i]):
       // a malformed core must hold its slot as null, not shift every later core one slot down
       // and attribute its delta to the wrong core.
-      const coreIndex = Number(f[0]!.slice(3));
+      const coreIndex = Number(defined(f[0]).slice(3));
       if (Number.isSafeInteger(coreIndex) && coreIndex <= MAX_CORE_INDEX) sample.cores[coreIndex] = cpuTimes(f.slice(1));
     } else if (f[0] === "ctxt") {
       const v = numField(f[1], NaN);

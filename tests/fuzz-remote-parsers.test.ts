@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Seeded structure-aware fuzzing for parsers of remote-machine output.
  *
@@ -23,7 +24,7 @@ const ITERS = fuzzEnv("FUZZ_ITERS", 400);
 function assertFiniteWire(value: unknown, where: string): void {
   const walk = (v: unknown, path: string): void => {
     if (typeof v === "number") expect(Number.isFinite(v), `${where} ${path}`).toBe(true);
-    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`));
+    else if (Array.isArray(v)) v.forEach((x, i) => { walk(x, `${path}[${i}]`); });
     else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`);
   };
   walk(value, "$");
@@ -231,7 +232,7 @@ function fuzzStatsFrame(rand: () => number): string {
     `@@pids\n4242 ${n()} ${n()} ${n()} ${n()} gauntlet --token x\n77 ${n()} ${n()} ${n()} ${n()} (sd-pam) x`,
     "@@end",
   ];
-  return lines.join("\n") + "\n";
+  return `${lines.join("\n")}\n`;
 }
 
 function assertMetricsWire(m: ReturnType<typeof toMetrics>, where: string): void {
@@ -289,7 +290,7 @@ test("fuzz: splitFrames and parseInfo survive arbitrary byte soup", () => {
     const { frames, rest } = splitFrames(soup);
     expect(typeof rest, `iter ${i} rest`).toBe("string");
     // Pair: re-feeding the tail with a terminator yields at most the same content back.
-    const again = splitFrames(rest + "@@end\n").frames;
+    const again = splitFrames(`${rest}@@end\n`).frames;
     expect(again.length <= frames.length + 1, `iter ${i} reframed`).toBe(true);
     for (const f of frames) {
       parseInfo(f);
@@ -388,7 +389,7 @@ const TEXT_UNITS = ["a", "Z", "0", " ", "\n", "\r\n", "\u0301", "\u200D", "\u{1F
 function fuzzText(rand: () => number): string {
   let s = "";
   for (let i = 0, n = Math.floor(rand() * 40); i < n; i++) s += pick(rand, TEXT_UNITS);
-  if (rand() < 0.05) s += "a" + "\u0301".repeat(5000); // one cluster past the scan window
+  if (rand() < 0.05) s += `a${"\u0301".repeat(5000)}`; // one cluster past the scan window
   if (rand() < 0.03) s += "\u{1F468}\u200D".repeat(3000); // ZWJ chain past the window
   return s;
 }
@@ -471,6 +472,6 @@ test("fuzz: parseInstantMs accepts only zone-bearing stamps that round-trip to t
     const zone = /([Zz]|[+-]\d{2}:?\d{2})$/.exec(String(stamp).trim())?.[1];
     const off = zone === undefined || zone === "Z" || zone === "z" ? 0 : (zone.startsWith("-") ? -1 : 1) * (Number(zone.slice(1, 3)) * 3600000 + Number(zone.slice(-2)) * 60000);
     const wall = new Date(ms + off);
-    expect([wall.getUTCFullYear(), wall.getUTCMonth() + 1, wall.getUTCDate(), wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds()], `${where} round-trip`).toEqual([Number(m![1]), Number(m![2]), Number(m![3]), Number(m![4]), Number(m![5]), Number(m![6])]);
+    expect([wall.getUTCFullYear(), wall.getUTCMonth() + 1, wall.getUTCDate(), wall.getUTCHours(), wall.getUTCMinutes(), wall.getUTCSeconds()], `${where} round-trip`).toEqual([Number(defined(m)[1]), Number(defined(m)[2]), Number(defined(m)[3]), Number(defined(m)[4]), Number(defined(m)[5]), Number(defined(m)[6])]);
   }
 });

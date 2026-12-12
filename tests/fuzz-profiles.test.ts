@@ -46,7 +46,7 @@ function fuzzScript(rand: () => number): unknown {
   if (rand() < 0.12) return pick(rand, [42, null, true, ["x"], { x: 1 }, undefined] as const);
   let s = "";
   for (let i = 0, n = Math.floor(rand() * 4); i < n; i++) s += pick(rand, HOSTILE_SCRIPT_PARTS);
-  if (rand() < 0.35) s = "#!/bin/sh\n" + s;
+  if (rand() < 0.35) s = `#!/bin/sh\n${s}`;
   if (rand() < 0.1) s += "x".repeat(MAX_SCRIPT_BYTES); // past the cap
   return s;
 }
@@ -131,13 +131,13 @@ test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostil
         if (kind === "subdir") {
           mkdirSync(join(dir, file), { recursive: true });
         } else if (kind === "symlink-out") {
-          const outside = join(parent, `outside-${j}` + EXT);
+          const outside = join(parent, `outside-${j}${EXT}`);
           writeFileSync(outside, "#!/bin/sh\necho outside\n");
           symlinkSync(outside, join(dir, file));
         } else if (kind === "symlink-broken") {
-          symlinkSync(join(dir, "missing" + EXT), join(dir, file));
+          symlinkSync(join(dir, `missing${EXT}`), join(dir, file));
         } else if (kind === "oversized") {
-          writeFileSync(join(dir, file), "#!/bin/sh\n" + "x".repeat(MAX_SCRIPT_BYTES + 1));
+          writeFileSync(join(dir, file), `#!/bin/sh\n${"x".repeat(MAX_SCRIPT_BYTES + 1)}`);
         } else if (kind === "latin1") {
           writeFileSync(join(dir, file), new Uint8Array([0x23, 0x21, 0x2f, 0x62, 0x69, 0x6e, 0x2f, 0x73, 0x68, 0x0a, 0xe9, 0xff, 0x0a]));
         } else if (kind === "empty") {

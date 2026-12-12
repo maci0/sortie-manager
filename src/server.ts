@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
 import { MetricHistory, parseHistoryQuery } from "./history.ts";
 import { readArtifacts } from "./artifacts.ts";
@@ -475,7 +476,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // Sweep expired readings only when the map outgrows the fleet bound: a full scan on every
       // cache miss made each scrape O(fleet). Per-machine lists stay bounded by addReading's
       // keepMs filter, and release deletes a gone machine's entry, so the cap is a backstop.
-      if (readings.size > MAX_FLEET_IDS) for (const [rid, r] of readings) if (!r.length || at - r.at(-1)!.at >= RATE_KEEP_MS) readings.delete(rid);
+      if (readings.size > MAX_FLEET_IDS) for (const [rid, r] of readings) if (!r.length || at - defined(r.at(-1)).at >= RATE_KEEP_MS) readings.delete(rid);
       const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape");
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
       // The reading is stamped when the probe answered, not when its make() started: the counter was
@@ -500,7 +501,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Concurrent dashboards and machine details share only identical in-flight reads.
   const pendingProbes = new Map<string, ReturnType<typeof sshProbe>>();
   function profileProbe(id: string, script: string, paseo = false) {
-    const key = id + ":" + script;
+    const key = `${id}:${script}`;
     const hit = pendingProbes.get(key);
     if (hit) return hit;
     const request = sshProbe(id, script, paseo ? "paseo" : "probe", paseo)
@@ -567,7 +568,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       items.forEach((i, n) => {
         const labels = { machine: i.id, repo: i.repo ?? "" };
         addPage(page, `# TYPE sortie_manager_scrape_up gauge\nsortie_manager_scrape_up ${up[n]}\n`, labels);
-        if (up[n]) addPage(page, texts[n]!, labels);
+        if (up[n]) addPage(page, defined(texts[n]), labels);
       });
       body = render(page);
       fleetMemo = { texts, up, ids, repos, body };
@@ -623,7 +624,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const fontBytes = new Map<string, Uint8Array>();
   function fontFile(pathname: string): Uint8Array | null {
     const base = pathname.split("/").pop() ?? "";
-    const file = fontBaseOf(base) ?? (FONTS[pathname] ? FONTS[pathname]!.split("/").pop()! : null);
+    const file = fontBaseOf(base) ?? (FONTS[pathname] ? defined(FONTS[pathname]?.split("/").pop()) : null);
     if (!file) return null;
     const cached = fontBytes.get(file);
     if (cached) return cached;
@@ -1168,7 +1169,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // `body()` suspends is what makes the cap hold under concurrent guesses: every attempt
           // is counted before another handler can read the same below-cap length (see below).
           const cutoff = now() - LOGIN_WINDOW_MS;
-          while (loginFailures.length && loginFailures[0]! < cutoff) loginFailures.shift();
+          while (loginFailures.length && defined(loginFailures[0]) < cutoff) loginFailures.shift();
           if (loginFailures.length >= LOGIN_MAX_FAILURES) {
             reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "throttled" }, undefined, ts);
             return bad("wrong or missing token", 401);
@@ -1216,7 +1217,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, pageHtmlBytes!, "text/html; charset=utf-8", "no-cache", 6, "document"));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 6, "document"));
       }
       if (req.method === "GET" && url.pathname === "/xterm.css") {
         const no = denied(req, false);
@@ -1224,7 +1225,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
           // Unhashed URL: max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged) and changed bytes after an upgrade are never served stale. Loaders use this stable URL (web/term.ts).
-          return await guarded("page asset failed", () => assetResponse(assetCache, req, xtermCss!, "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css"));
+          return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css"));
         } catch (e) {
           // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
           return fail500("xterm.css unavailable", e, "xterm_css");
@@ -1265,7 +1266,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (novnc && req.method === "GET") {
         const no = denied(req, false);
         if (no) return no;
-        const mod = novnc[1]!;
+        const mod = defined(novnc[1]);
         let bytes = novncBytes.get(mod);
         if (!bytes) {
           const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
@@ -1674,7 +1675,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Only the collector this socket subscribed to: a release may have
           // replaced it with a fresh one a new watcher is already using.
           const c = collectors.get(d.id);
-          if (c && c.subs.has(ws)) {
+          if (c?.subs.has(ws)) {
             c.subs.delete(ws);
             if (c.subs.size === 0) {
               // Cover one 30s profile refresh. Idle streams hold a slot but perform no sampling.

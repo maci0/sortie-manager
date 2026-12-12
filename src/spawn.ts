@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
 
 /** Spawn options for a child whose process group must be killable as one unit. */
@@ -36,15 +37,15 @@ const PIPE_GRACE_MS = 1_000;
  * bytes to the lead byte and checks its expected length.
  */
 function completePrefixLen(chunk: Uint8Array, take: number): number {
-  let end = take;
+  const end = take;
   while (end > 0) {
-    const last = chunk[end - 1]!;
+    const last = defined(chunk[end - 1]);
     if (last < 0x80) return end; // ASCII: complete
     if (last >= 0xc2) return end - 1; // Lead byte at the end: its sequence is cut.
     // Continuation byte: walk back to its lead byte (bounded by the 4-byte max sequence).
     let i = end - 1;
-    while (i > 0 && (chunk[i]! & 0xc0) === 0x80 && end - i < 4) i--;
-    const b = chunk[i]!;
+    while (i > 0 && (defined(chunk[i]) & 0xc0) === 0x80 && end - i < 4) i--;
+    const b = defined(chunk[i]);
     if ((b & 0xc0) !== 0x80 && b >= 0xc2) {
       const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : 2;
       return end - i >= need ? end : i;

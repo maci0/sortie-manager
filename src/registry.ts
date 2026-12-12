@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * This process's Prometheus series for `/metrics`: RED counters, latency
  * histograms and SSH probe gauges. Bounded labels: route, status class, outcome.
@@ -81,7 +82,10 @@ export class Registry {
   }
   private hist(map: Map<string, Histogram>, key: string): Histogram {
     let h = map.get(key);
-    if (!h) map.set(key, (h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 }));
+    if (!h) {
+      h = { buckets: BUCKETS.map(() => 0), sum: 0, count: 0 };
+      map.set(key, h);
+    }
     return h;
   }
   private observe(map: Map<string, Histogram>, key: string, s: number): void {
@@ -90,7 +94,7 @@ export class Registry {
     const h = this.hist(map, key);
     h.sum += s;
     h.count++;
-    for (let i = 0; i < BUCKETS.length; i++) if (s <= BUCKETS[i]!) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
+    for (let i = 0; i < BUCKETS.length; i++) if (s <= defined(BUCKETS[i])) h.buckets[i] = (h.buckets[i] ?? 0) + 1;
   }
 
   /** Test-only: drop every series so a suite can assert exact counts from a known-empty registry. Production never calls it. */

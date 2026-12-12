@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import type { LogField, LogLevel } from "./log.ts";
 import { truncateUtf8 } from "./text.ts";
 
@@ -31,7 +32,7 @@ export class LogSearch {
   search(query: LogQuery): LogEntry[] {
     const items: LogEntry[] = [];
     for (let offset = 1; offset <= this.rows.length && items.length < RESULT_LIMIT; offset++) {
-      const row = this.rows[(this.next + CAPACITY - offset) % CAPACITY]!;
+      const row = defined(this.rows[(this.next + CAPACITY - offset) % CAPACITY]);
       if (query.level && row.level !== query.level) continue;
       if (query.rid && row.rid !== query.rid) continue;
       if (query.q && !Object.values(row).some((value) => String(value).toLowerCase().includes(query.q))) continue;

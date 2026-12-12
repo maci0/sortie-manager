@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { X509Certificate } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -115,6 +116,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   const signal = AbortSignal.timeout(8000);
   const origin = `${cfg.tls ? "https" : "http"}://127.0.0.1:${cfg.port}`;
   function clean(value: string): string {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
     const text = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
     return redact(cfg.token ? text.replaceAll(cfg.token, "[redacted]") : text);
   }
@@ -146,31 +148,31 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     if (truncated) throw Error();
     return JSON.parse(data);
   }
-  const path = "job/" + job.ID;
+  const path = `job/${job.ID}`;
   if (action === "run" || action === "stop") {
     const result = action === "run"
       ? await call<{ EvalID: string }>("jobs", "POST", JSON.stringify({ Job: job }))
       : await call<{ EvalID: string }>(path, "DELETE");
     return { evaluation: typeof result.EvalID === "string" && uuid.test(result.EvalID) ? result.EvalID : null };
   }
-  const list = await call<Allocation[] | null>(path + "/allocations");
+  const list = await call<Allocation[] | null>(`${path}/allocations`);
   if (action !== "status") {
     const allocation = list?.find(a => a.ID === action.allocation);
     if (!allocation?.TaskStates || !Object.hasOwn(allocation.TaskStates, action.task)) return null;
     const query = new URLSearchParams({ task: action.task, type: action.stream, origin: "start", plain: "true", follow: "false" });
-    const { data, truncated } = await read("client/fs/logs/" + action.allocation + "?" + query, logLimit);
+    const { data, truncated } = await read(`client/fs/logs/${action.allocation}?${query}`, logLimit);
     const redacted = clean(data);
     const text = truncateUtf8(redacted, logLimit);
     return { text, truncated: truncated || text !== redacted };
   }
-  const evaluations = call<Evaluation[] | null>(path + "/evaluations").catch(() => undefined);
+  const evaluations = call<Evaluation[] | null>(`${path}/evaluations`).catch(() => undefined);
   const rows = (list ?? []).filter(a => typeof a.ID === "string" && uuid.test(a.ID))
     .sort((a, b) => b.CreateIndex - a.CreateIndex).slice(0, 32);
   const nodes = new Map<string, Promise<string | null>>();
   function sessionFor(node: string) {
     let result = nodes.get(node);
     if (!result) {
-      result = call<{ Meta?: Record<string, unknown> }>("node/" + node).then(n => {
+      result = call<{ Meta?: Record<string, unknown> }>(`node/${node}`).then(n => {
         const id = n.Meta?.sortie_session_id;
         return typeof id === "string" && SESSION_ID.test(id) && sessions.has(id) ? id : null;
       }).catch(() => null);
@@ -179,10 +181,10 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     return result;
   }
   const allocations = await bounded(rows.length, 4, async i => {
-    const a = rows[i]!;
+    const a = defined(rows[i]);
     const node = typeof a.NodeID === "string" && uuid.test(a.NodeID) ? a.NodeID : null;
     const [stats, session] = await Promise.all([
-      a.ClientStatus === "running" ? call<Stats>("client/allocation/" + a.ID + "/stats").catch(() => null) : null,
+      a.ClientStatus === "running" ? call<Stats>(`client/allocation/${a.ID}/stats`).catch(() => null) : null,
       node && sessions.size ? sessionFor(node) : null,
     ]);
     const usage = stats?.ResourceUsage;

@@ -55,7 +55,7 @@ export function mountNomad(
     logText.textContent = "Loading…";
     const query = new URLSearchParams({ job: select.value, allocation, task: name, stream: stream.value });
     try {
-      const r = await api<{ text: string; truncated: boolean }>("nomad?" + query);
+      const r = await api<{ text: string; truncated: boolean }>(`nomad?${query}`);
       if (request === logRequest && dialog.open) logText.textContent =
         (r.text || "No complete log output available.") + (r.truncated ? "\n[Output truncated]" : "");
     } catch (e) {
@@ -71,12 +71,12 @@ export function mountNomad(
       if (action) {
         if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) return;
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", body: JSON.stringify({ job, action }) });
-        status.textContent = "Accepted · " + (r.evaluation ?? job);
+        status.textContent = `Accepted · ${r.evaluation ?? job}`;
       }
       type Row = { id: string; node: string | null; session: string | null; tasks: string[]; state: string; reason: string; cpu: number | null; rss: number | null };
       type Count = { reason: string; count: number | null };
       type Scheduling = { reason: string; failures: { group: string; exhausted: number | null; constraints: Count[]; resources: Count[] }[] };
-      const r = await api<{ allocations: Row[]; total: number; scheduling: Scheduling | null }>("nomad?job=" + encodeURIComponent(job));
+      const r = await api<{ allocations: Row[]; total: number; scheduling: Scheduling | null }>(`nomad?job=${encodeURIComponent(job)}`);
       if (!dialog.open) return;
       rows.textContent = [
         r.scheduling?.reason || (r.scheduling ? "" : "Scheduling details unavailable"),
@@ -87,12 +87,12 @@ export function mountNomad(
         ].join(" · ")),
         `Latest ${r.allocations.length} of ${r.total} allocations`,
         ...r.allocations.map(a => [
-          a.id.slice(0, 8), a.node ? "Node " + a.node.slice(0, 8) : "Unplaced", a.session ? "Session " + a.session : "",
-          a.state, a.cpu === null ? "" : a.cpu.toFixed(1) + "% CPU",
-          a.rss === null ? "" : (a.rss / 1048576).toFixed(1) + " MiB RSS", a.reason,
+          a.id.slice(0, 8), a.node ? `Node ${a.node.slice(0, 8)}` : "Unplaced", a.session ? `Session ${a.session}` : "",
+          a.state, a.cpu === null ? "" : `${a.cpu.toFixed(1)}% CPU`,
+          a.rss === null ? "" : `${(a.rss / 1048576).toFixed(1)} MiB RSS`, a.reason,
         ].filter(Boolean).join(" · ")),
       ].filter(Boolean).join("\n");
-      const choices: [string, string][] = r.allocations.flatMap(a => a.tasks.map(t => [a.id + "/" + t, a.id.slice(0, 8) + " · " + t]));
+      const choices: [string, string][] = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${a.id.slice(0, 8)} · ${t}`]));
       const previous = task.value;
       fillSelect(task, choices, previous);
       if (previous && previous !== task.value) { logRequest++; logText.textContent = ""; }

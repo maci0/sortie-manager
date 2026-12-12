@@ -51,8 +51,8 @@ function fuzzPlanted(rand: () => number): string {
     `curl -uadmin:${s} https://x/`,
     `curl --user admin:${s} https://x/`,
     `curl --user=admin:${s} https://x/`,
-    "${bare}",
-  ] as const).replace("${bare}", pick(rand, ["ghp_" + "A".repeat(36), "sk-" + "B".repeat(40), "sk-proj-" + "C".repeat(40), "AKIA" + "F".repeat(16), "-----BEGIN RSA PRIVATE KEY-----"] as const));
+    `\${bare}`,
+  ] as const).replace(`\${bare}`, pick(rand, [`ghp_${"A".repeat(36)}`, `sk-${"B".repeat(40)}`, `sk-proj-${"C".repeat(40)}`, `AKIA${"F".repeat(16)}`, "-----BEGIN RSA PRIVATE KEY-----"] as const));
 }
 
 /** Ordinary remote text with no credential shape: redaction must be the identity. */
@@ -76,7 +76,7 @@ function fuzzSoup(rand: () => number): { text: string; shaped: boolean } {
   const pieces: string[] = [];
   for (let i = 0, n = Math.floor(rand() * 12); i < n; i++) pieces.push(pick(rand, WORD_PIECES));
   if (rand() < 0.25) pieces.push("a-token-".repeat(Math.floor(rand() * 40)));
-  if (rand() < 0.2) pieces.push("--token" + "-".repeat(Math.floor(rand() * 300)));
+  if (rand() < 0.2) pieces.push(`--token${"-".repeat(Math.floor(rand() * 300))}`);
   const sep = pick(rand, [" ", "", " ", "\n"] as const);
   if (rand() < 0.15) {
     pieces.push(pick(rand, [`--token ${SECRET}`, `TOKEN=${SECRET}`, `password: ${SECRET}`] as const));

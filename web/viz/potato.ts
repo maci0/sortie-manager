@@ -1,3 +1,4 @@
+import { defined } from "../../defined.ts";
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
 import { COLORS, LAMP_COLOR, chartScale, dotRadius, routeCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
@@ -86,7 +87,7 @@ export class PotatoTopology implements TopologyView {
     for (const [name, b] of L.backends) {
       const ms = L.groups.get(name) ?? [];
       // In packed grids only the first dot in each row needs a connector.
-      const firstX = ms.length ? L.machines.get(ms[0]!.id)?.x : undefined;
+      const firstX = ms.length ? L.machines.get(defined(ms[0]).id)?.x : undefined;
       for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
@@ -202,15 +203,15 @@ export class PotatoScope implements ScopeView {
         // GPU scope flushes a lone run to a disc. Per run, not per array: pad() front-pads a
         // fresh stream with nulls, so judging by the whole array length lost the first dot.
         for (let j = 0; j < n; j++) {
-          const v = s.values[j]!;
-          if (v === null || !Number.isFinite(v)) continue;
+          const v = s.values[j];
+          if (v == null || !Number.isFinite(v)) continue;
           const prev = j > 0 ? s.values[j - 1] : null;
           const next = j + 1 < n ? s.values[j + 1] : null;
           if ((prev === null || prev === undefined || !Number.isFinite(prev)) && (next === null || next === undefined || !Number.isFinite(next))) {
             ctx.fillStyle = s.color;
             ctx.globalAlpha = 1;
             ctx.beginPath();
-            ctx.arc(x0 + cw * xs[j]!, yBase - ch * (Math.min(Math.max(v, 0), scale) / scale), 2.5, 0, TAU);
+            ctx.arc(x0 + cw * defined(xs[j]), yBase - ch * (Math.min(Math.max(v, 0), scale) / scale), 2.5, 0, TAU);
             ctx.fill();
           }
         }
@@ -224,12 +225,12 @@ export class PotatoScope implements ScopeView {
         // Plain index loop, not forEach: no per-sample closure call in the scope's per-sample loop.
         // x/y expressions stay verbatim; only the frame-constant chart.max load is hoisted.
         for (let j = 0; j < n; j++) {
-          const v = s.values[j]!;
-          if (v === null || !Number.isFinite(v)) {
+          const v = s.values[j];
+          if (v == null || !Number.isFinite(v)) {
             pen = false; // a gap stays a gap; a non-finite sample would put the pen at NaN and vanish the rest of the stroke
             continue;
           }
-          const x = x0 + cw * xs[j]!;
+          const x = x0 + cw * defined(xs[j]);
           const y = yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax);
           if (pen) ctx.lineTo(x, y);
           else ctx.moveTo(x, y);

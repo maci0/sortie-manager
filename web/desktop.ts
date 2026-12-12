@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /** A machine's desktop: noVNC speaking RFB to `/ws/desktop`, which the server pipes to the machine's VNC server. */
 import type { RFB } from "./novnc.d.ts";
 import { COLORS } from "./viz/model.ts";
@@ -45,7 +46,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   const setToolsEnabled = (on: boolean) => {
     for (const b of tools) {
       b.disabled = !on;
-      b.title = on ? b.dataset.title! : "Connect the desktop first, then use this tool";
+      b.title = on ? defined(b.dataset.title) : "Connect the desktop first, then use this tool";
     }
   };
   const tool = (label: string, title: string, run: (client: RFB) => void, needsClient = true) => {

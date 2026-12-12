@@ -71,7 +71,7 @@ function existing(name: string, path: string | undefined, kind: "dir" | "file"):
   // the input spelling opens as given.
   let denied: unknown;
   for (const candidate of [path, path.normalize("NFC"), path.normalize("NFD")]) {
-    let st;
+    let st: import("node:fs").Stats;
     try {
       st = statSync(candidate);
     } catch (e) {
@@ -193,7 +193,7 @@ export function termArgv(kind: string, id: string, mode: string | null): string[
     case "shell":
       return SESSION_ID.test(id) ? ["ssh", id, "--"] : null;
     case "session-shell":
-      return SESSION_ID.test(id) ? ["ssh", id, "--", 'cd "$HOME/.sortie/' + id + '" && exec "${SHELL:-sh}" -l'] : null;
+      return SESSION_ID.test(id) ? ["ssh", id, "--", `cd "$HOME/.sortie/${id}" && exec "\${SHELL:-sh}" -l`] : null;
     case "components":
       // Only check and update exist (the HTTP twin at `POST .../components` refuses the rest):
       // any other mode would silently run an update.

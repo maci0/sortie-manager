@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
   <form method="dialog">
     <div class="map-head"><h2 id="artifact-title">Session artifacts</h2><button>Close</button></div>
@@ -18,18 +19,18 @@ type Preview = { text: string; truncated: boolean };
 
 export function openArtifacts(id: string): void {
   if (!document.getElementById("artifacts")) document.body.insertAdjacentHTML("beforeend", markup);
-  const dialog = document.querySelector<HTMLDialogElement>("#artifacts")!;
+  const dialog = defined(document.querySelector<HTMLDialogElement>("#artifacts"));
   if (dialog.open) return;
-  const files = dialog.querySelector<HTMLSelectElement>("#artifact-file")!;
-  const preview = dialog.querySelector<HTMLElement>("#artifact-preview")!;
-  const status = dialog.querySelector<HTMLElement>("#artifact-status")!;
-  const show = dialog.querySelector<HTMLButtonElement>("#artifact-read")!;
-  const download = dialog.querySelector<HTMLButtonElement>("#artifact-download")!;
+  const files = defined(dialog.querySelector<HTMLSelectElement>("#artifact-file"));
+  const preview = defined(dialog.querySelector<HTMLElement>("#artifact-preview"));
+  const status = defined(dialog.querySelector<HTMLElement>("#artifact-status"));
+  const show = defined(dialog.querySelector<HTMLButtonElement>("#artifact-read"));
+  const download = defined(dialog.querySelector<HTMLButtonElement>("#artifact-download"));
   const closed = new AbortController();
   let busy = false;
 
   const controls = () => {
-    preview.parentElement!.hidden = !preview.textContent;
+    defined(preview.parentElement).hidden = !preview.textContent;
     files.disabled = busy || files.length === 0;
     show.disabled = download.disabled = files.disabled;
   };
@@ -82,7 +83,7 @@ export function openArtifacts(id: string): void {
       if (!closed.signal.aborted) controls();
     }
   }
-  dialog.querySelector<HTMLElement>("#artifact-session")!.textContent = id;
+  defined(dialog.querySelector<HTMLElement>("#artifact-session")).textContent = id;
   files.replaceChildren();
   preview.textContent = "";
   files.onchange = () => { preview.textContent = ""; status.textContent = ""; controls(); };

@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -88,12 +89,12 @@ test("Collector streams parsed info and metrics to subscribers and stops without
     const deadline = Date.now() + 5_000;
     while (sent.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(sent).toHaveLength(2);
-    const first = JSON.parse(sent[0]!) as { t: string; info: { hostname: string; cpus: number } };
+    const first = JSON.parse(defined(sent[0])) as { t: string; info: { hostname: string; cpus: number } };
     expect(first.t).toBe("info");
     expect(first.info.hostname).toBe("vm-1");
     expect(first.info.cpus).toBe(1);
     expect(c.info?.hostname).toBe("vm-1");
-    const second = JSON.parse(sent[1]!) as { t: string; m: { load: unknown } };
+    const second = JSON.parse(defined(sent[1])) as { t: string; m: { load: unknown } };
     expect(second.t).toBe("m");
     expect(c.last).not.toBeNull();
   } finally {
@@ -183,7 +184,7 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
 
 test("production stall bound exceeds the sample period at every config interval", () => {
   // Fixed 60s raced the second sample at intervalS=60 (config max).
-  for (const s of [1, 2, 30, 60]) expect(stallMsFor(s), "interval " + s).toBeGreaterThan(s * 1000);
+  for (const s of [1, 2, 30, 60]) expect(stallMsFor(s), `interval ${s}`).toBeGreaterThan(s * 1000);
   expect(stallMsFor(2)).toBe(60_000);
   expect(stallMsFor(60)).toBe(150_000);
 });
@@ -207,7 +208,7 @@ test("Collector kills a stream that stalls without samples and reports down", as
     const deadline = Date.now() + 5_000;
     while (!sent.some((s) => s.includes("stalled")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(sent.some((s) => s.includes("stalled"))).toBe(true);
-    const down = JSON.parse(sent.find((s) => s.includes("stalled"))!) as { t: string; message: string };
+    const down = JSON.parse(defined(sent.find((s) => s.includes("stalled")))) as { t: string; message: string };
     expect(down.t).toBe("down");
     expect(down.message).toContain("stalled");
     // The watchdog kill settles the exited path, which detaches the dead proc.
@@ -258,7 +259,7 @@ test("Collector does not resurrect state from the next frame of a chunk whose se
   const payload = join(dir, "payload");
   writeFileSync(payload, ["@@info","@@ostype","Linux","@@osrelease","6.12","@@arch","x86_64","@@hostname","vm-1","@@cpuinfo","processor\t: 0","@@os-release",'PRETTY_NAME="Ubuntu 24.04"',"@@smaps","KernelPageSize:        4 kB","@@end","@@uptime","100.00 9000.00","@@loadavg","1.00 1.00 1.00 1/1 1","@@end",""].join("\n"));
   const fake = join(dir, "fake-sortie");
-  writeFileSync(fake, "#!/bin/sh\ncat " + payload + "\nsleep 60\n", { mode: 0o755 });
+  writeFileSync(fake, `#!/bin/sh\ncat ${payload}\nsleep 60\n`, { mode: 0o755 });
   chmodSync(fake, 0o755);
   const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
   let closes = 0;
@@ -371,7 +372,7 @@ test("repeat telemetry deaths log at debug after the first warn (flapping stream
         if (ended >= n) return;
         await new Promise((r) => setTimeout(r, 10));
       }
-      throw new Error("timeout waiting for telemetry stream ended x" + n);
+      throw new Error(`timeout waiting for telemetry stream ended x${n}`);
     };
     await waitEnded(1);
     c.start();

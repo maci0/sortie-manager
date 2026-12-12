@@ -13,7 +13,7 @@ test("artifact browsing is authenticated, scoped to one session and bounded", as
   const secret = join(home, ".sortie", id, "env");
   mkdirSync(join(root, "nested"), { recursive: true });
   writeFileSync(secret, "private");
-  writeFileSync(join(root, name), "TOKEN=hidden\n" + "x".repeat(32768));
+  writeFileSync(join(root, name), `TOKEN=hidden\n${"x".repeat(32768)}`);
   writeFileSync(join(root, "blob"), new Uint8Array([0, 255, 2]));
   writeFileSync(join(root, "large"), "");
   truncateSync(join(root, "large"), 4 * 1024 * 1024 + 1);
@@ -32,7 +32,7 @@ process.exit(await child.exited);
     { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
   const base = `http://127.0.0.1:${server.port}/api/sessions/${id}/artifacts`;
   function get(mode: string, path?: string) {
-    return fetch(base + "?" + new URLSearchParams({ mode, ...(path ? { path } : {}) }),
+    return fetch(`${base}?${new URLSearchParams({ mode, ...(path ? { path } : {}) })}`,
       { headers: { cookie: "sortie_manager=test-token" } });
   }
   try {

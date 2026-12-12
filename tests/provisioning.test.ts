@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { launchCopy } from "../src/copies.ts";
 import { Provisioning } from "../src/provisioning.ts";
@@ -9,7 +10,7 @@ import { join } from "node:path";
 
 test("queue shares slots with terminals, deduplicates, and cancels only queued copies", async () => {
   const queue = new Provisioning(2);
-  const terminal = queue.terminalSlot()!;
+  const terminal = defined(queue.terminalSlot());
   const gate = Promise.withResolvers<void>();
   const ran: number[] = [];
   const run = async (i: number) => {
@@ -75,7 +76,7 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
   const cfg = { ...loadConfig({}), port: 0, profilesDir: dir, sortie };
   const server = startServer(cfg, { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
   const origin = `http://127.0.0.1:${server.port}`;
-  const url = origin + "/api/provisioning";
+  const url = `${origin}/api/provisioning`;
   const headers = { origin, cookie: "sortie_manager=test-token", "idempotency-key": "provisioning-test" };
   const post = () => fetch(url, { method: "POST", headers, body: JSON.stringify({ spec: { dir, profile: "shell" }, count: 5 }) });
   try {
@@ -84,8 +85,8 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
     expect(response.status).toBe(202);
     const { id } = await response.json() as { id: string };
     expect(await (await post()).json()).toEqual({ id });
-    expect((await fetch(url + "/" + id, { method: "DELETE", headers: { ...headers, origin: "http://example.invalid" } })).status).toBe(403);
-    expect((await fetch(url + "/" + id, { method: "DELETE", headers })).status).toBe(200);
+    expect((await fetch(`${url}/${id}`, { method: "DELETE", headers: { ...headers, origin: "http://example.invalid" } })).status).toBe(403);
+    expect((await fetch(`${url}/${id}`, { method: "DELETE", headers })).status).toBe(200);
     const { jobs } = await (await fetch(url, { headers })).json() as { jobs: { copies: { state: string }[] }[] };
     expect(jobs[0]?.copies.map((copy) => copy.state)).toEqual(["running", "running", "running", "running", "cancelled"]);
   } finally {

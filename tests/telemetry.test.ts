@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { splitFrames } from "../src/frames.ts";
 import { parseSample, toMetrics } from "../src/stats.ts";
@@ -30,7 +31,7 @@ test("history preserves zero, excludes missing readings and marks observation ga
 
 test("GB10 keeps utilization and temperature when VRAM is unavailable", () => {
   const [frame] = splitFrames("@@uptime\n10 10\n@@loadavg\n0 0 0 1/1\n@@gpu\n0, [N/A], [N/A], 50\n@@end\n").frames;
-  const metrics = toMetrics(parseSample(frame!, null, null)!, null);
+  const metrics = toMetrics(defined(parseSample(defined(frame), null, null)), null);
   expect(metrics).toMatchObject({
     gpuPct: 0, gpuMemoryUsedMiB: null, gpuMemoryTotalMiB: null, gpuTemperatureC: 50,
   });

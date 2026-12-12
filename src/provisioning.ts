@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { SESSION_ID } from "./session.ts";
 import type { SortieResult } from "./sortie.ts";
 
@@ -99,7 +100,7 @@ export class Provisioning {
     if (job.settled !== undefined || job.copies.some((copy) => !copy.result)) return;
     job.settled = performance.now();
     delete job.run;
-    job.resolve(job.copies.map((copy) => copy.result!));
+    job.resolve(job.copies.map((copy) => defined(copy.result)));
   }
 
   private pump(): void {
@@ -110,7 +111,7 @@ export class Provisioning {
         if (copy.state !== "queued") continue;
         copy.state = "running";
         this.active++;
-        void Promise.resolve().then(() => job.run!(index, this.controller.signal)).catch(() =>
+        void Promise.resolve().then(() => defined(job.run)(index, this.controller.signal)).catch(() =>
           failure("internal", "Provisioning worker failed")
         ).then((result) => {
           copy.result = result;

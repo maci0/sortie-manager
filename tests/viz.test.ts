@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { advancePhase, chartScale, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
@@ -37,14 +38,14 @@ test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
   const calls = [...src.matchAll(/smoothstep\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,/g)];
   expect(calls.length).toBe(3); // pulse head/tail, trace edge; a fourth must be checked here too
   for (const m of calls) {
-    expect(Number(m[1])).toBeLessThan(Number(m[2])!);
+    expect(Number(m[1])).toBeLessThan(defined(Number(m[2])));
   }
 });
 
 test("viz COLORS and lamp colours agree with the CSS custom properties they mirror", () => {
   const css = readFileSync("web/style.css", "utf8");
   const vars = new Map<string, string>();
-  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) vars.set(m[1]!, m[2]!.toLowerCase());
+  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) vars.set(defined(m[1]), defined(m[2]).toLowerCase());
   const pairs: [string, string][] = [
     ["--night", COLORS.night],
     ["--panel", COLORS.panel],
@@ -129,7 +130,7 @@ test("both scope paths guard zero-size hosts, bad maxima and non-finite samples"
 test("GPU canvas is opaque, discs and ribbons are double-sided, labels sweep the layer", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("alpha: false");
-  expect(gpu).toContain("setClearColor(`#${COLORS.night.slice(1)}`, 1)");
+  expect(gpu).toContain(`setClearColor(\`#\${COLORS.night.slice(1)}\`, 1)`);
   expect(gpu).toContain("DoubleSide");
   expect(gpu).toContain("replaceChildren()");
 });
@@ -157,7 +158,7 @@ test("both scope paths dot a lone finite run, not only a lone-sample series", ()
   // Potato dots the same run: a fresh stream is null-padded to 30 samples, so a whole-array
   // length check lost the first real sample's dot (and placed a sole dot at the right edge
   // instead of its warped x).
-  expect(potato).toContain("ctx.arc(x0 + cw * xs[j]!");
+  expect(potato).toContain("ctx.arc(x0 + cw * defined(xs[j])");
   expect(potato).not.toContain("n === 1 ? s.values[0]");
 });
 
@@ -177,7 +178,7 @@ test("the GPU scope lone-sample dot sits on its sample and draws at full brightn
   expect(gpu).not.toContain("m.position.set(p.x, -p.y, 0)");
   // A circle's centre uv.x is 0.5, which the ribbon material reads as half-age: the dot variant pins age to newest.
   expect(gpu).toContain("traceMaterial(s.color, true)");
-  expect(gpu).toContain("dot ? `${hex} dot` : hex");
+  expect(gpu).toContain(`dot ? \`\${hex} dot\` : hex`);
   expect(gpu).toContain("const age = dot ? float(1) : uv().x;");
 });
 

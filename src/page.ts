@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Building the browser page (`buildPage`): Bun bundling of `web/`, content-hash chunk renaming,
  * font pinning. Extracted from `src/server.ts` beside `src/assets.ts` (serving those bytes):
@@ -102,7 +103,7 @@ export async function buildPage(): Promise<BuiltPage> {
   const names = new Map<string, string>([["index.html", "index.html"]]);
   for (const name of raw.keys()) {
     if (name === "index.html") continue;
-    names.set(name, `chunk-${hash8(canonical(raw.get(name)!))}.${name.split(".").pop()}`);
+    names.set(name, `chunk-${hash8(canonical(defined(raw.get(name))))}.${name.split(".").pop()}`);
   }
   if (new Set(names.values()).size !== names.size) throw new Error("page build produced colliding chunk names");
   // Font outputs rename to `chunk-<hash>.woff2` like every chunk, but the handler serves
@@ -137,10 +138,10 @@ export async function buildPage(): Promise<BuiltPage> {
   const rewrite = (text: string): string => {
     let t = text;
     // Longest names first, so a shorter name can never be a prefix the split eats first.
-    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length)) t = t.split(name).join(names.get(name)!);
+    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length)) t = t.split(name).join(defined(names.get(name)));
     for (const name of raw.keys()) {
       const from = bareHash(name);
-      const to = names.get(name) === name ? undefined : bareHash(names.get(name)!);
+      const to = names.get(name) === name ? undefined : bareHash(defined(names.get(name)));
       if (from && to && from !== to) t = t.split(`"${from}"`).join(`"${to}"`);
     }
     return t;
@@ -150,12 +151,12 @@ export async function buildPage(): Promise<BuiltPage> {
     if (name === "index.html") continue;
     // Fonts are served from the pinned files by fontFile, never as chunk bytes (their
     // raw text() is a lossy UTF-8 decode of binary, not the font bytes).
-    if (fontCanonical.has(names.get(name)!)) continue;
-    assets.set(names.get(name)!, new TextEncoder().encode(rewrite(raw.get(name)!)));
+    if (fontCanonical.has(defined(names.get(name)))) continue;
+    assets.set(defined(names.get(name)), new TextEncoder().encode(rewrite(defined(raw.get(name)))));
   }
   // Point each hashed font preload at its canonical /fonts/<file> URL: replace the
   // renamed chunk-<hash>.woff2 with fonts/<file>, so pageHtml makes it absolute.
-  let html = rewrite(raw.get("index.html")!).replace(/<!-- biome-ignore [^>]*-->/g, "");
+  let html = rewrite(defined(raw.get("index.html"))).replace(/<!-- biome-ignore [^>]*-->/g, "");
   for (const [renamed, file] of fontCanonical) html = html.split(renamed).join(`fonts/${file}`);
   // Fonts are also emitted as byte-exact assets (not in `raw`/`names`); a size miss
   // after a fontsource bump must fail the build, like the CSS inline check above.

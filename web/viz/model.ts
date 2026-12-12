@@ -1,3 +1,4 @@
+import { defined } from "../../defined.ts";
 /** Shared by the GPU (three.js) and potato (Canvas 2D) renderers, so both draw the same picture. */
 
 export type Lamp = "running" | "caution" | "failed" | "idle";
@@ -133,7 +134,7 @@ export function layout(g: Graph, w: number, h: number): Layout {
   const byBackend = groupByBackend(g.machines);
   const names = [...byBackend.keys()].sort();
   const ordered = names.map((n) => byBackend.get(n) ?? []);
-  const groups = new Map<string, MachineNode[]>(names.map((n, i) => [n, ordered[i]!]));
+  const groups = new Map<string, MachineNode[]>(names.map((n, i) => [n, defined(ordered[i])]));
   const count = g.machines.length;
   const x0 = w < 560 ? 24 : PAD_LEFT_PX;
   const local = { x: x0, y: h / 2 };
@@ -149,16 +150,16 @@ export function layout(g: Graph, w: number, h: number): Layout {
     // The sum adds the same y values in the same group order as before: bit-identical.
     let k = 0;
     for (let n = 0; n < ordered.length; n++) {
-      const ms = ordered[n]!;
+      const ms = defined(ordered[n]);
       let sum = 0;
       for (let j = 0; j < ms.length; j++) {
-        const m = ms[j]!;
+        const m = defined(ms[j]);
         const y = top + k * row;
         machines.set(m.id, { x: x1, y });
         sum += y;
         k++;
       }
-      backends.set(names[n]!, { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
+      backends.set(defined(names[n]), { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
     }
     return { local, backends, machines, cell: null, groups };
   }
@@ -180,7 +181,7 @@ export function layout(g: Graph, w: number, h: number): Layout {
     cols = Math.max(1, Math.floor(gw / cell));
     height = gaps;
     for (let n = 0; n < ordered.length; n++) {
-      const b = Math.max(minBlock, Math.ceil(lengths[n]! / cols) * cell);
+      const b = Math.max(minBlock, Math.ceil(defined(lengths[n]) / cols) * cell);
       blocks[n] = b;
       height += b;
     }
@@ -192,19 +193,19 @@ export function layout(g: Graph, w: number, h: number): Layout {
   // `Math.floor(k / cols)` did, so every placed coordinate is bit-identical.
   const halfCell = cell / 2;
   for (let n = 0; n < ordered.length; n++) {
-    const ms = ordered[n]!;
-    const b = blocks[n]!;
-    const top = y + (b - Math.ceil(lengths[n]! / cols) * cell) / 2; // centre dots in short blocks
+    const ms = defined(ordered[n]);
+    const b = defined(blocks[n]);
+    const top = y + (b - Math.ceil(defined(lengths[n]) / cols) * cell) / 2; // centre dots in short blocks
     let col = 0;
     let rowOff = 0;
     for (let k = 0; k < ms.length; k++) {
-      machines.set(ms[k]!.id, { x: gx + col * cell + halfCell, y: top + rowOff + halfCell });
+      machines.set(defined(ms[k]).id, { x: gx + col * cell + halfCell, y: top + rowOff + halfCell });
       if (++col === cols) {
         col = 0;
         rowOff += cell;
       }
     }
-    backends.set(names[n]!, { x: gx - GRID_HUB_GAP_PX, y: y + b / 2 });
+    backends.set(defined(names[n]), { x: gx - GRID_HUB_GAP_PX, y: y + b / 2 });
     y += b + GROUP_GAP_PX;
   }
   return { local, backends, machines, cell, groups };
@@ -227,9 +228,9 @@ export function hubCaption(backend: string, machines: number): string {
 /** Compact labels keep the running count on screen when the transport cannot fit. */
 export function routeCaption(name: string, nodes: MachineNode[], width: number): string {
   const running = nodes.filter(m => m.lamp === "running").length;
-  const count = running + "/" + nodes.length;
-  const full = name + " · " + hubCaption(name, running) + "/" + nodes.length + " running";
-  return full.length * 8 <= width ? full : count + " · " + name;
+  const count = `${running}/${nodes.length}`;
+  const full = `${name} · ${hubCaption(name, running)}/${nodes.length} running`;
+  return full.length * 8 <= width ? full : `${count} · ${name}`;
 }
 
 const PICK_HALF_ROW_PX = 14;

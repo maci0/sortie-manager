@@ -30,7 +30,7 @@ export function mountPaseo(
 
   async function changePaseoForward(start: boolean) {
     const i = current();
-    if (!i || i.profile !== "paseo" || (start && i.machine !== "running") || paseoPending.has(i.id)) return;
+    if (i?.profile !== "paseo" || (start && i.machine !== "running") || paseoPending.has(i.id)) return;
     const input = $<HTMLInputElement>("paseo-port");
     if (start && !input.reportValidity()) return;
     paseoPending.add(i.id);

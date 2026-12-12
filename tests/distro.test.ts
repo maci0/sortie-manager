@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { afterAll, expect, test } from "bun:test";
 import { distroIcon } from "../web/distro.ts";
 
@@ -41,10 +42,10 @@ function mark(os: string): { svg: FakeEl; path: FakeEl } {
   expect(svg.attrs.class).toBe("distro");
   expect(svg.attrs["aria-hidden"]).toBe("true");
   expect(svg.children).toHaveLength(1);
-  const path = svg.children[0]!;
+  const path = defined(svg.children[0]);
   expect(path.tag).toBe("path");
   expect(path.attrs.fill).toBe("var(--dim)");
-  expect(path.attrs.d!.length).toBeGreaterThan(20);
+  expect(defined(path.attrs.d).length).toBeGreaterThan(20);
   return { svg, path };
 }
 
@@ -75,9 +76,9 @@ test("distroIcon gives each known OS its own mark, openSUSE before SUSE, Linux a
   const byMark = new Map<string, string[]>();
   for (const [os, want] of named) {
     const { path } = mark(os);
-    const got = byMark.get(path.attrs.d!) ?? [];
+    const got = byMark.get(defined(path.attrs.d)) ?? [];
     got.push(`${want}:${os}`);
-    byMark.set(path.attrs.d!, got);
+    byMark.set(defined(path.attrs.d), got);
   }
   // Each OS must land on its own want-group's mark, never another family's:
   // grouping by the received mark and asking whether the OS's own entry is in
@@ -86,7 +87,7 @@ test("distroIcon gives each known OS its own mark, openSUSE before SUSE, Linux a
   // want-group's first member received — a collapse then mismatches.
   const wantMark = new Map<string, string>();
   for (const [path, hits] of byMark) {
-    for (const h of hits) wantMark.set(h.split(":")[0]!, path);
+    for (const h of hits) wantMark.set(defined(h.split(":")[0]), path);
   }
   for (const [os, want] of named) {
     expect(mark(os).path.attrs.d, os).toBe(wantMark.get(want));

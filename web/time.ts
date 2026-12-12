@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Strict parsing of instants from sortie and gauntlet journals.
  *
@@ -77,7 +78,7 @@ export function parseInstantMs(s: unknown): number | null {
   if (offMs === null) return null;
   // Reject rollovers explicitly (Feb 30, hour 24), as the old round-trip through two Dates did.
   if (mo < 1 || mo > 12 || h > 23 || mi > 59 || sec > 59) return null;
-  if (d < 1 || d > (mo === 2 && isLeapYear(y) ? 29 : MONTH_DAYS[mo - 1]!)) return null;
+  if (d < 1 || d > (mo === 2 && isLeapYear(y) ? 29 : defined(MONTH_DAYS[mo - 1]))) return null;
   // Sub-second digits beyond milliseconds truncate, as every JS Date does.
   const fracMs = frac ? Number(frac.slice(0, 3).padEnd(3, "0")) : 0;
   const wallMs = daysFromCivil(y, mo, d) * 86_400_000 + h * 3_600_000 + mi * 60_000 + sec * 1000 + fracMs;

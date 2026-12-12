@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import { logQuery, LogSearch } from "../src/log-search.ts";
@@ -10,9 +11,9 @@ const id = "20261211-122115";
 test("structured log search caps storage and results and combines case-insensitive text with exact fields", () => {
   const search = new LogSearch();
   for (let i = 0; i < 1025; i++) search.append({ ts: "", level: "warn", msg: "Review failed", rid: String(i) });
-  expect(search.search(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=0"))!)).toEqual([]);
-  expect(search.search(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=1"))!)).toMatchObject([{ rid: "1" }]);
-  const latest = search.search(logQuery(new URLSearchParams())!);
+  expect(search.search(defined(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=0"))))).toEqual([]);
+  expect(search.search(defined(logQuery(new URLSearchParams("q=REVIEW&level=warn&rid=1"))))).toMatchObject([{ rid: "1" }]);
+  const latest = search.search(defined(logQuery(new URLSearchParams())));
   expect(latest).toHaveLength(100);
   expect(latest[0]?.rid).toBe("1024");
   expect(logQuery(new URLSearchParams("level=WRONG"))).toBeNull();
@@ -32,8 +33,8 @@ test("the cockpit can pivot from a fixture timeline read to its request log", as
   const base = `http://127.0.0.1:${server.port}`;
   const cookie = "sortie_manager=fixture";
   try {
-    expect((await fetch(base + "/api/sessions/" + id + "/timeline")).status).toBe(401);
-    const timeline = await fetch(base + "/api/sessions/" + id + "/timeline", {
+    expect((await fetch(`${base}/api/sessions/${id}/timeline`)).status).toBe(401);
+    const timeline = await fetch(`${base}/api/sessions/${id}/timeline`, {
       headers: { cookie, "x-request-id": "history-fixture" },
     });
     expect(timeline.status).toBe(200);
@@ -41,8 +42,8 @@ test("the cockpit can pivot from a fixture timeline read to its request log", as
       { time: "2026-12-11T12:21:15Z", action: "started", exit_code: null },
       { time: "2026-12-11T12:22:45Z", action: "exited", exit_code: 7 },
     ] });
-    expect((await fetch(base + "/api/logs")).status).toBe(401);
-    const logs = await fetch(base + "/api/logs?rid=history-fixture&level=info&q=timeline", { headers: { cookie } });
+    expect((await fetch(`${base}/api/logs`)).status).toBe(401);
+    const logs = await fetch(`${base}/api/logs?rid=history-fixture&level=info&q=timeline`, { headers: { cookie } });
     expect(logs.status).toBe(200);
     expect(await logs.json()).toMatchObject({ items: [{ rid: "history-fixture", route: "/api/sessions/:id/timeline", status: 200 }] });
   } finally {

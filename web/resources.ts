@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { natural } from "./dashboard.ts";
 
 const markup = `<dialog id="resources" aria-labelledby="resources-title">
@@ -108,12 +109,12 @@ export function formatRate(value: number | null): string {
 
 export function resourceOverview(fleet: () => Machine[], interval: () => number): () => void {
   document.body.insertAdjacentHTML("beforeend", markup);
-  const dialog = document.querySelector<HTMLDialogElement>("#resources")!;
+  const dialog = defined(document.querySelector<HTMLDialogElement>("#resources"));
   dialog.style.width = "min(86rem, 96vw)";
-  const region = dialog.querySelector<HTMLElement>("[role=region]")!;
+  const region = defined(dialog.querySelector<HTMLElement>("[role=region]"));
   region.style.overflow = "auto";
   region.style.maxHeight = "56vh";
-  const header = dialog.querySelector("thead")!;
+  const header = defined(dialog.querySelector("thead"));
   header.style.position = "sticky";
   header.style.top = "0";
   header.style.background = "var(--panel)";
@@ -124,17 +125,17 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
       cell.style.whiteSpace = "nowrap";
       if (cell.cellIndex > 2) cell.style.textAlign = "right";
     }
-    const first = row.cells[0]!;
+    const first = defined(row.cells[0]);
     first.style.position = "sticky";
     first.style.left = "0";
     first.style.background = "var(--panel)";
   }
-  formatRow(header.rows[0]!);
-  const table = dialog.querySelector("tbody")!;
-  const sort = dialog.querySelector<HTMLSelectElement>("[name=resource-sort]")!;
-  sort.parentElement!.style.maxWidth = "16rem";
-  const ascending = dialog.querySelector<HTMLInputElement>("[name=resource-ascending]")!;
-  const status = dialog.querySelector<HTMLElement>("[role=status]")!;
+  formatRow(defined(header.rows[0]));
+  const table = defined(dialog.querySelector("tbody"));
+  const sort = defined(dialog.querySelector<HTMLSelectElement>("[name=resource-sort]"));
+  defined(sort.parentElement).style.maxWidth = "16rem";
+  const ascending = defined(dialog.querySelector<HTMLInputElement>("[name=resource-ascending]"));
+  const status = defined(dialog.querySelector<HTMLElement>("[role=status]"));
   let controller: AbortController | undefined;
   let rows: ResourceRow[] = [];
   let frame = 0;
@@ -180,7 +181,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     render();
     await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
       while (!cancel.signal.aborted && next < targets.length) {
-        const row = targets[next++]!;
+        const row = defined(targets[next++]);
         const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal).catch(() => empty);
         if (cancel.signal.aborted) return;
         Object.assign(row, result);
@@ -196,7 +197,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     cancelAnimationFrame(frame);
     frame = 0;
   });
-  dialog.querySelector("[data-refresh]")!.addEventListener("click", () => void scan());
+  defined(dialog.querySelector("[data-refresh]")).addEventListener("click", () => void scan());
   sort.addEventListener("change", render);
   ascending.addEventListener("change", render);
   return () => {

@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { parseInstantMs } from "../src/time.ts";
 import { parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
@@ -80,8 +81,8 @@ test("fleet order by instant, not by string (offsets and fractional seconds diff
   const c = "2026-12-11T12:21:15+02:00"; // 10:21:15Z, the earliest instant
   const byInstant = [b, a, c].sort((x, y) => (parseInstantMs(x) ?? Infinity) - (parseInstantMs(y) ?? Infinity));
   expect(byInstant).toEqual([c, a, b]);
-  expect(parseInstantMs(b)!).toBeGreaterThan(parseInstantMs("2026-12-11T12:21:15Z")!);
-  expect(parseInstantMs(c)!).toBeLessThan(parseInstantMs("2026-12-11T12:21:15Z")!);
+  expect(defined(parseInstantMs(b))).toBeGreaterThan(defined(parseInstantMs("2026-12-11T12:21:15Z")));
+  expect(defined(parseInstantMs(c))).toBeLessThan(defined(parseInstantMs("2026-12-11T12:21:15Z")));
   expect(b.localeCompare("2026-12-11T12:21:15Z")).toBeLessThan(0);
 });
 

@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { mountPanes } from "./panes.ts";
 import type { Item } from "./app.ts";
 import { natural } from "./dashboard.ts";
@@ -8,9 +9,9 @@ const states: Record<Lamp, string> = { failed: "Failed", caution: "Finished / un
 const order = Object.keys(states) as Lamp[];
 
 export function lanes(graph: Graph, items: Item[], select: (id: string, focus: boolean) => void, redraw: () => void): void {
-  const picker = document.querySelector<HTMLSelectElement>("#map-view")!;
-  const panel = document.getElementById("lanes")!;
-  const map = document.getElementById("topology")!;
+  const picker = defined(document.querySelector<HTMLSelectElement>("#map-view"));
+  const panel = defined(document.getElementById("lanes"));
+  const map = defined(document.getElementById("topology"));
   if (!picker.onchange) mountPanes();
   const expanded = new Set(Array.from(panel.querySelectorAll<HTMLButtonElement>('button[aria-expanded="true"]'), b => b.dataset.group));
   picker.style.width = "auto";
@@ -22,7 +23,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   };
 
   const auto = items.some(i => i.profile !== items[0]?.profile) ? "profile" : "backend";
-  picker.options[0]!.textContent = auto === "profile" ? "Auto · Workloads" : "Auto · Backends";
+  defined(picker.options[0]).textContent = auto === "profile" ? "Auto · Workloads" : "Auto · Backends";
   if (panel.hidden) return;
   panel.style.overflow = "auto";
   const mode = picker.value === "auto" ? auto : picker.value;
@@ -30,16 +31,16 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const labels = new Set<string>();
   const duplicates = new Set<string>();
   graph.machines.forEach((m, index) => {
-    const i = items[index]!;
+    const i = defined(items[index]);
     const name = (mode === "state" ? states[m.lamp] : mode === "backend" ? m.backend :
       mode === "repo" ? i.repo || "No repository" : i.profile).normalize("NFC");
     if (!groups.has(name)) groups.set(name, []);
-    groups.get(name)!.push(m);
+    defined(groups.get(name)).push(m);
     if (labels.has(m.label)) duplicates.add(m.label);
     labels.add(m.label);
   });
   const rows = [...groups].sort(([a, left], [b, right]) => mode === "state"
-    ? order.indexOf(left[0]!.lamp) - order.indexOf(right[0]!.lamp)
+    ? order.indexOf(defined(left[0]).lamp) - order.indexOf(defined(right[0]).lamp)
     : right.length - left.length || natural(a, b));
   const active = document.activeElement;
   const fragment = document.createDocumentFragment();
@@ -52,15 +53,15 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     for (const lamp of order) {
       if (!counts[lamp]) continue;
       const segment = el("span", { className: lamp });
-      segment.style.width = 100 * counts[lamp] / graph.machines.length + "%";
+      segment.style.width = `${100 * counts[lamp] / graph.machines.length}%`;
       bar.append(segment);
-      summary.push(counts[lamp] + " " + states[lamp].toLowerCase());
+      summary.push(`${counts[lamp]} ${states[lamp].toLowerCase()}`);
     }
-    const backend = mode === "profile" && machines.every(m => m.backend === machines[0]!.backend)
-      ? machines[0]!.backend : "";
+    const first = defined(machines[0]);
+    const backend = mode === "profile" && machines.every(m => m.backend === first.backend) ? first.backend : "";
     const heading = el("div", {}, el("strong", {}, name),
-      backend ? el("span", { className: "hint" }, " · " + backend) : "", bar,
-      el("div", { className: "hint" }, mode === "state" ? machines.length + " of " + items.length : summary.join(" · ")));
+      backend ? el("span", { className: "hint" }, ` · ${backend}`) : "", bar,
+      el("div", { className: "hint" }, mode === "state" ? `${machines.length} of ${items.length}` : summary.join(" · ")));
     heading.style.flex = "1 1 10rem";
     heading.style.overflowWrap = "anywhere";
     bar.style.marginBlock = "0.2rem";
@@ -68,14 +69,14 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     tiles.style.flex = "4 1 20rem";
     tiles.style.alignItems = "center";
     tiles.style.gap = "0.4rem";
-    const group = mode + ":" + name;
+    const group = `${mode}:${name}`;
     const preview = 4;
     const extra: HTMLButtonElement[] = [];
     for (const m of machines) {
       const detail = duplicates.has(m.label) ? m.id : backend ? "" : mode === "profile" ? m.backend : m.detail;
       const title = [...new Set([m.label, m.backend, m.detail, states[m.lamp], m.id])].join(" · ");
       const button = el("button", { type: "button", className: "mini", title, "aria-label": title,
-        "aria-pressed": String(graph.selected === m.id) }, el("span", { className: "lamp " + m.lamp }), " ",
+        "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}` }), " ",
         m.label);
       if (detail) button.append(el("br"), el("span", { className: "hint" }, detail));
       if (m.id === graph.selected) button.style.borderColor = "var(--magenta)";
@@ -84,7 +85,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       button.style.whiteSpace = "normal";
       button.style.overflowWrap = "anywhere";
       button.dataset.machine = m.id;
-      button.dataset.focusKey = "tile:" + m.id;
+      button.dataset.focusKey = `tile:${m.id}`;
       button.onclick = () => select(m.id, true);
       if (active instanceof HTMLElement && active.dataset.machine === m.id) focus = button;
       if (tiles.childElementCount >= preview && graph.selected !== m.id) extra.push(button);
@@ -97,13 +98,13 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       function show(open: boolean) {
         for (const tile of extra) tile.hidden = !open;
         more.setAttribute("aria-expanded", String(open));
-        more.textContent = open ? "Show less" : "+" + extra.length + " more";
-        more.setAttribute("aria-label", more.textContent + " in " + name);
+        more.textContent = open ? "Show less" : `+${extra.length} more`;
+        more.setAttribute("aria-label", `${more.textContent} in ${name}`);
       }
       show(expanded.has(group));
       more.onclick = () => show(more.getAttribute("aria-expanded") !== "true");
       if (active instanceof HTMLElement && active.dataset.group === group) focus = more;
-      tiles.insertBefore(more, extra[0]!);
+      tiles.insertBefore(more, defined(extra[0]));
     }
     const row = el("div", { className: "row" }, heading, tiles);
     row.style.alignItems = "center";

@@ -1,10 +1,11 @@
+import { defined } from "../defined.ts";
 import { el } from "./dom.ts";
 
 /** Grid splitters occupy the existing gaps without changing the panel order. */
 export function mountPanes(): void {
-  const deck = document.querySelector<HTMLElement>(".deck")!;
-  const actions = document.querySelector<HTMLElement>(".bar-actions")!;
-  const fleet = document.querySelector<HTMLElement>(".fleet")!;
+  const deck = defined(document.querySelector<HTMLElement>(".deck"));
+  const actions = defined(document.querySelector<HTMLElement>(".bar-actions"));
+  const fleet = defined(document.querySelector<HTMLElement>(".fleet"));
   const compact = matchMedia("(max-width: 60rem), (max-height: 42rem)");
   const tools = el("div", { role: "group", "aria-label": "Layout" });
   actions.before(tools);
@@ -17,13 +18,13 @@ export function mountPanes(): void {
     target.id ||= side ? "sidebar" : "fleet-map";
     toggle.setAttribute("aria-controls", target.id);
     tools.append(toggle);
-    const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": "Resize " + name,
+    const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": `Resize ${name}`,
       "aria-orientation": side ? "vertical" : "horizontal", "aria-controls": target.id,
       title: "Drag or use arrow keys to resize. Double-click or press Home to reset." });
     const axis = side ? "width" : "height";
     const template = side ? "--columns" : "--rows";
     const coordinate = side ? "clientX" : "clientY";
-    const key = "sortie-manager." + name;
+    const key = `sortie-manager.${name}`;
     let size = 0;
     try { size = Number(localStorage.getItem(key)); } catch { /* Optional preference. */ }
     Object.assign(grip.style, {
@@ -51,7 +52,7 @@ export function mountPanes(): void {
       grip.style.display = hidden || compact.matches ? "none" : "grid";
       if (!side) fleet.style.gridRow = hidden && !compact.matches ? "1" : "";
       deck.style.setProperty(template, hidden ? "minmax(0, 1fr)"
-        : size > 0 ? clamp(size) + "px minmax(0, 1fr)" : "");
+        : size > 0 ? `${clamp(size)}px minmax(0, 1fr)` : "");
       grip.setAttribute("aria-valuemin", String(min));
       grip.setAttribute("aria-valuemax", String(max()));
       grip.setAttribute("aria-valuenow", String(clamp(Math.round(target.getBoundingClientRect()[axis]))));
@@ -89,12 +90,12 @@ export function mountPanes(): void {
     layout();
     if (side) {
       const reveal = () => { if (target.hidden) toggle.click(); };
-      document.querySelector('a[href="#fleet-filter"]')!.addEventListener("click", reveal);
+      defined(document.querySelector('a[href="#fleet-filter"]')).addEventListener("click", reveal);
       document.addEventListener("keydown", e => {
         if (e.key === "/" && e.target instanceof Element && !e.target.closest("input, textarea, select, dialog, .dock")) reveal();
       }, true);
     }
   }
   pane(fleet, "Machines", true);
-  pane(document.querySelector<HTMLElement>(".map")!, "Topology", false);
+  pane(defined(document.querySelector<HTMLElement>(".map")), "Topology", false);
 }

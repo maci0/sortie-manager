@@ -14,15 +14,15 @@ test("tails and heads never split a surrogate pair", () => {
 
 test("cuts never split a grapheme cluster, only drop the partial cluster whole", () => {
   const flag = "\u{1F1FA}\u{1F1F8}"; // regional pair: 2 code points, 4 UTF-16 units, one grapheme
-  expect(headChars(flag + "x", 2)).toBe("");
-  expect(headChars(flag + "x", 4)).toBe(flag);
-  expect(tailChars("x" + flag, 2)).toBe("");
+  expect(headChars(`${flag}x`, 2)).toBe("");
+  expect(headChars(`${flag}x`, 4)).toBe(flag);
+  expect(tailChars(`x${flag}`, 2)).toBe("");
   expect(tailChars("e\u0301x", 1)).toBe("x");
   expect(tailChars("ae\u0301", 1)).toBe(""); // the combining cluster is dropped whole, never left bare
   expect(headChars("e\u0301x", 1)).toBe("");
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
-  expect(headChars(family + "x", 2)).toBe("");
-  expect(tailChars("x" + family, 2)).toBe("");
+  expect(headChars(`${family}x`, 2)).toBe("");
+  expect(tailChars(`x${family}`, 2)).toBe("");
   expect(headChars("ab", 0)).toBe("");
   expect(tailChars("ab", 0)).toBe("");
   expect(truncateUtf8("ab", 0)).toBe("");
@@ -32,22 +32,22 @@ test("cuts never split a grapheme cluster, only drop the partial cluster whole",
 test("cuts never split a cluster longer than the scan window", () => {
   // One grapheme of 6001 units: a 4096-unit window starting inside it must not
   // mistake the window's remainder for a whole cluster at the cut.
-  const huge = "a" + "\u0301".repeat(6000);
-  expect(headChars(huge + "hello", 6000)).toBe(""); // inside the cluster: dropped whole
-  expect(headChars(huge + "hello", 6001)).toBe(huge);
-  expect(headChars(huge + "hello", 6002)).toBe(huge + "h");
-  expect(tailChars("hello" + huge, 6000)).toBe(""); // cut inside the cluster
-  expect(tailChars("hello" + huge, 6001)).toBe(huge);
-  expect(tailChars("hello" + huge, 6002)).toBe("o" + huge);
+  const huge = `a${"\u0301".repeat(6000)}`;
+  expect(headChars(`${huge}hello`, 6000)).toBe(""); // inside the cluster: dropped whole
+  expect(headChars(`${huge}hello`, 6001)).toBe(huge);
+  expect(headChars(`${huge}hello`, 6002)).toBe(`${huge}h`);
+  expect(tailChars(`hello${huge}`, 6000)).toBe(""); // cut inside the cluster
+  expect(tailChars(`hello${huge}`, 6001)).toBe(huge);
+  expect(tailChars(`hello${huge}`, 6002)).toBe(`o${huge}`);
   // A ZWJ chain longer than the window, with astral characters before it:
   // the window can start mid-chain (on a ZWJ fragment), still one cluster.
-  const chain = "\u{1F468}\u200D".repeat(3000) + "\u{1F469}";
-  expect(headChars(chain + "tail", 5000)).toBe("");
-  expect(headChars(chain + "tail", chain.length)).toBe(chain);
-  expect(tailChars("tail" + chain, 5000)).toBe("");
-  expect(tailChars("tail" + chain, chain.length)).toBe(chain);
+  const chain = `${"\u{1F468}\u200D".repeat(3000)}\u{1F469}`;
+  expect(headChars(`${chain}tail`, 5000)).toBe("");
+  expect(headChars(`${chain}tail`, chain.length)).toBe(chain);
+  expect(tailChars(`tail${chain}`, 5000)).toBe("");
+  expect(tailChars(`tail${chain}`, chain.length)).toBe(chain);
   // Astral run before a huge cluster: the cut lands among the astral pairs.
-  const astral = "\u{1F600}".repeat(3000) + huge + "hello";
+  const astral = `${"\u{1F600}".repeat(3000) + huge}hello`;
   expect(headChars(astral, 4134).length).toBe(4134); // even boundary between pairs
   expect(headChars(astral, 4133).length).toBe(4132); // odd cut drops the split pair
 });
@@ -97,24 +97,24 @@ test("lastLines with zero/negative/non-finite count is empty (slice(-0) bug)", (
 });
 
 test("a grapheme cluster longer than the head window still drops whole instead of returning its in-window remainder", () => {
-  const mega = "e" + "\u0301".repeat(10000) + "x"; // one cluster of 10001 UTF-16 units
+  const mega = `e${"\u0301".repeat(10000)}x`; // one cluster of 10001 UTF-16 units
   expect(headChars(mega, 6000)).toBe("");
-  expect(headChars(mega, 10001)).toBe("e" + "\u0301".repeat(10000));
+  expect(headChars(mega, 10001)).toBe(`e${"\u0301".repeat(10000)}`);
   expect(headChars(mega, 10002)).toBe(mega);
   // A cut landing in a small cluster after a long run of small ones keeps the whole run.
-  const many = "a".repeat(5000) + "e\u0301" + "z".repeat(100);
+  const many = `${"a".repeat(5000)}e\u0301${"z".repeat(100)}`;
   expect(headChars(many, 5001)).toBe("a".repeat(5000));
-  expect(headChars(many, 5002)).toBe("a".repeat(5000) + "e\u0301");
+  expect(headChars(many, 5002)).toBe(`${"a".repeat(5000)}e\u0301`);
 });
 
 test("utf8 truncation never leaves a partial grapheme at the byte cut", () => {
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"; // ZWJ sequence, 18 UTF-8 bytes
-  expect(truncateUtf8(family + "x", 5)).toBe(""); // 4-byte man alone would be a different person
-  expect(truncateUtf8(family + "x", 18)).toBe(family);
+  expect(truncateUtf8(`${family}x`, 5)).toBe(""); // 4-byte man alone would be a different person
+  expect(truncateUtf8(`${family}x`, 18)).toBe(family);
   expect(truncateUtf8("e\u0301x", 2)).toBe(""); // bare "e" would read as a different character
   expect(truncateUtf8("e\u0301x", 3)).toBe("e\u0301");
   const flag = "\u{1F1FA}\u{1F1F8}";
-  expect(truncateUtf8(flag + "x", 4)).toBe(""); // one regional indicator alone is not a flag
+  expect(truncateUtf8(`${flag}x`, 4)).toBe(""); // one regional indicator alone is not a flag
 });
 
 test("windowed cuts match full segmentation on regional-indicator runs past the window", () => {
@@ -134,14 +134,14 @@ test("windowed cuts match full segmentation on regional-indicator runs past the 
   expect(headChars(run, 11999)).toBe(flag.repeat(2999));
   expect(headChars(run, 12000)).toBe(run);
   // A run offset by one code point flips the pairing parity the window must respect.
-  const odd = "x" + run;
+  const odd = `x${run}`;
   expect(tailChars(odd, 2)).toBe("");
   expect(tailChars(odd, 6)).toBe(flag);
 });
 
 test("tail cuts never start with a lone low surrogate or a bare combining mark", () => {
-  const splitPair = "x" + "\u{1f600}" + "y".repeat(499); // a raw slice(-500) starts at the low half
+  const splitPair = `x\u{1f600}${"y".repeat(499)}`; // a raw slice(-500) starts at the low half
   expect(tailChars(splitPair, 500)).toBe("y".repeat(499));
-  const bareMark = "x" + "e\u0301" + "z".repeat(499); // a raw slice(-500) starts with U+0301
+  const bareMark = `xe\u0301${"z".repeat(499)}`; // a raw slice(-500) starts with U+0301
   expect(tailChars(bareMark, 500)).toBe("z".repeat(499));
 });

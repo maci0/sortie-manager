@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { groupByBackend, layout, pickMachine, type Graph } from "../web/viz/model.ts";
@@ -17,7 +18,7 @@ function refLabelled(g: Graph, w: number, h: number) {
   const x1 = Math.max(x0 + 120, w - 280);
   const ordered = groups.flat();
   for (let k = 0; k < ordered.length; k++) {
-    const m = ordered[k]!;
+    const m = defined(ordered[k]);
     machines.set(m.id, { x: x1, y: top + k * row });
   }
   groups.forEach((ms, n) => {
@@ -59,7 +60,7 @@ test("pickMachine grid test stays exact against the per-machine half-cell form",
     const y = (t * 91) % 400;
     let ref: string | null = null;
     for (const [id, p] of L.machines) {
-      if (Math.abs(x - p.x) <= L.cell! / 2 && Math.abs(y - p.y) <= L.cell! / 2) {
+      if (Math.abs(x - p.x) <= defined(L.cell) / 2 && Math.abs(y - p.y) <= defined(L.cell) / 2) {
         ref = id;
         break;
       }
@@ -92,7 +93,7 @@ function refGridded(g: Graph, w: number, h: number) {
   let y = Math.max(24, h / 2 - height() / 2);
   groups.forEach((ms, n) => {
     const top = y + (block(ms) - Math.ceil(ms.length / cols) * cell) / 2;
-    ms.forEach((m, k) => machines.set(m.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 }));
+    ms.forEach((m, k) => { machines.set(m.id, { x: gx + (k % cols) * cell + cell / 2, y: top + Math.floor(k / cols) * cell + cell / 2 }); });
     backends.set(names[n] ?? "", { x: gx - 22, y: y + block(ms) / 2 });
     y += block(ms) + 8;
   });

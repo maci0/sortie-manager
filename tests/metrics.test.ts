@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -272,7 +273,7 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
   const curlBin = Bun.which("curl");
   if (!curlBin) return; // the stub delegates to curl; CI always has it
   const id = "20261211-122115";
-  const root = join(import.meta.dir, "..", ".scratch", "scrape-wget-" + Bun.randomUUIDv7());
+  const root = join(import.meta.dir, "..", ".scratch", `scrape-wget-${Bun.randomUUIDv7()}`);
   const home = join(root, "home");
   const bin = join(root, "bin");
   mkdirSync(join(home, ".sortie", id), { recursive: true });
@@ -280,24 +281,24 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
   // Symlink the script's tools (resolved here, on the CI host) so PATH can exclude curl's directory.
   for (const tool of ["sed", "tail", "tr", "mktemp", "wc", "cat", "rm", "head"]) {
     const real = Bun.which(tool);
-    if (!real) throw new Error("test prerequisite missing from PATH: " + tool);
+    if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
     await Bun.spawn(["ln", "-s", real, join(bin, tool)]).exited;
   }
   await Bun.spawn(["ln", "-s", Bun.which("sh") ?? "/bin/sh", join(bin, "sh")]).exited;
-  writeFileSync(join(bin, "wget"), "#!/bin/sh\nout=\"\"; url=\"\"\nwhile [ $# -gt 0 ]; do case \"$1\" in -O) shift; out=$1;; http*) url=$1;; esac; shift; done\n\"" + curlBin + "\" -fsS \"$url\" > \"$out\"\n");
+  writeFileSync(join(bin, "wget"), `#!/bin/sh\nout=""; url=""\nwhile [ $# -gt 0 ]; do case "$1" in -O) shift; out=$1;; http*) url=$1;; esac; shift; done\n"${curlBin}" -fsS "$url" > "$out"\n`);
   await Bun.spawn(["chmod", "+x", join(bin, "wget")]).exited;
   const page = "# TYPE gauntlet_reviews_in_flight gauge\ngauntlet_reviews_in_flight 2\n";
   const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(page) });
   const big = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("x".repeat(3 * 1024 * 1024)) });
   try {
     const run = async (port: number) => {
-      writeFileSync(join(home, ".sortie", id, "env"), "OTEL_EXPORTER_PROMETHEUS_PORT=" + port + "\n");
+      writeFileSync(join(home, ".sortie", id, "env"), `OTEL_EXPORTER_PROMETHEUS_PORT=${port}\n`);
       const p2 = Bun.spawn(["sh", "-c", scrapeScript(id)], { env: { HOME: home, PATH: bin }, stdout: "pipe", stderr: "ignore" });
       const [out, code] = await Promise.all([new Response(p2.stdout).text(), p2.exited]);
       return { code, out };
     };
-    expect(await run(srv.port!)).toEqual({ code: 0, out: page });
-    const over = await run(big.port!);
+    expect(await run(defined(srv.port))).toEqual({ code: 0, out: page });
+    const over = await run(defined(big.port));
     expect(over.code).not.toBe(0);
     expect(over.out).toBe("");
   } finally {

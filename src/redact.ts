@@ -24,7 +24,7 @@ const SECRET_ASSIGN = /\b([\w-]{0,64}?(?:token|secret|password|passwd|key|creden
 const SECRET_HEADER = /\b(Authorization\s*:\s*(?:Bearer|Basic|Token)\s+)(\[redacted\]|"[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /** `Authorization: <value>` with no scheme word, and `name: value` header shapes (`password: x`, `x-api-key: x`). The colon needs no following space (`password:x` is as much a header/JSON pair), and a quoted JSON key (`"password":"x"`) carries the colon inside the quotes' gap. */
 const SECRET_BARE_HEADER = /\b(Authorization\s*:\s*)(?!(?:Bearer|Basic|Token)(?:\s+|$))(\[redacted\]|"[^"\n]*"|'[^'\n]*'|\S+)/gi;
-const SECRET_COLON = /\b"?([\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential)[\w-]{0,64}?"?\s*:\s*)(\[redacted\]|\"[^\"]*\"|'[^'\n]*'|\S+)/gi;
+const SECRET_COLON = /\b"?([\w-]{0,64}?(?:token|secret|password|passwd|api[-_]?key|key|credential)[\w-]{0,64}?"?\s*:\s*)(\[redacted\]|"[^"]*"|'[^'\n]*'|\S+)/gi;
 /** A bare `Bearer <value>` with no header name in front of it. */
 const SECRET_BEARER = /\b(Bearer\s+)(\[redacted\]|"[^"\n]*"|'[^'\n]*'|\S+)/gi;
 /** Password in a URL authority (`scheme://user:pass@host`): the password is the only credential-shaped part. */

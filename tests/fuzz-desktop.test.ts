@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 /**
  * Seeded structure-aware fuzzing for the view-only RFB filter (`src/desktop.ts`).
  *
@@ -107,7 +108,7 @@ function runChunked(data: Uint8Array, rand: () => number): { fwd: Uint8Array; ca
 function assertForwardIsDisplayOnly(fwd: Uint8Array, where: string): void {
   let off = 0;
   while (off < fwd.length) {
-    const type = fwd[off]!;
+    const type = defined(fwd[off]);
     const len = viewOnlyMessageLen(fwd.subarray(off), type);
     expect(len, `${where} forwarded message at ${off} frames (type ${type})`).toBeGreaterThan(0);
     expect(ALLOWED.has(type), `${where} forwarded type ${type} is display-only`).toBe(true);
@@ -141,7 +142,7 @@ test("fuzz: viewOnlyMessageLen is 0 until the whole message is present, at every
   const rand = rng(SEED ^ 0xd35);
   for (let i = 0; i < ITERS; i++) {
     const m = Uint8Array.from(fuzzMessage(rand));
-    const type = m[0]!;
+    const type = defined(m[0]);
     const full = viewOnlyMessageLen(m, type);
     // Every proper prefix must ask for more bytes (never a shorter framing that
     // would let the tail bytes be read as the next message type by the server).

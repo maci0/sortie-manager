@@ -234,7 +234,7 @@ const gateFile = join(import.meta.dir, "..", ".scratch", "test-components-gate")
 const launchGateFile = join(import.meta.dir, "..", ".scratch", "test-launch-gate");
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
-await Bun.write(wrapper, "#!/usr/bin/env bash\nset -euo pipefail\nif [[ ${1:-} == -o && ${2:-} == json ]]; then shift 2; fi\ncase ${1:-} in\n  run|up) echo launch >> \"" + countFile + "\"; while [[ -e \"" + launchGateFile + "\" ]]; do sleep 0.05; done ;;\n  rm) echo rm >> \"" + rmFile + "\" ;;\n  ssh) for a in \"$@\"; do [[ $a == *\"gauntlet update\"* ]] && { echo update >> \"" + updateFile + "\"; while [[ -e \"" + gateFile + "\" ]]; do sleep 0.05; done; break; }; done ;;\nesac\nexec \"" + fake + "\" -o json \"$@\"\n");
+await Bun.write(wrapper, `#!/usr/bin/env bash\nset -euo pipefail\nif [[ \${1:-} == -o && \${2:-} == json ]]; then shift 2; fi\ncase \${1:-} in\n  run|up) echo launch >> "${countFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  rm) echo rm >> "${rmFile}" ;;\n  ssh) for a in "$@"; do [[ $a == *"gauntlet update"* ]] && { echo update >> "${updateFile}"; while [[ -e "${gateFile}" ]]; do sleep 0.05; done; break; }; done ;;\nesac\nexec "${fake}" -o json "$@"\n`);
 chmodSync(wrapper, 0o755);
 const cfg: ServerConfig = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-idem-profiles") };
 const schemaDoc = await sortieJSON(cfg, ["schema"]);

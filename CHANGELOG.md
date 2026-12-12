@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- Check TypeScript, tests and JSON with Biome. Validate required values at runtime and preserve gaps in chart data.
+
 ## [0.10.0] - 2026-12-12
 
 - Validate HTML and CSS with lockfile-pinned Biome. No separate Java or checker download is required.

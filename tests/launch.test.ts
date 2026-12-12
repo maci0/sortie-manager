@@ -94,7 +94,7 @@ test("termArgv builds server-owned argv for every valid kind, mode ignored excep
   expect(termArgv("logs", id, null)).toEqual(["logs", id]);
   expect(termArgv("shell", id, null)).toEqual(["ssh", id, "--"]);
   expect(termArgv("session-shell", id, "arbitrary command")).toEqual([
-    "ssh", id, "--", 'cd "$HOME/.sortie/20261211-122115" && exec "${SHELL:-sh}" -l',
+    "ssh", id, "--", `cd "$HOME/.sortie/20261211-122115" && exec "\${SHELL:-sh}" -l`,
   ]);
   expect(termArgv("session-shell", "$(bad)", null)).toBeNull();
   expect(termArgv("dmesg", id, null)).toEqual(["ssh", id, "dmesg --follow"]);

@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -52,11 +53,11 @@ test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
 });
 
 test("error tails and card cuts never end in a lone surrogate", () => {
-  const tail = parseSortieError("x".repeat(4095) + "\u{1f600}" + "y".repeat(100), 1).message;
+  const tail = parseSortieError(`${"x".repeat(4095)}\u{1f600}${"y".repeat(100)}`, 1).message;
   expect([...tail].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
   const cards = parseProbe("nomad", `@@health\nok\n@@agent\n${"a".repeat(299)}\u{1f600}\n@@end\n`);
   const card = cards.find((c) => c.title === "Nomad client");
-  const line = card && card.kind === "lines" ? card.lines[0]! : "";
+  const line = card && card.kind === "lines" ? defined(card.lines[0]) : "";
   expect(line.length).toBe(299);
   expect([...line].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
 });
@@ -66,7 +67,7 @@ test("a process line cut by the remote byte cut is re-cut without a split cluste
   // 199 ASCII + emoji straddling the 200-char re-cut: the grapheme is dropped whole.
   const cards = parseProbe("gauntlet", `@@processes\n${"a".repeat(199)}${smile}tail\n@@end\n`);
   const line = cards.find((c) => c.title === "Agents");
-  const text = line && line.kind === "lines" ? line.lines[0]! : "";
+  const text = line && line.kind === "lines" ? defined(line.lines[0]) : "";
   expect([...text].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);
   expect(text).not.toContain(smile);
 });
@@ -96,16 +97,16 @@ test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox 
   const curlBin = Bun.which("curl");
   const sh = Bun.which("sh");
   if (!curlBin || !sh) return;
-  const root = join(import.meta.dir, "..", ".scratch", "fetch-wget-" + Bun.randomUUIDv7());
+  const root = join(import.meta.dir, "..", ".scratch", `fetch-wget-${Bun.randomUUIDv7()}`);
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
   try {
     for (const tool of ["head"]) {
       const real = Bun.which(tool);
-      if (!real) throw new Error("test prerequisite missing from PATH: " + tool);
+      if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
       await Bun.spawn(["ln", "-s", real, join(bin, tool)]).exited;
     }
-    const stub = ["#!/bin/sh", 'for a in "$@"; do last=$a; done', 'exec "' + curlBin + '" -fsS "$last"', ""].join("\n");
+    const stub = ["#!/bin/sh", 'for a in "$@"; do last=$a; done', `exec "${curlBin}" -fsS "$last"`, ""].join("\n");
     writeFileSync(join(bin, "wget"), stub);
     await Bun.spawn(["chmod", "+x", join(bin, "wget")]).exited;
     const emptyBin = join(root, "bin-empty");
@@ -116,13 +117,13 @@ test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox 
       return { code, out };
     };
     // Neither tool: one plain line where the answer would have been (not a shell 127).
-    const k0s = probeScript("k0s", "20261211-122115")!;
+    const k0s = defined(probeScript("k0s", "20261211-122115"));
     const neither = await run(k0s.slice(k0s.indexOf("echo @@kubelet"), k0s.indexOf("echo @@datadir")), emptyBin);
     expect(neither.out).toBe("@@kubelet\ncurl or wget required\n");
     // wget stub against a refused loopback port: the fetch fails, the card still answers.
     const refused = await run(k0s.slice(k0s.indexOf("echo @@kubelet"), k0s.indexOf("echo @@datadir")), bin);
     expect(refused.out.startsWith("@@kubelet\n")).toBe(true);
-    const nomad = probeScript("nomad", "20261211-122115")!;
+    const nomad = defined(probeScript("nomad", "20261211-122115"));
     const agent = await run(nomad.slice(nomad.indexOf("echo @@agent"), nomad.indexOf("echo @@exit")), bin);
     expect(agent.out.startsWith("@@agent\n")).toBe(true);
   } finally {
@@ -139,7 +140,7 @@ test("process panels still list agents where ps has no etimes (BusyBox/musl ps)"
   // lists pid+args, run under sh, pins both.
   const sh = Bun.which("sh");
   if (!sh) return; // CI always has it; nothing to pin against a shell-less host
-  const root = join(import.meta.dir, "..", ".scratch", "ps-fallback-" + Bun.randomUUIDv7());
+  const root = join(import.meta.dir, "..", ".scratch", `ps-fallback-${Bun.randomUUIDv7()}`);
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
   try {
@@ -153,22 +154,22 @@ test("process panels still list agents where ps has no etimes (BusyBox/musl ps)"
     ].join("\n");
     writeFileSync(join(bin, "ps"), stub);
     await Bun.spawn(["chmod", "+x", join(bin, "ps")]).exited;
-    const env = { PATH: bin + ":" + (process.env.PATH ?? "") };
+    const env = { PATH: `${bin}:${process.env.PATH ?? ""}` };
     const run = async (script: string) => {
       const proc = Bun.spawn([sh, "-c", script], { env, stdout: "pipe", stderr: "ignore" });
       const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
       return { code, out };
     };
-    const gauntlet = probeScript("gauntlet", "20261211-122115")!;
+    const gauntlet = defined(probeScript("gauntlet", "20261211-122115"));
     const g = await run(gauntlet.slice(gauntlet.indexOf("echo @@processes"), gauntlet.indexOf("echo @@exit")));
     expect(g.code).toBe(0);
     expect(g.out).toContain("/bin/gauntlet -j 6");
     expect(g.out).toContain("/usr/bin/microagent review");
     expect(g.out).not.toContain("/bin/true");
-    const k0s = probeScript("k0s", "20261211-122115")!;
+    const k0s = defined(probeScript("k0s", "20261211-122115"));
     const k = await run(k0s.slice(k0s.indexOf("echo @@processes"), k0s.indexOf("echo @@kubelet")));
     expect(k.out).toContain("kubelet");
-    const blender = probeScript("blender", "20261211-122115")!;
+    const blender = defined(probeScript("blender", "20261211-122115"));
     const b = await run(blender.slice(blender.indexOf("echo @@processes"), blender.indexOf("echo @@exit")));
     expect(b.out).toContain("blender -b -f 1..9");
     // Header row never leaks into a panel.
@@ -204,7 +205,7 @@ test("k0s: tailscale peers show their path, a peer relay ahead of a direct addre
 });
 
 test("the tailscale probe calls the client beside the running tailscaled with its socket, and nothing without one", async () => {
-  const script = probeScript("k0s", "20261211-122115")!;
+  const script = defined(probeScript("k0s", "20261211-122115"));
   const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
   const dir = join(import.meta.dir, "..", ".scratch", "ts-probe");
   mkdirSync(dir, { recursive: true });
@@ -239,7 +240,7 @@ test("blender progress counts the frame in progress, from the first frame to the
 });
 
 test("the tailscale probe trusts a beside-daemon client only when owned by this user or root", async () => {
-  const script = probeScript("k0s", "20261211-122115")!;
+  const script = defined(probeScript("k0s", "20261211-122115"));
   const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
   expect(section).toContain("stat -L -c %u");
   expect(section).toContain('cown" = "$me"');

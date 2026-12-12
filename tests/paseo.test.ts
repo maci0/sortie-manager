@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,11 +8,11 @@ import { startServer } from "../src/server.ts";
 
 const id = "20261212-140000";
 const second = "20261212-140001";
-const build = "1.2.3-bun.4-" + "a".repeat(64);
+const build = `1.2.3-bun.4-${"a".repeat(64)}`;
 
 test("Paseo probe accepts only the native release and a valid loopback port", () => {
-  expect(parsePaseoProbe(build + " 7680\n")).toEqual({ version: "1.2.3-bun.4", port: 7680 });
-  for (const out of [build + " 0\n", build + " 65536\n", build + " localhost:6767\n", "log " + build + " 6767\n", build + " 6767\nextra"]) {
+  expect(parsePaseoProbe(`${build} 7680\n`)).toEqual({ version: "1.2.3-bun.4", port: 7680 });
+  for (const out of [`${build} 0\n`, `${build} 65536\n`, `${build} localhost:6767\n`, `log ${build} 6767\n`, `${build} 6767\nextra`]) {
     expect(parsePaseoProbe(out)).toBeNull();
   }
   expect(() => paseoProbe("$(bad)")).toThrow("invalid session id");
@@ -31,7 +32,7 @@ test("stopping a pending forward prevents a late probe from starting it", async 
 
 const reservePort = async () => {
   const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
-  const port = server.port!;
+  const port = defined(server.port);
   await server.stop(true);
   return port;
 };
@@ -59,7 +60,7 @@ if (cmd === "-o") {
   console.log(spec === "ls" ? ${JSON.stringify(JSON.stringify({ items: entries }))} : "{}");
 } else if (cmd === "ssh") {
   if (spec !== "--") process.exit(2);
-  console.log(${JSON.stringify(build + " 7680")});
+  console.log(${JSON.stringify(`${build} 7680`)});
   if (process.argv[5]?.includes("agent ls")) {
     require("node:fs").appendFileSync(import.meta.dir + "/calls", "x");
     await Bun.sleep(150);

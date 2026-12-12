@@ -6,6 +6,8 @@ import { Registry } from "../src/registry.ts";
 import { enterRequest, runInRequest } from "../src/requestctx.ts";
 import { SESSION_ID } from "../src/session.ts";
 
+const protoKey = "__proto__";
+
 test("parseSortieError takes the last JSON error line, past earlier { progress and trailing noise", () => {
   expect(parseSortieError('{"error":{"kind":"remote","message":"machine did not answer"}}\n', 1)).toEqual({ ok: false, kind: "remote", message: "machine did not answer", exitCode: 1 });
   expect(parseSortieError('{progress\n{"error":{"kind":"usage","message":"invalid session id"}}\n', 2)).toEqual({ ok: false, kind: "usage", message: "invalid session id", exitCode: 2 });
@@ -16,7 +18,7 @@ test("parseSortieError defaults a missing kind and keeps only the last 4096 stde
   expect(parseSortieError('{"error":{"message":"boom"}}\n', 3)).toEqual({ ok: false, kind: "error", message: "boom", exitCode: 3 });
   expect(parseSortieError("plain failure\n", 5)).toEqual({ ok: false, kind: "error", message: "plain failure", exitCode: 5 });
   expect(parseSortieError("", 7)).toEqual({ ok: false, kind: "error", message: "sortie exited 7", exitCode: 7 });
-  const long = "a".repeat(5000) + "TAIL";
+  const long = `${"a".repeat(5000)}TAIL`;
   const got = parseSortieError(long, 1);
   expect(got.message).toHaveLength(4096);
   expect(got.message.endsWith("TAIL")).toBe(true);
@@ -102,13 +104,13 @@ test("the JSON tree walks keep a __proto__ key as data instead of setting the pr
   const doc = JSON.parse('{"__proto__":{"polluted":1},"a":"\\ud800x"}') as Record<string, unknown>;
   const cleaned = cleanLoneSurrogates(doc) as Record<string, unknown>;
   expect(Object.keys(cleaned)).toEqual(["__proto__", "a"]);
-  expect(cleaned["__proto__"]).toEqual({ polluted: 1 });
+  expect(cleaned[protoKey]).toEqual({ polluted: 1 });
   expect(Object.getPrototypeOf(cleaned)).toBe(Object.prototype);
   expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   expect(JSON.stringify(cleaned)).toBe('{"__proto__":{"polluted":1},"a":"\ufffdx"}');
   const doctor = cleanDoctorReport(JSON.parse('{"__proto__":"--token hunter2"}') as Record<string, unknown>) as Record<string, unknown>;
   expect(Object.keys(doctor)).toEqual(["__proto__"]);
-  expect(doctor["__proto__"]).toBe("--token [redacted]");
+  expect(doctor[protoKey]).toBe("--token [redacted]");
   expect(JSON.stringify(doctor)).toBe('{"__proto__":"--token [redacted]"}');
 });
 
