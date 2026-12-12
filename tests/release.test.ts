@@ -452,6 +452,12 @@ test("vendored web assets match their pinned packages byte for byte", () => {
   expect(same("web/fonts/b612-latin-400-normal.woff2", "node_modules/@fontsource/b612/files/b612-latin-400-normal.woff2")).toBe(true);
   expect(same("web/fonts/b612-latin-700-normal.woff2", "node_modules/@fontsource/b612/files/b612-latin-700-normal.woff2")).toBe(true);
   expect(same("web/fonts/b612-mono-latin-400-normal.woff2", "node_modules/@fontsource/b612-mono/files/b612-mono-latin-400-normal.woff2")).toBe(true);
+  // The font fallback serves the checked-in copies (like xterm.css), never the
+  // packages: a production install resolving the CSS at page-build time must not
+  // also need the packages present at font-request time to serve a face.
+  const server = read("src/server.ts");
+  expect(server).toContain('"web", "fonts", file');
+  expect(server).not.toContain('"node_modules", "@fontsource"');
 });
 
 // The bun toolchain pin: .bun-version is the single source the Makefile gates

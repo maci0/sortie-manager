@@ -41,7 +41,8 @@ Production dependencies (bundled or served as-is):
   `tests/release.test.ts`), so no font bytes or CSS from these packages
   reach the page at runtime. They are production dependencies regardless:
   the page is built by the running server, so a production-only install
-  must still resolve them (and `fontFile()` reads their `files/`).
+  must still resolve them (the font fallback `fontFile()` reads the
+  checked-in copies, never the packages).
   Their full OFL-1.1 texts travel with the redistributed font copies
   in `web/fonts/OFL-B612.txt` and `web/fonts/OFL-B612-Mono.txt`
   (byte-identical to the packages' `LICENSE` files, enforced by

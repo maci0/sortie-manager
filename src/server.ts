@@ -754,7 +754,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
   }
 
-  /** B612 latin woff2 from the pinned @fontsource packages; the file name is the version of the bytes, so it caches forever. */
+  /** B612 latin woff2 checked in under web/fonts/ (byte-identical to the pinned @fontsource packages, pinned in tests/release.test.ts); the file name is the version of the bytes, so it caches forever. */
   const FONTS: Record<string, string> = {
     "/fonts/b612-latin-400-normal.woff2": "b612-latin-400-normal.woff2",
     "/fonts/b612-latin-700-normal.woff2": "b612-latin-700-normal.woff2",
@@ -779,13 +779,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (!file) return null;
     const cached = fontBytes.get(file);
     if (cached) return cached;
-    const dir = file.includes("mono") ? "b612-mono" : "b612";
     try {
-      const bytes = readFileSync(join(import.meta.dir, "..", "node_modules", "@fontsource", dir, "files", file));
+      const bytes = readFileSync(join(import.meta.dir, "..", "web", "fonts", file));
       fontBytes.set(file, bytes);
       return bytes;
     } catch (e) {
-      // A pinned-package font missing at runtime is a broken install, not a missing URL:
+      // A checked-in font missing at runtime is a broken install, not a missing URL:
       // log it (once per file, since successes cache and failures do not) so the 404 is diagnosable.
       reg.pageFailure("font_file");
       logLine("error", "font file unavailable", { ...ridField(), file, ...errFields(e) }, undefined, ts);
