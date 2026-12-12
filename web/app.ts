@@ -2037,12 +2037,20 @@ async function deleteChosenPreset() {
   const { parsePresets, deletePreset } = launchPresets;
   const name = $<HTMLSelectElement>("launch-preset").value;
   if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes.", "Delete", true))) return;
-  if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(parsePresets(storeGet(PRESETS_KEY)), name)))) {
-    setStatus("launch-status", "Could not delete the preset — browser storage is unavailable. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
-    return;
+  const delBtn = $<HTMLButtonElement>("preset-delete");
+  delBtn.disabled = true;
+  delBtn.setAttribute("aria-busy", "true");
+  try {
+    if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(parsePresets(storeGet(PRESETS_KEY)), name)))) {
+      setStatus("launch-status", "Could not delete the preset — browser storage is unavailable. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
+      return;
+    }
+    fillPresets("");
+    setStatus("launch-status", `Deleted preset ${name}`);
+  } finally {
+    delBtn.disabled = !$<HTMLSelectElement>("launch-preset").value;
+    delBtn.removeAttribute("aria-busy");
   }
-  fillPresets("");
-  setStatus("launch-status", `Deleted preset ${name}`);
 }
 
 function exportPresets() {
@@ -2170,6 +2178,11 @@ async function saveProfile(remove: boolean) {
   const nameEl = form.elements.namedItem("name") as HTMLInputElement;
   const name = nameEl.value.trim();
   const script = (form.elements.namedItem("script") as HTMLTextAreaElement).value;
+  const busyBtn = remove ? delBtn : saveBtn;
+  const busyLabel = busyBtn.textContent;
+  busyBtn.setAttribute("aria-busy", "true");
+  busyBtn.textContent = remove ? "Deleting…" : "Saving…";
+  const unbusy = () => { busyBtn.removeAttribute("aria-busy"); busyBtn.textContent = busyLabel; };
   try {
     if (remove) {
       if (!name) {
@@ -2177,9 +2190,12 @@ async function saveProfile(remove: boolean) {
         nameEl.setAttribute("aria-invalid", "true");
         nameEl.setAttribute("aria-describedby", "profile-status");
         nameEl.focus();
+        unbusy();
+        saveBtn.disabled = false;
+        delBtn.disabled = !name;
         return;
       }
-      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { saveBtn.disabled = false; delBtn.disabled = !name; return; }
+      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); saveBtn.disabled = false; delBtn.disabled = !name; return; }
       await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
       setStatus("profile-status", `Deleted ${name}`, "good");
       profileLoaded = null;
@@ -2201,8 +2217,10 @@ async function saveProfile(remove: boolean) {
     }
     saveBtn.disabled = false;
     delBtn.disabled = !name;
+    unbusy();
     return;
   }
+  unbusy();
   saveBtn.disabled = false;
   // Stay in the editor with the saved script; closing first would strand the user at the fleet.
   if (remove) {
@@ -2523,6 +2541,8 @@ async function boot() {
     const pruneBtn = e.currentTarget as HTMLButtonElement;
     if (pruneBtn.disabled) return; // double-click while the confirm/first prune runs: one prune per submit
     pruneBtn.disabled = true;
+    pruneBtn.setAttribute("aria-busy", "true");
+    pruneBtn.textContent = "Pruning…";
     try {
       if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) return;
       try {
@@ -2537,6 +2557,8 @@ async function boot() {
       setStatus("fleet-action-status", `Prune old sessions failed: ${errMessage(e)}`, "bad");
     } finally {
       pruneBtn.disabled = false;
+      pruneBtn.removeAttribute("aria-busy");
+      pruneBtn.textContent = "Prune old sessions";
       void refreshFleet();
     }
   });

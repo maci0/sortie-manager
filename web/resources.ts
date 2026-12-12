@@ -174,15 +174,22 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     }));
   }
 
+  const refreshBtn = defined(dialog.querySelector<HTMLButtonElement>("[data-refresh]"));
   async function scan() {
     controller?.abort();
     cancelAnimationFrame(frame);
     frame = 0;
     const cancel = new AbortController();
     controller = cancel;
+    refreshBtn.disabled = true;
+    refreshBtn.setAttribute("aria-busy", "true");
+    const refreshLabel = refreshBtn.textContent;
+    refreshBtn.textContent = "Sampling…";
+    const done = () => { refreshBtn.disabled = false; refreshBtn.removeAttribute("aria-busy"); refreshBtn.textContent = refreshLabel; };
     rows = fleet().map((i) => ({ ...i, ...empty }));
     const targets = rows.filter((row) => row.machine === "running");
     let next = 0, finished = 0;
+    const failedNames: string[] = [];
     const report = () => { status.textContent = targets.length ? `Resource probes finished: ${finished} of ${targets.length}` : "No running machines to sample. Start a machine, then Refresh samples."; };
     report();
     render();
@@ -193,7 +200,10 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
         // machine and cause so a dead probe is not indistinguishable from idle
         // machines once the dialog closes.
         const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal).catch((e: unknown) => {
-          if (!cancel.signal.aborted) console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);
+          if (!cancel.signal.aborted) {
+            console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);
+            failedNames.push(row.name);
+          }
           return empty;
         });
         if (cancel.signal.aborted) return;
@@ -203,6 +213,8 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
         if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!cancel.signal.aborted) render(); });
       }
     }));
+    if (failedNames.length && !cancel.signal.aborted) status.textContent = `Could not sample ${failedNames.join(", ")} — shown as n/a. Press Refresh samples to try again.`;
+    done();
   }
 
   dialog.addEventListener("close", () => {
@@ -210,7 +222,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     cancelAnimationFrame(frame);
     frame = 0;
   });
-  defined(dialog.querySelector("[data-refresh]")).addEventListener("click", () => void scan());
+  refreshBtn.addEventListener("click", () => void scan());
   sort.addEventListener("change", render);
   ascending.addEventListener("change", render);
   return (opener?: HTMLElement | null) => {

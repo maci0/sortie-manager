@@ -333,3 +333,32 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).not.toContain('"could not delete the preset:');
   expect(app).toContain(["status check failed: $", "{status.machine_error}", ". The fleet state above is still listed; reload the page to re-check."].join(""));
 });
+
+test("profile save/delete recovers from an empty name and shows its in-flight label", () => {
+  // The blank-name delete used to return with both buttons still disabled (set before the
+  // guard): typed name empty, pressed Delete while it was still enabled, and the editor
+  // locked until reopen. The in-flight label follows Launch/Doctor: the pressed button
+  // names Saving…/Deleting… while the round-trip runs.
+  const saveProfile = app.slice(app.indexOf("async function saveProfile"), app.indexOf("async function boot"));
+  expect(saveProfile).toContain('remove ? "Deleting…" : "Saving…"');
+  expect(saveProfile).toContain("unbusy();");
+  // Every early return after the disable restores both buttons; the success path too.
+  expect(saveProfile).toContain("saveBtn.disabled = false;");
+});
+
+test("preset delete and prune show in-flight state on the pressed button", () => {
+  // Like Launch (Launching…) and Check/Update (aria-busy), the pressed delete/prune
+  // buttons stay disabled with the busy flag set, so a slow write is not read as silence.
+  expect(app).toContain('delBtn.setAttribute("aria-busy", "true")');
+  expect(app).toContain('pruneBtn.textContent = "Pruning…"');
+});
+
+test("resources refresh shows sampling state and names failed samples", () => {
+  // Refresh samples used to say nothing while scanning and nothing about a dead probe:
+  // the button kept its label through a multi-second scan and a failed sample painted
+  // as idle n/a. The button now shows Sampling… while scanning, and failures name
+  // the machines and the retry.
+  expect(resources).toContain('refreshBtn.textContent = "Sampling…"');
+  expect(resources).toContain("Could not sample ");
+  expect(resources).toContain("Press Refresh samples to try again");
+});
