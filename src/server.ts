@@ -97,15 +97,6 @@ const STREAMING_MAX = 256;
 const ORPHAN_MS = 30_000;
 
 /**
- * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can show.
- * The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
- * machine that is down from a binary that is missing (see the /api/gauntlet handler).
- */
-function spawnFail(cfg: Config, e: unknown): { out: string; err: string; code: number; spawn: true } {
-  return { out: "", err: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, code: -1, spawn: true };
-}
-
-/**
  * Document policy for one server: same-origin scripts, styles and fonts only; no framing or
  * objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch
  * and the stats, terminal and desktop sockets, which the page opens only on its own origin over
@@ -250,8 +241,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // allowlists below) are re-scoped to the bound port after the listen call, or every
   // request bearing the real port's Host would 421.
   let secHeaders = securityHeaders(cfg.port);
-  // Pairs for the per-asset-request loop below: enumerating the record per request allocates.
-  let secHeaderPairs: [string, string][] = Object.entries(secHeaders);
   const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
   const fromSortie = (r: SortieResult): Response => {
     // Success data is displayed remote text too (ls/status/pull/rm/prune/doctor): redactDeep
@@ -363,7 +352,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // cached per-machine errors, and a TTL-evicted answer retries on every poll with no trace.
         reg.sshEnd("spawn", (now() - started) / 1000, kind);
         logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
-        return spawnFail(cfg, e);
+        // The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
+        // machine that is down from a binary that is missing (see the /api/gauntlet handler).
+        return { out: "", err: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, code: -1, spawn: true };
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
@@ -599,7 +590,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
     const res = await assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key);
-    for (const [k, v] of secHeaderPairs) res.headers.set(k, v);
+    for (const [k, v] of Object.entries(secHeaders)) res.headers.set(k, v);
     return res;
   }
 
@@ -1735,7 +1726,6 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const serverPort: number = server.port ?? cfg.port;
   if (serverPort !== cfg.port) {
     secHeaders = securityHeaders(serverPort);
-    secHeaderPairs = Object.entries(secHeaders);
     allowedHosts = new Set([`${BIND_HOST}:${serverPort}`, `localhost:${serverPort}`]);
     allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
   }

@@ -40,19 +40,12 @@ export async function launchCopy(cfg: Config, argv: string[], cwd: string, i: nu
   const started = now();
   const rid = currentRequestId();
   const ridField: Record<string, LogField> = rid !== null ? { rid } : {};
+  const failLog = (kind: string, exitCode: number, extra: Record<string, LogField>): void =>
+    logLine("warn", "launch copy failed", { ...ridField, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: Math.round(now() - started), ...extra }, undefined, ts);
   try {
     const r = await sortieJSON(cfg, detached, cwd, opts && { ...opts, maxBytes: 8192 });
     if (!r.ok && r.kind !== "usage") {
-      const msg = lastLines(r.message, 1);
-      logLine("warn", "launch copy failed", {
-        ...ridField,
-        copy: i,
-        cmd: detached[0] ?? null,
-        kind: r.kind,
-        exitCode: r.exitCode,
-        durationMs: Math.round(now() - started),
-        error: tailChars(msg, 1000) || null,
-      }, undefined, ts);
+      failLog(r.kind, r.exitCode, { error: tailChars(lastLines(r.message, 1), 1000) || null });
     }
     // The copy result is displayed remote text like every other line redact cleans
     // (probes, journal, doctor): a credential sortie printed rides neither to the
@@ -61,15 +54,7 @@ export async function launchCopy(cfg: Config, argv: string[], cwd: string, i: nu
     return { ...r, message: redactDeep(r.message) as string };
   } catch (e) {
     const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
-    logLine("warn", "launch copy failed", {
-      ...ridField,
-      copy: i,
-      cmd: detached[0] ?? null,
-      kind: "spawn",
-      exitCode: -1,
-      durationMs: Math.round(now() - started),
-      ...errFields(e),
-    }, undefined, ts);
+    failLog("spawn", -1, errFields(e));
     return { ok: false, kind: "spawn", message, exitCode: -1 } satisfies SortieResult;
   }
 }

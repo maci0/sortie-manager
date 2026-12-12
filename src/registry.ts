@@ -33,11 +33,6 @@ function folded(set: ReadonlySet<string>, v: string): string {
   return set.has(v) ? v : "other";
 }
 
-const sshKind = (kind: string): string => folded(SSH_KINDS, kind);
-const sortieKind = (kind: string): string => folded(SORTIE_KINDS, kind);
-const streamKind = (kind: string): string => folded(STREAM_KINDS, kind);
-const pageFailureLabel = (label: string): string => folded(PAGE_FAILURE_LABELS, label);
-
 /**
  * Each server has isolated RED counters, latency histograms and SSH probe gauges, even in
  * multi-server tests. Bound labels to route, status class and outcome. `bindClock` binds
@@ -129,7 +124,7 @@ export class Registry {
 
   sshStart(kind = "other"): void {
     this.sshInFlight++;
-    const k = sshKind(kind);
+    const k = folded(SSH_KINDS, kind);
     this.sshInFlightByKind.set(k, (this.sshInFlightByKind.get(k) ?? 0) + 1);
   }
 
@@ -143,19 +138,19 @@ export class Registry {
 
   sshEnd(outcome: string, seconds: number, kind = "other"): void {
     this.sshInFlight = Math.max(0, this.sshInFlight - 1);
-    const k0 = sshKind(kind);
+    const k0 = folded(SSH_KINDS, kind);
     this.sshInFlightByKind.set(k0, Math.max(0, (this.sshInFlightByKind.get(k0) ?? 0) - 1));
     this.sshOutcome(k0, outcome, seconds);
   }
 
   /** Counts a probe that never started (queue-full refusal): no in-flight decrement for a start that never happened, and no duration sample: 0 s would land in the fastest bucket and a refusal storm would read as a fleet of instant probes. The counter still moves; `NaN` is the existing no-sample sentinel in `sshOutcome`. */
   sshRefused(kind = "other"): void {
-    this.sshOutcome(sshKind(kind), "error", NaN);
+    this.sshOutcome(folded(SSH_KINDS, kind), "error", NaN);
   }
 
   /* One finished non-ssh sortie call (ls/status/pull/rm/prune/doctor/run/up/schema). Same bounded outcome rule as SSH probes; a launch's copies each count once, so a 20-copy storm reads as 20 attempts. */
   sortieEnd(kind: string, outcome: string, seconds: number): void {
-    const k = sortieKind(kind);
+    const k = folded(SORTIE_KINDS, kind);
     const label = /^(ok|timeout|spawn|error|usage|remote|internal|protocol)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
     const key = `${k}\x00${label}`;
     this.sortieTotal.set(key, (this.sortieTotal.get(key) ?? 0) + 1);
@@ -171,7 +166,7 @@ export class Registry {
     // spawn), so ending it would steal another stream's live count; the clamp only
     // hid the theft at zero. Every other outcome ends a stream that did start.
     if (outcome !== "spawn") this.streamingLive = Math.max(0, this.streamingLive - 1);
-    const k = streamKind(kind);
+    const k = folded(STREAM_KINDS, kind);
     const label = /^(ok|ended|spawn|error|refused)$/.test(outcome) ? outcome : "error";
     const key = `${k}\x00${label}`;
     this.streamTotal.set(key, (this.streamTotal.get(key) ?? 0) + 1);
@@ -179,14 +174,14 @@ export class Registry {
 
   /* A refused stream never started: count it without touching the live gauge. Both series move: the cap-refusal counter and streams_total refused. */
   streamRefused(kind = "other"): void {
-    const k = streamKind(kind);
+    const k = folded(STREAM_KINDS, kind);
     this.streamingRefused.set(k, (this.streamingRefused.get(k) ?? 0) + 1);
     const key = `${k}\x00refused`;
     this.streamTotal.set(key, (this.streamTotal.get(key) ?? 0) + 1);
   }
 
   pageFailure(label: string): void {
-    const k = pageFailureLabel(label);
+    const k = folded(PAGE_FAILURE_LABELS, label);
     this.pageFailures.set(k, (this.pageFailures.get(k) ?? 0) + 1);
   }
 
