@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
 - Display profile details and resource metrics independently, share simultaneous probes and fetch Paseo status in one SSH call. Preserve keyboard focus when an overview finishes loading.
 - Reuse SSH connections between recurring profile scans and when opening details. Idle collectors stop polling and expire after 45 seconds.
 - Show active AMD GPU utilization, VRAM and temperature through Linux sysfs. Defer host inventory for snapshots and avoid a second full journal scan.

@@ -1,6 +1,6 @@
 # Threat model: sortie-manager
 
-Last reviewed: 2026-12-12 (manager integration in §8). Checked against the code at release 0.8.0. T9/§4/§5 redaction now covers doctor reports, launch-copy results and `fromSortie` successes (`cleanDoctorReport`/`cleanLaunchResult`/`redactDeep`).
+Last reviewed: 2026-12-12 (manager integration in §8). Checked against the code at release 0.9.0. T9/§4/§5 redaction now covers doctor reports, launch-copy results and `fromSortie` successes (`cleanDoctorReport`/`cleanLaunchResult`/`redactDeep`).
 
 2026-12-11 review history, in order:
 
@@ -10,7 +10,7 @@ Last reviewed: 2026-12-12 (manager integration in §8). Checked against the code
 - Updated desktop backpressure/stall teardown and dead stats socket closure (T5, §5), metrics rename-collision sample drops (§4, §5), telemetry overflow-to-missing and percent saturation (T3, §5).
 - Covered fractional telemetry counts and per-process CPU cap (T3, §5), login/stream and outside-`/api` refusal logging (T1, T11, boundary 1, §5, §6), terminal-send pause (T5, §5), custom-profile skip logging (§5) and pinned no-sourcemap page build (boundary 5, §5).
 
-No new threat rows from the HEAD recheck or subsequent 2026-12-11 passes. `package.json` version 0.8.0 is tagged `v0.8.0`. Version 0.4.0 was never tagged. Its changelog heading reflects the then-current manifest. Assign an owner and review cadence before relying on this document. The repository names neither. `SECURITY.md` makes no broader claim.
+No new threat rows from the HEAD recheck or subsequent 2026-12-11 passes. `package.json` version 0.9.0 is tagged `v0.9.0`. Version 0.4.0 was never tagged. Its changelog heading reflects the then-current manifest. Assign an owner and review cadence before relying on this document. The repository names neither. `SECURITY.md` makes no broader claim.
 
 This is a living, risk-ranked map, not a vulnerability list. Point fixes belong
 to sec-review; this document records where they belong. Every entry point,
