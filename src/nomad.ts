@@ -116,6 +116,9 @@ type Status = {
 type Log = { allocation: string; task: string; stream: "stdout" | "stderr" };
 const taskName = /^[a-zA-Z0-9_.-]{1,128}$/;
 const finite = (x: unknown) => typeof x === "number" && Number.isFinite(x) ? x : null;
+/** Descending order key for a remote index/time: a non-finite or absent value (`1e999` parses to Infinity) sorts as oldest instead of making the comparator NaN, which sort reads as equal and leaves stale rows first. */
+const indexOfDesc = (x: unknown): number => typeof x === "number" && Number.isFinite(x) ? x : Number.NEGATIVE_INFINITY;
+const byIndexDesc = (a: unknown, b: unknown): number => (indexOfDesc(b) > indexOfDesc(a) ? 1 : indexOfDesc(b) < indexOfDesc(a) ? -1 : 0);
 const logLimit = 16_384;
 
 export function nomadLog(query: URLSearchParams): Log | null {
@@ -207,7 +210,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   }
   const evaluations = optional("evaluations", () => call<Evaluation[] | null>(`${path}/evaluations`));
   const rows = (list ?? []).filter(a => typeof a.ID === "string" && uuid.test(a.ID))
-    .sort((a, b) => b.CreateIndex - a.CreateIndex).slice(0, 32);
+    .sort((a, b) => byIndexDesc(a.CreateIndex, b.CreateIndex)).slice(0, 32);
   const nodes = new Map<string, Promise<string | null>>();
   function sessionFor(node: string) {
     let result = nodes.get(node);
@@ -234,7 +237,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task)).sort();
     const event = tasks.flatMap(task => a.TaskStates?.[task]?.Events ?? [])
       .filter(e => typeof e.DisplayMessage === "string" && e.DisplayMessage)
-      .sort((a, b) => (b.Time ?? 0) - (a.Time ?? 0))[0];
+      .sort((a, b) => byIndexDesc(a.Time, b.Time))[0];
     return {
       id: a.ID, node, session, tasks,
       state: ["running", "pending", "complete", "failed", "lost", "unknown"].includes(a.ClientStatus) ? a.ClientStatus : "unknown",
@@ -243,7 +246,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     };
   });
   const history = await evaluations;
-  const sorted = history?.sort((a, b) => b.CreateIndex - a.CreateIndex) ?? [];
+  const sorted = history?.sort((a, b) => byIndexDesc(a.CreateIndex, b.CreateIndex)) ?? [];
   const latest = sorted[0];
   const placement = latest?.FailedTGAllocs ?? (latest?.Status === "blocked"
     ? sorted.find(e => e.Status !== "blocked")?.FailedTGAllocs : undefined);

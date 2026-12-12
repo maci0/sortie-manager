@@ -470,6 +470,8 @@ test("filesystem rows with fractional sizes or used past size are missing rows",
   const fsOf = (row: string) => defined(parseSample(defined(splitFrames(fr(row)).frames[0]), null, null)).fs;
   expect(fsOf("/dev/x ext4 100.9 50 0 50% /")).toEqual([]);
   expect(fsOf("/dev/x ext4 100 200 0 200% /")).toEqual([]);
+  expect(fsOf("/dev/x ext4 100 -5 0 0% /")).toEqual([]);
+  expect(fsOf("/dev/x ext4 -100 -200 0 0% /")).toEqual([]);
   expect(fsOf("/dev/x ext4 100 50 0 50% /")).toEqual([{ mount: "/", type: "ext4", sizeKiB: 100, usedKiB: 50 }]);
 });
 

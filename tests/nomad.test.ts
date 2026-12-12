@@ -55,6 +55,27 @@ describe("Nomad job inspection", () => {
     } finally { get.mockRestore(); }
   });
 
+  test("non-finite CreateIndex sorts oldest, not newest", async () => {
+    // 1e999 in JSON text parses to Infinity: the old subtraction comparator ranked it
+    // newest (and two Infinities compared NaN), so a malformed reply put stale rows first.
+    const bad = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff";
+    const mid = "cccccccc-dddd-eeee-ffff-000000000000";
+    const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/allocations")) return new Response(
+        `[{"ID":"${bad}","ClientStatus":"pending","CreateIndex":1e999},{"ID":"${allocation}","ClientStatus":"pending","CreateIndex":9},{"ID":"${mid}","ClientStatus":"pending","CreateIndex":5}]`,
+        { headers: { "content-type": "application/json" } });
+      if (path.endsWith("/evaluations")) return new Response(
+        `[{"CreateIndex":1e999,"Status":"complete","FailedTGAllocs":{"bad":{"NodesExhausted":9}}},{"CreateIndex":5,"Status":"blocked","StatusDescription":"Waiting"}]`,
+        { headers: { "content-type": "application/json" } });
+      throw Error(path);
+    }, { preconnect: fetch.preconnect }));
+    try {
+      const status = await nomad(cfg, job, "status", new Set());
+      expect(status).toMatchObject({ allocations: [{ id: allocation }, { id: mid }, { id: bad }], scheduling: { reason: "Waiting", failures: [{ group: "bad", exhausted: 9 }] } });
+    } finally { get.mockRestore(); }
+  });
+
   test("status lists tasks and placement failures in name order, not JSON key order", async () => {
     async function run(taskStates: Record<string, unknown>, failed: unknown) {
       const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {

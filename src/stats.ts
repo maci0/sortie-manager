@@ -411,7 +411,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const usedKiB = numField(used, NaN);
     // Sizes are non-negative whole KiB with used within size: a negative, fractional, or
     // over-full read is malformed, so the filesystem is missing this sample.
-    if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || usedKiB > sizeKiB) continue;
+    if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || sizeKiB < 0 || usedKiB < 0 || usedKiB > sizeKiB) continue;
     sample.fs.push({ mount: replaceLoneSurrogates(mount).normalize("NFC"), type: replaceLoneSurrogates(type).normalize("NFC"), sizeKiB, usedKiB });
   }
   const pids = s.get("pids");
