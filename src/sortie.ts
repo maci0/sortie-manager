@@ -160,8 +160,12 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
       return done({ ok: false, kind: "protocol", message: `sortie printed a document nested past ${MAX_JSON_DEPTH} levels`, exitCode });
     }
     return done({ ok: true, data: mayHoldLoneEscape(stdout) ? cleanLoneSurrogates(data) : data });
-  } catch {
-    return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document: ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode });
+  } catch (e) {
+    // Name the parse cause beside the preview: two different corruptions (truncated
+    // mid-string, trailing garbage) otherwise read identically from the preview
+    // alone, and `logSortieFailure` logs only this message — the SyntaxError's
+    // position/reason would be discarded exactly where the operator needs it.
+    return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document (${e instanceof Error ? e.message : String(e)}): ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode });
   }
 }
 

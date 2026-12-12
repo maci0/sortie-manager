@@ -90,6 +90,17 @@ test("preset import names a file read failure apart from an invalid backup", () 
   expect(app).toContain("it is not a valid presets backup");
 });
 
+// Three silent discards named nothing on their failure paths: the profile-views
+// lazy import (a no-op stopWorkload reads as a healthy stop), the sortieJSON
+// protocol error (the SyntaxError cause dropped, only the preview kept), and
+// parsePresets on corrupt JSON (an unreadable store reads as "no presets").
+// Each now names its cause; behavior otherwise unchanged.
+test("silent lazy-import, protocol-parse, and corrupt-preset failures name their cause", () => {
+  expect(readFileSync("web/app.ts", "utf8")).toContain("profile-views import failed, workload sampler stop unavailable");
+  expect(readFileSync("src/sortie.ts", "utf8")).toContain("printed no JSON document");
+  expect(readFileSync("web/presets.ts", "utf8")).toContain("stored presets unreadable, treating as none");
+});
+
 // Artifact shape failures threw a bare Error() whose empty message logged
 // as an empty error field, forcing the operator to infer which field broke
 // from the stdout tail alone. Each now names the broken field; 502 stands.

@@ -75,8 +75,13 @@ export function parsePresets(raw: string | null): Preset[] {
   let v: unknown;
   try {
     v = JSON.parse(raw);
-  } catch {
-    return []; // corrupt JSON reads as no presets
+  } catch (e) {
+    // Corrupt JSON reads as no presets, but name it: a silently emptied list
+    // reads as "no presets saved" when the store is actually unreadable (the
+    // entry in `app.ts` refuses writes over a non-empty unreadable value, so
+    // the operator must be able to tell the two apart from the console).
+    console.warn("sortie-manager: stored presets unreadable, treating as none", e);
+    return [];
   }
   if (!Array.isArray(v) || v.length > MAX_PRESETS || !v.every(isPreset)) return [];
   // Stored names fold to NFC: two spellings of one name (NFC + NFD) are one preset, not two.

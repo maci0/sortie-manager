@@ -37,9 +37,9 @@ const cfgFor = (sortie: string) => ({ port: 0, sortie, intervalS: 2, profilesDir
 
 test("sortieJSON reports a non-JSON or empty success as a protocol error, not a throw", async () => {
   const garbage = fakeSortie("garbage", "printf 'not json\\n'");
-  expect(await sortieJSON(cfgFor(garbage), ["ls"])).toEqual({ ok: false, kind: "protocol", message: "sortie printed no JSON document: not json\n", exitCode: 0 });
+  expect(await sortieJSON(cfgFor(garbage), ["ls"])).toEqual({ ok: false, kind: "protocol", message: 'sortie printed no JSON document (JSON Parse error: Unexpected identifier "not"): not json\n', exitCode: 0 });
   const empty = fakeSortie("empty", "exit 0");
-  expect(await sortieJSON(cfgFor(empty), ["ls"])).toEqual({ ok: false, kind: "protocol", message: "sortie printed no JSON document: (empty output)", exitCode: 0 });
+  expect(await sortieJSON(cfgFor(empty), ["ls"])).toEqual({ ok: false, kind: "protocol", message: "sortie printed no JSON document (JSON Parse error: Unexpected EOF): (empty output)", exitCode: 0 });
 });
 
 test("sortieJSON logs a non-usage failure once per opt-in call, not on success or usage", async () => {

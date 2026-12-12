@@ -921,7 +921,14 @@ function paintDashboard({ overview }: typeof import("./insights.ts")) {
   // `stopSampling` is owned by `profile-views.ts`, already in this chunk's graph:
   // bind it from its owner directly (cached, so stopping stays synchronous)
   // instead of through an `insights.ts` re-export facade.
-  void import("./profile-views.ts").then(({ stopSampling }) => { stopWorkload = stopSampling; }).catch(() => {});
+  // A failed load leaves `stopWorkload` a no-op: name it, or a dashboard paint
+  // that cannot stop the workload sampler reads as a healthy stop when the
+  // sampler keeps polling after the dashboard hides (a transitory chunk error
+  // was indistinguishable from an intentional no-op, unlike every sibling lazy
+  // import in this file, which names its failure).
+  void import("./profile-views.ts").then(({ stopSampling }) => { stopWorkload = stopSampling; }).catch((e: unknown) => {
+    console.warn("sortie-manager: profile-views import failed, workload sampler stop unavailable", e);
+  });
   const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const shown = visibleItems();
   if (!shown.length) stopWorkload();
