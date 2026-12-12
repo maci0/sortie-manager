@@ -1701,7 +1701,7 @@ async function openLaunch() {
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
     console.warn("sortie-manager: invalid launch choices", e);
   }
-  if (!(await needMeta()) || !meta) { setStatus("launch-status", "still loading; try again in a moment", "bad"); return; }
+  if (!(await needMeta()) || !meta) { setStatus("launch-status", "Launch options did not load. Press Launch again.", "bad"); return; }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
   fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
   const form = $<HTMLFormElement>("launch-form");
@@ -2301,7 +2301,7 @@ async function boot() {
   $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
   $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
   $("open-doctor").addEventListener("click", async () => {
-    if (!(await needMeta()) || !meta) { setStatus("action-status", "still loading; try again in a moment", "bad"); return; }
+    if (!(await needMeta()) || !meta) { setStatus("action-status", "Preflight options did not load. Press Preflight again.", "bad"); return; }
     fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, $<HTMLSelectElement>("launch-backend").value || undefined, "grok"));
     fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), pickOption(meta.profiles, $<HTMLSelectElement>("launch-profile").value || undefined, "gauntlet"));
     const picked = current();

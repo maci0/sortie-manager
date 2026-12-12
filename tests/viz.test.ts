@@ -268,10 +268,12 @@ test("one palette carries every view: login, dashboard series and history quote 
   const series = readFileSync("web/series.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
   // Login carries the app tokens verbatim (night plate, panel, hair rule, magenta route, selection).
-  for (const hex of [COLORS.night, "#141e2c", "#2c394b", COLORS.magenta, COLORS.selection, COLORS.text, COLORS.dim]) {
+  for (const hex of [COLORS.night, COLORS.panel, "#2c3830", COLORS.magenta, COLORS.selection, COLORS.text, COLORS.dim]) {
     expect(login.toLowerCase()).toContain(hex.toLowerCase());
   }
-  expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf/i);
+  expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);
+  expect(css).toContain("--magenta-hover: #c9bcff;");
+  expect(css).toContain("background: var(--magenta-hover)");
   // Categorical series are derived from COLORS in one lazy-only module; no orphan hex palettes ship.
   expect(series).toContain("COLORS.trace");
   expect(series).toContain("COLORS.magenta");

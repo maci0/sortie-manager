@@ -10,6 +10,7 @@
   --dim: #a8b3a6;
   --cyan: #80cdff;
   --magenta: #b8a6ff;
+  --magenta-hover: #c9bcff;
   --amber: #f8c46a;
   --red: #ff898d;
   --green: #55deb1;
@@ -83,7 +84,7 @@ button {
 }
 button:hover:not(:disabled) { border-color: var(--cyan); }
 button.primary { color: var(--night); background: var(--magenta); border-color: transparent; font-weight: 700; }
-button.primary:hover:not(:disabled) { background: #c9bcff; border-color: transparent; }
+button.primary:hover:not(:disabled) { background: var(--magenta-hover); border-color: transparent; }
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
 button.danger:hover:not(:disabled) { border-color: var(--red); }
 button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }

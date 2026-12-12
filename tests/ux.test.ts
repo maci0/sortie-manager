@@ -87,7 +87,7 @@ test("action failures land outside the hidden machine body, so they are visible 
   const body = html.indexOf('id="machine-body"');
   expect(status).toBeGreaterThan(-1);
   expect(body).toBeGreaterThan(status);
-  expect(app).toContain('setStatus("action-status", "still loading; try again in a moment", "bad")');
+  expect(app).toContain('setStatus("action-status", "Preflight options did not load. Press Preflight again.", "bad")');
 });
 
 test("a closed telemetry socket says how to reopen even after an SSH retry", () => {
