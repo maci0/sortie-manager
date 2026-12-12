@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
+/** Re-exported through this lazy facade so `app.ts` stops the dashboard sampler without statically importing `profile-views.ts` (490 lines) into the entry; the definition stays with its owner there. */
 export { stopSampling } from "./profile-views.ts";
 import { profilePanel, type Sampling } from "./profile-views.ts";
 import type { Item, Run } from "./types.ts";

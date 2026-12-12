@@ -28,7 +28,8 @@ test("deleteProfile trash stamps pad so name order is chronological, even across
   await deleteProfile(d, "demo", now);
   const trashed = readdirSync(join(d, ".trash")).sort();
   // Epoch 0 and NaN both stamp 0; the same-stamp copy takes a `_000001` suffix instead of
-  // overwriting, so every copy stays recoverable and name order stays deletion order.
+  // overwriting (legacy `-2` copies count as sequence 2 on a later delete), so every copy
+  // stays recoverable and name order stays deletion order.
   expect(trashed.map((f) => f.replace(/\.sh$/, ""))).toEqual(["demo.00000000000", "demo.00000000000_000001", "demo.000loyw3v28"]);
   // Same padded width, so lexicographic order is chronological: the 2023 stamp sorts last.
   expect(trashed[2]).toMatch(/^demo\.000loyw3v28\.sh$/);

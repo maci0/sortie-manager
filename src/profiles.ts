@@ -3,7 +3,11 @@ import { copyFile, mkdir, open, readFile, readdir, rm, stat, rename } from "node
 import { join } from "node:path";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
+import { errnoCode } from "./errno.ts";
 import { hasLoneSurrogate } from "./text.ts";
+
+/** Re-export for existing profiles.ts importers; definition in leaf errno.ts. */
+export { errnoCode } from "./errno.ts";
 
 /** Profile name shape: 1 to 40 lowercase letters, digits and hyphens, starting with a letter or digit. */
 export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -16,11 +20,6 @@ const TRASH_DIR = ".trash";
 const TRASH_KEEP = 32;
 
 export class ProfileError extends Error {}
-
-/** Node `errno` code of a thrown fs error, else undefined; replaces bare `as NodeJS.ErrnoException` casts. */
-export function errnoCode(e: unknown): string | undefined {
-  return typeof e === "object" && e !== null && "code" in e && typeof (e as { code: unknown }).code === "string" ? (e as { code: string }).code : undefined;
-}
 
 export type CustomProfile = { name: string; path: string; script: string };
 

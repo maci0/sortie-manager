@@ -1,5 +1,6 @@
 import { MAX_TTL_SECONDS, type LaunchLimits } from "./launch-budget.ts";
 import { historyConfig, type HistoryConfig } from "./history.ts";
+import { errnoCode } from "./errno.ts";
 import { readNomad, type Nomad } from "./nomad.ts";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -119,7 +120,7 @@ function ensureUsableDir(name: string, dir: string): void {
   try {
     st = statSync(dir);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    if (errnoCode(e) === "ENOENT") return;
     throw new ConfigError(`${name} is not a usable directory, got ${JSON.stringify(dir)}: ${(e as Error).message}`);
   }
   if (!st.isDirectory()) throw new ConfigError(`${name} is not a directory, got ${JSON.stringify(dir)}`);
@@ -191,7 +192,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       // contents: readNomad throws bare Errors, so the errno / JSON detail here is
       // structural, never job or token text. A relative path used to report the same
       // generic line as a corrupt catalog, sending the operator to debug JSON.
-      const code = (e as NodeJS.ErrnoException).code;
+      const code = errnoCode(e);
       const cause = code ? `${code}` : e instanceof SyntaxError ? "invalid JSON" : "invalid catalog";
       throw new ConfigError(`SORTIE_MANAGER_NOMAD must point to a valid absolute Nomad catalog file (${cause})`);
     }

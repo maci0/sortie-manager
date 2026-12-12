@@ -9,6 +9,7 @@ import { SESSION_ID } from "./session.ts";
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Schema } from "./sortie.ts";
+import { errnoCode } from "./errno.ts";
 import { componentsScript } from "./components.ts";
 
 const MAX_FIELD = 4096;
@@ -78,7 +79,7 @@ function existing(name: string, path: string | undefined, kind: "dir" | "file"):
       // A missing entry is "does not exist"; a permission failure on an existing
       // path (EACCES/EPERM, ENOTDIR past a file) is not: naming it missing sends
       // the operator to recreate a directory that is really unreadable.
-      const code = typeof e === "object" && e !== null && "code" in e ? (e as { code?: unknown }).code : undefined;
+      const code = errnoCode(e);
       if (code !== "ENOENT") denied = e;
       continue;
     }
