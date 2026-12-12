@@ -433,8 +433,9 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
           const data = await context.api<{ cards: Card[] }>(`${path}/probe?profile=${encodeURIComponent(profile)}`, init);
           reading.cards = data.cards.filter(c => c.kind === "kv" || c.kind === "progress");
         }
-      } catch {
+      } catch (e) {
         reading.failed = true;
+        if (!signal.aborted) console.warn(`sortie-manager: probe failed for ${i.id}`, e);
       }
       if (signal.aborted) return;
       paint(reading);

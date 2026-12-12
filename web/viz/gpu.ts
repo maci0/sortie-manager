@@ -317,7 +317,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
       if (!hostSize(host)) return; // minimized or detached: hold the last frame instead of sizing targets to zero
       r.render(scene, camera);
       sceneDirty = false;
-    } catch {
+    } catch (e) {
+      console.warn("sortie-manager: GPU topology frame failed, using Canvas 2D", e);
       fireLost(); // a failed frame must not present as a stale picture or kill the loop silently
     }
   });
@@ -504,7 +505,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     scene.add(new LineSegments(g, gridMaterial));
     try {
       r.render(scene, camera);
-    } catch {
+    } catch (e) {
+      console.warn("sortie-manager: GPU scope frame failed, using Canvas 2D", e);
       fireLost(); // drop the failed frame to potato instead of leaving a stale scope picture
     }
   };

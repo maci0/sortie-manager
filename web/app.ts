@@ -1206,7 +1206,8 @@ function watchStats(id: string) {
     let msg: { t: string; info?: Info; m?: Metrics; message?: string; retryMs?: number };
     try {
       msg = JSON.parse(e.data as string) as typeof msg;
-    } catch {
+    } catch (err) {
+      console.warn("sortie-manager: bad telemetry frame", err);
       return;
     }
     // A JSON scalar/null frame carries no command; reading .t of null would throw

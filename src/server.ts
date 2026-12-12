@@ -150,7 +150,18 @@ const PID_MAX = 4194304;
  * top of a 256-bit token, never a lockout the operator cannot wait out. */
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 60_000;
-class ManagedNomadStart extends Error {}
+/** Carries the failed `sortie nomad start` result to the route handler, which maps it to
+ * its own 502: the kind/exitCode/message ride along so the operator log names why the
+ * start failed instead of a bare "Cannot start managed Nomad". The page message stays
+ * the bare form (a spawn failure would name the configured binary path). */
+class ManagedNomadStart extends Error {
+  readonly result: Exclude<SortieResult, { ok: true }>;
+  constructor(result: Exclude<SortieResult, { ok: true }>) {
+    super(`sortie nomad start failed (${result.kind}, exit ${result.exitCode}): ${result.message}`);
+    this.name = "ManagedNomadStart";
+    this.result = result;
+  }
+}
 
 /* `json`/`fromSortie`/`bad` are per-server closures inside `startServer` (they carry that
  * server's port-scoped security headers); see the definitions there. */
@@ -274,7 +285,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // gauntlet, history, logs) shrinks on the repeated polls without a caller-by-caller
   // fork. Interactive POST replies and small errors stay identity: their bodies are
   // tiny and already acted on. Vary rides only when an encoding was actually applied.
-  const compressJson = async (req: Request, res: Response): Promise<Response> => {
+  const compressJson = async (req: Request, res: Response, rid?: string): Promise<Response> => {
     if (req.method !== "GET") return res;
     try {
       const bytes = new Uint8Array(await res.clone().arrayBuffer());
@@ -285,7 +296,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       headers.set("vary", "Accept-Encoding");
       headers.set("content-length", String(body.byteLength));
       return new Response(body as BodyInit, { status: res.status, headers });
-    } catch {
+    } catch (e) {
+      // Identity fallback is the correct answer, but a compressor fault must not
+      // vanish: name the route and cause so a wedged codec pivots here.
+      let route = "other";
+      try { route = routeOf(new URL(req.url).pathname); } catch { /* unparseable target: route stays "other" */ }
+      logLine("warn", "response compression failed, serving identity", { ...(rid ? { rid } : {}), route, ...errFields(e) }, undefined, ts);
       return res;
     }
   };
@@ -850,7 +866,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const runAction = async (): Promise<Awaited<ReturnType<typeof nomad>>> => {
             if (cfg.nomad?.managed) {
               const start = await sortieJSON(cfg, ["nomad", "start"]);
-              if (!start.ok) throw new ManagedNomadStart();
+              if (!start.ok) throw new ManagedNomadStart(start);
             }
             return nomad(defined(cfg.nomad), job, action, new Set<string>());
           };
@@ -870,7 +886,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const result = await nomad(cfg.nomad, job, target ?? action, sessions);
         return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, 200);
       } catch (e) {
-        if (e instanceof ManagedNomadStart) return bad("Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP.", 502);
+        if (e instanceof ManagedNomadStart) {
+          logLine("warn", "managed nomad start failed", { rid, job: job.ID, action: action ?? null, cmd: "nomad start", kind: e.result.kind, exitCode: e.result.exitCode, error: tailChars(e.result.message, 1000) || null }, undefined, ts);
+          return bad("Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP.", 502);
+        }
         logLine("warn", "nomad request failed", { rid, job: job.ID, action: action ?? null, ...errFields(e) }, undefined, ts);
         if (cfg.nomad.managed && action === "status" && errnoCode(e) === "ECONNREFUSED") return bad("Nomad is offline. Submit a job or launch a worker to start it.", 503);
         return bad("Nomad request failed. Check cluster access and job status before retrying.", 502);
@@ -928,6 +947,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const out = result?.out ?? "";
           const split = out.indexOf("\n") + 1;
           const info = parsePaseoProbe(out.slice(0, split));
+          // A null version is an answer (daemon absent), but a running machine whose
+          // probe ran and answered unparseably is a failure the operator must see.
+          if (session.machine === "running" && result && !info) {
+            logLine("warn", "paseo probe unparseable", { rid, id, exitCode: result.code,
+              detail: result.code === 0 ? "unparseable probe output" : "probe exited non-zero",
+              stdoutTail: tailChars(out.slice(0, split), 500) || null,
+              stderr: tailChars(lastLines(result.err, 1), 500) || null }, undefined, ts);
+          }
           return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id),
             agents: info && result?.code === 0 ? parsePaseoAgents(out.slice(split)) : null });
         }
@@ -1503,7 +1530,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // `ls` probes every machine and `rm` waits on a cloud API: sortieJSON bounds them instead.
         srv.timeout(req, 0);
         try {
-          return finish(await compressJson(req, await api(req, url, rid)));
+          return finish(await compressJson(req, await api(req, url, rid), rid));
         } catch (e) {
           if (e instanceof LaunchError || e instanceof ProfileError) return finish(bad(e.message));
           if (errnoCode(e) === "ENOENT") return finish(bad("not found", 404));

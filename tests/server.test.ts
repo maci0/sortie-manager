@@ -1567,3 +1567,77 @@ test("Nomad limits submissions and log reads to the authenticated catalog", asyn
     await agent.stop(true);
   }
 });
+
+const parseLog = (lines: string[]) => lines.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } });
+
+test("managed Nomad start failure is logged with kind/exitCode/message, page keeps the bare 502", async () => {
+  const agent = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path.endsWith("/allocations")) return Response.json([]);
+      if (path.endsWith("/evaluations")) return Response.json([]);
+      return Response.json({ EvalID: "x" });
+    },
+  });
+  const job = { ID: "batch" };
+  const options = { ...cfg, nomad: { port: defined(agent.port), managed: true, jobs: [job] } };
+  const probe = startServer(options, parseSchema(schemaDoc.data), token);
+  const port = defined(probe.port);
+  await probe.stop(true);
+  const app = startServer({ ...options, port }, parseSchema(schemaDoc.data), token);
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    const origin = `http://127.0.0.1:${port}`;
+    const res = await fetch(`${origin}/api/nomad`, {
+      method: "POST", headers: { ...authed, origin, "content-type": "application/json", "x-request-id": "rid-nomad-start" },
+      body: JSON.stringify({ action: "run", job: "batch" }),
+    });
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: { kind: "usage", message: "Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP." } });
+  } finally {
+    restoreStderr();
+    await app.stop(true);
+    await agent.stop(true);
+  }
+  const hits = parseLog(seen).filter((o) => o.msg === "managed nomad start failed");
+  expect(hits).toHaveLength(1);
+  expect(hits[0]).toMatchObject({ rid: "rid-nomad-start", job: "batch", action: "run", cmd: "nomad start", kind: "internal", exitCode: 1 });
+  expect(String(hits[0]?.error)).toContain("nomad server did not start");
+});
+
+test("a running Paseo probe answering unparseably is logged, answer stays null version", async () => {
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    const res = await fetch(`${base}/api/sessions/20261211-122116/paseo`, { headers: { ...authed, "x-request-id": "rid-paseo-1" } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ version: null, localPort: null, agents: null });
+  } finally {
+    restoreStderr();
+  }
+  const hits = parseLog(seen).filter((o) => o.msg === "paseo probe unparseable");
+  expect(hits).toHaveLength(1);
+  expect(hits[0]).toMatchObject({ rid: "rid-paseo-1", id: "20261211-122116", exitCode: 0, detail: "unparseable probe output" });
+  expect(String(hits[0]?.stdoutTail)).toContain("not-a-paseo-build");
+});
+
+test("a compressor fault serves identity and the compression catch logs route and cause", async () => {
+  // negotiateJson absorbs a per-encoding codec failure and returns identity without
+  // throwing (assets.ts), so compressJson's catch covers clone/read/new-Response
+  // faults: pin that the catch logs with route + errFields and still answers identity.
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).toContain('logLine("warn", "response compression failed, serving identity"');
+  expect(server).toContain("route, ...errFields(e)");
+  const { negotiateJson } = await import("../src/assets.ts");
+  const orig = globalThis.CompressionStream;
+  globalThis.CompressionStream = class { constructor() { throw new Error("codec wedged"); } } as never;
+  try {
+    const req = new Request("http://x/api/sessions", { headers: { "accept-encoding": "br" } });
+    const body = new TextEncoder().encode(JSON.stringify({ data: "x".repeat(2048) }));
+    const out = await negotiateJson(req, body);
+    expect(out.encoding).toBeNull();
+    expect(out.body).toBe(body);
+  } finally {
+    globalThis.CompressionStream = orig;
+  }
+});

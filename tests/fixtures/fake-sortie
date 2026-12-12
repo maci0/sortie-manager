@@ -35,7 +35,12 @@ case ${1:-} in
     printf '%s\n' '{"version":"9.9.9","commands":[{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}]}]}'
     ;;
   ls)
-    printf '%s\n' '{"items":[{"id":"20261211-122115","backend":"grok","machine":"running","repo":"o/r","branch":"main","profile":"gauntlet","created":"2026-12-11T12:21:15Z","deploy_key":true,"sortie_version":"9.9.9","gauntlet_version":"v1","microagent_version":"v2"}]}'
+    printf '%s\n' '{"items":[{"id":"20261211-122115","backend":"grok","machine":"running","repo":"o/r","branch":"main","profile":"gauntlet","created":"2026-12-11T12:21:15Z","deploy_key":true,"sortie_version":"9.9.9","gauntlet_version":"v1","microagent_version":"v2"},{"id":"20261211-122116","backend":"grok","machine":"running","repo":"o/r","branch":"main","profile":"paseo","created":"2026-12-11T12:21:15Z","deploy_key":false,"sortie_version":"9.9.9","gauntlet_version":"v1","microagent_version":"v2"}]}'
+    ;;
+  nomad)
+    # Managed-start refusals name their cause so the route can log kind/exitCode.
+    [[ ${2:-} == start ]] && { printf '%s\n' '{"error":{"kind":"internal","message":"nomad server did not start"}}' >&2; exit 1; }
+    printf '%s\n' '{}'
     ;;
   run | up)
     # A launch fails when its message says so, and echoes whether it ran detached.
@@ -78,6 +83,9 @@ case ${1:-} in
     elif [[ ${3:-} == kill\ * ]]; then
       echo 'bash: kill: (99) - No such process' >&2
       exit 1
+    elif [[ ${2:-} == 20261211-122116 ]]; then
+      # Paseo probe stand-in: exit 0 with an unparseable build line (and no agents JSON).
+      printf '%s\n[]' 'not-a-paseo-build 7680'
     # Only one machine id answers the gauntlet journal probe.
     elif [[ ${2:-} == 20261211-122115 && ${3:-} == *"gauntlet update"* ]]; then
       echo 'New release: v1.1 (running v1)'

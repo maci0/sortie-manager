@@ -230,3 +230,11 @@ test("action failures name the action and the retry, never a bare error line", (
   expect(app).not.toContain('errMessage(e), "bad")');
   expect(app).not.toContain("toast(errMessage(error)");
 });
+
+test("profile probe failure and stats-frame parse failure name their cause, not silence", () => {
+  const pv = readFileSync("web/profile-views.ts", "utf8");
+  const idPin = ["console.warn(", "{backtick}sortie-manager: probe failed for ", "$" + "{i.id}{backtick}, e)"].join("");
+  const fixed = idPin.replaceAll("{backtick}", "`");
+  expect(pv).toContain(fixed);
+  expect(app).toContain('console.warn("sortie-manager: bad telemetry frame", err)');
+});

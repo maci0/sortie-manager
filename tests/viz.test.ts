@@ -184,7 +184,7 @@ test("GPU shader and backend errors drop to the potato fallback instead of prese
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("r.debug.onShaderError = () => fireLost();");
   expect(gpu).toContain("r.onError = (info) => {");
-  expect(gpu.match(/catch \{\s*\n\s*fireLost\(\)/g)?.length).toBe(2); // loop + scope draws both guard the render call
+  expect(gpu.match(/catch \(e\) \{\s*\n\s*console\.warn\("sortie-manager: GPU .*frame failed, using Canvas 2D", e\);\s*\n\s*fireLost\(\)/g)?.length).toBe(2); // loop + scope draws both guard the render call and name the cause
   expect(gpu).toContain("if (disposed || lostFired) return;"); // the fallback still fires exactly once
 });
 

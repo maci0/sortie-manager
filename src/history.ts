@@ -39,8 +39,11 @@ export function historyConfig(file: string | undefined, watch: string | undefine
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`SORTIE_MANAGER_HISTORY is not a usable database path (${(e as NodeJS.ErrnoException).code ?? "error"})`);
     try {
       if (!statSync(dirname(file)).isDirectory()) throw new Error("SORTIE_MANAGER_HISTORY parent is not a directory");
-    } catch {
-      throw new Error("SORTIE_MANAGER_HISTORY parent directory does not exist");
+    } catch (e) {
+      // Name the inner cause when it is not our own "not a directory" verdict:
+      // a permission or loop failure reads differently from a missing parent.
+      const inner = e instanceof Error && e.message !== "SORTIE_MANAGER_HISTORY parent is not a directory" ? e.message : null;
+      throw new Error(inner ? `SORTIE_MANAGER_HISTORY parent directory does not exist (${inner})` : "SORTIE_MANAGER_HISTORY parent directory does not exist");
     }
   }
   if (st !== undefined && !st.isFile()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a directory");
