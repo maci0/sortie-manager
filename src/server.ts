@@ -1761,6 +1761,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           // Subscribe before start(): a spawn failure broadcasts `down` and schedules
           // its retry only to current subscribers, so the first watcher must already be in.
+          // Pin the subscribed collector on the socket data: the close handler must
+          // detach from it even if a release replaced it in `collectors` meanwhile —
+          // re-fetching by id there could miss this collector (leaking this
+          // subscriber and its slot) or stop a successor it never joined.
+          d.collector = c;
           const first = c.subs.size === 0;
           c.subs.add(ws);
           if (first && !idle.has(c)) c.start(history ? false : d.summary);
@@ -2093,9 +2098,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       close(ws) {
         const d = ws.data;
         if (d.kind === "stats") {
-          // Only the collector this socket subscribed to: a release may have
-          // replaced it with a fresh one a new watcher is already using.
-          const c = collectors.get(d.id);
+          // Only the collector this socket subscribed to (pinned at open): a
+          // release may have replaced it in `collectors` with a fresh one a new
+          // watcher is already using, and this socket was never subscribed there.
+          const c = d.collector;
           if (c?.subs.has(ws)) {
             c.subs.delete(ws);
             if (c.subs.size === 0) {

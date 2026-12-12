@@ -14,8 +14,8 @@ import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
 import { lastLines, tailChars } from "./text.ts";
 
-/** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. */
-export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch" };
+/** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. `collector` pins the subscribed collector at open so `close` detaches from it (never a successor installed by a release) even after it leaves the server's map. */
+export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch"; collector?: Collector };
 
 /** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
 export type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined };

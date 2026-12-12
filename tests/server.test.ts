@@ -1591,6 +1591,97 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
   }
 }, 15_000);
 
+test("a stats socket closed after a failed release does not stop the collector that replaced the one it subscribed to", async () => {
+  // Regression for the pinned-collector fix: open() pins `d.collector`, close()
+  // detaches from it. The interleaving: a stats socket subscribes to collector
+  // C0; a release stops C0 and deletes it from the map, its rm fails, and the
+  // history watcher installs a successor C1 for the same id; the original
+  // socket then closes. The contract: the close touches only C0 (already
+  // stopped), C1 keeps streaming (live gauge stays 1, C1's proc alive), and
+  // closing a socket subscribed to C1 stops C1 and frees the slot (gauge 0).
+  const dir = join(import.meta.dir, "..", ".scratch", "stats-close-release");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "collector.pid");
+  const wrapper = join(dir, "fake-sortie-collector");
+  writeFileSync(wrapper, `#!/bin/sh
+if [ "\${1:-}" = ssh ]; then echo $$ >> '${pidFile}'; exec sleep 60; fi
+exec '${fake}' "$@"
+`, { mode: 0o755 });
+  const id = "20261211-122115";
+  const statsCfg = {
+    ...cfg,
+    sortie: wrapper,
+    history: { file: join(dir, "history.sqlite"), watch: [id], routes: new Set<"history">(["history"]) },
+  };
+  const probeStats = startServer(statsCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const statsPort = probeStats.port;
+  if (statsPort === undefined) throw new Error("stats server has no port");
+  await probeStats.stop(true);
+  probeStats.stopAll();
+  const statsServer = startServer({ ...statsCfg, port: statsPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const obase = `http://127.0.0.1:${statsPort}`;
+  const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim().split("\n").filter(Boolean).map(Number) : [];
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const liveNow = async () => {
+    const body = await (await fetch(`${obase}/metrics`)).text();
+    return Number(body.match(/^sortie_manager_streams_live ([0-9]+)$/m)?.[1] ?? -1);
+  };
+  const until = async (cond: () => boolean | Promise<boolean>, what: string) => {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      if (await cond()) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`timed out waiting for ${what}`);
+  };
+  const openStats = () => new Promise<WebSocket>((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${statsPort}/ws/stats?id=${id}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
+    const timer = setTimeout(() => reject(new Error("stats socket never opened")), 5_000);
+    ws.onopen = () => { clearTimeout(timer); resolve(ws); };
+    ws.onerror = () => { clearTimeout(timer); reject(new Error("stats socket errored")); };
+  });
+  let first: WebSocket | undefined;
+  let second: WebSocket | undefined;
+  try {
+    await until(() => pids().length >= 1, "history collector spawn");
+    expect(await liveNow(), "one live stream after history start").toBe(1);
+    first = await openStats();
+    const rel = await fetch(`${obase}/api/sessions/${id}/release`, { method: "POST", headers: { ...authed, origin: obase }, body: "{}" });
+    expect(rel.status, "fake rm fails, so release revives via the history watcher").toBe(502);
+    await rel.text();
+    await until(() => {
+      const procPids = pids();
+      const last = procPids[procPids.length - 1];
+      return procPids.length >= 2 && last !== undefined && alive(last);
+    }, "successor collector spawn");
+    const procPids = pids();
+    const pid0 = procPids[0] as number;
+    const pid1 = procPids[procPids.length - 1] as number;
+    await until(() => !alive(pid0), "release stop reaps C0 proc");
+    expect(alive(pid1), "successor proc running").toBe(true);
+    expect(await liveNow(), "exactly one live stream (the successor)").toBe(1);
+    first.close();
+    first = undefined;
+    await new Promise((r) => setTimeout(r, 300));
+    expect(alive(pid1), "closing the replaced socket leaves the successor proc alone").toBe(true);
+    expect(await liveNow(), "successor slot still held after replaced socket close").toBe(1);
+    second = await openStats();
+    second.close();
+    second = undefined;
+    // The history watcher is also subscribed to C1, so closing our socket
+    // detaches it without stopping C1; stopAll (finally) reaps C1.
+    await new Promise((r) => setTimeout(r, 300));
+    expect(alive(pid1), "successor still running under the history watcher").toBe(true);
+    expect(await liveNow(), "successor slot still held by history watcher").toBe(1);
+  } finally {
+    first?.close();
+    second?.close();
+    for (const pid of pids()) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
+    try { statsServer.stop(true); statsServer.stopAll(); } catch { }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
 test("Nomad limits submissions and log reads to the authenticated catalog", async () => {
   const id = crypto.randomUUID();
   const job = { ID: "batch", Meta: { private: "hidden" } };
