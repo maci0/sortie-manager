@@ -67,6 +67,22 @@ test("HELP text folds to NFC, so NFD and NFC spellings of one help render identi
   expect(render2(nfd, nfc)).toContain("# HELP m café\n");
 });
 
+test("disagreeing HELP/TYPE keep the smallest spelling in any scrape order, so a replay is byte-identical", () => {
+  // DST leak pin: first-wins HELP/TYPE made the fleet page depend on scrape completion
+  // order (scheduling), so the same sample set replayed two different pages. The canonical
+  // pick is the lexicographically smallest spelling, independent of arrival order.
+  const render2 = (...pairs: [string, string][]) => {
+    const page: Page = new Map();
+    for (const [machine, p] of pairs) addPage(page, p, { machine });
+    return render(page);
+  };
+  const a = "# HELP m Beta help.\n# TYPE m gauge\nm{x=\"1\"} 1\n";
+  const b = "# HELP m Alpha help.\n# TYPE m counter\nm{x=\"1\"} 2\n";
+  expect(render2(["a", a], ["b", b])).toBe(render2(["b", b], ["a", a]));
+  expect(render2(["a", a], ["b", b])).toContain("# HELP m Alpha help.\n");
+  expect(render2(["a", a], ["b", b])).toContain("# TYPE m counter\n");
+});
+
 // Trimmed gauntlet scrape format.
 const machineA = `# HELP gauntlet_tokens_total Tokens the review agents reported.
 # TYPE gauntlet_tokens_total counter

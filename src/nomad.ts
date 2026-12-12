@@ -155,7 +155,8 @@ export function nomadLog(query: URLSearchParams): Log | null {
     ? { allocation, task, stream } : null;
 }
 
-export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "status" | Log, sessions: ReadonlySet<string> = new Set<string>()): Promise<Status | { evaluation: string | null } | { text: string; truncated: boolean } | null> {
+/** `ts` stamps failure log lines with the server's injected wall clock (ALS-bound per-request clock still wins inside a request via logLine); default is the real clock. */
+export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "status" | Log, sessions: ReadonlySet<string> = new Set<string>(), ts: () => number = () => Date.now()): Promise<Status | { evaluation: string | null } | { text: string; truncated: boolean } | null> {
   const signal = AbortSignal.timeout(8000);
   const origin = `${cfg.tls ? "https" : "http"}://127.0.0.1:${cfg.port}`;
   function clean(value: string): string {
@@ -169,7 +170,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   // vanish: a dead Nomad endpoint otherwise reads as "no scheduling data" with no trace.
   function optional<T>(what: string, run: () => Promise<T>): Promise<T | undefined> {
     return run().catch((e: unknown) => {
-      logLine("warn", "nomad optional read failed", { ...ridField(), job: job.ID, what, ...errFields(e) });
+      logLine("warn", "nomad optional read failed", { ...ridField(), job: job.ID, what, ...errFields(e) }, undefined, ts);
       return undefined;
     });
   }

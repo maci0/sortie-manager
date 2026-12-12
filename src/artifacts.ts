@@ -148,7 +148,8 @@ except OSError:
     emit(error="missing")
 `;
 
-export async function readArtifacts(id: string, query: URLSearchParams, probe: Probe): Promise<ArtifactResult> {
+/** `ts` stamps failure log lines with the server's injected wall clock (ALS-bound per-request clock still wins inside a request via logLine); default is the real clock. */
+export async function readArtifacts(id: string, query: URLSearchParams, probe: Probe, ts: () => number = () => Date.now()): Promise<ArtifactResult> {
   const mode = query.get("mode") ?? "list";
   const path = query.get("path");
   if (!SESSION_ID.test(id) || !(mode === "list" ? path === null : (mode === "preview" || mode === "download") && validPath(path))) {
@@ -162,7 +163,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
   if (code !== 0) {
     // `probe` is sshProbe here (stdout only); the nonzero exit alone named no cause, so
     // a missing python3/python or a wedged ssh read identically as "check SSH".
-    logLine("warn", "artifact probe failed", { ...ridField(), id, mode, exitCode: code, ...errFields(new Error(`artifact probe exited ${code}`)) });
+    logLine("warn", "artifact probe failed", { ...ridField(), id, mode, exitCode: code, ...errFields(new Error(`artifact probe exited ${code}`)) }, undefined, ts);
     return { error: "Could not read session artifacts. Check SSH and remote Python 3.", status: 502 };
   }
   try {
@@ -204,7 +205,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
   } catch (e) {
     // The 502 stands, but which shape broke (unparseable stdout, bad entries, bad
     // base64, oversize data) must reach the operator log, not only "invalid".
-    logLine("warn", "artifact response invalid", { ...ridField(), id, mode, exitCode: code, stdoutTail: tailChars(lastLines(out, 1), 500) || null, ...errFields(e) });
+    logLine("warn", "artifact response invalid", { ...ridField(), id, mode, exitCode: code, stdoutTail: tailChars(lastLines(out, 1), 500) || null, ...errFields(e) }, undefined, ts);
     return { error: "Invalid artifact response", status: 502 };
   }
 }

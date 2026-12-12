@@ -73,10 +73,14 @@ export class PaseoTunnels {
 
   private readonly sortie: string;
   private readonly timeout: number;
+  private readonly ts: () => number;
 
-  constructor(sortie: string, timeout = 20_000) {
+  // `ts` stamps tunnel-failure log lines with the server's injected wall clock (ALS-bound
+  // per-request clock still wins inside a request via logLine); default is the real clock.
+  constructor(sortie: string, timeout = 20_000, ts: () => number = () => Date.now()) {
     this.sortie = sortie;
     this.timeout = timeout;
+    this.ts = ts;
   }
 
   port(id: string): number | null {
@@ -112,7 +116,7 @@ export class PaseoTunnels {
         void proc.exited.then(() => {
           if (this.tunnels.get(id) === tunnel) this.stop(id);
         }, (e: unknown) => {
-          logLine("warn", "paseo tunnel exited promise rejected", { ...ridField(), id, ...errFields(e) });
+          logLine("warn", "paseo tunnel exited promise rejected", { ...ridField(), id, ...errFields(e) }, undefined, this.ts);
           if (this.tunnels.get(id) === tunnel) this.stop(id);
         });
 
@@ -139,7 +143,7 @@ export class PaseoTunnels {
       } catch (e) {
         // A failed forward is the caller's 502 answer, but its cause must not vanish:
         // name the session and the error so a refused probe or spawn failure pivots here.
-        logLine("warn", "paseo tunnel failed", { ...ridField(), id, ...errFields(e) });
+        logLine("warn", "paseo tunnel failed", { ...ridField(), id, ...errFields(e) }, undefined, this.ts);
         if (this.tunnels.get(id) === tunnel) this.stop(id);
       }
     })();

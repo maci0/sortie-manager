@@ -213,9 +213,15 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
         // HELP text folds to NFC like label values (escapeLabel): two machines spelling the
         // same help NFD/NFC would otherwise render whichever spelling scraped first, making
         // the merged page order-dependent for text that does not disagree.
-        if (kind === "HELP") f.help ??= replaceLoneSurrogates(rest).normalize("NFC");
-        else if (TYPES.has(rest)) {
-          f.type ??= rest;
+        // HELP/TYPE keep the lexicographically smallest spelling, never the first scraped:
+        // machines disagreeing on a family's help or type must still render one canonical
+        // page — scrape/`ls` completion order is scheduling, not data, so first-wins made
+        // one seed replay two different fleet pages for the same sample set.
+        if (kind === "HELP") {
+          const help = replaceLoneSurrogates(rest).normalize("NFC");
+          if (f.help === undefined || help < f.help) f.help = help;
+        } else if (TYPES.has(rest)) {
+          if (f.type === undefined || rest < f.type) f.type = rest;
           current = name;
         }
         continue;
@@ -250,7 +256,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     const f = fam(owner);
     // One sample per series: a repeated name+labelset in the merged page is a duplicate
     // series, which Prometheus rejects outright — one broken page must not void the fleet
-    // page (the same reason HELP/TYPE above keep the first). The series identity is the
+    // page (the same reason above keeps the smallest HELP/TYPE spelling). The series identity is the
     // rendered name and labelset, value and timestamp aside.
     const series = `${s.name}{${[...extra, ...own].join(",")}}`;
     f.seen ??= new Set();
@@ -262,10 +268,9 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
 
 /** Renders a merged page in exposition format 0.0.4. Families and samples are sorted so the
  *  bytes are a pure function of the merged sample set: `addPage` insertion order follows the
- *  fleet's scrape/`ls` order (and HELP/TYPE first-wins still follows it — a fleet whose machines
- *  disagree on HELP text gets whichever came first, but every sample line is canonical), so a
- *  replay with the same inputs in a different order renders byte-identically (modulo that HELP
- *  pick, which only differs when machines disagree on HELP for one family). */
+ *  fleet's scrape/`ls` order, but HELP/TYPE keep the smallest spelling seen (see addPage), so
+ *  a replay with the same inputs in a different order renders byte-identically even when
+ *  machines disagree on HELP text or TYPE for one family. */
 export function render(page: Page): string {
   const out: string[] = [];
   for (const name of [...page.keys()].sort()) {

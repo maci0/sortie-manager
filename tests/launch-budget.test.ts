@@ -37,6 +37,18 @@ test("TTL requires schema support and a detached runnable profile with safe clea
   expect(() => launchArgv(spec, schema, { ttlLimit: 120, terminal: true })).toThrow("detached");
 });
 
+test("launch budget failure stamps the injected wall clock, so a seeded run replays it byte-for-byte", async () => {
+  const fixed = Date.parse("2026-12-11T13:40:00Z");
+  const budget = new LocalLaunchBudget(() => fixed);
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    expect(await budget.reserve(1, 2, async () => { throw new Error("info exploded"); })).toMatchObject({ status: 503 });
+  } finally { restoreStderr(); }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const failed = objs.find((o) => o.msg === "launch budget count failed");
+  expect(failed?.ts).toBe("2026-12-11T13:40:00.000Z");
+});
+
 test("a ttlLimit beyond the global ceiling cannot widen the workload lifetime", () => {
   // The domain ceiling is MAX_TTL_SECONDS (30d); a configured limit above it (or NaN) clamps
   // to it instead of letting ttlSeconds — or the default TTL — outrun the documented maximum.

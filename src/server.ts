@@ -352,8 +352,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let history: MetricHistory | undefined;
   let nextHistoryError = 0;
   const historySubscriber = {};
-  const provisioning = new Provisioning(4, undefined, now, cfg.jobId);
-  const launchBudget = new LocalLaunchBudget();
+  const provisioning = new Provisioning(4, undefined, now, cfg.jobId, ts);
+  const launchBudget = new LocalLaunchBudget(ts);
   const reserveLaunch = async (count: number) => {
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
     return launchBudget.reserve(count, cfg.launchLimits.maxMachines, async () => {
@@ -617,7 +617,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return request;
   }
 
-  const paseoTunnels = new PaseoTunnels(cfg.sortie);
+  const paseoTunnels = new PaseoTunnels(cfg.sortie, undefined, ts);
   const readPaseo = async (id: string) => {
     const r = await sshProbe(id, paseoProbe(id), "paseo", true);
     return r.code === 0 ? parsePaseoProbe(r.out) : null;
@@ -960,7 +960,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               const start = await sortieJSON(cfg, ["nomad", "start"]);
               if (!start.ok) throw new ManagedNomadStart(start);
             }
-            return nomad(defined(cfg.nomad), job, action, new Set<string>());
+            return nomad(defined(cfg.nomad), job, action, new Set<string>(), ts);
           };
           const done = clientKey ? await nomadActions.once(clientKey, actHash, runAction) : await nomadActions.coalesce(actKey, actHash, runAction);
           if (done.kind === "mismatch") return bad(clientKey ? "idempotency-key was already used with a different Nomad action" : "Nomad action already in progress for this job", 409);
@@ -979,7 +979,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             for (const item of items) if (item.profile === "nomad" && SESSION_ID.test(item.id)) sessions.add(item.id);
           }
         }
-        const result = await nomad(cfg.nomad, job, target ?? action, sessions);
+        const result = await nomad(cfg.nomad, job, target ?? action, sessions, ts);
         return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, 200, m === "GET" ? req : undefined);
       } catch (e) {
         if (e instanceof ManagedNomadStart) {
@@ -1018,7 +1018,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached(), req);
     if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true }), req);
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
-      const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", true, input));
+      const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", true, input), ts);
       if ("error" in result) return bad(result.error, result.status);
       if ("bytes" in result) {
         return new Response(result.bytes, { headers: {
@@ -2002,7 +2002,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // A JSON scalar carries no command; reading .t would throw. Logged like
           // the non-JSON arm above: a page sending scalars is desynced, invisibly
           // otherwise (the same frame in web/term.ts warns).
-          logLine("warn", "terminal input frame is not an object, dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), frame: tailChars(msg, 100) });
+          logLine("warn", "terminal input frame is not an object, dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), frame: tailChars(msg, 100) }, undefined, ts);
           return;
         }
         // A write/resize to a just-exited terminal must not throw out of message()

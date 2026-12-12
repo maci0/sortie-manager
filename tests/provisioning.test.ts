@@ -186,6 +186,25 @@ test("a thrown provisioning worker error keeps its cause in the copy message and
   }
 });
 
+test("provisioning copy failure stamps the injected wall clock, not the retention clock", async () => {
+  // DST: `now` measures retention monotonically and must never stamp a log line; the copy-
+  // failure line stamps `ts`, so a seeded run replays the line byte-for-byte outside a request.
+  const fixed = Date.parse("2026-12-11T13:40:00Z");
+  const queue = new Provisioning(1, undefined, () => 0, () => "job-1", () => fixed);
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    const job = queue.submit("spec-ts", undefined, 1, async () => { throw new Error("boom"); });
+    if (job.kind !== "ok") throw new Error(job.kind);
+    await job.done;
+    const lines = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } }).filter((o) => o.msg === "provisioning copy failed");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.ts).toBe("2026-12-11T13:40:00.000Z");
+  } finally {
+    restoreStderr();
+    queue.stop();
+  }
+});
+
 test("injected clock and job-id source replay job lists byte-for-byte and expire retention on simulated time", async () => {
   // Same seed, twice: the listed job ids and the retention sweep must not depend on real
   // `performance.now()`/`crypto.randomUUID()` (DST: one seed replays the whole run).

@@ -34,16 +34,21 @@ export class Provisioning {
   private readonly parallel: number;
   private readonly waitMs: number;
   private readonly now: () => number;
+  private readonly ts: () => number;
   private readonly mintId: () => string;
   private active = 0;
 
   // `now`/`mintId` are the injectable seams (mirroring `Config.now`/`Config.jobId`): production
   // defaults keep real monotonic time and crypto UUIDs; a test or simulation passes its clock
   // and a counter so retention expiry and listed job ids replay byte-for-byte. Neither is a credential.
-  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID()) {
+  // `ts` is the wall clock stamping log lines — `now` above measures retention on a monotonic
+  // clock and must never stamp a log line (see clock.ts); it defaults to the real wall clock
+  // (ALS-bound per-request `ts` still wins inside a request via logLine's bound clock).
+  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID(), ts: () => number = () => Date.now()) {
     this.parallel = parallel;
     this.waitMs = waitMs;
     this.now = now;
+    this.ts = ts;
     this.mintId = mintId;
   }
 
@@ -146,7 +151,7 @@ export class Provisioning {
           // it in the per-copy message (redacted, bounded like every remote line) and log it
           // with the job/copy so the operator can pivot from the UI state to the cause.
           const cause = tailChars(redact(errMessage(e)), 500);
-          logLine("warn", "provisioning copy failed", { ...ridField(), job: job.id, copy: index, ...errFields(e) });
+          logLine("warn", "provisioning copy failed", { ...ridField(), job: job.id, copy: index, ...errFields(e) }, undefined, this.ts);
           return failure("internal", cause ? `Provisioning worker failed: ${cause}` : "Provisioning worker failed");
         }).then((result) => {
           copy.result = result;

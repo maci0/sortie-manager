@@ -11,6 +11,15 @@ export class LocalLaunchBudget {
   private waiting = 0;
   private tail = Promise.resolve();
 
+  private readonly ts: () => number;
+
+  // `ts` stamps this budget's log lines (wall clock; an ALS-bound per-request clock still
+  // wins inside a request via logLine). Production wires the server's injected `ts` so a
+  // replay stamps the same instant; the default keeps the real wall clock.
+  constructor(ts: () => number = () => Date.now()) {
+    this.ts = ts;
+  }
+
   async reserve(count: number, max: number, localCount: () => Promise<number | null>): Promise<Admission> {
     const full = { status: 429, message: `Local machine budget is ${max} saved sessions including pending launches` } as const;
     // A caller that reaches the aggregate with a non-count (0, negative, fractional, NaN) must
@@ -24,7 +33,7 @@ export class LocalLaunchBudget {
     this.tail = promise;
     // Name a bearer whose tail rejected so the stall pivots on the first failure.
     await previous.catch((e: unknown) => {
-      logLine("warn", "launch budget predecessor failed", { ...ridField(), ...errFields(e) });
+      logLine("warn", "launch budget predecessor failed", { ...ridField(), ...errFields(e) }, undefined, this.ts);
     });
     try {
       // A launch that settles while info is running may be absent from its snapshot.
@@ -32,7 +41,7 @@ export class LocalLaunchBudget {
       // A throwing count probe blocks the launch below; name its cause here instead of
       // swallowing it into the same bare 503 a plain sortie failure answers.
       const current = await localCount().catch((e: unknown) => {
-        logLine("warn", "launch budget count failed", { ...ridField(), ...errFields(e) });
+        logLine("warn", "launch budget count failed", { ...ridField(), ...errFields(e) }, undefined, this.ts);
         return null;
       });
       // A non-count current (negative, fractional, NaN/Infinity, or past safe-integer range,
