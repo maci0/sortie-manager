@@ -47,6 +47,9 @@ export function mountNomad(
   fillSelect(select, jobs.map(j => [j, j]));
   let busy = false;
   let logRequest = 0;
+  // Held across a failed/timed-out submit so the retry reuses one key (server replays
+  // the first evaluation); cleared on success or when job/action changes.
+  const nomadSubmit = { key: "", payload: "" };
   function resetLog() {
     logRequest++;
     readLog.disabled = true;
@@ -76,7 +79,14 @@ export function mountNomad(
       if (action) {
         if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) return;
         const payload = JSON.stringify({ job, action });
-        const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}:${action}`, payload) }, body: payload });
+        if (!nomadSubmit.key || nomadSubmit.payload !== payload) {
+          nomadSubmit.key = crypto.randomUUID();
+          nomadSubmit.payload = payload;
+        }
+        nomadSubmit.key = submitKey(`nomad:${job}:${action}`, payload);
+        const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": nomadSubmit.key }, body: payload });
+        nomadSubmit.key = "";
+        nomadSubmit.payload = "";
         status.textContent = `Accepted · ${r.evaluation ?? job}`;
         clearSubmitKey(`nomad:${job}:${action}`);
       }

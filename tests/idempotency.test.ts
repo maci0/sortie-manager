@@ -448,6 +448,12 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Release (single, forced, bulk): keyed and held across retries per machine.
   expect(app).toContain("submitKey(releaseSubmits");
   expect(app).toContain("clearSubmitKey(releaseSubmits");
+  // Nomad run/stop: one key per submit in the lazy module, held across a failed
+  // submit, cleared on success; never minted inline per attempt.
+  const nomad = readFileSync("web/nomad.ts", "utf8");
+  expect(nomad).toContain('"idempotency-key": nomadSubmit.key');
+  expect(nomad).toContain("nomadSubmit.key = crypto.randomUUID()");
+  expect(nomad).not.toMatch(/"idempotency-key": crypto\.randomUUID\(\)/);
   // Prune: the button disables itself for the submit, so a double-click cannot
   // confirm-and-run a second prune while the first is in flight.
   expect(app).toContain("pruneBtn.disabled = true");

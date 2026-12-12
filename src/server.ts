@@ -150,6 +150,7 @@ const PID_MAX = 4194304;
  * top of a 256-bit token, never a lockout the operator cannot wait out. */
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 60_000;
+class ManagedNomadStart extends Error {}
 
 /* `json`/`fromSortie`/`bad` are per-server closures inside `startServer` (they carry that
  * server's port-scoped security headers); see the definitions there. */
@@ -298,11 +299,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Keyed retries replay (release); unkeyed duplicates coalesce while in flight (release, pull, prune, kill).
   const fleetActions = new DedupLedger<SortieResult>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   const killActions = new DedupLedger<{ ok: true } | { ok: false; message: string }>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
+  const nomadActions = new DedupLedger<Awaited<ReturnType<typeof nomad>>>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
   // Terminal launches claim here instead of the provisioning queue: a terminal result is a live stream,
   // not a replayable JSON body, so the two transports keep separate key spaces.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
-  // Nomad run/stop: keyed retries replay the accepted evaluation; unkeyed duplicates coalesce in flight.
-  const nomadActions = new DedupLedger<Awaited<ReturnType<typeof nomad>>>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
   let streamingLive = 0;
@@ -771,33 +771,29 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (log && !target) return bad("invalid Nomad log selection");
       try {
         if (target === null && action !== "status") {
-          // run/stop are cluster writes: a duplicate (double-click, lost response retried)
+          // Run/stop are cluster writes: a duplicate (double-click, lost response retried)
           // must not register or stop the job twice. Keyed retries replay the accepted
           // evaluation within the window; unkeyed duplicates coalesce while in flight, so
           // a later deliberate submit/stop runs again. The managed-server start rides inside
           // the guarded run, so a replay never starts it again either. A refused managed
-          // start maps to its own 502 inside the guard, never the generic failure below.
+          // start throws inside the guard and maps to its own 502 below.
           const actKey = `nomad:${job.ID}:${action}`;
           const actHash = createHash("sha256").update(JSON.stringify({ op: "nomad", job: job.ID, action })).digest("hex");
           const clientKey = idempotencyKey(req.headers);
           const runAction = async (): Promise<Awaited<ReturnType<typeof nomad>>> => {
             if (cfg.nomad?.managed) {
               const start = await sortieJSON(cfg, ["nomad", "start"]);
-              if (!start.ok) return null;
+              if (!start.ok) throw new ManagedNomadStart();
             }
             return nomad(defined(cfg.nomad), job, action, new Set<string>());
           };
           const done = clientKey ? await nomadActions.once(clientKey, actHash, runAction) : await nomadActions.coalesce(actKey, actHash, runAction);
           if (done.kind === "mismatch") return bad(clientKey ? "idempotency-key was already used with a different Nomad action" : "Nomad action already in progress for this job", 409);
-          if (done.value === null) return bad(cfg.nomad?.managed ? "Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP." : "Nomad allocation or task is unavailable", cfg.nomad?.managed ? 502 : 404);
+          if (done.value === null) return bad("Nomad allocation or task is unavailable", 404);
           return json(done.value, 202);
         }
-        if (cfg.nomad.managed && action !== "status") {
-          const start = await sortieJSON(cfg, ["nomad", "start"]);
-          if (!start.ok) return bad("Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP.", 502);
-        }
         const sessions = new Set<string>();
-        if (action === "status" && !target) {
+        if (!target) {
           const ls = await lsCached();
           if (ls.ok) {
             const items = (ls.data as { items?: { id: string; profile: string }[] }).items ?? [];
@@ -805,8 +801,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
         }
         const result = await nomad(cfg.nomad, job, target ?? action, sessions);
-        return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, m === "GET" ? 200 : 202);
+        return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, 200);
       } catch (e) {
+        if (e instanceof ManagedNomadStart) return bad("Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP.", 502);
         logLine("warn", "nomad request failed", { rid, job: job.ID, action: action ?? null, ...errFields(e) }, undefined, ts);
         if (cfg.nomad.managed && action === "status" && errnoCode(e) === "ECONNREFUSED") return bad("Nomad is offline. Submit a job or launch a worker to start it.", 503);
         return bad("Nomad request failed. Check cluster access and job status before retrying.", 502);

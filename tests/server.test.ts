@@ -1514,6 +1514,23 @@ test("Nomad limits submissions and log reads to the authenticated catalog", asyn
     expect(calls).toEqual([]);
     expect(await (await post("run", "batch")).json()).toEqual({ evaluation: id });
     expect(submitted).toEqual({ Job: job });
+    // Keyed Nomad submit: a sequential retry replays the evaluation without a second
+    // POST to Nomad, concurrent duplicates join the one run, and key reuse with a
+    // different action conflicts without running.
+    const keyed = (key: string, action: string) => fetch(url, {
+      method: "POST", headers: { ...authed, origin, "content-type": "application/json", "idempotency-key": key },
+      body: JSON.stringify({ action, job: "batch" }),
+    });
+    expect(await (await keyed("nomad-run-1", "run")).json()).toEqual({ evaluation: id });
+    const afterKeyed = calls.length;
+    expect(await (await keyed("nomad-run-1", "run")).json()).toEqual({ evaluation: id });
+    expect(calls.length).toBe(afterKeyed);
+    const [c1, c2] = await Promise.all([keyed("nomad-conc-1", "run"), keyed("nomad-conc-1", "run")]);
+    expect(await c1.json()).toEqual({ evaluation: id });
+    expect(await c2.json()).toEqual({ evaluation: id });
+    expect(calls.filter((c) => c === "POST /v1/jobs")).toHaveLength(3);
+    expect((await keyed("nomad-run-1", "stop")).status).toBe(409);
+    expect(calls.filter((c) => c.startsWith("DELETE"))).toHaveLength(0);
     const response = await fetch(`${url}?job=batch`, { headers: authed });
     expect(await response.json()).toEqual({
       total: 1, allocations: [{ id, node: id, session: null, state: "running", reason: "", tasks: ["worker"], cpu: 5, rss: 99 }],

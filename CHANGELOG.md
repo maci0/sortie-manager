@@ -4,7 +4,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
-- Nomad job submits and stops are retry-safe: overlapping duplicates coalesce to one registration or stop, and a keyed retry replays the accepted evaluation instead of submitting again; the Nomad dialog holds one idempotency key per submit across retries like launch and release.
+- Nomad job submits and stops are retry-safe: `POST /api/nomad` accepts an `Idempotency-Key` (10-minute bounded ledger; reuse with a different job/action is 409, a failed run frees the key) and unkeyed overlapping duplicates coalesce to one registration or stop, so a lost response or double-click no longer registers or stops a job twice; a keyed retry replays the accepted evaluation instead of submitting again, and the Nomad dialog holds one idempotency key per submit across retries like launch and release.
 - A machine state this build does not recognise now reads as caution (amber, "finished or unknown") instead of calm stopped/idle, so a new backend status surfaces for attention rather than hiding in the stopped count.
 - Keep a typed workload lifetime: the launch draft now preserves `ttlSeconds` across a closed dialog like every other field, and the budget setup no longer clears it on open. Complete the `config.example` template with the optional Nomad, OTLP, history and launch-budget keys.
 - Complete two half-wired launch actions: the kernel-log button now carries the stopped-machine reason like every other live action, and a preset's workload lifetime survives save and restore instead of being dropped.
