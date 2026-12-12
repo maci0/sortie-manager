@@ -720,9 +720,22 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // index can redirect the resolve off the `playwright==` pin), so the harness
   // entry points pin `--no-sources --no-config` and the default index, exactly
   // as `make install` pins `--registry` over `BUN_CONFIG_REGISTRY`.
-  expect(read("Makefile")).toContain("uv run --no-project --no-sources --no-config --default-index=https://pypi.org/simple tests/browser/run.py");
-  expect(browser).toContain("uv run --no-project --no-sources --no-config --default-index=https://pypi.org/simple tests/browser/run.py");
-  expect(read("docs/browser-e2e.md")).toContain("--no-sources --no-config --default-index=https://pypi.org/simple");
+  expect(read("Makefile")).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py");
+  expect(browser).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py");
+  expect(read("docs/browser-e2e.md")).toContain("--no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple");
+  // The uv tool itself floats otherwise: `uv run` over any host uv resolves
+  // a different interpreter (and, by default, downloads a managed CPython
+  // into its cache at whatever version upstream ships that month), so the
+  // harness resolve is pinned twice over — the tool version refused unless
+  // exactly 0.13.15, and only the declared system python (>=3.10 in the
+  // inline metadata) may run it. The check gate's audit lookup takes the
+  // same explicit registry as `make install`, so BUN_CONFIG_REGISTRY cannot
+  // redirect the advisory fetch the frozen install was pinned against.
+  expect(read("Makefile")).toContain('test "$$(uv --version)" = "uv 0.13.15"');
+  expect(read("Makefile")).toContain("need uv 0.13.15");
+  expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain(
+    "bun audit --registry=https://registry.npmjs.org",
+  );
 });
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {
@@ -734,6 +747,9 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).not.toContain("export NODE_ENV");
   expect(make).not.toContain("export BUN_ENV");
   expect(make).toContain("NODE_ENV=test BUN_ENV=test bun test");
+  // The browser-harness resolve carries the same locale/TZ/epoch base (its
+  // screenshots and fixture timestamps must not depend on the host clock).
+  expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run");
   expect(make).toContain("SOURCE_DATE_EPOCH");
   // One timestamp base everywhere: Makefile defaults SOURCE_DATE_EPOCH to 0,
   // matching the `${SOURCE_DATE_EPOCH:-0}` package.json default. A git-derived

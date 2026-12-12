@@ -92,8 +92,9 @@ test-one: check-bun
 	NODE_ENV=test BUN_ENV=test bun test $(FILE)
 
 test-browser: check-bun check-deps
-	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
-	uv run --no-project --no-sources --no-config --default-index=https://pypi.org/simple tests/browser/run.py
+	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv 0.13.15 (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
+	@test "$$(uv --version)" = "uv 0.13.15" || { echo "test-browser: need uv 0.13.15, found '$$(uv --version)'; install uv 0.13.15 (https://docs.astral.sh/uv/getting-started/installation/)" >&2; exit 2; }
+	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py
 
 typecheck: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun run typecheck

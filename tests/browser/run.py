@@ -8,7 +8,7 @@ import sys
 
 USAGE = """browser-e2e — run the manager against local fixtures in headless Chromium
 
-Usage: uv run --no-project --no-sources --no-config --default-index=https://pypi.org/simple tests/browser/run.py [OPTIONS]
+Usage: uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py [OPTIONS]
        make test-browser           (same entry point; needs uv)
 
 Options:
