@@ -106,6 +106,13 @@ def _png_pixels(data: bytes) -> tuple[int, int, list[tuple[int, int, int]]]:
     return width, height, rows
 
 
+def presented_pixels(page: Page, host_name: str):
+    """Decoded presented pixels of one host's canvas (the screenshot reads the element's own
+    presented bitmap, so this is the window-path evidence, not a readback of an offscreen target)."""
+    shot = page.locator(f"#{host_name} canvas").first.screenshot()
+    return _png_pixels(shot)
+
+
 def assert_presented_canvas(page: Page, host_name: str) -> None:
     """The presented canvas itself must hold drawn pixels, not only the backend name and DOM labels.
 
@@ -202,6 +209,15 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         # SKIP premises on stderr; this harness branches on env before asserts).
         print("SKIP full-graphics connections scenario: TEST_FULL_GRAPHICS is not 1 (set it to require WebGPU/WebGL2; see docs/browser-e2e.md)", flush=True)
     if os.environ.get("TEST_FULL_GRAPHICS") == "1":
+        # Turning Full on must change the presented pixels, not only the backend label
+        # (section 7): capture the forced-Plain frame first (so the potato path is
+        # pixel-checked too), then require the Full frame to differ in a real share of
+        # pixels. The additive GPU ribbons and the source-over potato strokes agree on
+        # palette/layout by construction, not on presented pixels.
+        page.get_by_role("radio", name="Plain").check()
+        expect(page.locator("#renderer")).to_have_text("Canvas 2D")
+        plain_width, plain_height, plain_pixels = presented_pixels(page, "topology")
+        assert_presented_canvas(page, "topology")
         page.get_by_role("radio", name="Full").check()
         expect(page.locator("#renderer")).to_have_text(re.compile(r"^(WebGL2|WebGPU)$"), timeout=15000)
         print("Full renderer:", page.locator("#renderer").inner_text(), flush=True)
@@ -210,6 +226,17 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         expect(page.locator("#topology .topo-label")).not_to_have_count(0, timeout=15000)
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         assert_presented_canvas(page, "topology")
+        full_width, full_height, full_pixels = presented_pixels(page, "topology")
+        assert (full_width, full_height) == (plain_width, plain_height), (
+            f"topology canvas size changed across the Plain->Full switch "
+            f"{(plain_width, plain_height)} -> {(full_width, full_height)}"
+        )
+        differing = sum(1 for a, b in zip(plain_pixels, full_pixels) if a != b)
+        assert differing > 0.001 * len(full_pixels), (
+            f"Full presented {differing} pixels different from Plain of {len(full_pixels)}: "
+            "turning Full on changed no pixels (silent fallback or one path drew both frames)"
+        )
+        print(f"Full-vs-Plain topology pixels differ in {differing} of {len(full_pixels)}", flush=True)
         assert_presented_canvas(page, "scope")
         host = page.locator("#topology")
         grip = page.get_by_role("separator", name="Topology panel resize")

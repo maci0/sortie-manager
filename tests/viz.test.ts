@@ -33,7 +33,7 @@ test("the GPU scope draw and topology rebuild drop to potato on any failure, not
   expect(gpu).not.toContain("try {\n      r.render(scene, camera);\n    } catch (e) {\n      console.warn(\"sortie-manager: GPU scope frame failed, using Canvas 2D\", e);\n      fireLost(); // drop the failed frame to potato instead of leaving a stale scope picture\n    }");
   // Topology: rebuild is only called outside the animation loop through rebuildSafe now.
   expect(gpu).toContain("const rebuildSafe = () => {");
-  expect(gpu.match(/rebuildSafe\(\);/g)?.length).toBe(2); // render + onFocus call sites
+  expect(gpu.match(/rebuildSafe\(\);/g)?.length).toBe(3); // render + onFocus + animation-loop ratio-change call sites
   expect(gpu).toContain("new ResizeObserver(() => rebuildSafe())");
   expect(gpu).not.toMatch(/const ro = new ResizeObserver\(\(\) => rebuild\(\)\)/);
   expect(gpu).toContain("(o as Mesh).geometry?.dispose();");
@@ -46,7 +46,19 @@ test("the browser full-graphics leg asserts presented pixels, not only the backe
   expect(run).toContain("def assert_presented_canvas(page: Page, host_name: str) -> None:");
   expect(run).toContain('assert_presented_canvas(page, "topology")');
   expect(run).toContain('assert_presented_canvas(page, "scope")');
-  expect(run.match(/assert_presented_canvas\(page, "topology"\)/g)?.length).toBe(2); // initial + after resize-home
+  expect(run.match(/assert_presented_canvas\(page, "topology"\)/g)?.length).toBe(3); // Plain leg + Full initial + after resize-home
+  // Turning Full on must change presented pixels against the captured Plain frame (section 7):
+  // the backend label alone would pass a silent potato fallback drawing both frames.
+  expect(run).toContain('page.get_by_role("radio", name="Plain").check()');
+  expect(run).toContain("def presented_pixels(page: Page, host_name: str):");
+  expect(run).toContain("differing > 0.001 * len(full_pixels)");
+  expect(run).toContain("Full-vs-Plain topology pixels differ in");
+  // A display-scale change alone fires no ResizeObserver: the GPU loop must re-read the
+  // ratio and rebuild, or the opened CSS box stretches the old drawing buffer indefinitely.
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("let appliedRatio: number | null = null;");
+  expect(gpu).toContain("appliedRatio = pixelRatio();");
+  expect(gpu).toContain("if (appliedRatio !== null && ratio !== appliedRatio && graph) {");
   expect(run).toContain("len(lit) >= min_lit and distinct >= 8");
   expect(run).toContain("paused"); // resize check is documented to also hold while paused below
   expect(run).toContain("ch_lit");

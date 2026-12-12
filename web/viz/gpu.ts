@@ -172,6 +172,12 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   // Set by rebuild(): the scene changed since the last presented frame, so the next loop
   // tick must render even when nothing animates. Cleared once a frame presents.
   let sceneDirty = true;
+  // The drawing-buffer ratio setPixelRatio last applied (rebuild sets it; null before the first
+  // rebuild). A display-scale change alone (window moved across displays, browser zoom at the
+  // same CSS size) fires no ResizeObserver, so the loop re-reads the ratio each tick and rebuilds
+  // when it moved — otherwise the opened CSS box keeps stretching the old bitmap indefinitely,
+  // and the render() dedup above would skip even the poll-driven rebuild that could repair it.
+  let appliedRatio: number | null = null;
 
   // Share materials by color to reuse compiled shaders across nodes and rebuilds.
   const shared = new Map<string, Material>();
@@ -246,7 +252,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     }
     const { w, h } = size;
     clear();
-    r.setPixelRatio(pixelRatio());
+    appliedRatio = pixelRatio();
+    r.setPixelRatio(appliedRatio);
     r.setSize(w, h, false);
     labels.setSize(w, h);
     camera.right = w;
@@ -312,6 +319,11 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   let routePhase = 0;
   r.setAnimationLoop((now: number) => {
     try {
+      const ratio = pixelRatio();
+      if (appliedRatio !== null && ratio !== appliedRatio && graph) {
+        appliedRatio = ratio;
+        rebuildSafe();
+      }
       if (now - lastFrame < FRAME_MS) return;
       const dt = lastFrame === 0 ? 0 : now - lastFrame;
       lastFrame = now;
