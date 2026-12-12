@@ -156,6 +156,15 @@ test("sortieJSON stamps the caller's rid on its failure line and counts the call
     expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="ok"} 1');
     expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="spawn"} 1');
     expect(text).toContain('sortie_manager_sortie_command_duration_seconds_count{cmd="ls"} 4');
+    // A flagged launch (`launchArgv` puts `--backend=…` before `run`) counts under its command, not `other`.
+    await runInRequest("", reg, async () => {
+      expect((await sortieJSON(cfgFor(good), ["--backend=grok", "run", "gauntlet"])).ok).toBe(true);
+      expect((await sortieJSON(cfgFor(good), ["--backend=grok", "--provider=p", "run"])).ok).toBe(true);
+    });
+    const flagged: string[] = [];
+    reg.renderInto(flagged);
+    expect(flagged.join("\n")).toContain('sortie_manager_sortie_commands_total{cmd="run",outcome="ok"} 2');
+    expect(flagged.join("\n")).not.toContain('sortie_manager_sortie_commands_total{cmd="other"');
   } finally {
     restoreStderr();
   }

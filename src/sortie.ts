@@ -74,6 +74,12 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
  * since the HTTP layer only logs the response, never why sortie failed.
  */
 
+/** Bounded metric kind for one `sortie -o json` call: the command is the first non-flag argv element (`launchArgv` puts `--backend=…`/`--provider=…` before `run`/`up`), so the metric stays named instead of folding every flagged launch to `other`. */
+function metricKind(args: string[]): string {
+  const cmd = args.find((a) => !a.startsWith("-"));
+  return cmd ?? "";
+}
+
 function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
   // `cancelled` is a shutdown abort, not a dependency failure: logging it at warn would
   // fill the log with a drain storm that reads as an outage. The counter still moves.
@@ -102,7 +108,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
   const reg = currentRegistry();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   const observe = (r: SortieResult, outcome: string): SortieResult => {
-    reg?.sortieEnd(args[0] ?? "", outcome, (now() - started) / 1000);
+    reg?.sortieEnd(metricKind(args), outcome, (now() - started) / 1000);
     if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
     return r;
   };

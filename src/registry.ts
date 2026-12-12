@@ -18,14 +18,15 @@ type Histogram = { buckets: number[]; sum: number; count: number };
 
 // Bounded probe kinds: which worker asked. Anything else folds to other,
 // so a caller cannot mint a series per script.
-const SSH_KINDS = new Set(["journal", "scrape", "probe", "components", "kill", "artifacts"]);
+const SSH_KINDS = new Set(["journal", "scrape", "probe", "components", "kill", "artifacts", "paseo"]);
 // ssh outcome labels validated per `sshDone` (compiled once here, not per call).
 const SSH_OUTCOME = /^(ok|timeout|spawn|error)$/;
 const SSH_EXIT = /^exit_\d{1,3}$/;
 
 // Bounded sortie/stream/page-failure labels, same folding rule: the label is
-// argv[0] or the socket kind, never a caller-supplied string.
-const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema", "info", "history", "nomad"]);
+// the sortie command (first non-flag argv, see sortie.ts metricKind) or the socket kind,
+// never a caller-supplied string.
+const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema", "info", "history", "nomad", "port"]);
 const STREAM_KINDS = new Set(["telemetry", "desktop", "terminal", "term", "stats"]);
 const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused"]);
 

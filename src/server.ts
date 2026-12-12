@@ -583,7 +583,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   const paseoTunnels = new PaseoTunnels(cfg.sortie);
   const readPaseo = async (id: string) => {
-    const r = await sshProbe(id, paseoProbe(id), "probe", true);
+    const r = await sshProbe(id, paseoProbe(id), "paseo", true);
     return r.code === 0 ? parsePaseoProbe(r.out) : null;
   };
 

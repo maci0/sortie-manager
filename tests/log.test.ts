@@ -194,13 +194,13 @@ test("Registry ssh outcomes stay a bounded label set: an unlisted outcome folds 
   expect(text).not.toContain("20261211-122115");
   // Every allowlisted kind keeps its own label; anything else folds to other.
   const kinds = new Registry();
-  for (const k of ["journal", "scrape", "probe", "components", "kill", "artifacts", "machine-20261211-122115", ""]) {
+  for (const k of ["journal", "scrape", "probe", "components", "kill", "artifacts", "paseo", "machine-20261211-122115", ""]) {
     kinds.sshEnd("ok", 0.1, k);
   }
   const kindLines: string[] = [];
   kinds.renderInto(kindLines);
   const kindText = kindLines.join("\n");
-  for (const k of ["journal", "scrape", "probe", "components", "kill", "artifacts"]) {
+  for (const k of ["journal", "scrape", "probe", "components", "kill", "artifacts", "paseo"]) {
     expect(kindText).toContain(`sortie_manager_ssh_probes_total{kind="${k}",outcome="ok"} 1`);
   }
   expect(kindText).toContain('sortie_manager_ssh_probes_total{kind="other",outcome="ok"} 2');
@@ -464,6 +464,7 @@ test("Registry counts local sortie calls by command and outcome, labels stay bou
   r.sortieEnd("info", "ok", 0.01);
   r.sortieEnd("history", "cancelled", 0.01);
   r.sortieEnd("nomad", "error", 0.01);
+  r.sortieEnd("port", "ok", 0.01);
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
@@ -479,6 +480,7 @@ test("Registry counts local sortie calls by command and outcome, labels stay bou
   expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"info\",outcome=\"ok\"} 1");
   expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"history\",outcome=\"cancelled\"} 1");
   expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"nomad\",outcome=\"error\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"port\",outcome=\"ok\"} 1");
   expect(text).not.toContain("20261211-122115");
   expect(text).not.toContain("NaN");
 });
