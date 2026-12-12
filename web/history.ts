@@ -127,7 +127,9 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
       const group = workload.value;
       const groups = [...new Set([...result.workloads.map(({ name }) => name), ...(group ? [group] : [])])];
       options(workload, [["", "Whole machine"], ...groups.map((name): [string, string] => [name, name])], [group]);
-      const points = result.points.filter(({ value }) => value !== null);
+      // Non-finite points name no scale or average (SQLite AVG of extremes can
+      // overflow to Infinity): they read as missing, never "Infinity".
+      const points = result.points.filter(({ value }) => value !== null && Number.isFinite(value));
       const max = Math.max(1, ...points.map(({ value }) => value ?? 0));
       const time = (at: number) => new Date(at).toLocaleString();
       status.textContent = points.length
@@ -136,7 +138,9 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
       summary.replaceChildren(...ids.map((id, i) => {
         const values = points.filter((point) => point.id === id).map(({ value }) => defined(value));
         const mean = values.reduce((avg, value, index) => avg + (value - avg) / (index + 1), 0);
-        return make("li", values.length ? `Series ${i + 1} · ${id} · average ${mean.toPrecision(3)} · peak ${Math.max(...values).toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
+        // `value - avg` overflows for opposite-signed extremes: no mean, not Infinity.
+        const meanText = Number.isFinite(mean) ? mean.toPrecision(3) : "n/a";
+        return make("li", values.length ? `Series ${i + 1} · ${id} · average ${meanText} · peak ${Math.max(...values).toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
       }));
       events.replaceChildren(...result.events.map(({ at, id, detail }) => make("li", `${time(at)} · ${id} · ${detail}`)));
       if (!result.events.length) events.append(make("li", "No alerts in this selection."));

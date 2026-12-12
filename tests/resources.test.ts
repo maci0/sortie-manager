@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { resourceSample, sortResources } from "../web/resources.ts";
+import { formatRate, resourceSample, sortResources } from "../web/resources.ts";
 import { parsePresets, PRESET_TEXT_FIELDS, savePreset, type PresetForm } from "../web/presets.ts";
 
 test("resource measurements distinguish zero from missing and use the root filesystem", () => {
@@ -26,4 +26,15 @@ test("named fleet presets persist count and attach and read old stored forms", (
   const presets = savePreset(savePreset([], "old", old), "fleet", current);
   expect(parsePresets(JSON.stringify(presets))).toEqual([{ name: "fleet", form: current }, { name: "old", form: old }]);
   expect(() => savePreset([], "bad", { ...old, count: 21 })).toThrow("Machine count");
+});
+test("rate formatting promotes a rounding overflow and reads non-finite as missing", () => {
+  expect(formatRate(0)).toBe("0 B/s");
+  expect(formatRate(1023.4)).toBe("1023 B/s");
+  expect(formatRate(1023.96)).toBe("1.0 KiB/s");
+  expect(formatRate(1023.999 * 1024)).toBe("1.0 MiB/s");
+  expect(formatRate(1536)).toBe("1.5 KiB/s");
+  expect(formatRate(null)).toBe("n/a");
+  expect(formatRate(Number.NaN)).toBe("n/a");
+  expect(formatRate(Number.POSITIVE_INFINITY)).toBe("n/a");
+  expect(formatRate(-5)).toBe("n/a");
 });

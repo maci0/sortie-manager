@@ -63,3 +63,10 @@ test("health toasts fire once per ongoing condition and when OOM count increases
   history.record({ ...sample, uptimeS: 16 }, { ...stressed, psiMemory: 0 });
   expect(history.record({ ...sample, uptimeS: 18 }, stressed)).toEqual(["memory pressure 12%"]);
 });
+test("summary mean overflows to missing, never Infinity, for opposite-signed extremes", () => {
+  const history = new TelemetryHistory();
+  history.select("a");
+  history.record({ ...sample, cpuPct: 1e308 }, health);
+  history.record({ ...sample, uptimeS: 12, cpuPct: -1e308 }, health);
+  expect(history.summary().means.cpu).toBeNull();
+});

@@ -100,7 +100,9 @@ export function renderTotals(frames: Render[]): { started: number; total: number
 function meter(label: string, fraction: number, color: string): HTMLElement {
   const bar = el("div", { className: "progress", "aria-hidden": "true" });
   const fill = el("span");
-  fill.style.width = `${100 * fraction}%`;
+  // Clamp like `share` in app.ts: an out-of-range or non-finite fraction (an
+  // overflowing average upstream) must not emit an invalid width.
+  fill.style.width = `${Number.isFinite(fraction) ? Math.min(100, Math.max(0, fraction * 100)) : 0}%`;
   fill.style.background = color;
   bar.style.marginTop = "0.25rem";
   bar.append(fill);
@@ -108,7 +110,8 @@ function meter(label: string, fraction: number, color: string): HTMLElement {
 }
 
 function metric(key: Metric, value: number | null | undefined): HTMLElement | string {
-  if (value == null) return "n/a";
+  // An overflowing fleet average (sums near 1e308) is missing, never "Infinity%".
+  if (value == null || !Number.isFinite(value)) return "n/a";
   if (key === "temperature") return `${value.toFixed(1)} °C`;
   if (["read", "write", "receive", "send"].includes(key)) return formatRate(value);
   return meter(`${value.toFixed(0)}%`, value / 100, key === "gpu" || key === "cpu" ? "var(--cyan)" : "var(--magenta)");
@@ -121,8 +124,11 @@ export function compareReading(a: number | null | undefined, b: number | null | 
 
 function trend(key: Metric, values: (number | null)[]): SVGElement {
   const rates = ["read", "write", "receive", "send"].includes(key);
-  const peak = Math.max(rates || key === "temperature" ? 1 : 100, ...values.map(v => v ?? 0));
-  const labels = values.map(v => v == null ? "n/a" : rates ? formatRate(v) : v.toFixed(1) + (key === "temperature" ? " °C" : "%"));
+  // A non-finite scan average names no peak (it would make every height NaN);
+  // it labels n/a below like a missing scan.
+  const finite = values.map(v => v !== null && v !== undefined && Number.isFinite(v) ? v : null);
+  const peak = Math.max(rates || key === "temperature" ? 1 : 100, ...finite.map(v => v ?? 0));
+  const labels = finite.map(v => v == null ? "n/a" : rates ? formatRate(v) : v.toFixed(1) + (key === "temperature" ? " °C" : "%"));
   const description = `${metrics[key]} averages by scan, oldest first: ${labels.join(", ")}`;
   const chart = svg("svg", { viewBox: "0 0 120 28", width: 120, height: 28, role: "img", "aria-label": description });
   const title = svg("title", {});
@@ -134,7 +140,7 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
     chart.append(count);
   }
   const step = Math.min(12, 120 / values.length);
-  values.forEach((value, index) => {
+  finite.forEach((value, index) => {
     if (value == null) return;
     const height = Math.max(1, 26 * value / peak);
     chart.append(svg("rect", { x: 120 - (values.length - index) * step, y: 27 - height, width: step - 2, height,
@@ -391,7 +397,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       }
       focus.metrics.forEach((k, n) => {
         const s = defined(sums[n]);
-        const average = s.count ? s.sum / s.count : null;
+        const average = s.count && Number.isFinite(s.sum) ? s.sum / s.count : null;
         const series = defined(history[n]);
         if (count === workers.length) {
           series.push(average);

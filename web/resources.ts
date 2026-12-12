@@ -97,14 +97,20 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
 }
 
 export function formatRate(value: number | null): string {
-  if (value === null) return "n/a";
+  // A negative or non-finite rate is missing, never a reading: the sample guards
+  // already drop those, so this names only an overflowing average upstream.
+  if (value === null || !Number.isFinite(value) || value < 0) return "n/a";
   const units = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
   let index = 0;
   while (value >= 1024 && index < units.length - 1) {
     value /= 1024;
     index++;
   }
-  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+  const shown = value.toFixed(index === 0 ? 0 : 1);
+  // Rounding at the top of a unit names the next unit's number ("1024 B/s",
+  // "1024.0 KiB/s"): promote like `bytes` in app.ts so unit and number agree.
+  if (index < units.length - 1 && Number(shown) >= 1024) return `${(value / 1024).toFixed(1)} ${units[index + 1]}`;
+  return `${shown} ${units[index]}`;
 }
 
 export function resourceOverview(fleet: () => Machine[], interval: () => number): () => void {

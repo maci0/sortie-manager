@@ -116,7 +116,9 @@ export class TelemetryHistory {
         const v = point?.values[key];
         if (v !== null && v !== undefined && Number.isFinite(v)) avg += (v - avg) / ++n;
       }
-      return n ? avg : null;
+      // `v - avg` overflows to Infinity for opposite-signed extremes near 1e308
+      // even though every sample (and the true mean) is finite: no mean, not Infinity.
+      return n && Number.isFinite(avg) ? avg : null;
     };
     return { seconds, samples, means: {
       cpu: mean("cpu"), iowait: mean("iowait"), mem: mean("mem"), gpu: mean("gpu"), vram: mean("vram"),
