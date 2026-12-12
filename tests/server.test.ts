@@ -493,6 +493,11 @@ test("GET /healthz is a cookie-free liveness probe (Host check only, no fan-out)
   const ok = await fetch(`${base}/healthz`);
   expect(ok.status).toBe(200);
   expect(await ok.text()).toBe("ok\n");
+  // Same hardening as cookie-free /metrics: a browser/proxy must not sniff the text body
+  // as HTML, frame it, or leak the probe URL via Referer.
+  expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(ok.headers.get("x-frame-options")).toBe("DENY");
+  expect(ok.headers.get("referrer-policy")).toBe("no-referrer");
   // Minted server-side (no inbound id sent): must be a fresh UUID, not any
   // truthy string — a broken mint echoing "" padded or a constant would pass truthy.
   expect(ok.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);

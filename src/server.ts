@@ -1642,7 +1642,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return finish(bad("unexpected Host header", 421));
         }
         const body = req.method === "HEAD" ? null : "ok\n";
-        return finish(new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }));
+        // Same hardening as cookie-free /metrics: nosniff stops a browser or proxy reinterpreting
+        // the plain-text liveness body, DENY/no-referrer close framing and referer leaks. No CSP:
+        // /healthz is not a document, like /metrics.
+        return finish(new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()" } }));
       }
       if (url.pathname === "/api/otlp/v1/traces" && req.method === "POST") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
