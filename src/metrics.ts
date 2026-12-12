@@ -62,6 +62,19 @@ const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
 const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[ \t]+-?\d+)?$/y;
+/** Prometheus sample timestamps are epoch milliseconds. A modern seconds-range
+ * value (2001-09-09 to 2100 in seconds) would read as 1970 and be dropped as
+ * ancient; a negative or far-future stamp is a skewed remote clock that must
+ * not masquerade as fresh. Normalize only that unambiguous seconds window to
+ * ms (its ms form is >= 1e12, so a re-parse never multiplies twice); drop the rest. */
+const TS_MAX_MS = 4102444800000; // 2100-01-01 in epoch ms
+function promTs(ts: string): string {
+  if (!ts) return "";
+  const n = Number(ts.trim());
+  if (!Number.isSafeInteger(n) || n < 0) return "";
+  const ms = n >= 1e9 && n <= 4102444800 ? n * 1000 : n;
+  return ms <= TS_MAX_MS ? ` ${ms}` : "";
+}
 
 /**
  * Fast path for the overwhelmingly common sample: plain-ASCII label values with no
@@ -122,7 +135,7 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
   if (!vt || VALUE_AT.lastIndex !== line.length) return null;
   const cut = Math.max(vt.lastIndexOf(" "), vt.lastIndexOf("\t"));
   const value = cut >= 0 ? vt.slice(0, cut) : vt;
-  const ts = cut >= 0 ? vt.slice(cut) : "";
+  const ts = cut >= 0 ? promTs(vt.slice(cut)) : "";
   // The slow path always renders braces (`x{...}`), even with no labels at all.
   const series = `${name}{${[...extra, ...own].join(",")}}`;
   return { series, value, ts };
@@ -145,7 +158,7 @@ function parseSample(line: string): Sample | null {
     seen.add(l[1]);
     labels.push([l[1], l[2] ?? ""]);
   }
-  return VALUE.test(value) ? { name, labels, value, ts } : null;
+  return VALUE.test(value) ? { name, labels, value, ts: promTs(ts) } : null;
 }
 
 type Family = { help?: string; type?: string; samples: string[]; seen?: Set<string> };

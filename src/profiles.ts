@@ -132,10 +132,17 @@ async function fsyncDir(dir: string, now?: () => number): Promise<void> {
   }
 }
 
-/** Zero-padded epoch-ms stamp for a trash copy name: lexicographic name order stays chronological. A non-finite or negative reading (stepped wall clock) names no instant; fall back to 0 so the copy still lands and prunes first rather than last. */
-function trashStamp(now: () => number): string {
+/** Zero-padded epoch-ms stamp for a trash copy name: lexicographic name order stays chronological. A non-finite or negative reading (stepped wall clock) names no instant; fall back to 0 so the copy still lands and prunes first rather than last. A stepped-back clock must not make the newest copy sort (and prune) as the oldest: when the reading is behind the largest stamp already in the trash, stamp one past it instead, so deletion order — not a skewed wall clock — decides which copies are newest. */
+const lastTrashStamp = new Map<string, number>();
+function trashStamp(now: () => number, dir?: string, name?: string): string {
   const at = now();
-  return (Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0).toString(36).padStart(11, "0");
+  let ms = Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0;
+  if (dir !== undefined && name !== undefined) {
+    const hi = lastTrashStamp.get(`${dir}\0${name}`);
+    if (hi !== undefined && ms < hi) ms = hi + 1;
+    lastTrashStamp.set(`${dir}\0${name}`, ms);
+  }
+  return ms.toString(36).padStart(11, "0");
 }
 
 /** Next trash destination for `name` at `stamp`, one past the largest same-stamp suffix present (bare stamp = first copy, then zero-padded `_000001`, `_000002`, …; legacy `-2`/`-3` suffixes count as their number). The delete path allocates the same way (`deleteProfileLocked`): never the lowest free slot, or a copy made after the prune evicted older ones would sort oldest and be pruned immediately, losing the very version this preservation copy exists to keep. */
@@ -199,7 +206,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
     if (prior !== undefined && !prior.equals(Buffer.from(lf))) {
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
-      await copyFile(path, await trashDest(trash, name, trashStamp(now)));
+      await copyFile(path, await trashDest(trash, name, trashStamp(now, dir, name)));
       await fsyncDir(trash, now);
       await pruneTrash(trash, name).catch((e: unknown) => {
         logLine("warn", "profile trash prune failed", { ...ridField(), file: name, ...errFields(e) }, undefined, now);
@@ -261,7 +268,7 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
   // Zero-pad the epoch-ms stamp so lexicographic name order is chronological order:
   // bare `toString(36)` varies in length (epoch 0 is "0"), and the recovery doc's
   // "rename the newest back" plus the 32-copy prune both rely on name order.
-  const stamp = trashStamp(now);
+  const stamp = trashStamp(now, dir, name);
   try {
     await mkdir(trash, { recursive: true, mode: 0o700 });
     // Destination via `trashDest`: one instant can hold several deletes, so later

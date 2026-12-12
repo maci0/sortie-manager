@@ -30,12 +30,15 @@ test("deleteProfile trash stamps pad so name order is chronological, even across
   await saveProfile(d, "demo", "#!/bin/sh\necho vnan\n");
   await deleteProfile(d, "demo", now);
   const trashed = readdirSync(join(d, ".trash")).sort();
-  // Epoch 0 and NaN both stamp 0; the same-stamp copy takes a `_000001` suffix instead of
-  // overwriting (legacy `-2` copies count as sequence 2 on a later delete), so every copy
-  // stays recoverable and name order stays deletion order.
-  expect(trashed.map((f) => f.replace(/\.sh$/, ""))).toEqual(["demo.00000000000", "demo.00000000000_000001", "demo.000loyw3v28"]);
-  // Same padded width, so lexicographic order is chronological: the 2023 stamp sorts last.
-  expect(trashed[2]).toMatch(/^demo\.000loyw3v28\.sh$/);
+  // Deletion order decides newest, not a stepped-back wall clock: the epoch-0 and NaN deletes
+  // after the 2023 delete stamp one past the largest seen, so name order stays deletion order
+  // and the prune can never evict the newest copy first.
+  const names = trashed.map((f) => f.replace(/\.sh$/, ""));
+  expect(names[0]).toBe("demo.000loyw3v28");
+  expect(readFileSync(join(d, ".trash", defined(trashed[0])), "utf8")).toBe("#!/bin/sh\necho v1\n");
+  expect(readFileSync(join(d, ".trash", defined(trashed[1])), "utf8")).toBe("#!/bin/sh\necho v0\n");
+  expect(readFileSync(join(d, ".trash", defined(trashed[2])), "utf8")).toBe("#!/bin/sh\necho vnan\n");
+  expect(defined(names[1]) > defined(names[0]) && defined(names[2]) > defined(names[1])).toBe(true);
 });
 
 test("saveProfile overwrite at one clock instant keeps every superseded copy in .trash", async () => {
@@ -470,4 +473,16 @@ test("saveProfile byte-compares the prior script: a latin-1 prior our lossy deco
     const { rmSync } = await import("node:fs");
     rmSync(d, { recursive: true, force: true });
   }
+});
+
+test("a stepped-back wall clock cannot make the newest trash copy prune first", async () => {
+  const d = dir();
+  let clock = 1700000000000;
+  const now = () => clock;
+  for (let i = 0; i < 35; i++) { await saveProfile(d, "demo", `#!/bin/sh\necho v${i}\n`, undefined, now); clock += 1000; }
+  clock -= 3600000; // NTP/manual step back before the next overwrite
+  await saveProfile(d, "demo", "#!/bin/sh\necho v35\n", undefined, now);
+  const trash = readdirSync(join(d, ".trash")).sort();
+  expect(trash).toHaveLength(32);
+  expect(readFileSync(join(d, ".trash", defined(trash.at(-1))), "utf8")).toBe("#!/bin/sh\necho v34\n");
 });

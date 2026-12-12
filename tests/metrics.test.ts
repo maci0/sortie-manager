@@ -373,3 +373,15 @@ test("addPage and render redact credential-shaped remote text from the fleet pag
   expect(out).not.toContain(secret);
   expect(out).toContain("[redacted]");
 });
+
+test("sample timestamps render in epoch ms: seconds normalized, negative and far-future dropped", () => {
+  const page: Page = new Map();
+  addPage(page, "# TYPE x gauge\nx{a=\"s\"} 1 1796996340\nx{a=\"ms\"} 2 1796996340000\nx{a=\"neg\"} 3 -1000\nx{a=\"far\"} 4 99999999999999999\nx{a=\"zero\"} 5 0\n", { machine: "m" });
+  expect(render(page)).toBe(`# TYPE x gauge
+x{machine="m",a="far"} 4
+x{machine="m",a="ms"} 2 1796996340000
+x{machine="m",a="neg"} 3
+x{machine="m",a="s"} 1 1796996340000
+x{machine="m",a="zero"} 5 0
+`);
+});
