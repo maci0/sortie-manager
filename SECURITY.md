@@ -65,16 +65,17 @@ moving to a current release. There is no backport promise.
   + `DENY` + `referrer-policy` + denying `Permissions-Policy` only (no CSP,
   no COOP). No HSTS: loopback HTTP. See
   the threat model, T12.
-- "Requests are logged" — one structured JSON stderr line per `/api/*` and
-  `/metrics` request (`src/log.ts`) logging route/status/duration under
+- "Requests are logged" — one structured JSON stderr line per `/api/*`,
+  `/metrics` and `/healthz` request (`src/log.ts`) logging route/status/duration under
   `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
   failure lines (including failed Nomad actions, `artifact probe failed`,
   live-socket `terminal pipe read failed`, and refusal lines for
-  fall-through/asset/WebSocket/login/`/metrics` denials); WebSocket opens
-  and the *intent* of acting routes are not logged. Two refusals log no
+  fall-through/asset/WebSocket/login/`/metrics`/`/healthz` denials and the
+  OTLP route's bad-Host/bad-bearer refusals (`request denied`, reasons
+  `bad host`/`bad OTLP bearer`, beside the tracked access line)); WebSocket opens
+  and the *intent* of acting routes are not logged. One refusal logs no
   `request denied` line: a malformed request target answered with the bare
-  421, and the OTLP route's bad-Host/bearer refusals (tracked access line
-  only). No actor identity exists and no shipped rotation: the shared
+  421. No actor identity exists and no shipped rotation: the shared
   token makes actions unattributable. No rate limiting on authenticated
   actions and no per-user authorisation: one token authorises everything
   (exceptions: sign-in itself — refused `POST /login` attempts are
