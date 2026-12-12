@@ -511,7 +511,7 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   expect(read("Makefile")).toContain("bun --no-env-file test");
   expect(read("Makefile")).toContain("bun --no-env-file scripts/sbom.ts");
   for (const [name, script] of Object.entries((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts ?? {})) {
-    if (name === "start") continue;
+    if (name === "start" || name === "demo") continue; // demo mirrors `bun start`: operator .env auto-load kept, like make demo
     expect(script, `package.json ${name} seals env files`).toContain("--no-env-file");
   }
 });
@@ -842,8 +842,9 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // inline metadata) may run it. The check gate's audit lookup takes the
   // same explicit registry as `make install`, so BUN_CONFIG_REGISTRY cannot
   // redirect the advisory fetch the frozen install was pinned against.
-  expect(read("Makefile")).toContain('test "$$(uv --version)" = "uv 0.13.15"');
-  expect(read("Makefile")).toContain("need uv 0.13.15");
+  expect(read("Makefile")).toContain('test "$$(uv --version)" = "uv $(PINNED_UV)"');
+  expect(read("Makefile")).toContain("need uv $(PINNED_UV)");
+  expect(make).toContain("PINNED_UV := $(shell sed -n 's/^uv //p' .tool-versions");
   expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain(
     "bun --no-env-file audit --registry=https://registry.npmjs.org",
   );
@@ -893,7 +894,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("node_modules missing; page-building suites fail");
   // Bare-basename FILE resolves under tests/ instead of a no-match refusal;
   // make clean removes only generated gate artifacts, never node_modules.
-  expect(make).toContain('test -f "tests/$(FILE)"');
+  expect(make).toContain('test -f "tests/$$f.test.ts"');
   expect(make).toContain("rm -f sbom.cdx.json");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
   // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
@@ -917,9 +918,30 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // suites anyway and failed 23 page-build/vendored suites with resolve noise
   // instead of naming the missing install like check/typecheck/validate do.
   expect(pkg.scripts?.test).toContain("run 'make install' first");
+  // bun-run mirrors for the make-only targets: verify chains the guarded
+  // check/validate/sbom scripts, sbom/demo name a bare clone like the rest.
+  expect(pkg.scripts?.verify).toBe("bun --no-env-file run check && bun --no-env-file run validate && bun --no-env-file run sbom");
+  expect(pkg.scripts?.sbom).toContain("run 'make install' first");
+  expect(pkg.scripts?.sbom).toContain("bun --no-env-file scripts/sbom.ts");
+  expect(pkg.scripts?.demo).toContain("run 'make install' first");
+  expect(pkg.scripts?.demo).toContain("SORTIE_MANAGER_SORTIE=$PWD/scripts/demo-sortie");
+  // check/test name the check-tools hosts like `make check` does, instead of
+  // python3/curl/openssl surfacing as a parse 127 or a bare premise failure.
+  for (const name of ["check", "test"] as const) {
+    const script = pkg.scripts?.[name] ?? "";
+    expect(script, `${name} names python3`).toContain("python3 not found on PATH");
+    expect(script, `${name} names curl`).toContain("curl not found on PATH");
+    expect(script, `${name} names openssl`).toContain("openssl not found on PATH");
+  }
   // test-one forwards TEST_ARGS into its single file, so the fastest loop
   // (one file, one test name) is one command instead of loading all 66 files.
-  expect(make).toContain("bun --no-env-file test $(FILE) $(TEST_ARGS)");
+  expect(make).toContain("bun --no-env-file test $$f $(TEST_ARGS)");
+  // test-one normalizes tests/text and tests/text.test to the .test.ts file,
+  // resolves a bare exact basename (FILE=time) to that one file, and refuses
+  // a name matching several files (FILE=fuzz/server-cache substring) naming them.
+  expect(make).toContain('tests/*.test) f="$$f.ts"');
+  expect(make).toContain("matches several test files");
+  expect(make).toContain("name one exactly");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but

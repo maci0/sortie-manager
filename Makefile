@@ -17,6 +17,8 @@ ifeq ($(strip $(SOURCE_DATE_EPOCH)),)
 export SOURCE_DATE_EPOCH := 0
 endif
 # .bun-version alone pins Bun (native bun/mise/asdf support, no python3/jq).
+# PINNED_UV reads the uv pin from .tool-versions (the mise/asdf file) so the
+# browser-harness version lives in one place; test-browser refuses a missing pin.
 # tests/release.test.ts checks package.json packageManager agrees. check-bun gates every Bun
 # target. check-deps names the missing node_modules install before tsc (otherwise
 # `tsc: command not found`, 127), vendored-asset tests and run/demo page builds (otherwise 503
@@ -34,6 +36,7 @@ endif
 # fixture" with no tool named.
 .DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
+PINNED_UV := $(shell sed -n 's/^uv //p' .tool-versions 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
 define check_bun_recipe
 @test -n "$(PINNED_BUN)" || { echo "check-bun: .bun-version missing or empty" >&2; exit 2; }
@@ -61,7 +64,7 @@ help:
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
-	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text or FILE=text.test.ts; TEST_ARGS=-t <regex> filters within it)' \
+	  'make test-one FILE=tests/text.test.ts   one test file (also FILE=tests/text, FILE=text, FILE=text.test.ts; a name matching several files refuses naming them; TEST_ARGS=-t <regex> filters within it)' \
 	  'make test-browser  Chromium E2E against local fixtures (see docs/browser-e2e.md)' \
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
@@ -89,17 +92,16 @@ test: check-bun check-deps check-tools
 	NODE_ENV=test BUN_ENV=test bun --no-env-file test $(TEST_ARGS)
 
 test-one: check-bun
-	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text / FILE=text.test.ts)' >&2; exit 2; }
-	@case "$(FILE)" in */*) test -f "$(FILE)" || { echo "test-one: no such test file: $(FILE) (patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac
-	@case "$(FILE)" in *.test.ts) case "$(FILE)" in */*) ;; *) test -f "tests/$(FILE)" || { echo "test-one: no such test file: tests/$(FILE) (patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac ;; esac
-	@case "$(FILE)" in tests/browser/*|*run.py) echo "test-one: FILE=$(FILE) launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
-	@case "$(FILE)" in */*) ;; *) test -f "tests/$(FILE)" || ls tests/*"$(FILE)"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$(FILE); a name pattern must match a tests/*.test.ts basename (e.g. FILE=text)" >&2; exit 2; } ;; esac
-	@if test ! -d node_modules/typescript; then case "$(FILE)" in tests/text.test.ts|tests/*[Tt]ext*|text|text.test.ts) ;; *) echo "test-one: warning: node_modules missing; page-building suites fail with resolve errors until 'make install' (pure suites like tests/text.test.ts run before install)" >&2 ;; esac; fi
-	NODE_ENV=test BUN_ENV=test bun --no-env-file test $(FILE) $(TEST_ARGS)
+	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=tests/text, FILE=text, FILE=text.test.ts)' >&2; exit 2; }
+	@f="$(FILE)"; case "$$f" in tests/browser/*|*run.py) echo "test-one: FILE=$$f launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
+	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; esac; case "$$f" in */*) test -f "$$f" || { echo "test-one: no such test file: $$f (try FILE=tests/text.test.ts; patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac; case "$$f" in *.test.ts) ;; *) test -f "tests/$$f" || ls tests/*"$$f"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$$f; a name pattern must match a basename under tests/ (e.g. FILE=text or FILE=tests/text)" >&2; exit 2; } ;; esac; case "$$f" in *.test.ts) ;; *) if test ! -f "tests/$$f" && test ! -f "tests/$$f.test.ts"; then n=$$(ls tests/*"$$f"*.test.ts 2>/dev/null | wc -l); if test "$$n" -gt 1; then echo "test-one: FILE=$$f matches several test files: $$(ls tests/*"$$f"*.test.ts | tr '\n' ' '); name one exactly, e.g. FILE=tests/server.test.ts" >&2; exit 2; fi; fi ;; esac
+	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; esac; if test ! -d node_modules/typescript; then case "$$f" in tests/text.test.ts|tests/*[Tt]ext*|text|text.test.ts) ;; *) echo "test-one: warning: node_modules missing; page-building suites fail with resolve errors until 'make install' (pure suites like tests/text.test.ts run before install)" >&2 ;; esac; fi
+	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; esac; case "$$f" in */*) ;; *) if test -f "tests/$$f.test.ts"; then f="tests/$$f.test.ts"; elif test -f "tests/$$f"; then f="tests/$$f"; fi ;; esac; NODE_ENV=test BUN_ENV=test bun --no-env-file test $$f $(TEST_ARGS)
 
 test-browser: check-bun check-deps
-	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv 0.13.15 (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
-	@test "$$(uv --version)" = "uv 0.13.15" || { echo "test-browser: need uv 0.13.15, found '$$(uv --version)'; install uv 0.13.15 (https://docs.astral.sh/uv/getting-started/installation/)" >&2; exit 2; }
+	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
+	@test -n "$(PINNED_UV)" || { echo "test-browser: uv pin missing from .tool-versions; refusing to float the uv version" >&2; exit 2; }
+	@test "$$(uv --version)" = "uv $(PINNED_UV)" || { echo "test-browser: need uv $(PINNED_UV), found '$$(uv --version)'; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/)" >&2; exit 2; }
 	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py
 
 typecheck: check-bun check-deps
