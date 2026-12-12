@@ -45,9 +45,9 @@ test("saveProfile overwrite at one clock instant keeps every superseded copy in 
   await saveProfile(d, "demo", "#!/bin/sh\necho v2\n", undefined, now);
   await saveProfile(d, "demo", "#!/bin/sh\necho v3\n", undefined, now);
   const trashed = readdirSync(join(d, ".trash")).sort();
-  expect(trashed).toEqual(["demo.000loyw3v28-2.sh", "demo.000loyw3v28.sh"]);
+  expect(trashed).toEqual(["demo.000loyw3v28.sh", "demo.000loyw3v28_000001.sh"]);
   expect(readFileSync(join(d, ".trash", "demo.000loyw3v28.sh"), "utf8")).toContain("echo v1");
-  expect(readFileSync(join(d, ".trash", "demo.000loyw3v28-2.sh"), "utf8")).toContain("echo v2");
+  expect(readFileSync(join(d, ".trash", "demo.000loyw3v28_000001.sh"), "utf8")).toContain("echo v2");
 });
 
 test("profile routes stamp trash copies on the server clock, so one seed replays the run", async () => {

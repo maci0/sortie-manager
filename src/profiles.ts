@@ -138,18 +138,15 @@ function trashStamp(now: () => number): string {
   return (Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0).toString(36).padStart(11, "0");
 }
 
-/** First free trash destination for `name` at `stamp`: repeats at one instant take a `-2`/`-3` suffix (in arrival order) so no copy overwrites another; `pruneTrash` reads the suffix back as the tiebreak. */
+/** Next trash destination for `name` at `stamp`, one past the largest same-stamp suffix present (bare stamp = first copy, then zero-padded `_000001`, `_000002`, …; legacy `-2`/`-3` suffixes count as their number). The delete path allocates the same way (`deleteProfileLocked`): never the lowest free slot, or a copy made after the prune evicted older ones would sort oldest and be pruned immediately, losing the very version this preservation copy exists to keep. */
 async function trashDest(trash: string, name: string, stamp: string): Promise<string> {
-  let dest = join(trash, `${name}.${stamp}${EXT}`);
-  for (let n = 2; ; n++) {
-    try {
-      await stat(dest);
-    } catch (e) {
-      if (errnoCode(e) !== "ENOENT") throw e;
-      return dest;
-    }
-    dest = join(trash, `${name}.${stamp}-${n}${EXT}`);
+  const sameStamp = new RegExp(`^${name}\\.${stamp}(?:[-_](\\d+))?${EXT}$`);
+  let seq = -1;
+  for (const f of await readdir(trash)) {
+    const m = sameStamp.exec(f);
+    if (m) seq = Math.max(seq, m[1] === undefined ? 0 : Number(m[1]));
   }
+  return seq < 0 ? join(trash, `${name}.${stamp}${EXT}`) : join(trash, `${name}.${stamp}_${String(seq + 1).padStart(6, "0")}${EXT}`);
 }
 
 /** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. When a different script already lives at the path, the prior version is first copied to `<dir>/.trash/` (newest `TRASH_KEEP` kept per name) so an overwrite stays recoverable by renaming it back, like a delete; see `docs/recovery.md`. `now` stamps that copy. */
