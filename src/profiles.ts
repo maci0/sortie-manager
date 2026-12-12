@@ -237,18 +237,19 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
     // One instant can hold several deletes (a scripted save/delete loop at a frozen or
     // coarse clock): a plain `${stamp}` destination would let the later rename overwrite
     // the earlier trashed copy, silently losing the version the trash exists to keep.
-    // Suffix repeats `-2`, `-3`, ... (deleted in same-instant order) so every copy stays
-    // recoverable; `pruneTrash` reads the suffix back as the tiebreak.
-    let dest = join(trash, `${name}.${stamp}${EXT}`);
-    for (let n = 2; ; n++) {
-      try {
-        await stat(dest);
-      } catch (e) {
-        if (errnoCode(e) !== "ENOENT") throw e;
-        break;
-      }
-      dest = join(trash, `${name}.${stamp}-${n}${EXT}`);
+    // Later copies at the same stamp take a zero-padded `_000001`, `_000002`, ... suffix:
+    // `_` sorts after the bare stamp's `.sh` terminator position and the fixed width keeps
+    // lexicographic name order == deletion order at any stamp, which the documented
+    // "rename the newest back" restore relies on. The next sequence is one past the largest
+    // suffix still present, never the lowest free one: once the prune evicts old copies a
+    // reused low sequence would sort the newest copy oldest and prune it immediately.
+    // Legacy `-2`/`-3` suffixes count as their number for the same reason.
+    let seq = -1;
+    for (const f of await readdir(trash)) {
+      const m = new RegExp(`^${name}\\.${stamp}(?:[-_](\\d+))?${EXT}$`).exec(f);
+      if (m) seq = Math.max(seq, m[1] === undefined ? 0 : Number(m[1]));
     }
+    const dest = seq < 0 ? join(trash, `${name}.${stamp}${EXT}`) : join(trash, `${name}.${stamp}_${String(seq + 1).padStart(6, "0")}${EXT}`);
     await rename(path, dest);
   } catch (e) {
     // The trash move failed (trash dir unwritable, cross-device rename, ...):
@@ -273,10 +274,11 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
 async function pruneTrash(trash: string, name: string): Promise<void> {
   // Order by the numeric stamp, not the filename: base36 stamps sort lexicographically
   // only at equal length, so a seven-digit stamp would read newer than an eight-digit one
-  // and the prune would discard the newest copies. The `-n` same-instant suffix (see
-  // deleteProfileLocked) breaks ties in deletion order; unparseable stamps sort oldest.
+  // and the prune would discard the newest copies. The same-instant suffix (`_000001` new
+  // form, `-n` legacy form; see deleteProfileLocked) breaks ties in deletion order;
+  // unparseable stamps sort oldest.
   const stampOf = (f: string): [number, number] => {
-    const m = /-(\d+)$/.exec(f.slice(name.length + 1, -EXT.length));
+    const m = /[-_](\d+)$/.exec(f.slice(name.length + 1, -EXT.length));
     const stampText = m ? f.slice(name.length + 1, -EXT.length - m[0].length) : f.slice(name.length + 1, -EXT.length);
     const stamp = Number.parseInt(stampText, 36);
     return [Number.isFinite(stamp) ? stamp : -1, m ? Number(m[1]) : 1];

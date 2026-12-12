@@ -27,9 +27,9 @@ test("deleteProfile trash stamps pad so name order is chronological, even across
   await saveProfile(d, "demo", "#!/bin/sh\necho vnan\n");
   await deleteProfile(d, "demo", now);
   const trashed = readdirSync(join(d, ".trash")).sort();
-  // Epoch 0 and NaN both stamp 0, but the same-instant suffix keeps both copies
-  // recoverable instead of the later rename overwriting the earlier one.
-  expect(trashed).toEqual(["demo.00000000000-2.sh", "demo.00000000000.sh", "demo.000loyw3v28.sh"]);
+  // Epoch 0 and NaN both stamp 0; the same-stamp copy takes a `_000001` suffix instead of
+  // overwriting, so every copy stays recoverable and name order stays deletion order.
+  expect(trashed.map((f) => f.replace(/\.sh$/, ""))).toEqual(["demo.00000000000", "demo.00000000000_000001", "demo.000loyw3v28"]);
   // Same padded width, so lexicographic order is chronological: the 2023 stamp sorts last.
   expect(trashed[2]).toMatch(/^demo\.000loyw3v28\.sh$/);
 });
@@ -181,6 +181,23 @@ test("deleteProfile trash prune keeps the newest copies across stamp lengths", a
   expect(trashed).toHaveLength(32);
   const scripts = trashed.map((f) => readFileSync(join(d, ".trash", f), "utf8")).sort();
   expect(scripts).toEqual(Array.from({ length: 32 }, (_, i) => `#!/bin/sh\necho v${i + 8}\n`).sort());
+});
+
+test("deleteProfile at one clock instant keeps the newest copies, rename-newest restores the last delete", async () => {
+  const d = dir();
+  const now = () => 1700000000000;
+  for (let i = 0; i < 40; i++) {
+    await saveProfile(d, "demo", `#!/bin/sh\necho v${i}\n`);
+    await deleteProfile(d, "demo", now);
+  }
+  const trashed = readdirSync(join(d, ".trash")).sort();
+  expect(trashed).toHaveLength(32);
+  const scripts = trashed.map((f) => readFileSync(join(d, ".trash", f), "utf8")).sort();
+  expect(scripts).toEqual(Array.from({ length: 32 }, (_, i) => `#!/bin/sh\necho v${i + 8}\n`).sort());
+  // Documented restore (docs/recovery.md): rename the newest (lexicographically last) back.
+  const { renameSync } = await import("node:fs");
+  renameSync(join(d, ".trash", defined(trashed[trashed.length - 1])), join(d, "demo.sh"));
+  expect((await listProfiles(d)).map((p) => p.script)).toEqual(["#!/bin/sh\necho v39\n"]);
 });
 
 test("deleteProfile refuses a directory squatting on the profile path", async () => {
