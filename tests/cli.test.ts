@@ -53,6 +53,11 @@ test("parseCliArgs: help/version and --backup-history are the only flags; anythi
   expect(parseCliArgs(["--help", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --help takes no other arguments" });
   expect(parseCliArgs(["--version", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --version takes no other arguments" });
   expect(parseCliArgs(["-h", "--version"])).toEqual({ kind: "usage", message: "sortie-manager: -h takes no other arguments" });
+  // `=`-joined spellings name their flag: `--backup-history=<dest>` is a known
+  // flag in the wrong form, `--help=`/`--version=` hand a boolean flag a value.
+  expect(parseCliArgs(["--backup-history=/tmp/snapshot.db"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history takes a separate destination argument (not --backup-history=<dest>)" });
+  expect(parseCliArgs(["--help=foo"])).toEqual({ kind: "usage", message: "sortie-manager: --help takes no value" });
+  expect(parseCliArgs(["--version=foo"])).toEqual({ kind: "usage", message: "sortie-manager: --version takes no value" });
 });
 
 test("readyFields logs every optional explicitly and never a secret value", () => {
@@ -296,6 +301,17 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(knownFlag.err).not.toContain("unknown argument: --help");
   const secondPos = await run([bun, sbom, "a.json", "b.json"]);
   expect(secondPos.err).toContain("sbom: unexpected argument: b.json");
+  // An unknown flag with trailing garbage names the flag, not the second
+  // argument (previously `--bogus extra` blamed `extra`); `=`-joined
+  // help/version name the flag handed a value, like the server parser.
+  const unknownFirst = await run([bun, sbom, "--bogus", "extra"]);
+  expect(unknownFirst.code).toBe(2);
+  expect(unknownFirst.err).toContain("sbom: unknown argument: --bogus");
+  expect(unknownFirst.err).not.toContain("unexpected argument: extra");
+  const eqHelp = await run([bun, sbom, "--help=foo"]);
+  expect(eqHelp.code).toBe(2);
+  expect(eqHelp.err).toContain("sbom: --help takes no value");
+  expect(eqHelp.err).not.toContain("unknown argument: --help");
   const unwritable = await run([bun, sbom, join(root, "no-such-dir", "out.json")]);
   expect(unwritable.code).toBe(1);
   expect(unwritable.out).toBe("");

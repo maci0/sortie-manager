@@ -71,13 +71,17 @@ if (sbomArgs.length === 1 && (sbomArgs[0] === "-V" || sbomArgs[0] === "--version
 // Usage lines name the actual problem (like the server parser): a known
 // flag with trailing garbage is not an "unknown argument", and a second
 // positional names itself rather than the valid first one.
+if (sbomArgs[0]?.startsWith("-") && !(sbomArgs[0] === "-h" || sbomArgs[0] === "--help" || sbomArgs[0] === "-V" || sbomArgs[0] === "--version")) {
+  // An unknown flag is named before a second positional: `--bogus extra`
+  // blames the bogus flag, not the (valid) extra. `=`-joined help/version
+  // likewise name the flag handed a value, like the server parser.
+  const eq = (sbomArgs[0].startsWith("--help=") || sbomArgs[0].startsWith("--version=")) ? sbomArgs[0].slice(0, sbomArgs[0].indexOf("=")) : null;
+  cliWrite(2, eq ? `sbom: ${eq} takes no value\n${SBOM_HELP}` : `sbom: unknown argument: ${sbomArgs[0]}\n${SBOM_HELP}`);
+  process.exit(2);
+}
 if (sbomArgs.length > 1) {
   const known = sbomArgs[0] === "-h" || sbomArgs[0] === "--help" || sbomArgs[0] === "-V" || sbomArgs[0] === "--version";
   cliWrite(2, known ? `sbom: ${sbomArgs[0]} takes no other arguments\n${SBOM_HELP}` : `sbom: unexpected argument: ${sbomArgs[1]}\n${SBOM_HELP}`);
-  process.exit(2);
-}
-if (sbomArgs[0]?.startsWith("-")) {
-  cliWrite(2, `sbom: unknown argument: ${sbomArgs[0]}\n${SBOM_HELP}`);
   process.exit(2);
 }
 

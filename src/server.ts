@@ -2359,6 +2359,11 @@ export function parseCliArgs(args: string[]): CliParse {
   if ((arg === "-h" || arg === "--help") && args.length === 1) return { kind: "help" };
   if ((arg === "-V" || arg === "--version") && args.length === 1) return { kind: "version" };
   if (arg === "-h" || arg === "--help" || arg === "-V" || arg === "--version") return { kind: "usage", message: `sortie-manager: ${arg} takes no other arguments` };
+  // `=`-joined spellings name their flag instead of reading as unknown:
+  // `--backup-history=<dest>` is one known flag in the wrong form, and
+  // `--help=`/`--version=` are known boolean flags handed a value.
+  if (arg.startsWith("--backup-history=")) return { kind: "usage", message: "sortie-manager: --backup-history takes a separate destination argument (not --backup-history=<dest>)" };
+  if (arg.startsWith("--help=") || arg.startsWith("--version=")) return { kind: "usage", message: `sortie-manager: ${arg.slice(0, arg.indexOf("="))} takes no value` };
   if (arg === "--backup-history") {
     // Offline operator snapshot of the configured history database (see
     // docs/recovery.md): the only non-serving mode besides help/version,
