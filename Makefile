@@ -130,11 +130,13 @@ shellcheck:
 sbom: check-bun check-deps
 	LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts
 
-# Generated artifacts a gate run leaves behind: the untracked SBOM and the
-# browser walkthrough per-run screenshot dirs.
+# Generated artifacts a gate run leaves behind: the untracked SBOM, the
+# browser walkthrough per-run screenshot dirs, and the gate suites'
+# checkout-pinned `.scratch/` state (test profiles, repro profiles,
+# server-clock shards, fake-sortie dirs, copies-* shards).
 # node_modules stays: removing it is a full reset (rm -rf node_modules),
 # after which make install is required - the other gates name that.
 clean:
 	rm -f sbom.cdx.json
-	@rm -rf .scratch/browser-e2e-*/ .scratch/uv-cache .scratch/ms-playwright
-	@echo "clean: removed sbom.cdx.json, browser-e2e dirs and uv/playwright caches (node_modules stays; rm -rf node_modules for a full reset)"
+	@rm -rf .scratch/browser-e2e-*/ .scratch/uv-cache .scratch/ms-playwright .scratch/test-profiles .scratch/repro-profiles .scratch/server-clock .scratch/sortie-fake .scratch/copies-*
+	@echo "clean: removed sbom.cdx.json, browser-e2e dirs, uv/playwright caches and gate .scratch state (node_modules stays; rm -rf node_modules for a full reset)"

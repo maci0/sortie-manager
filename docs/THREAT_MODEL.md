@@ -242,7 +242,10 @@ pinning Bun via `.bun-version` and the
    (`actions/checkout` v4.2.2, `oven-sh/setup-bun` v2.2.0,
    `actions/cache` v4.2.3 for the
    lockfile-keyed bun install cache, `actions/upload-artifact` v4.6.2 for the
-   per-leg SBOM artifact), never a floating major tag.  The SBOM upload runs
+   per-leg SBOM artifact), never a floating major tag; a verify step
+   refuses any `setup-bun` install but the exact `.bun-version` pin
+   (`test "$(bun --version)" = "$(cat .bun-version)"`, so `latest` in
+   that file floats nothing).  The SBOM upload runs
    under `if: ${{ !cancelled() }}` with `if-no-files-found: error` and
    `overwrite: true`, so a
    failed gate still keeps its inventory while a cancelled run uploads nothing

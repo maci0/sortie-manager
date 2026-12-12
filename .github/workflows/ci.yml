@@ -63,6 +63,14 @@ jobs:
         timeout-minutes: 5
         with:
           bun-version-file: .bun-version
+      # `bun-version-file` alone leaves `latest`/`canary` in the file to
+      # float setup-bun to whatever upstream ships; refuse anything but
+      # the exact pin `make check-bun` enforces, before any install.
+      - name: Verify pinned Bun version
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          _t0=$(date +%s); test "$(bun --version)" = "$(cat .bun-version)" || { echo "setup-bun installed '$(bun --version)', expected pin '$(cat .bun-version)'; refusing to float the bun version" >&2; exit 1; }; echo "gate-step: verify bun $(( $(date +%s) - _t0 ))s"; exit 0
       - name: Install shellcheck
         if: runner.os != 'Windows'
         timeout-minutes: 5

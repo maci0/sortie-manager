@@ -449,6 +449,13 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   // ecosystem to write), so an `npm` entry would bump package.json versions
   // without the frozen lockfile `bun install --frozen-lockfile` installs from.
   expect(dep).not.toContain("package-ecosystem: npm");
+  // No `pip` entry: Dependabot's pip updater reads requirements files,
+  // Pipfile or PEP 621 pyproject.toml, none of which exist here — the
+  // harness pins live in PEP 723 inline script metadata, which it does
+  // not parse (dependabot-core#11946, still open), so a pip entry only
+  // errors `dependency_file_not_found` weekly and proposes no bump.
+  // The exact pins above are the gate; bump them by hand.
+  expect(dep).not.toContain("package-ecosystem: pip");
 });
 
 // The SBOM scope must follow dev-only reachability, not direct
@@ -984,9 +991,11 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("test-one: no test file matches FILE=");
   expect(make).toContain("node_modules missing; page-building suites fail");
   // Bare-basename FILE resolves under tests/ instead of a no-match refusal;
-  // make clean removes only generated gate artifacts, never node_modules.
+  // make clean removes generated gate artifacts (SBOM, browser dirs, gate
+  // `.scratch` state), never node_modules.
   expect(make).toContain('test -f "tests/$$f.test.ts"');
   expect(make).toContain("rm -f sbom.cdx.json");
+  expect(make).toContain(".scratch/test-profiles .scratch/repro-profiles .scratch/server-clock .scratch/sortie-fake .scratch/copies-*");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
   // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
   // Node is undeclared in README/engines, so a bun-only clean clone must not
@@ -1227,6 +1236,13 @@ test("CI pins every action to a full commit SHA", () => {
   // The actions this workflow uses, at the versions the comments name.
   expect(ci).toContain("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2");
   expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0");
+  // setup-bun reads `.bun-version` verbatim, so `latest`/`canary` there
+  // would float the gate to upstream's current build with no commit
+  // here; the verify step refuses any installed version but the exact
+  // pin `check-bun` enforces, before `make install` runs.
+  expect(ci).toContain("test \"$(bun --version)\" = \"$(cat .bun-version)\"");
+  expect(ci).toContain("- name: Verify pinned Bun version");
+  expect(read(".bun-version").trim()).toMatch(/^\d+\.\d+\.\d+$/);
   expect(ci).toContain("actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
   expect(ci).toContain("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2");
 });

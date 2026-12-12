@@ -2,7 +2,10 @@
 /**
  * Emit a CycloneDX 1.6 SBOM from `bun.lock` (no network, no extra
  * tool). `make sbom` writes `sbom.cdx.json`; the output is untracked
- * so it cannot drift from the lockfile it was generated from. A
+ * so it cannot drift from the lockfile it was generated from. The
+ * write refuses to clobber (`wx`, like `history backup()`): a stale
+ * inventory reads as current and a symlink at the output path would
+ * otherwise overwrite its target. Remove the old file first. A
  * package reached only through devDependencies carries the
  * `development` scope (its transitives included, so scanners do not
  * treat dev-only platform binaries as required); the PEP 723 pins in
@@ -247,7 +250,7 @@ const out = sbomArgs[0] ?? join(root, "sbom.cdx.json");
 // stderr message plus exit 1, never a Bun stack trace: scripts key on the
 // declared 0/1/2 map, and the trace leaks host paths and source layout.
 try {
-  writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`);
+  writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`, { flag: "wx", mode: 0o600 });
 } catch (e) {
   const detail = e instanceof Error ? e.message : String(e);
   cliWrite(2, `sbom: cannot write ${out}: ${detail}\n`);

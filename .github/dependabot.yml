@@ -28,13 +28,15 @@ updates:
   # Browser harness: PEP 723 pin in tests/browser/run.py (playwright==).
   # No Dependabot entry covers it, deliberately: the `pip` updater does
   # not read PEP 723 inline script metadata (dependabot-core#11946, still
-  # open), and the `uv` updater needs a committed uv.lock, which this
-  # harness intentionally has none of (docs/browser-e2e.md: the pin is a
-  # version pin only, no lockfile). An entry here would pose as bump
-  # coverage while never opening a PR. Bump the pin in run.py
-  # deliberately instead; a bump must also move NOTICE and
-  # docs/browser-e2e.md (release tests fail otherwise). Pinned in
-  # tests/release.test.ts so re-adding a dead pip/uv entry fails there.
+  # open; it reads requirements files, Pipfile or PEP 621 pyproject.toml,
+  # none of which exist here, so a pip entry only errors weekly), and
+  # the `uv` updater needs a committed uv.lock, which this harness
+  # intentionally has none of (docs/browser-e2e.md: the pin is a version
+  # pin only, no lockfile). An entry here would pose as bump coverage
+  # while never opening a PR. Bump the pin in run.py deliberately
+  # instead; a bump must also move NOTICE and docs/browser-e2e.md
+  # (release tests fail otherwise). Pinned in tests/release.test.ts so
+  # re-adding a dead pip/uv entry fails there.
   # Actions are SHA-pinned in ci.yml; these PRs keep the SHA + the
   # version comment beside it current instead of floating on a tag.
   # `insecure-external-code-execution: deny`: a bump must never point an
