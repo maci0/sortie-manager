@@ -6,6 +6,13 @@ import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./childenv.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 
+/**
+ * Remote probe for the Paseo daemon under `~/.sortie/<id>/profile.pid`: resolves the
+ * executable through `/proc/<pid>/exe` (falling back to `ls -l`), requires it under
+ * `~/.sortie/paseo-bun/`, and prints `<build> <loopback port>` from `PASEO_LISTEN`.
+ * With `agents`, additionally pins the build string to `<semver>-bun.<n>-<sha256>` and
+ * appends `paseo agent ls --global --background --json` over loopback.
+ */
 export function paseoProbe(id: string, agents = false): string {
   requireSessionId(id);
   // `readlink` is absent on some BusyBox/musl images and /proc/<pid>/exe may

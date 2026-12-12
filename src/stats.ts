@@ -51,7 +51,14 @@ const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 /** Not disks, or stacked on disks already counted (device mapper, md RAID). */
 const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 
-/** Remote loop; `sortie ssh` runs it in the machine user's login shell, so it stays POSIX. */
+/**
+ * Remote loop; `sortie ssh` runs it in the machine user's login shell, so it stays POSIX.
+ * `summary=false` runs the continuous detailed loop. `summary=true` emits two brief
+ * frames (plus `df` and GPU on the second), then the detailed loop. `summary="watch"`
+ * wraps the two brief frames in a `read` loop that waits for a `next` line on stdin
+ * before repeating, so a recurring profile scan holds the SSH connection idle between
+ * scans instead of polling.
+ */
 export function collectorScript(intervalS: number, summary: boolean | "watch" = false): string {
   // Safe-integer, like every sibling splice/numeric guard (`workloadTTL`, pid): `2**53` is an
   // integer whose decimal spelling no longer names the value the caller passed, and splicing
