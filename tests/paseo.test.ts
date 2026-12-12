@@ -188,6 +188,12 @@ if (cmd === "-o") {
     expect(await (await fetch(route(second), { headers: auth })).json()).toEqual({ version: "1.2.3-bun.4", localPort: null, agents: null });
     expect(await (await start(local)).json()).toEqual({ localPort: local });
     expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
+    // Object-level deny side: DELETE shares the GET/POST fleet+profile gate, so a
+    // non-paseo session or an unknown id cannot stop a tunnel it does not own,
+    // and the live forward above survives both refused DELETEs.
+    expect((await fetch(route("20261212-140002"), { method: "DELETE", headers: auth })).status).toBe(409);
+    expect((await fetch(route("20261212-140099"), { method: "DELETE", headers: auth })).status).toBe(409);
+    expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
     expect((await start(local, second)).status).toBe(502);
     expect(await (await fetch(route(), { method: "DELETE", headers: auth })).json()).toEqual({ localPort: null });
     await waitClosed(local);

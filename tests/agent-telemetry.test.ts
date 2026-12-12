@@ -126,6 +126,18 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
     expect((await post(exportTrace(session, "gauntlet", review), { ...headers, authorization: "Bearer fixture" })).status).toBe(401);
     const otlpMetrics = await (await fetch(`${base}/metrics`, { headers: { cookie: `sortie_manager=${cfg.otlpToken}` } })).text();
     expect(otlpMetrics).not.toContain("sortie_manager_machine_info");
+    // Function-level deny side for the narrower principal, across verb classes the
+    // happy-path checks above do not cover: the OTLP bearer (as cookie or Bearer)
+    // authorises no mutation, no privileged read, and no WebSocket upgrade; a
+    // truncated/prefixed session token is likewise no session.
+    const otlpCookie = `sortie_manager=${cfg.otlpToken}`;
+    expect((await fetch(`${base}/api/prune`, { method: "POST", headers: { cookie: otlpCookie, origin: base, "content-type": "application/json" }, body: "{}" })).status).toBe(401);
+    expect((await fetch(`${base}/api/sessions/${session}/kill`, { method: "POST", headers: { cookie: otlpCookie, origin: base, "content-type": "application/json" }, body: JSON.stringify({ pid: 2 }) })).status).toBe(401);
+    expect((await fetch(`${base}/api/profiles/evil`, { method: "PUT", headers: { authorization: `Bearer ${cfg.otlpToken}`, origin: base, "content-type": "application/json" }, body: JSON.stringify({ script: "#!/bin/sh\n" }) })).status).toBe(401);
+    expect((await fetch(`${base}/api/doctor`, { headers: { authorization: `Bearer ${cfg.otlpToken}` } })).status).toBe(401);
+    expect((await fetch(`${base}/ws/stats?id=${session}`, { headers: { cookie: otlpCookie, origin: base, upgrade: "websocket", connection: "Upgrade", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==", "sec-websocket-version": "13" } })).status).toBe(401);
+    expect((await fetch(`${base}/api/sessions`, { headers: { cookie: "sortie_manager=fix" } })).status).toBe(401);
+    expect((await fetch(`${base}/api/sessions`, { headers: { cookie: "sortie_manager=fixturex" } })).status).toBe(401);
     // A padded session token as the rid is scrubbed like the exact token.
     const paddedRid = await fetch(`${base}/api/meta`, { headers: { cookie, "x-request-id": "xfixturex" } });
     expect(paddedRid.headers.get("x-request-id") ?? "").not.toContain("fixture");

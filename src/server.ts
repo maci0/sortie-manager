@@ -1059,51 +1059,49 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       return json(result, 200, req);
     }
-    if (p.length === 3 && p[0] === "sessions" && p[2] === "paseo") {
+    if (p.length === 3 && p[0] === "sessions" && p[2] === "paseo" && (m === "GET" || m === "POST" || m === "DELETE")) {
+      const fleet = await lsCached();
+      if (!fleet.ok) return fromSortie(fleet);
+      const rows = (fleet.data as { items?: { id: string; profile: string; machine: string }[] } | null)?.items;
+      const session = Array.isArray(rows) ? rows.find((row) => row?.id === id) : undefined;
+      if (session?.profile !== "paseo") return bad("A Paseo session is required", 409);
       if (m === "DELETE") {
         paseoTunnels.stop(id);
         return json({ localPort: null });
       }
-      if (m === "GET" || m === "POST") {
-        const fleet = await lsCached();
-        if (!fleet.ok) return fromSortie(fleet);
-        const rows = (fleet.data as { items?: { id: string; profile: string; machine: string }[] } | null)?.items;
-        const session = Array.isArray(rows) ? rows.find((row) => row?.id === id) : undefined;
-        if (session?.profile !== "paseo") return bad("A Paseo session is required", 409);
-        if (m === "GET") {
-          const result = session.machine === "running" ? await profileProbe(id, paseoProbe(id, true), true) : null;
-          const out = result?.out ?? "";
-          const split = out.indexOf("\n") + 1;
-          const info = parsePaseoProbe(out.slice(0, split));
-          // A null version is an answer (daemon absent), but a running machine whose
-          // probe ran and answered unparseably is a failure the operator must see.
-          if (session.machine === "running" && result && !info) {
-            logLine("warn", "paseo probe unparseable", { rid, id, exitCode: result.code,
-              detail: result.code === 0 ? "unparseable probe output" : "probe exited non-zero",
-              stdoutTail: tailChars(out.slice(0, split), 500) || null,
-              stderr: tailChars(lastLines(result.err, 1), 500) || null }, undefined, ts);
-          }
-          // A valid daemon line with an agents body that does not parse (bad JSON
-          // or a row without a string status) answers `agents: null`, the same
-          // shape as "daemon absent" above — but here the daemon answered, so name
-          // the agents failure in the log instead of folding it into the absent case.
-          const agents = info && result?.code === 0 ? parsePaseoAgents(out.slice(split)) : null;
-          if (info && result?.code === 0 && agents === null) {
-            logLine("warn", "paseo agents unparseable", { rid, id, exitCode: result.code,
-              stdoutTail: tailChars(out.slice(split), 500) || null }, undefined, ts);
-          }
-          return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id), agents }, 200, req);
+      if (m === "GET") {
+        const result = session.machine === "running" ? await profileProbe(id, paseoProbe(id, true), true) : null;
+        const out = result?.out ?? "";
+        const split = out.indexOf("\n") + 1;
+        const info = parsePaseoProbe(out.slice(0, split));
+        // A null version is an answer (daemon absent), but a running machine whose
+        // probe ran and answered unparseably is a failure the operator must see.
+        if (session.machine === "running" && result && !info) {
+          logLine("warn", "paseo probe unparseable", { rid, id, exitCode: result.code,
+            detail: result.code === 0 ? "unparseable probe output" : "probe exited non-zero",
+            stdoutTail: tailChars(out.slice(0, split), 500) || null,
+            stderr: tailChars(lastLines(result.err, 1), 500) || null }, undefined, ts);
         }
-        if (session.machine !== "running") return bad("A running Paseo session is required", 409);
-        const local = (await body(req) as { localPort?: unknown } | null)?.localPort;
-        if (!validPort(local)) return bad("localPort must be an integer from 1 to 65535");
-        // A retried start for the forward already live on this port replays without re-probing.
-        if (paseoTunnels.port(id) === local) return json({ localPort: local });
-        if (!(await paseoTunnels.start(id, local, async () => (await readPaseo(id))?.port ?? null))) {
-          return bad("Could not start the Paseo forward. Check the selected port, running daemon and sortie port support.", 502);
+        // A valid daemon line with an agents body that does not parse (bad JSON
+        // or a row without a string status) answers `agents: null`, the same
+        // shape as "daemon absent" above — but here the daemon answered, so name
+        // the agents failure in the log instead of folding it into the absent case.
+        const agents = info && result?.code === 0 ? parsePaseoAgents(out.slice(split)) : null;
+        if (info && result?.code === 0 && agents === null) {
+          logLine("warn", "paseo agents unparseable", { rid, id, exitCode: result.code,
+            stdoutTail: tailChars(out.slice(split), 500) || null }, undefined, ts);
         }
-        return json({ localPort: local });
+        return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id), agents }, 200, req);
       }
+      if (session.machine !== "running") return bad("A running Paseo session is required", 409);
+      const local = (await body(req) as { localPort?: unknown } | null)?.localPort;
+      if (!validPort(local)) return bad("localPort must be an integer from 1 to 65535");
+      // A retried start for the forward already live on this port replays without re-probing.
+      if (paseoTunnels.port(id) === local) return json({ localPort: local });
+      if (!(await paseoTunnels.start(id, local, async () => (await readPaseo(id))?.port ?? null))) {
+        return bad("Could not start the Paseo forward. Check the selected port, running daemon and sortie port support.", 502);
+      }
+      return json({ localPort: local });
     }
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
       const profile = url.searchParams.get("profile") ?? "";
