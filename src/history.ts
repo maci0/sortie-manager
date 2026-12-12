@@ -115,8 +115,10 @@ const percent = (used: number | null, total: number | null) =>
 // JSON/alert math as a non-finite point. `sample()` takes remote-derived
 // metrics, so every number it stores passes here first.
 const finiteOrNull = (v: number | null): number | null => (v !== null && Number.isFinite(v) ? v : null);
+// C1 (U+0080-U+009F) too, like the control checks in `launch.ts`: a remote comm or
+// mount carrying U+0085 (NEL) must not store a label no other path can spell back.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-const stripControls = (value: string) => value.replace(/[\x00-\x1f\x7f]/g, "");
+const stripControls = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, "");
 // Clean lone surrogates before folding, like the stored side (`label()` cuts via
 // `truncateUtf8`, which replaces them): a lookup term still carrying one must fold to the
 // U+FFFD spelling the row was stored under, not to itself.

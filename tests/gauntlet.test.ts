@@ -250,3 +250,16 @@ test("review_start and review_end pair across NFC/NFD spellings of dir and revie
   if (!stats || "error" in stats) throw new Error("expected run stats");
   expect(stats.inFlight).toBe(0);
 });
+
+test("review_start and review_end pair across lone-surrogate and U+FFFD spellings of dir and review", () => {
+  // A journal `\ud800` escape parses to a lone surrogate; the replacement-char spelling of
+  // the same path/review must key alike, or the end leaves a phantom in-flight review.
+  const lines = [
+    JSON.stringify({ dir: "caf\ud800dir", loop: 1, attempt: 1, review: "r\ud8001", ev: "review_start", agent: "a" }),
+    JSON.stringify({ dir: "caf\uFFFDdir", loop: 1, attempt: 1, review: "r\uFFFD1", ev: "review_end", agent: "a", status: "ok", tokens: 1, elapsed_s: 1, ts: "2026-12-11T13:40:00Z" }),
+  ].join("\n");
+  const stats = parseJournal(`@@now\n1765460000\n@@journal\n${lines}\n@@end\n`);
+  if (!stats || "error" in stats) throw new Error("expected run stats");
+  expect(stats.inFlight).toBe(0);
+  expect(stats.reviews).toBe(1);
+});

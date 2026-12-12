@@ -199,7 +199,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
       return { error: "Preview requires a UTF-8 text file", status: 415 };
     }
     // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-    const clean = redact(text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/g, ""));
+    const clean = redact(text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f-\x9f]/g, ""));
     const preview = truncateUtf8(clean, PREVIEW_MAX_BYTES);
     return { text: preview, truncated: payload.truncated === true || preview !== clean };
   } catch (e) {

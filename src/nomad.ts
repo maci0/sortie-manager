@@ -161,7 +161,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   const origin = `${cfg.tls ? "https" : "http"}://127.0.0.1:${cfg.port}`;
   function clean(value: string): string {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-    const text = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+    const text = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
     return redact(cfg.token ? text.replaceAll(cfg.token, "[redacted]") : text);
   }
   const description = (value: unknown) => typeof value === "string" ? truncateUtf8(clean(value), 512) : "";

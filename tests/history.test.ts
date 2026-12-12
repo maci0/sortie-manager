@@ -195,6 +195,9 @@ test("history rejects invalid filters and private file violations", () => {
     const loneWorkload = (workload: string) => defined(parseHistoryQuery(new URLSearchParams({ ids: a, metric: "workloadCpu", workload }))).workload;
     expect(loneWorkload("a\ud800b")).toBe("a\uFFFDb");
     expect(loneWorkload("a\ud800b")).toBe(loneWorkload("a\uFFFDb"));
+    // C1 controls strip like `launch.ts` names them: a remote comm/mount carrying
+    // U+0085 (NEL) folds to the stored label with the control gone, never to itself.
+    expect(loneWorkload("a\u0085b\u009fc")).toBe("abc");
     writeFileSync(file, "", { mode: 0o600 });
     symlinkSync(file, `${file}.link`);
     expect(() => new MetricHistory({ ...defined(load({}).history), file: `${file}.link` }, () => {})).toThrow();

@@ -275,6 +275,7 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 				expect(result.text.includes("\0"), `${where} preview nul`).toBe(false);
 				expect(result.text.includes("supersecretvalue"), `${where} preview secret`).toBe(false);
 				expect(result.text.includes("\x1b"), `${where} preview ansi`).toBe(false);
+				expect(result.text.includes("\u0085"), `${where} preview c1`).toBe(false);
 				expect(hasLoneSurrogate(result.text), `${where} preview surrogate`).toBe(false);
 				if (expectedText !== null)
 					expect(result.text, `${where} preview exact`).toBe(expectedText);
