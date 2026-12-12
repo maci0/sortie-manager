@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { GROUP_SPAWN, bounded, collectOutput, killGroup } from "../src/spawn.ts";
+import { GROUP_SPAWN, collectOutput, killGroup } from "../src/spawn.ts";
+import { bounded } from "../src/concurrency.ts";
 
 const sh = (script: string) =>
   Bun.spawn(["sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });

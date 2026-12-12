@@ -6,7 +6,8 @@
 import type { Subprocess } from "bun";
 import { wallClock, type Config } from "./config.ts";
 import { splitFrames } from "./frames.ts";
-import { errFields, errMessage, logLine, ridField } from "./log.ts";
+import { errFields, errMessage, logLine } from "./log.ts";
+import { ridField } from "./requestctx.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
 import { lastLines, tailChars } from "./text.ts";

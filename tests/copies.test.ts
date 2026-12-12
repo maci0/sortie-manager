@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { copyCount, detachedArgv, launchCopies } from "../src/copies.ts";
-import { bounded } from "../src/spawn.ts";
+import { bounded } from "../src/concurrency.ts";
 import { sortieJSON } from "../src/sortie.ts";
-import { enterRequest, runInRequest } from "../src/log.ts";
+import { enterRequest, runInRequest } from "../src/requestctx.ts";
 import { Registry } from "../src/registry.ts";
 
 test("bounded runs every copy in order and never more than the limit at once", async () => {

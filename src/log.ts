@@ -1,53 +1,19 @@
 /**
- * One structured JSON line per event on stderr. The server's own Prometheus
- * series for `/metrics` live in `registry.ts`, which this module references
- * only as the type of the registry bound into the request context below.
- * Correlation is the request id: every `/api` and
+ * One structured JSON line per event on stderr. Correlation is the
+ * request id: every `/api` and
  * `/metrics` response carries `x-request-id`, and the access, error and dependency-failure lines
- * for that request carry the same id (`runInRequest` binds it for the whole request, dependency
+ * for that request carry the same id (`runInRequest` in `requestctx.ts` binds it for the whole request, dependency
  * probes included), so a metric anomaly, a log line and a
  * sortie failure pivot on one value. No tracing: this is one loopback
  * process, and a span per `sortie ssh` probe would cost more than it answers.
  * Levels: `debug` (perf samples, repeat telemetry deaths), `info`, `warn`, `error`.
  */
 
-import { AsyncLocalStorage } from "node:async_hooks";
 import { redact } from "./redact.ts";
+import { currentRequestId } from "./requestctx.ts";
 import { replaceLoneSurrogates } from "./text.ts";
-import type { Registry } from "./registry.ts";
 
 export type LogField = string | number | boolean | null;
-
-/**
- * The context bound to the current `/api` or `/metrics` handling (`runInRequest` in
- * `src/server.ts`), read by dependency instrumentation deep in the call tree (`sshProbe`,
- * `sortieJSON`) so a failure line pivots on the response's `x-request-id` and a finished local
- * call lands on the serving registry without threading either through every helper. Absent
- * outside a request (startup, WebSocket streams, tests). Request-scoped, never a shared log
- * context: one store, bound once per request.
- */
-const requestContext = new AsyncLocalStorage<{ rid: string; reg: Registry | null }>();
-
-export function runInRequest<T>(rid: string, reg: Registry | null, fn: () => T): T {
-  return requestContext.run({ rid, reg }, fn);
-}
-
-export function currentRequestId(): string | null {
-  return requestContext.getStore()?.rid ?? null;
-}
-
-export function currentRegistry(): Registry | null {
-  return requestContext.getStore()?.reg ?? null;
-}
-
-/**
- * `enterWith` twin of `runInRequest`, for the one monolithic `fetch` handler in `src/server.ts`:
- * binds rid + registry for the handler's own async execution and every continuation it spawns
- * (probes, timers, spawned-process callbacks), which is exactly the request's lifetime.
- */
-export function enterRequest(rid: string, reg: Registry | null): void {
-  requestContext.enterWith({ rid, reg });
-}
 
 /**
  * `ts` is the wall instant behind a log line: production defaults to the real
@@ -105,10 +71,4 @@ export function errMessage(e: unknown): string {
 export function withRequestId(res: Response, id: string): Response {
   res.headers.set("x-request-id", id);
   return res;
-}
-
-// Bound rid as a log field, or nothing outside a request: WS streams and stream callbacks share one shape instead of re-spreading the null check per site. Empty rid (re-entered test lane) counts as unbound.
-export function ridField(): { rid: string } | Record<string, never> {
-  const rid = currentRequestId();
-  return rid !== null && rid !== "" ? { rid } : {};
 }

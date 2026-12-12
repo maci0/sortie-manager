@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { wsDesktopSend } from "../src/server.ts";
+import { wsDesktopSend } from "../src/desktopws.ts";
 
 type FakeWs = {
   readyState: number;

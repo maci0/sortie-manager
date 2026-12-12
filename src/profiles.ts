@@ -1,7 +1,8 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
 import { mkdir, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { errFields, logLine, ridField } from "./log.ts";
+import { errFields, logLine } from "./log.ts";
+import { ridField } from "./requestctx.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
 export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;

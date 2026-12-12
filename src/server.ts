@@ -6,6 +6,8 @@ import { assetResponse as assetResponseBase, IMMUTABLE_CC, REVALIDATE_CC, type A
 import { buildPage, type BuiltPage } from "./page.ts";
 import { BIND_HOST, ConfigError, loadConfig, monoClock, sessionEnv, wallClock, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
+import { wsDesktopSend, type DesktopWs } from "./desktopws.ts";
+import { LOGIN_PAGE } from "./loginpage.ts";
 import { launchArgv, LaunchError, termArgv } from "./launch.ts";
 import { copyCount, detachedArgv, launchCopies } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
@@ -19,7 +21,8 @@ import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
-import { currentRequestId, enterRequest, errFields, errMessage, logLine, logUnhandled, requestId, ridField, withRequestId } from "./log.ts";
+import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "./log.ts";
+import { currentRequestId, enterRequest, ridField } from "./requestctx.ts";
 import { routeOf } from "./route.ts";
 import { Registry } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
@@ -81,13 +84,6 @@ const STREAMING_MAX = 256;
  * grace; a client that exits first just clears the timer.
  */
 const ORPHAN_MS = 30_000;
-/**
- * How long a desktop socket that stopped draining may pin its VNC pipe before the
- * stream is torn down (`wsDesktopSend` below). A slow thumbnail reader throttles the
- * pipe read (backpressure); a dead one never drains, so past this bound the child is
- * killed instead of holding a streaming slot and its fds for the socket's life.
- */
-const DESKTOP_STALL_MS = 30_000;
 
 /**
  * One `sortie ssh` spawn that failed to start (binary missing): an answer the page can show.
@@ -127,73 +123,6 @@ function securityHeaders(port: number): Readonly<Record<string, string>> {
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=()"
   };
 }
-/**
- * Fragment login page: the printed link is `/login#<token>`. Fragments are never sent to a
- * server, logged, or put in a Referer, so the credential stays out of every sink the query
- * form hit. The page reads the fragment, clears it from the address bar, and posts the token
- * to `/login`, which sets the cookie and redirects to `/`. No inline script in the app bundle
- * sense: this page's own CSP still allows only same-origin scripts, and the script here is
- * inline, so the page carries a nonce-free `script-src 'self'` would block it — hence the
- * relaxed policy on this page only (`script-src 'unsafe-inline'`, still `default-src 'none'`,
- * no framing, no objects). The script touches only `location.hash` and one same-origin fetch.
- */
-const LOGIN_PAGE = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<title>sortie-manager sign-in</title>
-<meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#0a1424">
-<style>
-/* Same glass-cockpit tokens as web/style.css: night plate, B612, magenta only for the mark. Sign-in carries
-   the palette without loading it: one line, no font fetch, same night plate as the app it opens onto. Flat:
-   no shadow, no gradient. */
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a1424; color: #d7e2f0; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
-main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #12203a; border: 1px solid rgba(79, 216, 232, 0.16); border-left: 0.25rem solid #e26ad4; }
-h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.04em; color: #e26ad4; }
-h1 span { color: #8fa4bf; font-weight: 400; }
-#signin-status { margin: 0; color: #8fa4bf; font-size: 0.8125rem; }
-::selection { background: #3a1f4a; color: #d7e2f0; }
-</style>
-</head>
-<body>
-<main>
-<h1>sortie <span>manager</span></h1>
-<p id="signin-status" role="status" aria-live="polite">Signing in…</p>
-</main>
-<script>
-(function () {
-  var t = "";
-  try { t = decodeURIComponent((location.hash || "").slice(1)); } catch (e) { t = (location.hash || "").slice(1); }
-  // Clear the fragment token from the address bar before it can be copied or
-  // left in history; a strip failure leaves a credential in the URL, so it is
-  // named in the status line instead of swallowed.
-  try { history.replaceState(null, "", location.pathname); } catch (e) {
-    var st = document.getElementById("signin-status");
-    if (st) st.textContent = "Could not clear the sign-in token from the address bar. Close this tab and use a fresh startup link.";
-    return;
-  }
-  if (!t) { document.getElementById("signin-status").textContent = "Open the link sortie-manager printed at startup."; return; }
-  // Bounded like every /api call: a wedged server must fail as a network error
-  // naming the retry, not hang on "Signing in…" forever or misname the refusal.
-  var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
-  if (ctl) setTimeout(function () { ctl.abort(); }, 15000);
-  fetch("/login", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ t: t }),
-    signal: ctl ? ctl.signal : undefined
-  }).then(function (r) {
-    if (r.redirected || r.ok) { location.href = "/"; return; }
-    document.getElementById("signin-status").textContent = "That sign-in link has expired or was mistyped. Use the link printed at startup, or restart sortie-manager and use its new link.";
-  }).catch(function () {
-    document.getElementById("signin-status").textContent = "Could not reach sortie-manager to sign in. Check that it is still running, then open its startup link again.";
-  });
-})();
-</script>
-</body>
-</html>
-`;
 /** The login page's own headers: the shared set with its inline-script policy substituted. */
 function loginHeaders(port: number): Readonly<Record<string, string>> {
   return {
@@ -205,7 +134,6 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
 
 type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
-type BoundWs = { readyState: number; send(data: string): number; sendBinary(data: Uint8Array): number; pause(): void; resume(): void; close(code?: number, reason?: string): void };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
@@ -249,68 +177,6 @@ function dim(v: string | null, fallback: number): number {
   return n > 0 && n <= MAX_DIM ? n : fallback;
 }
 
-/**
- * One desktop frame onto its socket, with backpressure: Bun's `sendBinary` returns
- * the queued byte count, or -1 once its send buffer is full (the frame is dropped by
- * the transport, never queued). Dropping here would silently discard every frame past
- * the buffer while the read loop keeps pulling from the VNC pipe, so a slow or dead
- * thumbnail reader pins unbounded loss behind a socket that reads as healthy.
- * Pausing stops the producer at the pipe (kernel backpressure on the child), `drain`
- * resumes it, and the stall timer bounds a reader that never drains at all — torn
- * down instead of holding a streaming slot and its fds forever. Waiters park in a
- * FIFO queue on the socket's `ws.data` (`d.resumeDesktop`): a second stalled send
- * must never overwrite the first waiter's slot, or the drain would release only the
- * newest send and the earlier one would hang until its stall timer tore down a
- * healthy stream. `drain` releases every parked waiter; `close` does the same, so
- * no dangling resolve (or live stall timer) survives a socket close.
- */
-export function wsDesktopSend(ws: BoundWs & { data: DesktopData }, data: Uint8Array, onStall: () => void): Promise<void> {
-  const d = ws.data;
-  if (ws.readyState !== WebSocket.OPEN) return Promise.resolve();
-  let queued: number;
-  try {
-    queued = ws.sendBinary(data);
-  } catch (e) {
-    // A throwing send is the same dead-reader fact as a stall (the peer is gone
-    // or its buffer is wedged): tear down through the stall path instead of
-    // resolving as delivered, which would loop-read frames into a dead socket
-    // while the stream reads healthy.
-    logLine("warn", "desktop socket send failed, ending stream", { ...ridField(), id: d.id, ...errFields(e) });
-    onStall();
-    return Promise.resolve();
-  }
-  if (queued >= 0) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    let done = false;
-    const unpark = () => {
-      const q = d.resumeDesktop;
-      if (!q) return;
-      const at = q.indexOf(finish);
-      if (at >= 0) q.splice(at, 1);
-      if (q.length === 0) d.resumeDesktop = undefined;
-    };
-    const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      unpark();
-      // The pause above stopped socket *reading* (client input); without this the
-      // drain that resolved us leaves the socket paused for the session's life,
-      // silently dropping every later RFB input frame while display continues.
-      try { ws.resume(); } catch { /* already closing */ }
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      unpark();
-      onStall();
-      resolve();
-    }, DESKTOP_STALL_MS);
-    (d.resumeDesktop ??= []).push(finish);
-    ws.pause();
-  });
-}
 
 async function body(req: Request): Promise<unknown> {
   // Count bytes as they arrive: `req.text()` would buffer an unbounded body before any size check.
@@ -1054,7 +920,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // page bundle are not requests in that sense and stay unlogged.
       const started = now();
       const rid = requestId(req.headers, cfg.requestId);
-      // Bind rid + this server's registry for the whole handling (log.ts `enterRequest`): the
+      // Bind rid + this server's registry for the whole handling (requestctx.ts `enterRequest`): the
       // dependency log lines (`sshProbe`, `sortieJSON`, launch copies) and its counters then
       // pivot on this request and land on this registry without threading either through.
       enterRequest(rid, reg);
@@ -1422,7 +1288,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               for (;;) {
                 const { done, value } = await stdoutReader.read();
                 if (done) break;
-                await wsDesktopSend(ws as BoundWs & { data: DesktopData }, value, onDesktopStall);
+                await wsDesktopSend(ws as unknown as DesktopWs, value, onDesktopStall);
                 if (ws.readyState !== WebSocket.OPEN) break;
               }
             } catch (e) {

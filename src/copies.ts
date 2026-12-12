@@ -4,10 +4,11 @@
  */
 import { monoClock, wallClock, type Config } from "./config.ts";
 import { LaunchError } from "./launch.ts";
-import { currentRequestId, errFields, logLine, type LogField } from "./log.ts";
+import { errFields, logLine, type LogField } from "./log.ts";
+import { currentRequestId } from "./requestctx.ts";
 import { redactDeep } from "./redact.ts";
 import { sortieJSON, type SortieResult } from "./sortie.ts";
-import { bounded } from "./spawn.ts";
+import { bounded } from "./concurrency.ts";
 import { lastLines, tailChars } from "./text.ts";
 
 const MAX_COPIES = 20;

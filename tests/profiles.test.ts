@@ -3,7 +3,7 @@ import { getuid } from "node:process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { runInRequest } from "../src/log.ts";
+import { runInRequest } from "../src/requestctx.ts";
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile, type CustomProfile } from "../src/profiles.ts";
 
 // Resolve tmpdir: a relative TMPDIR otherwise lands beside the checkout (cwd-relative).

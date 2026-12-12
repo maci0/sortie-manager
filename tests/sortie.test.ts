@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanDoctorReport, cleanLoneSurrogates, parseSortieError, sortieJSON } from "../src/sortie.ts";
 import { Registry } from "../src/registry.ts";
-import { enterRequest, runInRequest } from "../src/log.ts";
+import { enterRequest, runInRequest } from "../src/requestctx.ts";
 import { SESSION_ID } from "../src/session.ts";
 
 test("parseSortieError takes the last JSON error line, past earlier { progress and trailing noise", () => {

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { currentRegistry, currentRequestId, enterRequest, errFields, errMessage, logLine, logUnhandled, requestId, ridField, runInRequest, withRequestId } from "../src/log.ts";
+import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "../src/log.ts";
+import { currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
 import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
 

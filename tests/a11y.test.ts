@@ -149,9 +149,9 @@ test("desktop connect does not steal focus; failures use alert role", () => {
 });
 
 test("sign-in page announces through a live region without replacing body", () => {
-  const server = readFileSync("src/server.ts", "utf8");
-  expect(server).toContain('role="status" aria-live="polite"');
-  expect(server).not.toContain("document.body.textContent");
+  const loginpage = readFileSync("src/loginpage.ts", "utf8");
+  expect(loginpage).toContain('role="status" aria-live="polite"');
+  expect(loginpage).not.toContain("document.body.textContent");
 });
 
 test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () => {

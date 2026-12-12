@@ -1,6 +1,7 @@
 import { monoClock, wallClock, type Config } from "./config.ts";
 import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
-import { currentRegistry, currentRequestId, logLine, type LogField } from "./log.ts";
+import { logLine, type LogField } from "./log.ts";
+import { currentRegistry, currentRequestId } from "./requestctx.ts";
 import { redact } from "./redact.ts";
 import { headChars, replaceLoneSurrogates, tailChars } from "./text.ts";
 
@@ -65,7 +66,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
   const started = now();
-  // The serving server's registry, bound by `enterRequest` (log.ts): every finished call counts
+  // The serving server's registry, bound by `enterRequest` (requestctx.ts): every finished call counts
   // here, on success and failure alike, so a `ls`/`rm` outage shows in the counters even when
   // the HTTP layer only logs the 502 it answered. Null outside a server (startup, tests). The ALS
   // rid likewise supplies failure-log correlation, so neither is threaded through opts.
