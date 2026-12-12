@@ -417,18 +417,117 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // Node while every other gate runs bun-only.
   expect(pkg.scripts.validate).toContain("bun node_modules/@biomejs/biome/bin/biome lint --error-on-warnings .");
   expect(JSON.parse(read("biome.json")).html.experimentalFullSupportEnabled).toBe(true);
-  // Pin the non-recommended Biome rules the tree passes (verified by a clean
-  // `biome lint --only=lint/<rule>` run per rule), so dropping one reopens its
-  // defect class silently. `preset: "all"` stays off: 66 rules fire on this tree.
+  // Pin every explicitly configured Biome rule level (recommended rules need no
+  // pin: the preset carries them), so dropping one reopens its defect class
+  // silently. Each pinned rule was verified passing by a clean
+  // `biome lint --only=lint/<rule>` run. `preset: "all"` stays off: 48
+  // non-nursery rules fire on this tree (style/complexity bulk plus
+  // framework rules for stacks this tree does not use); enable the passing
+  // subset per group instead.
   const biomeRules = (JSON.parse(read("biome.json")) as { linter?: { rules?: Record<string, Record<string, unknown>> } }).linter?.rules ?? {};
-  expect(biomeRules.correctness?.noUndeclaredDependencies).toBe("error");
-  expect(biomeRules.correctness?.useImportExtensions).toBe("warn");
-  expect(biomeRules.suspicious?.noImportCycles).toBe("warn");
-  expect(biomeRules.suspicious?.noSkippedTests).toBe("warn");
-  expect(biomeRules.suspicious?.noVar).toBe("warn");
-  expect(biomeRules.performance?.noNamespaceImport).toBe("warn");
-  expect(biomeRules.performance?.noReExportAll).toBe("warn");
-  expect(biomeRules.security?.useIframeSandbox).toBe("error");
+  const pinnedBiomeRules: Record<string, Record<string, string>> = {
+    correctness: {
+      noUndeclaredDependencies: "error",
+      useImportExtensions: "warn",
+      noPrivateImports: "warn",
+      useExhaustiveDependencies: "error",
+      useHookAtTopLevel: "error",
+      noRenderReturnValue: "error",
+    },
+    complexity: {
+      noDivRegex: "warn",
+      noUselessReturn: "warn",
+      useArrayFind: "warn",
+      useArraySome: "warn",
+      useRegexpTest: "warn",
+      noUselessCatchBinding: "warn",
+      noUnnecessaryTemplateExpression: "warn",
+      noRedundantDefaultExport: "warn",
+    },
+    performance: {
+      noNamespaceImport: "warn",
+      noReExportAll: "warn",
+      noSyncScripts: "warn",
+      noUnwantedPolyfillio: "warn",
+      noImgElement: "warn",
+    },
+    security: {
+      useIframeSandbox: "error",
+      noDangerouslySetInnerHtml: "error",
+      noDangerouslySetInnerHtmlWithChildren: "error",
+    },
+    style: {
+      noDescendingSpecificity: "off",
+      noDefaultExport: "warn",
+      noDoneCallback: "warn",
+      noEnum: "warn",
+      noExportedImports: "warn",
+      noHeadElement: "warn",
+      noImplicitBoolean: "warn",
+      noInferrableTypes: "warn",
+      noInlineStyles: "warn",
+      noMultilineString: "warn",
+      noNamespace: "warn",
+      noParameterProperties: "warn",
+      noRootType: "warn",
+      noShoutyConstants: "warn",
+      noSubstr: "warn",
+      noTopLevelLiterals: "warn",
+      noUselessElse: "warn",
+      noYodaExpression: "warn",
+      useAsConstAssertion: "warn",
+      useCollapsedElseIf: "warn",
+      useCollapsedIf: "warn",
+      useConsistentEnumValueType: "warn",
+      useConsistentMemberAccessibility: "warn",
+      useConsistentObjectDefinitions: "warn",
+      useDefaultParameterLast: "warn",
+      useEnumInitializers: "warn",
+      useGroupedAccessorPairs: "warn",
+      useNodeAssertStrict: "warn",
+      useObjectSpread: "warn",
+      useSelfClosingElements: "warn",
+      useSpreadOverApply: "warn",
+      useSymbolDescription: "warn",
+      useThrowOnlyError: "warn",
+      useTrimStartEnd: "warn",
+      useUnifiedTypeSignatures: "warn",
+      useVarsOnTop: "warn",
+    },
+    suspicious: {
+      noImportCycles: "warn",
+      noSkippedTests: "warn",
+      noVar: "warn",
+      noAlert: "warn",
+      noConstantBinaryExpressions: "warn",
+      noDeprecatedImports: "warn",
+      noDuplicateDependencies: "warn",
+      noDuplicateSelectors: "warn",
+      noEmptyObjectKeys: "warn",
+      noEmptySource: "warn",
+      noForIn: "warn",
+      noHeadImportInDocument: "warn",
+      noDocumentImportInPage: "warn",
+      noUnassignedVariables: "warn",
+      noUndeclaredEnvVars: "warn",
+      noUntrustedLicenses: "warn",
+      noUnusedExpressions: "warn",
+      useDeprecatedDate: "warn",
+      useGuardForIn: "warn",
+      useStaticResponseMethods: "warn",
+      useStrictMode: "warn",
+    },
+    a11y: {
+      noNoninteractiveElementInteractions: "warn",
+    },
+  };
+  expect(Object.keys(biomeRules).sort()).toEqual(Object.keys(pinnedBiomeRules).sort());
+  for (const [group, rules] of Object.entries(pinnedBiomeRules)) {
+    expect(Object.keys(biomeRules[group] ?? {}).sort(), `biome ${group} rule set`).toEqual(Object.keys(rules).sort());
+    for (const [rule, level] of Object.entries(rules)) {
+      expect(biomeRules[group]?.[rule], `biome ${group}.${rule}`).toBe(level);
+    }
+  }
   expect(make).toContain("bun run validate");
   expect(make).toContain("check-deps:");
   expect(make).toContain("run 'make install' first");

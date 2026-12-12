@@ -7,18 +7,97 @@
     "rules": {
       "correctness": {
         "noUndeclaredDependencies": "error",
-        "useImportExtensions": "warn"
+        "useImportExtensions": "warn",
+        "noPrivateImports": "warn",
+        "useExhaustiveDependencies": "error",
+        "useHookAtTopLevel": "error",
+        "noRenderReturnValue": "error"
+      },
+      "complexity": {
+        "noDivRegex": "warn",
+        "noUselessReturn": "warn",
+        "useArrayFind": "warn",
+        "useArraySome": "warn",
+        "useRegexpTest": "warn",
+        "noUselessCatchBinding": "warn",
+        "noUnnecessaryTemplateExpression": "warn",
+        "noRedundantDefaultExport": "warn"
       },
       "performance": {
         "noNamespaceImport": "warn",
-        "noReExportAll": "warn"
+        "noReExportAll": "warn",
+        "noSyncScripts": "warn",
+        "noUnwantedPolyfillio": "warn",
+        "noImgElement": "warn"
       },
-      "security": { "useIframeSandbox": "error" },
-      "style": { "noDescendingSpecificity": "off" },
+      "security": {
+        "useIframeSandbox": "error",
+        "noDangerouslySetInnerHtml": "error",
+        "noDangerouslySetInnerHtmlWithChildren": "error"
+      },
+      "style": {
+        "noDescendingSpecificity": "off",
+        "noDefaultExport": "warn",
+        "noDoneCallback": "warn",
+        "noEnum": "warn",
+        "noExportedImports": "warn",
+        "noHeadElement": "warn",
+        "noImplicitBoolean": "warn",
+        "noInferrableTypes": "warn",
+        "noInlineStyles": "warn",
+        "noMultilineString": "warn",
+        "noNamespace": "warn",
+        "noParameterProperties": "warn",
+        "noRootType": "warn",
+        "noShoutyConstants": "warn",
+        "noSubstr": "warn",
+        "noTopLevelLiterals": "warn",
+        "noUselessElse": "warn",
+        "noYodaExpression": "warn",
+        "useAsConstAssertion": "warn",
+        "useCollapsedElseIf": "warn",
+        "useCollapsedIf": "warn",
+        "useConsistentEnumValueType": "warn",
+        "useConsistentMemberAccessibility": "warn",
+        "useConsistentObjectDefinitions": "warn",
+        "useDefaultParameterLast": "warn",
+        "useEnumInitializers": "warn",
+        "useGroupedAccessorPairs": "warn",
+        "useNodeAssertStrict": "warn",
+        "useObjectSpread": "warn",
+        "useSelfClosingElements": "warn",
+        "useSpreadOverApply": "warn",
+        "useSymbolDescription": "warn",
+        "useThrowOnlyError": "warn",
+        "useTrimStartEnd": "warn",
+        "useUnifiedTypeSignatures": "warn",
+        "useVarsOnTop": "warn"
+      },
       "suspicious": {
         "noImportCycles": "warn",
         "noSkippedTests": "warn",
-        "noVar": "warn"
+        "noVar": "warn",
+        "noAlert": "warn",
+        "noConstantBinaryExpressions": "warn",
+        "noDeprecatedImports": "warn",
+        "noDuplicateDependencies": "warn",
+        "noDuplicateSelectors": "warn",
+        "noEmptyObjectKeys": "warn",
+        "noEmptySource": "warn",
+        "noForIn": "warn",
+        "noHeadImportInDocument": "warn",
+        "noDocumentImportInPage": "warn",
+        "noUnassignedVariables": "warn",
+        "noUndeclaredEnvVars": "warn",
+        "noUntrustedLicenses": "warn",
+        "noUnusedExpressions": "warn",
+        "useDeprecatedDate": "warn",
+        "useGuardForIn": "warn",
+        "useStaticResponseMethods": "warn",
+        "useStrictMode": "warn"
+      },
+      "a11y": {
+        "noNoninteractiveElementInteractions": "warn"
       }
     }
   }
