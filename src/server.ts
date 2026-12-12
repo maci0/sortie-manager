@@ -256,7 +256,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // The ingest bearer lives in cfg, never in a child env: every non-terminal spawn
   // passes `childEnv(process.env)`, which strips every folded `SORTIE_MANAGER_*`
   // spelling, and terminals pass `sessionEnv` (the same strip plus TERM). Deleting
-  // the one exact spelling here is defence in depth only, never the mechanism.
+  // the one exact spelling here is defense in depth only, never the mechanism.
   delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
   // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
@@ -653,7 +653,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // repeat scrape re-renders nothing (the per-row addPage+render was paid per scrape
   // even when the fleet had not changed; measured ~2 ms for a 512-machine fleet).
   let inventoryMemo: { fleet: LsItem[]; body: string } | null = null;
-  /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
+  /** Every running gauntlet machine's page, labeled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
   async function fleetMetrics(): Promise<string> {
     const ls = await lsCached();
     if (!ls.ok) throw new Error(`sortie ls: ${ls.message}`);
@@ -1003,7 +1003,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const encoded = num(b.encoded);
       const decoded = num(b.decoded);
       // Only the shapes the page sends count as a sample: an unknown protocol is no sample
-      // at all, never silently relabelled "http" (which would pass a wrong-mode run as a verdict).
+      // at all, never silently relabeled "http" (which would pass a wrong-mode run as a verdict).
       if (b.type !== "cache" && b.type !== "http" && b.type !== "h2" && b.type !== "h3") return bad("perf sample needs a known transfer type");
       const type = b.type;
       const saveData = b.saveData === true;

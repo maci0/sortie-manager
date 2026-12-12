@@ -1,6 +1,6 @@
 /** Distro marks: only `path` is read, so the table carries just those (extracted from
  *  simple-icons 16.40.0). The mark fills with `--dim` in the cockpit palette: a foreign
- *  brand hex would sit outside the token set and read as the run colour of another product. */
+ *  brand hex would sit outside the token set and read as the run color of another product. */
 type Mark = { path: string };
 
 /** First match wins, so openSUSE is tried before SUSE. Linux is the fallback. */

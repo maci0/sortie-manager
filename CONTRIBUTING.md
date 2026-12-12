@@ -2,7 +2,7 @@
 
 ## Setup (clean clone)
 
-Install `make` and the exact `bun` in `.bun-version` (mise/asdf read `.tool-versions`). `make install` rejects other versions and gives installation instructions if missing. Biome comes from the frozen lockfile. Development and tests need no `sortie`. Tests use `tests/fixtures/fake-sortie` and need `python3`, `curl` and `openssl` on `PATH` (`make check`/`test`/`verify` name all three through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, without `openssl` the Nomad mTLS suite fails naming it, and every remaining premise skip prints a `SKIP …` line to stderr). `make test-browser` additionally needs `uv` and a Chromium executable (see [docs/browser-e2e.md](docs/browser-e2e.md)); it is not part of `make verify`.
+Install `make` and the exact `bun` in `.bun-version` (mise/asdf read `.tool-versions`). `make install` rejects other versions and gives installation instructions if missing. Biome comes from the frozen lockfile. Development and tests need no `sortie`. Tests use `tests/fixtures/fake-sortie` and need `python3`, `curl` and `openssl` on `PATH` (`make check`/`test`/`verify` name all three through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, without `openssl` the Nomad mTLS suite fails naming it, and every remaining premise skip prints a `SKIP …` line to stderr). `make test-browser` also needs `uv` and a Chromium executable (see [docs/browser-e2e.md](docs/browser-e2e.md)); it is not part of `make verify`.
 
 ```sh
 make install     # bun install --frozen-lockfile, after the bun version check
@@ -15,7 +15,7 @@ make install     # bun install --frozen-lockfile, after the bun version check
 ```sh
 make test-one FILE=tests/text.test.ts   # one file; FILE=text or FILE=text.test.ts also matches by name (works before make install for pure suites; a no-match pattern names itself)
 make test                                # all tests (needs make install first)
-make test TEST_ARGS="-t <name-regex>"   # only tests whose name matches (e.g. -t tails)
+make test TEST_ARGS="-t <name-regex>"   # only tests whose name matches (for example, -t tails)
 make typecheck                           # tsc --noEmit
 make demo                                # run the UI against scripts/demo-sortie (no sortie needed)
 ```

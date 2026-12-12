@@ -3,7 +3,7 @@ import { defined } from "../../defined.ts";
 
 export type Lamp = "running" | "caution" | "failed" | "idle";
 
-/** Sortie machine states (backend.Status) to lamp colours. An unrecognised state is caution, not idle:
+/** Sortie machine states (backend.Status) to lamp colors. An unrecognized state is caution, not idle:
  * a new backend status must surface as needing attention, never read as a calm stopped machine. */
 export function lampOf(machine: string): Lamp {
   switch (machine) {
@@ -24,8 +24,8 @@ export function lampOf(machine: string): Lamp {
 
 /** Same values as the `--night` etc. custom properties in web/style.css; keep them in step.
  *  `route` is the signal-orange accent reserved for the selected machine's route and the
- *  primary key (the colour of B612 cockpit annunciators, not a web gradient stop): series
- *  colours are `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace),
+ *  primary key (the color of B612 cockpit annunciators, not a web gradient stop): series
+ *  colors are `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace),
  *  so a route or amber trace cannot be mistaken for the selected route or a caution. */
 export const COLORS = {
   night: "#0c100d",
@@ -50,7 +50,7 @@ export function chartScale(max: number): number {
   return Number.isFinite(max) && max > 0 ? max : 0;
 }
 
-/** Lamp to stroke/fill colour for both renderers, from the shared `COLORS` palette. */
+/** Lamp to stroke/fill color for both renderers, from the shared `COLORS` palette. */
 export const LAMP_COLOR: Record<Lamp, string> = {
   running: COLORS.green,
   caution: COLORS.amber,
@@ -87,7 +87,7 @@ const PAD_Y_PX = 24;
 /** Column positions as a fraction of the width between the margins. */
 const BACKEND_COLUMN = 0.42;
 
-/** Packed grid, used when one labelled row per machine no longer fits the panel. */
+/** Packed grid, used when one labeled row per machine no longer fits the panel. */
 const MAX_CELL_PX = 34;
 const MIN_CELL_PX = 6;
 const GROUP_GAP_PX = 8;
@@ -102,7 +102,7 @@ export type Layout = {
   local: Point;
   backends: Map<string, Point>;
   machines: Map<string, Point>;
-  /** Dot pitch in pixels when machines are packed into a grid without labels; null in the labelled diagram. */
+  /** Dot pitch in pixels when machines are packed into a grid without labels; null in the labeled diagram. */
   cell: number | null;
   /**
    * Machines by backend, in sorted-backend order: the groups `layout` itself placed.
@@ -127,7 +127,7 @@ export function groupByBackend<T extends { backend: string }>(machines: T[]): Ma
 
 /**
  * Left-to-right pixel layout (y down): backend or SSH host, then machines.
- * Use one labelled machine per row in a single column while they fit. Otherwise pack each
+ * Use one labeled machine per row in a single column while they fit. Otherwise pack each
  * hub's machines in a grid to its right, with hub name and count on one line to its left.
  */
 export function layout(g: Graph, w: number, h: number): Layout {
@@ -219,7 +219,7 @@ const DOT_RADIUS_PX = 5;
 /** Share of a grid cell its dot fills. */
 const DOT_FILL = 0.34;
 
-/** Machine dot radius: fixed in the labelled diagram, sized to the cell in the grid. */
+/** Machine dot radius: fixed in the labeled diagram, sized to the cell in the grid. */
 export function dotRadius(L: Layout): number {
   return L.cell === null ? DOT_RADIUS_PX : Math.max(1.5, L.cell * DOT_FILL);
 }
@@ -288,7 +288,7 @@ export function routeCaption(name: string, nodes: MachineNode[], width: number):
 const PICK_HALF_ROW_PX = 14;
 const LABEL_REACH_PX = 280;
 
-/** The machine whose dot (or, in the labelled diagram, label) is under (x, y), if any. */
+/** The machine whose dot (or, in the labeled diagram, label) is under (x, y), if any. */
 export function pickMachine(L: Layout, x: number, y: number): string | null {
   const cell = L.cell;
   // Branch on the grid once, outside the loop: each arm keeps its per-machine tests verbatim

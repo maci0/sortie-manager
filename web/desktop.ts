@@ -22,7 +22,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
   // The tile button names the silent thumbnail preview. Its stream has no text alternative.
-  // The full pane contains noVNC’s keyboard-operable canvas and must be a labelled group,
+  // The full pane contains noVNC's keyboard-operable canvas and must be a labeled group,
   // never role=img (WCAG 4.1.2).
   if (thumbnail) {
     screen.setAttribute("aria-hidden", "true");
@@ -137,7 +137,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
           setToolsEnabled(true);
           // No focus steal: a screen-reader or keyboard user who just activated
           // Reconnect/Attach keeps the pointer at their control; the desktop is
-          // one Tab away and its group is labelled (WCAG 2.4.3, 3.2.1).
+          // one Tab away and its group is labeled (WCAG 2.4.3, 3.2.1).
         });
         client.addEventListener("error", () => {
           if (mine !== attempt) return;

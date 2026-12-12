@@ -26,7 +26,7 @@ export type TelemetrySample = {
 export function gpuReadout(m: TelemetrySample): string {
   // Non-finite readings are missing, never literal "NaN%"/"Infinity °C" text: the
   // JSON wire can only carry finite numbers, but a nullish-only check let a
-  // computed NaN (e.g. an overflowing upstream average) through verbatim.
+  // computed NaN (for example, an overflowing upstream average) through verbatim.
   const busy = m.gpuPct == null || !Number.isFinite(m.gpuPct) ? "n/a" : `${m.gpuPct.toFixed(0)}% busy`;
   const memory = m.gpuMemoryUsedMiB == null || m.gpuMemoryTotalMiB == null || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${m.gpuMemoryUsedMiB}/${m.gpuMemoryTotalMiB} MiB`;
   const heat = m.gpuTemperatureC == null || !Number.isFinite(m.gpuTemperatureC) ? "n/a" : `${m.gpuTemperatureC} °C`;

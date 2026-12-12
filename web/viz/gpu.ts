@@ -173,7 +173,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   // tick must render even when nothing animates. Cleared once a frame presents.
   let sceneDirty = true;
 
-  // Share materials by colour to reuse compiled shaders across nodes and rebuilds.
+  // Share materials by color to reuse compiled shaders across nodes and rebuilds.
   const shared = new Map<string, Material>();
   const once = <M extends Material>(key: string, make: () => M): M => {
     let m = shared.get(key) as M | undefined;

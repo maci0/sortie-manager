@@ -15,7 +15,7 @@ const PROFILE_ROUTE = /^\/api\/profiles\/([a-z0-9][a-z0-9-]{0,63})$/;
 // instead of testing every pattern against every request path.
 const FIXED_ROUTES = new Set(["/api/history", "/api/logs", "/api/nomad", "/api/meta", "/api/perf", "/api/sessions", "/api/prune", "/api/gauntlet", "/api/otlp/v1/traces", "/api/doctor", "/api/launch", "/api/provisioning", "/api/profiles"]);
 
-/** Bounded RED-metric and access-log label for `pathname`: session ids collapse to `:id`, profile names to `:name`, anything unrecognised to `other`, so cardinality stays bounded however malformed the path is. */
+/** Bounded RED-metric and access-log label for `pathname`: session ids collapse to `:id`, profile names to `:name`, anything unrecognized to `other`, so cardinality stays bounded however malformed the path is. */
 export function routeOf(pathname: string): string {
   if (pathname === "/metrics") return "/metrics";
   if (pathname === "/healthz") return "/healthz";

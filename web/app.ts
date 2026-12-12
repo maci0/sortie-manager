@@ -1343,7 +1343,7 @@ function meter(fraction: number): HTMLElement {
   return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
 }
 
-/** Percent text for a meter value labelled in words (filesystem used): whole percent, or n/a when missing (never zero). */
+/** Percent text for a meter value labeled in words (filesystem used): whole percent, or n/a when missing (never zero). */
 function pctText(v: number): string {
   if (!Number.isFinite(v)) return na;
   // `v * 100` overflows for a ratio past ~1e306 (malformed df counters): saturate instead of printing "Infinity% full".

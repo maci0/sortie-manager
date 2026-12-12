@@ -176,7 +176,7 @@ type SchemaDoc = { version?: unknown; commands?: SchemaCommand[] };
  * Whether raw JSON text may hold a lone-surrogate escape (`\ud800` without its low partner,
  * or a stray `\udc00`-`\udfff`). Lone halves can only enter parsed strings through such
  * escapes, so a text with none provably parses clean and skips the tree rebuild. The scan
- * may false-positive (an escaped backslash before `u`, e.g. `\\ud800` in the text): the
+ * may false-positive (an escaped backslash before `u`, for example, `\\ud800` in the text): the
  * caller then rebuilds and `replaceLoneSurrogates` leaves the clean strings untouched, so
  * the result is identical either way — only the walk is paid.
  */

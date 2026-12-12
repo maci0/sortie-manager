@@ -77,7 +77,7 @@ async function brotliCompress(bytes: Uint8Array): Promise<Uint8Array> {
 
 /** One asset's precompressed variants, built lazily per asked encoding and then cached; brotli is async. */
 async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level: number, enc: string): Promise<Uint8Array | undefined> {
-  // The entry is content-keyed, not URL-keyed: `key` names the URL (e.g. /fonts/<file>,
+  // The entry is content-keyed, not URL-keyed: `key` names the URL (for example, /fonts/<file>,
   // xterm.css), whose bytes change across upgrades while the URL does not. Entry identity
   // from the first caller's bytes would serve that caller's etag (a false 304 for a client
   // holding the old tag) and its compressed variants for different bytes under the same URL.

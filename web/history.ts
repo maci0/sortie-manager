@@ -18,7 +18,7 @@ const hostMetrics = {
   gpuMemory: "GPU memory used %", gpuTemperature: "Hottest GPU °C",
 };
 const workloadMetrics = { workloadCpu: "Process-group CPU % of one core", workloadMemory: "Process-group RSS % of RAM" };
-// Series colours come from web/series.ts (SERIES, derived from COLORS).
+// Series colors come from web/series.ts (SERIES, derived from COLORS).
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);

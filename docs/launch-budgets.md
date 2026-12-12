@@ -19,4 +19,4 @@ The manager passes `--ttl=<seconds>s` before the profile name. Sortie starts the
 
 ## Resource rates
 
-Open **Resources** to sort by disk read, disk write, network receive or network send. Values come from the existing telemetry rate counters, shown in bytes per second with IEC prefixes. A zero rate means no measured activity. Missing rates show as “n/a” and sort last in either direction.
+Open **Resources** to sort by disk read, disk write, network receive or network send. Values come from the existing telemetry rate counters, shown in bytes per second with IEC prefixes. A zero rate means no measured activity. Missing rates show as `n/a` and sort last in either direction.

@@ -1,6 +1,6 @@
 # Fleet resources and provisioning
 
-In **Resources**, compare CPU and GPU utilization, memory and root filesystem usage. Choose a column and direction to sort the fleet. Missing readings show as “n/a” and sort last. The open dialog samples up to eight running machines concurrently over existing stats streams. Each probe waits up to two sampling intervals plus 10 seconds. Closing stops the scan. **Refresh samples** starts another.
+In **Resources**, compare CPU and GPU utilization, memory and root filesystem usage. Choose a column and direction to sort the fleet. Missing readings show as `n/a` and sort last. The open dialog samples up to eight running machines concurrently over existing stats streams. Each probe waits up to two sampling intervals plus 10 seconds. Closing stops the scan. **Refresh samples** starts another.
 
 In **Launch**, use **Fleet preset** to save a named launch configuration, including machine count and whether to attach to a single machine. Loading a preset fills the form. Review it and submit to launch. Presets are stored in the current browser and manager origin. Older presets load with one machine and attachment enabled.
 

@@ -42,7 +42,7 @@ export function describe(e: FleetEvent): string {
   return `${e.from} to ${e.to}`;
 }
 
-/** Attention lines with the rail colour the text names: a toast into failed is failure, into caution is caution. */
+/** Attention lines with the rail color the text names: a toast into failed is failure, into caution is caution. */
 export function toastLines(events: FleetEvent[]): { text: string; severity: "failed" | "caution" }[] {
   const hits = events.filter(needsAttention);
   if (hits.length <= TOASTS_MAX) return hits.map((e) => ({ text: `${e.name}: ${describe(e)}`, severity: e.kind === "changed" && e.to === "failed" ? "failed" : "caution" }));
@@ -216,7 +216,7 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return el as T;
 }
 
-/** Time, a lamp in the new state's colour (plain when gone), name and change; all text via textContent. */
+/** Time, a lamp in the new state's color (plain when gone), name and change; all text via textContent. */
 function entry({ at, event }: Logged): Node[] {
   const time = document.createElement("time");
   time.dateTime = at.toISOString();

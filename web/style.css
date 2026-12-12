@@ -502,7 +502,7 @@ dialog label[hidden] { display: none; }
   background: var(--panel-raised); border: 1px solid var(--rule); border-left: 0.25rem solid var(--amber);
   border-radius: var(--radius-control); overflow-wrap: anywhere;
 }
-/* The rail names the severity the text already spells: failed red, caution amber, plain lapses the rule colour. */
+/* The rail names the severity the text already spells: failed red, caution amber, plain lapses the rule color. */
 .toast.failed { border-left-color: var(--red); }
 .toast.caution { border-left-color: var(--amber); }
 .toast.plain { border-left-color: var(--rule); }
