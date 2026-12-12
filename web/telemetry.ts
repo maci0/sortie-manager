@@ -77,7 +77,7 @@ export class TelemetryHistory {
       this.oomKills = null;
     }
     this.offline = false;
-    const mem = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB)
+    const mem = m.memTotalKiB !== null && Number.isFinite(m.memTotalKiB) && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB)
       ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100))
       : null;
     const point = { at: m.uptimeS, values: {
@@ -85,7 +85,7 @@ export class TelemetryHistory {
       rd: m.diskReadBps, wr: m.diskWriteBps, gpu: m.gpuPct ?? null,
       // Clamp like `mem` above: used past total (a stale/counter-reset read) or a
       // negative used reading must not chart as 150%/-50% VRAM on a 0-100 axis.
-      vram: m.gpuMemoryUsedMiB != null && m.gpuMemoryTotalMiB ? Math.min(100, Math.max(0, (m.gpuMemoryUsedMiB / m.gpuMemoryTotalMiB) * 100)) : null,
+      vram: m.gpuMemoryUsedMiB != null && Number.isFinite(m.gpuMemoryUsedMiB) && m.gpuMemoryTotalMiB && Number.isFinite(m.gpuMemoryTotalMiB) ? Math.min(100, Math.max(0, (m.gpuMemoryUsedMiB / m.gpuMemoryTotalMiB) * 100)) : null,
     } };
     if (last?.at === m.uptimeS) this.points[this.points.length - 1] = point;
     else this.append(point);

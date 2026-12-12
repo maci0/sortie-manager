@@ -152,8 +152,10 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
         : choices.length ? "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh." : "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh.";
       summary.replaceChildren(...ids.map((id, i) => {
         const values = points.filter((point) => point.id === id).map(({ value }) => defined(value));
-        const mean = values.reduce((avg, value, index) => avg + (value - avg) / (index + 1), 0);
-        // `value - avg` overflows for opposite-signed extremes: no mean, not Infinity.
+        // Divide first, then add, as `summary()` in telemetry.ts already does: `(value - avg) / n`
+        // overflows the difference to Infinity for opposite-signed extremes (1e308, -1e308),
+        // dropping a true mean of 0 to n/a; each quotient stays finite for finite values.
+        const mean = values.reduce((avg, value, index) => avg + value / (index + 1) - avg / (index + 1), 0);
         const meanText = Number.isFinite(mean) ? mean.toPrecision(3) : "n/a";
         return make("li", values.length ? `Series ${i + 1} · ${id} · average ${meanText} · peak ${Math.max(...values).toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
       }));

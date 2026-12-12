@@ -62,6 +62,22 @@ test("history persists downsampled host and workload data across restarts and ex
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("history stores a non-finite memory or GPU-memory ratio as missing, never an infinite REAL", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-finite-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));
+  const store = new MetricHistory(cfg, () => {});
+  try {
+    const m = metrics();
+    // `percent()` is the one `sample()` input not routed through `finiteOrNull`: NaN bound as
+    // NULL (silently defeating the conflict guard) and Infinity as an infinite REAL that read
+    // back as a non-finite point, in-process and past the JSON boundary.
+    store.sample(a, t, { ...m, memUsedKiB: Number.NaN, memTotalKiB: 100, gpuMemoryUsedMiB: Number.POSITIVE_INFINITY, gpuMemoryTotalMiB: 100 });
+    store.sample(b, t, { ...m, memUsedKiB: 50, memTotalKiB: Number.POSITIVE_INFINITY, gpuMemoryUsedMiB: 8, gpuMemoryTotalMiB: Number.NaN });
+    expect(store.read(query({ metric: "memory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [b, null]]);
+    expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [b, null]]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("history backup() snapshots a restorable copy and refuses to clobber", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-backup-"));
   const file = join(dir, "metrics.db");

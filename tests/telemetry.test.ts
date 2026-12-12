@@ -84,6 +84,17 @@ test("network activity reads missing for a non-finite or negative latest rate, n
   expect(history.networkActivity()).toBe(1024 / 65536);
 });
 
+test("a non-finite memory total or VRAM reading is missing, never a false 0% share", () => {
+  const history = new TelemetryHistory();
+  history.select("a");
+  // An infinite total made `(used / total) * 100` read a real 0% used; a non-finite used/total
+  // pair made NaN/Infinity clamp to a charted 100. Missing telemetry stays missing end to end.
+  history.record({ ...sample, memTotalKiB: Number.POSITIVE_INFINITY, gpuMemoryUsedMiB: Number.POSITIVE_INFINITY, gpuMemoryTotalMiB: Number.POSITIVE_INFINITY }, health);
+  history.record({ ...sample, uptimeS: 12, memTotalKiB: Number.NaN, gpuMemoryUsedMiB: Number.NaN, gpuMemoryTotalMiB: 100 }, health);
+  expect(history.summary().means).toMatchObject({ mem: null, vram: null });
+  expect(history.charts().find((chart) => chart.key === "gpu")?.series.map((series) => series.values.at(-1))).toEqual([null, null]);
+});
+
 test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
   expect(gpuReadout({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe("n/a · VRAM n/a · n/a");
   const history = new TelemetryHistory();

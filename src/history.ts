@@ -108,7 +108,7 @@ function privateDatabase(path: string): Database {
 }
 
 const percent = (used: number | null, total: number | null) =>
-  used !== null && total !== null && total > 0 ? Math.max(0, Math.min(100, (used / total) * 100)) : null;
+  used !== null && total !== null && Number.isFinite(used) && Number.isFinite(total) && total > 0 ? Math.max(0, Math.min(100, (used / total) * 100)) : null;
 // A non-finite reading is missing telemetry, never a stored value: SQLite binds
 // NaN as NULL but Infinity as an infinite REAL, which then reads back into
 // JSON/alert math as a non-finite point. `sample()` takes remote-derived
