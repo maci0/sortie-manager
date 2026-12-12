@@ -26,6 +26,17 @@ const authed = { cookie: `sortie_manager=${token}` };
 // This server's own registry: other test files' scrapes must not inflate the exact counts asserted below.
 beforeEach(() => serverRegistry.reset());
 
+// Poll until `pid` is reaped (kill(pid, 0) throws), up to 5 s.
+async function expectReaped(pid: number): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  let alive = true;
+  while (Date.now() < deadline) {
+    try { process.kill(pid, 0); } catch { alive = false; break; }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  expect(alive).toBe(false);
+}
+
 test("a dependency failure line carries the response request id, so the 502 pivots to its cause", async () => {
   const seen: string[] = [];
   const orig = process.stderr.write.bind(process.stderr);
@@ -834,13 +845,7 @@ test("stopAll kills live desktop stream processes instead of orphaning them", as
     srv.stopAll();
     await Promise.race([closed, new Promise((_, reject) => setTimeout(() => reject(new Error("desktop socket stayed open after stopAll")), 5000))]);
     // The named contract: the live stream process is killed, not orphaned to outlive the server.
-    const reapDeadline = Date.now() + 5_000;
-    let alive = true;
-    while (Date.now() < reapDeadline) {
-      try { process.kill(pid, 0); } catch { alive = false; break; }
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    expect(alive).toBe(false);
+    await expectReaped(pid);
   } finally {
     try { ws.close(); } catch { }
     try { srv.stop(true); } catch { }
@@ -1466,13 +1471,7 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
     const pid = Number(readFileSync(pidFile, "utf8").trim());
     expect(Number.isInteger(pid)).toBe(true);
     ws.close();
-    const reapDeadline = Date.now() + 5_000;
-    let alive = true;
-    while (Date.now() < reapDeadline) {
-      try { process.kill(pid, 0); } catch { alive = false; break; }
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    expect(alive).toBe(false);
+    await expectReaped(pid);
   } finally {
     try { srv.stop(true); } catch { }
     rmSync(dir, { recursive: true, force: true });

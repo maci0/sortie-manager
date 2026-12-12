@@ -21,15 +21,13 @@ const key = () => `assets-test-${n++}`;
 // assetResponse(cache, req, bytes, ...) — shared cache so ETag/identity across calls is exercised.
 const call = (req: Request, bytes: Uint8Array, ct: string, cc: string, level: number, k: string) => assetResponse(cache, req, bytes, ct, cc, level, k);
 
-async function gunzip(b: Uint8Array): Promise<string> {
+async function decompress(b: Uint8Array, format: CompressionFormat): Promise<string> {
   const buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
-  return new TextDecoder().decode(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  return new TextDecoder().decode(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream(format))).arrayBuffer());
 }
 
-async function unbrotli(b: Uint8Array): Promise<string> {
-  const buf = b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
-  return new TextDecoder().decode(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("brotli" as CompressionFormat))).arrayBuffer());
-}
+const gunzip = (b: Uint8Array) => decompress(b, "gzip");
+const unbrotli = (b: Uint8Array) => decompress(b, "brotli" as CompressionFormat);
 
 test("assetResponse never serves one payload's bytes or ETag for different bytes under the same URL key", async () => {
   // URL keys outlive their bytes across an upgrade (unhashed URLs, fonts, xterm.css):
@@ -152,8 +150,8 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
 
 // First-load wire budget (webperf §9): the entry route forces HTML + CSS + entry JS
 // before anything can run, so its gzipped size is the number a regression must not
-// silently grow. Measured 2026-12-12 (zstd / gzip, Bun.gzipSync level 9):
-// HTML 5190 B, CSS 6181 B, entry 28010 B (gz) / 26495 B (zstd); fonts 52,452 B total
+// silently grow. Measured 2026-12-12 (zstd 19 / gzip, Bun.gzipSync level 9):
+// HTML 5190 B, CSS 6181 B, entry 28010 B (gz) / 26495 B (zstd); fonts 53,452 B total
 // but only the 400 face (21,160 B, swap outside the CSS) gates first text. Budgets
 // sit ~12% above those figures: enough for dependency churn, tight enough that an
 // accidental eager import of a lazy chunk (xterm ~125 KB gz, GPU ~259 KB gz) fails
