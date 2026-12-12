@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { Registry } from "../src/registry.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
@@ -38,12 +39,7 @@ async function expectReaped(pid: number): Promise<void> {
 }
 
 test("a dependency failure line carries the response request id, so the 502 pivots to its cause", async () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     // release runs the failing rm: the sortie-command line must carry this request id.
     const res = await fetch(`${base}/api/sessions/20261211-122115/release`, {
@@ -59,7 +55,7 @@ test("a dependency failure line carries the response request id, so the 502 pivo
     expect(g.headers.get("x-request-id")).toBe("rid-gauntlet-1");
     await g.text();
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
   const objs = seen.map((l) => { try { return JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
   const sortieLine = objs.find((o) => o.msg === "sortie command failed");
@@ -81,12 +77,7 @@ test("a dependency failure line carries the response request id, so the 502 pivo
 });
 
 test("a refused login leaves one warn line naming the request id and the refusal reason", async () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const res = await fetch(`${base}/login`, {
       method: "POST",
@@ -97,7 +88,7 @@ test("a refused login leaves one warn line naming the request id and the refusal
     expect(res.status).toBe(401);
     await res.text();
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
   const objs = seen.map((l) => { try { return JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "login refused");
   expect(objs).toHaveLength(1);
@@ -122,9 +113,7 @@ test("a cached ls failure re-logs under the asking request rid, a fresh one only
     expect(loginRes.status).toBe(303);
     const ck = loginRes.headers.get("set-cookie") ?? "";
     await loginRes.text();
-    const seen: string[] = [];
-    const orig = process.stderr.write.bind(process.stderr);
-    process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+    const { lines: seen, restore: restoreStderr } = captureStderr();
     try {
       const first = await fetch(`${b3}/api/sessions`, { headers: { cookie: ck, origin: b3, "x-request-id": "rid-ls-first" } });
       expect(first.status).toBe(502);
@@ -132,7 +121,7 @@ test("a cached ls failure re-logs under the asking request rid, a fresh one only
       const second = await fetch(`${b3}/api/sessions`, { headers: { cookie: ck, origin: b3, "x-request-id": "rid-ls-second" } });
       expect(second.status).toBe(502);
       await second.text();
-    } finally { process.stderr.write = orig; }
+    } finally { restoreStderr(); }
     const fails = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "sortie command failed" && o.cmd === "ls");
     const firstFails = fails.filter((o) => o.rid === "rid-ls-first");
     const secondFails = fails.filter((o) => o.rid === "rid-ls-second");
@@ -150,9 +139,7 @@ test("a cached ls failure re-logs under the asking request rid, a fresh one only
   }
 });
 test("login outcomes are counted on /metrics and a success logs at info", async () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const bad = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-bad-first" }, body: JSON.stringify({ t: "not-the-token" }) });
     expect(bad.status).toBe(401);
@@ -160,7 +147,7 @@ test("login outcomes are counted on /metrics and a success logs at info", async 
     const ok = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: base, "x-request-id": "rid-login-ok" }, body: JSON.stringify({ t: token }) });
     expect(ok.status).toBe(303);
     await ok.text();
-  } finally { process.stderr.write = orig; }
+  } finally { restoreStderr(); }
   const objs = seen.map((l) => { try { return JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "login accepted");
   expect(objs).toHaveLength(1);
   expect(objs[0]?.rid).toBe("rid-login-ok");
@@ -172,9 +159,7 @@ test("login outcomes are counted on /metrics and a success logs at info", async 
   expect(text).toContain("sortie_manager_page_failures_total{label=\"login_refused\"}");
 });
 test("refusals outside /api (bad Host/Origin on /login and /metrics, ?t= query token) log with rid+route+reason and never the token value", async () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const cases: [string, RequestInit][] = [
       [`${base}/metrics`, { headers: { host: "evil.example:9999", "x-request-id": "rid-metrics-deny" } }],
@@ -185,7 +170,7 @@ test("refusals outside /api (bad Host/Origin on /login and /metrics, ?t= query t
     for (const [u, init] of cases) { const r = await fetch(u, init); await r.text(); }
     const d = await fetch(`${base}/api/sessions`, { headers: { host: "evil.example:9999", "x-request-id": "rid-api-deny" } });
     await d.text();
-  } finally { process.stderr.write = orig; }
+  } finally { restoreStderr(); }
   const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
   const denyFor = (rid: string) => objs.find((o) => o.rid === rid);
   expect(denyFor("rid-metrics-deny")?.msg).toBe("request denied");
@@ -661,12 +646,7 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
 
 test("a failed /api request pivots by rid to its sortie failure line, and counts the sortie call", async () => {
   // One inbox for stderr, installed only for this test and always restored.
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     // Drive the pivot on a /api/gauntlet probe failure (exit_255 journal/scrape):
     // its ssh probe lines must carry the response's x-request-id.
@@ -697,7 +677,7 @@ test("a failed /api request pivots by rid to its sortie failure line, and counts
     expect(ls.status).toBe(200);
     expect(lsCount()).toBe(before + 1); // exactly one fresh ls call after the cache bust
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
 });
 
@@ -1162,15 +1142,13 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
 
 
 test("perf samples log at debug with the request rid, not info noise", async () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const good = { ttfb: 12, domContentLoaded: 90, load: 140, transfer: 30000, encoded: 29000, decoded: 80000, type: "http", saveData: false };
     const res = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json", "x-request-id": "rid-perf-1" }, body: JSON.stringify(good) });
     expect(res.status).toBe(200);
     await res.text();
-  } finally { process.stderr.write = orig; }
+  } finally { restoreStderr(); }
   const objs = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "perf sample");
   expect(objs).toHaveLength(1);
   expect(objs[0]?.level).toBe("debug");
@@ -1432,12 +1410,7 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
       ws.onopen = () => { clearTimeout(timer); resolve(ws); };
       ws.onerror = () => { clearTimeout(timer); reject(new Error(`${path} failed to open`)); };
     });
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     // Desktop: connect, receive the fake VNC greeting, then vanish abruptly.
     const desk = await open("/ws/desktop?id=20261211-122115");
@@ -1458,7 +1431,7 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
     expect(res.status).toBe(200);
     await res.text();
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
   const uncaught = seen.filter((l) => /uncaught|sendBinary|terminal\.write/i.test(l));
   expect(uncaught).toEqual([]);

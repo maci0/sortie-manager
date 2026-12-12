@@ -6,6 +6,7 @@ import { bounded } from "../src/concurrency.ts";
 import { sortieJSON } from "../src/sortie.ts";
 import { enterRequest, runInRequest } from "../src/requestctx.ts";
 import { Registry } from "../src/registry.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 test("bounded runs every copy in order and never more than the limit at once", async () => {
   // The driver holds each copy open and releases it by hand, so the interleaving
@@ -82,12 +83,7 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
   mkdirSync(dir, { recursive: true });
   const failing = join(dir, "fail-sortie");
   writeFileSync(failing, "#!/bin/sh\nprintf 'backend refused\\n' >&2\nexit 1\n", { mode: 0o755 });
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const bad = await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
     expect(bad).toEqual([
@@ -114,7 +110,7 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
     const quiet = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
     expect(quiet).toHaveLength(0);
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
 });
 
@@ -185,12 +181,7 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
   mkdirSync(dir, { recursive: true });
   const failing = join(dir, "fail-sortie");
   writeFileSync(failing, "#!/bin/sh\nprintf 'backend refused\\n' >&2\nexit 1\n", { mode: 0o755 });
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const results = await runInRequest("rid-copy-1", null, async () => launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2));
     expect(results).toEqual(Array(2).fill({ ok: false, kind: "error", message: "backend refused", exitCode: 1 }));
@@ -210,6 +201,6 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
     reg.renderInto(mlines);
     expect(mlines.join("\n")).toContain('sortie_manager_sortie_commands_total{cmd="run",outcome="error"} 2');
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
 });

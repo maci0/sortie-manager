@@ -5,6 +5,7 @@ import { cleanDoctorReport, cleanLoneSurrogates, MAX_JSON_DEPTH, parseSortieErro
 import { Registry } from "../src/registry.ts";
 import { enterRequest, runInRequest } from "../src/requestctx.ts";
 import { SESSION_ID } from "../src/session.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 const protoKey = "__proto__";
 
@@ -42,12 +43,7 @@ test("sortieJSON reports a non-JSON or empty success as a protocol error, not a 
 });
 
 test("sortieJSON logs a non-usage failure once per opt-in call, not on success or usage", async () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const failing = fakeSortie("fail1", "printf 'boom\n' >&2; exit 1");
     const usage = fakeSortie("usage1", "printf '{\"error\":{\"kind\":\"usage\",\"message\":\"bad arg\"}}\n' >&2; exit 2");
@@ -70,7 +66,7 @@ test("sortieJSON logs a non-usage failure once per opt-in call, not on success o
     const frozenLines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
     expect(frozenLines.at(-1)?.durationMs).toBe(0);
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
 });
 
@@ -130,12 +126,7 @@ test("SESSION_ID accepts the legacy MMDD form and rejects near-miss ids", () => 
 });
 
 test("sortieJSON stamps the caller's rid on its failure line and counts the call in the registry", async () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const failing = fakeSortie("failrid", "printf 'boom\n' >&2; exit 1");
     const reg = new Registry();
@@ -164,6 +155,6 @@ test("sortieJSON stamps the caller's rid on its failure line and counts the call
     expect(text).toContain('sortie_manager_sortie_commands_total{cmd="ls",outcome="spawn"} 1');
     expect(text).toContain('sortie_manager_sortie_command_duration_seconds_count{cmd="ls"} 4');
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
 });

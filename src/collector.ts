@@ -9,7 +9,7 @@ import { wallClock, type Config } from "./config.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
-import { GROUP_SPAWN, killGroup } from "./spawn.ts";
+import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
 import { lastLines, tailChars } from "./text.ts";
 
@@ -17,7 +17,6 @@ import { lastLines, tailChars } from "./text.ts";
 export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch" };
 
 const STATS_RETRY_MS = 5_000;
-const STDERR_KEEP = 2048;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
 /**
  * A healthy stream samples every intervalS (max 60 s). Rates need two samples and startup
@@ -220,27 +219,8 @@ export class Collector {
       }, this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS));
     };
     armStall();
-    let stderr = "";
-    // Explicit reader cancelled on stop()/exit below: a `for await` here would
-    // stay pending on a grandchild holding the stderr pipe after this stream
-    // was stopped and its group killed, pinning the stream and closure.
-    const stderrReader = proc.stderr.getReader();
-    this.stderrStop = () => { void stderrReader.cancel().catch(() => {}); };
-    void (async () => {
-      try {
-        const decoder = new TextDecoder();
-        for (;;) {
-          const { done, value } = await stderrReader.read();
-          if (done) break;
-          stderr = tailChars(stderr + decoder.decode(value, { stream: true }), STDERR_KEEP);
-        }
-      } catch (e) {
-        // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
-        if (this.proc === proc) logLine("error", "telemetry stderr read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
-      } finally {
-        try { stderrReader.releaseLock(); } catch { /* already released */ }
-      }
-    })();
+    const drained = drainStderr(proc.stderr, () => this.proc === proc, (e) => logLine("error", "telemetry stderr read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg)));
+    this.stderrStop = drained.cancel;
     void (async () => {
       let buf = "";
       try {
@@ -302,7 +282,7 @@ export class Collector {
       // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
       if (this.proc === proc) { this.proc = null; this.waiting = false; }
       else return;
-      const tail = tailChars(lastLines(stderr, 3), STDERR_KEEP);
+      const tail = tailChars(lastLines(drained.text(), 3), STDERR_KEEP);
       // The stream is down: drop its readings before `down` (and before the retry's
       // start clears them), or a re-subscribe during the 5 s retry window is replayed
       // the dead stream's last sample as if fresh (server open() replays c.info/c.last).

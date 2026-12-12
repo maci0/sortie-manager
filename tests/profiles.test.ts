@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInRequest } from "../src/requestctx.ts";
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile, type CustomProfile } from "../src/profiles.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 // Resolve tmpdir: a relative TMPDIR otherwise lands beside the checkout (cwd-relative).
 const dir = () => mkdtempSync(join(resolve(tmpdir()), "sortie-profiles-test-"));
@@ -179,17 +180,12 @@ test("listProfiles logs an invalid-UTF-8 skip with the file named, so a hand-wri
   await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
   const { writeFileSync: wf } = await import("node:fs");
   wf(join(d, "bad.sh"), new Uint8Array([0x23, 0x21, 0x2f, 0x62, 0x69, 0x6e, 0x2f, 0x73, 0x68, 0x0a, 0xe9, 0xff, 0x0a]));
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const listed = await listProfiles(d);
     expect(listed.map((p) => p.name)).toEqual(["good"]);
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
   }
   const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => {
     try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; }
@@ -250,12 +246,7 @@ test("listProfiles unreadable-skip log stamps the injected clock, so a replay re
   const { writeFileSync: wf, chmodSync: cf } = await import("node:fs");
   wf(join(d, "locked.sh"), "#!/bin/sh\necho locked\n");
   cf(join(d, "locked.sh"), 0o000);
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   const run = async () => {
     seen.length = 0;
     await listProfiles(d, () => Date.parse("2026-12-11T13:40:00Z"));
@@ -275,7 +266,7 @@ test("listProfiles unreadable-skip log stamps the injected clock, so a replay re
     expect(readdirSync(d).filter((f) => f.includes(".tmp-"))).toEqual([]);
   } finally {
     cf(join(d, "locked.sh"), 0o644);
-    process.stderr.write = orig;
+    restoreStderr();
   }
 });
 
@@ -286,13 +277,11 @@ test("listProfiles logs each silent skip form with its reason, so a missing prof
   mk(join(d, "squat"+"."+"sh"), { recursive: true });
   wf(join(d, "big"+"."+"sh"), `#!/bin/sh\n${"x".repeat(256 * 1024)}\n`);
   wf(join(d, "plain"+"."+"sh"), "echo hi\n");
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const listed = await listProfiles(d);
     expect(listed.map((p) => p.name)).toEqual(["good"]);
-  } finally { process.stderr.write = orig; }
+  } finally { restoreStderr(); }
   const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
   const byFile = (f: string) => objs.find((o) => typeof o.msg === "string" && String(o.msg).startsWith("custom profile skipped:") && o.file === f);
   expect(byFile("squat.sh")?.msg).toBe("custom profile skipped: not a regular file");
@@ -307,12 +296,10 @@ test("custom profile skip lines carry the request rid when listed inside a reque
   // Non-UTF8 file beside a good one: listProfiles skips it and logs with rid.
   const { writeFileSync } = await import("node:fs");
   writeFileSync(join(d, "broken.sh"), Buffer.from([0xff, 0xfe, 0x61]));
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     await runInRequest("rid-profile-1", null, async () => { await listProfiles(d); });
-  } finally { process.stderr.write = orig; }
+  } finally { restoreStderr(); }
   const objs = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "custom profile skipped: not valid UTF-8");
   expect(objs).toHaveLength(1);
   expect(objs[0]?.rid).toBe("rid-profile-1");

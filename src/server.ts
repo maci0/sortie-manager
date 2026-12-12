@@ -19,7 +19,7 @@ import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { redact, redactDeep } from "./redact.ts";
-import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
+import { drainStderr, GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { AgentTraces } from "./agent-telemetry.ts";
 import { logQuery, LogSearch } from "./log-search.ts";
 import { timelineItems } from "./timeline.ts";
@@ -44,7 +44,6 @@ const TOKEN_BYTES = 32;
 const SSH_PROBE_TIMEOUT_MS = 60_000;
 /** Kept output per probe. The scrape script caps its page at 2 MB remotely; a journal's 5,000 tail events are the largest answer. */
 const SSH_STDOUT_KEEP_BYTES = 8 * 1024 * 1024;
-const STDERR_KEEP = 2048;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
 const MAX_DIM = 1000;
@@ -1549,27 +1548,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.proc = vnc;
           streamProcs.add(d);
           reg.streamStart();
-          let stderr = "";
-          // Explicit reader, cancelled with stdout on socket close / child exit:
-          // a `for await` here would stay pending on a grandchild holding the
-          // stderr pipe for its whole life after the page left.
-          const stderrReader = vnc.stderr.getReader();
-          const stopStderr = () => void stderrReader.cancel().catch(() => {});
-          void (async () => {
-            try {
-              const decoder = new TextDecoder();
-              for (;;) {
-                const { done, value } = await stderrReader.read();
-                if (done) break;
-                stderr = tailChars(stderr + decoder.decode(value, { stream: true }), STDERR_KEEP);
-              }
-            } catch (e) {
-              // A cancel from socket close / child exit is the normal end.
-              if (ws.readyState === WebSocket.OPEN) logLine("error", "desktop stderr read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
-            } finally {
-              try { stderrReader.releaseLock(); } catch { /* already released */ }
-            }
-          })();
+          const drained = drainStderr(vnc.stderr, () => ws.readyState === WebSocket.OPEN, (e) => logLine("error", "desktop stderr read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts));
+          const stopStderr = drained.cancel;
           // The pipe is read through an explicit reader so the socket's close can cancel
           // it: `for await` with the readyState guard alone kept draining (and buffering
           // nowhere, but pinning the stream and the `sortie ssh` child) for the child's
@@ -1624,7 +1604,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // Without this the open pipe fd outlives the socket whenever this process
             // (not the kill in `close`) is what ends the stream.
             try { vnc.stdin.end(); } catch { /* already closed */ }
-            const last = lastLines(stderr, 1);
+            const last = lastLines(drained.text(), 1);
             logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: tailChars(last, 500) || null }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(redact(last), CLOSE_REASON_MAX) || "desktop stream ended");
           })();

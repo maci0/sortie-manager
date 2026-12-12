@@ -189,7 +189,6 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
 // so callers keep the identity body object. Bodies under the floor, non-GET
 // methods, and compressor failures stay identity: a failed build never fails
 // the request. Brotli is async (CompressionStream), awaited only here.
-export const JSON_COMPRESS_MIN_BYTES: number = COMPRESS_MIN_BYTES;
 export async function negotiateJson(req: Request, bytes: Uint8Array): Promise<{ body: Uint8Array; encoding: string | null }> {
   if (req.method !== "GET") return { body: bytes, encoding: null };
   if (bytes.byteLength < COMPRESS_MIN_BYTES) return { body: bytes, encoding: null };

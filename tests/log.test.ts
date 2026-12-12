@@ -3,6 +3,7 @@ import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId 
 import { currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
 import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 test("ridField is empty outside a request and carries the bound rid inside one", async () => {
   expect(ridField()).toEqual({});
@@ -561,28 +562,24 @@ test("logLine and errFields redact credential-shaped remote text in fields", () 
 });
 
 test("logUnhandled stamps the injected instant, so an escape line replays byte-for-byte", () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const at = Date.parse("2026-12-11T13:40:00Z");
     const boom = new Error("boom");
     logUnhandled("unhandledRejection", boom, () => at);
     logUnhandled("unhandledRejection", boom, () => at);
-  } finally { process.stderr.write = orig; }
+  } finally { restoreStderr(); }
   expect(seen).toHaveLength(2);
   expect(seen[0]).toBe(seen[1]);
   expect((JSON.parse(seen[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
 });
 
 test("logUnhandled emits one redacted error line carrying the bound rid if any", () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     runInRequest("rid-unhandled-1", null, () => logUnhandled("unhandledRejection", new Error("boom --token hunter2-secret")));
     logUnhandled("uncaughtException", new Error("plain boom"));
-  } finally { process.stderr.write = orig; }
+  } finally { restoreStderr(); }
   const objs = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
   expect(objs).toHaveLength(2);
   expect(objs[0]?.msg).toBe("unhandledRejection");

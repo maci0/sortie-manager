@@ -1,8 +1,12 @@
 import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
+import { tailChars } from "./text.ts";
 
 /** Spawn options for a child whose process group must be killable as one unit. */
 export const GROUP_SPAWN = { detached: true } as const;
+
+/** Stderr tail retained in memory for a stream's exit report. */
+export const STDERR_KEEP = 2048;
 
 /**
  * Kill a spawned child's whole process group (it runs detached, as its own group
@@ -161,4 +165,38 @@ export async function collectOutput(
     for (const t of timers) clearTimeout(t);
     for (const reader of [...readers]) void reader.cancel().catch(() => {});
   }
+}
+
+/**
+ * Drain a stream's stderr into a bounded tail, returning a getter for the accumulated
+ * text and a `cancel()` that releases the reader. `onError` fires only while the stream
+ * is still current (`isCurrent`), so a teardown read failure stays silent. Cancelling
+ * matters: a plain `for await` would stay pending on a grandchild holding the stderr
+ * pipe after the stream was stopped and its group killed, pinning the closure.
+ */
+export function drainStderr(
+  stream: ReadableStream<Uint8Array>,
+  isCurrent: () => boolean,
+  onError: (e: unknown) => void,
+): { text(): string; cancel(): void } {
+  let stderr = "";
+  const reader = stream.getReader();
+  void (async () => {
+    try {
+      const decoder = new TextDecoder();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        stderr = tailChars(stderr + decoder.decode(value, { stream: true }), STDERR_KEEP);
+      }
+    } catch (e) {
+      if (isCurrent()) onError(e);
+    } finally {
+      try { reader.releaseLock(); } catch { /* already released */ }
+    }
+  })();
+  return {
+    text: () => stderr,
+    cancel: () => { void reader.cancel().catch(() => {}); },
+  };
 }

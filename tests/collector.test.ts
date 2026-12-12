@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { Collector, STALL_TEST_MS, stallMsFor } from "../src/collector.ts";
 import { Registry } from "../src/registry.ts";
 import { componentsScript } from "../src/components.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 // Check componentsScript literally for gauntlet-first order, its exit code even on
 // microagent success and --check reaching both. A fake sortie executable feeds real @@framed
@@ -364,9 +365,7 @@ test("repeat telemetry deaths log at debug after the first warn (flapping stream
   const concatScript = ["#!/bin/sh", "echo flap-fail >&2", "exit 7", ""].join(String.fromCharCode(10));
   writeFileSync(fake, concatScript, { mode: 0o755 });
   chmodSync(fake, 0o755);
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
   c.subs.add({ send: () => {} });
   try {
@@ -387,7 +386,7 @@ test("repeat telemetry deaths log at debug after the first warn (flapping stream
     c.start();
     await waitEnded(3);
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
     c.stop();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -437,12 +436,7 @@ test("a stop+start restart counts the superseded stream as ended, not error", as
 
 test("a throwing history observer is logged and isolated: spawn retry and down still happen", async () => {
   const sent: string[] = [];
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   const c = new Collector(
     { port: 0, sortie: "/nonexistent-sortie-observe", intervalS: 1, profilesDir: "" },
     "20261211-122115",
@@ -458,7 +452,7 @@ test("a throwing history observer is logged and isolated: spawn retry and down s
     expect(lines).toHaveLength(1);
     expect(String(lines[0]?.error)).toContain("history db gone");
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
     c.stop();
   }
 });

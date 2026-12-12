@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Internal] Remove machine-written noise: one shared `drainStderr` in `src/spawn.ts` replaces the duplicated stderr-tail readers in the collector and desktop streams (with one `STDERR_KEEP`), the unused `JSON_COMPRESS_MIN_BYTES` alias is gone, and the 21 copy-pasted `process.stderr.write` captures in tests share `tests/fixtures/capture-stderr.ts`. No behavior change.
+
 - DST-safe time rendering and trash stamps: timeline instants canonicalize to UTC so the fall-back repeated hour (1:30 AM EDT vs EST) stays distinct, history/insights/profile clocks carry the zone abbreviation like the fleet view, and profile-trash stamps zero-pad so name order stays chronological across a stepped wall clock.
 - Fix profile trash losing copies: two deletes at the same clock instant no longer overwrite one trashed copy (later copies take a `-2`/`-3` suffix), and the 32-copy prune orders copies by numeric stamp instead of filename, so a stamp crossing a base36 digit-length boundary cannot make the prune discard the newest copies.
 - Document the launch-budget variables in the README configuration table: `SORTIE_MANAGER_MAX_MACHINES` (1 to 10,000 saved sessions plus reserved copies) and `SORTIE_MANAGER_MAX_TTL_SECONDS` (1 to 2,592,000 default detached lifetime), both already accepted by `loadConfig` and detailed in `docs/launch-budgets.md` but missing from the table readers reach first.

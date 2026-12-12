@@ -7,6 +7,7 @@ import { startServer } from "../src/server.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 test("queue shares slots with terminals, deduplicates, and cancels only queued copies", async () => {
   const queue = new Provisioning(2);
@@ -115,12 +116,7 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
 
 test("a thrown provisioning worker error keeps its cause in the copy message and the log", async () => {
   const queue = new Provisioning(1);
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
     const job = queue.submit("spec-cause", undefined, 2, async (i) => {
       if (i === 0) throw new Error("backend credentials rotated");
@@ -136,7 +132,7 @@ test("a thrown provisioning worker error keeps its cause in the copy message and
     expect(lines[0]?.copy).toBe(0);
     expect(String(lines[0]?.error)).toContain("backend credentials rotated");
   } finally {
-    process.stderr.write = orig;
+    restoreStderr();
     queue.stop();
   }
 });

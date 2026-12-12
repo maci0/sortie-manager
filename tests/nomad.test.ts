@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nomad, nomadLog, readNomad } from "../src/nomad.ts";
 import { GROUP_SPAWN } from "../src/spawn.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 const allocation = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const node = "11111111-2222-3333-4444-555555555555";
@@ -194,12 +195,7 @@ test("secure managed catalog requires private local credentials and verifies mut
 }, 15_000);
 
 test("Nomad optional status reads log their failure instead of vanishing silently", async () => {
-  const seen: string[] = [];
-  const orig = process.stderr.write.bind(process.stderr);
-  process.stderr.write = ((chunk: unknown) => {
-    seen.push(String(chunk));
-    return true;
-  }) as typeof process.stderr.write;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
     const path = new URL(String(input)).pathname;
     if (path.endsWith("/allocations")) return Response.json([{ ...list[0], ClientStatus: "running" }]);
@@ -215,6 +211,6 @@ test("Nomad optional status reads log their failure instead of vanishing silentl
     expect(lines.map((l) => l.job)).toEqual(Array(3).fill("example"));
   } finally {
     get.mockRestore();
-    process.stderr.write = orig;
+    restoreStderr();
   }
 });
