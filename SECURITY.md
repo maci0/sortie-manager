@@ -103,8 +103,10 @@ moving to a current release. There is no backport promise.
   subscriber whose send fails is dropped and closed so it cannot pin its
   collector (`src/collector.ts` `send`); telemetry parser rejects negative
   readings per field (uptime/load/OOM, CPU fields, `ctxt`, counts,
-  net/disk/filesystem counters, TCP retransmits), torn netdev lines and
-  out-of-range pids, and psi `avg10` over 100 as missing, and counters that
+  net/disk/filesystem counters, TCP retransmits), torn netdev lines, torn
+  pid rows (a process-walk line cut mid-fields is dropped, never shown with
+  its own numbers as its `comm`) and pids outside 2..`PID_MAX` (4194304,
+  `src/session.ts`, the kill endpoint's bound), and psi `avg10` over 100 as missing, and counters that
   overflow on sum or scaling and over-range meminfo/TCP counts likewise read
   as missing with percentages saturating (`src/stats.ts`;
   meminfo, sockstat and `pageKiB` readings are digit-only by regex, so a
@@ -115,7 +117,10 @@ moving to a current release. There is no backport promise.
   residual; a row whose `started` is not a non-negative safe integer is
   dropped, fractional/negative counts and over-full filesystems read as
   missing, and per-process CPU is capped at 100% per reported core
-  (`src/stats.ts`)), and credential flag values plus nameless bare prefixes
+  (`src/stats.ts`)), and
+  per-call text/log work stops at its cap instead of scaling with input
+  size (capped UTF-8 walks in `src/text.ts`, log-search folds at append in
+  `src/log-search.ts`), and credential flag values plus nameless bare prefixes
   (`ghp_`/`sk-`/`AKIA`-shaped tokens, `SECRET_BARE` in `src/redact.ts`;
   quoted values, URL passwords and `curl -u` passwords included) are
   redacted from displayed probe/component lines, probe/component/journal/scrape/
@@ -129,4 +134,15 @@ moving to a current release. There is no backport promise.
   Not redacted: telemetry top-process `comm` (`src/stats.ts`,
   15-char kernel name, low risk), and terminal output
   including git `show` — the deliberate exception (T9). Redaction is
-  shape-based, not a guarantee against an unlisted spelling.
+  shape-based, never a guarantee against an unlisted spelling.
+- "No manager credential reaches a child env" — every non-terminal spawn
+  (`sortieJSON`, `sshProbe`, collector, Paseo forwards, desktop) passes
+  `childEnv` and terminals pass `sessionEnv` (`src/config.ts`): both strip
+  every folded `SORTIE_MANAGER_*` spelling (case variant, Turkish İ,
+  padded name) plus `XDG_CONFIG_HOME`, terminals additionally pin `TERM`.
+  The OTLP ingest bearer therefore never reaches a `sortie`/`ssh` child
+  from the parent env, and the per-start session token is never stamped
+  into any child env. The exact-spelling delete in `startServer`
+  (`src/server.ts`) is defence in depth only, never the mechanism. A var
+  set after a spawn starts is not retroactively stripped from that live
+  child. See the threat model, §2 secrets flow.
