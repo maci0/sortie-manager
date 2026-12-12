@@ -18,6 +18,37 @@ test("the history canvas caps its device-pixel scale like the viz canvases", () 
   // A bare fallback let Infinity through as a bitmap size and never capped 3x displays.
   expect(history).not.toContain("devicePixelRatio || 1");
   expect(history).toContain("Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, 2) : 1");
+  // A fractional bitmap truncated by the canvas skewed every x; a compounding scale drifted repaints.
+  expect(history).toContain("canvas.width = Math.round(width * scale);");
+  expect(history).toContain("ctx.setTransform(scale, 0, 0, scale, 0, 0);");
+  expect(history).not.toContain("ctx.scale(scale, scale);");
+  expect(history).toContain("if (!Number.isFinite(width) || width <= 0) return;");
+});
+
+test("the GPU scope draw and topology rebuild drop to potato on any failure, not only render()", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  // Scope: geometry build and render share one try whose catch falls back (the old inner try left
+  // a geometry throw uncaught, presenting the stale cleared scene).
+  expect(gpu).toContain("const draw = (charts: Chart[], rows: HTMLElement[]) => {\n    try {");
+  expect(gpu).not.toContain("try {\n      r.render(scene, camera);\n    } catch (e) {\n      console.warn(\"sortie-manager: GPU scope frame failed, using Canvas 2D\", e);\n      fireLost(); // drop the failed frame to potato instead of leaving a stale scope picture\n    }");
+  // Topology: rebuild is only called outside the animation loop through rebuildSafe now.
+  expect(gpu).toContain("const rebuildSafe = () => {");
+  expect(gpu.match(/rebuildSafe\(\);/g)?.length).toBe(2); // render + onFocus call sites
+  expect(gpu).toContain("new ResizeObserver(() => rebuildSafe())");
+  expect(gpu).not.toMatch(/const ro = new ResizeObserver\(\(\) => rebuild\(\)\)/);
+  expect(gpu).toContain("(o as Mesh).geometry?.dispose();");
+});
+
+test("the browser full-graphics leg asserts presented pixels, not only the backend name", () => {
+  const run = readFileSync("tests/browser/run.py", "utf8");
+  // A clear-colour-only canvas passes backend-name and label assertions; the leg must read the
+  // canvas's own screenshot pixels and fail on a blank frame, before and after a resize.
+  expect(run).toContain("def assert_presented_canvas(page: Page, host_name: str) -> None:");
+  expect(run).toContain('assert_presented_canvas(page, "topology")');
+  expect(run).toContain('assert_presented_canvas(page, "scope")');
+  expect(run.match(/assert_presented_canvas\(page, "topology"\)/g)?.length).toBe(2); // initial + after resize-home
+  expect(run).toContain("len(lit) >= 100 and distinct >= 8");
+  expect(run).toContain("paused"); // resize check is documented to also hold while paused below
 });
 
 test("advancePhase advances by cycles per second times pulses and wraps into [0, 1)", () => {
@@ -184,7 +215,7 @@ test("GPU shader and backend errors drop to the potato fallback instead of prese
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("r.debug.onShaderError = () => fireLost();");
   expect(gpu).toContain("r.onError = (info) => {");
-  expect(gpu.match(/catch \(e\) \{\s*\n\s*console\.warn\("sortie-manager: GPU .*frame failed, using Canvas 2D", e\);\s*\n\s*fireLost\(\)/g)?.length).toBe(2); // loop + scope draws both guard the render call and name the cause
+  expect(gpu.match(/catch \(e\) \{\s*\n\s*console\.warn\("sortie-manager: GPU .*frame failed, using Canvas 2D", e\);\s*\n\s*fireLost\(\)/g)?.length).toBe(3); // loop + rebuildSafe + scope draw guard their frames and name the cause
   expect(gpu).toContain("if (disposed || lostFired) return;"); // the fallback still fires exactly once
 });
 

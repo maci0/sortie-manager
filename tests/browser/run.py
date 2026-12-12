@@ -45,6 +45,64 @@ import tempfile
 from playwright.sync_api import Page, Route, expect, sync_playwright
 
 
+def _png_pixels(data: bytes) -> tuple[int, int, list[tuple[int, int, int]]]:
+    """Decode a non-interlaced 8-bit RGB/RGBA PNG (what Chromium screenshots emit) to RGB rows."""
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", "screenshot is not a PNG"
+    pos, idat, width, height, channels = 8, b"", 0, 0, 0
+    while pos < len(data):
+        length = int.from_bytes(data[pos:pos + 4], "big")
+        kind, chunk = data[pos + 4:pos + 8], data[pos + 8:pos + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, color = (int.from_bytes(chunk[0:4], "big"), int.from_bytes(chunk[4:8], "big"),
+                                           chunk[8], chunk[9])
+            assert depth == 8 and chunk[12] == 0, "unexpected PNG encoding"
+            channels = {2: 3, 6: 4}[color]
+        elif kind == b"IDAT":
+            idat += chunk
+        pos += 12 + length
+    import zlib
+
+    raw, stride = zlib.decompress(idat), width * channels
+    rows: list[tuple[int, int, int]] = []
+    prev = bytearray(stride)
+    for y in range(height):
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        filt = raw[y * (stride + 1)]
+        for x in range(stride):
+            left = line[x - channels] if x >= channels else 0
+            up, up_left = prev[x], (prev[x - channels] if x >= channels else 0)
+            if filt == 1:
+                line[x] = (line[x] + left) & 0xFF
+            elif filt == 2:
+                line[x] = (line[x] + up) & 0xFF
+            elif filt == 3:
+                line[x] = (line[x] + (left + up) // 2) & 0xFF
+            elif filt == 4:
+                p = left + up - up_left
+                pa, pb, pc = abs(p - left), abs(p - up), abs(p - up_left)
+                line[x] = (line[x] + (left if pa <= pb and pa <= pc else up if pb <= pc else up_left)) & 0xFF
+        rows.extend((line[x], line[x + 1], line[x + 2]) for x in range(0, stride, channels))
+        prev = line
+    return width, height, rows
+
+
+def assert_presented_canvas(page: Page, host_name: str) -> None:
+    """The presented canvas itself must hold drawn pixels, not only the backend name and DOM labels.
+
+    A blank (clear-colour-only) canvas passes every label/role assertion, so screenshot the canvas
+    element (its own presented pixels, labels excluded) and require lit, varied content.
+    """
+    shot = page.locator(f"#{host_name} canvas").first.screenshot()
+    width, height, pixels = _png_pixels(shot)
+    lit = [p for p in pixels if max(p) > 60]
+    distinct = len(set(lit))
+    assert width > 0 and height > 0 and len(lit) >= 100 and distinct >= 8, (
+        f"presented #{host_name} canvas holds {len(lit)} lit pixels in {distinct} colours "
+        f"({width}x{height}): the frame is blank or only the clear colour presented"
+    )
+    print(f"Presented {host_name} canvas: {len(lit)} lit pixels, {distinct} colours ({width}x{height})", flush=True)
+
+
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 
@@ -108,6 +166,12 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         page.get_by_role("radio", name="Full").check()
         expect(page.locator("#renderer")).to_have_text(re.compile(r"^(WebGL2|WebGPU)$"), timeout=15000)
         print("Full renderer:", page.locator("#renderer").inner_text(), flush=True)
+        # Backend name and CSS2D labels prove nothing about presented pixels: a failed frame
+        # (clear colour only) must fail here, on the canvas's own pixels.
+        expect(page.locator("#topology .topo-label")).not_to_have_count(0, timeout=15000)
+        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        assert_presented_canvas(page, "topology")
+        assert_presented_canvas(page, "scope")
         host = page.locator("#topology")
         grip = page.get_by_role("separator", name="Resize Topology")
         for _ in range(5):
@@ -131,7 +195,10 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         page.evaluate("window.scrollTo(0, 0)")
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         capture("08-connections")
+        # Resizing away and back must restore the same presented pixels (a stale-size target fails here),
+        # also while the still/reduced-motion picture is paused.
         grip.press("Home")
+        assert_presented_canvas(page, "topology")
         page.get_by_role("radio", name="Plain").check()
         expect(page.locator("#renderer")).to_have_text("Canvas 2D")
         expect(host.locator("canvas")).to_have_count(1)

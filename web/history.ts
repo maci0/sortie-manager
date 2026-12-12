@@ -37,16 +37,18 @@ function label(text: string, field: HTMLElement): HTMLLabelElement {
 
 function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: number): void {
   const width = canvas.clientWidth;
-  if (!width) return;
+  if (!Number.isFinite(width) || width <= 0) return;
   const height = 230;
   // Capped finite scale like the viz canvases: a non-finite ratio reads as 1, never as a bitmap size.
+  // Round the bitmap like potato's fit(): a fractional width*scale truncated by the canvas coerces the
+  // bitmap short of the CSS size, skewing every x after the first fractional column.
   const dpr = window.devicePixelRatio;
   const scale = Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, 2) : 1;
-  canvas.width = width * scale;
-  canvas.height = height * scale;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  ctx.scale(scale, scale);
+  ctx.setTransform(scale, 0, 0, scale, 0, 0); // not ctx.scale: a repaint must not compound the transform
   ctx.strokeStyle = COLORS.rule;
   ctx.strokeRect(1, 1, width - 2, height - 2);
   for (const [index, id] of ids.entries()) {

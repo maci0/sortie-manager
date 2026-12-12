@@ -286,7 +286,18 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     sceneDirty = true; // the animation loop presents this rebuild on its next tick (also while reduced-motion still)
   }
 
-  const ro = new ResizeObserver(() => rebuild());
+  // A rebuild failure (geometry or label layout) must drop to potato like a frame failure: the
+  // ResizeObserver, render and onFocus paths call rebuild outside the animation loop's try, so an
+  // uncaught throw there left the stale picture presented forever with no fallback.
+  const rebuildSafe = () => {
+    try {
+      rebuild();
+    } catch (e) {
+      console.warn("sortie-manager: GPU topology frame failed, using Canvas 2D", e);
+      fireLost();
+    }
+  };
+  const ro = new ResizeObserver(() => rebuildSafe());
   ro.observe(host);
   r.domElement.addEventListener("click", (e) => {
     // Layout points are CSS pixels (layout() runs on clientWidth/Height): pick in the same unit the
@@ -334,7 +345,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
       // size the caller measured, and rebuild re-measures the same host, so it is the layout
       // rebuild would compute. A resize rebuild (no render call) finds null and computes its own.
       pendingLayout = passed ?? null;
-      rebuild();
+      rebuildSafe();
     },
     onPick(cb) {
       pick = cb;
@@ -342,7 +353,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     onFocus(id) {
       if (focused === id) return;
       focused = id;
-      rebuild();
+      rebuildSafe();
     },
     dispose() {
       r.setAnimationLoop(null);
@@ -432,6 +443,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
   let last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
 
   const draw = (charts: Chart[], rows: HTMLElement[]) => {
+    try {
     const size = hostSize(host);
     if (!size) return; // keep the old targets on a zero-size host
     const { w, h } = size;
@@ -444,7 +456,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     // visiting high-to-low never skips an unvisited child and needs no snapshot copy.
     for (let i = scene.children.length - 1; i >= 0; i--) {
       const o = defined(scene.children[i]);
-      (o as Mesh).geometry.dispose();
+      (o as Mesh).geometry?.dispose();
       scene.remove(o);
     }
     const base = host.getBoundingClientRect();
@@ -503,11 +515,10 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     const g = new BufferGeometry();
     g.setAttribute("position", new Float32BufferAttribute(grid, 3));
     scene.add(new LineSegments(g, gridMaterial));
-    try {
-      r.render(scene, camera);
+    r.render(scene, camera);
     } catch (e) {
       console.warn("sortie-manager: GPU scope frame failed, using Canvas 2D", e);
-      fireLost(); // drop the failed frame to potato instead of leaving a stale scope picture
+      fireLost(); // drop the failed frame (render or geometry build) to potato instead of leaving a stale scope picture
     }
   };
   const ro = new ResizeObserver(() => last && draw(last.charts, last.rows));
@@ -523,7 +534,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       ro.disconnect();
       for (let i = scene.children.length - 1; i >= 0; i--) {
         const o = defined(scene.children[i]);
-        (o as Mesh).geometry.dispose();
+        (o as Mesh).geometry?.dispose();
         scene.remove(o);
       }
       for (const m of materials.values()) m.dispose();
