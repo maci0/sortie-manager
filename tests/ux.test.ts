@@ -240,6 +240,22 @@ test("action failures name the action and the retry, never a bare error line", (
   expect(app).not.toContain("toast(errMessage(error)");
 });
 
+test("the wall toggle names desktops visibly and the launch ssh host is required before close", () => {
+  expect(app).toContain('el("button", { type: "button" }, "Show desktops")');
+  expect(app).toContain('textContent = "Hide desktops"');
+  expect(app).not.toContain('el("button", { type: "button" }, "Show")');
+  expect(app).not.toContain('textContent = "Hide"');
+  expect(app).toContain('.required = backend === "ssh"');
+  expect(app).toContain('#launch-form [name=host]');
+});
+
+test("the Nomad dialog names its actions and closes by id like the other dialogs", () => {
+  const nomad = readFileSync("web/nomad.ts", "utf8");
+  expect(nomad).toContain('id="nomad-run">Submit job</button>');
+  expect(nomad).toContain('id="nomad-close"');
+  expect(nomad).toContain('$("nomad-close").onclick = () => dialog.close()');
+});
+
 test("profile probe failure and stats-frame parse failure name their cause, not silence", () => {
   const pv = readFileSync("web/profile-views.ts", "utf8");
   const idPin = ["console.warn(", "{backtick}sortie-manager: probe failed for ", "$" + "{i.id}{backtick}, e)"].join("");

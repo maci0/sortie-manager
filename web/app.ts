@@ -754,14 +754,14 @@ function hideWall() {
   for (const end of wall.ends.splice(0)) end();
   wall.card?.querySelector(".wall")?.replaceChildren();
   const b = wall.card?.querySelector<HTMLButtonElement>("button");
-  if (b) { b.textContent = "Show"; b.disabled = false; b.removeAttribute("aria-busy"); b.setAttribute("aria-expanded", "false"); if (b.dataset.focusKey === "wall-toggle") b.setAttribute("aria-label", "Show live desktops"); }
+  if (b) { b.textContent = "Show desktops"; b.disabled = false; b.removeAttribute("aria-busy"); b.setAttribute("aria-expanded", "false"); if (b.dataset.focusKey === "wall-toggle") b.setAttribute("aria-label", "Show live desktops"); }
 }
 
 /** Live view-only desktops of the first running machines the fleet list shows. Click one to open it. */
 function wallCard(): HTMLElement {
   if (wall.card) return wall.card;
   const grid = el("div", { className: "wall" });
-  const toggle = el("button", { type: "button" }, "Show");
+  const toggle = el("button", { type: "button" }, "Show desktops");
   toggle.setAttribute("aria-expanded", "false");
   toggle.setAttribute("aria-label", "Show live desktops");
   toggle.dataset.focusKey = "wall-toggle";
@@ -796,7 +796,7 @@ function wallCard(): HTMLElement {
     }
     if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list."));
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; select or filter machines`));
-    toggle.textContent = "Hide";
+    toggle.textContent = "Hide desktops";
     toggle.disabled = false;
     toggle.removeAttribute("aria-busy");
     toggle.setAttribute("aria-expanded", "true");
@@ -1725,6 +1725,10 @@ function cloudBackend(backend: string): boolean {
 function syncLaunchFields() {
   const backend = $<HTMLSelectElement>("launch-backend").value;
   const profile = $<HTMLSelectElement>("launch-profile").value;
+  // The ssh backend needs a host (src/launch.ts): a blank one used to pass client
+  // validation, close the dialog, and fail server-side. Require it only while shown,
+  // or a hidden required field would strand submission on an unfocusable control.
+  (document.querySelector<HTMLInputElement>("#launch-form [name=host]") as HTMLInputElement).required = backend === "ssh";
   for (const l of document.querySelectorAll<HTMLElement>("[data-for-backend]")) l.hidden = l.dataset.forBackend !== backend;
   for (const l of document.querySelectorAll<HTMLElement>("[data-script-only]")) l.hidden = !scriptProfile(profile);
   for (const l of document.querySelectorAll<HTMLElement>("[data-cloud-only]")) l.hidden = !cloudBackend(backend);

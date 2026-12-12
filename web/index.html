@@ -247,7 +247,7 @@
       <label>Profile <select name="profile" id="launch-profile"></select></label>
       <label>Machines <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required aria-describedby="launch-count-hint"></label>
     </div>
-    <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off"></label>
+    <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off" required></label>
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
     <label data-script-only>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
     <label data-script-only>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>

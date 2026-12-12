@@ -7,7 +7,7 @@ const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
     <button type="button" id="nomad-run">Submit job</button>
     <button type="button" id="nomad-stop">Stop job</button>
     <button type="button" id="nomad-refresh">Refresh</button>
-    <button>Close</button>
+    <button type="button" id="nomad-close">Close</button>
     <p role="status" id="nomad-status"></p>
     <pre id="nomad-rows"></pre>
     <details id="nomad-logs" hidden>
@@ -185,5 +185,8 @@ export function mountNomad(
   $("nomad-run").onclick = () => void update("run");
   $("nomad-stop").onclick = () => void update("stop");
   $("nomad-refresh").onclick = () => void update();
+  // Close by id, like the other dialogs: the unnamed default button read as a
+  // second, ambiguous way out of the form Submit/Stop already drive.
+  $("nomad-close").onclick = () => dialog.close();
   return open;
 }
