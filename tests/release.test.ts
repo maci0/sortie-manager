@@ -437,7 +437,12 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // Browser harness failure paths name the fix, not a bare KeyError/launch error.
   const browser = read("tests/browser/run.py");
   expect(browser).toContain("PATH is unset");
-  expect(browser).toContain("uvx playwright install chromium");
+  // The bundled-browser hint must name the pinned driver (`playwright==1.61.0`
+  // in the script metadata above): an unpinned `uvx playwright` floats to the
+  // latest release and installs a Chromium the pinned driver cannot launch.
+  expect(browser).toContain("uvx playwright==1.61.0 install chromium");
+  expect(browser).not.toContain("uvx playwright install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("uvx playwright==1.61.0 install chromium");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.

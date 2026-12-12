@@ -474,7 +474,7 @@ def main() -> None:
                         if chromium is None:
                             raise RuntimeError(
                                 "Playwright's bundled Chromium is not installed; "
-                                "run `uvx playwright install chromium` once, or set "
+                                "run `uvx playwright==1.61.0 install chromium` once, or set "
                                 "CHROMIUM=/path/to/chromium (see docs/browser-e2e.md)"
                             ) from launch_error
                         raise
