@@ -942,6 +942,11 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // written by the previous Bun.
   expect(ci).toContain("hashFiles('bun.lock', '.bun-version')");
   expect(ci).not.toContain("hashFiles('bun.lock') }}");
+  // No restore-keys fallback: a prefix restore on the bun-version hash key
+  // would match the previous Bun's cache after a `.bun-version` bump,
+  // restoring the old layout under the new Bun — the misread the hash
+  // exists to prevent. A lockfile-only change re-downloads once instead.
+  expect(ci).not.toContain("restore-keys:");
   expect(ci).toContain("$" + "{{ runner.arch }}-");
   expect(ci).toContain("bun-$" + "{{ runner.os }}-$" + "{{ runner.arch }}-");
   // The gate itself must still be what CI runs: same commands as `make verify`,
@@ -976,6 +981,10 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87");
   expect(ci).toContain("bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81");
   expect(ci).toContain("releases/download/v0.10.0/");
+  // The pinned-tarball fetch stays on HTTPS/TLS 1.2+ even if a redirect or a
+  // future mirror tries to downgrade it; the sha256 check below then only
+  // has to prove integrity, not transport.
+  expect(ci).toContain("--proto '=https' --tlsv1.2");
   expect(ci).toContain("sha256sum -c -");
   expect(ci).toContain("shasum -a 256 -c -");
   expect(ci).not.toContain("apt-get");
