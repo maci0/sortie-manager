@@ -201,6 +201,32 @@ test("collector script refuses a non-integer interval", () => {
   }
 });
 
+test("collector awk legs never read the ssh stdin when no input file is readable", async () => {
+  // With no readable operand awk reads stdin: on the held-open ssh stream that blocks forever
+  // (detailed loop) or eats the watch-mode `next` control lines. Every `awk ... "$@"` leg
+  // therefore redirects `</dev/null`; pin the shipped spellings, since the live-/proc legs
+  // below always have operands and would never notice a missing redirect.
+  for (const s of [collectorScript(1), collectorScript(1, true), collectorScript(1, "watch")]) {
+    expect(s.match(/"\$@" <\/dev\/null/g)?.length).toBe(s.includes("brief()") ? 3 : 2);
+  }
+  // Behavior, not just spelling: the brief leg's inputs-filter + awk, run under sh with stdin
+  // held open and no readable file, must exit at once instead of blocking on the pipe.
+  if (!Bun.which("sh")) { console.error("SKIP collector empty-inputs stdin: sh not on PATH"); return; }
+  const script = collectorScript(1, true);
+  const at = script.indexOf("set --; for f in /proc/uptime");
+  expect(at).toBeGreaterThanOrEqual(0);
+  const leg = script.slice(at, script.indexOf("2>/dev/null; };", at) + "2>/dev/null; };".length).replace("brief() { ", "").replace(/; \};$/, ";");
+  const bogus = leg
+    .replace("/proc/uptime", "/nonexistent_uptime_x").replace("/proc/loadavg", "/nonexistent_loadavg_x")
+    .replace("/proc/stat", "/nonexistent_stat_x").replace("/proc/meminfo", "/nonexistent_meminfo_x")
+    .replace("/proc/net/dev", "/nonexistent_netdev_x").replace("/proc/diskstats", "/nonexistent_disk_x");
+  const proc = Bun.spawn(["sh", "-c", bogus], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(3000).then(() => false)]);
+  if (!exited) proc.kill("SIGKILL");
+  expect(exited).toBe(true);
+  expect(await proc.exited).toBe(0);
+});
+
 test("new readings: disk busy, packet loss and OOM kills", () => {
   const withOom = (s: string, busyMs: number, drop: number) =>
     s.replace("@@netdev", "@@vmstat\noom_kill 3\n@@netdev").replace(/(vda .*) 0 30 40/, `$1 0 ${busyMs} 40`).replace(/(enp0s3:\d+\s+\d+\s+0\s+)0/, `$1${drop}`);

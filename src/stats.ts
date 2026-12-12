@@ -64,7 +64,11 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
   // integer whose decimal spelling no longer names the value the caller passed, and splicing
   // it into `sleep N` would pace the remote loop on a number the caller never chose.
   if (!Number.isSafeInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
-  const sample = `awk '${PROC_FILTER}' "$@" 2>/dev/null;`;
+  // `</dev/null` on every `awk ... "$@"` leg: with no readable operand `set --` is empty and awk
+  // would read the ssh stdin instead — in watch mode stealing the `next` control lines, in the
+  // detailed loop blocking forever on a stream held open by the server. Operands present are
+  // unaffected (files win over the redirected stdin).
+  const sample = `awk '${PROC_FILTER}' "$@" </dev/null 2>/dev/null;`;
   // df stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
   // `-T` (print the type) is GNU-only: BSD/BusyBox df reject it and print
   // nothing, so fall back to plain `df -k` (no type column; the parser
@@ -103,7 +107,7 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
   const tick = `echo @@end; sleep ${intervalS};`;
   const inputs = (files: string[]) => `set --; for f in ${files.join(" ")}; do [ -r $f ] && set -- "$@" $f; done;`;
   // Snapshots need only aggregate rates, RAM and capacity. Defer host inventory until detail.
-  const brief = `awk 'FNR==1{s=FILENAME;sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);print "@@" s} s=="stat"&&$1!="cpu"{next} s=="meminfo"&&!/^Mem(Total|Available):/{next} {print}' "$@" 2>/dev/null;`;
+  const brief = `awk 'FNR==1{s=FILENAME;sub("^/proc/(net/)?","",s);sub("^dev$","netdev",s);print "@@" s} s=="stat"&&$1!="cpu"{next} s=="meminfo"&&!/^Mem(Total|Available):/{next} {print}' "$@" </dev/null 2>/dev/null;`;
   return [
     `read_gpu() { ${gpu} };`,
     'gpu=0; if command -v timeout >/dev/null 2>&1 && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
@@ -117,7 +121,7 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
         : tick,
     ] : []),
     // Only files this kernel has: awk stops at an unreadable operand.
-    `echo @@info; ${inputs(INFO_FILES)} awk '${INFO_FILTER}' "$@" 2>/dev/null; echo @@end;`,
+    `echo @@info; ${inputs(INFO_FILES)} awk '${INFO_FILTER}' "$@" </dev/null 2>/dev/null; echo @@end;`,
     inputs(PROC_FILES),
     "n=0; while :; do",
     sample,
