@@ -26,6 +26,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Reconcile the threat model and `SECURITY.md` with HEAD: optional launch budgets, builder-enforced argv invariants, opener/permission headers, and the desktop-stall module now match the code.
 - Cancel a truncated Nomad reply's unread tail and stop desktop/telemetry stderr readers with their streams, so neither pins a socket or pipe past its owner.
 - Check TypeScript, tests and JSON with Biome. Validate required values at runtime and preserve gaps in chart data.
+- Compress polled API JSON on the wire: GET replies at or above 1 KiB negotiate zstd/br/gzip (cheap per-request level, `Vary: Accept-Encoding`) at the one `/api/` finish point, so fleet, gauntlet, history, and log polls shrink instead of resending identity bytes; small, POST, and undecodable-encoding replies stay identity and `no-store` is unchanged.
 - Biome now also enforces undeclared-dependency, import-extension, import-cycle, skipped-test, `var`, namespace-import, re-export-all and iframe-sandbox rules the tree passes, pinned in `tests/release.test.ts`.
 - Bound `sortie -o json` nesting at parse time and fuzz the JSON tree cleaners plus OTLP, Paseo, timeline and query parsers, so a deeply nested backend answer cannot fail the request path.
 - Terminal and launch-copy builders now enforce their own session-id, command and copy-count rules for every caller, not only the HTTP entry points.

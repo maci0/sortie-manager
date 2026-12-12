@@ -183,3 +183,31 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
   headers.set("content-length", String(bytes.byteLength));
   return new Response(bytes as BodyInit, { headers });
 }
+// Per-request JSON bodies are rebuilt on every poll, unlike the precompressed
+// cached assets, so they negotiate the client best accepted encoding at a
+// cheap level (zstd, then br, then gzip). The browser decodes transparently,
+// so callers keep the identity body object. Bodies under the floor, non-GET
+// methods, and compressor failures stay identity: a failed build never fails
+// the request. Brotli is async (CompressionStream), awaited only here.
+export const JSON_COMPRESS_MIN_BYTES: number = COMPRESS_MIN_BYTES;
+export async function negotiateJson(req: Request, bytes: Uint8Array): Promise<{ body: Uint8Array; encoding: string | null }> {
+  if (req.method !== "GET") return { body: bytes, encoding: null };
+  if (bytes.byteLength < COMPRESS_MIN_BYTES) return { body: bytes, encoding: null };
+  for (const enc of acceptedEncodings(req)) {
+    try {
+      if (enc === "br") {
+        const cs = new CompressionStream("brotli" as CompressionFormat);
+        const w = cs.writable.getWriter();
+        void w.write(bytes as BufferSource).then(() => w.close()).catch(() => void cs.readable.cancel().catch(() => {}));
+        const made = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+        if (made.byteLength > 0 && made.byteLength < bytes.byteLength) return { body: made, encoding: enc };
+        continue;
+      }
+      const made = compress(bytes, enc, 3);
+      if (made.byteLength > 0 && made.byteLength < bytes.byteLength) return { body: made, encoding: enc };
+    } catch {
+      // Unsupported here: the next accepted encoding (or identity) still covers the client.
+    }
+  }
+  return { body: bytes, encoding: null };
+}

@@ -8,7 +8,7 @@ import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { assetResponse as assetResponseBase, IMMUTABLE_CC, REVALIDATE_CC, type AssetCache } from "./assets.ts";
+import { assetResponse as assetResponseBase, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
 import { BIND_HOST, ConfigError, loadConfig, monoClock, sessionEnv, wallClock, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
@@ -263,6 +263,26 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Refused-login timestamps (this server's clock) for the throttle below; pruned on each login
   // attempt, so the list never outgrows the window.
   const loginFailures: number[] = [];
+  // Wire compression for the polled read replies (assets.ts negotiateJson): applied at the
+  // one /api finish point, GET only, at/above the floor, so every GET list (sessions,
+  // gauntlet, history, logs) shrinks on the repeated polls without a caller-by-caller
+  // fork. Interactive POST replies and small errors stay identity: their bodies are
+  // tiny and already acted on. Vary rides only when an encoding was actually applied.
+  const compressJson = async (req: Request, res: Response): Promise<Response> => {
+    if (req.method !== "GET") return res;
+    try {
+      const bytes = new Uint8Array(await res.clone().arrayBuffer());
+      const { body, encoding } = await negotiateJson(req, bytes);
+      if (!encoding) return res;
+      const headers = new Headers(res.headers);
+      headers.set("content-encoding", encoding);
+      headers.set("vary", "Accept-Encoding");
+      headers.set("content-length", String(body.byteLength));
+      return new Response(body as BodyInit, { status: res.status, headers });
+    } catch {
+      return res;
+    }
+  };
   // The token's digest is fixed for the server's life: precompute it once instead of
   // re-hashing the token on every authed request (denied/hasSession/login all compare
   // against it). The candidate still hashes per request, so the compare stays constant-time.
@@ -1425,7 +1445,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // `ls` probes every machine and `rm` waits on a cloud API: sortieJSON bounds them instead.
         srv.timeout(req, 0);
         try {
-          return finish(await api(req, url, rid));
+          return finish(await compressJson(req, await api(req, url, rid)));
         } catch (e) {
           if (e instanceof LaunchError || e instanceof ProfileError) return finish(bad(e.message));
           if (errnoCode(e) === "ENOENT") return finish(bad("not found", 404));

@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { assetResponse, IMMUTABLE_CC, REVALIDATE_CC, type AssetCache } from "../src/assets.ts";
+import { assetResponse, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "../src/assets.ts";
 
 // Goal: pin content negotiation and revalidation that server.test.ts can only
 // sample (gzip on the document, ETag on a chunk). The bugs that matter here
@@ -113,6 +113,27 @@ test("unhashed-URL cache policy revalidates every use; hashed chunks stay immuta
   expect(IMMUTABLE_CC).toContain("immutable");
 });
 
+
+test("negotiateJson compresses polled JSON at/above the floor and leaves small, POST, and identity bodies alone", async () => {
+  const item = { id: "20261211-122115", backend: "grok", machine: "running", repo: "o/r", branch: "main", profile: "gauntlet", created: "2026-12-11T12:21:15Z", sortie_version: "9.9.9" };
+  const body = enc.encode(JSON.stringify({ items: Array.from({ length: 20 }, () => item) }));
+  expect(body.byteLength).toBeGreaterThan(1024);
+  const gz = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "gzip" } }), body);
+  expect(gz.encoding).toBe("gzip");
+  expect(gz.body.byteLength).toBeLessThan(body.byteLength / 2);
+  expect(await gunzip(gz.body)).toBe(new TextDecoder().decode(body));
+  const zs = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "zstd" } }), body);
+  expect(zs.encoding).toBe("zstd");
+  expect(new Uint8Array(Bun.zstdDecompressSync(Buffer.from(zs.body)))).toEqual(body);
+  const br = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "br" } }), body);
+  expect(br.encoding).toBe("br");
+  expect(await unbrotli(br.body)).toBe(new TextDecoder().decode(body));
+  const small = enc.encode('{"ok":true}');
+  expect((await negotiateJson(new Request("http://x/api/meta", { headers: { "accept-encoding": "gzip" } }), small)).encoding).toBeNull();
+  expect((await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "identity" } }), body)).encoding).toBeNull();
+  expect((await negotiateJson(new Request("http://x/api/sessions", { method: "POST", headers: { "accept-encoding": "gzip" } }), body)).encoding).toBeNull();
+  expect((await negotiateJson(new Request("http://x/api/sessions"), body)).encoding).toBeNull();
+});
 test("every zstd level the server sends round-trips byte-identically", async () => {
   // The level-9 cached path compresses at zstd 19 and the document at 6 (src/assets.ts):
   // whichever level a caller passes, the served bytes must decode to the input exactly.
