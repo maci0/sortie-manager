@@ -1425,6 +1425,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
   // `import.meta.dir`-relative entrypoints, which is where Bun embeds them.
   const alt = mkdtempSync(join(tmpdir(), "sortie-manager-alt-checkout-"));
   try {
+    cpSync(join(root, "codepoint.ts"), join(alt, "codepoint.ts"));
     cpSync(join(root, "defined.ts"), join(alt, "defined.ts"));
     cpSync(join(root, "instant.ts"), join(alt, "instant.ts"));
     cpSync(join(root, "invisible.ts"), join(alt, "invisible.ts"));

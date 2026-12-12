@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { troubles, type Health } from "./alerts.ts";
 import { autoscale, COLORS, HISTORY, type Chart, type Series } from "./viz/model.ts";
+import { meanStep } from "./bytes.ts";
 
 const NET_FLOOR_BPS = 64 * 1024;
 const DISK_FLOOR_BPS = 1024 * 1024;
@@ -132,12 +133,8 @@ export class TelemetryHistory {
       for (const key of keys) {
         const v = point.values[key];
         if (v !== null && v !== undefined && Number.isFinite(v)) {
-          // Divide first, then add: `(v - avg) / ++n` overflows when v and avg are
-          // opposite-signed extremes (1e308 and -1e308: their difference is
-          // Infinity, poisoning a true mean of 0). The increment form keeps every
-          // partial result finite for finite samples, so no mean is dropped.
           const n = ++counts[key];
-          averages[key] += v / n - averages[key] / n;
+          averages[key] = meanStep(averages[key], n, v);
         }
       }
     }

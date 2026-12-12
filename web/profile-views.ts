@@ -5,6 +5,9 @@ import { disclosure as dashCard } from "./disclosure.ts";
 import { el, svg } from "./dom.ts";
 import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
+import { meanStep } from "./bytes.ts";
+
+export { meanStep } from "./bytes.ts";
 
 const metrics = {
   cpu: "CPU", memory: "RAM", gpu: "GPU", vram: "VRAM", temperature: "GPU temp",
@@ -97,11 +100,6 @@ export function renderTotals(frames: Render[]): { started: number; total: number
     if (!Number.isSafeInteger(started) || !Number.isSafeInteger(total)) return null;
   }
   return { started, total };
-}
-
-// One running-mean step (count already includes this reading): divide before subtracting, so two finite 1e308 readings average to 1e308 instead of summing to Infinity.
-export function meanStep(mean: number, count: number, value: number): number {
-  return mean + value / count - mean / count;
 }
 
 function meter(label: string, fraction: number, color: string): HTMLElement {

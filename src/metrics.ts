@@ -1,3 +1,4 @@
+import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 /**
  * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
@@ -211,7 +212,7 @@ const unescapeLabel = (v: string): string => v
 export function addPage(into: Page, text: string, labels: Record<string, string>): void {
   // Name order, not caller key order: the same label set spelled in any order
   // renders byte-identically, and the fast/slow paths share one ordering.
-  const extra = Object.entries(labels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
+  const extra = Object.entries(labels).sort(([a], [b]) => codepoint(a, b)).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
   const conflict = new Set(Object.keys(labels));
   // A tail without "\n" is a torn last line and is dropped, as split+pop did.
   let current = "";

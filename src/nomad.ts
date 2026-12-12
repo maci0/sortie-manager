@@ -1,3 +1,4 @@
+import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { X509Certificate } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
@@ -144,7 +145,11 @@ const taskName = /^[a-zA-Z0-9_.-]{1,128}$/;
 const finite = (x: unknown) => typeof x === "number" && Number.isFinite(x) ? x : null;
 /** Descending order key for a remote index/time: a non-finite or absent value (`1e999` parses to Infinity) sorts as oldest instead of making the comparator NaN, which sort reads as equal and leaves stale rows first. */
 const indexOfDesc = (x: unknown): number => typeof x === "number" && Number.isFinite(x) ? x : Number.NEGATIVE_INFINITY;
-const byIndexDesc = (a: unknown, b: unknown): number => (indexOfDesc(b) > indexOfDesc(a) ? 1 : indexOfDesc(b) < indexOfDesc(a) ? -1 : 0);
+const byIndexDesc = (a: unknown, b: unknown): number => {
+  const ka = indexOfDesc(a);
+  const kb = indexOfDesc(b);
+  return kb > ka ? 1 : kb < ka ? -1 : 0;
+};
 const logLimit = 16_384;
 
 export function nomadLog(query: URLSearchParams): Log | null {
@@ -280,7 +285,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   // Name order before the caps, not JSON key order: which groups/reasons survive the
   // 32/8 cuts (and their wire order) must not depend on Nomad key spelling. Sorting the
   // raw keys keeps the cut deterministic; descriptions are derived after.
-  const byKey = <T>(entries: [string, T][]): [string, T][] => entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const byKey = <T>(entries: [string, T][]): [string, T][] => entries.sort(([a], [b]) => codepoint(a, b));
   const failures = placement && byKey(Object.entries(placement)).slice(0, 32).map(([group, metrics]) => ({
     group: description(group),
     exhausted: finite(metrics.NodesExhausted),

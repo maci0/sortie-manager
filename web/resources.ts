@@ -1,3 +1,4 @@
+import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { natural, showDialogRestoringFocus } from "./dom.ts";
 import { formatBytes } from "./bytes.ts";
@@ -59,9 +60,9 @@ export function sortResources(rows: ResourceRow[], field: ResourceSort, ascendin
     const am = av === null || (typeof av === "number" && !Number.isFinite(av));
     const bm = bv === null || (typeof bv === "number" && !Number.isFinite(bv));
     // Codepoint tie-break, not localeCompare: equal rows must not swap with the browser locale.
-    if (am || bm) return Number(am) - Number(bm) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    if (am || bm) return Number(am) - Number(bm) || codepoint(a.id, b.id);
     const order = typeof av === "number" && typeof bv === "number" ? av - bv : natural(String(av), String(bv));
-    return order * direction || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    return order * direction || codepoint(a.id, b.id);
   });
 }
 

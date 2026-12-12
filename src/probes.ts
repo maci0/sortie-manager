@@ -5,6 +5,7 @@
  * k0s keeps its data in /var/lib/k0s-sortie (profile_k0s.sh); nomad's client API listens on
  * 127.0.0.1:4646 (profile_nomad.sh).
  */
+import { codepoint } from "../codepoint.ts";
 import { splitFrames } from "./frames.ts";
 import { requireSessionId } from "./session.ts";
 import { headChars, replaceLoneSurrogates } from "./text.ts";
@@ -189,7 +190,7 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     const entries = peers.map(p => ({
       name: typeof p.HostName === "string" && p.HostName ? redact(replaceLoneSurrogates(p.HostName)) : "n/a",
       path: peerPath(p),
-    })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    })).sort((a, b) => codepoint(a.name, b.name));
     return {
       kind: "kv", title: "Tailscale paths",
       rows: entries.map(({ name, path }) => [name, path[1]]),
@@ -240,7 +241,7 @@ function resultCard(line: string | undefined): Card | null {
       // Keys and values redacted after parse: a JSON `\uXXXX` escape hides the credential
       // shape from the line-level redact, and JSON.parse restores it (`token\u003d…`).
       .map(([k, v]) => [redact(replaceLoneSurrogates(k)), v === null ? "n/a" : typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v)] as [string, string])
-      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
+      .sort((a, b) => codepoint(a[0], b[0]) || codepoint(a[1], b[1]));
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
     // A non-JSON result line is remote output, not a probe failure; the run log card shows it verbatim.

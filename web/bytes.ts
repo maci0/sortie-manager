@@ -12,6 +12,16 @@
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
 
 /**
+ * One running-mean step (`count` already includes this reading) for every web
+ * average: divide before subtracting, so two finite 1e308 readings average to
+ * 1e308 instead of summing to Infinity, and opposite-signed extremes average
+ * to 0 instead of poisoning through an infinite difference.
+ */
+export function meanStep(mean: number, count: number, value: number): number {
+  return mean + value / count - mean / count;
+}
+
+/**
  * Format `value` bytes with `suffix` appended after the unit. `startUnit`
  * indexes `BYTE_UNITS` (0 = B); callers passing KiB counters use 1 so a huge
  * count never forms through a multiplication. Missing/non-finite reads `n/a`.

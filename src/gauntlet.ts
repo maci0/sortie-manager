@@ -1,3 +1,4 @@
+import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 /**
  * Read each machine's gauntlet journal at ~/.local/state/gauntlet/runs/DAY/RUN.jsonl.
@@ -216,7 +217,7 @@ type AgentCounts = RunStats["byAgent"][string];
 /** Name-sorted agents on a null-prototype record: an agent named `__proto__` or `constructor` is data, not a prototype, and wire order must not depend on encounter/scrape order (a replay replays byte-for-byte). */
 function sortedByAgent(byAgent: Record<string, AgentCounts>): RunStats["byAgent"] {
   const sorted: Record<string, AgentCounts> = Object.create(null) as Record<string, AgentCounts>;
-  for (const agent of Object.keys(byAgent).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) sorted[agent] = defined(byAgent[agent]);
+  for (const agent of Object.keys(byAgent).sort(codepoint)) sorted[agent] = defined(byAgent[agent]);
   return sorted;
 }
 

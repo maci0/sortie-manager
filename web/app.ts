@@ -1,3 +1,4 @@
+import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
@@ -1139,7 +1140,7 @@ async function refreshGauntlet() {
     kpi(linesChanged(f), "lines changed"),
   );
   // Name breaks a token tie, so equal-token agents render in one order whatever order the JSON keys arrived in.
-  const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens || codepoint(a[0], b[0]));
   const top = agents[0]?.[1].tokens || 1;
   $("agent-tokens").replaceChildren(
     ...agents.map(([name, a]) => el("li", {}, el("span", { className: "agent" }, name), share(a.tokens / top), el("span", { className: "num" }, tok(a.tokens)))),
@@ -1166,7 +1167,7 @@ function renderRunCard() {
     return;
   }
   // Sorted by name: the card's agent list is a pure function of the run's agent set, not of JSON key order.
-  const agents = Object.entries(r.byAgent).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+  const agents = Object.entries(r.byAgent).sort((a, b) => codepoint(a[0], b[0]));
   box.replaceChildren(
     kpi(tok(r.live ?? r.tokPerS), "tok/s", r.live === null ? "over reviews finished in 10 minutes" : "live"),
     kpi(r.tokPerAgentS === null ? na : tok(r.tokPerAgentS), "tok/s per agent"),

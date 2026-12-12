@@ -20,6 +20,7 @@
  * real `@types/stats.js` entry must not collide on one bomRef.
  */
 import { readFileSync, writeFileSync, writeSync } from "node:fs";
+import { codepoint } from "../codepoint.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -226,7 +227,7 @@ if (components.length !== pkgLines + pwPins.length) {
 // the runtime default locale (ICU), so the same lockfile could sort
 // differently per host. A plain `<` comparison is locale-free, matching
 // the probe-card ordering rule in src/probes.ts.
-components.sort((a, b) => (a.bomRef < b.bomRef ? -1 : a.bomRef > b.bomRef ? 1 : 0));
+components.sort((a, b) => codepoint(a.bomRef, b.bomRef));
 
 const sbom = {
   bomFormat: "CycloneDX",
