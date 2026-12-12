@@ -293,6 +293,28 @@ test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension,
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 });
 
+test("a11y round 11: profile scan status, visible checking reason, single import stop, spelled-out shares", () => {
+  // Profile-panel scan progress is a live status, not a bare span a screen reader
+  // never announces (WCAG 4.1.3): the k0s/blender worker check landing is heard.
+  expect(profileViews).toContain('{ className: "hint", role: "status" }');
+  // The disabled worker-path filter names its reason in visible text tied by
+  // describedby, not a hover-only title (WCAG 3.3.1/4.1.2): keyboard/touch users
+  // landing on the disabled select hears why paths are not yet offered.
+  expect(profileViews).not.toContain("filters.title");
+  expect(profileViews).toContain('id: "worker-paths-checking"');
+  expect(profileViews).toContain('aria-describedby", "worker-paths-checking"');
+  expect(profileViews).toContain("Checking workers — paths appear here when the check finishes");
+  // Import presets is one keyboard stop (the visible button), not the button plus an
+  // invisible 1px stop with no ring (WCAG 2.1.1/2.4.7): the input leaves tab order.
+  expect(app).toContain("presetImport.tabIndex = -1");
+  expect(css).not.toContain("#preset-import:focus-visible");
+  // Breakdown shares are names, not hover-only titles (WCAG 4.1.2): the button's
+  // own aria-label already spells the percent for AT.
+  expect(insights).not.toContain("button.title");
+  // Worker row buttons carry no title duplicating the identity cell beside them.
+  expect(profileViews).not.toContain("title: i.id");
+});
+
 test("a11y round 6: selection announced, scroll regions focusable, bulk gates reachable, headings unskipped", () => {
   expect(html).toContain('id="machine-hint" role="status"');
   expect(app).toContain('if (focusDetail) $("machine-title").focus()');

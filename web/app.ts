@@ -2699,8 +2699,11 @@ async function boot() {
   // The file input is visually hidden (the button above is the control): keyboard and
   // touch users need a focusable, 24px+ target that opens the picker (WCAG 2.1.1,
   // 2.5.8). Clicking the button forwards to the input; the input keeps its
-  // aria-labelledby so AT names it the same way.
-  $("preset-import-button").addEventListener("click", () => $<HTMLInputElement>("preset-import").click());
+  // aria-labelledby so AT names it the same way. The input itself stays out of the
+  // tab order (tabIndex -1 below) so a keyboard user meets one Import stop, not two.
+  const presetImport = $<HTMLInputElement>("preset-import");
+  presetImport.tabIndex = -1;
+  $("preset-import-button").addEventListener("click", () => presetImport.click());
   $<HTMLInputElement>("preset-import").addEventListener("change", (e) => {
     const input = e.target as HTMLInputElement;
     const file = input.files?.[0];

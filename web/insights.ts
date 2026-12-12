@@ -162,7 +162,6 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
     button.append(name, String(total));
     // Share as visible text, not title-only: keyboard/AT users never see title (WCAG 1.1.1/1.4.13).
     button.setAttribute("aria-label", `${key}, ${total} of ${items.length}, ${(100 * total / items.length).toFixed(1)} percent`);
-    button.title = `${key} · ${(100 * total / items.length).toFixed(1)}%`;
     button.dataset.focusKey = `profile:${key}`;
     button.onclick = () => filter(key);
     list.append(button);

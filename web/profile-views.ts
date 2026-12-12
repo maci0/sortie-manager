@@ -277,7 +277,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const summary = el("div", { className: "kpis" });
   summary.style.display = "grid";
   summary.style.gridTemplateColumns = "repeat(auto-fit, minmax(min(9rem, 100%), 1fr))";
-  const status = el("span", { className: "hint" });
+  const status = el("span", { className: "hint", role: "status" });
   const refresh = el("button", { type: "button", className: "mini" }, "Refresh readings");
   const body = el("tbody");
   const columns = ["Machine", focus.field, ...focus.metrics.map(k => metrics[k])];
@@ -344,7 +344,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     }
   }
   const workers = items.map(i => {
-    const button = el("button", { type: "button", className: "mini", title: i.id }, i.name || i.id);
+    const button = el("button", { type: "button", className: "mini" }, i.name || i.id);
     button.dataset.focusKey = `session:${i.id}`;
     button.onclick = () => select(i.id, true);
     const identity = el("td", {}, button, el("div", { className: "hint" },
@@ -381,7 +381,11 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     filters.style.maxWidth = "100%";
     filters.style.marginRight = "auto";
     filters.disabled = true;
-    filters.title = "Checking workers — paths appear here when the check finishes";
+    // The disabled reason is visible text, not title-only hover: a keyboard/SR user
+    // landing on the disabled select hears why via this note, and sighted users see it
+    // (WCAG 3.3.1/4.1.2). `status` already announces the scan; this names the filter.
+    filters.setAttribute("aria-describedby", "worker-paths-checking");
+    const checking = el("p", { className: "hint", id: "worker-paths-checking" }, "Checking workers — paths appear here when the check finishes");
     filters.append(new Option("Checking workers", ""));
     filters.onchange = () => {
       filterWorkers();
@@ -390,6 +394,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     };
     tools.prepend(filters);
     tools.after(none);
+    none.after(checking);
   }
   const sortable: (Metric | "progress")[] = [...focus.metrics];
   if (profile === "blender") sortable.unshift("progress");
