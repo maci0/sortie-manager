@@ -667,8 +667,22 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       .replaceAll('href="./fonts/', 'href="/fonts/')
       .replaceAll('href="./b612-', 'href="/b612-');
     const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(altServed)?.[1];
+    // Mirror pageHtml's insertions: entry at high priority, the lanes chunk (the lazy
+    // import whose bytes carry the #map-view panel) beside it at low priority.
+    let lanesTag = "";
+    if (entryChunk) {
+      const entryB64 = altBuilt.assets[entryChunk];
+      const entryText = entryB64 ? Buffer.from(entryB64, "base64").toString("utf8") : "";
+      for (const lazy of new Set([...entryText.matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))) {
+        const lazyB64 = altBuilt.assets[lazy];
+        if (lazyB64 && Buffer.from(lazyB64, "base64").toString("utf8").includes("#map-view")) {
+          lanesTag = `<link rel="modulepreload" href="/${lazy}" fetchpriority="low">`;
+          break;
+        }
+      }
+    }
     const altNormalized = entryChunk
-      ? altServed.replace(/<script type="module"[^>]*>/, `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">$&`)
+      ? altServed.replace(/<script type="module"[^>]*>/, `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${lanesTag}$&`)
       : altServed;
     expect(altNormalized).toBe(pinned.html);
     // pinned.assets holds only chunks the served HTML references; buildPage

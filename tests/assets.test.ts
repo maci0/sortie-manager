@@ -231,7 +231,9 @@ test("bodyless api GETs carry no headers, so the meta preload is reused", async 
   expect(src).toContain('method === "DELETE"');
   const { buildPage } = await import("../src/page.ts");
   const built = await buildPage();
-  expect(built.html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="high">');
+  // Meta preloads low: boot's first paint waits only on the fleet poll, entry and CSS,
+  // so a high-priority meta fetch must not compete with them on a slow link.
+  expect(built.html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="low">');
 });
 
 test("the ETag follows the bytes, not the buffer: equal bytes in a fresh buffer keep the tag, different bytes never inherit it", async () => {

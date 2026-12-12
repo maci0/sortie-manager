@@ -693,9 +693,28 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // priority for the same fetch. Without it, discovery waits for the HTML parse to
       // reach the script tag (after CSS + font preloads). The hashed name comes from the
       // rewritten document itself, so it cannot drift from the served chunk.
+      // The lanes chunk (web/lanes.ts) modulepreloads at low priority beside it: drawTopology
+      // imports it on the first fleet paint, so without this the chunk is discovered only
+      // after the entry parses and the fleet answer lands, waterfalling the grouped-machines
+      // panel behind both (the topology canvas paints from the entry meanwhile). Low priority
+      // keeps its ~3 KB (zstd) off the entry/CSS critical path; the name is read from the
+      // built entry bytes, so it cannot drift from the served chunk.
       const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(pageHtmlCache)?.[1];
       if (entryChunk) {
-        const tag = `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">`;
+        // The entry lazy-imports lanes (`import("./chunk-….js")`) among many chunks, so pick
+        // it out of the built graph by the lanes panel markup it renders; a missing or
+        // renamed chunk simply skips the hint.
+        const entryText = new TextDecoder().decode(defined(built.assets.get(entryChunk)));
+        let lanesTag = "";
+        for (const lazy of new Set([...entryText.matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))) {
+          if (!built.assets.has(lazy)) continue;
+          const bytes = defined(built.assets.get(lazy));
+          if (new TextDecoder().decode(bytes).includes("#map-view")) {
+            lanesTag = `<link rel="modulepreload" href="/${lazy}" fetchpriority="low">`;
+            break;
+          }
+        }
+        const tag = `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${lanesTag}`;
         pageHtmlCache = pageHtmlCache.replace(/<script type="module"[^>]*>/, `${tag}$&`);
       }
       pageHtmlBytes = new TextEncoder().encode(pageHtmlCache);

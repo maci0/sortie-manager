@@ -1097,7 +1097,23 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   // parallel so boot's first await does not wait on the entry chunk (preload, not
   // prefetch: `as="fetch"` is only valid on preload).
   expect(html).toContain(`<link rel="modulepreload" href="/${entry}" fetchpriority="high">`);
-  expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="high">');
+  // The lanes chunk (grouped-machines panel) rides beside the entry at low priority:
+  // drawTopology lazy-imports it on the first fleet paint, so preloading it here removes
+  // that waterfall without competing with the entry/CSS critical path.
+  const dec = new TextDecoder();
+  const entryBytes = new Uint8Array(await (await fetch(`${base}/${entry}`, { headers: authed })).arrayBuffer());
+  const lazyNames = [...new Set([...dec.decode(entryBytes).matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))];
+  let lanesChunk: string | undefined;
+  for (const lazy of lazyNames) {
+    const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
+    if (body.includes("#map-view")) {
+      lanesChunk = lazy;
+      break;
+    }
+  }
+  if (!lanesChunk) throw new Error("document entry references no lanes chunk");
+  expect(html).toContain(`<link rel="modulepreload" href="/${lanesChunk}" fetchpriority="low">`);
+  expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="low">');
   // The first fleet poll preloads beside meta, so the list need not wait for the entry
   // chunk to parse before its request starts; boot reuses it as a bodyless GET.
   expect(html).toContain('<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">');
