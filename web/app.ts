@@ -1296,7 +1296,14 @@ function renderInfo(i: Info) {
       ({ distroIcon }) => {
         if (osCell.isConnected) osCell.prepend(distroIcon(os));
       },
-      () => {},
+      (e: unknown) => {
+        // A failed chunk must not silently lose the mark: name it beside the OS text.
+        console.warn("sortie-manager: distro marks failed to load", e);
+        if (osCell.isConnected && !osCell.querySelector(".distro-missing")) {
+          const missing = el("span", { className: "distro-missing" }, " (mark unavailable)");
+          osCell.append(missing);
+        }
+      },
     );
   }
 }

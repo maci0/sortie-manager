@@ -1149,20 +1149,48 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     if (dep === entry) continue;
     expect(html).toContain(`<link rel="modulepreload" href="/${dep}" fetchpriority="low">`);
   }
+  // The telemetry chunk (mountTelemetry) modulepreloads low beside the entry:
+  // it is lazy-imported on first pick, so without the hint it waterfalls behind
+  // entry parse + pick on the detail paint.
+  let telemetryChunk: string | undefined;
+  for (const lazy of lazyNames) {
+    const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
+    if (body.includes("TelemetryHistory") && body.includes("mountTelemetry")) {
+      telemetryChunk = lazy;
+      break;
+    }
+  }
+  if (!telemetryChunk) throw new Error("document entry references no telemetry chunk");
+  expect(html).toContain(`<link rel="modulepreload" href="/${telemetryChunk}" fetchpriority="low">`);
+  // GET JSON revalidates (private, no-cache + strong ETag -> 304), so the head's
+  // fetch preloads are reusable by boot's first fetch instead of discarded under
+  // no-store; POST replies keep no-store and never carry the revalidating ETag.
+  const meta1 = await fetch(`${base}/api/meta`, { headers: authed });
+  expect(meta1.headers.get("cache-control")).toBe("private, no-cache");
+  const metaEtag = defined(meta1.headers.get("etag"));
+  expect(metaEtag).toStartWith('"');
+  await meta1.text();
+  const meta2 = await fetch(`${base}/api/meta`, { headers: { ...authed, "if-none-match": metaEtag } });
+  expect(meta2.status).toBe(304);
+  expect(meta2.headers.get("etag")).toBe(metaEtag);
+  const perfPost = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ttfb: 1, domContentLoaded: 2, load: 3, type: "http" }) });
+  expect(perfPost.status).toBe(200);
+  expect(perfPost.headers.get("cache-control")).toBe("no-store");
+  expect(perfPost.headers.get("etag")).toBeNull();
+  await perfPost.text();
   expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="low">');
   // The first fleet poll preloads beside meta, so the list need not wait for the entry
   // chunk to parse before its request starts; boot reuses it as a bodyless GET.
   expect(html).toContain('<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">');
   expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
   const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => defined(m[1]));
-  expect(preloadFonts.length).toBe(3);
-  // Only the above-fold 400 face preloads at high priority (stated explicitly, so
-  // the split survives UA changes to the font-preload default): the 700 and mono
-  // faces are headings/numbers, so they preload low and cannot crowd out the entry on a
-  // slow link. Pins the fetchpriority split in web/index.html.
+  // Only the above-fold 400 face preloads: the 700 and mono faces are headings/
+  // numbers the CSS requests at paint (font-display:swap), so preloading them
+  // (32.3 KB) only competed with entry/CSS/fleet poll on a slow link for no gain.
+  expect(preloadFonts.length).toBe(1);
   expect(html).toContain('<link rel="preload" href="/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">');
-  expect(html).toContain('<link rel="preload" href="/fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">');
-  expect(html).toContain('<link rel="preload" href="/fonts/b612-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">');
+  expect(html).not.toContain('<link rel="preload" href="/fonts/b612-latin-700-normal.woff2"');
+  expect(html).not.toContain('<link rel="preload" href="/fonts/b612-mono-latin-400-normal.woff2"');
   for (const f of preloadFonts) {
     expect(f).toMatch(/^\/fonts\/b612-(?:mono-)?latin-(?:400|700)-normal\.woff2$/);
     const fr = await fetch(`${base}${f}`, { headers: authed });

@@ -216,10 +216,14 @@ test("first-load bytes stay inside the wire budget", async () => {
     expect(entryText).not.toContain(markup);
     expect(lazy.some((chunk) => chunk.includes(markup)), `lazy markup for #${id}`).toBe(true);
   }
-  // Three latin woff2 faces, font-display:swap (from @fontsource), so none gates paint.
+  // Three latin woff2 faces exist on disk, font-display:swap, so none gates paint;
+  // only the 400 face preloads (700/mono ride the CSS at paint).
   let fontBytes = 0;
   for (const f of built.fonts.values()) fontBytes += f.byteLength;
   expect(fontBytes).toBeLessThan(60_000);
+  expect(built.fonts.has("b612-latin-400-normal.woff2")).toBe(true);
+  expect(built.html).not.toContain("b612-latin-700-normal.woff2");
+  expect(built.html).not.toContain("b612-mono-latin-400-normal.woff2");
   // The document itself carries the critical-path hints: entry modulepreload is
   // inserted by src/server.ts at serve time, so pin the source-side facts here.
   expect(built.html).not.toContain("biome-ignore");
@@ -234,6 +238,14 @@ test("first-load bytes stay inside the wire budget", async () => {
 // download and the preload pure waste. Pin the shape in the entry source: bodyless GETs
 // send no headers, while body/mutating requests still default to the JSON content type
 // the routes expect.
+test("a failed distro chunk names the missing mark instead of losing it silently", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
+  expect(src).toContain("distro marks failed to load");
+  expect(src).toContain("distro-missing");
+  expect(src).toContain("mark unavailable");
+});
+
 test("bodyless api GETs carry no headers, so the meta preload is reused", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");

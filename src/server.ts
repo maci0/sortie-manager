@@ -8,7 +8,7 @@ import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { assetResponse as assetResponseBase, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
+import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
 import { BIND_HOST, childEnv, ConfigError, loadConfig, sessionEnv, type Config } from "./config.ts";
 import { monoClock, wallClock } from "./clock.ts";
@@ -261,11 +261,26 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // allowlists below) are re-scoped to the bound port after the listen call, or every
   // request bearing the real port's Host would 421.
   let secHeaders = securityHeaders(cfg.port);
-  const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
-  const fromSortie = (r: SortieResult): Response => {
+  const json = (body: unknown, status = 200, req?: Request): Response => {
+    // GET replies must revalidate before reuse (private, no-cache + strong ETag), so the
+    // head's fetch preloads (/api/meta, /api/sessions) can be reused by boot's first fetch
+    // instead of discarded under no-store. Non-GET replies keep no-store: a POST result
+    // must never be served from cache. The ETag covers the identity body; a status-200
+    // whose If-None-Match matches answers 304 (empty body, ETag + Cache-Control kept).
+    if (req && req.method === "GET" && status === 200) {
+      const bytes = new TextEncoder().encode(JSON.stringify(body));
+      const etag = `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
+      const headers = new Headers({ "cache-control": "private, no-cache", etag, ...secHeaders });
+      if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
+      headers.set("content-type", "application/json");
+      return new Response(bytes as BodyInit, { status, headers });
+    }
+    return Response.json(body, { status, headers: { "cache-control": "no-store", ...secHeaders } });
+  };
+  const fromSortie = (r: SortieResult, req?: Request): Response => {
     // Success data is displayed remote text too (ls/status/pull/rm/prune/doctor): redactDeep
     // cleans every string so a credential sortie printed cannot ride to the browser verbatim.
-    if (r.ok) return json(redactDeep(r.data));
+    if (r.ok) return json(redactDeep(r.data), 200, req);
     // usage errors are the caller's fault; everything else is sortie or the machine failing.
     // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
     // other displayed remote tail (probes, components), keeping the error shape unchanged.
@@ -287,7 +302,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // small errors stay identity: their bodies are tiny and already acted on. Vary rides
   // only when an encoding was actually applied.
   const compressJson = async (req: Request, res: Response, rid?: string): Promise<Response> => {
-    if (req.method !== "GET") return res;
+    if (req.method !== "GET" || res.status === 304) return res;
     try {
       const bytes = new Uint8Array(await res.clone().arrayBuffer());
       const { body, encoding } = await negotiateJson(req, bytes);
@@ -797,6 +812,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const preloadLow = (name: string): string => `<link rel="modulepreload" href="/${name}" fetchpriority="low">`;
         let hints = "";
         for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hints += preloadLow(lazy);
+        // The telemetry chunk (web/telemetry.ts, is mountTelemetry) is lazy-imported
+        // on first pick: modulepreload it low beside the entry (3.8 KB, ~1.4 KB br).
+        for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hints += preloadLow(lazy);
         for (const [lazy, text] of lazyTexts) {
           if (!text.includes("Needs attention")) continue;
           hints += preloadLow(lazy);
@@ -878,25 +896,25 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (p[0] === "sessions" && p.length >= 2 && !SESSION_ID.test(id)) return bad("invalid session id");
     if (m === "GET" && route === "logs") {
       const query = logQuery(url.searchParams);
-      return query ? json({ items: logSearch.search(query) }) : bad("invalid log search filters");
+      return query ? json({ items: logSearch.search(query) }, 200, req) : bad("invalid log search filters");
     }
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "timeline") {
       const result = await sortieJSON(cfg, ["history", id], undefined, { logFailure: true });
-      if (!result.ok) return fromSortie(result);
+      if (!result.ok) return fromSortie(result, req);
       const items = timelineItems(result.data, id);
-      return items ? json({ items }) : bad("invalid sortie history response", 502);
+      return items ? json({ items }, 200, req) : bad("invalid sortie history response", 502);
     }
     if (m === "GET" && route === "history" && history) {
       const query = parseHistoryQuery(url.searchParams);
       if (!query) return bad("invalid history filters");
-      try { return json(history.read(query, ts())); }
+      try { return json(history.read(query, ts()), 200, req); }
       catch (error) {
         logLine("warn", "telemetry history read failed", { rid, ...errFields(error) }, undefined, ts);
         return json({ error: { kind: "history", message: "Telemetry history is unavailable" } }, 503);
       }
     }
     if (m === "GET" && route === "meta") {
-      return json({ ...schema, ...(cfg.launchLimits ? { launchLimits: cfg.launchLimits } : {}), ...(history ? { metricHistory: true } : {}), ...(cfg.nomad ? { nomadJobs: cfg.nomad.jobs.map(j => j.ID) } : {}), intervalS: cfg.intervalS });
+      return json({ ...schema, ...(cfg.launchLimits ? { launchLimits: cfg.launchLimits } : {}), ...(history ? { metricHistory: true } : {}), ...(cfg.nomad ? { nomadJobs: cfg.nomad.jobs.map(j => j.ID) } : {}), intervalS: cfg.intervalS }, 200, req);
     }
     if (route === "nomad" && cfg.nomad && (m === "POST" || m === "GET")) {
       const input = m === "POST" ? await body(req) as { job?: unknown; action?: unknown } | null : null;
@@ -938,7 +956,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
         }
         const result = await nomad(cfg.nomad, job, target ?? action, sessions);
-        return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, 200);
+        return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, 200, m === "GET" ? req : undefined);
       } catch (e) {
         if (e instanceof ManagedNomadStart) {
           logLine("warn", "managed nomad start failed", { rid, job: job.ID, action: action ?? null, cmd: "nomad start", kind: e.result.kind, exitCode: e.result.exitCode, error: tailChars(e.result.message, 1000) || null }, undefined, ts);
@@ -973,8 +991,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       logLine("debug", "perf sample", { rid, ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData }, undefined, ts);
       return json({ ok: true });
     }
-    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached());
-    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true }));
+    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached(), req);
+    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true }), req);
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
       const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", true, input));
       if ("error" in result) return bad(result.error, result.status);
@@ -983,7 +1001,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           ...secHeaders, "cache-control": "no-store", "content-type": "application/octet-stream", "content-disposition": "attachment",
         } });
       }
-      return json(result);
+      return json(result, 200, req);
     }
     if (p.length === 3 && p[0] === "sessions" && p[2] === "paseo") {
       if (m === "DELETE") {
@@ -1018,7 +1036,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             logLine("warn", "paseo agents unparseable", { rid, id, exitCode: result.code,
               stdoutTail: tailChars(out.slice(split), 500) || null }, undefined, ts);
           }
-          return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id), agents });
+          return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id), agents }, 200, req);
         }
         if (session.machine !== "running") return bad("A running Paseo session is required", 409);
         const local = (await body(req) as { localPort?: unknown } | null)?.localPort;
@@ -1034,10 +1052,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
       const profile = url.searchParams.get("profile") ?? "";
       const script = probeScript(profile, id);
-      if (script === null) return json({ cards: [] });
+      if (script === null) return json({ cards: [] }, 200, req);
       const { out, err, code } = await profileProbe(id, script);
       if (code !== 0 && !out.includes("@@end")) return json({ error: { kind: "remote", message: redact(tailChars(err.trim(), 500)) || `probe exited ${code}` } }, 502);
-      return json({ cards: parseProbe(profile, out) });
+      return json({ cards: parseProbe(profile, out) }, 200, req);
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
       // Overlapping pulls of one machine (double-click, lost response retried) run once:
@@ -1190,7 +1208,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // A sum of finite rates can still overflow to Infinity, which JSON renders as null (no rate); clamp like gauntlet.ts.
       const live = liveSum !== null && Number.isFinite(liveSum) ? liveSum : liveSum !== null ? Number.MAX_SAFE_INTEGER : null;
       const traces = agentTraces.summary(ids, now());
-      return json({ machines, traces, fleet: { ...aggregate(runs.filter((r): r is RunStats => !("error" in r))), live } });
+      return json({ machines, traces, fleet: { ...aggregate(runs.filter((r): r is RunStats => !("error" in r))), live } }, 200, req);
     }
     if (m === "GET" && route === "doctor") {
       const args = ["doctor"];
@@ -1252,7 +1270,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       return fromSortie(r);
     }
-    if (route === "provisioning" && m === "GET") return json({ jobs: provisioning.list() });
+    if (route === "provisioning" && m === "GET") return json({ jobs: provisioning.list() }, 200, req);
     if (p[0] === "provisioning" && p.length === 2 && m === "DELETE") {
       return provisioning.cancel(id) ? json({ id }) : bad("provisioning job not found", 404);
     }
@@ -1280,7 +1298,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return json({ results: await job.done });
     }
     if (p[0] === "profiles") {
-      if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir, ts) });
+      if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir, ts) }, 200, req);
       const name = p[1] ?? "";
       if (m === "PUT" && p.length === 2) return json(await saveProfile(cfg.profilesDir, name, ((await body(req)) as { script?: unknown }).script, cfg.tmpName, ts));
       if (m === "DELETE" && p.length === 2) {

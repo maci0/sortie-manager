@@ -135,7 +135,7 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
  * never a comma, so splitting the list on commas cannot split one of ours; a
  * client tag holding a comma merely never equals ours.
  */
-function ifNoneMatchHits(header: string | null, etag: string): boolean {
+export function ifNoneMatchHits(header: string | null, etag: string): boolean {
   if (header === null) return false;
   for (const part of header.split(",")) {
     const tag = part.trim();

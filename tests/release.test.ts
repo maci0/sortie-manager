@@ -1009,6 +1009,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       }
       const preloadLow = (name: string): string => `<link rel="modulepreload" href="/${name}" fetchpriority="low">`;
       for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hints += preloadLow(lazy);
+      for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hints += preloadLow(lazy);
       for (const [lazy, text] of lazyTexts) {
         if (!text.includes("Needs attention")) continue;
         hints += preloadLow(lazy);

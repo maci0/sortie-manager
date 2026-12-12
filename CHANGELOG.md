@@ -182,6 +182,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] CI cache key hashes `.bun-version` beside `bun.lock` (a Bun bump changes cache layout while the lockfile may not), every CI step carries a timeout so a wedged step names itself, the shell-script list is one `SHELL_SCRIPTS` entry shared by `make shellcheck` and `bun run check`, `make test-one FILE=tests/browser/run.py` points at `make test-browser`, and the browser harness names the fix for a missing `PATH` or an uninstalled bundled Chromium.
 - Log the cause behind Nomad HTTP and oversized-reply failures, invalid artifact probe replies, and a live terminal pipe read, and keep a failed Paseo status refresh and failed resource samples visible instead of falling back silently.
 
+- First-paint wire trimmed: GET API 200 replies revalidate (private/no-cache plus strong ETag, 304 on match; non-GET and errors keep no-store) so the head meta/sessions fetch preloads are reusable by the first fetch instead of discarded; the B612 700 and B612 Mono preloads (32,292 B) drop, only the 400 face preloads and the rest ride the CSS at paint with font-display swap; the telemetry chunk (3,756 B) modulepreloads low beside the entry instead of waterfalling behind entry parse and first pick; and a failed distro-mark chunk now names the missing mark beside the OS text instead of losing it silently.
 ### Breaking changes
 
 - **Breaking: spawn errors no longer name the configured sortie path, and
