@@ -63,10 +63,10 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
 function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
   if (path === undefined) return undefined;
   if (!isAbsolute(path)) throw new LaunchError(`${name} must be an absolute path`);
-  // Filesystems store one normalization form (APFS may report NFD while the dir on disk is NFC,
-  // and vice versa): try the value as given, then both NFC and NFD, and return the form that
-  // exists so the cwd handed to spawn is the path the OS can open. statSync is byte-exact on
-  // Linux and APFS is NFD-storing, so an NFC input for an NFD-on-disk dir only opens via NFD.
+  // Linux lookups are byte-exact, so an NFD input for an NFC-on-disk dir (or the reverse) only
+  // opens in the stored form: try the value as given, then NFC, then NFD, and return the first
+  // that exists so the cwd handed to spawn opens. APFS lookups ignore normalization, so there
+  // the input spelling opens as given.
   let denied: unknown;
   for (const candidate of [path, path.normalize("NFC"), path.normalize("NFD")]) {
     let st;

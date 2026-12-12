@@ -150,27 +150,31 @@ test("parseSchema fails loudly without a launch command or its enums", () => {
   expect(() => parseSchema({ version: "1", commands: [{ name: "up", args: [profile] }] })).toThrow("up has no --backend enum");
 });
 
-test("an NFD-spelled existing directory (macOS form) resolves to the on-disk NFC path", async () => {
-  const { mkdtempSync } = await import("node:fs");
+test("an NFD-spelled existing directory (macOS form) resolves to an openable spelling", async () => {
+  const { mkdtempSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join, resolve } = await import("node:path");
-  const nfc = mkdtempSync(join(resolve(tmpdir()), "caf\u00e9-")); // created from the NFD spelling on disk as NFC bytes on Linux
+  const nfc = mkdtempSync(join(resolve(tmpdir()), "café-"));
   const nfd = nfc.normalize("NFD");
   expect(nfd).not.toBe(nfc);
+  // A byte-exact filesystem (Linux) opens only the stored NFC bytes; a
+  // normalization-insensitive one (APFS) opens the NFD spelling as given.
+  const insensitive = existsSync(nfd);
   const { cwd } = launchArgv({ dir: nfd, profile: "shell" }, runSchema);
-  expect(cwd).toBe(nfd.normalize("NFC"));
+  expect(cwd).toBe(insensitive ? nfd : nfc);
 });
 
-test("an NFC-spelled dir for an NFD-on-disk directory resolves to the NFD form", async () => {
-  const { mkdirSync, readdirSync, mkdtempSync } = await import("node:fs");
+test("an NFC-spelled dir for an NFD-on-disk directory resolves to an openable spelling", async () => {
+  const { mkdirSync, readdirSync, mkdtempSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join, resolve } = await import("node:path");
   const base = mkdtempSync(join(resolve(tmpdir()), "nfd-disk-"));
-  const onDisk = join(base.normalize("NFD"), "sub-cafe\u0301"); // NFD bytes on disk, as APFS stores them
+  const onDisk = join(base.normalize("NFD"), "sub-café"); // NFD bytes on disk
   mkdirSync(onDisk, { recursive: true });
   expect(readdirSync(base)).toEqual([onDisk.slice(base.length + 1)]);
   const nfc = onDisk.normalize("NFC");
   expect(nfc).not.toBe(onDisk);
+  const insensitive = existsSync(nfc);
   const { cwd } = launchArgv({ dir: nfc, profile: "shell" }, runSchema);
-  expect(cwd).toBe(onDisk);
+  expect(cwd).toBe(insensitive ? nfc : onDisk);
 });

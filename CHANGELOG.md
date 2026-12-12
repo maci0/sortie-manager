@@ -16,6 +16,8 @@ release commit (a test fails when they drift). Every commit that changes
 `src/` or `web/` must also change this file in the same commit (enforced by
 `tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
 
+- [Internal] macOS CI coverage: the launch-dir normalization tests now expect the input spelling on normalization-insensitive filesystems (APFS) and the stored spelling on byte-exact ones (Linux); the `src/launch.ts` comment no longer calls APFS NFD-storing. No behavior change.
+
 ### Fixed
 
 - Desktop connect no longer forks `tr` once per remote process to find the VNC port (`src/desktop.ts` `DESKTOP_SCRIPT`): a single `grep -l -e -rfbport` picks the candidate `/proc/*/cmdline` files first, cutting discovery from ~2 s to ~0.03 s on a host with ~1,450 processes. Remote machines now need `grep` for port discovery (without it the port falls back to 5901, as before when `tr` was missing).
