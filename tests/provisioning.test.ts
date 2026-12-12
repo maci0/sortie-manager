@@ -122,3 +122,30 @@ test("a thrown provisioning worker error keeps its cause in the copy message and
     queue.stop();
   }
 });
+
+test("injected clock and job-id source replay job lists byte-for-byte and expire retention on simulated time", async () => {
+  // Same seed, twice: the listed job ids and the retention sweep must not depend on real
+  // `performance.now()`/`crypto.randomUUID()` (DST: one seed replays the whole run).
+  async function runOnce() {
+    let t = 0;
+    let n = 0;
+    const queue = new Provisioning(1, undefined, () => t, () => `job-${++n}`);
+    const job = queue.submit("spec", "key-1", 1, async () => ({ ok: true as const, data: { id: "20261212-140000" } }));
+    if (job.kind !== "ok") throw new Error(job.kind);
+    expect(job.id).toBe("job-1");
+    const listed = JSON.stringify(queue.list());
+    await job.done;
+    // Still inside RETAIN_MS on the simulated clock: the same submit replays.
+    t = 29 * 60_000;
+    expect(queue.submit("spec", "key-1", 1, async () => ({ ok: true as const, data: {} }))).toMatchObject({ kind: "ok", id: "job-1", replay: true });
+    // Past RETAIN_MS: the settled job is swept and a fresh job takes the next id.
+    t = 31 * 60_000;
+    const fresh = queue.submit("spec", "key-1", 1, async () => ({ ok: true as const, data: { id: "20261212-140001" } }));
+    if (fresh.kind !== "ok") throw new Error(fresh.kind);
+    expect(fresh.id).toBe("job-2");
+    await fresh.done;
+    queue.stop();
+    return listed;
+  }
+  expect(await runOnce()).toBe(await runOnce());
+});

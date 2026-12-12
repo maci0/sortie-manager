@@ -280,7 +280,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let history: MetricHistory | undefined;
   let nextHistoryError = 0;
   const historySubscriber = {};
-  const provisioning = new Provisioning();
+  const provisioning = new Provisioning(4, undefined, now, cfg.jobId);
   const launchBudget = new LocalLaunchBudget();
   const reserveLaunch = async (count: number) => {
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };

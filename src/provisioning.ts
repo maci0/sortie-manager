@@ -34,16 +34,23 @@ export class Provisioning {
   private readonly controller = new AbortController();
   private readonly parallel: number;
   private readonly waitMs: number;
+  private readonly now: () => number;
+  private readonly mintId: () => string;
   private active = 0;
 
-  constructor(parallel = 4, waitMs: number = WAIT_MS) {
+  // `now`/`mintId` are the injectable seams (mirroring `Config.now`/`Config.jobId`): production
+  // defaults keep real monotonic time and crypto UUIDs; a test or simulation passes its clock
+  // and a counter so retention expiry and listed job ids replay byte-for-byte. Neither is a credential.
+  constructor(parallel = 4, waitMs: number = WAIT_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID()) {
     this.parallel = parallel;
     this.waitMs = waitMs;
+    this.now = now;
+    this.mintId = mintId;
   }
 
   submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true } | { kind: "full" | "mismatch" | "budget" } {
     for (const [id, j] of this.jobs) {
-      if (j.settled !== undefined && performance.now() - j.settled >= RETAIN_MS) this.jobs.delete(id);
+      if (j.settled !== undefined && this.now() - j.settled >= RETAIN_MS) this.jobs.delete(id);
       else if (key ? j.key === key : !j.key && j.hash === hash && j.settled === undefined) {
         return j.hash === hash ? { kind: "ok", id, done: j.done, replay: true } : { kind: "mismatch" };
       }
@@ -51,7 +58,7 @@ export class Provisioning {
     if (!admitted) return { kind: "budget" };
     if (!Number.isInteger(count) || count < 1 || count > 20 || this.controller.signal.aborted || this.jobs.size >= MAX_JOBS ||
       this.list().reduce((total, j) => total + j.copies.filter((c) => c.state === "queued").length, 0) + count > 80) return { kind: "full" };
-    const id = crypto.randomUUID();
+    const id = this.mintId();
     const { promise: done, resolve } = Promise.withResolvers<SortieResult[]>();
     const job: Job = { id, ...(key ? { key } : {}), hash, copies: Array.from({ length: count }, () => ({ state: "queued" })), run, done, resolve };
     this.jobs.set(id, job);
@@ -102,7 +109,7 @@ export class Provisioning {
   private settle(job: Job): void {
     if (!job.copies.some((copy) => copy.state === "queued")) clearTimeout(job.timer);
     if (job.settled !== undefined || job.copies.some((copy) => !copy.result)) return;
-    job.settled = performance.now();
+    job.settled = this.now();
     delete job.run;
     job.resolve(job.copies.map((copy) => defined(copy.result)));
   }

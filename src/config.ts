@@ -46,6 +46,8 @@ export type Config = {
   requestId?: () => string;
   /** Profile-save temp-name source (`src/profiles.ts`): production `pid-<uuid>` by default; a test or simulation passes a counter so a replay names the same tmp path. Never a credential. */
   tmpName?: () => string;
+  /** Provisioning job-id source (`src/provisioning.ts`): production crypto UUIDs by default; a test or simulation passes a counter so a replay lists the same job ids. Never a credential. */
+  jobId?: () => string;
   /** Custom profile script directory. */
   profilesDir: string;
   nomad?: Nomad;
