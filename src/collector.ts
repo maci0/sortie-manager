@@ -6,7 +6,7 @@ import { defined } from "../defined.ts";
  */
 import type { Subprocess } from "bun";
 import { wallClock } from "./clock.ts";
-import { childEnv, type Config } from "./config.ts";
+import { childEnv } from "./childenv.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
@@ -16,6 +16,9 @@ import { lastLines, tailChars } from "./text.ts";
 
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. */
 export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch" };
+
+/** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
+export type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined };
 
 const STATS_RETRY_MS = 5_000;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
@@ -29,7 +32,7 @@ const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
 export function stallMsFor(intervalS: number): number {
   return Math.max(60_000, 2 * intervalS * 1000 + 30_000);
 }
-/** Test seam only (see Config.stallMs): production always uses stallMsFor(cfg.intervalS). */
+/** Test seam only (see `CollectorConfig.stallMs`): production always uses stallMsFor(cfg.intervalS). */
 export const STALL_TEST_MS = 250;
 
 
@@ -64,7 +67,7 @@ export class Collector {
   private slots = 0;
   /** Fired on the 0→1 slot transition (`takeSlot`), the mirror of `onRelease`: a collector revived after `stop()` re-claims its server slot there instead of leaking the count `stop()` released. */
   private readonly onClaim: (() => void) | null;
-  private readonly cfg: Config;
+  private readonly cfg: CollectorConfig;
   private readonly onRelease: ((c: Collector) => void) | null;
   // Declared here, not as a parameter property: parameter properties are not erasable
   // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.
@@ -73,7 +76,7 @@ export class Collector {
   readonly id: string;
 
   constructor(
-    cfg: Config,
+    cfg: CollectorConfig,
     id: string,
     onRelease?: (c: Collector) => void,
     metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void },

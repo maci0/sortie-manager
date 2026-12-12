@@ -3,7 +3,7 @@ import type { Subprocess } from "bun";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID, requireSessionId } from "./session.ts";
-import { childEnv } from "./config.ts";
+import { childEnv } from "./childenv.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 
 export function paseoProbe(id: string, agents = false): string {

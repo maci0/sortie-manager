@@ -128,7 +128,7 @@ test("an expired provisioning process returns a timeout", async () => {
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, '#!/bin/sh\nexec sleep 45\n', { mode: 0o700 });
   try {
-    const result = await launchCopy({ port: 0, sortie, intervalS: 2, profilesDir: dir }, ["run", "shell"], dir, 0, {
+    const result = await launchCopy({ sortie }, ["run", "shell"], dir, 0, {
       signal: new AbortController().signal, timeoutMs: 25,
     });
     expect(result).toMatchObject({ ok: false, message: expect.stringContaining("timed out after 25 ms") });
@@ -141,7 +141,7 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
   const dir = mkdtempSync(join(tmpdir(), "sortie-provision-"));
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, '#!/bin/sh\nexec sleep 45\n', { mode: 0o700 });
-  const cfg = { ...loadConfig({}), port: 0, profilesDir: dir, sortie };
+  const cfg = { ...loadConfig({}), port: 0, sortie };
   const server = startServer(cfg, { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
   const origin = `http://127.0.0.1:${server.port}`;
   const url = `${origin}/api/provisioning`;

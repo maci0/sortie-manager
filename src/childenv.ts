@@ -1,0 +1,55 @@
+/**
+ * Spawn-env strippers, as a leaf: `childEnv` (non-terminal children) and
+ * `sessionEnv` (terminals, same strip plus `TERM` pin), so low-level spawners
+ * (`sortie.ts`, `collector.ts`, `paseo.ts`, `server.ts`) never value-import
+ * `config.ts` — and its `bun:sqlite` history / Nomad load chain — just to
+ * scrub a child env. `config.ts` re-exports both for existing importers.
+ */
+
+/**
+ * One fold for every env-name comparison: NFC, surrounding whitespace (a padded
+ * `" SORTIE_MANAGER_PORT"` sorts before `SORTIE_MANAGER_` in an env dump and
+ * matched no branch), the Turkish dotted capital İ (U+0130, and its NFC
+ * composition from I + U+0307) and dotless ı mapped to I (`toUpperCase()`
+ * leaves İ as itself), then uppercase. Used by the unknown-key check in
+ * `loadConfig` and by the spawn-env strips, so a spelling one rejects the
+ * other also strips.
+ */
+export function foldedKey(k: string): string {
+  return k.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
+}
+
+/**
+ * Inherited env for non-interactive sortie children (`sortieJSON`, `sshProbe`, the
+ * collector, Paseo forwards, desktop): the operator's environment minus every
+ * `SORTIE_MANAGER_*` setting (folded spellings included) and `XDG_CONFIG_HOME`. The
+ * OTLP bearer must never reach those children — a remote workload can read its own
+ * `/proc/<pid>/environ`, and a local `sortie` shim can too — and deleting the one
+ * exact spelling from the parent env left every case/Turkish/padded variant behind.
+ * `TERM` is untouched here: only terminals pin it (`sessionEnv`).
+ * Spellings `loadConfig` rejects (case variants, Turkish İ, padded names) never take
+ * effect, but a child reads `env` literally: strip by the same folded/trimmed key,
+ * not only the exact prefix, or a lowercase `sortie_manager_port` would ride along.
+ */
+export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) continue;
+    const folded = foldedKey(k);
+    if (folded === "XDG_CONFIG_HOME" || folded.startsWith("SORTIE_MANAGER_")) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Strip all SORTIE_MANAGER_* settings from terminal sortie children, including future
+ * loadConfig additions. Never set the session token. Local shells (env/printenv) and remote
+ * workloads (environment or /proc/<pid>/environ) must never read this fleet-wide credential.
+ * Strip XDG_CONFIG_HOME too. It only relocates manager profiles.
+ */
+export function sessionEnv(env: Record<string, string | undefined>): Record<string, string> {
+  // Same folded/trimmed strip as `childEnv` (a terminal child reads `env` literally, so a
+  // lowercase `sortie_manager_port` must not ride in), plus the pinned TERM only terminals get.
+  return { ...childEnv(env), TERM: "xterm-256color" };
+}

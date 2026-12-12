@@ -132,7 +132,7 @@ moving to a current release. There is no backport promise.
   `redactDeep`, applied in `src/server.ts`, `src/copies.ts`,
   `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`). Spawn-error tails to the page are bare (`cannot run sortie`, no configured path, no exception detail) on every spawn path (`sortieJSON`, `launchCopies`, `POST /api/launch`, terminal/launch sockets, `sshProbe` probe/gauntlet tails); the log keeps path and detail auth-free via `errFields`. Spawned children never inherit `SORTIE_MANAGER_*`:
   non-terminal spawns pass `childEnv` and terminals `sessionEnv` (folded
-  spellings included, `src/config.ts`), so the OTLP ingest bearer cannot
+  spellings included, `src/childenv.ts`), so the OTLP ingest bearer cannot
   reach a `sortie` shim or a remote `/proc/<pid>/environ`.
   Not redacted: telemetry top-process `comm` (`src/stats.ts`,
   15-char kernel name, low risk), and terminal output
@@ -140,7 +140,7 @@ moving to a current release. There is no backport promise.
   shape-based, never a guarantee against an unlisted spelling.
 - "No manager credential reaches a child env" — every non-terminal spawn
   (`sortieJSON`, `sshProbe`, collector, Paseo forwards, desktop) passes
-  `childEnv` and terminals pass `sessionEnv` (`src/config.ts`): both strip
+  `childEnv` and terminals pass `sessionEnv` (`src/childenv.ts`): both strip
   every folded `SORTIE_MANAGER_*` spelling (case variant, Turkish İ,
   padded name) plus `XDG_CONFIG_HOME`, terminals additionally pin `TERM`.
   The OTLP ingest bearer therefore never reaches a `sortie`/`ssh` child

@@ -83,7 +83,7 @@ test("Collector streams parsed info and metrics to subscribers and stops without
   );
   chmodSync(fake, 0o755);
   const sent: string[] = [];
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115");
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
@@ -122,7 +122,7 @@ test("Collector stops a stream whose only subscriber died on send", async () => 
     { mode: 0o755 },
   );
   chmodSync(fake, 0o755);
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115");
   c.subs.add({
     send: () => {
       throw new Error("dead socket");
@@ -156,7 +156,7 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
   let released = 0;
   let claimed = 0;
   const seen: unknown[] = [];
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", (col) => {
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115", (col) => {
     released++;
     seen.push(col);
   }, undefined, undefined, () => { claimed++; });
@@ -215,7 +215,7 @@ test("Collector kills a stream that stalls without samples and reports down", as
   writeFileSync(fake, "#!/bin/sh\necho banner-not-frames\nsleep 60\n", { mode: 0o755 });
   chmodSync(fake, 0o755);
   const sent: string[] = [];
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "", stallMs: STALL_TEST_MS }, "20261211-122115");
+  const c = new Collector({ sortie: fake, intervalS: 1, stallMs: STALL_TEST_MS }, "20261211-122115");
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
@@ -251,7 +251,7 @@ test("Collector clears replay state on down, so a re-subscribe in the retry wind
   );
   chmodSync(fake, 0o755);
   const sent: string[] = [];
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115");
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
@@ -275,7 +275,7 @@ test("Collector does not resurrect state from the next frame of a chunk whose se
   const fake = join(dir, "fake-sortie");
   writeFileSync(fake, `#!/bin/sh\ncat ${payload}\nsleep 60\n`, { mode: 0o755 });
   chmodSync(fake, 0o755);
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115");
   let closes = 0;
   c.subs.add({ send: () => { throw new Error("dead socket"); }, close: () => { closes++; } });
   try {
@@ -298,7 +298,7 @@ test("Collector does not resurrect state from the next frame of a chunk whose se
 
 test("Collector counts a spawn failure and a clean stop in the registry, without a live gauge leak", () => {
   const reg = new Registry();
-  const c = new Collector({ port: 0, sortie: "/nonexistent-sortie-collector", intervalS: 1, profilesDir: "" }, "20261211-122115", undefined, reg);
+  const c = new Collector({ sortie: "/nonexistent-sortie-collector", intervalS: 1 }, "20261211-122115", undefined, reg);
   c.subs.add({ send: () => {} });
   c.start();
   const lines: string[] = [];
@@ -315,7 +315,7 @@ test("Collector spawn failure counts without stealing another stream's live gaug
   // elsewhere and drive streams_live one low per failed spawn, clamped at zero.
   const reg = new Registry();
   reg.streamStart(); // a real stream elsewhere
-  const c = new Collector({ port: 0, sortie: "/nonexistent-sortie-collector", intervalS: 1, profilesDir: "" }, "20261211-122115", undefined, reg);
+  const c = new Collector({ sortie: "/nonexistent-sortie-collector", intervalS: 1 }, "20261211-122115", undefined, reg);
   c.subs.add({ send: () => {} });
   c.start();
   const lines: string[] = [];
@@ -337,7 +337,7 @@ test("Collector ends the live gauge on a clean stop, counted once as ended", asy
   writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
   chmodSync(fake, 0o755);
   const reg = new Registry();
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", undefined, reg);
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115", undefined, reg);
   c.subs.add({ send: () => {} });
   try {
     c.start();
@@ -372,7 +372,7 @@ test("repeat telemetry deaths log at debug after the first warn (flapping stream
   writeFileSync(fake, concatScript, { mode: 0o755 });
   chmodSync(fake, 0o755);
   const { lines: seen, restore: restoreStderr } = captureStderr();
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115");
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115");
   c.subs.add({ send: () => {} });
   try {
     c.start();
@@ -414,7 +414,7 @@ test("a stop+start restart counts the superseded stream as ended, not error", as
   writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
   chmodSync(fake, 0o755);
   const reg = new Registry();
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", undefined, reg);
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115", undefined, reg);
   c.subs.add({ send: () => {} });
   const live = () => {
     const lines: string[] = [];
@@ -444,7 +444,7 @@ test("a throwing history observer is logged and isolated: spawn retry and down s
   const sent: string[] = [];
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const c = new Collector(
-    { port: 0, sortie: "/nonexistent-sortie-observe", intervalS: 1, profilesDir: "" },
+    { sortie: "/nonexistent-sortie-observe", intervalS: 1 },
     "20261211-122115",
     undefined,
     undefined,
@@ -484,7 +484,7 @@ test("a stream whose exited promise rejects still runs the exit path: down, slot
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const sent: string[] = [];
   let released = 0;
-  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", () => { released++; });
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115", () => { released++; });
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();

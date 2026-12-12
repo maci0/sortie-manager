@@ -1,5 +1,5 @@
 import { monoClock, wallClock } from "./clock.ts";
-import { childEnv, type Config } from "./config.ts";
+import { childEnv } from "./childenv.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { logLine, type LogField } from "./log.ts";
 import { currentRegistry, currentRequestId } from "./requestctx.ts";
@@ -44,6 +44,9 @@ export function jsonDepth(v: unknown): number {
 type SortieOk = { ok: true; data: unknown };
 type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
 export type SortieResult = SortieOk | SortieErr;
+
+/** The slice of `Config` (`config.ts`) `sortieJSON` reads — sortie path plus the injected clocks — named structurally so this low-level spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). `clock.ts` already takes the same structural `{now?}`. */
+export type SortieConfig = { sortie: string; now?: (() => number) | undefined };
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {
@@ -98,7 +101,7 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
 }
 
 /** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
-export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean; signal?: AbortSignal; timeoutMs?: number; maxBytes?: number }): Promise<SortieResult> {
+export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string, opts?: { logFailure?: boolean; signal?: AbortSignal; timeoutMs?: number; maxBytes?: number }): Promise<SortieResult> {
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
   const started = now();

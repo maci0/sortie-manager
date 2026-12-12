@@ -10,7 +10,7 @@ const MAX_PRESETS = 200;
 
 export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & { keep: boolean; count?: number; attach?: boolean; ttlSeconds?: number };
 
-/** Workload lifetime cap, mirroring `MAX_TTL_SECONDS` in `src/launch-budget.ts` (web/ never imports src/). */
+/** Workload lifetime cap, mirroring `MAX_TTL_SECONDS` in `src/launchlimits.ts` (web/ never imports src/). */
 const MAX_PRESET_TTL_SECONDS = 2_592_000;
 
 function validTtl(ttl: unknown): ttl is number {

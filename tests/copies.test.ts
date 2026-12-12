@@ -58,7 +58,7 @@ test("copyCount takes only integers from 1 to 20", () => {
 });
 
 test("launchCopies enforces the copy-count rule itself, before any spawn", () => {
-  const cfg = { port: 0, sortie: "sortie", intervalS: 2, profilesDir: "" };
+  const cfg = { sortie: "sortie" };
   for (const bad of [0, 21, -1, 1.5, Number.NaN]) {
     expect(() => launchCopies(cfg, ["run", "shell"], ".", bad), String(bad)).toThrow("count must be an integer from 1 to 20");
   }
@@ -71,7 +71,7 @@ test("launchCopies passes --detach as the second argv element (after run/up) to 
   writeFileSync(log, "");
   const wrapper = join(dir, "fake-sortie");
   writeFileSync(wrapper, `#!/bin/sh\necho "$@" >> "${log}"\nexec "${join(import.meta.dir, "fixtures", "fake-sortie")}" "$@"\n`, { mode: 0o755 });
-  const cfg = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: "" };
+  const cfg = { sortie: wrapper };
   const results = await launchCopies(cfg, ["run", "--backend=ssh", "shell", "--labels", "a=b"], ".", 3);
   expect(results).toEqual(Array(3).fill({ ok: true, data: { id: "20261212-000000", cwd: "/fake-cwd", detached: true } }));
   const lines = readFileSync(log, "utf8").split("\n").filter(Boolean);
@@ -85,7 +85,7 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
   writeFileSync(failing, "#!/bin/sh\nprintf 'backend refused\\n' >&2\nexit 1\n", { mode: 0o755 });
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    const bad = await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
+    const bad = await launchCopies({ sortie: failing }, ["run", "shell"], ".", 2);
     expect(bad).toEqual([
       { ok: false, kind: "error", message: "backend refused", exitCode: 1 },
       { ok: false, kind: "error", message: "backend refused", exitCode: 1 },
@@ -99,12 +99,12 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
     expect(String(lines[0]?.error)).toContain("backend refused");
     // A frozen injected clock logs a 0 ms duration, not elapsed wall time.
     seen.length = 0;
-    await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "", now: () => 42 }, ["run", "shell"], ".", 1);
+    await launchCopies({ sortie: failing, now: () => 42 }, ["run", "shell"], ".", 1);
     const frozenLines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
     expect(frozenLines).toHaveLength(1);
     expect(frozenLines[0]?.durationMs).toBe(0);
     seen.length = 0;
-    const good = await launchCopies({ port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
+    const good = await launchCopies({ sortie: join(import.meta.dir, "fixtures", "fake-sortie") }, ["run", "shell"], ".", 2);
     expect(good).toHaveLength(2);
     expect(good.every((r) => r.ok)).toBe(true);
     const quiet = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
@@ -115,7 +115,7 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
 });
 
 test("a missing sortie binary is a per-call result, not a throw, so every copy still reports", async () => {
-  const cfg = { port: 0, sortie: "/nonexistent-sortie-manager", intervalS: 2, profilesDir: "" };
+  const cfg = { sortie: "/nonexistent-sortie-manager" };
   const one = await sortieJSON(cfg, ["ls"]);
   expect(one).toEqual({ ok: false, kind: "spawn", message: expect.stringContaining("/nonexistent-sortie-manager"), exitCode: -1 });
   const results = await launchCopies(cfg, ["run", "shell"], ".", 3);
@@ -183,7 +183,7 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
   writeFileSync(failing, "#!/bin/sh\nprintf 'backend refused\\n' >&2\nexit 1\n", { mode: 0o755 });
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    const results = await runInRequest("rid-copy-1", null, async () => launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2));
+    const results = await runInRequest("rid-copy-1", null, async () => launchCopies({ sortie: failing }, ["run", "shell"], ".", 2));
     expect(results).toEqual(Array(2).fill({ ok: false, kind: "error", message: "backend refused", exitCode: 1 }));
     const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
     expect(lines).toHaveLength(2);
@@ -194,7 +194,7 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
     // Counting comes from the ALS-bound registry, not a passed-in sink.
     const reg = new Registry();
     await runInRequest("rid-count", reg, async () => {
-      await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
+      await launchCopies({ sortie: failing }, ["run", "shell"], ".", 2);
     });
     enterRequest("", null);
     const mlines: string[] = [];
