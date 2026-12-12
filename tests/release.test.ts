@@ -374,6 +374,38 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(dep).not.toContain("package-ecosystem: npm");
 });
 
+// The SBOM scope must follow dev-only reachability, not direct
+// devDependencies alone: Biome/TypeScript platform binaries and
+// type-only transitives are reachable only through dev tooling, so
+// an unscoped entry reads as a required runtime dependency to every
+// scanner and inflates the production inventory. Run the generator
+// to a temp file and pin the partition: production packages carry
+// no scope, every dev-reached package is `development`.
+test("sbom scopes dev-reached transitives as development, production unscoped", () => {
+  const out = join(tmpdir(), `sbom-scope-${process.pid}.json`);
+  try {
+    execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), out], { cwd: root, encoding: "utf8", timeout: 60_000 });
+    const sbom = JSON.parse(readFileSync(out, "utf8")) as {
+      components: { name: string; scope?: string }[];
+    };
+    const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    const byName = new Map(sbom.components.map((c) => [c.name, c.scope]));
+    for (const name of Object.keys(pkg.dependencies ?? {})) {
+      expect(byName.get(name), `${name} production scope`).toBeUndefined();
+    }
+    for (const name of Object.keys(pkg.devDependencies ?? {})) {
+      expect(byName.get(name), `${name} dev scope`).toBe("development");
+    }
+    // One representative transitive per dev-only family.
+    for (const name of ["@biomejs/cli-linux-x64", "@typescript/typescript-linux-x64", "bun-types", "undici-types", "@types/node"]) {
+      expect(byName.get(name), `${name} transitive dev scope`).toBe("development");
+    }
+    expect(byName.get("playwright"), "playwright scope").toBe("excluded");
+  } finally {
+    rmSync(out, { force: true });
+  }
+});
+
 test("changelog dependency claims match package.json", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const md = read("CHANGELOG.md");

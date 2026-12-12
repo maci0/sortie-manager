@@ -2,8 +2,10 @@
 /**
  * Emit a CycloneDX 1.6 SBOM from `bun.lock` (no network, no extra
  * tool). `make sbom` writes `sbom.cdx.json`; the output is untracked
- * so it cannot drift from the lockfile it was generated from. Direct
- * devDependencies carry the `development` scope; the PEP 723
+ * so it cannot drift from the lockfile it was generated from. A
+ * package reached only through devDependencies carries the
+ * `development` scope (its transitives included, so scanners do not
+ * treat dev-only platform binaries as required); the PEP 723
  * Playwright pin in `tests/browser/run.py` (never in `bun.lock`)
  * carries `excluded`. Aliased `@types/three` transitives record
  * their `@types/stats.js` target as a property.
@@ -103,6 +105,37 @@ interface Component {
 
 const components: Component[] = [];
 let pkgLines = 0;
+// Dev-only reachability over the locked dependency graph: seed with
+// the direct devDependencies and walk each locked package's declared
+// dependencies, so a transitive reachable only through dev tooling
+// (Biome/TypeScript platform binaries, type-only packages) still
+// carries the `development` scope instead of reading as required.
+// The graph comes from the `dependencies` each lock entry echoes;
+// an alias target keeps its own entry and scope.
+const devOnly = new Set<string>();
+{
+  const graph = new Map<string, string[]>();
+  for (const line of read("bun.lock").split("\n")) {
+    const gm = /^ {4}"([^"]+)": \[/.exec(line);
+    if (!gm) continue;
+    const depNames = [...line.matchAll(/"(?:optionalD|d)ependencies": \{([^}]*)\}/g)].flatMap((dm) =>
+      [...(dm[1] ?? "").matchAll(/"([^"]+)":/g)].map((nm) => nm[1] ?? "")
+    );
+    graph.set(gm[1] ?? "", depNames);
+  }
+  const queue = [...devDirect].filter((n) => graph.has(n));
+  const seen = new Set(queue);
+  while (queue.length) {
+    const cur = queue.pop() ?? "";
+    for (const next of graph.get(cur) ?? []) {
+      if (!seen.has(next) && graph.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  for (const name of seen) if (!Object.hasOwn(pkg.dependencies ?? {}, name)) devOnly.add(name);
+}
 for (const line of read("bun.lock").split("\n")) {
   // Count every package entry before the integrity shape is tested, so a
   // lockfile-format change that drops the sha512 shape fails here (naming
@@ -124,7 +157,7 @@ for (const line of read("bun.lock").split("\n")) {
     bomRef: purl(key, resolved.slice(at + 1)),
     hashes: [{ alg: "SHA-512", content: integrity.slice(7) }],
   };
-  if (devDirect.has(key)) c.scope = "development";
+  if (devOnly.has(key)) c.scope = "development";
   if (rName !== key) c.properties = [{ name: "aliased-to", value: rName }];
   components.push(c);
 }
