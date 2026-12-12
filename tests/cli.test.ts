@@ -1,9 +1,11 @@
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
-import { parseSchema } from "../src/sortie.ts";
+import { MetricHistory, historyConfig } from "../src/history.ts";
 import { parseCliArgs, readyFields } from "../src/server.ts";
+import { parseSchema } from "../src/sortie.ts";
 import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";
 
 const root = join(import.meta.dir, "..");
@@ -27,7 +29,7 @@ async function run(argv: string[], env: Record<string, string> = {}): Promise<Ru
 
 const bun = process.execPath;
 
-test("parseCliArgs: help/version are the only flags; anything else is a named usage error", () => {
+test("parseCliArgs: help/version and --backup-history are the only flags; anything else is a named usage error", () => {
   expect(parseCliArgs([])).toEqual({ kind: "run" });
   expect(parseCliArgs(["--help"])).toEqual({ kind: "help" });
   expect(parseCliArgs(["-h"])).toEqual({ kind: "help" });
@@ -36,6 +38,11 @@ test("parseCliArgs: help/version are the only flags; anything else is a named us
   expect(parseCliArgs(["serve"])).toEqual({ kind: "usage", arg: "serve" });
   expect(parseCliArgs(["--port=9999"])).toEqual({ kind: "usage", arg: "--port=9999" });
   expect(parseCliArgs(["--", "--help"])).toEqual({ kind: "usage", arg: "--" });
+  expect(parseCliArgs(["--backup-history", "/tmp/snapshot.db"])).toEqual({ kind: "backup-history", dest: "/tmp/snapshot.db" });
+  // Missing, relative, NUL-bearing, or followed-by-garbage destinations are usage errors, never a vague serve.
+  expect(parseCliArgs(["--backup-history"])).toEqual({ kind: "usage", arg: "--backup-history" });
+  expect(parseCliArgs(["--backup-history", "relative.db"])).toEqual({ kind: "usage", arg: "--backup-history" });
+  expect(parseCliArgs(["--backup-history", "/tmp/a.db", "extra"])).toEqual({ kind: "usage", arg: "--backup-history" });
 });
 
 test("readyFields logs every optional explicitly and never a secret value", () => {
@@ -159,4 +166,36 @@ test("demo-sortie and fake-sortie keep -o json success on stdout exit 0", async 
   expect(f.code).toBe(0);
   expect(f.err).toBe("");
   expect((JSON.parse(f.out) as { version?: string }).version).toBe("9.9.9");
+});
+
+test("server --backup-history writes a restorable snapshot without serving or spawning sortie", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-backup-cli-"));
+  try {
+    const dbPath = join(dir, "metrics.db");
+    const dest = join(dir, "snapshot.db");
+    const cfg = historyConfig(dbPath, undefined, undefined);
+    if (!cfg) throw new Error("history config missing");
+    const store = new MetricHistory(cfg, () => {});
+    store.close();
+    // Offline snapshot: a broken SORTIE (absent from PATH here) must not matter — no sortie spawn, no listener.
+    const env = { ...process.env, SORTIE_MANAGER_HISTORY: dbPath, SORTIE_MANAGER_SORTIE: join(dir, "no-such-sortie") };
+    const r = await run([bun, serverTs, "--backup-history", dest], env);
+    expect(r.code).toBe(0);
+    expect(r.out).toBe("");
+    expect(existsSync(dest)).toBe(true);
+    expect(statSync(dest).mode & 0o777).toBe(0o600);
+    const restored = new MetricHistory({ ...cfg, file: dest }, () => {});
+    try {
+      expect(restored.read({ ids: [], range: 3600000, field: "cpu", workload: null, alerts: false }, Date.now())).toMatchObject({ sessions: [] });
+    } finally { restored.close(); }
+    // Refuse-overwrite is the silent-failure guard a cron job alerts on: exit 1, named on stderr.
+    const again = await run([bun, serverTs, "--backup-history", dest], env);
+    expect(again.code).toBe(1);
+    expect(again.out).toBe("");
+    expect(again.err).toContain("history backup failed");
+    // Unconfigured history is a config error (exit 2), never a silent empty snapshot.
+    const unset = await run([bun, serverTs, "--backup-history", join(dir, "other.db")], { ...process.env, SORTIE_MANAGER_HISTORY: "" });
+    expect(unset.code).toBe(2);
+    expect(unset.err).toContain("SORTIE_MANAGER_HISTORY is not set");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

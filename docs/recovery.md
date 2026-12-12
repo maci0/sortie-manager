@@ -45,13 +45,16 @@ it loses the profiles used to launch new ones and the local history record.
    directory (`src/profiles.ts`), so a copied profile is never a torn write;
    still, prefer copying while the manager is idle.
 2. **History:** take a consistent snapshot with `MetricHistory.backup()`
-   (`src/history.ts`) rather than copying the live files — a copy of the
+   (`src/history.ts`) — from a cron job, the offline CLI
+   `SORTIE_MANAGER_HISTORY=/path/to/metrics.db bun src/server.ts --backup-history /path/to/snapshot.db`
+   (no sortie spawn, no listener; refuses to overwrite its destination and
+   exits 1 on failure, so a scheduler can alert on it) — rather than copying the live files — a copy of the
    `.db` without its `-wal` is a stale database, and a copy taken mid-write
    can be torn. The snapshot refuses to overwrite an existing destination
    and is written `0600`. If you must copy files instead, stop the manager
    first so SQLite checkpoints and removes the `-wal`, then copy the `.db`
    alone; copy the whole private directory (`-shm` included) only as a
-   cold-stop fallback.
+   cold-stop fallback. Snapshots are fsynced before the backup returns.
 3. **Alerts on missed backups:** none ships. A backup that silently stops is
    indistinguishable from no backup; alert on the copy's age or size in your
    scheduler, not on exit code alone. Verify by restoring (below) — a
@@ -62,7 +65,10 @@ it loses the profiles used to launch new ones and the local history record.
 1. **Profiles (bad delete, bad overwrite, disk loss):** stop nothing. For a
    bad delete, rename the newest `<profiles>/.trash/<name>.<stamp>.sh` back
    to `<profiles>/<name>.sh`; the profile lists again immediately and the
-   trash keeps the newest 32 copies per name. For disk loss, restore the
+   trash keeps the newest 32 copies per name. An overwrite preserves the
+   prior version the same way (the previous script is copied to `.trash/`
+   before the replacement renames in), so a bad edit restores identically:
+   rename the newest copy back over `<profiles>/<name>.sh`. For disk loss, restore the
    directory copy, after which the manager serves the restored scripts on
    the next `GET /api/profiles` — no restart needed.
 2. **History (corruption, bad deploy, disk loss):** stop the manager, move
@@ -89,11 +95,14 @@ it loses the profiles used to launch new ones and the local history record.
   under different credentials.
 - Logical corruption written steadily for hours (a bug writing bad samples
   or bad profiles): snapshots bound the loss to the snapshot interval;
-  there is no PITR. Deleted profiles retain 32 trash copies per name, which
-  is the only pre-delete snapshot the manager keeps.
+  there is no PITR. Deleted and overwritten profiles retain 32 trash copies
+  per name, which is the only pre-delete/pre-overwrite snapshot the manager
+  keeps; history samples have no in-place predecessor.
 - Remote-machine state: sortie sessions, their `~/.sortie/<id>/` trees and
   gauntlet journals are the machines' to back up, not this manager's.
 
-Restore proof: `tests/profiles.test.ts` (trash restore by rename) and
-`tests/history.test.ts` (`backup()` snapshot reopened and read) exercise
-both restores above on every run.
+Restore proof: `tests/profiles.test.ts` (trash restore by rename, for both
+delete and overwrite) and `tests/history.test.ts` (`backup()` snapshot
+reopened and read), plus `tests/cli.test.ts` (the `--backup-history`
+offline snapshot reopened and read, refuse-overwrite exit 1), exercise all
+three restores above on every run.

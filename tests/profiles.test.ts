@@ -51,7 +51,8 @@ test("concurrent saves of one profile all land intact with no tmp leftovers", as
   expect(saved).toHaveLength(20);
   // Exactly one intact body survives (last rename wins); every save resolves, no ENOENT from a shared tmp.
   expect(bodies).toContain(readFileSync(join(d, "demo.sh"), "utf8"));
-  expect(readdirSync(d)).toEqual(["demo.sh"]);
+  // Each superseded version is preserved in .trash (newest 32 kept); only the live file lists.
+  expect(readdirSync(d).sort()).toEqual([".trash", "demo.sh"]);
   const listed = await listProfiles(d);
   expect(listed).toEqual([{ name: "demo", path: join(d, "demo.sh"), script: readFileSync(join(d, "demo.sh"), "utf8") }]);
   expect(bodies).toContain(defined(listed[0]).script);
@@ -74,6 +75,29 @@ test("listProfiles tolerates a profile deleted after the directory read", async 
   const lists = listed.filter((l): l is CustomProfile[] => Array.isArray(l));
   expect(lists).toHaveLength(10);
   for (const l of lists) expect(l.every((p) => p.script.startsWith("#!"))).toBe(true);
+});
+
+test("saveProfile overwrite preserves the prior version in .trash for rename-back restore", async () => {
+  const d = dir();
+  let clock = 1700000000000;
+  const now = () => clock;
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n", undefined, now);
+  clock += 1000;
+  await saveProfile(d, "demo", "#!/bin/sh\necho v2\n", undefined, now);
+  // v1 survives as a trash copy; the live file is v2 and still lists as one profile.
+  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho v2\n");
+  expect((await listProfiles(d)).map((p) => p.script)).toEqual(["#!/bin/sh\necho v2\n"]);
+  const trashed = readdirSync(join(d, ".trash")).sort();
+  expect(trashed).toHaveLength(1);
+  expect(readFileSync(join(d, ".trash", defined(trashed[0])), "utf8")).toBe("#!/bin/sh\necho v1\n");
+  // Restore path (docs/recovery.md): rename the newest trashed copy back over the live file.
+  const { renameSync } = await import("node:fs");
+  renameSync(join(d, ".trash", defined(trashed[0])), join(d, "demo.sh"));
+  expect((await listProfiles(d)).map((p) => p.script)).toEqual(["#!/bin/sh\necho v1\n"]);
+  // A no-op save (identical bytes) does not churn the trash.
+  const before = readdirSync(join(d, ".trash"));
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n", undefined, now);
+  expect(readdirSync(join(d, ".trash"))).toEqual(before);
 });
 
 test("saveProfile validation: name, shebang, size and content rejections write nothing", async () => {

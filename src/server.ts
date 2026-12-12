@@ -1909,7 +1909,8 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
 
 /**
  * CLI surface of the one executable entry point (`bun src/server.ts` / `bun start`):
- * no subcommands, no flags beyond `--help`/`--version`; every setting is a
+ * no subcommands, one flag beyond `--help`/`--version` (`--backup-history
+ * <dest>`, below); every setting is a
  * `SORTIE_MANAGER_*` environment variable (see `loadConfig`, `config.example`).
  *
  * Exit codes (declared map): 0 success (help, version, graceful SIGINT/SIGTERM
@@ -1920,7 +1921,8 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
  * or help/version text. `--help` and `--version` read no configuration and spawn
  * no `sortie`: they work with a broken env and no sortie installed.
  *
- * Effects: read-only for `--help`/`--version`; serving is long-running and
+ * Effects: read-only for `--help`/`--version`; `--backup-history` writes one
+ * snapshot file and exits; serving is long-running and
  * idempotent to start (a second start refuses the taken port, exit 1).
  * `package.json` is the version source; it is read at runtime so `--version`
  * cannot drift from the manifest (`tests/release.test.ts` pins the manifest).
@@ -1941,13 +1943,18 @@ const CLI_HELP = (version: string): string =>
     "Usage: bun src/server.ts [OPTIONS]",
     "       bun start [OPTIONS]        (same entry point, via package.json)",
     "",
-    "The server binds 127.0.0.1 only. It takes no positional arguments and no",
-    "subcommands: configuration is by environment variable only (no --config flag;",
+    "The server binds 127.0.0.1 only. It takes no positional arguments; its sole",
+    "subcommand-like mode is --backup-history below. Configuration is by environment variable only (no --config flag;",
     "Bun auto-loads .env files from the working directory, real environment wins).",
     "",
     "Options:",
     "  -h, --help       Print this help to stdout and exit 0",
     "  -V, --version    Print the version to stdout and exit 0",
+    "  --backup-history <dest>",
+    "                   Write a consistent, fsynced snapshot of the history",
+    "                   database to <dest> (must not exist, mode 0600) and exit",
+    "                   0 without serving or spawning sortie; needs",
+    "                   SORTIE_MANAGER_HISTORY. See docs/recovery.md.",
     "",
     "Environment (SORTIE_MANAGER_*; unknown names abort startup, exit 2):",
     "  SORTIE_MANAGER_PORT            Port on 127.0.0.1 (default 7777, range 1..65535)",
@@ -1969,24 +1976,34 @@ const CLI_HELP = (version: string): string =>
     "Examples:",
     "  bun src/server.ts",
     "  SORTIE_MANAGER_PORT=8080 bun src/server.ts",
+    "  SORTIE_MANAGER_HISTORY=/path/to/metrics.db bun src/server.ts --backup-history /path/to/snapshot.db",
     "  make demo        # serve the invented fleet without a real sortie",
     "",
   ].join("\n");
 
-/** Result of parsing the server's argv, before any config is loaded. `usage` names the offending argument so the caller can print help to stderr and exit 2. */
+/** Result of parsing the server's argv, before any config is loaded. `usage` names the offending argument so the caller can print help to stderr and exit 2. `backup` carries the validated snapshot destination of `--backup-history <dest>`. */
 export type CliParse =
   | { kind: "run" }
   | { kind: "help" }
   | { kind: "version" }
+  | { kind: "backup-history"; dest: string }
   | { kind: "usage"; arg: string };
 
 export function parseCliArgs(args: string[]): CliParse {
-  for (const arg of args) {
-    if (arg === "-h" || arg === "--help") return { kind: "help" };
-    if (arg === "-V" || arg === "--version") return { kind: "version" };
-    return { kind: "usage", arg };
+  const arg = args[0];
+  if (arg === undefined) return { kind: "run" };
+  if (arg === "-h" || arg === "--help") return { kind: "help" };
+  if (arg === "-V" || arg === "--version") return { kind: "version" };
+  if (arg === "--backup-history") {
+    // Offline operator snapshot of the configured history database (see
+    // docs/recovery.md): the only non-serving mode besides help/version,
+    // so a cron backup can run in a separate process without a live
+    // server. Exactly one absolute destination, nothing after it.
+    const dest = args[1];
+    if (dest === undefined || !isAbsolute(dest) || dest.includes("\u0000") || args.length !== 2) return { kind: "usage", arg };
+    return { kind: "backup-history", dest };
   }
-  return { kind: "run" };
+  return { kind: "usage", arg };
 }
 
 /**
@@ -2045,6 +2062,28 @@ async function main() {
       process.exit(2);
     }
     throw e;
+  }
+  // Offline history snapshot (docs/recovery.md): open the configured
+  // database, write one consistent fsynced copy, exit. No sortie spawn, no
+  // listener. Refuses to overwrite (backup's `wx`), so a scheduled job can
+  // rotate destinations and alert on a non-zero exit.
+  if (cli.kind === "backup-history") {
+    if (!cfg.history) {
+      logLine("error", "history backup requested but SORTIE_MANAGER_HISTORY is not set", {}, undefined, wallClock(cfg));
+      process.exit(2);
+    }
+    let store: MetricHistory | undefined;
+    try {
+      store = new MetricHistory(cfg.history, () => {});
+      store.backup(cli.dest);
+    } catch (e) {
+      logLine("error", "history backup failed", { ...errFields(e) }, undefined, wallClock(cfg));
+      process.exit(1);
+    } finally {
+      store?.close();
+    }
+    logLine("info", "history backup written", { dest: cli.dest }, undefined, wallClock(cfg));
+    return;
   }
   // Startup logs before the server exists still carry this process's injected wall clock
   // (`cfg.now`, the same seam `startServer` uses), so a replay fixes their timestamps too.

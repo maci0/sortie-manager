@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { Database } from "bun:sqlite";
-import { constants, closeSync, fstatSync, openSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fsyncSync, fstatSync, openSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
@@ -129,10 +129,17 @@ export class MetricHistory {
 
   close(): void { this.db.close(); }
 
-  /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB/WAL pair is not. See `docs/recovery.md`. */
+  /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB/WAL pair is not. The snapshot is fsynced before returning, so a power loss after a successful backup cannot leave a torn or zero-length copy. See `docs/recovery.md`. */
   backup(dest: string): void {
     if (!isAbsolute(dest) || dest.includes("\0")) throw new Error("history backup destination must be an absolute path");
-    writeFileSync(dest, this.db.serialize(), { mode: 0o600, flag: "wx" });
+    const bytes = this.db.serialize();
+    const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    try {
+      writeFileSync(fd, bytes);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
   }
 
   private incident(session: string, now: number): Incident {

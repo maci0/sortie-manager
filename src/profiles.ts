@@ -1,5 +1,5 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
-import { mkdir, open, readdir, rm, stat, rename } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, readdir, rm, stat, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
@@ -125,13 +125,19 @@ async function fsyncDir(dir: string): Promise<void> {
   }
 }
 
-/** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. */
-export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string): Promise<CustomProfile> {
-  const path = pathOf(dir, name);
-  return serialize(path, () => saveProfileLocked(dir, name, script, mintTmp));
+/** Zero-padded epoch-ms stamp for a trash copy name: lexicographic name order stays chronological. A non-finite or negative reading (stepped wall clock) names no instant; fall back to 0 so the copy still lands and prunes first rather than last. */
+function trashStamp(now: () => number): string {
+  const at = now();
+  return (Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0).toString(36).padStart(11, "0");
 }
 
-async function saveProfileLocked(dir: string, name: string, script: unknown, mintTmp?: () => string): Promise<CustomProfile> {
+/** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. When a different script already lives at the path, the prior version is first copied to `<dir>/.trash/` (newest `TRASH_KEEP` kept per name) so an overwrite stays recoverable by renaming it back, like a delete; see `docs/recovery.md`. `now` stamps that copy. */
+export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string, now: () => number = () => Date.now()): Promise<CustomProfile> {
+  const path = pathOf(dir, name);
+  return serialize(path, () => saveProfileLocked(dir, name, script, mintTmp, now));
+}
+
+async function saveProfileLocked(dir: string, name: string, script: unknown, mintTmp: (() => string) | undefined, now: () => number): Promise<CustomProfile> {
   const path = pathOf(dir, name);
   if (typeof script !== "string") throw new ProfileError("script must be text");
   // A leading U+FEFF (a BOM in the source text) fails this check: it is not "#!" at byte 0.
@@ -151,6 +157,24 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // deterministic source so a replay leaves no pid/UUID in the tmp path an error
   // can name; production mints from `crypto.randomUUID` (never a credential, the
   // name is transient) so concurrent processes still cannot collide.
+  // Preserve the version an overwrite would silently destroy: a bug or a
+  // fat-fingered script replace is logical corruption, and the trash copy is
+  // the only pre-overwrite snapshot (see docs/recovery.md). Copy (not move) so
+  // the live file stays in place until the renamed replacement lands, and
+  // skip when the stored bytes already equal the new script (a no-op save
+  // must not churn the trash). Best-effort like the trash prune: a preservation
+  // failure must not fail a save whose own write is sound.
+  try {
+    const prior = await readFile(path, "utf8").catch(() => undefined);
+    if (prior !== undefined && prior !== lf) {
+      const trash = join(dir, TRASH_DIR);
+      await mkdir(trash, { recursive: true, mode: 0o700 });
+      await copyFile(path, join(trash, `${name}.${trashStamp(now)}${EXT}`));
+      await pruneTrash(trash, name).catch(() => {});
+    }
+  } catch {
+    // Preservation is a recovery aid, never a save precondition.
+  }
   const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${crypto.randomUUID()}`}`;
   try {
     const handle = await open(tmp, "w", 0o700);
@@ -195,11 +219,8 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
   const trash = join(dir, TRASH_DIR);
   // Zero-pad the epoch-ms stamp so lexicographic name order is chronological order:
   // bare `toString(36)` varies in length (epoch 0 is "0"), and the recovery doc's
-  // "rename the newest back" plus the 32-copy prune both rely on name order. A
-  // non-finite or negative reading (stepped wall clock) names no instant; fall
-  // back to 0 so the copy still lands and prunes first rather than last.
-  const at = now();
-  const stamp = (Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0).toString(36).padStart(11, "0");
+  // "rename the newest back" plus the 32-copy prune both rely on name order.
+  const stamp = trashStamp(now);
   try {
     await mkdir(trash, { recursive: true, mode: 0o700 });
     // One instant can hold several deletes (a scripted save/delete loop at a frozen or
