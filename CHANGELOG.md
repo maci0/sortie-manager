@@ -7,6 +7,8 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-12
+
 - Keep the topology visible alongside Gauntlet totals, scope resource samples to the filtered list and keep dialog actions accessible on narrow screens.
 - Add profile views, a session creation chart, median session age, profile and state breakdowns, and a k0s reference diagram distinguishing the external peer relay from the control path.
 - Show machine identity and session details on separate lines, reveal bulk actions on selection and prioritize failed machines by default. Saved sort choices still apply.
