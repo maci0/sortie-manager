@@ -23,9 +23,10 @@ export function lampOf(machine: string): Lamp {
 }
 
 /** Same values as the `--night` etc. custom properties in web/style.css; keep them in step.
- *  Magenta is reserved for the selected machine and the primary key: series colours are
- *  `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace), so a magenta
- *  or amber trace cannot be mistaken for the selected route or a caution. */
+ *  `route` is the signal-orange accent reserved for the selected machine's route and the
+ *  primary key (the colour of B612 cockpit annunciators, not a web gradient stop): series
+ *  colours are `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace),
+ *  so a route or amber trace cannot be mistaken for the selected route or a caution. */
 export const COLORS = {
   night: "#0c100d",
   panel: "#171c18",
@@ -35,7 +36,7 @@ export const COLORS = {
   text: "#e8ece7",
   dim: "#a8b3a6",
   cyan: "#80cdff",
-  magenta: "#b8a6ff",
+  route: "#ff8a3d",
   amber: "#f8c46a",
   red: "#ff898d",
   green: "#55deb1",

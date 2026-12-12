@@ -18,12 +18,12 @@ export const LOGIN_PAGE = `<!doctype html>
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0c100d">
 <style>
-/* Same glass-cockpit tokens as web/style.css: night plate, B612, magenta only for the mark. Sign-in carries
+/* Same glass-cockpit tokens as web/style.css: night plate, B612, signal orange only for the mark. Sign-in carries
    the palette without loading it: one line, no font fetch, same night plate as the app it opens onto. Flat:
    no shadow, no gradient. */
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0c100d; color: #e8ece7; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
-main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #171c18; border: 1px solid #2c3830; border-left: 0.25rem solid #b8a6ff; }
-h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.04em; color: #b8a6ff; }
+main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #171c18; border: 1px solid #2c3830; border-left: 0.25rem solid #ff8a3d; }
+h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.04em; color: #ff8a3d; }
 h1 span { color: #a8b3a6; font-weight: 400; }
 #signin-status { margin: 0; color: #a8b3a6; font-size: 0.8125rem; }
 ::selection { background: #333d33; color: #e8ece7; }

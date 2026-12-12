@@ -92,7 +92,7 @@ export class PotatoTopology implements TopologyView {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
         if (!dense || sel) {
-          ctx.strokeStyle = sel ? COLORS.magenta : COLORS.rule;
+          ctx.strokeStyle = sel ? COLORS.route : COLORS.rule;
           ctx.lineWidth = sel ? 2 : 1.25;
           curve(b, mp);
         } else if (mp.x === firstX) {
@@ -116,14 +116,14 @@ export class PotatoTopology implements TopologyView {
           ctx.setLineDash([]);
         }
         if (sel) {
-          ctx.strokeStyle = COLORS.magenta;
+          ctx.strokeStyle = COLORS.route;
           ctx.lineWidth = 1.5;
           ctx.beginPath();
           ctx.arc(mp.x, mp.y, dot * 2.2, 0, TAU);
           ctx.stroke();
         }
         if (dense) continue; // Show names on hover to save grid space.
-        ctx.fillStyle = sel ? COLORS.magenta : COLORS.text;
+        ctx.fillStyle = sel ? COLORS.route : COLORS.text;
         ctx.textAlign = "left";
         // `mp.x + 16` is this machine's label start, written for the label and reused for its detail.
         const labelX = mp.x + 16;

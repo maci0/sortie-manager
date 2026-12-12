@@ -266,13 +266,13 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
         const hex = LAMP_COLOR[m.lamp];
-        if (!dense || sel) wire(b, mp, sel ? COLORS.magenta : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? "route" : "idle") : null);
+        if (!dense || sel) wire(b, mp, sel ? COLORS.route : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? "route" : "idle") : null);
         else if (mp.x === firstX) wire(b, mp, COLORS.rule, 0.5, null);
         if (m.id === focused) {
           disc(mp, dot * 2.2 + 4, COLORS.amber, 0.7);
           disc(mp, dot * 2.2 + 1.5, COLORS.night, 0.75);
         }
-        if (sel) { disc(mp, dot * 2.2, COLORS.magenta, 0.8);
+        if (sel) { disc(mp, dot * 2.2, COLORS.route, 0.8);
           disc(mp, dot * 1.9, COLORS.night, 0.9);
         }
         disc(mp, sel ? dot * 1.3 : dot, hex, 1);

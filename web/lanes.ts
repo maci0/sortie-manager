@@ -79,7 +79,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
         "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",
         m.label);
       if (detail) button.append(el("br"), el("span", { className: "hint" }, detail));
-      if (m.id === graph.selected) button.style.borderColor = "var(--magenta)";
+      if (m.id === graph.selected) button.style.borderColor = "var(--route)";
       button.style.marginLeft = "0";
       button.style.maxWidth = "100%";
       button.style.whiteSpace = "normal";

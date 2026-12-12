@@ -47,7 +47,7 @@ function network(): HTMLElement {
     "aria-label": "Controller and Tailscale gateway connect directly to workers over UDP. Encrypted worker traffic uses the EC2 peer relay in us-east-1 on UDP 40000, with public DERP fallback." });
   diagram.style.minWidth = "37rem";
   diagram.style.maxHeight = "13rem";
-  const blue = "var(--cyan)", violet = "var(--magenta)", gold = "var(--amber)";
+  const blue = "var(--cyan)", signal = "var(--route)", gold = "var(--amber)";
   function label(x: number, y: number, text: string, color: string, size = 11) {
     const node = svg("text", { x, y, fill: color, "text-anchor": "middle", "font-size": size });
     node.textContent = text;
@@ -60,16 +60,16 @@ function network(): HTMLElement {
   }
   for (const [d, stroke, dash] of [
     ["M177 78 H205 V30 H280 M205 78 V126 H280", blue, "none"],
-    ["M450 30 H504 Q520 30 520 46 V110 Q520 126 504 126 H450 M520 78 H575", violet, "none"],
+    ["M450 30 H504 Q520 30 520 46 V110 Q520 126 504 126 H450 M520 78 H575", signal, "none"],
     ["M450 30 Q470 30 470 60 V96 Q470 126 450 126", gold, "4 4"],
   ] as const) diagram.append(svg("path", { d, stroke, "stroke-width": 2, "stroke-dasharray": dash, fill: "none" }));
   node(92, 78, "Controller + gateway", "API 26443 · Konnectivity 28132", blue);
   node(365, 30, "Worker A", "Pod bridge", "var(--green)");
   node(365, 126, "Worker B", "Pod bridge", "var(--green)");
-  node(660, 78, "EC2 peer relay", "us-east-1 · UDP 40000", violet);
+  node(660, 78, "EC2 peer relay", "us-east-1 · UDP 40000", signal);
   label(138, 40, "Direct UDP", blue);
   label(386, 82, "Public DERP fallback", gold);
-  label(658, 40, "Encrypted worker traffic", violet);
+  label(658, 40, "Encrypted worker traffic", signal);
   const scroll = el("div", {}, diagram);
   scroll.style.overflowX = "auto";
   card.append(scroll);
@@ -114,7 +114,7 @@ function metric(key: Metric, value: number | null | undefined): HTMLElement | st
   if (value == null || !Number.isFinite(value)) return "n/a";
   if (key === "temperature") return `${value.toFixed(1)} °C`;
   if (["read", "write", "receive", "send"].includes(key)) return formatRate(value);
-  return meter(`${value.toFixed(0)}%`, value / 100, key === "gpu" || key === "cpu" ? "var(--cyan)" : "var(--magenta)");
+  return meter(`${value.toFixed(0)}%`, value / 100, key === "gpu" || key === "cpu" ? "var(--cyan)" : "var(--route)");
 }
 
 export function compareReading(a: number | null | undefined, b: number | null | undefined, ascending: boolean): number {
@@ -144,7 +144,7 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
     if (value == null) return;
     const height = Math.max(1, 26 * value / peak);
     chart.append(svg("rect", { x: 120 - (values.length - index) * step, y: 27 - height, width: step - 2, height,
-      fill: index === values.length - 1 ? "var(--cyan)" : "var(--magenta)", rx: 1 }));
+      fill: index === values.length - 1 ? "var(--cyan)" : "var(--route)", rx: 1 }));
   });
   return chart;
 }

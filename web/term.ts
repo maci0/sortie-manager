@@ -36,10 +36,10 @@ export function openTerminalLink(uri: string): boolean {
 const THEME = {
   background: COLORS.night,
   foreground: COLORS.text,
-  cursor: COLORS.magenta,
+  cursor: COLORS.route,
   selectionBackground: COLORS.selection,
   cyan: COLORS.cyan,
-  magenta: COLORS.magenta,
+  magenta: COLORS.route, // terminal ANSI 13 slot; the paint is the signal-orange route
   yellow: COLORS.amber,
   red: COLORS.red,
   green: COLORS.green,

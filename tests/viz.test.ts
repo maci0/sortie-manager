@@ -69,7 +69,7 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
     ["--text", COLORS.text],
     ["--dim", COLORS.dim],
     ["--cyan", COLORS.cyan],
-    ["--magenta", COLORS.magenta],
+    ["--route", COLORS.route],
     ["--amber", COLORS.amber],
     ["--red", COLORS.red],
     ["--idle", COLORS.idle],
@@ -97,7 +97,7 @@ test("cockpit corners stay square: meters take no radius, cards stay flat on the
   expect(css).toContain("--radius-panel: 0.375rem;");
   expect(css).toContain("border: 1px solid var(--hair); border-radius: var(--radius-control);");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
-  expect(css).toContain("border-left: 0.25rem solid var(--magenta);");
+  expect(css).toContain("border-left: 0.25rem solid var(--route);");
   expect(css).toContain("border-left: 2px solid var(--rule);");
 });
 
@@ -105,7 +105,7 @@ test("scope series use the trace colours, never the state or selection colours",
   const drawScope = readFileSync("web/telemetry.ts", "utf8");
   expect(drawScope).toContain("COLORS.trace");
   expect(drawScope).toContain("COLORS.trace2");
-  expect(drawScope).not.toMatch(/COLORS\.(magenta|amber|red|green)/);
+  expect(drawScope).not.toMatch(/COLORS\.(route|amber|red|green)/);
 });
 
 test("scope traces draw flat in both renderers: no halo pass, no glow copy", () => {
@@ -267,20 +267,35 @@ test("one palette carries every view: login, dashboard series and history quote 
   const history = readFileSync("web/history.ts", "utf8");
   const series = readFileSync("web/series.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
-  // Login carries the app tokens verbatim (night plate, panel, hair rule, magenta route, selection).
-  for (const hex of [COLORS.night, COLORS.panel, "#2c3830", COLORS.magenta, COLORS.selection, COLORS.text, COLORS.dim]) {
+  // Login carries the app tokens verbatim (night plate, panel, hair rule, signal-orange route, selection).
+  for (const hex of [COLORS.night, COLORS.panel, "#2c3830", COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
     expect(login.toLowerCase()).toContain(hex.toLowerCase());
   }
   expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);
-  expect(css).toContain("--magenta-hover: #c9bcff;");
-  expect(css).toContain("background: var(--magenta-hover)");
+  expect(css).toContain("--route-hover: #ffa14d;");
+  expect(css).toContain("background: var(--route-hover)");
   // Categorical series are derived from COLORS in one lazy-only module; no orphan hex palettes ship.
   expect(series).toContain("COLORS.trace");
-  expect(series).toContain("COLORS.magenta");
+  expect(series).toContain("COLORS.route");
   expect(insights).not.toMatch(/#[0-9a-fA-F]{6}/);
   expect(history).not.toMatch(/#[0-9a-fA-F]{6}/);
   expect(insights).not.toContain("linearGradient");
   expect(insights).not.toContain("starts-fill");
   // B612 is the primary UI face; system-ui is only the pre-webfont fallback.
   expect(css).toContain('--ui: "B612", system-ui, sans-serif;');
+});
+
+test("the route accent is chosen, not the generated lavender default", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  const html = readFileSync("web/index.html", "utf8");
+  // Signal orange (cockpit annunciator) replaces the interchangeable indigo/lavender
+  // primary used by generated dashboards; the token name says what it paints.
+  expect(css).toContain("--route: #ff8a3d;");
+  expect(css).toContain("--route-hover: #ffa14d;");
+  expect(css).not.toMatch(/--magenta|#b8a6ff|#c9bcff/i);
+  expect(COLORS.route).toBe("#ff8a3d");
+  expect(html).toContain("%23ff8a3d");
+  expect(html).not.toContain("b8a6ff");
+  // No gradient, glass, or stock shadow crept in with the swap.
+  expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|(^|[^a-z-])blur\(/i);
 });

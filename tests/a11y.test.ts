@@ -185,7 +185,7 @@ test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () =
   };
   const vars = new Map<string, string>();
   for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) vars.set(defined(m[1]), defined(m[2]).toLowerCase());
-  for (const fg of ["--dim", "--text", "--cyan", "--green", "--amber", "--red", "--magenta"]) {
+  for (const fg of ["--dim", "--text", "--cyan", "--green", "--amber", "--red", "--route"]) {
     for (const bg of ["--night", "--panel", "--panel-raised", "--selection"]) {
       expect(cr(defined(vars.get(fg)), defined(vars.get(bg))), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
     }
@@ -198,7 +198,7 @@ test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () =
 
 test("targets, disabled legibility, reflow and forced-colors rules are present", () => {
   expect(css).toContain("min-height: 1.5rem; min-width: 1.5rem;");
-  expect(css).toContain("input[type=\"checkbox\"], input[type=\"radio\"] { width: auto; accent-color: var(--magenta); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }");
+  expect(css).toContain("input[type=\"checkbox\"], input[type=\"radio\"] { width: auto; accent-color: var(--route); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }");
   expect(css).toContain("input[type=\"checkbox\"]:indeterminate { accent-color: var(--amber); }");
   expect(css).toContain(".xterm-accessibility {");
   // Disabled text must stay >=4.5:1: 0.55 opacity blends --dim to 2.90:1 on --panel (WCAG 1.4.3).
