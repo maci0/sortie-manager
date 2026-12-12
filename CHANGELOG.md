@@ -7,6 +7,9 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
+- Inspect disk and network rates, set optional machine and lifetime limits, and configure managed Nomad catalogs with mutual TLS and ACL credentials.
+- Run the [Chromium walkthrough](docs/browser-e2e.md) against local fixtures with `make test-browser`.
+
 - Add an optional Nomad catalog for job submission, stop, scheduling status, allocation CPU and RSS, worker session mapping, and bounded task logs. Managed catalogs can wake Sortie's local Nomad server on writes.
 - Show Sortie session names and searchable labels. Authenticated Prometheus scrapes include `sortie_manager_machine_info`, keyed by the session ID used in `sortie.session.id`.
 - Correlate Gauntlet reviews with microagent runs from authenticated OTLP/HTTP JSON traces. The ingestion route has its own request metrics and access-log label.

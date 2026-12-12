@@ -28,6 +28,8 @@ make demo                                # run the UI against scripts/demo-sorti
 Add a test as a new `tests/<name>.test.ts` file next to the code it covers;
 `bun test` (via `make test` / `make check`) picks it up automatically.
 
+Run `make test-browser` for the Chromium suite. See the [browser walkthrough](docs/browser-e2e.md) for setup and screenshots.
+
 ## Before committing
 
 Run the full gate (`make verify`: `make check` plus VNU validate):

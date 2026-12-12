@@ -37,7 +37,7 @@ define check_bun_recipe
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; install bun $(PINNED_BUN) (https://bun.sh, or mise/asdf via .tool-versions)" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun check-deps check-vnu fetch-vnu install run check verify test test-one typecheck validate demo shellcheck
+.PHONY: help check-bun check-deps check-vnu fetch-vnu install run check verify test test-one test-browser typecheck validate demo shellcheck
 
 check-bun:
 	$(check_bun_recipe)
@@ -81,6 +81,7 @@ help:
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; TEST_ARGS=-t <name-regex> runs matching tests only)' \
 	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text)' \
+	  'make test-browser  Chromium E2E against local fixtures (see docs/browser-e2e.md)' \
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
 	  'make verify      make check + make validate (full pre-commit gate; .scratch/vnu.jar unless VNU_JAR set)' \
@@ -111,6 +112,9 @@ test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
 	@case "$(FILE)" in */*) test -f "$(FILE)" || { echo "test-one: no such test file: $(FILE) (patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac
 	NODE_ENV=test BUN_ENV=test bun test $(FILE)
+
+test-browser: check-bun check-deps
+	uv run --no-project tests/browser/run.py
 
 typecheck: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun run typecheck
