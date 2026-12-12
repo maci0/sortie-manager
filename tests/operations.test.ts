@@ -55,6 +55,16 @@ test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma
   expect(logQuery(new URLSearchParams({ q: "ß".repeat(128) }))).not.toBeNull();
 });
 
+test("the log-search inputs carry no maxlength: it counts UTF-16 units, the server caps bytes and ASCII", async () => {
+  // maxlength="256" stopped a typist at 128 astral characters (256 UTF-16 units) though the
+  // server byte cap admits them, yet admitted 200 two-byte characters (400 bytes) the server
+  // then refuses wholesale; logQuery's folded-byte cap is the one authority, like preset-name.
+  const src = await Bun.file(join(import.meta.dir, "..", "web", "operations.ts")).text();
+  const form = src.slice(src.indexOf("log-search-form"), src.indexOf("</form>"));
+  expect(form).toContain('name="q"');
+  expect(form).not.toContain("maxlength");
+});
+
 test("the timeline validates dates and discards events from other sessions", () => {
   const event = { id, time: "2026-12-11T12:21:15Z", action: "token=private", exit_code: null };
   expect(timelineItems({ items: [event, { ...event, id: "20261211-130000" }, { ...event, time: "yesterday" }] }, id))

@@ -3,9 +3,13 @@ const timelineMarkup = `<button type="button" id="job-timeline-refresh">Refresh<
 <p id="job-timeline-status" class="status-line" role="status"></p>
 <ol id="job-timeline-results"></ol>`;
 
+// No maxlength on q/rid: the browser counts UTF-16 units while the server caps q at 256
+// UTF-8 bytes of its folded form and rid at 64 ASCII chars (`logQuery` in src/log-search.ts),
+// so maxlength="256" would stop a typist at 128 astral characters yet still admit 200
+// two-byte characters the server then refuses wholesale. The server validation is the authority.
 const logMarkup = `<form id="log-search-form" class="row">
-  <label>Text <input type="search" name="q" maxlength="256"></label>
-  <label>Request ID <input type="text" name="rid" maxlength="64"></label>
+  <label>Text <input type="search" name="q"></label>
+  <label>Request ID <input type="text" name="rid"></label>
   <label>Level <select name="level"><option value="">All levels</option><option>debug</option><option>info</option><option>warn</option><option>error</option></select></label>
   <button type="submit">Search</button>
 </form>

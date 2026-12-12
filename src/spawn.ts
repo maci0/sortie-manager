@@ -183,7 +183,7 @@ export function drainStderr(
   const reader = stream.getReader();
   void (async () => {
     try {
-      const decoder = new TextDecoder();
+      const decoder = new TextDecoder("utf-8"); // explicit like collectOutput above: child stderr is UTF-8, invalid bytes become U+FFFD
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;

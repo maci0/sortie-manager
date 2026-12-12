@@ -753,12 +753,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // The entry lazy-imports lanes (`import("./chunk-….js")`) among many chunks, so pick
         // it out of the built graph by the lanes panel markup it renders; a missing or
         // renamed chunk simply skips the hint.
-        const entryText = new TextDecoder().decode(defined(built.assets.get(entryChunk)));
+        const entryText = new TextDecoder("utf-8").decode(defined(built.assets.get(entryChunk)));
         let lanesTag = "";
         for (const lazy of new Set([...entryText.matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))) {
           if (!built.assets.has(lazy)) continue;
           const bytes = defined(built.assets.get(lazy));
-          if (new TextDecoder().decode(bytes).includes("#map-view")) {
+          if (new TextDecoder("utf-8").decode(bytes).includes("#map-view")) {
             lanesTag = `<link rel="modulepreload" href="/${lazy}" fetchpriority="low">`;
             break;
           }
@@ -1408,7 +1408,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
           if (!(await file.exists())) return bad("not found", 404);
           try {
-            novncVersion ??= readFileSync(join(NOVNC_ROOT, "package.json"), "utf8").match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
+            novncVersion ??= new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(NOVNC_ROOT, "package.json"))).match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
           } catch (e) {
             return fail500(`cannot read noVNC version for ${mod}`, e, "novnc_version");
           }
@@ -2001,7 +2001,7 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
  */
 function packageVersion(): string {
   try {
-    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { version?: unknown };
+    const pkg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(import.meta.dir, "..", "package.json")))) as { version?: unknown };
     return typeof pkg.version === "string" && pkg.version ? pkg.version : "unknown";
   } catch {
     return "unknown";

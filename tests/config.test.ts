@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig, monoClock, sessionEnv, wallClock } from "../src/config.ts";
@@ -173,6 +173,26 @@ test("loadConfig rejects a profiles dir naming an existing file, naming the vari
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: file })).toThrow("SORTIE_MANAGER_PROFILES_DIR is not a directory");
   // A path that does not exist yet is created on first save — still accepted.
   expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: join(d, "not-yet/profiles") }).profilesDir).toBe(join(d, "not-yet/profiles"));
+});
+
+test("loadConfig finds the profiles dir under its other normalization spelling", () => {
+  // Linux lookups are byte-exact: an NFD env spelling of an NFC-on-disk dir used to load as a
+  // second, byte-distinct directory (lists empty, saves twin), unlike launch/doctor dirs which
+  // try as-given, NFC, then NFD. Both directions resolve to the on-disk spelling.
+  const d = mkdtempSync(join(resolve(tmpdir()), "sortie-config-test-"));
+  try {
+    const nfcDir = join(d, "Café-profiles");
+    const nfdDir = join(d, "Café2-profiles").normalize("NFD");
+    mkdirSync(nfcDir);
+    mkdirSync(nfdDir);
+    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfcDir.normalize("NFD") }).profilesDir).toBe(nfcDir);
+    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfdDir.normalize("NFC") }).profilesDir).toBe(nfdDir);
+    // Neither spelling on disk keeps the given spelling for first-save creation.
+    const missing = join(d, "Café-missing").normalize("NFD");
+    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: missing }).profilesDir).toBe(missing);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test("loadConfig rejects sortie '.' and '..' and NUL-bearing paths", () => {

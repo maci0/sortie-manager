@@ -115,15 +115,24 @@ function absDir(name: string, raw: string | undefined, fallback: string): string
  * after the typo. Fail at startup naming the variable instead. A path that
  * does not exist yet is fine here: `saveProfile` creates it with mode 0o700.
  */
-function ensureUsableDir(name: string, dir: string): void {
-  let st: import("node:fs").Stats;
-  try {
-    st = statSync(dir);
-  } catch (e) {
-    if (errnoCode(e) === "ENOENT") return;
-    throw new ConfigError(`${name} is not a usable directory, got ${JSON.stringify(dir)}: ${(e as Error).message}`);
+function ensureUsableDir(name: string, dir: string): string {
+  // Linux lookups are byte-exact, so an NFD spelling of an NFC-on-disk dir (or the reverse)
+  // misses the real directory and `saveProfile` would create a second, byte-distinct twin
+  // beside it, splitting profiles across two dirs. Like `existing()` in launch.ts and the
+  // doctor dir in server.ts, try the value as given, then NFC, then NFD, and use the first
+  // spelling that exists; a dir in none of them is created later under the given spelling.
+  for (const candidate of new Set([dir, dir.normalize("NFC"), dir.normalize("NFD")])) {
+    let st: import("node:fs").Stats;
+    try {
+      st = statSync(candidate);
+    } catch (e) {
+      if (errnoCode(e) === "ENOENT") continue;
+      throw new ConfigError(`${name} is not a usable directory, got ${JSON.stringify(dir)}: ${(e as Error).message}`);
+    }
+    if (!st.isDirectory()) throw new ConfigError(`${name} is not a directory, got ${JSON.stringify(dir)}`);
+    return candidate;
   }
-  if (!st.isDirectory()) throw new ConfigError(`${name} is not a directory, got ${JSON.stringify(dir)}`);
+  return dir;
 }
 
 const KNOWN_KEYS = new Set(["SORTIE_MANAGER_MAX_MACHINES", "SORTIE_MANAGER_MAX_TTL_SECONDS", "SORTIE_MANAGER_HISTORY", "SORTIE_MANAGER_HISTORY_WATCH", "SORTIE_MANAGER_ALERT_ROUTES", "SORTIE_MANAGER_OTLP_TOKEN", "SORTIE_MANAGER_NOMAD", "SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
@@ -180,8 +189,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if ((sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
-  const profilesDir = profilesDirRaw === undefined ? join(configHome, "sortie-manager", "profiles") : absDir("SORTIE_MANAGER_PROFILES_DIR", env.SORTIE_MANAGER_PROFILES_DIR, join(configHome, "sortie-manager", "profiles"));
-  ensureUsableDir("SORTIE_MANAGER_PROFILES_DIR", profilesDir);
+  const profilesDirIn = profilesDirRaw === undefined ? join(configHome, "sortie-manager", "profiles") : absDir("SORTIE_MANAGER_PROFILES_DIR", env.SORTIE_MANAGER_PROFILES_DIR, join(configHome, "sortie-manager", "profiles"));
+  const profilesDir = ensureUsableDir("SORTIE_MANAGER_PROFILES_DIR", profilesDirIn);
   const path = trimmed(env.SORTIE_MANAGER_NOMAD);
   let nomad: Nomad | undefined;
   if (path) {
