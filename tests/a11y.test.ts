@@ -37,7 +37,7 @@ test("doctor results announce once via the status region, not a nested live list
   expect(doctor).not.toContain('"aria-hidden": "true" }, "checking"');
 });
 
-test("topology tip is display:none while hidden (VNU-clean); the live region carries it", () => {
+test("topology tip is display:none while hidden; the live region carries it", () => {
   expect(html).toContain('id="topo-tip" hidden>');
   expect(html).not.toContain('id="topo-tip" hidden aria-hidden');
   expect(css).toContain(".topo-tip[hidden] { display: none; }");

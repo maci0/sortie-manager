@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # Even with contents:read, keep the checkout token out of reach of later third-party
-      # code (vnu.jar).
+      # code.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -41,7 +41,7 @@ jobs:
       - name: Install shellcheck
         if: runner.os != 'Windows'
         timeout-minutes: 5
-        # Pin shellcheck 0.10.0 tarballs by sha256 on both legs, like vnu.jar. Noble apt
+        # Pin shellcheck 0.10.0 tarballs by sha256 on both legs. Noble apt
         # 0.10.0-2 disappears on pocket rotation and Homebrew floats, risking mismatched
         # versions or failures without a commit. Bump version and both hashes together.
         env:
@@ -60,22 +60,6 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$HOME/.local/bin/shellcheck"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           shellcheck --version
-      - name: Install vnu.jar
-        timeout-minutes: 5
-        # Makefile fetch-vnu owns URL, retries and sha256 for VNU’s floating `latest`. CI
-        # exports VNU_JAR under $RUNNER_TEMP for later steps.
-        run: |
-          export VNU_JAR="$RUNNER_TEMP/vnu.jar"
-          make fetch-vnu
-          echo "VNU_JAR=$RUNNER_TEMP/vnu.jar" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@6a0805fcefea3d4657a47ac4c165951e33482018 # v4.2.2
-        with:
-          distribution: temurin
-          # Pin the patch and bump deliberately like runner labels. "21" selects the latest
-          # 21.x at runtime, risking VNU drift across runs and from local JREs. Use Adoptium
-          # semver spelling. setup-java compareBuild requires exact release metadata, so
-          # "21.0.5+11" never matches.
-          java-version: "21.0.5+11.0.LTS"
       # Key Bun’s global install cache on the frozen lockfile. Cold `bun install` downloads
       # all tarballs. Each lockfile change misses once and saves again. setup-bun already
       # restored Bun.
@@ -85,7 +69,7 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
-      # Use make so CI enforces the same check-bun/check-deps/check-vnu prerequisites as
+      # Use make so CI enforces the same check-bun/check-deps prerequisites as
       # local `make verify` on a clean clone.
       - run: make install
       - run: make check

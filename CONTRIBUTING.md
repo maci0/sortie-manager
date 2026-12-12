@@ -2,11 +2,10 @@
 
 ## Setup (clean clone)
 
-Install `make` and the exact `bun` in `.bun-version` (mise/asdf read `.tool-versions`). `make install` rejects other versions and gives installation instructions if missing. Only `make fetch-vnu` (validation) needs `curl` and `sha256sum`/`shasum`, named on failure. Development and tests need no `sortie`. Tests use `tests/fixtures/fake-sortie`.
+Install `make` and the exact `bun` in `.bun-version` (mise/asdf read `.tool-versions`). `make install` rejects other versions and gives installation instructions if missing. Biome comes from the frozen lockfile. Development and tests need no `sortie`. Tests use `tests/fixtures/fake-sortie`.
 
 ```sh
 make install     # bun install --frozen-lockfile, after the bun version check
-make fetch-vnu   # download the pinned vnu.jar to .scratch/vnu.jar (sha256-checked; validate-only)
 ```
 
 `make` lists all tasks (`make help`).
@@ -30,10 +29,10 @@ Run `make test-browser` for the Chromium suite. See the [browser walkthrough](do
 Run the full gate before committing.
 
 ```sh
-make verify   # make check + VNU validate (uses .scratch/vnu.jar unless VNU_JAR set; needs a JRE 21)
+make verify   # tests and Biome validation
 ```
 
-At minimum, run `make check` (tsc, all tests, `bash -n` on shell scripts and `shellcheck` when installed). Without `node_modules`, `make check`/`typecheck` point to `make install` and stop. A missing jar (default `.scratch/vnu.jar`) makes `validate` name it and exit 2. Run `make fetch-vnu`. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Never silently skip a gate or weaken it to pass. CI runs the same `check` and `validate` with shellcheck and vnu.jar installed on every push and pull request. Failures block merge.
+At minimum, run `make check` (tsc, all tests, `bash -n` on shell scripts and `shellcheck` when installed). Without `node_modules`, `make check`/`typecheck` point to `make install` and stop. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Never silently skip a gate or weaken it to pass. CI runs the same `check` and `validate` with shellcheck and Biome installed on every push and pull request. Failures block merge.
 
 ## Releasing
 

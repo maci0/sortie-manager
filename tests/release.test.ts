@@ -262,60 +262,27 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   expect(read(".github/workflows/ci.yml")).toContain("make check");
 });
 
-// The vnu.jar fetch exists once (Makefile `fetch-vnu`): CI must not carry a
-// second curl+hash copy that can drift from local, and any $VNU_JAR must be
-// re-verified by `check-vnu` before validate runs under it. The hash literal
-// lives in Makefile (executable), README (prose) and here (guard): all three
-// must agree or the bump is incomplete.
-test("vnu.jar fetch is shared: Makefile pins the hash, CI runs make fetch-vnu", () => {
+test("validation uses the locked Biome binary with full HTML parsing", () => {
   const make = read("Makefile");
-  const ci = read(".github/workflows/ci.yml");
-  const hash = "92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191";
-  expect(make).toContain(`VNU_SHA256 := ${hash}`);
-  expect(read("README.md")).toContain(hash);
-  expect(ci).not.toContain(hash);
-  expect(ci).toContain("make fetch-vnu");
-  expect(ci).not.toContain("validator/validator/releases");
-  expect(make).toContain("fetch-vnu:");
-  expect(make).toContain("--retry-all-errors");
-  expect(make).toContain("sha256sum -c -");
-  expect(make).toContain("shasum -a 256 -c -");
-  expect(make).toContain("check-vnu:");
-  expect(make).toContain("$(VNU_SHA256)");
-  // Clean-clone defaults: `make verify`/`validate` default VNU_JAR to the
-  // fetch-vnu destination instead of failing unset, and `check`/`typecheck`/
-  // `validate` gate on node_modules instead of dying `tsc: command not found`.
-  expect(make).toContain("VNU_JAR ?= .scratch/vnu.jar\nexport VNU_JAR");
+  const pkg = JSON.parse(read("package.json"));
+  expect(pkg.devDependencies["@biomejs/biome"]).toMatch(/^\d+\.\d+\.\d+$/);
+  expect(pkg.scripts.validate).toContain("biome lint --error-on-warnings web/index.html web/style.css");
+  expect(JSON.parse(read("biome.json")).html.experimentalFullSupportEnabled).toBe(true);
+  expect(make).toContain("bun run validate");
   expect(make).toContain("check-deps:");
   expect(make).toContain("run 'make install' first");
   expect(make).toContain("check: check-bun check-deps");
   expect(make).toContain("typecheck: check-bun check-deps");
-  expect(make).toContain("validate: check-bun check-deps check-vnu");
+  expect(make).toContain("validate: check-bun check-deps");
   // run/demo build the page at startup (buildPage bundles web/ against
   // node_modules), so a bare clone must name `make install` there too instead
   // of starting the server and answering every page with a 503 Bundle failed.
   expect(make).toContain("run: check-bun check-deps");
   expect(make).toContain("demo: check-bun check-deps");
-  // Clean-clone preflights name the missing tool and how to get it, instead of
-  // `found ''` / curl Error 127: bun via https://bun.sh or mise/asdf, curl for
-  // the vnu.jar fetch.
   expect(make).toContain("bun not found on PATH; install bun");
   expect(make).toContain("https://bun.sh");
-  expect(make).toContain("fetch-vnu: curl not found on PATH");
-  // `bun run validate` must default VNU_JAR like make/CI (see the locale pin
-  // test below), or the AGENTS.md gate command fails unset on a clean clone.
-  // It must also re-verify the jar hash via `make check-vnu`: the old script
-  // only tested file presence + java, so a hand-fetched/stale jar silently
-  // validated under a different checker via `bun run validate` while
-  // `make validate` failed closed on the same jar.
-  const validateScript = (JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.validate ?? "";
-  expect(validateScript).toContain("VNU_JAR=${VNU_JAR:-.scratch/vnu.jar} make check-vnu");
-  expect(validateScript).not.toContain("test -f");
-  expect(read("README.md")).toContain("`curl` plus `sha256sum`/`shasum`");
   // test-one names a path-like FILE that does not exist instead of bun's note.
   expect(make).toContain("test-one: no such test file:");
-  expect(read("README.md")).toContain(".scratch/vnu.jar");
-  expect(read("CONTRIBUTING.md")).toContain("make fetch-vnu");
 });
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {
@@ -334,11 +301,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("export SOURCE_DATE_EPOCH ?= 0");
   expect(read("src/page.ts")).toContain('sourcemap: "none"');
   // Ordering is load-bearing: plain prerequisites carry no order under -j, so
-  // `check validate` run on one recipe line after check-vnu keeps the fail-fast
-  // (missing jar named before any test runs) and check-before-validate.
-  expect(make).toContain("verify: check-bun check-vnu\n\t$(MAKE) check && $(MAKE) validate");
-  expect(make).toContain("check-vnu:");
-  expect(make).toContain("VNU_JAR");
+  expect(make).toContain("verify: check-bun check-deps\n\t$(MAKE) check && $(MAKE) validate");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
   // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
   // Node is undeclared in README/engines, so a bun-only clean clone must not
@@ -352,12 +315,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   }
   expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
-  // validate runs the (locale-sensitive) Java checker: pin locale/TZ like the
-  // other scripts, or its messages/exit can drift with the host locale. The
-  // `java` invocation itself must carry its own prefix (not just a leading
-  // assignment), and it must be chained after `make check-vnu` with `&&`.
   expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC");
-  expect(pkg.scripts?.validate).toContain("make check-vnu && LC_ALL=C TZ=UTC java -jar");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but
@@ -372,9 +330,7 @@ test("changelog release dates descend with the versions (same-day releases share
 // runner label must not float (ubuntu-latest moves to the next LTS and
 // macos-latest moved OS majors under the gate with no commit here), the checkout token must
 // not persist into steps that download and run third-party code, a wedged
-// job must fail in minutes, a superseded push must cancel, and the vnu.jar
-// download must verify its hash and survive a transient reset. Relaxing any
-// of these fails here instead of silently at the next runner rollover.
+// job must fail in minutes and a superseded push must cancel.
 test("CI pins its runner, bounds its job, and never persists the checkout token", () => {
   const ci = read(".github/workflows/ci.yml");
   expect(ci).toContain("runs-on: ubuntu-24.04");
@@ -386,17 +342,12 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("concurrency:");
   expect(ci).toContain("cancel-in-progress: true");
   expect(ci).toContain("permissions:\n  contents: read");
-  // The floating `latest` download stays, but only behind its sha256 pin:
-  // verified by the shared `make fetch-vnu` (see the vnu test above), so CI
-  // itself carries no curl/hash copy to drift.
-  expect(ci).toContain("make fetch-vnu");
-  expect(ci).not.toContain("92b0cb708e011d7e3267f53746291a56149b1b355d6eca209b5252fdae534191");
   // Step timeouts bounded, bun cache keyed on lockfile.
   expect(ci).toContain("timeout-minutes: 5");
   expect(ci).toContain("~/.bun/install/cache");
   expect(ci).toContain("hashFiles('bun.lock')");
   // The gate itself must still be what CI runs: same commands as `make verify`,
-  // through make so check-bun/check-deps/check-vnu cannot be skipped by drift.
+  // through make so check-bun/check-deps cannot be skipped by drift.
   expect(ci).toContain("make install");
   expect(ci).toContain("make check");
   expect(ci).toContain("make validate");
@@ -420,24 +371,10 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).not.toContain("apt-get");
   expect(ci).not.toContain("brew install");
   expect(ci).not.toContain("shellcheck=0.10.0-2");
-  // The VNU gate's JVM must not float either: a major-only java-version ("21")
-  // resolves to whatever 21.x patch setup-java finds newest at run time, so
-  // the checker drifts between runs and from the local JRE with no commit
-  // here. Require the full patch pin the workflow names.
-  expect(ci).toContain('java-version: "21.0.5+11.0.LTS"');
-  expect(ci).not.toMatch(/java-version:\s*"21"\s*$/m);
-  // Local validate must run the same JVM major: check-vnu refuses any other
-  // `java -version` major, or a host JRE 17/25 validates under a different
-  // checker than CI while `make validate` still exits 0.
-  const make = read("Makefile");
-  expect(make).toContain("java is not version 21");
-  expect(make).toContain("install a JRE 21");
-  expect(read("README.md")).toContain("a JRE 21 plus `vnu.jar`");
 });
 
-// Third-party actions run with the job token (even read-only) beside a
-// verified-but-third-party vnu.jar download: a floating major tag can be
-// retargeted upstream without a commit here, so every `uses:` must pin a
+// A floating action tag can be retargeted upstream without a commit here.
+// Every `uses:` must pin a
 // full commit SHA with the version it implements named beside it. Relaxing
 // to `@v4`/`@v2` again must fail here, not silently at the next retag.
 test("CI pins every action to a full commit SHA", () => {
@@ -451,7 +388,6 @@ test("CI pins every action to a full commit SHA", () => {
   // The four actions this workflow uses, at the versions the comments name.
   expect(ci).toContain("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2");
   expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0");
-  expect(ci).toContain("actions/setup-java@6a0805fcefea3d4657a47ac4c165951e33482018 # v4.2.2");
   expect(ci).toContain("actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
 });
 

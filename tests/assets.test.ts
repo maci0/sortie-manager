@@ -190,6 +190,7 @@ test("first-load bytes stay inside the wire budget", async () => {
   expect(fontBytes).toBeLessThan(60_000);
   // The document itself carries the critical-path hints: entry modulepreload is
   // inserted by src/server.ts at serve time, so pin the source-side facts here.
+  expect(built.html).not.toContain("biome-ignore");
   expect(built.html).toContain('<link rel="stylesheet"');
   expect(built.html).toContain('<link rel="preload" href="./fonts/b612-latin-400-normal.woff2" as="font"');
   expect(built.html).not.toMatch(/<img[\s>]/);

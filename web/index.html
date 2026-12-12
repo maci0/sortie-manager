@@ -20,6 +20,7 @@
 <header class="bar">
   <h1 class="mark"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M2 14 28 3 17 29l-3-11 8-9-10 8z"/></svg>sortie <span>manager</span></h1>
   <p class="fleet-count" id="fleet-count">reading the fleet</p>
+  <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
   <div class="bar-actions" role="group" aria-label="Fleet actions">
     <button type="button" id="open-resources">Resources</button>
     <button type="button" id="open-provisioning">Provisioning queue</button>
@@ -85,6 +86,7 @@
   </section>
 
   <section class="map" aria-labelledby="map-title">
+    <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
     <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
       <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">0</span> running</button>
       <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished / unknown</button>
@@ -108,7 +110,10 @@
         <output id="renderer" class="renderer"></output>
       </fieldset>
     </div>
+    <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
     <div id="lanes" class="topology" role="group" aria-label="Machine groups"></div>
+    <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
+    <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: arrow keys navigate the interactive canvas -->
     <div hidden id="topology" class="topology" role="group" tabindex="0" aria-label="Connections. Arrows to move, Home and End to jump, Enter or Space to select, Escape to clear." aria-describedby="topo-live"></div>
     <p class="topo-tip" id="topo-tip" hidden></p>
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
@@ -121,6 +126,7 @@
         <p class="hint" id="machine-hint">Select a machine for details.</p>
         <button type="button" class="mini" id="back-to-summary" hidden>Back to summary</button>
       </div>
+      <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
         <button type="button" data-act="attach" class="primary" title="Open a terminal attached to the run">Attach</button>
         <button type="button" data-act="logs">Logs</button>
@@ -162,12 +168,14 @@
       </div>
 
       <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
+      <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart">
         <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
         <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>
         <div class="scope-row" data-chart="net"><span class="scope-name">Network</span><span class="scope-value" id="v-net">n/a</span></div>
         <div class="scope-row" data-chart="disk"><span class="scope-name">Disk I/O</span><span class="scope-value" id="v-disk">n/a</span></div>
       </div>
+      <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="cores" id="cores" role="group" aria-label="Per-core load"></div>
 
       <div class="readouts">
@@ -209,8 +217,8 @@
     <h2 id="confirm-title">Confirm</h2>
     <p id="confirm-text"></p>
     <div class="row end">
-      <button value="cancel" id="confirm-cancel">Cancel</button>
-      <button value="ok" id="confirm-ok" class="primary">OK</button>
+      <button type="submit" value="cancel" id="confirm-cancel">Cancel</button>
+      <button type="submit" value="ok" id="confirm-ok" class="primary">OK</button>
     </div>
   </form>
 </dialog>
@@ -254,8 +262,8 @@
     <p class="visually-hidden" id="launch-count-hint">Machines: 1 to 20.</p>
     <div class="row end">
       <button type="button" id="launch-close">Close</button>
-      <button value="cancel" formnovalidate hidden>Cancel</button>
-      <button value="launch" class="primary" id="launch-go">Launch</button>
+      <button type="submit" value="cancel" formnovalidate hidden>Cancel</button>
+      <button type="submit" value="launch" class="primary" id="launch-go">Launch</button>
     </div>
   </form>
 </dialog>

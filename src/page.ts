@@ -155,7 +155,7 @@ export async function buildPage(): Promise<BuiltPage> {
   }
   // Point each hashed font preload at its canonical /fonts/<file> URL: replace the
   // renamed chunk-<hash>.woff2 with fonts/<file>, so pageHtml makes it absolute.
-  let html = rewrite(raw.get("index.html")!);
+  let html = rewrite(raw.get("index.html")!).replace(/<!-- biome-ignore [^>]*-->/g, "");
   for (const [renamed, file] of fontCanonical) html = html.split(renamed).join(`fonts/${file}`);
   // Fonts are also emitted as byte-exact assets (not in `raw`/`names`); a size miss
   // after a fontsource bump must fail the build, like the CSS inline check above.

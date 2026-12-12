@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- Validate HTML and CSS with lockfile-pinned Biome. No separate Java or checker download is required.
+
 ## [0.9.0] - 2026-12-12
 
 - Display profile details and resource metrics independently, share simultaneous probes and fetch Paseo status in one SSH call. Preserve keyboard focus when an overview finishes loading.
