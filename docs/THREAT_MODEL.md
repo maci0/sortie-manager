@@ -500,7 +500,7 @@ Attached WebSocket launches and detached REST jobs share four manager-wide provi
 
 ### OTLP and machine telemetry
 
-`POST /api/otlp/v1/traces` requires an enabled ingest-only bearer secret and a permitted Host. The bearer cannot authorize cockpit reads or controls. Any ingest credential holder can fabricate review counts for any session. The manager accepts decoded JSON bodies up to 512 KiB and retains validated session and span IDs, span classifications and receipt times, up to 8,192 spans for a 30-minute counting window. The Gauntlet endpoint returns counts. The ingestion route has a fixed request-metric and log label without payload values.
+`POST /api/otlp/v1/traces` requires an enabled ingest-only bearer secret and a permitted Host. The bearer cannot authorize cockpit reads or controls. Any ingest credential holder can fabricate review counts for any session. The manager accepts decoded JSON bodies up to 512 KiB and retains validated session and span IDs, span classifications and receipt times, up to 8,192 spans for a 30-minute counting window. Per request it walks at most 64 resource spans, 64 scope spans per resource and 1,024 spans; spans past the span cap count as dropped (`sortie_manager_otlp_spans_total{outcome="dropped"}`), so a 512 KiB body of tiny spans cannot flood the store or evict legitimate spans within one request (`src/agent-telemetry.ts`). The Gauntlet endpoint returns counts. The ingestion route has a fixed request-metric and log label without payload values.
 
 Log search retains the latest 1,024 redacted request records in manager memory. Timeline reads use a validated ID with the fixed local `sortie history` command. Both reads require the browser session.
 

@@ -145,3 +145,22 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
     await server.stop(true);
   }
 });
+
+test("OTLP ingest caps the per-request walk: excess spans count dropped, not accepted", () => {
+  const traces = new AgentTraces();
+  const spans = Array.from({ length: 1500 }, (_, i) => ({
+    name: "invoke_agent microagent",
+    traceId: trace,
+    spanId: `f${i.toString(16).padStart(15, "0")}`,
+  }));
+  expect(traces.ingest(exportTrace(session, "gauntlet", ...spans), 0)).toBe(true);
+  expect(traces.accepted).toBe(1024);
+  expect(traces.dropped).toBe(476);
+  expect(traces.summary([session], 0)[session]?.reviews).toBe(1024);
+  // Resources past the cap are not walked at all: 200 copies walk 64, deduped after the first.
+  const many = new AgentTraces();
+  const payload = { resourceSpans: Array.from({ length: 200 }, () => exportTrace(session, "gauntlet", review).resourceSpans[0]) };
+  expect(many.ingest(payload, 0)).toBe(true);
+  expect(many.accepted).toBe(1);
+  expect(many.deduped).toBe(63);
+});

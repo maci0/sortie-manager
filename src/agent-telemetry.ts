@@ -3,6 +3,14 @@ import { SESSION_ID } from "./session.ts";
 
 const RETENTION_MS = 30 * 60 * 1000;
 const MAX_SPANS = 8192;
+/** Per-request ingest walk caps. The 512 KiB body cap bounds bytes, not structure: a body of
+ * tiny spans or empty containers still walks unbounded arrays (and a flood of accepted spans
+ * evicts legitimate ones FIFO). Past a cap the rest of that request is counted dropped, so the
+ * refusal stays visible on `sortie_manager_otlp_spans_total{outcome="dropped"}` instead of
+ * silently truncating. Legitimate exporters batch well under these. */
+const MAX_REQUEST_RESOURCES = 64;
+const MAX_REQUEST_SCOPE_SPANS = 64;
+const MAX_REQUEST_SPANS = 1024;
 
 type Span = { session: string; trace: string; id: string; parent: string | null; kind: "review" | "agent"; seenAt: number };
 export type AgentTelemetry = { reviews: number | null; microagentRuns: number | null; linkedRuns: number | null };
@@ -38,14 +46,17 @@ export class AgentTraces {
   ingest(payload: unknown, now: number): boolean {
     const resources = field(payload, "resourceSpans");
     if (!Array.isArray(resources)) return false;
-    for (const resource of resources) {
+    let examined = 0;
+    for (const resource of resources.slice(0, MAX_REQUEST_RESOURCES)) {
       const attrs = list(field(field(resource, "resource"), "attributes"));
       const sessions = attrs.filter((attr) => field(attr, "key") === "sortie.session.id");
       const session = field(field(sessions[0], "value"), "stringValue");
       if (sessions.length !== 1 || typeof session !== "string" || !SESSION_ID.test(session)) continue;
-      for (const scope of list(field(resource, "scopeSpans"))) {
+      for (const scope of list(field(resource, "scopeSpans")).slice(0, MAX_REQUEST_SCOPE_SPANS)) {
         const source = field(field(scope, "scope"), "name");
         for (const span of list(field(scope, "spans"))) {
+          if (examined >= MAX_REQUEST_SPANS) { this.dropped++; continue; }
+          examined++;
           const name = field(span, "name");
           const kind = source === "gauntlet" && typeof name === "string" && name.startsWith("invoke_agent ")
             ? "review"
