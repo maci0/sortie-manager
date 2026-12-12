@@ -7,6 +7,16 @@ on:
 permissions:
   contents: read
 
+# Pin the same locale/timezone/timestamp base the Makefile and package.json
+# scripts pin locally, at workflow scope, so a runner image whose default
+# locale or clock differs cannot make the reproducibility suites flake on a
+# leg that never changed in tree. SOURCE_DATE_EPOCH 0 matches the
+# `${SOURCE_DATE_EPOCH:-0}` default both local entry points use.
+env:
+  LC_ALL: C
+  TZ: UTC
+  SOURCE_DATE_EPOCH: "0"
+
 # One run per ref (PR head ref for PRs). Cancel superseded pushes, except a
 # tag push: a release tag is the version record `git describe --exact-match`
 # asserts against, so cancelling its run would silently drop the gate that
@@ -109,3 +119,12 @@ jobs:
         timeout-minutes: 5
         run: |
           _t0=$(date +%s); make validate || _rc=$?; echo "gate-step: make validate $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
+      # `make sbom` had no CI caller: a lockfile-parse or license-lookup break
+      # in scripts/sbom.ts merged green and surfaced only when an operator
+      # ran it by hand for an audit. Run it (and discard the untracked
+      # output) so the generator stays exercised on both legs; it needs no
+      # network and no new tool.
+      - name: SBOM (CycloneDX inventory from the frozen lockfile)
+        timeout-minutes: 5
+        run: |
+          _t0=$(date +%s); make sbom || _rc=$?; echo "gate-step: make sbom $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}

@@ -182,8 +182,10 @@ alerts when enabled.
    `bun audit`, and the page build pins `sourcemap: "none"` so an emitted map
    cannot embed absolute source paths and ship as a chunk (`src/page.ts`)),
    and CI (`.github/workflows/ci.yml`, `contents: read` only, Ubuntu + macOS)
-   runs the same `make check`/`validate` gate before merge, pinning Bun via
-   `.bun-version`, shellcheck 0.10.0 (sha256-pinned tarball, both legs), and Biome via the frozen lockfile.
+   runs the same `make check`/`validate` gate (plus `make sbom`, exercising the
+   inventory generator) before merge, pinning Bun via `.bun-version` and the
+   locale/timezone/`SOURCE_DATE_EPOCH` base at workflow scope, pinning shellcheck
+   0.10.0 (sha256-pinned tarball, both legs), and Biome via the frozen lockfile.
    `make sbom` (`scripts/sbom.ts`) emits an untracked CycloneDX 1.6 inventory
    from `bun.lock` (purl, license, sha512 per package; Playwright as the
    test-only PEP 723 pin); Dependabot (`.github/dependabot.yml`) opens

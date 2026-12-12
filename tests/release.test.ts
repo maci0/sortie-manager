@@ -338,6 +338,9 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(read("Makefile")).toContain("sbom: check-bun");
   expect(read("Makefile")).toContain("bun scripts/sbom.ts");
   expect(read(".gitignore")).toContain("sbom.cdx.json");
+  // The generator must run in CI, not only by hand: a lockfile-format break
+  // in scripts/sbom.ts otherwise merges green until an audit runs it.
+  expect(read(".github/workflows/ci.yml"), "CI runs make sbom").toContain("make sbom");
   const dep = read(".github/dependabot.yml");
   for (const eco of ["package-ecosystem: npm", "package-ecosystem: pip", "package-ecosystem: github-actions"]) {
     expect(dep, eco).toContain(eco);
@@ -602,6 +605,14 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("make check || _rc=$?");
   expect(ci).toContain("make validate || _rc=$?");
   expect(ci).not.toContain("; _rc=$?; echo");
+  // Workflow env pins the local gate's locale/timezone/timestamp base, so a
+  // runner image default cannot flake the reproducibility suites. The SBOM
+  // step runs the generator in CI (see the playwright-pin test above).
+  expect(ci).toContain("LC_ALL: C");
+  expect(ci).toContain("TZ: UTC");
+  expect(ci).toContain('SOURCE_DATE_EPOCH: "0"');
+  expect(ci).toContain("- name: SBOM (CycloneDX inventory from the frozen lockfile)");
+  expect(ci).toContain("make sbom || _rc=$?");
 });
 
 // No gate test may pass by silently doing nothing: every early return that
