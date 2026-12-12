@@ -119,6 +119,15 @@ test("journalScript splices only a valid session id: injection shapes are refuse
   expect(journalScript("20261211-122115")).toContain("~/.sortie/20261211-122115/env");
 });
 
+test("journalScript caps the run_start pick with head, not grep -m (BusyBox grep rejects -m)", () => {
+  // BusyBox grep on musl/Alpine remotes rejects `-m` on common builds: the whole
+  // journal leg would fail (no run_start, no reviews) instead of degrading. The
+  // portable cap is `grep … | head -n 1`, as used for the `ls` pick and the tail.
+  const script = journalScript("20261211-122115");
+  expect(script).not.toContain("grep -m");
+  expect(script).toContain(`grep '"ev":"run_start"' "$f" | head -n 1`);
+});
+
 test("fleet aggregate clamps crafted negative and fractional counts instead of summing them onto the wire", () => {
   const crafted = {
     started: null, reviews: 1.9, ok: -2, failed: 0, timeouts: 0, skipped: 0, other: 0, inFlight: -1,

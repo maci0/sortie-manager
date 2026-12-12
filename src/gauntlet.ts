@@ -31,7 +31,10 @@ export function journalScript(id: string): string {
     // Latest run by name, not mtime (`ls -t`): DAY is YYYY-MM-DD and RUN.jsonl names sort by start instant (20261211T120000Z-...), so reverse name order is chronological and immune to a remote clock step (fall-back repeat, NTP) or a touched/copied file reordering mtimes to pick a stale run. LC_ALL=C pins byte order, so a remote locale collation cannot reorder the name separators.
     "echo @@journal; f=$(LC_ALL=C ls -r ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | head -n 1);",
     // One extra event detects truncation without scanning the entire journal again.
-    `[ -n "$f" ] && { grep -m 1 '"ev":"run_start"' "$f"; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1}; };`,
+    // `grep | head -n 1`, not `grep -m 1`: BusyBox grep (musl/remotes that stock it) rejects `-m`
+    // on common builds, which would fail the whole journal leg; `head` is the portable cap already
+    // used for the `ls` pick above and the tail below.
+    `[ -n "$f" ] && { grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1}; };`,
     "echo @@end",
   ].join(" ");
 }
