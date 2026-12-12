@@ -1263,7 +1263,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       const route = routeOf(url.pathname);
       enterRequest(rid, reg, route === "/api/logs" ? undefined : logSearch.append, ts);
-      const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics";
+      const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics" || url.pathname === "/healthz";
       const finish = (res: Response): Response => {
         if (!tracked) return res;
         const seconds = (now() - started) / 1000;
@@ -1523,16 +1523,36 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("fleet metrics failed", e, "fleet_metrics");
         }
       }
+      if (url.pathname === "/healthz" && (req.method === "GET" || req.method === "HEAD")) {
+        // Liveness only: Host check, no cookie, no sortie/ssh fan-out (like cookie-free
+        // /metrics self series). Answers whether the event loop turns; readiness (fleet
+        // reachable) is deliberately not folded in so a dead machine cannot false-negative
+        // the probe. Tracked like /metrics so a probe loop is visible in RED/access logs.
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) {
+          logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts);
+          return finish(bad("unexpected Host header", 421));
+        }
+        const body = req.method === "HEAD" ? null : "ok\n";
+        return finish(new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } }));
+      }
       if (url.pathname === "/api/otlp/v1/traces" && req.method === "POST") {
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
         const bearer = /^Bearer ([A-Za-z0-9_-]{43,128})$/i.exec(req.headers.get("authorization") ?? "")?.[1];
-        if (!bearer || !timingSafeEqual(digestOf(bearer), otlpDigest)) return finish(bad("invalid OTLP bearer", 401));
+        if (!bearer || !timingSafeEqual(digestOf(bearer), otlpDigest)) { logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
         if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
           return finish(bad("OTLP requires application/json", 415));
         }
         try {
-          return finish(agentTraces.ingest(await body(req), now()) ? json({}) : bad("invalid OTLP trace export"));
+          const droppedBefore = agentTraces.dropped;
+          const ok = agentTraces.ingest(await body(req), now());
+          reg.otlpIngestCounts(agentTraces);
+          if (ok && agentTraces.dropped > droppedBefore) {
+            // Valid envelope, unusable spans (wrong scope/name, zeroed ids): the fleet
+            // reads null traces with no other reason — name the counts beside the rid.
+            logLine("warn", "OTLP spans dropped", { rid, route, accepted: agentTraces.accepted, dropped: agentTraces.dropped, deduped: agentTraces.deduped }, undefined, ts);
+          }
+          return finish(ok ? json({}) : bad("invalid OTLP trace export"));
         } catch (e) {
           if (e instanceof LaunchError) return finish(bad("invalid or oversized OTLP JSON"));
           return failApi500("OTLP ingestion failed", e);
@@ -1929,8 +1949,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
   if (cfg.history) {
     try {
-      history = new MetricHistory(cfg.history, (id, kind, detail) =>
-        logLine("warn", "telemetry alert", { id, kind, detail }, undefined, ts));
+      history = new MetricHistory(cfg.history, (id, kind, detail) => {
+        reg.telemetryAlert(kind);
+        logLine("warn", "telemetry alert", { id, kind, detail }, undefined, ts);
+      });
     } catch (error) {
       server.stop(true);
       throw error;

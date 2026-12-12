@@ -18,6 +18,7 @@ const FIXED_ROUTES = new Set(["/api/history", "/api/logs", "/api/nomad", "/api/m
 /** Bounded RED-metric and access-log label for `pathname`: session ids collapse to `:id`, profile names to `:name`, anything unrecognised to `other`, so cardinality stays bounded however malformed the path is. */
 export function routeOf(pathname: string): string {
   if (pathname === "/metrics") return "/metrics";
+  if (pathname === "/healthz") return "/healthz";
   if (FIXED_ROUTES.has(pathname)) return pathname;
   const session = SESSION_ROUTE.exec(pathname);
   if (session) return session[1] ? `/api/sessions/:id/${session[1]}` : "/api/sessions/:id";

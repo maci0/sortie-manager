@@ -59,6 +59,11 @@ export class Registry {
   private logins = new Map<string, number>();
   private streamingLive = 0;
   private streamingRefused = new Map<string, number>();
+  // Last ingest outcomes snapshot (accepted/dropped/deduped cumulative in AgentTraces); rendered
+  // only once a non-disabled route has reported, so a disabled-ingest process stays silent.
+  private otlpIngest: { accepted: number; dropped: number; deduped: number } | null = null;
+  // Telemetry alerts emitted (history routes=log), by kind. Bounded to the four AlertKinds.
+  private telemetryAlerts = new Map<string, number>();
   // Seconds since construction, for sortie_manager_process_uptime_seconds.
   private startedAt: number;
 
@@ -111,6 +116,8 @@ export class Registry {
     this.logins.clear();
     this.streamingLive = 0;
     this.streamingRefused.clear();
+    this.otlpIngest = null;
+    this.telemetryAlerts.clear();
   }
 
   /** One finished HTTP request. `seconds` is its duration. */
@@ -191,6 +198,17 @@ export class Registry {
      have no HTTP RED series (the 303 is untracked like the page), so this is their only count. */
   login(outcome: "ok" | "refused"): void {
     this.logins.set(outcome, (this.logins.get(outcome) ?? 0) + 1);
+  }
+
+  /** Snapshot of cumulative OTLP ingest outcomes (accepted/dropped/deduped) from AgentTraces. */
+  otlpIngestCounts(c: { accepted: number; dropped: number; deduped: number }): void {
+    this.otlpIngest = { accepted: c.accepted, dropped: c.dropped, deduped: c.deduped };
+  }
+
+  /** One emitted telemetry alert, by kind (the four history AlertKinds; anything else folds to `disconnect` so no label can be minted per message). */
+  telemetryAlert(kind: string): void {
+    const k = kind === "disk-full" || kind === "memory-pressure" || kind === "oom" ? kind : "disconnect";
+    this.telemetryAlerts.set(k, (this.telemetryAlerts.get(k) ?? 0) + 1);
   }
 
   private sshOutcome(k: string, outcome: string, seconds: number): void {
@@ -319,6 +337,18 @@ export class Registry {
       lines.push(`# HELP sortie_manager_streams_refused_total Streaming spawns refused at the live cap, by kind.`, `# TYPE sortie_manager_streams_refused_total counter`);
       for (const [kind, n] of [...this.streamingRefused].sort()) {
         lines.push(`sortie_manager_streams_refused_total{kind="${esc(kind)}"} ${n}`);
+      }
+    }
+    if (this.otlpIngest) {
+      lines.push(`# HELP sortie_manager_otlp_spans_total OTLP spans by ingest outcome (accepted stored, dropped unusable, deduped re-delivery).`, `# TYPE sortie_manager_otlp_spans_total counter`);
+      lines.push(`sortie_manager_otlp_spans_total{outcome="accepted"} ${this.otlpIngest.accepted}`);
+      lines.push(`sortie_manager_otlp_spans_total{outcome="dropped"} ${this.otlpIngest.dropped}`);
+      lines.push(`sortie_manager_otlp_spans_total{outcome="deduped"} ${this.otlpIngest.deduped}`);
+    }
+    if (this.telemetryAlerts.size) {
+      lines.push(`# HELP sortie_manager_telemetry_alerts_total Telemetry alerts emitted (history log route), by kind.`, `# TYPE sortie_manager_telemetry_alerts_total counter`);
+      for (const [kind, n] of [...this.telemetryAlerts].sort()) {
+        lines.push(`sortie_manager_telemetry_alerts_total{kind="${esc(kind)}"} ${n}`);
       }
     }
   }

@@ -5,6 +5,7 @@ import { AgentTraces } from "../src/agent-telemetry.ts";
 import { loadConfig, sessionEnv } from "../src/config.ts";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 const session = "20261211-122115";
 const other = "20261211-130000";
@@ -21,6 +22,15 @@ function exportTrace(session: string, source: string, ...spans: unknown[]) {
     }],
   };
 }
+
+test("OTLP ingest counts accepted, dropped (unusable shape) and deduped re-deliveries", () => {
+  const traces = new AgentTraces();
+  traces.ingest(exportTrace(session, "gauntlet", { ...review, traceId: "0".repeat(32) }), 0);
+  traces.ingest(exportTrace(session, "other", review), 0);
+  traces.ingest(exportTrace(session, "gauntlet", review), 0);
+  traces.ingest(exportTrace(session, "gauntlet", review), 1);
+  expect({ accepted: traces.accepted, dropped: traces.dropped, deduped: traces.deduped }).toEqual({ accepted: 1, dropped: 2, deduped: 1 });
+});
 
 test("OTLP roots link only to a review in the same session and trace, regardless of arrival order", () => {
   const traces = new AgentTraces();
@@ -99,6 +109,32 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
     expect(paddedRid.headers.get("x-request-id") ?? "").not.toContain("fixture");
     const metrics = await (await fetch(`${base}/metrics`)).text();
     expect(metrics).toContain('sortie_manager_http_requests_total{route="/api/otlp/v1/traces",status="2xx"} 2');
+    // Dropped-span visibility: valid envelope + zeroed trace id answers 200 but warns and counts.
+    {
+      const { lines: seen, restore } = captureStderr();
+      try {
+        const badShape = await post(exportTrace(session, "gauntlet", { ...review, traceId: "0".repeat(32), spanId: "e".repeat(16) }), { ...ingest, "x-request-id": "rid-otlp-dropped" });
+        expect(badShape.status).toBe(200);
+        await badShape.text();
+        const deniedBadHost = await post(exportTrace(session, "gauntlet", review), { ...ingest, host: "example.invalid", "x-request-id": "rid-otlp-host" });
+        expect(deniedBadHost.status).toBe(421);
+        await deniedBadHost.text();
+        const deniedBearer = await post(exportTrace(session, "gauntlet", review), { ...headers, "x-request-id": "rid-otlp-bearer" });
+        expect(deniedBearer.status).toBe(401);
+        await deniedBearer.text();
+      } finally { restore(); }
+      const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+      const dropped = objs.find((o) => o.msg === "OTLP spans dropped");
+      expect(dropped?.rid).toBe("rid-otlp-dropped");
+      expect(dropped?.route).toBe("/api/otlp/v1/traces");
+      expect(Number(dropped?.dropped)).toBeGreaterThanOrEqual(1);
+      expect(objs.find((o) => o.rid === "rid-otlp-host")?.msg).toBe("request denied");
+      expect(objs.find((o) => o.rid === "rid-otlp-host")?.route).toBe("/api/otlp/v1/traces");
+      expect(objs.find((o) => o.rid === "rid-otlp-bearer")?.reason).toBe("bad OTLP bearer");
+      const m2 = await (await fetch(`${base}/metrics`)).text();
+      expect(m2).toContain('sortie_manager_otlp_spans_total{outcome="accepted"}');
+      expect(m2).toMatch(/sortie_manager_otlp_spans_total\{outcome="dropped"\} [1-9]/);
+    }
     const res = await fetch(`${base}/api/gauntlet?ids=${session}`, { headers: { cookie } });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({

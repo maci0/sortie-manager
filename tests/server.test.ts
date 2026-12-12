@@ -470,6 +470,20 @@ test("/metrics without the cookie serves only this process's series; with it, th
   expect(again).toContain("sortie_manager_ssh_probes_waiting 0");
 });
 
+test("GET /healthz is a cookie-free liveness probe (Host check only, no fan-out) tracked in RED", async () => {
+  const ok = await fetch(`${base}/healthz`);
+  expect(ok.status).toBe(200);
+  expect(await ok.text()).toBe("ok\n");
+  expect(ok.headers.get("x-request-id")).toBeTruthy();
+  const head = await fetch(`${base}/healthz`, { method: "HEAD" });
+  expect(head.status).toBe(200);
+  expect(await head.text()).toBe("");
+  expect((await fetch(`${base}/healthz`, { headers: { host: "evil.example:80" } })).status).toBe(421);
+  // Liveness, not readiness: a probe must not trigger sortie/ssh fan-out.
+  const m = await (await fetch(`${base}/metrics`)).text();
+  expect(m).toMatch(/sortie_manager_http_requests_total\{route="\/healthz",status="2xx"\} [1-9]/);
+});
+
 test("launch copies run the validated spec detached N times and report each result", async () => {
   const post = (b: unknown, headers: Record<string, string> = { ...authed, origin: base }) => fetch(`${base}/api/launch`, { method: "POST", headers, body: JSON.stringify(b) });
   const dir = import.meta.dir;

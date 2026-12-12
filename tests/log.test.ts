@@ -130,6 +130,7 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   // validation failure the server still answers on this route, so it labels the same.
   expect(routeOf(`/api/profiles/${"a".repeat(41)}`)).toBe("/api/profiles/:name");
   expect(routeOf("/metrics")).toBe("/metrics");
+  expect(routeOf("/healthz")).toBe("/healthz");
   expect(routeOf("/ws/term")).toBe("other");
   expect(routeOf("/")).toBe("other");
   // Malformed or hostile paths never mint a series.
@@ -173,6 +174,18 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
   expect(text).toContain('sortie_manager_ssh_probe_duration_seconds_count{kind="journal"} 1');
   expect(text).toContain("sortie_manager_ssh_probes_in_flight 0");
   expect(text).toContain("sortie_manager_ssh_probes_waiting 0");
+  r.otlpIngestCounts({ accepted: 3, dropped: 2, deduped: 1 });
+  r.telemetryAlert("disk-full");
+  r.telemetryAlert("oom");
+  r.telemetryAlert("bogus-kind");
+  const lines2: string[] = [];
+  r.renderInto(lines2);
+  const text2 = lines2.join("\n");
+  expect(text2).toContain('sortie_manager_otlp_spans_total{outcome="accepted"} 3');
+  expect(text2).toContain('sortie_manager_otlp_spans_total{outcome="dropped"} 2');
+  expect(text2).toContain('sortie_manager_otlp_spans_total{outcome="deduped"} 1');
+  expect(text2).toContain('sortie_manager_telemetry_alerts_total{kind="disk-full"} 1');
+  expect(text2).toContain('sortie_manager_telemetry_alerts_total{kind="disconnect"} 1');
   // No fleet label leaks onto this process's own series.
   expect(text).not.toContain('machine="');
 });

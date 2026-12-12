@@ -27,6 +27,13 @@ function spanKey(session: string, trace: string, id: string): string {
 
 export class AgentTraces {
   private readonly spans = new Map<string, Span>();
+  // Cumulative ingest outcomes since construction (never sampled, never reset outside tests): an
+  // exporter whose spans all drop (wrong scope name, zeroed ids, missing session attribute) made
+  // the fleet read `null` with no operator-visible reason — `accepted` vs `dropped` is that reason.
+  // `deduped` counts re-deliveries inside the retention window, which are expected on OTLP retry.
+  accepted = 0;
+  dropped = 0;
+  deduped = 0;
 
   ingest(payload: unknown, now: number): boolean {
     const resources = field(payload, "resourceSpans");
@@ -46,12 +53,13 @@ export class AgentTraces {
           const trace = field(span, "traceId");
           const id = field(span, "spanId");
           const parent = field(span, "parentSpanId");
-          if (!kind || !hex(trace, 32) || !hex(id, 16)) continue;
+          if (!kind || !hex(trace, 32) || !hex(id, 16)) { this.dropped++; continue; }
           const key = spanKey(session, trace, id);
           const previous = this.spans.get(key);
-          if (previous && now - previous.seenAt < RETENTION_MS) continue;
+          if (previous && now - previous.seenAt < RETENTION_MS) { this.deduped++; continue; }
           this.spans.delete(key);
           this.spans.set(key, { session, trace, id, parent: hex(parent, 16) ? parent : null, kind, seenAt: now });
+          this.accepted++;
           if (this.spans.size > MAX_SPANS) this.spans.delete(defined(this.spans.keys().next().value));
         }
       }
