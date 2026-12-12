@@ -13,6 +13,25 @@ set -euo pipefail
 # exit 1 with a bash write-error trace, so the help/version writes go through
 # `cli_out`, which swallows a broken pipe only and keeps the declared exit.
 cli_out() { printf '%s\n' "$@" 2>/dev/null || true; }
+# JSON-escape for the env-supplied FAKE_SORTIE_CWD below (see demo-sortie):
+# backslash, quote and the C0 controls as \u00XX, so a test-set cwd carrying
+# a quote cannot break the object the server parses as a launch result.
+json_cwd() {
+  local s=${1:-} out= c i b
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case $c in
+      '"') out+='\"' ;;
+      '\') out+='\\' ;;
+      *)
+        printf -v b '%d' "'$c" 2>/dev/null || b=63
+        if ((b < 32)); then printf -v c '\\u%04x' "$b"; fi
+        out+=$c
+        ;;
+    esac
+  done
+  printf '%s' "$out"
+}
 fake_usage() {
   cli_out \
     'fake-sortie — test stand-in for sortie -o json (tests/fixtures)' \
@@ -64,7 +83,7 @@ case ${1:-} in
       [[ $a == --message=fail ]] && { printf '%s\n' '{"error":{"kind":"internal","message":"backend refused the machine"}}' >&2; exit 1; }
       [[ $a == --detach ]] && detached=true
     done
-    printf '{"id":"20261212-000000","cwd":"%s","detached":%s}\n' "${FAKE_SORTIE_CWD:-/fake-cwd}" "$detached"
+    printf '{"id":"20261212-000000","cwd":"%s","detached":%s}\n' "$(json_cwd "${FAKE_SORTIE_CWD:-/fake-cwd}")" "$detached"
     ;;
   rm)
     printf 'releasing\n%s\n' '{"error":{"kind":"remote","message":"machine did not answer"}}' >&2

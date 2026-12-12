@@ -351,6 +351,19 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       // silently downgraded HTTPS+pinning to plaintext); startup validity is kept
       // per-catalog here, the full matrix lives in tests/nomad.test.ts.
       { port: 4646, jobs: [job], tlsdir: "/abs/tls" },
+      // Nomad's JSON decoder folds key case, so a case variant of a guarded
+      // job key reaches Nomad as that key while passing the exact-spelling
+      // checks: `stop`/`STOP` starts a stopped job, `namespace`/`region`
+      // submits outside default/global, and a job-level `Token`/`token`
+      // rides as undeclared ACL material. Any case variant refused.
+      { port: 4646, jobs: [{ ID: "demo", stop: true }] },
+      { port: 4646, jobs: [{ ID: "demo", STOP: true }] },
+      { port: 4646, jobs: [{ ID: "demo", Token: "x" }] },
+      { port: 4646, jobs: [{ ID: "demo", token: "x" }] },
+      { port: 4646, jobs: [{ ID: "demo", namespace: "prod" }] },
+      { port: 4646, jobs: [{ ID: "demo", NAMESPACE: "default" }] },
+      { port: 4646, jobs: [{ ID: "demo", region: "eu" }] },
+      { port: 4646, jobs: [null] },
     ]) {
       writeFileSync(path, JSON.stringify(catalog));
       expect(load).toThrow(ConfigError);

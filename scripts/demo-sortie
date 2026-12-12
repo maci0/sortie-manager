@@ -19,6 +19,27 @@ set -euo pipefail
 # exit 1 with a bash write-error trace, so the help/version writes go through
 # `cli_out`, which swallows a broken pipe only and keeps the declared exit.
 cli_out() { printf '%s\n' "$@" 2>/dev/null || true; }
+# JSON-escape for the env-supplied DEMO_CWD below (and nothing else — every
+# other interpolation is a fixed vocabulary): backslash, quote and the C0
+# controls as \u00XX, so a DEMO_CWD carrying a quote (checkout paths may)
+# cannot break the object the server parses as a launch result. Bash 3.2-safe:
+# no ${var//} patterns over control ranges; read each byte via printf '%d'.
+json_cwd() {
+  local s=${1:-} out= c i b
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case $c in
+      '"') out+='\"' ;;
+      '\') out+='\\' ;;
+      *)
+        printf -v b '%d' "'$c" 2>/dev/null || b=63
+        if ((b < 32)); then printf -v c '\\u%04x' "$b"; fi
+        out+=$c
+        ;;
+    esac
+  done
+  printf '%s' "$out"
+}
 demo_usage() {
   cli_out \
     'demo-sortie — synthetic sortie fleet for screenshots and demos (not real sortie)' \
@@ -27,7 +48,7 @@ demo_usage() {
     '       demo-sortie --help | --version' \
     '' \
     'Commands: schema ls status <id> pull <id> history <id> up|run rm <id> prune doctor ssh <id> <script>' \
-    'Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed)' \
+    'Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed), DEMO_CWD (launch cwd echo, default $PWD)' \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
@@ -293,7 +314,7 @@ case ${1:-} in
     for a in "$@"; do
       [[ $a == --detach ]] && detached=true
     done
-    printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "${DEMO_CWD:-$PWD}" "$detached"
+    printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "$(json_cwd "${DEMO_CWD:-$PWD}")" "$detached"
     ;;
   doctor)
     # The server passes only --backend=<v>/--profile=<v> (schema enums in the

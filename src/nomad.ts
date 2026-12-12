@@ -79,6 +79,19 @@ export function readNomad(path: string): Nomad {
       // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
       (cfg.token !== undefined && (typeof cfg.token !== "string" || cfg.token === "" || /[\u0000-\u001f\u007f]/.test(cfg.token) || hasLoneSurrogate(cfg.token))) ||
       !Array.isArray(cfg.jobs) || !cfg.jobs.length || cfg.jobs.some(j =>
+        typeof j !== "object" || j === null || Array.isArray(j) ||
+        // Keys are case-folded for the dangerous ones: Nomad's JSON decoder is
+        // case-insensitive, so `stop: true`, `STOP: true`, `namespace: prod`
+        // and `region: eu` all reach Nomad as the guarded key while passing
+        // the exact-spelling checks below — a stopped or non-default job the
+        // operator believes refused. Any case variant is a typo, not a pass.
+        // `token` likewise: a job-level `Token`/`token` would ride to Nomad
+        // as job ACL material the catalog never declared.
+        Object.keys(j).some((k) => {
+          const folded = k.toLowerCase();
+          return folded === "stop" || folded === "token" ||
+            ((folded === "namespace" && k !== "Namespace") || (folded === "region" && k !== "Region"));
+        }) ||
         typeof j.ID !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(j.ID) ||
         (j.Namespace !== undefined && j.Namespace !== "default") || (j.Region !== undefined && j.Region !== "global") || j.Stop) ||
       new Set(cfg.jobs.map(j => j.ID)).size !== cfg.jobs.length) throw Error();
