@@ -64,7 +64,16 @@ import selectors
 import subprocess
 import tempfile
 
-from playwright.sync_api import Page, Route, expect, sync_playwright
+try:
+    from playwright.sync_api import Page, Route, expect, sync_playwright
+except ModuleNotFoundError:  # bare `python3 tests/browser/run.py` on a clean clone (no uv resolve)
+    _cli_write(
+        "browser-e2e: playwright is not installed for this Python; "
+        "run `make test-browser` (uv 0.13.15 resolves the pinned driver in tests/browser/run.py), "
+        "not `python3 tests/browser/run.py` directly\n",
+        err=True,
+    )
+    raise SystemExit(1)
 
 
 def _png_pixels(data: bytes) -> tuple[int, int, list[tuple[int, int, int]]]:

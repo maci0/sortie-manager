@@ -294,6 +294,19 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(knownPy.code).toBe(2);
   expect(knownPy.err).toContain("browser-e2e: --version takes no other arguments");
   expect(knownPy.err).not.toContain("unknown argument: --version");
+  // A bare no-args run on a Python without playwright (clean clone, no uv
+  // resolve) names `make test-browser` on stderr exit 1, not a traceback.
+  // Only probe it when bare python3 lacks the driver: with playwright present
+  // a bare run proceeds to the real walkthrough, which this suite must not start.
+  const driverProbe = await run(["python3", "-c", "import playwright"]);
+  if (driverProbe.code !== 0) {
+    const barePy = await run(["python3", harness]);
+    expect(barePy.code).toBe(1);
+    expect(barePy.err).toContain("playwright is not installed for this Python");
+    expect(barePy.err).toContain("make test-browser");
+    expect(barePy.err).not.toContain("Traceback");
+    expect(barePy.out).toBe("");
+  }
   // SBOM usage names the actual problem, and an unwritable output is a
   // clean one-line exit 1, never a stack trace naming host paths/source.
   const knownFlag = await run([bun, sbom, "--help", "extra"]);

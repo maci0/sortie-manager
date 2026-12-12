@@ -1138,6 +1138,10 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // Browser harness failure paths name the fix, not a bare KeyError/launch error.
   const browser = read("tests/browser/run.py");
   expect(browser).toContain("PATH is unset");
+  // A bare `python3 tests/browser/run.py` on a clean clone (no uv resolve) names
+  // `make test-browser` instead of a ModuleNotFoundError traceback.
+  expect(browser).toContain("playwright is not installed for this Python");
+  expect(browser).toContain("run `make test-browser`");
   // The bundled-browser hint must name the pinned driver (`playwright==1.61.0`
   // in the script metadata above): an unpinned `uvx playwright` floats to the
   // latest release and installs a Chromium the pinned driver cannot launch.
@@ -1312,6 +1316,10 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // resolves a bare exact basename (FILE=time) to that one file, and refuses
   // a name matching several files (FILE=fuzz/server-cache substring) naming them.
   expect(make).toContain('tests/*.test) f="$$f.ts"');
+  // Bare `FILE=text.test` (no slash, no .ts) normalizes like tests/text.test:
+  // `bun test tests/text.test` resolves it, so the documented single-file loop
+  // must not refuse the same shorthand as a no-match.
+  expect(make).toContain('*.test) f="$$f.ts"');
   expect(make).toContain("matches several test files");
   expect(make).toContain("name one exactly");
 });
