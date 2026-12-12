@@ -37,6 +37,7 @@ endif
 .DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 PINNED_UV := $(shell sed -n 's/^uv //p' .tool-versions 2>/dev/null)
+PINNED_PYTHON := $(shell sed -n 's/^python //p' .tool-versions 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
 define check_bun_recipe
 @test -n "$(PINNED_BUN)" || { echo "check-bun: .bun-version missing or empty" >&2; exit 2; }
@@ -102,7 +103,9 @@ test-browser: check-bun check-deps
 	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
 	@test -n "$(PINNED_UV)" || { echo "test-browser: uv pin missing from .tool-versions; refusing to float the uv version" >&2; exit 2; }
 	@test "$$(uv --version)" = "uv $(PINNED_UV)" || { echo "test-browser: need uv $(PINNED_UV), found '$$(uv --version)'; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/)" >&2; exit 2; }
-	LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py
+	@test -n "$(PINNED_PYTHON)" || { echo "test-browser: python pin missing from .tool-versions; refusing to float the interpreter" >&2; exit 2; }
+	@test "$$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')" = "$(PINNED_PYTHON)" || { echo "test-browser: need python $(PINNED_PYTHON) (.tool-versions), found '$$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')'; install python $(PINNED_PYTHON) (https://www.python.org/downloads/, or mise/asdf via .tool-versions)" >&2; exit 2; }
+	LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py
 
 typecheck: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun --no-env-file run typecheck

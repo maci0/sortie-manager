@@ -1,5 +1,5 @@
 # /// script
-# requires-python = ">=3.10"
+# requires-python = "==3.12.3.*"
 # dependencies = [
 #     "playwright==1.61.0",
 #     "pyee==13.0.1",
@@ -14,7 +14,7 @@ import sys
 
 USAGE = """browser-e2e — run the manager against local fixtures in headless Chromium
 
-Usage: PYTHONHASHSEED=0 UV_CACHE_DIR=<checkout>/.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=<checkout>/.scratch/ms-playwright uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py [OPTIONS]
+Usage: PYTHONHASHSEED=0 UV_CACHE_DIR=<checkout>/.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=<checkout>/.scratch/ms-playwright uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple tests/browser/run.py [OPTIONS]
        make test-browser           (same entry point; needs uv)
 
 Options:

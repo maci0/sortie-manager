@@ -559,8 +559,33 @@ test("sbom scopes dev-reached transitives as development, production unscoped", 
     const rootLic = sbom.metadata?.component?.licenses?.[0]?.license;
     expect(rootLic?.id, "root license id").toBeUndefined();
     expect(rootLic?.name, "root license name").toBe("UNLICENSED");
+    // Buildinfo: the inventory names the pinned runtime that parsed the
+    // lockfile (`.bun-version`), so a rebuild attempt can name its
+    // toolchain — and nothing host- or time-derived rides along, which
+    // would make two builds of the same lockfile differ (verified by the
+    // double-build diff in the sbom section).
+    const tools = (sbom.metadata as { tools?: { name: string; version: string }[] } | undefined)?.tools;
+    expect(tools?.find((t) => t.name === "bun")?.version, "sbom bun buildinfo").toBe(read(".bun-version").trim());
   } finally {
     rmSync(out, { force: true });
+  }
+});
+
+test("sbom builds byte-identical twice, hostile locale/time/epoch included", () => {
+  // Reproducibility evidence for the one generated artifact that ships
+  // (CI uploads it): build twice, pinned env vs hostile
+  // LC_ALL/TZ/SOURCE_DATE_EPOCH, and require identical bytes. A future
+  // timestamp/host/path stamp in the generator fails here instead of
+  // silently making the CI artifact unreproducible.
+  const a = join(tmpdir(), `sbom-repro-a-${process.pid}.json`);
+  const b = join(tmpdir(), `sbom-repro-b-${process.pid}.json`);
+  try {
+    execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), a], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C", TZ: "UTC", SOURCE_DATE_EPOCH: "0" } });
+    execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), b], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "en_US.UTF-8", TZ: "Pacific/Kiritimati", SOURCE_DATE_EPOCH: "999999999" } });
+    expect(readFileSync(b, "utf8"), "sbom double-build bytes").toBe(readFileSync(a, "utf8"));
+  } finally {
+    rmSync(a, { force: true });
+    rmSync(b, { force: true });
   }
 });
 
@@ -1130,7 +1155,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.
-  expect(browser).toContain('requires-python = ">=3.10"');
+  expect(browser).toContain('requires-python = "==3.12.3.*"');
   // The fixture server's port line is UTF-8 on every host; an unpinned
   // text=True would decode it with the locale codec (non-UTF-8 locales fail).
   expect(browser).toContain('encoding="utf-8"');
@@ -1139,19 +1164,24 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // index can redirect the resolve off the `playwright==` pin), so the harness
   // entry points pin `--no-sources --no-config` and the default index, exactly
   // as `make install` pins `--registry` over `BUN_CONFIG_REGISTRY`.
-  expect(read("Makefile")).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py");
-  expect(browser).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py");
-  expect(read("docs/browser-e2e.md")).toContain("--no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple");
+  expect(read("Makefile")).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py");
+  expect(browser).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple tests/browser/run.py");
+  expect(read("docs/browser-e2e.md")).toContain("--no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple");
   // The uv tool itself floats otherwise: `uv run` over any host uv resolves
   // a different interpreter (and, by default, downloads a managed CPython
   // into its cache at whatever version upstream ships that month), so the
   // harness resolve is pinned twice over — the tool version refused unless
-  // exactly 0.13.15, and only the declared system python (>=3.10 in the
-  // inline metadata) may run it. The check gate's audit lookup takes the
+  // exactly 0.13.15, and only the declared system python (3.12.3 exactly:
+  // the `.tool-versions` pin `make test-browser` refuses unless the host
+  // matches, `--python 3.12.3` on the uv invocation, and the inline
+  // `requires-python` pin) may run it. The check gate's audit lookup takes the
   // same explicit registry as `make install`, so BUN_CONFIG_REGISTRY cannot
   // redirect the advisory fetch the frozen install was pinned against.
   expect(read("Makefile")).toContain('test "$$(uv --version)" = "uv $(PINNED_UV)"');
   expect(read("Makefile")).toContain("need uv $(PINNED_UV)");
+  expect(read("Makefile")).toContain("PINNED_PYTHON");
+  expect(read(".tool-versions")).toContain("python 3.12.3");
+  expect(read("docs/browser-e2e.md")).toContain("Python `3.12.3`");
   expect(make).toContain("PINNED_UV := $(shell sed -n 's/^uv //p' .tool-versions");
   expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain(
     "bun --no-env-file audit --registry=https://registry.npmjs.org",

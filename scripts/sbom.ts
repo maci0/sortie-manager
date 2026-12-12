@@ -284,7 +284,13 @@ const sbom = {
       purl: `pkg:npm/${pkg.name}@${pkg.version}`,
       bomRef: `pkg:npm/${pkg.name}@${pkg.version}`,
     },
-    tools: [{ name: "scripts/sbom.ts", version: "1" }],
+    // Buildinfo: the pinned runtime that parsed the lockfile, so a rebuild
+    // names the toolchain it must reproduce (Bun.version, the parsed
+    // `bun.lock`; no timestamp/host/path — those would break byte equality).
+    tools: [
+      { name: "scripts/sbom.ts", version: "1" },
+      { name: "bun", version: Bun.version },
+    ],
   },
   components,
 };
