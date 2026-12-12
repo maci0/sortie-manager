@@ -150,18 +150,33 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       // Non-finite points name no scale or average (SQLite AVG of extremes can
       // overflow to Infinity): they read as missing, never "Infinity".
       const points = result.points.filter(({ value }) => value !== null && Number.isFinite(value));
-      const max = Math.max(1, ...points.map(({ value }) => value ?? 0));
+      // Loop max, not Math.max(...spread): spread can overflow the argument limit (and
+      // allocates a values array) on a large point set; points are bounded server-side
+      // today (<=8 ids x ~120 buckets), but the display must not depend on that bound.
+      let max = 1;
+      for (const { value } of points) if (value !== null && value > max) max = value;
       // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST),
       // as `localTime` in app.ts already does; a bare `toLocaleString()` renders both instants alike.
       const time = (at: number) => new Date(at).toLocaleString(undefined, { timeZoneName: "short" });
       status.textContent = points.length
         ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0–${max.toPrecision(3)}`
         : choices.length ? "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh." : "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh.";
+      // One pass over points groups them per id: filtering per id was O(ids x points)
+      // (and a second spread-max scanned again). Mean, count and peak fold in the same
+      // walk, fed only finite values exactly as the filter above kept them.
+      const byId = new Map<string, { count: number; mean: number; peak: number }>();
+      for (const { id: pid, value } of points) {
+        const v = defined(value);
+        const agg = byId.get(pid) ?? { count: 0, mean: 0, peak: -Infinity };
+        agg.mean = meanStep(agg.mean, agg.count + 1, v);
+        agg.count++;
+        if (v > agg.peak) agg.peak = v;
+        byId.set(pid, agg);
+      }
       summary.replaceChildren(...ids.map((id, i) => {
-        const values = points.filter((point) => point.id === id).map(({ value }) => defined(value));
-        const mean = values.reduce((avg, value, index) => meanStep(avg, index + 1, value), 0);
-        const meanText = Number.isFinite(mean) ? mean.toPrecision(3) : "n/a";
-        return make("li", values.length ? `Series ${i + 1} · ${id} · average ${meanText} · peak ${Math.max(...values).toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
+        const agg = byId.get(id);
+        const meanText = agg && Number.isFinite(agg.mean) ? agg.mean.toPrecision(3) : "n/a";
+        return make("li", agg ? `Series ${i + 1} · ${id} · average ${meanText} · peak ${agg.peak.toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
       }));
       events.replaceChildren(...result.events.map(({ at, id, detail }) => make("li", `${time(at)} · ${id} · ${detail}`)));
       if (!result.events.length) events.append(make("li", "No alerts in this selection."));

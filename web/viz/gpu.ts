@@ -317,7 +317,14 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     const id = L && pickMachine(L, e.clientX - b.left, e.clientY - b.top);
     if (id) pick?.(id);
   });
-  let drawn = "";
+  // Snapshot copies of the last drawn machines, compared field-wise in render(): a
+  // JSON.stringify over the whole fleet per poll paid a full serialisation (and a
+  // large throwaway string) to answer "did anything change". Copies, not the
+  // caller's array: an in-place mutation between draws must read as a change,
+  // exactly as re-serialising current values did. Machine node fields are all
+  // strings (MachineNode), so field equality is exact.
+  let drawnMachines: Graph["machines"] | null = null;
+  let drawnSelected: string | null = null;
   let lastFrame = 0;
   let routePhase = 0;
   r.setAnimationLoop((now: number) => {
@@ -351,9 +358,15 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     renderer: name,
     render(g, passed) {
       graph = g; // the loop reads activity from it
-      const now = JSON.stringify([g.machines, g.selected]);
-      if (now === drawn) return; // a telemetry tick changes only activity: nothing to rebuild
-      drawn = now;
+      const prev = drawnMachines;
+      const unchanged = prev !== null && prev.length === g.machines.length && g.selected === drawnSelected
+        && g.machines.every((m, i) => {
+          const p = defined(prev[i]);
+          return p.id === m.id && p.label === m.label && p.detail === m.detail && p.lamp === m.lamp && p.backend === m.backend;
+        });
+      if (unchanged) return; // a telemetry tick changes only activity: nothing to rebuild
+      drawnMachines = g.machines.map((m) => ({ ...m }));
+      drawnSelected = g.selected;
       // Hand the caller's layout to the rebuild below: it was computed for this graph at the
       // size the caller measured, and rebuild re-measures the same host, so it is the layout
       // rebuild would compute. A resize rebuild (no render call) finds null and computes its own.

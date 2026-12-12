@@ -221,7 +221,32 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
   return box;
 }
 
-let active: { key: string; reorder: (items: Item[]) => void; panel: HTMLElement; controller: AbortController; update: () => void } | undefined;
+let active: { seen: Item[]; reorder: (items: Item[]) => void; panel: HTMLElement; controller: AbortController; update: () => void } | undefined;
+
+/** The fields the board rebuild keys on, in one tuple per item. `name`/`host` are optional
+ *  on the wire type, so absent reads exactly like the JSON this replaced spelled it (`null`). */
+const boardKey = (i: Item): readonly unknown[] => [i.id, i.created, i.profile, i.machine, i.name ?? null, i.host ?? null, i.backend, i.repo, i.branch];
+
+/** Order-insensitive equality of two boards' key fields: same length, and every position
+ *  equal in place, or the same tuples sorted. The in-place pass is the common poll shape
+ *  (visibleItems() re-sorts deterministically); the sorted pass keeps a reorder a reuse,
+ *  exactly as the old sorted-string key did. Tuples compare element-wise, never joined:
+ *  a separator join could collide across field boundaries. */
+function sameBoard(prev: readonly Item[], items: readonly Item[]): boolean {
+  if (prev.length !== items.length) return false;
+  let inPlace = true;
+  for (let n = 0; n < prev.length; n++) {
+    const a = boardKey(defined(prev[n]));
+    const b = boardKey(defined(items[n]));
+    for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) { inPlace = false; break; }
+    if (!inPlace) break;
+  }
+  if (inPlace) return true;
+  const texts = (rows: readonly Item[]) => rows.map((i) => JSON.stringify(boardKey(i))).sort();
+  const a = texts(prev);
+  const b = texts(items);
+  return a.every((t, n) => t === b[n]);
+}
 
 export function stopSampling(): void {
   active?.controller.abort();
@@ -229,12 +254,17 @@ export function stopSampling(): void {
 }
 
 export function profilePanel(profile: string, items: Item[], runs: Record<string, Run | { error: string }>, select: (id: string, focus: boolean) => void, context: Sampling): HTMLElement[] {
-  const key = JSON.stringify(items.map(i => JSON.stringify([i.id, i.created, i.profile, i.machine, i.name, i.host, i.backend, i.repo, i.branch])).sort());
-  if (active?.key !== key || profile === "gauntlet") {
+  // Snapshot copies, not the caller's array: items are replaced wholesale per poll, but a
+  // caller-owned array/row could be mutated in place between draws, and a snapshot keeps
+  // the comparison honest where the old serialised string always re-read current values.
+  // The stringify-per-item + sort over the fleet is paid only on a reorder now (sameBoard);
+  // the common same-order poll compares fields in place with no allocation.
+  const seen = items.map((i) => ({ ...i }));
+  if (!active || !sameBoard(active.seen, seen) || profile === "gauntlet") {
     const offset = active?.panel.querySelector("table")?.parentElement?.scrollTop ?? 0;
     stopSampling();
     const controller = new AbortController();
-    active = { key, controller, ...board(profile, items, runs, select, context, controller.signal) };
+    active = { seen, controller, ...board(profile, items, runs, select, context, controller.signal) };
     const scroll = active.panel.querySelector("table")?.parentElement;
     if (scroll && offset) requestAnimationFrame(() => { scroll.scrollTop = offset; });
   } else active.reorder(items);
