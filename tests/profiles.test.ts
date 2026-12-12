@@ -155,6 +155,21 @@ test("saveProfile overwrite preserves the prior version in .trash for rename-bac
   expect(readdirSync(join(d, ".trash"))).toEqual(before);
 });
 
+test("saveProfile re-run with identical bytes is a no-op: same file, not rewritten", async () => {
+  // A lost-response retry re-sends the saved script: run-twice must leave the
+  // state one run leaves (same inode/mtime), not a fresh file with equal bytes.
+  const d = dir();
+  const script = "#!/bin/sh\necho hi\n";
+  await saveProfile(d, "demo", script);
+  const { statSync } = await import("node:fs");
+  const first = statSync(join(d, "demo.sh"));
+  await saveProfile(d, "demo", script);
+  const again = statSync(join(d, "demo.sh"));
+  expect(again.ino).toBe(first.ino);
+  expect(again.mtimeMs).toBe(first.mtimeMs);
+  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe(script);
+});
+
 test("saveProfile overwrite preservation failure refuses the save, leaving the prior version live", async () => {
   const d = dir();
   // A regular file squatting on .trash makes the preservation copy fail:

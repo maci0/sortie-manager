@@ -211,7 +211,12 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
       if (errnoCode(e) === "ENOENT") return undefined;
       throw e;
     });
-    if (prior !== undefined && !prior.equals(Buffer.from(lf))) {
+    // A lost-response retry re-sends the saved bytes: the stored file already
+    // equals them, so returning it here makes the re-run a no-op (same inode,
+    // no trash churn) instead of rewriting identical bytes. Bytes, not text:
+    // a lossy decode could equate distinct priors (see the compare below).
+    if (prior?.equals(Buffer.from(lf))) return { name, path, script: lf };
+    if (prior !== undefined) {
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
       const dest = await trashDest(trash, name, trashStamp(now, dir, name));
