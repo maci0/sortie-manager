@@ -228,12 +228,48 @@ export function hubCaption(backend: string, machines: number): string {
   return `${LINK_OF[backend.split(" ")[0] ?? backend] ?? "link"} · ${machines}`;
 }
 
+/**
+ * Display columns of `s` at the label font's 8 px per column, summed per grapheme cluster so a
+ * combining sequence, flag pair, ZWJ emoji or astral character counts once at its rendered width
+ * (wide clusters 2, zero-width-only clusters 0, everything else 1) — never per UTF-16 unit, which
+ * over-counts combining/astral text ("é" NFD, flags) and under-counts wide text (CJK, emoji).
+ * This is an estimate for the fit gate only; renderers still clip/squash to the true box.
+ */
+function displayColumns(s: string): number {
+  let cols = 0;
+  const wide = (cp: number): boolean =>
+    (cp >= 0x1100 && cp <= 0x115f) || // Hangul Jamo
+    (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) || // CJK radicals..Yi (303F half-width ideograph)
+    (cp >= 0xac00 && cp <= 0xd7a3) || // Hangul syllables
+    (cp >= 0xf900 && cp <= 0xfaff) || // CJK compatibility ideographs
+    (cp >= 0xfe30 && cp <= 0xfe6f) || // CJK compatibility forms
+    (cp >= 0xff00 && cp <= 0xff60) || // fullwidth forms
+    (cp >= 0x1f1e6 && cp <= 0x1f1ff) || // regional indicators (a flag pair renders as one wide glyph)
+    (cp >= 0x1f300 && cp <= 0x1faff) || // emoji and pictographs
+    (cp >= 0x20000 && cp <= 0x3fffd); // astral CJK
+  const clusterWidth = (cluster: string): number => {
+    let w = 0;
+    for (const ch of cluster) {
+      const cp = ch.codePointAt(0) ?? 0;
+      if (wide(cp) || cp === 0xfe0f) w = 2; // a wide base, or VS16 asking for emoji presentation
+      else if (w === 0 && cp > 0x1f && !(cp >= 0x7f && cp <= 0xa0) && !(cp >= 0x300 && cp <= 0x36f) && cp !== 0x200d && !(cp >= 0xfe00 && cp <= 0xfe0f) && !(cp >= 0xe0100 && cp <= 0xe01ef)) w = 1;
+    }
+    return w;
+  };
+  try {
+    for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)) cols += clusterWidth(segment);
+  } catch {
+    for (const ch of s) cols += clusterWidth(ch);
+  }
+  return cols;
+}
+
 /** Compact labels keep the running count on screen when the transport cannot fit. */
 export function routeCaption(name: string, nodes: MachineNode[], width: number): string {
   const running = nodes.filter(m => m.lamp === "running").length;
   const count = `${running}/${nodes.length}`;
   const full = `${name} · ${hubCaption(name, running)}/${nodes.length} running`;
-  return full.length * 8 <= width ? full : `${count} · ${name}`;
+  return displayColumns(full) * 8 <= width ? full : `${count} · ${name}`;
 }
 
 const PICK_HALF_ROW_PX = 14;

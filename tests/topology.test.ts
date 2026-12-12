@@ -173,3 +173,23 @@ test("connection captions distinguish running and total machines at both widths"
   expect(routeCaption("grok", nodes, 500)).toBe("grok · tailcat relay · 2/3 running");
   expect(routeCaption("grok", nodes, 120)).toBe("2/3 · grok");
 });
+
+test("routeCaption fits by display columns, not UTF-16 units, on non-ASCII hub names", () => {
+  // Unknown backends caption as "link \u00b7 3/3 running" (21 columns after the name): the fit
+  // threshold in px is (name columns + 21) * 8 whatever the spelling. UTF-16 units would
+  // fit CJK wide text too wide (10 units but 20 columns) and combining/flag/ZWJ text too narrow.
+  const nodesNamed = (name: string): MachineNode[] => Array.from({ length: 3 }, () => ({ id: "x", label: "", detail: "", lamp: "running" as const, backend: name }));
+  const fits = (name: string, px: number): boolean => routeCaption(name, nodesNamed(name), px).includes("running");
+  // NFD and NFC spellings of one name fit at the same width: units differ (25 vs 20), columns do not (20).
+  expect(fits("cafe\u0301".repeat(5), (20 + 21) * 8)).toBe(true);
+  expect(fits("caf\u00e9".repeat(5), (20 + 21) * 8)).toBe(true);
+  expect(fits("cafe\u0301".repeat(5), (20 + 21) * 8 - 1)).toBe(false);
+  // Wide text: 10 CJK characters are 20 columns, not 10 units.
+  expect(fits("\u6a5f".repeat(10), (20 + 21) * 8)).toBe(true);
+  expect(fits("\u6a5f".repeat(10), (20 + 21) * 8 - 1)).toBe(false);
+  // One grapheme, two columns each: astral emoji, flag pairs, ZWJ families, composed Hangul Jamo.
+  expect(fits("\u{1f600}".repeat(12), (24 + 21) * 8)).toBe(true);
+  expect(fits("\u{1f1eb}\u{1f1f7}".repeat(5), (10 + 21) * 8)).toBe(true);
+  expect(fits("\u{1f468}\u200d\u{1f469}\u200d\u{1f467}".repeat(3), (6 + 21) * 8)).toBe(true);
+  expect(fits("\u1100\u1161\u11a8".repeat(4), (8 + 21) * 8)).toBe(true);
+});
