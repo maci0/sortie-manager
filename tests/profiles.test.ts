@@ -139,6 +139,20 @@ test("saveProfile overwrite preserves the prior version in .trash for rename-bac
   expect(readdirSync(join(d, ".trash"))).toEqual(before);
 });
 
+test("saveProfile overwrite preservation failure is logged, not silent", async () => {
+  const d = dir();
+  // A regular file squatting on .trash makes the preservation copy fail;
+  // the save must still land, but the lost restore point must be named.
+  writeFileSync(join(d, ".trash"), "squat", { mode: 0o600 });
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    await saveProfile(d, "demo", "#!/bin/sh\necho v2\n");
+  } finally { restoreStderr(); }
+  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho v2\n");
+  expect(seen.join("")).toContain("profile overwrite preservation failed");
+});
+
 test("saveProfile validation: name, shebang, size and content rejections write nothing", async () => {
   const d = dir();
   for (const bad of ["../evil", "Demo", "-demo", "demo x", "a".repeat(41), ""]) {

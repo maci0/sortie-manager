@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { historyConfig, MetricHistory, parseHistoryQuery, type HistoryResult } from "../src/history.ts";
@@ -80,6 +80,29 @@ test("history backup() snapshots a restorable copy and refuses to clobber", () =
       const points = restored.read(query(), t + 40_000).points;
       expect(points.map(({ id, value }) => [id, value])).toEqual([[a, 40]]);
     } finally { restored.close(); }
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("history backup() leaves no partial destination on failure, and a corrupted snapshot fails to open", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-backupfail-"));
+  const file = join(dir, "metrics.db");
+  const cfg = defined(historyConfig(file, undefined, undefined));
+  const store = new MetricHistory(cfg, () => {});
+  try {
+    store.sample(a, t, metrics());
+    // A destination whose parent does not exist never creates a file: no
+    // torn snapshot can masquerade as a good backup to an age/size check.
+    const missing = join(dir, "nope", "snap.db");
+    expect(() => store.backup(missing)).toThrow();
+    expect(existsSync(missing)).toBe(false);
+    // A corrupted snapshot is refused at open, not silently appended to.
+    const copy = join(dir, "corrupt.db");
+    store.backup(copy);
+    const bytes = Buffer.from(readFileSync(copy));
+    const at = 100;
+    bytes[at] = defined(bytes[at]) ^ 0xff;
+    writeFileSync(copy, bytes, { mode: 0o600 });
+    expect(() => new MetricHistory({ ...cfg, file: copy }, () => {})).toThrow(/integrity check|malformed/);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 

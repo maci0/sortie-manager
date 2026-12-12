@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { Database, type Statement } from "bun:sqlite";
-import { constants, closeSync, fsyncSync, fstatSync, openSync, statSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fsyncSync, fstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
@@ -66,6 +66,19 @@ function privateDatabase(path: string): Database {
     }
     const db = new Database(path);
     try {
+      // A restored snapshot (or a torn live file) must prove itself before
+      // any write lands on it: `CREATE TABLE IF NOT EXISTS` on a corrupt
+      // page can succeed while later reads fail mid-traffic, and silently
+      // appending to a damaged file turns a recoverable restore into
+      // unrecoverable mix. `quick_check` verifies the b-tree structure
+      // (not every index row); run only when the file already had bytes,
+      // since a fresh 0-byte file has no pages to verify.
+      if (stat.size > 0) {
+        const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
+          .map((r) => Object.values(r)[0])
+          .filter((v) => v !== "ok");
+        if (bad.length) throw new Error(`SORTIE_MANAGER_HISTORY database failed integrity check: ${String(bad[0])}`);
+      }
       db.exec(`
         PRAGMA busy_timeout = 100;
         PRAGMA max_page_count = 65536;
@@ -171,16 +184,41 @@ export class MetricHistory {
 
   close(): void { this.db.close(); }
 
-  /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB/WAL pair is not. The snapshot is fsynced before returning, so a power loss after a successful backup cannot leave a torn or zero-length copy. See `docs/recovery.md`. */
+  /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB/WAL pair is not. The snapshot is verified (`quick_check` on the written bytes) and fsynced — file and parent directory — before returning, so a power loss after a successful backup cannot leave a torn, zero-length, or directory-lost copy. A write that fails partway unlinks its partial destination: a torn file left behind would read as a valid snapshot to `ls`/age checks and only fail at restore. See `docs/recovery.md`. */
   backup(dest: string): void {
     if (!isAbsolute(dest) || dest.includes("\0")) throw new Error("history backup destination must be an absolute path");
     const bytes = this.db.serialize();
-    const fd = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    // Refuse-overwrite is the contract (also the EEXIST case): the open
+    // error surfaces verbatim, so a scheduler can tell "already taken"
+    // from other failures.
+    const fd0 = openSync(dest, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    let fd = fd0;
     try {
       writeFileSync(fd, bytes);
       fsyncSync(fd);
-    } finally {
       closeSync(fd);
+      fd = -1;
+      // Verify the bytes actually written, not the in-memory source: a short
+      // write or a bad page must fail the backup here, where the caller can
+      // alert and retry, not at the next restore.
+      const verify = new Database(dest, { readonly: true });
+      try {
+        const bad = verify.query<(string | number), []>("PRAGMA quick_check").all()
+          .map((r) => Object.values(r)[0])
+          .filter((v) => v !== "ok");
+        if (bad.length) throw new Error(`history backup failed integrity check: ${String(bad[0])}`);
+      } finally { verify.close(); }
+      // Fsync the parent directory so the new name itself survives power
+      // loss (same guarantee profiles.ts gives a rename); best-effort on
+      // filesystems that refuse directory fsync.
+      try {
+        const dfd = openSync(dirname(dest), constants.O_RDONLY);
+        try { fsyncSync(dfd); } finally { closeSync(dfd); }
+      } catch { /* directory fsync unsupported: the file fsync above stands */ }
+    } catch (e) {
+      if (fd >= 0) { try { closeSync(fd); } catch { /* keep the original failure */ } }
+      try { unlinkSync(dest); } catch { /* partial file may already be gone */ }
+      throw e;
     }
   }
 

@@ -54,7 +54,10 @@ it loses the profiles used to launch new ones and the local history record.
    and is written `0600`. If you must copy files instead, stop the manager
    first so SQLite checkpoints and removes the `-wal`, then copy the `.db`
    alone; copy the whole private directory (`-shm` included) only as a
-   cold-stop fallback. Snapshots are fsynced before the backup returns.
+   cold-stop fallback. Snapshots are verified (`quick_check` on the written
+   bytes), fsynced (file and parent directory) before the backup returns,
+   and a failed snapshot unlinks its partial destination, so a torn copy
+   cannot masquerade as a good one to an age/size check.
 3. **Alerts on missed backups:** none ships. A backup that silently stops is
    indistinguishable from no backup; alert on the copy's age or size in your
    scheduler, not on exit code alone. Verify by restoring (below) — a
@@ -76,9 +79,12 @@ it loses the profiles used to launch new ones and the local history record.
    snapshot at `$SORTIE_MANAGER_HISTORY` with mode `0600` in a private
    directory, and restart. The snapshot must pass the same private,
    user-owned checks as a fresh file (`src/history.ts`); fix ownership/mode
-   before restarting rather than loosening them. There is no point-in-time
-   recovery: the restore point is the snapshot instant, and samples after
-   it are gone (bounded by the 7-day retention above).
+   before restarting rather than loosening them. Opening verifies the file
+   (`quick_check`, `src/history.ts`), so a damaged snapshot fails at startup
+   naming the integrity check rather than serving silently corrupted
+   samples. There is no point-in-time recovery: the restore point is the
+   snapshot instant, and samples after it are gone (bounded by the 7-day
+   retention above).
 3. **Config/catalog:** restore the file and restart; invalid values abort
    startup naming the variable, which doubles as the restore check.
 4. **Whole host:** reinstall the pinned Bun (`make install`), restore the
@@ -102,7 +108,10 @@ it loses the profiles used to launch new ones and the local history record.
   gauntlet journals are the machines' to back up, not this manager's.
 
 Restore proof: `tests/profiles.test.ts` (trash restore by rename, for both
-delete and overwrite) and `tests/history.test.ts` (`backup()` snapshot
-reopened and read), plus `tests/cli.test.ts` (the `--backup-history`
-offline snapshot reopened and read, refuse-overwrite exit 1), exercise all
-three restores above on every run.
+delete and overwrite; a failed preservation copy is logged, not silent) and
+`tests/history.test.ts` (`backup()` snapshot reopened and read, a failed
+backup leaves no partial destination, a corrupted snapshot fails to open),
+plus `tests/cli.test.ts` (the `--backup-history` offline snapshot reopened
+and read, refuse-overwrite exit 1), exercise all three restores above on
+every run. The tests prove the primitives; the restore you have not run
+against your own off-host copy is still a hypothesis (see Backup step 3).

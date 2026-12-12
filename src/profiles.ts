@@ -195,10 +195,17 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
       await copyFile(path, await trashDest(trash, name, trashStamp(now)));
-      await pruneTrash(trash, name).catch(() => {});
+      await fsyncDir(trash, now);
+      await pruneTrash(trash, name).catch((e: unknown) => {
+        logLine("warn", "profile trash prune failed", { ...ridField(), file: name, ...errFields(e) }, undefined, now);
+      });
     }
-  } catch {
-    // Preservation is a recovery aid, never a save precondition.
+  } catch (e) {
+    // Preservation is a recovery aid, never a save precondition — but a
+    // failed copy must be named: the overwrite below destroys the only
+    // pre-overwrite restore point, and silence reads as "still recoverable"
+    // in docs/recovery.md when it is not.
+    logLine("warn", "profile overwrite preservation failed; prior version not recoverable from trash", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
   }
   const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${crypto.randomUUID()}`}`;
   try {
