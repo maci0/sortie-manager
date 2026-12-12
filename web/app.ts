@@ -1085,6 +1085,11 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
       if (verb === "update") doneNames.push(shortName(i));
       if (verb === "release") checked.delete(i.id);
     } catch (e) {
+      // A lost response keeps its submit key (see releaseSubmitKey): the bulk
+      // Retry button replays that machine instead of re-running its action.
+      if (verb === "update") releaseSubmitKey(updateSubmits, i.id, e);
+      else if (verb === "release") releaseSubmitKey(releaseSubmits, i.id, e);
+      else if (verb === "pull") releaseSubmitKey(pullSubmits, i.id, e);
       failed.push(`${shortName(i)} ${i.id}: ${errMessage(e)}`);
       throw e;
     } finally {
@@ -1490,6 +1495,7 @@ async function endProcess(pid: number, started: number, comm: string) {
     clearSubmitKey(pullSubmits, `kill:${i.id}`);
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
+    releaseSubmitKey(pullSubmits, `kill:${i.id}`, e);
     setStatus("action-status", `Could not end ${comm} (pid ${pid}) — ${errMessage(e)}. Press its × button to try again.`, "bad");
   } finally {
     btn?.removeAttribute("aria-busy");
@@ -1780,6 +1786,7 @@ async function act(what: string, opener?: HTMLElement | null) {
         clearSubmitKey(pullSubmits, i.id);
         if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
+        releaseSubmitKey(pullSubmits, i.id, e);
         if (selected === i.id) setStatus("action-status", `Could not pull work from ${shortName(i)} — ${errMessage(e)}. Press Pull work to try again.`, "bad");
       } finally {
         acting = false;
@@ -1803,6 +1810,7 @@ async function act(what: string, opener?: HTMLElement | null) {
         await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
         clearSubmitKey(releaseSubmits, i.id);
       } catch (e) {
+        releaseSubmitKey(releaseSubmits, i.id, e);
         const msg = errMessage(e);
         if (!(await ask("Release failed. Force it?", `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
           setStatus("action-status", `Release failed: ${msg}. Press Release to try again.`, "bad");
@@ -1814,6 +1822,7 @@ async function act(what: string, opener?: HTMLElement | null) {
           await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
           clearSubmitKey(releaseSubmits, i.id);
         } catch (e2) {
+          releaseSubmitKey(releaseSubmits, i.id, e2);
           setStatus("action-status", `Forced release failed: ${errMessage(e2)}. Press Release to try again.`, "bad");
           endActing();
           return;
@@ -2016,6 +2025,16 @@ function clearSubmitKey(map: Map<string, { key: string; payload: string }> | { k
     map.payload = "";
   }
 }
+/**
+ * Release a held submit key after a failed attempt only when the failure proves the
+ * server never executed: an `ApiError` of kind `network` or `protocol` may mean the
+ * response was lost after the operation ran, so the key stays held and the retry
+ * replays server-side instead of executing twice. Any other failure (an HTTP error
+ * reply, a local throw) settled without running, so the next submit mints fresh.
+ */
+function releaseSubmitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, error: unknown): void {
+  if (!(error instanceof ApiError) || !["network", "protocol"].includes(error.kind)) clearSubmitKey(map, scope);
+}
 
 async function launch(f: HTMLFormElement) {
   if (launching) return;
@@ -2099,7 +2118,7 @@ async function queueLaunch(spec: Record<string, unknown>, count: number) {
     setStatus("fleet-action-status", `Submitted ${count} ${count === 1 ? "machine" : "machines"} to the provisioning queue`, "good");
     void guard(openProvisioning(), "fleet-action-status");
   } catch (e) {
-    if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch");
+    releaseSubmitKey(launchSubmit, "launch", e);
     // The launch dialog already closed, so the next step is reopening it; a network/protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
     setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Fix the problem above, then press Launch again. Press Launch to reopen the form and resubmit.`, "bad");
   }
@@ -2710,6 +2729,7 @@ async function boot() {
         clearSubmitKey(pruneSubmits, "prune");
         setStatus("fleet-action-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "No archived or cancelled sessions", "good");
       } catch (e) {
+        releaseSubmitKey(pruneSubmits, "prune", e);
         setStatus("fleet-action-status", `Could not prune old sessions — ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
       }
     } catch (e) {

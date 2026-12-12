@@ -761,3 +761,21 @@ test("web launch and release submits hold one key per logical submit instead of 
   expect(nomad).toContain("nomad:${job}:${action}");
   expect(app).toContain("mountNomad(jobs, api, ask, fillSelect, errMessage");
 });
+
+test("a lost response keeps the submit key at every keyed submit, so the retry replays instead of executing twice", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  // One release predicate: clear unless the failure is a network/protocol ApiError (response possibly lost after execution).
+  expect(app).toContain("function releaseSubmitKey(");
+  expect(app).toContain("if (!(error instanceof ApiError)");
+  // Wired into every keyed submit's catch: bulk update/release/pull, single pull/release, forced release, kill, prune, launch queue.
+  expect(app).toContain("releaseSubmitKey(updateSubmits, i.id, e)");
+  expect(app).toContain("releaseSubmitKey(releaseSubmits, i.id, e)");
+  expect(app).toContain("releaseSubmitKey(pullSubmits, i.id, e)");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the kill call template-literal scope verbatim
+  expect(app).toContain("releaseSubmitKey(pullSubmits, `kill:${i.id}`, e)");
+  expect(app).toContain("releaseSubmitKey(releaseSubmits, i.id, e2)");
+  expect(app).toContain('releaseSubmitKey(pruneSubmits, "prune", e)');
+  expect(app).toContain("releaseSubmitKey(launchSubmit,");
+  // The inline predicate is gone: queueLaunch goes through the shared helper.
+  expect(app).not.toContain('if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch")');
+});
