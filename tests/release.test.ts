@@ -331,7 +331,10 @@ test("changelog release dates descend with the versions (same-day releases share
 // runner label must not float (ubuntu-latest moves to the next LTS and
 // macos-latest moved OS majors under the gate with no commit here), the checkout token must
 // not persist into steps that download and run third-party code, a wedged
-// job must fail in minutes and a superseded push must cancel.
+// job must fail in minutes and a superseded push must cancel. Cancellation
+// must not swallow a release-tag run (the tag is the version record the
+// git-describe tests assert), and the checkout must carry full history or
+// the `git log`/`git tag` walks below silently skip in CI.
 test("CI pins its runner, bounds its job, and never persists the checkout token", () => {
   const ci = read(".github/workflows/ci.yml");
   expect(ci).toContain("runs-on: ubuntu-24.04");
@@ -339,14 +342,18 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("runs-on: macos-26");
   expect(ci).not.toMatch(/runs-on:\s*macos-latest\b/);
   expect(ci).toContain("persist-credentials: false");
+  expect(ci).toContain("fetch-depth: 0");
   expect(ci).toContain("timeout-minutes: 15");
   expect(ci).toContain("concurrency:");
-  expect(ci).toContain("cancel-in-progress: true");
+  expect(ci).toContain("cancel-in-progress: $" + "{{ github.ref_type != 'tag' }}");
+  expect(ci).not.toContain("cancel-in-progress: true");
   expect(ci).toContain("permissions:\n  contents: read");
-  // Step timeouts bounded, bun cache keyed on lockfile.
+  // Step timeouts bounded, bun cache keyed on lockfile and scoped by arch.
   expect(ci).toContain("timeout-minutes: 5");
   expect(ci).toContain("~/.bun/install/cache");
   expect(ci).toContain("hashFiles('bun.lock')");
+  expect(ci).toContain("$" + "{{ runner.arch }}-");
+  expect(ci).toContain("bun-$" + "{{ runner.os }}-$" + "{{ runner.arch }}-");
   // The gate itself must still be what CI runs: same commands as `make verify`,
   // through make so check-bun/check-deps cannot be skipped by drift.
   expect(ci).toContain("make install");
@@ -359,11 +366,15 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // break with no commit here. Relaxing to apt/brew again must fail here.
   // The tarball names are built by the step's OS/arch expressions, so pin its
   // platform fragments and (load-bearing) both sha256 digests: swapping a
-  // hash or a platform asset fails here, not at download-verify time. The arch
-  // must follow runner.arch (not the OS alone), or an Intel macOS image bump
-  // would silently fetch the arm64 tarball.
-  expect(ci).toContain("shellcheck-v0.10.0.$SHELLCHECK_HOSTOS.$SHELLCHECK_ARCH.tar.xz");
-  expect(ci).toContain("runner.arch == 'ARM64' && 'aarch64'");
+  // hash or a platform asset fails here, not at download-verify time. The
+  // pairing must be fail-closed — both OS and `runner.arch` named, empty
+  // otherwise — or the chained expression hands an unknown arch the x86_64
+  // tarball (a changed macOS arch would silently fetch the arm64 one).
+  expect(ci).toContain("shellcheck-v0.10.0.$SHELLCHECK_PLATFORM.tar.xz");
+  expect(ci).toContain("runner.os == 'Linux' && runner.arch == 'X64' && 'linux.x86_64'");
+  expect(ci).toContain("runner.os == 'macOS' && runner.arch == 'ARM64' && 'darwin.aarch64'");
+  expect(ci).not.toContain("SHELLCHECK_ARCH");
+  expect(ci).not.toContain("SHELLCHECK_HOSTOS");
   expect(ci).toContain("6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87");
   expect(ci).toContain("bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81");
   expect(ci).toContain("releases/download/v0.10.0/");

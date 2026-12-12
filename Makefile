@@ -67,6 +67,7 @@ test-one: check-bun
 	NODE_ENV=test BUN_ENV=test bun test $(FILE)
 
 test-browser: check-bun check-deps
+	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
 	uv run --no-project tests/browser/run.py
 
 typecheck: check-bun check-deps

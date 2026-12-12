@@ -445,8 +445,18 @@ def main() -> None:
                 base = f"http://127.0.0.1:{port}"
 
                 with sync_playwright() as playwright:
+                    # CHROMIUM is an explicit operator choice (see
+                    # docs/browser-e2e.md); name a path that does not exist
+                    # instead of Playwright's generic launch failure.
+                    chromium = os.environ.get("CHROMIUM")
+                    if chromium is not None and not Path(chromium).is_file():
+                        raise RuntimeError(
+                            f"CHROMIUM={chromium!r} is not an existing file; "
+                            "point CHROMIUM at a Chromium executable or unset it "
+                            "to use Playwright's bundled Chromium"
+                        )
                     browser = playwright.chromium.launch(
-                        executable_path=os.environ.get("CHROMIUM"),
+                        executable_path=chromium,
                         args=["--disable-background-networking"],
                     )
                     try:

@@ -1,12 +1,14 @@
 # Chromium walkthrough
 
-From the repository root, run with the pinned Bun, installed project dependencies, `uv`, and an existing Chromium executable.
+Prerequisites: the pinned Bun and installed project dependencies (as for `make verify`), plus `uv` on `PATH` and a Chromium executable. `make test-browser` checks for `uv` and names its install page when it is missing. `uv run --no-project` reads the inline script metadata pinned at the top of `tests/browser/run.py` (`playwright==1.61.0`, exact) and resolves it into `uv`'s cache on first run; no separate Python environment, `requirements.txt`, or lockfile is committed for this harness. That pin is a version pin only — `uv` verifies the wheel against the index at resolve time, not against a hash committed here, so the harness is not reproducible to the byte the way `bun install --frozen-lockfile` is. Bump the pin in `run.py` deliberately.
 
 ```sh
 CHROMIUM=/path/to/chromium make test-browser
 ```
 
-If Playwright's matching Chromium is already cached, run `make test-browser` directly. The runner uses Playwright 1.61.0 and prints the unique `.scratch/browser-e2e-*/` directory for each run.
+Env the runner reads: `CHROMIUM` (path to the executable; a set-but-nonexistent path aborts naming it — unset it to use Playwright's bundled Chromium) and `TEST_FULL_GRAPHICS=1` (below). `PATH` and `HOME` are inherited by the fixture server subprocess.
+
+If Playwright's matching Chromium is already cached (`~/.cache/ms-playwright`, populated by `uvx playwright install chromium` or a prior run), run `make test-browser` directly with neither env set. This suite runs only locally and on demand — CI (`.github/workflows/ci.yml`) runs `make check`/`make validate` and never `test-browser`, so a browser-only regression merges green until someone runs it locally. Each run prints the unique `.scratch/browser-e2e-*/` directory holding screenshots and `server.log`.
 
 | Step | What to inspect | Screenshot |
 | --- | --- | --- |

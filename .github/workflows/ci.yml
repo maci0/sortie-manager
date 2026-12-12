@@ -7,10 +7,13 @@ on:
 permissions:
   contents: read
 
-# One run per ref (PR head ref for PRs). Cancel superseded pushes.
+# One run per ref (PR head ref for PRs). Cancel superseded pushes, except a
+# tag push: a release tag is the version record `git describe --exact-match`
+# asserts against, so cancelling its run would silently drop the gate that
+# proves the tag. Branch and PR runs still cancel.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   check:
@@ -35,6 +38,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+          # Full history: the release tests walk `git log`/`git tag` (the
+          # changelog-touch rule, tag-to-heading rule). The default shallow
+          # fetch silently skips both in CI, so a src/web commit missing its
+          # CHANGELOG entry merged green.
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
@@ -45,14 +53,16 @@ jobs:
         # 0.10.0-2 disappears on pocket rotation and Homebrew floats, risking mismatched
         # versions or failures without a commit. Bump version and both hashes together.
         env:
-          # Use runner.arch (AMD64/ARM64). If macos-26 (arm64) changes to Intel, fail the
-          # fetch rather than run an arm64 binary (exec format error).
-          SHELLCHECK_ARCH: ${{ runner.os == 'Linux' && 'x86_64' || runner.arch == 'ARM64' && 'aarch64' || '' }}
-          SHELLCHECK_HOSTOS: ${{ runner.os == 'Linux' && 'linux' || 'darwin' }}
-          SHELLCHECK_SHA256: ${{ runner.os == 'Linux' && '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87' || 'bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81' }}
+          # Case on runner.os/arch, fail closed on any other pairing. A
+          # chained `${{ a && b || c && d || '' }}` would hand an unknown
+          # Linux arch the x86_64 tarball (exec-format error at best, a
+          # wrong-arch binary at worst) and an unknown macOS arch the empty
+          # string. Unknown pairings must fail the fetch step, not fetch.
+          SHELLCHECK_PLATFORM: ${{ runner.os == 'Linux' && runner.arch == 'X64' && 'linux.x86_64' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'darwin.aarch64' || '' }}
+          SHELLCHECK_SHA256: ${{ runner.os == 'Linux' && runner.arch == 'X64' && '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81' || '' }}
         run: |
-          test -n "$SHELLCHECK_ARCH" || { echo "unsupported shellcheck runner arch: ${{ runner.arch }} on ${{ runner.os }}" >&2; exit 1; }
-          SHELLCHECK_TARBALL="shellcheck-v0.10.0.$SHELLCHECK_HOSTOS.$SHELLCHECK_ARCH.tar.xz"
+          test -n "$SHELLCHECK_PLATFORM" && test -n "$SHELLCHECK_SHA256" || { echo "unsupported shellcheck runner: ${{ runner.os }}/${{ runner.arch }} (only Linux/X64 and macOS/ARM64 are pinned)" >&2; exit 1; }
+          SHELLCHECK_TARBALL="shellcheck-v0.10.0.$SHELLCHECK_PLATFORM.tar.xz"
           curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors "https://github.com/koalaman/shellcheck/releases/download/v0.10.0/$SHELLCHECK_TARBALL" -o "$RUNNER_TEMP/$SHELLCHECK_TARBALL"
           if command -v sha256sum >/dev/null 2>&1; then echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | sha256sum -c -; else echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | shasum -a 256 -c -; fi
           tar -xJf "$RUNNER_TEMP/$SHELLCHECK_TARBALL" -C "$RUNNER_TEMP"
@@ -62,13 +72,15 @@ jobs:
           shellcheck --version
       # Key Bun’s global install cache on the frozen lockfile. Cold `bun install` downloads
       # all tarballs. Each lockfile change misses once and saves again. setup-bun already
-      # restored Bun.
+      # restored Bun. Scoped by OS *and* arch: two architectures under one OS
+      # (arm64 vs Intel macOS image) share the prefix otherwise and restore
+      # each other's native tarballs.
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            bun-${{ runner.os }}-
+            bun-${{ runner.os }}-${{ runner.arch }}-
       # Use make so CI enforces the same check-bun/check-deps prerequisites as
       # local `make verify` on a clean clone.
       - run: make install
