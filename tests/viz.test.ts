@@ -337,6 +337,32 @@ test("the route accent is chosen, not the generated lavender default", () => {
   expect(COLORS.route).toBe("#ff8a3d");
   expect(html).toContain("%23ff8a3d");
   expect(html).not.toContain("b8a6ff");
-  // No gradient, glass, or stock shadow crept in with the swap.
+  // Gradient, glass and stock shadow stay out with the swap.
   expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|(^|[^a-z-])blur\(/i);
+});
+
+test("the cockpit identity is pinned, not emergent: type scale, square corners, one palette in every carrier", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  const html = readFileSync("web/index.html", "utf8");
+  const login = readFileSync("src/loginpage.ts", "utf8");
+  const term = readFileSync("web/term.ts", "utf8");
+  // Deliberate type scale (B612 placard labels over a mono numeric step), not framework defaults.
+  expect(css).toContain("--step--2: 0.6875rem;");
+  expect(css).toContain("--step--1: 0.8125rem;");
+  expect(css).toContain("--step-0: 0.9375rem;");
+  expect(css).toContain("--step-1: 1.125rem;");
+  expect(css).toContain("--step-2: 1.75rem;");
+  expect(css).toContain('--num: "B612 Mono", ui-monospace, monospace;');
+  // The modal dim is the night plate itself, never an off-palette navy wash.
+  expect(css).toContain("dialog::backdrop { background: rgba(12, 16, 13, 0.78); }");
+  expect(css).not.toContain("rgba(4, 9, 18");
+  // Every carrier quotes the same tokens: favicon, sign-in plate, terminal theme.
+  expect(html).toContain('content="#0c100d"');
+  expect(login).toContain('content="#0c100d"');
+  expect(term).toContain("background: COLORS.night");
+  expect(term).toContain("cursor: COLORS.route");
+  // No generated-look cluster crept back in: no gradient/glass/shadow/hover shell.
+  expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter/i);
+  expect(css).not.toMatch(/:hover[^{]*\{[^}]*scale\(/i);
+  expect(css).not.toMatch(/text-shadow/i);
 });
