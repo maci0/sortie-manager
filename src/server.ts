@@ -212,7 +212,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (req && req.method === "GET" && status === 200) {
       const bytes = encoder.encode(JSON.stringify(body));
       const etag = `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
-      const headers = new Headers({ "cache-control": "private, no-cache", etag, ...secHeaders });
+      const headers = new Headers({ "cache-control": "private, no-cache", etag, vary: "Accept-Encoding", ...secHeaders });
       if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
       headers.set("content-type", "application/json");
       return new Response(bytes as BodyInit, { status, headers });
@@ -805,10 +805,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // The telemetry chunk (web/telemetry.ts, is mountTelemetry) is lazy-imported
         // on first pick: modulepreload it low beside the entry (3.8 KB, ~1.4 KB br).
         for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hints += preloadLow(lazy);
-        // The desktops wall (web/wall.ts) is lazy-imported on the first dashboard paint
-        // (paintDashboard awaits it like insights): modulepreload it low beside the entry
-        // (~2 KB) so the card paints with the dashboard instead of waterfalling a hop
-        // behind the entry parse. No wall stream connects until "Show desktops" is pressed.
+        // The desktops wall (web/wall.ts) is lazy-imported at the first dashboard paint
+        // (paintDashboard appends it without awaiting, so the insights cards paint
+        // first): modulepreload it low beside the entry (~2 KB) so the card lands
+        // with the dashboard instead of waterfalling a hop behind the entry parse.
+        // No wall stream connects until "Show desktops" is pressed.
         for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hints += preloadLow(lazy);
         for (const [lazy, text] of lazyTexts) {
           if (!text.includes("Needs attention")) continue;

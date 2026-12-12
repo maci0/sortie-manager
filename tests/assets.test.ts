@@ -359,6 +359,19 @@ test("hidden-tab telemetry defers the redraw, not the samples or notices", async
   expect(src).toContain("if (pendingSample) {");
 });
 
+// The dashboard cards are first paint; the desktops-wall card behind them is
+// semi-optional. Painting must not await the wall chunk: the cards land in
+// replaceChildren first and the wall appends when its load resolves, with a
+// hidden-dashboard guard so a superseded paint cannot orphan the singleton
+// wall card. Pin the wiring in the entry.
+test("the dashboard paints without awaiting the wall chunk", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
+  expect(src).not.toContain("const wall = await wallCardDeps();");
+  expect(src).toContain("void wallCardDeps().then((wall) => {");
+  expect(src).toContain("box.append(wall);");
+});
+
 // A codec that throws (here a missing CompressionStream constructor, so the
 // writer catch in brotliCompress never runs) fell back to identity with no
 // operator trace: every reply degraded silently. Both the asset variant and

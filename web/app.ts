@@ -919,16 +919,31 @@ async function paintDashboard({ overview }: typeof import("./insights.ts")) {
   const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const shown = visibleItems();
   if (!shown.length) stopWorkload();
-  const wall = await wallCardDeps();
-  if (box.hidden) return hideWall();
+  // Paint the dashboard without awaiting the semi-optional wall chunk: the
+  // insights cards are first paint, the wall rides after (its deps resolve
+  // from a low modulepreload, so the hop costs no extra round trip once the
+  // preload lands; a cold or failed fetch must not blank the dashboard).
+  // The wall appends itself when it resolves, guarded by the same hidden
+  // check: a paint superseded while it loaded must not append to a dashboard
+  // a newer paint replaced (replaceChildren below would drop it, but the
+  // wall card is a singleton — see wallCardDeps — so dropping it here would
+  // orphan the card from every later paint). hideWall() on hide covers a
+  // wall that landed and then hides.
   box.replaceChildren(...(shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(browserClocks.wall(), browserClocks.mono()), duration, since,
     setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
-  }) : [el("p", { className: "hint" }, "No machines match the current filter, profile view or state. Clear the fleet search (/) and the state chips to see the full fleet.")]), wall);
+  }) : [el("p", { className: "hint" }, "No machines match the current filter, profile view or state. Clear the fleet search (/) and the state chips to see the full fleet.")]));
 
   refocus(dashFocus, box);
+  void wallCardDeps().then((wall) => {
+    if (box.hidden) {
+      hideWall();
+      return;
+    }
+    box.append(wall);
+  });
 }
 
 /** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */

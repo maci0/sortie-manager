@@ -1231,8 +1231,8 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   if (!telemetryChunk) throw new Error("document entry references no telemetry chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${telemetryChunk}" fetchpriority="low">`);
   // The desktops-wall chunk (web/wall.ts) modulepreloads low beside the entry too:
-  // paintDashboard awaits it on the first dashboard paint, so the hint keeps the
-  // card painting with the dashboard instead of waterfalling behind the entry parse.
+  // paintDashboard appends it (unawaited) on the first dashboard paint, so the hint
+  // keeps the card landing with the dashboard instead of waterfalling behind the entry parse.
   let wallChunk: string | undefined;
   for (const lazy of lazyNames) {
     const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
@@ -1254,6 +1254,10 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   const meta2 = await fetch(`${base}/api/meta`, { headers: { ...authed, "if-none-match": metaEtag } });
   expect(meta2.status).toBe(304);
   expect(meta2.headers.get("etag")).toBe(metaEtag);
+  // Vary rides the 304 too: the stored 200 it revalidates was negotiated per
+  // encoding (compressJson), so a 304 without it would let a shared cache
+  // serve one encoding's stored variant to a client that offered another.
+  expect(meta2.headers.get("vary")).toBe("Accept-Encoding");
   const perfPost = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ttfb: 1, domContentLoaded: 2, load: 3, type: "http" }) });
   expect(perfPost.status).toBe(200);
   expect(perfPost.headers.get("cache-control")).toBe("no-store");
