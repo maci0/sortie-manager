@@ -47,8 +47,11 @@ test("the browser full-graphics leg asserts presented pixels, not only the backe
   expect(run).toContain('assert_presented_canvas(page, "topology")');
   expect(run).toContain('assert_presented_canvas(page, "scope")');
   expect(run.match(/assert_presented_canvas\(page, "topology"\)/g)?.length).toBe(2); // initial + after resize-home
-  expect(run).toContain("len(lit) >= 100 and distinct >= 8");
+  expect(run).toContain("len(lit) >= min_lit and distinct >= 8");
   expect(run).toContain("paused"); // resize check is documented to also hold while paused below
+  expect(run).toContain("ch_lit");
+  expect(run).toContain("frac_in_cell"); // per-region grid, not whole-frame only
+  expect(run).toContain("centre > 0.002");
 });
 
 test("advancePhase advances by cycles per second times pulses and wraps into [0, 1)", () => {
@@ -276,6 +279,14 @@ test("canvasScale caps the ratio and reads a non-finite ratio as 1", () => {
 test("GPU additive ribbons and discs are single-pass: no back+front double draw", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu.match(/forceSinglePass: true/g)?.length).toBe(3);
+});
+
+test("GPU scope grid does not write depth the additive traces test against", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  // Grid lines and traces share z=0; a depth-writing grid punches trace gaps at crossings.
+  expect(gpu).toContain("depthWrite: false });");
+  expect(gpu).toContain("const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.grid), depthWrite: false });");
+  expect(gpu).toContain("GPU device/context lost, using Canvas 2D");
 });
 
 test("GPU topology loop routes every failure to the potato fallback, not only render()", () => {

@@ -94,6 +94,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   const fireLost = () => {
     if (disposed || lostFired) return;
     lostFired = true;
+    console.warn("sortie-manager: GPU device/context lost, using Canvas 2D");
     onLost();
   };
   const threeLost = r.onDeviceLost;
@@ -439,7 +440,8 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     }
     return m;
   };
-  const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.grid) });
+  // depthWrite off: the additive traces test at the same z=0 plane; a grid depth write would punch gaps in traces where they cross a grid line.
+  const gridMaterial = new LineBasicNodeMaterial({ color: new Color(COLORS.grid), depthWrite: false });
   let last: { charts: Chart[]; rows: HTMLElement[] } | null = null;
 
   const draw = (charts: Chart[], rows: HTMLElement[]) => {

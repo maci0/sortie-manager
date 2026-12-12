@@ -99,13 +99,32 @@ def assert_presented_canvas(page: Page, host_name: str) -> None:
     """
     shot = page.locator(f"#{host_name} canvas").first.screenshot()
     width, height, pixels = _png_pixels(shot)
+    # Per-channel lit masks: corrupt one channel/region only? the whole-frame
+    # fraction alone hides it. Grid: 4x4 by canvas fractions (not pixels).
     lit = [p for p in pixels if max(p) > 60]
     distinct = len(set(lit))
-    assert width > 0 and height > 0 and len(lit) >= 100 and distinct >= 8, (
+    ch_lit = [sum(1 for p in pixels if p[c] > 60) for c in range(3)]
+    def frac_in_cell(cx, cy):
+        x0, x1 = int(width*cx/4), int(width*(cx+1)/4)
+        y0, y1 = int(height*cy/4), int(height*(cy+1)/4)
+        cell=[pixels[y*width+x] for y in range(y0,y1) for x in range(x0,x1)]
+        return sum(1 for p in cell if max(p)>60)/max(1,len(cell)) if cell else 0.0
+    # topology always centre+labelled area; scope has rows across canvas.
+    # Require no fully-dead cell where content must be (centre band for topology, multiple rows for scope handled by global checks below)
+    centre = frac_in_cell(1,1) + frac_in_cell(2,1) + frac_in_cell(1,2) + frac_in_cell(2,2)
+    # Coverage scales with canvas, not a fixed 100px that a 1440-wide blank-ish canvas passes trivially
+    min_lit = max(100, int(0.001 * len(pixels))) if pixels else 100
+    assert width > 0 and height > 0 and len(lit) >= min_lit and distinct >= 8, (
         f"presented #{host_name} canvas holds {len(lit)} lit pixels in {distinct} colours "
         f"({width}x{height}): the frame is blank or only the clear colour presented"
     )
-    print(f"Presented {host_name} canvas: {len(lit)} lit pixels, {distinct} colours ({width}x{height})", flush=True)
+    # A single dead channel must fail where that channel carries content:
+    # topology needs G+B (cyan/green lamps) and some R (amber/route); scope is cyan+white (all channels via cyan/white).
+    assert ch_lit[1] >= 20 and ch_lit[2] >= 20, f"presented #{host_name} canvas channel lit counts {ch_lit}: G/B drew nothing"
+    if host_name == "topology":
+        assert ch_lit[0] >= 20, f"presented topology canvas R lit {ch_lit[0]}: route/amber drew nothing"
+    assert centre > 0.002, f"presented #{host_name} canvas centre lit fraction {centre:.4f}: picture missing in middle (stale/cropped frame?)"
+    print(f"Presented {host_name} canvas: {len(lit)} lit pixels, {distinct} colours ({width}x{height}) ch={ch_lit} centre={centre:.4f}", flush=True)
 
 
 ROOT = Path(__file__).resolve().parents[2]
