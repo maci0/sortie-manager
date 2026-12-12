@@ -1,4 +1,4 @@
-import { monoClock, wallClock, type Config } from "./config.ts";
+import { childEnv, monoClock, wallClock, type Config } from "./config.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { logLine, type LogField } from "./log.ts";
 import { currentRegistry, currentRequestId } from "./requestctx.ts";
@@ -120,6 +120,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
       stdout: "pipe",
       stderr: "pipe",
       ...GROUP_SPAWN,
+      env: childEnv(process.env),
     });
   } catch (e) {
     const r: SortieResult = { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };

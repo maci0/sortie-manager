@@ -5,7 +5,7 @@ import { defined } from "../defined.ts";
  * `src/server.ts` owns the WebSocket that feeds it; this module owns the stream lifecycle.
  */
 import type { Subprocess } from "bun";
-import { wallClock, type Config } from "./config.ts";
+import { childEnv, wallClock, type Config } from "./config.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
@@ -186,6 +186,7 @@ export class Collector {
         stdout: "pipe",
         stderr: "pipe",
         ...GROUP_SPAWN,
+        env: childEnv(process.env),
       });
     } catch (e) {
       // A spawn failure must not crash open(), which has already registered the watcher.

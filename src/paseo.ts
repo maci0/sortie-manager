@@ -3,6 +3,7 @@ import type { Subprocess } from "bun";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID } from "./session.ts";
+import { childEnv } from "./config.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 
 export function paseoProbe(id: string, agents = false): string {
@@ -100,7 +101,7 @@ export class PaseoTunnels {
         if (this.tunnels.get(id) !== tunnel) return;
         if (!validPort(port)) { this.stop(id); return; }
         const proc = Bun.spawn([this.sortie, "port", id, `${local}:${port}`], {
-          stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN,
+          stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env),
         });
         tunnel.proc = proc;
         void proc.exited.then(() => {

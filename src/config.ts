@@ -33,6 +33,26 @@ export function sessionEnv(env: Record<string, string | undefined>): Record<stri
   return out;
 }
 
+/**
+ * Inherited env for non-interactive sortie children (`sortieJSON`, `sshProbe`, the
+ * collector, Paseo forwards, desktop): the operator's environment minus every
+ * `SORTIE_MANAGER_*` setting (folded spellings included) and `XDG_CONFIG_HOME`. The
+ * OTLP bearer must never reach those children — a remote workload can read its own
+ * `/proc/<pid>/environ`, and a local `sortie` shim can too — and deleting the one
+ * exact spelling from the parent env left every case/Turkish/padded variant behind.
+ * `TERM` is untouched here: only terminals pin it.
+ */
+export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined) continue;
+    const folded = foldedKey(k);
+    if (folded === "XDG_CONFIG_HOME" || folded.startsWith("SORTIE_MANAGER_")) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
 export type Config = {
   launchLimits?: LaunchLimits;
   history?: HistoryConfig;

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { ConfigError, loadConfig, monoClock, sessionEnv, wallClock } from "../src/config.ts";
+import { childEnv, ConfigError, loadConfig, monoClock, sessionEnv, wallClock } from "../src/config.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
   const env = sessionEnv({
@@ -23,6 +23,20 @@ test("sessionEnv strips the whole SORTIE_MANAGER_ prefix and XDG_CONFIG_HOME, no
   const env = sessionEnv({ SORTIE_MANAGER_FUTURE_KEY: "x", SORTIE_MANAGER_SESSION_TOKEN: "stale", XDG_CONFIG_HOME: "/cfg", PATH: "/bin", HOME: "/home/u" });
   expect(env).toEqual({ PATH: "/bin", HOME: "/home/u", TERM: "xterm-256color" });
   expect("SORTIE_MANAGER_SESSION_TOKEN" in env).toBe(false);
+});
+
+test("childEnv strips every folded SORTIE_MANAGER_* spelling and XDG_CONFIG_HOME but never pins TERM", () => {
+  const env = childEnv({
+    PATH: "/usr/bin",
+    TERM: "dumb",
+    SORTIE_MANAGER_OTLP_TOKEN: "bearer-value",
+    sortie_manager_port: "9999",
+    " SORTIE_MANAGER_HISTORY ": "/tmp/h.db",
+    XDG_CONFIG_HOME: "/cfg",
+    EMPTY: undefined,
+  });
+  expect(env).toEqual({ PATH: "/usr/bin", TERM: "dumb" });
+  expect(Object.keys(env).some((k) => k.includes("TOKEN"))).toBe(false);
 });
 
 test("loadConfig defaults to port 7777, a 2 s interval, PATH sortie and the XDG profiles dir", () => {

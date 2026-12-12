@@ -10,7 +10,7 @@ import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
-import { BIND_HOST, ConfigError, loadConfig, monoClock, sessionEnv, wallClock, type Config } from "./config.ts";
+import { BIND_HOST, childEnv, ConfigError, loadConfig, monoClock, sessionEnv, wallClock, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE } from "./loginpage.ts";
@@ -247,11 +247,10 @@ async function body(req: Request): Promise<unknown> {
 export type ManagerServer = Server<WSData> & { stopAll(): void };
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
-  // The ingest bearer lives in cfg, never in a child env: drop it from this process's
-  // environment on every serving start (main did this alone, after loadConfig), because
-  // spawns that pass the inherited env (Bun.spawn defaults in sortieJSON/sshProbe/
-  // collector/paseo/desktop, and sessionEnv only for terminals) would otherwise hand
-  // SORTIE_MANAGER_OTLP_TOKEN to every sortie/ssh child. Deleting is idempotent.
+  // The ingest bearer lives in cfg, never in a child env: every non-terminal spawn
+  // passes `childEnv(process.env)`, which strips every folded `SORTIE_MANAGER_*`
+  // spelling, and terminals pass `sessionEnv` (the same strip plus TERM). Deleting
+  // the one exact spelling here is defence in depth only, never the mechanism.
   delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
   // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
@@ -409,7 +408,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     try {
       let proc: Subprocess<"ignore" | Blob, "pipe", "pipe">;
       try {
-        proc = Bun.spawn([cfg.sortie, "ssh", id, ...(requireSession ? ["--"] : []), script], { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
+        proc = Bun.spawn([cfg.sortie, "ssh", id, ...(requireSession ? ["--"] : []), script], { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
       } catch (e) {
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
@@ -1438,7 +1437,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
-      if (novnc && req.method === "GET") {
+      if (novnc && (req.method === "GET" || req.method === "HEAD")) {
         const no = denied(req, false);
         if (no) return no;
         const mod = defined(novnc[1]);
@@ -1666,7 +1665,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Raw RFB both ways: the page's VNC client talks to the machine's server through this pipe.
           let vnc: Subprocess<"pipe", "pipe", "pipe">;
           try {
-            vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
+            vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
           } catch (e) {
             streamDone();
             // Counted like the collector's spawn failure (collector.ts): the attempt is in the
