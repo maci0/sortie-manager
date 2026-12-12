@@ -34,6 +34,44 @@ export interface DesktopWs {
 export const DESKTOP_STALL_MS = 30_000;
 
 /**
+ * How long a terminal socket that stopped draining may pin its PTY/pipe output
+ * before the stream is torn down (`termStall` below): backpressure pauses the
+ * socket's reading, so a dead reader would otherwise hold the streaming slot,
+ * the process group and its fds for the socket's whole life — no timeout bounds
+ * a terminal's output the way the collector stall watchdog and `DESKTOP_STALL_MS`
+ * bound theirs. The timer sits on the socket's data (`TermData.stallTimer` in
+ * `server.ts`); `drain`, `close`, the exited handler and `stopAll` clear it.
+ */
+export const TERM_STALL_MS = 30_000;
+
+/** The stall-timer holder's slice (`TermData` in `server.ts` satisfies it structurally). */
+export interface TermStallData {
+  stallTimer?: ReturnType<typeof setTimeout> | null;
+}
+
+/**
+ * One backpressured terminal send (`sendBinary` returned -1): pause the socket
+ * and arm the stall bound, once per stall — repeated full sends while paused
+ * neither stack timers nor reset the deadline, so a reader that never drains
+ * still tears down at `TERM_STALL_MS` from the first refusal. `onStall` (kill
+ * the group, close the socket) runs only if no `drain` cleared the timer first.
+ * `ms` is a test seam for the bound; production passes `TERM_STALL_MS`.
+ */
+export function termStall(d: TermStallData, pause: () => void, onStall: () => void, ms: number = TERM_STALL_MS): void {
+  pause();
+  if (d.stallTimer) return;
+  d.stallTimer = setTimeout(() => {
+    d.stallTimer = null;
+    onStall();
+  }, ms);
+}
+
+/** Clear a terminal stall timer armed by `termStall` (`drain`/`close`/exited/`stopAll`); a no-op when none is armed. */
+export function clearTermStall(d: TermStallData): void {
+  if (d.stallTimer) { clearTimeout(d.stallTimer); d.stallTimer = null; }
+}
+
+/**
  * Bun’s `sendBinary` returns queued bytes or -1 when full (transport drops the frame).
  * Continuing to read VNC would silently lose unbounded frames on a slow or dead socket that
  * appears healthy. Pause reads to backpressure the child through the kernel pipe. A stall

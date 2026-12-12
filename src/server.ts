@@ -14,7 +14,7 @@ import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { childEnv, sessionEnv } from "./childenv.ts";
 import { ageOf, monoClock, pastMs, wallClock } from "./clock.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
-import { wsDesktopSend } from "./desktopws.ts";
+import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE } from "./loginpage.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { termArgv } from "./termargv.ts";
@@ -140,7 +140,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: ReturnType<typeof setInterval> | null; pipeTerm?: boolean; stopStdout?: () => void };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: ReturnType<typeof setInterval> | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: ReturnType<typeof setTimeout> | null };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -313,7 +313,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
   let streamingLive = 0;
   /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors (see stopAll). */
-  const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: unknown }>();
+  const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: unknown; stallTimer?: ReturnType<typeof setTimeout> | null }>();
   // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
@@ -1856,8 +1856,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // Backpressure like the desktop path: sendBinary returns -1 once its
             // buffer is full (the frame is dropped, not queued). Ignoring that
             // silently discards PTY output for as long as a slow reader stalls, so
-            // pause the socket and let `drain` resume it once the buffer empties.
-            if (ws.sendBinary(bytes) < 0) ws.pause();
+            // pause the socket and let `drain` resume it once the buffer empties —
+            // and arm the stall bound (`termStall`, `TERM_STALL_MS`): a reader that
+            // never drains would otherwise pin the slot, the process group and its
+            // fds for the socket's life. The timer kills the group; the exited
+            // path then frees the slot and closes the socket.
+            if (ws.sendBinary(bytes) < 0) {
+              termStall(d, () => ws.pause(), () => {
+                logLine("warn", "terminal socket stalled, ending stream", { ...ridField(), ...(d.id ? { id: d.id } : {}), argv0: d.argv[0] ?? null }, undefined, ts);
+                try { ws.resume(); } catch { /* already closing */ }
+                if (d.proc) killGroup(d.proc);
+                if (ws.readyState === WebSocket.OPEN) ws.close(1011, "terminal reader stalled");
+              }, TERM_STALL_MS);
+            }
           } catch (e) {
             logLine("warn", "terminal send failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
           }
@@ -1955,6 +1966,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             clearTimeout(provisionTimer);
             d.provisionSlot?.();
             if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
+            clearTermStall(d);
             // The child is gone but a grandchild can hold its pipes: cancel the
             // pipe-term readers here too, as the desktop exited path does, or they
             // stay pending until that grandchild exits on its own.
@@ -2094,6 +2106,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // (the exited handler clears it only when the proc actually exits, and a
         // keepOnClose install keeps running remotely past this close).
         if (d.claimRefresh) { clearInterval(d.claimRefresh); d.claimRefresh = null; }
+        clearTermStall(d);
         // Cancel pipe-term readers first, as the desktop arm does: the child's
         // pipes outlive the group kill when a grandchild holds them, and a reader
         // left pending pins its stream past the tab's life.
@@ -2118,7 +2131,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // and a terminal paused when its PTY send buffer filled. Stats never pauses.
         const d = ws.data;
         if (d.kind === "desktop") for (const finish of [...(d.resumeDesktop ?? [])]) finish();
-        else if (d.kind === "term") ws.resume();
+        else if (d.kind === "term") {
+          // The buffer drained: a live reader again, so the stall bound resets.
+          clearTermStall(d);
+          ws.resume();
+        }
       },
     },
   });
@@ -2171,6 +2188,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // A keepOnClose terminal whose tab closed is parked here with a live
       // orphan timer: clear it, or it fires into a stopped server.
       if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
+      clearTermStall(d);
       if (d.claimRefresh) { clearInterval(d.claimRefresh as ReturnType<typeof setInterval>); d.claimRefresh = null; }
       if (d.proc) killGroup(d.proc);
     }

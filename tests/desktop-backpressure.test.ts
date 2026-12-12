@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { wsDesktopSend } from "../src/desktopws.ts";
+import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "../src/desktopws.ts";
 
 type FakeWs = {
   readyState: number;
@@ -114,4 +114,33 @@ test("wsDesktopSend resumes the socket it paused when drain releases the waiter"
   // later input frame for the session while display continues.
   expect(ws.resumes).toBe(1);
   expect(stalled).toBe(false);
+});
+
+test("termStall pauses once per stall and tears down a reader that never drains", async () => {
+  const d: { stallTimer?: ReturnType<typeof setTimeout> | null } = {};
+  let pauses = 0;
+  let stalls = 0;
+  termStall(d, () => { pauses++; }, () => { stalls++; }, 5);
+  expect(d.stallTimer).not.toBeNull();
+  expect(d.stallTimer).not.toBeUndefined();
+  const armed = d.stallTimer;
+  termStall(d, () => { pauses++; }, () => { stalls++; }, 5);
+  expect(d.stallTimer).toBe(armed);
+  expect(pauses).toBe(2);
+  await new Promise((r) => setTimeout(r, 25));
+  expect(stalls).toBe(1);
+  expect(d.stallTimer).toBeNull();
+});
+
+test("clearTermStall disarms a pending stall so a drained reader is never torn down", async () => {
+  const d: { stallTimer?: ReturnType<typeof setTimeout> | null } = {};
+  let stalls = 0;
+  termStall(d, () => {}, () => { stalls++; }, 5);
+  clearTermStall(d);
+  expect(d.stallTimer).toBeNull();
+  await new Promise((r) => setTimeout(r, 25));
+  expect(stalls).toBe(0);
+  clearTermStall(d);
+  expect(d.stallTimer).toBeNull();
+  expect(TERM_STALL_MS).toBe(30_000);
 });
