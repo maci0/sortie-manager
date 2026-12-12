@@ -146,6 +146,18 @@ test("loadConfig validates HOME only when the default profiles dir falls back to
   expect(loadConfig({ HOME: "/abs/home" }).profilesDir).toBe(join("/abs/home", ".config", "sortie-manager", "profiles"));
 });
 
+test("loadConfig rejects inexact XDG_CONFIG_HOME and HOME spellings instead of silently ignoring them", () => {
+  // Both relocate only the default profiles dir, but a case/padded/invisible variant with a
+  // value used to be silently ignored (profiles stayed at the homedir default the operator
+  // believed relocated), unlike every SORTIE_MANAGER_* variant. Exact spellings still take
+  // effect and skip value validation when an explicit profiles dir makes them unused.
+  for (const k of ["xdg_config_home", " XDG_CONFIG_HOME", "XDG_CONFIG_HOME ", "XDG\u200b_CONFIG_HOME", "xdg_conf\u0131g_home", "home", " HOME", "HOM\u200bE"]) {
+    expect(() => loadConfig({ [k]: "/somewhere" }), k).toThrow("is not a known configuration variable");
+  }
+  expect(loadConfig({ xdg_config_home: "  ", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).profilesDir).toBe("/tmp/x");
+  expect(loadConfig({ XDG_CONFIG_HOME: "/cfg" }).profilesDir).toBe(join("/cfg", "sortie-manager", "profiles"));
+});
+
 test("loadConfig rejects relative directories and a sortie that is neither PATH name nor absolute path", () => {
   expect(() => loadConfig({ XDG_CONFIG_HOME: "relative/path" })).toThrow("XDG_CONFIG_HOME must be an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "rel/profiles" })).toThrow("SORTIE_MANAGER_PROFILES_DIR must be an absolute path");
@@ -228,10 +240,12 @@ test("loadConfig rejects an invisible-infested key instead of silently ignoring 
     expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" })).toThrow("is not a known configuration variable");
     expect(childEnv({ [k]: "9999", PATH: "/bin" })).toEqual({ PATH: "/bin" });
   }
-  // XDG_CONFIG_HOME is not a SORTIE_MANAGER_* key, so the unknown-key check cannot
-  // see its invisible spelling; it takes no effect (exact NAME lookup) and is stripped.
-  expect(loadConfig({ "XDG\u200b_CONFIG_HOME": "/cfg", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).profilesDir).toBe("/tmp/x");
+  // XDG_CONFIG_HOME/HOME are config keys too (the default profiles dir's sources),
+  // so their inexact spellings fail naming the key like every SORTIE_MANAGER_* variant,
+  // even with an explicit profiles dir; an empty/whitespace value still counts as unset.
+  expect(() => loadConfig({ "XDG\u200b_CONFIG_HOME": "/cfg", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" })).toThrow("is not a known configuration variable");
   expect(childEnv({ "XDG\u200b_CONFIG_HOME": "/cfg", PATH: "/bin" })).toEqual({ PATH: "/bin" });
+  expect(loadConfig({ "XDG\u200b_CONFIG_HOME": "  ", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).profilesDir).toBe("/tmp/x");
   for (const k of ["SORTIE\u200b_MANAGER_PORT", "\ufeffsortie_manager_otlp_token"]) {
     expect(sessionEnv({ [k]: "x", PATH: "/bin" })).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
   }

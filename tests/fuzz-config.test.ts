@@ -27,7 +27,7 @@ const ITERS = fuzzEnv("FUZZ_ITERS", 600);
 // Independent model of loadConfig's rules (config.test.ts states them in
 // prose; this re-derives them so a drift in either direction fails here).
 
-const KNOWN_KEYS = new Set(["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
+const KNOWN_KEYS = new Set(["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR", "XDG_CONFIG_HOME", "HOME"]);
 // Independent model of hasInvisible (invisible.ts) for single code points: invisible.ts
 // feeds the fold one code point at a time, so this predicate mirrors its ranges.
 const cpInvisible = (cp: number): boolean =>
@@ -56,7 +56,8 @@ type ModelLoad = { ok: true; port: number; intervalS: number; sortie: string; pr
 function modelLoadConfig(env: Record<string, string>): ModelLoad {
   for (const k of Object.keys(env).sort()) {
     if (KNOWN_KEYS.has(k) || trimmed(env[k]) === undefined) continue;
-    if (fold(k).startsWith("SORTIE_MANAGER_")) return { ok: false, name: k, unknownKey: k };
+    const folded = fold(k);
+    if (folded.startsWith("SORTIE_MANAGER_") || folded === "XDG_CONFIG_HOME" || folded === "HOME") return { ok: false, name: k, unknownKey: k };
   }
   const profilesDirRaw = trimmed(env.SORTIE_MANAGER_PROFILES_DIR);
   const absDir = (name: string, raw: string | undefined): { err: string } | { v: string } => {

@@ -111,7 +111,7 @@ function ensureUsableDir(name: string, dir: string): string {
   return dir;
 }
 
-const KNOWN_KEYS = new Set(["SORTIE_MANAGER_MAX_MACHINES", "SORTIE_MANAGER_MAX_TTL_SECONDS", "SORTIE_MANAGER_HISTORY", "SORTIE_MANAGER_HISTORY_WATCH", "SORTIE_MANAGER_ALERT_ROUTES", "SORTIE_MANAGER_OTLP_TOKEN", "SORTIE_MANAGER_NOMAD", "SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
+const KNOWN_KEYS = new Set(["SORTIE_MANAGER_MAX_MACHINES", "SORTIE_MANAGER_MAX_TTL_SECONDS", "SORTIE_MANAGER_HISTORY", "SORTIE_MANAGER_HISTORY_WATCH", "SORTIE_MANAGER_ALERT_ROUTES", "SORTIE_MANAGER_OTLP_TOKEN", "SORTIE_MANAGER_NOMAD", "SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR", "XDG_CONFIG_HOME", "HOME"]);
 
 /**
  * The environment selects settings and the optional Nomad catalog. Bun auto-loads `.env` files
@@ -122,6 +122,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // A misspelled or retired SORTIE_MANAGER_* key must abort startup, not be silently ignored
   // while the server runs on defaults the operator thinks they overrode (`SORTIE_MANAGER_PROT`
   // would otherwise leave the port at 7777). Empty values count as unset, as everywhere else.
+  // The two non-prefixed keys this loader reads (`XDG_CONFIG_HOME`, `HOME` — the default profiles
+  // dir's sources) get the same exact-spelling rule: `xdg_config_home=/cfg` in a hand-written
+  // `.env` used to be silently ignored while the profiles dir stayed at the homedir default the
+  // operator believed they relocated. An inexact spelling still counts as unset only when its
+  // value is empty/whitespace-only, like every other variable.
   for (const k of Object.keys(env).sort()) {
     // Env names are case-sensitive and these keys are SCREAMING_SNAKE_CASE: a
     // lower- or mixed-case, Turkish-İ, or padded spelling (`sortie_manager_port=9999`,
@@ -134,7 +139,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // exact known spellings are the only ones that take effect.
     if (KNOWN_KEYS.has(k) || trimmed(env[k]) === undefined) continue;
     const folded = foldedKey(k);
-    if (folded.startsWith("SORTIE_MANAGER_")) {
+    if (folded.startsWith("SORTIE_MANAGER_") || folded === "XDG_CONFIG_HOME" || folded === "HOME") {
       throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort().join(", ")}; variable names are case-sensitive)`);
     }
   }
