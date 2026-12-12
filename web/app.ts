@@ -762,7 +762,7 @@ function renderFleet() {
     for (const name of names) {
       const ms = byGroup.get(name) ?? [];
       const failed = ms.filter((i) => lampOf(i.machine) === "failed").length;
-      const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "group-name" }, name), el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
+      const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), el("span", { className: "group-name" }, name), el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
       head.dataset.group = name;
       head.setAttribute("aria-expanded", String(!collapsed.has(name)));
       head.addEventListener("click", () => {
@@ -946,7 +946,7 @@ function syncBulk() {
   all.checked = shown.length > 0 && shown.every((i) => checked.has(i.id));
   all.indeterminate = shown.some((i) => checked.has(i.id)) && !all.checked;
   $("bulk").classList.toggle("has-selection", checked.size > 0);
-  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "Select visible";
+  $("bulk-count").textContent = checked.size ? `${checked.size} of ${shown.length} visible selected` : "Select all visible machines";
   const ticked = items.filter((i) => checked.has(i.id));
   const gauntlet = ticked.filter((i) => i.profile === "gauntlet");
   const runningGauntlet = gauntlet.filter((i) => i.machine === "running");
@@ -964,13 +964,18 @@ function syncBulk() {
   const retry = $<HTMLButtonElement>("bulk-retry");
   retry.hidden = !bulkRetry;
   retry.disabled = bulking || !bulkRetry || bulkTargets(bulkRetry.verb, bulkRetry.targets).length === 0;
-  // Only selected machines expose the bulk buttons.
+  // Gate reasons live in #bulk-status when a button is activated while gated (bulkOnce names
+  // the missing selection there); title alone never reaches keyboard/touch/AT (WCAG 3.3.1).
+  // Keep title synced for hover parity, but the describedby hint (#bulk-hint) is the AT path.
   const wait = bulking ? "Wait for the running bulk action to finish" : "";
   const needsRunning = runningGauntlet.length ? "" : "Select a running gauntlet machine";
   pull.title = wait || (gauntlet.length ? "Pull selected work" : ticked.length ? "Select a gauntlet machine" : "Tick machines first, then Pull");
   check.title = wait || needsRunning || "Check gauntlet and microagent for updates";
   update.title = wait || needsRunning || "Update gauntlet and microagent";
   release.title = wait || "Release selected machines";
+  // Name the exact missing step in the hint itself while gated, so a screen-reader
+  // user who lands on an aria-disabled button hears its reason without activating it.
+  $("bulk-hint").textContent = wait || (ticked.length === 0 ? "Tick machines first, then Pull, Check, Update or Release." : gauntlet.length === 0 ? "Select a gauntlet machine for Pull, Check and Update; Release works on any ticked machine." : runningGauntlet.length === 0 ? "Select a running gauntlet machine for Check and Update." : "Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.");
 }
 
 /** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
@@ -1192,12 +1197,19 @@ function syncGauntletActions(i: Item) {
     if (b) b.hidden = !live;
   }
   // Attach/Logs/Shell/Desktop stay visible but say why they refuse on a stopped machine (act() blocks them).
+  // The reason rides aria-describedby (#machine-hint, the visible status line), not title alone:
+  // title never reaches keyboard, touch, or most AT users (WCAG 3.3.1, 4.1.2). syncGauntletActions
+  // rewrites #machine-hint to the stopped reason so sighted and AT users read the same words.
   const needsLive = i.machine === "running" ? null : stoppedReason(i, "");
+  const hintText = needsLive ?? [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
+  if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
   for (const actName of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
     if (!b) continue;
     if (b.dataset.liveTitle === undefined) b.dataset.liveTitle = b.title;
     b.title = needsLive ?? b.dataset.liveTitle;
+    if (needsLive) b.setAttribute("aria-describedby", "machine-hint");
+    else b.removeAttribute("aria-describedby");
   }
 }
 
@@ -1236,7 +1248,6 @@ function select(id: string, focusDetail = false) {
   // Keyboard selection (map Enter, dashboard/launch flows) moves focus to the detail heading so the
   // new content is in reading order; a plain fleet-row click keeps focus on the row the user is on (WCAG 2.4.3).
   if (focusDetail) $("machine-title").focus();
-  $("machine-hint").textContent = [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   $("machine-body").hidden = false;
   $("machine-actions").hidden = false;
   // On a stacked (small-viewport) page the detail sits below the fleet/map: a tap
@@ -2490,8 +2501,10 @@ async function boot() {
   $("topology").addEventListener("mouseleave", () => ($("topo-tip").hidden = true));
   // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
   document.addEventListener("keydown", (e) => {
+    // Single-character shortcut (WCAG 2.1.4): never hijack a modified keystroke (Ctrl+/ etc.).
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     const t = e.target as HTMLElement;
-    if (e.key === "/" && !t.closest("input, textarea, select, dialog, .dock")) {
+    if (e.key === "/" && !t.closest("input, textarea, select, dialog, .dock, [contenteditable]")) {
       e.preventDefault();
       filter.select();
     } else if (e.key === "Escape" && t === filter) {

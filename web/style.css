@@ -102,8 +102,6 @@ button[aria-disabled="true"] { cursor: not-allowed; }
   .fleet-list .row:has([aria-current="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .pane:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
   .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }
-  .group-head[aria-expanded="false"]::before { content: "Collapsed: "; }
-  .group-head[aria-expanded="true"]::before { content: "Expanded: "; }
 }
 
 input, select, textarea {

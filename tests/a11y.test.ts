@@ -358,3 +358,34 @@ test("a11y round 8: dock initial state, coarse targets, text resize, splitter ke
   expect(app).toContain("currently selected");
   expect(app).toContain("live.textContent !== countText");
 });
+
+test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, sign-in retry", () => {
+  const desktop = readFileSync(new URL("../web/desktop.ts", import.meta.url), "utf8");
+  const insights = readFileSync(new URL("../web/insights.ts", import.meta.url), "utf8");
+  // Stopped-machine live actions carry their reason via the visible hint, not title alone (WCAG 3.3.1).
+  expect(app).toContain('b.setAttribute("aria-describedby", "machine-hint")');
+  expect(app).toContain("const hintText = needsLive");
+  // Bulk gates name the exact missing step in the hint the aria-disabled buttons describe.
+  expect(app).toContain('"Tick machines first, then Pull, Check, Update or Release."');
+  expect(app).toContain('"Select a gauntlet machine');
+  expect(app).toContain('"Select all visible machines"');
+  expect(app).toContain("visible selected");
+  // Group glyph is visual; the state word is in the button name in every color mode (WCAG 4.1.2).
+  expect(app).toContain('collapsed.has(name) ? "Collapsed: " : "Expanded: "');
+  expect(css).not.toContain('content: "Collapsed: "');
+  // Single-character shortcut is discoverable and never hijacks modified keystrokes (WCAG 2.1.4).
+  expect(html).toContain('aria-keyshortcuts="/"');
+  expect(app).toContain("if (e.altKey || e.ctrlKey || e.metaKey) return;");
+  expect(panes).not.toContain('closest("input,textarea,select,dialog,.dock,button');
+  // Pane toggles name their state; breakdown shares are names, not hover titles (WCAG 1.4.1/4.1.2).
+  expect(panes).toContain("Hide");
+  expect(panes).toContain(" panel");
+  expect(insights).toContain("percent`");
+  // Desktop disabled tools describe via the live note; connect clears its stale text (WCAG 4.1.2).
+  expect(desktop).toContain('b.setAttribute("aria-describedby", note.id)');
+  expect(desktop).toContain('note.textContent = "";');
+  // Failed sign-in offers a labeled, focused Try again; status text is body-size (WCAG 2.1.1/2.4.7).
+  expect(LOGIN_PAGE).toContain('id="signin-retry" hidden>Try again');
+  expect(LOGIN_PAGE).toContain("retryBtn.hidden = false; retryBtn.focus()");
+  expect(LOGIN_PAGE).toContain("#signin-status { margin: 0; color: #a8b3a6; font-size: 0.9375rem; }");
+});

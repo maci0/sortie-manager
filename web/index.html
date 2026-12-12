@@ -36,7 +36,7 @@
     <select id="fleet-view" class="fleet-filter" aria-label="Profile view"></select>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
     <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over repo, profile, backend, branch, gauntlet version, host and id. Press slash to jump here, Escape to clear.</span>
-    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" placeholder="Search machines, repos, branches…   /">
+    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" aria-keyshortcuts="/" placeholder="Search machines, repos, branches…   /">
     <p class="visually-hidden" id="fleet-live" role="status"></p>
     <div class="fleet-tools">
       <label>Group <select id="fleet-group">
@@ -55,7 +55,7 @@
       </select></label>
     </div>
     <div class="bulk" id="bulk">
-      <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">Select visible</span></label>
+      <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">Select all visible machines</span></label>
       <!-- Not disabled: a disabled button drops out of the tab order and its describedby reason is unreachable (WCAG 2.1.1/3.3.1); aria-disabled keeps it inert but discoverable. app.ts syncs aria-disabled with the gate. -->
       <button type="button" id="bulk-pull" aria-disabled="true" aria-describedby="bulk-hint">Pull work</button>
       <button type="button" id="bulk-check" aria-disabled="true" aria-describedby="bulk-hint">Check updates</button>

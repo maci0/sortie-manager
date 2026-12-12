@@ -27,7 +27,9 @@ main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #171c18; bo
 h1 { display: flex; align-items: center; gap: 0.3rem; margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.01em; }
 h1 svg { flex: none; color: #ff8a3d; margin-right: 0.25rem; }
 h1 span { color: #a8b3a6; font-weight: 400; }
-#signin-status { margin: 0; color: #a8b3a6; font-size: 0.8125rem; }
+#signin-status { margin: 0; color: #a8b3a6; font-size: 0.9375rem; }
+/* Retry is the first focus stop on a failed sign-in: always ≥24px, labeled, keyboard-reachable (WCAG 2.1.1, 2.5.8, 2.4.7). */
+#signin-retry { margin-top: 0.75rem; min-height: 1.5rem; min-width: 1.5rem; padding: 0.3125rem 0.75rem; font: inherit; color: #e8ece7; background: #232a24; border: 1px solid #8fa294; cursor: pointer; }
 ::selection { background: #333d33; color: #e8ece7; }
 /* Visible focus on the only stop a failed sign-in offers: Retry (WCAG 2.4.7). */
 a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 2px; }
@@ -39,20 +41,29 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
 <main>
 <h1><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M2 14 28 3 17 29l-3-11 8-9-10 8z"/></svg>sortie <span>manager</span></h1>
 <p id="signin-status" role="status" aria-live="polite">Signing in…</p>
+<button type="button" id="signin-retry" hidden>Try again</button>
 </main>
 <script>
 (function () {
   var t = "";
   try { t = decodeURIComponent((location.hash || "").slice(1)); } catch (e) { t = (location.hash || "").slice(1); }
+  // Retry re-reads the (possibly corrected) startup link: reload keeps the fragment
+  // a fresh link carries, so a mistyped/expired link can be replaced without restarting.
+  var retryBtn = document.getElementById("signin-retry");
+  function fail(msg) {
+    var st = document.getElementById("signin-status");
+    if (st) st.textContent = msg;
+    if (retryBtn) { retryBtn.hidden = false; retryBtn.focus(); }
+  }
+  if (retryBtn) retryBtn.addEventListener("click", function () { location.reload(); });
   // Clear the fragment token from the address bar before it can be copied or
   // left in history; a strip failure leaves a credential in the URL, so it is
   // named in the status line instead of swallowed.
   try { history.replaceState(null, "", location.pathname); } catch (e) {
-    var st = document.getElementById("signin-status");
-    if (st) st.textContent = "Could not clear the sign-in token from the address bar. Close this tab and use a fresh startup link.";
+    fail("Could not clear the sign-in token from the address bar. Close this tab and use a fresh startup link.");
     return;
   }
-  if (!t) { document.getElementById("signin-status").textContent = "Open the link sortie-manager printed at startup."; return; }
+  if (!t) { fail("Open the link sortie-manager printed at startup."); return; }
   // Bounded like every /api call: a wedged server must fail as a network error
   // naming the retry, not hang on "Signing in…" forever or misname the refusal.
   var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
@@ -64,9 +75,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
     signal: ctl ? ctl.signal : undefined
   }).then(function (r) {
     if (r.redirected || r.ok) { location.href = "/"; return; }
-    document.getElementById("signin-status").textContent = "That sign-in link has expired or was mistyped. Use the link printed at startup, or restart sortie-manager and use its new link.";
+    fail("That sign-in link has expired or was mistyped. Use the link printed at startup, or restart sortie-manager and use its new link, then press Try again.");
   }).catch(function () {
-    document.getElementById("signin-status").textContent = "Could not reach sortie-manager to sign in. Check that it is still running, then open its startup link again.";
+    fail("Could not reach sortie-manager to sign in. Check that it is still running, then open its startup link again and press Try again.");
   });
 })();
 </script>

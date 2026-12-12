@@ -56,6 +56,9 @@ export function mountPanes(): void {
       const hidden = target.hidden;
       toggle.setAttribute("aria-expanded", String(!hidden));
       toggle.style.color = hidden ? "var(--dim)" : "var(--cyan)";
+      // State in the accessible name, not title+color alone: title is hover-only and
+      // color alone fails WCAG 1.4.1; aria-expanded already carries it for AT.
+      toggle.setAttribute("aria-label", `${hidden ? "Show" : "Hide"} ${name} panel`);
       toggle.title = (hidden ? "Show " : "Hide ") + name;
       target.style.display = hidden ? "none" : "";
       grip.style.display = hidden || compact.matches ? "none" : "grid";
@@ -104,7 +107,7 @@ export function mountPanes(): void {
       defined(document.querySelector('a[href="#fleet-filter"]')).addEventListener("click", reveal);
       document.addEventListener("keydown", e => {
         if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-        if (e.key === "/" && e.target instanceof Element && !e.target.closest("input,textarea,select,dialog,.dock,button,[contenteditable]")) reveal();
+        if (e.key === "/" && e.target instanceof Element && !e.target.closest("input,textarea,select,dialog,.dock,[contenteditable]")) reveal();
       }, true);
     }
   }

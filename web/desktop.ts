@@ -56,6 +56,8 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label;
+    // Disabled-tools reason lives in the visible status note, not title alone (WCAG 3.3.1).
+    b.setAttribute("aria-describedby", note.id);
     b.title = title;
     b.dataset.title = title;
     if (needsClient) {
@@ -69,6 +71,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   const reconnect = document.createElement("button");
   reconnect.type = "button";
   reconnect.textContent = "Reconnect";
+  reconnect.setAttribute("aria-describedby", note.id);
   reconnect.title = "Connect again after the desktop stream ended";
   // Reconnect is only actionable once an attempt has ended; while Connecting…
   // shows it reads as a second way to start the same connection.
@@ -132,6 +135,9 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         }
         client.addEventListener("connect", () => {
           if (mine !== attempt) return;
+          // Clear the stale "Connecting…" text: described-by on the disabled tools
+          // must not keep announcing a connection state that has passed (WCAG 4.1.2).
+          note.textContent = "";
           note.hidden = true;
           setReconnect(false);
           setToolsEnabled(true);
