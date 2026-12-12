@@ -15,8 +15,12 @@ set -euo pipefail
 # stderr line, exit 2. Exit 1 is a runtime failure (unknown session, bad remote
 # command). With -o json the structured error is the contract; without it the
 # same object still goes to stderr so scripts see one shape either way.
+# A closed pipe (`--help | head`) must not turn a successful help/version into
+# exit 1 with a bash write-error trace, so the help/version writes go through
+# `cli_out`, which swallows a broken pipe only and keeps the declared exit.
+cli_out() { printf '%s\n' "$@" 2>/dev/null || true; }
 demo_usage() {
-  printf '%s\n' \
+  cli_out \
     'demo-sortie — synthetic sortie fleet for screenshots and demos (not real sortie)' \
     '' \
     'Usage: demo-sortie [-o json] <command> [args]' \
@@ -27,15 +31,20 @@ demo_usage() {
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
+demo_version() { cli_out 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; }
 # Help/version take no further arguments (same map as the server): extra
-# argv after them is usage exit 2, never silent help exit 0.
+# argv after them is usage exit 2, never silent help exit 0. `-o <fmt>` takes
+# json only (the declared output): `-o` alone, `-o text`, or `-ojson` is usage
+# exit 2 naming the format flag, never a fall-through "unexpected command: -o".
+if [[ ${1:-} == -o ]]; then
+  [[ ${2:-} == json ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: -o requires json (try --help)"}}' >&2; exit 2; }
+  shift 2
+fi
 if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then demo_usage; exit 0; fi
-if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then printf '%s\n' 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; exit 0; fi
-[[ ${1:-} == -o && ${2:-} == json ]] && shift 2
-if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then demo_usage; exit 0; fi
-if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then printf '%s\n' 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; exit 0; fi
+if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then demo_version; exit 0; fi
 case ${1:-} in
   -h | --help | -V | --version) printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: --help/--version take no other arguments (try --help)"}}' >&2; exit 2 ;;
+  -o*) printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: -o requires json as a separate argument (try --help)"}}' >&2; exit 2 ;;
   '') printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: missing command (try --help)"}}' >&2; exit 2 ;;
 esac
 
@@ -245,9 +254,11 @@ artifacts_probe() { # the python reader's one JSON line: two listed files under 
 
 case ${1:-} in
   schema)
+    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: schema takes no arguments (try --help)"}}' >&2; exit 2; }
     printf '%s\n' '{"version":"0.16.0","commands":[{"name":"up","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
     ;;
   ls)
+    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ls takes no arguments (try --help)"}}' >&2; exit 2; }
     out='{"items":['
     for i in "${!ids[@]}"; do
       host=null
@@ -285,6 +296,12 @@ case ${1:-} in
     printf '{"id":"20261101-120000","cwd":"%s","detached":%s}\n' "${DEMO_CWD:-$PWD}" "$detached"
     ;;
   doctor)
+    # The server passes only --backend=<v>/--profile=<v> (schema enums in the
+    # schema document above); any other doctor argument is named usage exit 2,
+    # never a silently ignored positional like `doctor extra`.
+    for a in "${@:2}"; do
+      [[ $a == --backend=* || $a == --profile=* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: doctor takes only --backend=<name> or --profile=<name> (try --help)"}}' >&2; exit 2; }
+    done
     printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}]}'
     ;;
   rm)
@@ -298,6 +315,7 @@ case ${1:-} in
     printf '{"run":"released","machine":"%s","machine_error":null}\n' "${states[n]}"
     ;;
   prune)
+    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: prune takes no arguments (try --help)"}}' >&2; exit 2; }
     printf '{"removed":[]}\n'
     ;;
   ssh)

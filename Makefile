@@ -56,6 +56,7 @@ check-tools:
 
 help:
 	@printf '%s\n' \
+	  'Usage: make [target]   (no target runs this help; exit 0)' \
 	  'make install     bun install --frozen-lockfile (bun pinned in .bun-version)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \

@@ -4,6 +4,7 @@
 # ///
 """Run the manager against local fixtures in headless Chromium."""
 
+import os
 import sys
 
 USAGE = """browser-e2e — run the manager against local fixtures in headless Chromium
@@ -20,26 +21,35 @@ Status goes to stdout; errors go to stderr.
 """
 
 # Help/version/usage before the playwright import: they must work with no
-# browser driver installed (same map as the server CLI).
+# browser driver installed (same map as the server CLI). A closed pipe
+# (`--help | head`) must not turn a successful help/version into exit 120
+# with a BrokenPipeError trace at interpreter shutdown, so those writes go
+# through os.write, swallowing EPIPE only (exit codes stand).
+def _cli_write(text: str, err: bool = False) -> None:
+    try:
+        os.write(2 if err else 1, text.encode())
+    except BrokenPipeError:
+        pass
+
+
 _cli_args = sys.argv[1:]
 if _cli_args == ["-h"] or _cli_args == ["--help"]:
-    sys.stdout.write(USAGE)
+    _cli_write(USAGE)
     raise SystemExit(0)
 if _cli_args == ["-V"] or _cli_args == ["--version"]:
-    sys.stdout.write("browser-e2e 1\n")
+    _cli_write("browser-e2e 1\n")
     raise SystemExit(0)
 if _cli_args:
     # Name the actual problem: a known flag with trailing garbage is not
     # an "unknown argument" (same wording as the server and sbom parsers).
     if _cli_args[0] in ("-h", "--help", "-V", "--version"):
-        sys.stderr.write(f"browser-e2e: {_cli_args[0]} takes no other arguments\n{USAGE}")
+        _cli_write(f"browser-e2e: {_cli_args[0]} takes no other arguments\n{USAGE}", err=True)
     else:
-        sys.stderr.write(f"browser-e2e: unknown argument: {_cli_args[0]}\n{USAGE}")
+        _cli_write(f"browser-e2e: unknown argument: {_cli_args[0]}\n{USAGE}", err=True)
     raise SystemExit(2)
 
 from contextlib import suppress
 import json
-import os
 import re
 from pathlib import Path
 import secrets

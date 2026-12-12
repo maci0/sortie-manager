@@ -304,7 +304,52 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(unwritable.err).not.toContain("Bun v");
 });
 
-test("server and sbom CLI writes survive a closed pipe: declared exit codes, no EPIPE stack trace", async () => {
+test("demo-sortie and fake-sortie: no-argument commands reject trailing garbage; -o names its format; doctor takes only its flags", async () => {
+  // `schema|ls|prune extra` and `ls --help` silently succeeded exit 0, and a
+  // bare/`-o text`/`-ojson` fell through to "unexpected command: -o", so a
+  // script could not tell typed-wrong (usage exit 2) from a real answer.
+  // Doctor accepts only the server's `--backend=<v>`/`--profile=<v>` (its
+  // schema enums), never a swallowed positional; fake `status a b` likewise.
+  const demo = join(root, "scripts", "demo-sortie");
+  const fake = join(root, "tests", "fixtures", "fake-sortie");
+  for (const [script, name] of [[demo, "demo-sortie"], [fake, "fake-sortie"]] as const) {
+    for (const args of [["schema", "extra"], ["ls", "extra"], ["ls", "--help"], ["prune", "extra"], ["doctor", "extra"], ["doctor", "--bogus"], ["-o"], ["-o", "text", "ls"], ["-ojson", "ls"]]) {
+      const r = await run([script, ...args]);
+      expect(r.code, `${name} ${args.join(" ")}`).toBe(2);
+      expect(r.out).toBe("");
+      const obj = JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string; message?: string } };
+      expect(obj.error?.kind).toBe("usage");
+      expect(obj.error?.message).toContain(name);
+    }
+    // Doctor's declared flags still run their command (fake doctor: exit 1
+    // failed-check report on stdout, the documented doctor outcome).
+    const ok = await run([script, "-o", "json", "doctor", "--backend=grok", "--profile=gauntlet"]);
+    expect(ok.code, `${name} doctor flags`).toBe(script === demo ? 0 : 1);
+    expect(ok.out).toContain(`"ok":${script === demo ? "true" : "false"}`);
+    // The `-o json` form still runs every no-argument command.
+    for (const cmd of ["schema", "ls", "prune"]) {
+      const r = await run([script, "-o", "json", cmd]);
+      expect(r.code, `${name} -o json ${cmd}`).toBe(0);
+      expect(r.err).toBe("");
+    }
+  }
+  // Fake `nomad` answers only the server's exact `nomad start`; a bare verb,
+  // an unknown verb, or a trailing argument is usage, never `{}` exit 0.
+  for (const args of [["nomad"], ["nomad", "bogus"], ["nomad", "start", "extra"]]) {
+    const r = await run([fake, "-o", "json", ...args]);
+    expect(r.code, `fake ${args.join(" ")}`).toBe(2);
+    expect(r.out).toBe("");
+    expect((JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("usage");
+  }
+  const started = await run([fake, "-o", "json", "nomad", "start"]);
+  expect(started.code).toBe(1);
+  expect((JSON.parse(started.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("internal");
+  const statusExtra = await run([fake, "-o", "json", "status", "20261211-122115", "extra"]);
+  expect(statusExtra.code).toBe(2);
+  expect((JSON.parse(statusExtra.err.trim().split("\n").pop() ?? "{}") as { error?: { message?: string } }).error?.message).toContain("status requires exactly one session id");
+});
+
+test("server, sbom, demo/fake stand-ins and the browser harness survive a closed pipe: declared exit codes, no write-error trace", async () => {
   // `--help | head -c0` (reader already gone): Bun reported EPIPE from
   // process.stdout.write asynchronously as an uncaught stack trace with
   // exit 1, so a successful help/version read as a runtime failure. The
@@ -327,10 +372,21 @@ test("server and sbom CLI writes survive a closed pipe: declared exit codes, no 
     [[bun, serverTs, "--version"], 0],
     [[bun, join(root, "scripts", "sbom.ts"), "--help"], 0],
     [[bun, join(root, "scripts", "sbom.ts"), "--version"], 0],
+    // The bash stand-ins and the python harness shared the same defect class
+    // (bash printf write-error exit 1; python BrokenPipeError exit 120): a
+    // successful help/version the reader stopped reading read as failure.
+    [[join(root, "scripts", "demo-sortie"), "--help"], 0],
+    [[join(root, "scripts", "demo-sortie"), "--version"], 0],
+    [[join(root, "tests", "fixtures", "fake-sortie"), "--help"], 0],
+    [[join(root, "tests", "fixtures", "fake-sortie"), "--version"], 0],
+    [["python3", join(root, "tests", "browser", "run.py"), "--help"], 0],
+    [["python3", join(root, "tests", "browser", "run.py"), "--version"], 0],
   ] as const) {
     const r = await closedStdout([...argv]);
     expect(r.code, argv.join(" ")).toBe(code);
     expect(r.err).not.toContain("EPIPE");
+    expect(r.err).not.toContain("BrokenPipe");
+    expect(r.err).not.toContain("write error");
     expect(r.err).not.toContain("Bun v");
   }
   // The sbom success line is the same write: a closed pipe still exits 0

@@ -9,8 +9,12 @@ set -euo pipefail
 # and version to stdout exit 0; usage errors one {"error":{kind,message}} object
 # as the last stderr line, exit 2; runtime failures (backend refusals, unknown
 # sessions) exit 1 with the structured object on stderr under -o json.
+# A closed pipe (`--help | head`) must not turn a successful help/version into
+# exit 1 with a bash write-error trace, so the help/version writes go through
+# `cli_out`, which swallows a broken pipe only and keeps the declared exit.
+cli_out() { printf '%s\n' "$@" 2>/dev/null || true; }
 fake_usage() {
-  printf '%s\n' \
+  cli_out \
     'fake-sortie — test stand-in for sortie -o json (tests/fixtures)' \
     '' \
     'Usage: fake-sortie [-o json] <command> [args]' \
@@ -20,28 +24,38 @@ fake_usage() {
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
+fake_version() { cli_out 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; }
 # Help/version take no further arguments (same map as the server): extra
-# argv after them is usage exit 2, never silent help exit 0.
+# argv after them is usage exit 2, never silent help exit 0. `-o <fmt>` takes
+# json only (the declared output): `-o` alone, `-o text`, or `-ojson` is usage
+# exit 2 naming the format flag, never a fall-through "unexpected command: -o".
+if [[ ${1:-} == -o ]]; then
+  [[ ${2:-} == json ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: -o requires json (try --help)"}}' >&2; exit 2; }
+  shift 2
+fi
 if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then fake_usage; exit 0; fi
-if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then printf '%s\n' 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; exit 0; fi
-[[ ${1:-} == -o && ${2:-} == json ]] && shift 2
-if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then fake_usage; exit 0; fi
-if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then printf '%s\n' 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; exit 0; fi
+if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then fake_version; exit 0; fi
 case ${1:-} in
   -h | --help | -V | --version) printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: --help/--version take no other arguments (try --help)"}}' >&2; exit 2 ;;
+  -o*) printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: -o requires json as a separate argument (try --help)"}}' >&2; exit 2 ;;
   '') printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: missing command (try --help)"}}' >&2; exit 2 ;;
 esac
 case ${1:-} in
   schema)
+    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: schema takes no arguments (try --help)"}}' >&2; exit 2; }
     printf '%s\n' '{"version":"9.9.9","commands":[{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}]}]}'
     ;;
   ls)
+    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: ls takes no arguments (try --help)"}}' >&2; exit 2; }
     printf '%s\n' '{"items":[{"id":"20261211-122115","backend":"grok","machine":"running","repo":"o/r","branch":"main","profile":"gauntlet","created":"2026-12-11T12:21:15Z","deploy_key":true,"sortie_version":"9.9.9","gauntlet_version":"v1","microagent_version":"v2"},{"id":"20261211-122116","backend":"grok","machine":"running","repo":"o/r","branch":"main","profile":"paseo","created":"2026-12-11T12:21:15Z","deploy_key":false,"sortie_version":"9.9.9","gauntlet_version":"v1","microagent_version":"v2"}]}'
     ;;
   nomad)
+    # The server's only nomad call is `nomad start` (exactly one argument):
+    # anything else — a bare `nomad`, an unknown verb, or trailing garbage —
+    # is named usage exit 2, never a silent `{}` exit 0 a script reads as success.
+    [[ $# == 2 && ${2:-} == start ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: nomad requires exactly one argument: start (try --help)"}}' >&2; exit 2; }
     # Managed-start refusals name their cause so the route can log kind/exitCode.
-    [[ ${2:-} == start ]] && { printf '%s\n' '{"error":{"kind":"internal","message":"nomad server did not start"}}' >&2; exit 1; }
-    printf '%s\n' '{}'
+    printf '%s\n' '{"error":{"kind":"internal","message":"nomad server did not start"}}' >&2; exit 1
     ;;
   run | up)
     # A launch fails when its message says so, and echoes whether it ran detached.
@@ -61,9 +75,16 @@ case ${1:-} in
     printf '%s\n' '{"refs":[{"ref":"refs/heads/main","subject":"work"}]}'
     ;;
   prune)
+    [[ $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: prune takes no arguments (try --help)"}}' >&2; exit 2; }
     printf '%s\n' '{"removed":["20261211-000001"]}'
     ;;
   doctor)
+    # The server passes only --backend=<v>/--profile=<v> (schema enums in the
+    # schema document above); any other doctor argument is named usage exit 2,
+    # never a silently ignored positional like `doctor extra`.
+    for a in "${@:2}"; do
+      [[ $a == --backend=* || $a == --profile=* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: doctor takes only --backend=<name> or --profile=<name> (try --help)"}}' >&2; exit 2; }
+    done
     # doctor exits 1 for a failed check and still prints its report on stdout.
     printf '%s\n' '{"ok":false,"checks":[{"name":"disk","status":"fail","message":"low space"}]}'
     exit 1
@@ -76,7 +97,7 @@ case ${1:-} in
     printf '%s\n' '{"items":[{"id":"20261211-122115","time":"2026-12-11T12:21:15Z","action":"started","exit_code":null},{"id":"20261211-122115","time":"2026-12-11T12:22:45Z","action":"exited","exit_code":7}]}'
     ;;
   status)
-    [[ -n ${2:-} ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: status requires a session id (try --help)"}}' >&2; exit 2; }
+    [[ $# == 2 && -n ${2:-} ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: status requires exactly one session id (try --help)"}}' >&2; exit 2; }
     printf '%s\n' '{"error":{"kind":"usage","message":"invalid session id"}}' >&2
     exit 2
     ;;
