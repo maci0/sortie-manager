@@ -138,7 +138,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null; pipeTerm?: boolean; stopStdout?: () => void };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: ReturnType<typeof setInterval> | null; pipeTerm?: boolean; stopStdout?: () => void };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -1971,6 +1971,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         d.proc = proc;
         streamProcs.add(d);
         reg.streamStart();
+        // A components install can outrun the claim TTL: heartbeat the claim while it runs,
+        // or a duplicate terminal admitted past the TTL would race the same renames.
+        if (d.coalesceKey) { const coalesceKey = d.coalesceKey; d.claimRefresh = setInterval(() => componentUpdates.refresh(coalesceKey, d.coalesceToken), Math.floor(COMPONENTS_DEDUP_TTL_MS / 3)); }
         const provisionTimer = d.provisionSlot && setTimeout(() => { if (proc.exitCode === null) killGroup(proc); }, PROVISION_RUNTIME_MS);
         // `exited` can reject (a wait failure; see collectOutput in spawn.ts): settle
         // it with the runtime's exit code (-1) so the slot, provision slot and socket
@@ -2016,6 +2019,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               slotReleased = true;
               reg.streamEnd("terminal", code === 0 ? "ok" : "error");
               streamDone();
+              if (d.claimRefresh) { clearInterval(d.claimRefresh); d.claimRefresh = null; }
+              // The dedup window runs from exit, not from claim: a launch client reaped at
+              // the provisioning cap would otherwise leave its claim already TTL-expired at
+              // exit, so the next retry under the same key provisions a second machine.
+              if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
               if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
             }
           }

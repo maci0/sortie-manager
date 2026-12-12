@@ -201,6 +201,36 @@ test("DedupLedger claim holds until release or TTL, mismatches on a different pa
   expect(ledger.claim("k", "h2").verdict).toBe("claimed");
 });
 
+test("a refreshed claim outlives its original TTL, and a stale holder cannot refresh a successor", () => {
+  // The terminal-launch and components-install claims guard operations that outrun the
+  // dedup TTL (a launch client reaped at the provisioning cap, a slow install): without a
+  // refresh the claim expires mid-run and a duplicate under the same key is admitted, so a
+  // second machine provisions or two installers race the same renames.
+  let t = 0;
+  const ledger = new DedupLedger<string>(100, 8, () => t);
+  const held = ledger.claim("k", "h");
+  expect(held.verdict).toBe("claimed");
+  const token = held.verdict === "claimed" ? held.token : undefined;
+  t = 90;
+  ledger.refresh("k", token);
+  t = 150; // past the original TTL, inside the refreshed one: still held
+  expect(ledger.claim("k", "h").verdict).toBe("hit");
+  expect(ledger.claim("k", "other").verdict).toBe("mismatch");
+  // An unrefreshed claim still expires (a vanished holder cannot block the key for good).
+  t = 300;
+  expect(ledger.claim("k", "h").verdict).toBe("claimed");
+  // The stale holder's late refresh (its exit path) must not extend the successor's claim:
+  // the successor, refreshed by nobody, still expires on its own clock.
+  ledger.refresh("k", token);
+  t = 500;
+  expect(ledger.claim("k", "h").verdict).toBe("claimed");
+  // Wiring: the launch claim refreshes at terminal exit (window from exit, not claim) and
+  // the components claim heartbeats while its terminal runs.
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).toContain("wsLaunches.refresh(d.idempotencyKey, d.claimToken)");
+  expect(server).toContain("componentUpdates.refresh(coalesceKey, d.coalesceToken)");
+});
+
 test("idempotencyKey accepts only a bounded token", () => {
   const h = (v: string | null) => new Headers(v === null ? {} : { "idempotency-key": v });
   expect(idempotencyKey(h("op-1_ABC.def"))).toBe("op-1_ABC.def");

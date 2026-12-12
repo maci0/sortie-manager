@@ -152,6 +152,18 @@ export class DedupLedger<T> {
   }
 
   /**
+   * Re-stamps a live claim's retention clock, only if `token` is still that claim's: a holder
+   * whose operation outlives the TTL (a terminal launch kept for retries after it exits, a
+   * long components install) refreshes instead of losing the guard mid-run, which would admit
+   * a duplicate under the same key. A stale holder's refresh is a no-op, never a takeover.
+   */
+  refresh(key: string, token?: object): void {
+    const e = this.entries.get(key);
+    if (!e?.claim || (token !== undefined && e.token !== token)) return;
+    e.at = this.now();
+  }
+
+  /**
    * Frees a claim taken with `claim`, only if it is still that claim: a holder whose claim
    * expired (TTL) and was taken over, even by the same payload, must not free its successor's
    * claim on exit, so identity is the token `claim` returned, never the hash alone. With no
