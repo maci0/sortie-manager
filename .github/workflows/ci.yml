@@ -36,6 +36,7 @@ jobs:
       # Even with contents:read, keep the checkout token out of reach of later third-party
       # code.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
         with:
           persist-credentials: false
           # Full history: the release tests walk `git log`/`git tag` (the
@@ -44,6 +45,7 @@ jobs:
           # CHANGELOG entry merged green.
           fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        timeout-minutes: 5
         with:
           bun-version-file: .bun-version
       - name: Install shellcheck
@@ -70,19 +72,27 @@ jobs:
           install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$HOME/.local/bin/shellcheck"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           shellcheck --version
-      # Key Bun’s global install cache on the frozen lockfile. Cold `bun install` downloads
-      # all tarballs. Each lockfile change misses once and saves again. setup-bun already
-      # restored Bun. Scoped by OS *and* arch: two architectures under one OS
-      # (arm64 vs Intel macOS image) share the prefix otherwise and restore
-      # each other's native tarballs.
+      # Key Bun’s global install cache on the frozen lockfile and the pinned Bun
+      # version. Cold `bun install` downloads all tarballs. Each lockfile or Bun
+      # bump misses once and saves again. setup-bun already restored Bun. Scoped by
+      # OS *and* arch: two architectures under one OS (arm64 vs Intel macOS image)
+      # share the prefix otherwise and restore each other's native tarballs. The
+      # `.bun-version` hash matters because a Bun bump changes the on-disk cache
+      # layout while `bun.lock` may stay identical: without it the bump restores a
+      # cache written by the old Bun and `bun install` re-downloads or misreads it.
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version') }}
           restore-keys: |
             bun-${{ runner.os }}-${{ runner.arch }}-
       # Use make so CI enforces the same check-bun/check-deps prerequisites as
-      # local `make verify` on a clean clone.
+      # local `make verify` on a clean clone. Job timeout (15) bounds the whole
+      # leg; per-step timeouts name which step wedged instead of the job alone.
       - run: make install
+        timeout-minutes: 5
       - run: make check
+        timeout-minutes: 10
       - run: make validate
+        timeout-minutes: 5

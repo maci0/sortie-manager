@@ -322,6 +322,20 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // test-browser runs tests/browser/run.py under uv (PEP 723 inline pin);
   // a missing uv must fail with an install hint, not a bare 127.
   expect(make).toContain("test-browser: uv not found on PATH");
+  // test-one must not hand the browser harness to `bun test`: name make test-browser.
+  expect(make).toContain("test-one: FILE=");
+  expect(make).toContain("make test-browser");
+  // One shell-script list feeds both gates: Makefile SHELL_SCRIPTS and the
+  // package.json check script must name the same files, or a script added to
+  // one silently drops out of the other gate.
+  const shellScripts = /SHELL_SCRIPTS := ([^\n]+)/.exec(make)?.[1]?.trim() ?? "";
+  expect(shellScripts).toBe("scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/sortie");
+  const pkgCheck = (JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "";
+  for (const f of shellScripts.split(" ")) expect(pkgCheck, `check script lints ${f}`).toContain(f);
+  // Browser harness failure paths name the fix, not a bare KeyError/launch error.
+  const browser = read("tests/browser/run.py");
+  expect(browser).toContain("PATH is unset");
+  expect(browser).toContain("uvx playwright install chromium");
 });
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {
@@ -392,8 +406,13 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("permissions:\n  contents: read");
   // Step timeouts bounded, bun cache keyed on lockfile and scoped by arch.
   expect(ci).toContain("timeout-minutes: 5");
+  expect(ci).toContain("timeout-minutes: 10");
   expect(ci).toContain("~/.bun/install/cache");
-  expect(ci).toContain("hashFiles('bun.lock')");
+  // Cache key hashes .bun-version too: a Bun bump changes the cache layout
+  // while bun.lock may stay identical, and the old key restored a cache
+  // written by the previous Bun.
+  expect(ci).toContain("hashFiles('bun.lock', '.bun-version')");
+  expect(ci).not.toContain("hashFiles('bun.lock') }}");
   expect(ci).toContain("$" + "{{ runner.arch }}-");
   expect(ci).toContain("bun-$" + "{{ runner.os }}-$" + "{{ runner.arch }}-");
   // The gate itself must still be what CI runs: same commands as `make verify`,

@@ -64,6 +64,7 @@ test: check-bun
 test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
 	@case "$(FILE)" in */*) test -f "$(FILE)" || { echo "test-one: no such test file: $(FILE) (patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac
+	@case "$(FILE)" in tests/browser/*|*run.py) echo "test-one: FILE=$(FILE) launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
 	NODE_ENV=test BUN_ENV=test bun test $(FILE)
 
 test-browser: check-bun check-deps
@@ -80,5 +81,10 @@ validate: check-bun check-deps
 demo: check-bun check-deps
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
 
+# One list for both gates (`make shellcheck` here, `bun run check` in package.json):
+# adding a shell script to one recipe and not the other silently dropped it from
+# one gate. Keep the two in step (pinned in tests/release.test.ts).
+SHELL_SCRIPTS := scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/sortie
+
 shellcheck:
-	bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie && bash -n tests/browser/sortie && { if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/sortie; else echo "make shellcheck: shellcheck not installed, skipping shell lint (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }
+	@for f in $(SHELL_SCRIPTS); do bash -n "$$f" || exit 1; done && { if command -v shellcheck >/dev/null 2>&1; then shellcheck $(SHELL_SCRIPTS); else echo "make shellcheck: shellcheck not installed, skipping shell lint (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }

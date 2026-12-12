@@ -419,6 +419,11 @@ def main() -> None:
         checkout = home / "checkout"
         checkout.mkdir()
         token = secrets.token_urlsafe(32)
+        if "PATH" not in os.environ:
+            raise RuntimeError(
+                "PATH is unset; the fixture server needs bun on PATH. "
+                "Re-run with PATH set (e.g. from a login shell), not via env -i without PATH"
+            )
         env = {
             "PATH": os.environ["PATH"],
             "HOME": tmp,
@@ -455,10 +460,23 @@ def main() -> None:
                             "point CHROMIUM at a Chromium executable or unset it "
                             "to use Playwright's bundled Chromium"
                         )
-                    browser = playwright.chromium.launch(
-                        executable_path=chromium,
-                        args=["--disable-background-networking"],
-                    )
+                    try:
+                        browser = playwright.chromium.launch(
+                            executable_path=chromium,
+                            args=["--disable-background-networking"],
+                        )
+                    except Exception as launch_error:
+                        # Playwright's bundled browser is a separate download from the
+                        # pinned driver: a fresh clone has the driver but no browser,
+                        # and the generic "Executable doesn't exist" names neither the
+                        # fix nor the CHROMIUM alternative (docs/browser-e2e.md).
+                        if chromium is None:
+                            raise RuntimeError(
+                                "Playwright's bundled Chromium is not installed; "
+                                "run `uvx playwright install chromium` once, or set "
+                                "CHROMIUM=/path/to/chromium (see docs/browser-e2e.md)"
+                            ) from launch_error
+                        raise
                     try:
                         context = browser.new_context(
                             viewport={"width": 1440, "height": 960},
