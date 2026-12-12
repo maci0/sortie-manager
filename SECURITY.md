@@ -115,7 +115,8 @@ moving to a current release. There is no backport promise.
   quoted values, URL passwords and `curl -u` passwords included) are
   redacted from displayed probe/component lines, probe/component/journal/scrape/
   kill error tails, the `sortieJSON` error envelope (`fromSortie`),
-  structured log string fields and error messages/stacks, fleet
+  structured log string fields and error messages (no `stack` field is
+  logged or served), fleet
   metrics label values and HELP text, doctor reports, launch-copy
   results and `fromSortie` success payloads (`src/redact.ts` `redact`/
   `redactDeep`, applied in `src/server.ts`, `src/copies.ts`,

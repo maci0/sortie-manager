@@ -81,6 +81,14 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
   page never read it. A request id equal to the session token is likewise
   no longer echoed back as `x-request-id` or stored in the log ring: a
   fresh id is minted instead.
+- **Breaking: error log rows no longer carry a `stack` field, and a
+  `sortie` timeout names only the command.** Before: `errFields` put a
+  redacted `stack` (or `null`) on every error row, the `/api/logs` ring
+  served it to the page, and a timeout read
+  `sortie <joined argv> timed out after <ms> ms`. After: rows carry only
+  the redacted `error` message, the ring drops any `stack` a caller
+  logged, and the timeout reads `sortie <command> timed out after
+  <ms> ms` — drop any `stack` matching; parse the command, not the argv.
 
 ## [0.10.0] - 2026-12-12
 

@@ -58,6 +58,33 @@ test("staged wire breaks are labelled Breaking and the threat model stops servin
   expect(metaRoute).not.toContain("profilesDir");
 });
 
+// Second staged break (same promise): error rows dropped their `stack`
+// field and the sortie timeout stopped joining the launch argv. Both
+// sat in prose while the header promised every break is labelled
+// Breaking; a consumer keying on `stack` or on the timeout text would
+// upgrade surprised. Pin the label, the before/after, both security
+// docs, and the code side so neither claim can drift back.
+test("staged stack-field and timeout-message breaks are labelled Breaking", () => {
+  const md = read("CHANGELOG.md");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  expect(unreleased).toContain("**Breaking: error log rows no longer carry a `stack` field");
+  expect(unreleased).toContain("names only the command");
+  expect(unreleased).toContain("parse the command, not the argv");
+  for (const doc of [read("SECURITY.md"), read("docs/THREAT_MODEL.md")]) {
+    expect(doc).not.toContain("error messages/stacks");
+    expect(doc).not.toContain("error message/stack");
+    expect(doc).not.toContain("+ error stacks");
+    expect(doc).toContain("no `stack` field");
+  }
+  // Code side: errFields returns no stack, the ring drops one, and the
+  // timeout message names only args[0], or the prose lies.
+  expect(read("src/log.ts")).toContain("export function errFields(e: unknown): { error: string }");
+  expect(read("src/log-search.ts")).toContain('key === "stack"');
+  const joined = "sortie $" + "{args.join(";
+  expect(read("src/sortie.ts")).toContain("args[0]");
+  expect(read("src/sortie.ts")).not.toContain(joined);
+});
+
 // Redaction scope is a consumer-visible security claim restated in SECURITY.md
 // and the threat model; both drifted once (naming doctor reports, launch-copy
 // results and fromSortie successes unredacted after cleanDoctorReport/
