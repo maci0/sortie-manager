@@ -1153,9 +1153,24 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!insightsChunk) throw new Error("document entry references no insights chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${insightsChunk}" fetchpriority="low">`);
-  const insightsBytes = new Uint8Array(await (await fetch(`${base}/${insightsChunk}`, { headers: authed })).arrayBuffer());
-  for (const dep of new Set([...dec.decode(insightsBytes).matchAll(/from"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
-    if (dep === entry) continue;
+  // The hint covers the insights chunk's full static closure — from-imports and
+  // side-effect imports alike, transitively — because importing it executes
+  // them all on the first dashboard paint (profile-views' bulk/resources
+  // chunks included); an unhinted dep waterfalls a discovery hop per level.
+  const closure = new Set<string>([entry, insightsChunk]);
+  const queue = [insightsChunk];
+  while (queue.length) {
+    const cur = defined(queue.pop());
+    const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${cur}`, { headers: authed })).arrayBuffer()));
+    for (const dep of new Set([...body.matchAll(/(?:from|import)"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
+      if (!closure.has(dep)) {
+        closure.add(dep);
+        queue.push(dep);
+      }
+    }
+  }
+  for (const dep of closure) {
+    if (dep === entry || dep === insightsChunk) continue;
     expect(html).toContain(`<link rel="modulepreload" href="/${dep}" fetchpriority="low">`);
   }
   // The telemetry chunk (mountTelemetry) modulepreloads low beside the entry:

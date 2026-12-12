@@ -335,6 +335,17 @@ test("the head preloads the first fleet poll, reusing the bodyless-GET shape", a
   expect(built.html).toContain(`<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">`);
 });
 
+// Regression budget for the eager preloads: the font + both fetch preloads are
+// fetched before the entry parses, so they ride the first-paint path on every
+// load. Pin the head preload hrefs to exactly the three known URLs, so a new
+// preload is judged against the entry/CSS/fleet poll it competes with.
+test("the head preloads exactly the font and first-poll fetches, no more", async () => {
+  const { buildPage } = await import("../src/page.ts");
+  const built = await buildPage();
+  const hrefs = [...built.html.matchAll(/<link rel="preload" href="([^"]+)"/g)].map((m) => defined(m[1])).sort();
+  expect(hrefs).toEqual(["./fonts/b612-latin-400-normal.woff2", "/api/meta", "/api/sessions"]);
+});
+
 // Telemetry samples keep arriving over the stats stream while the tab is hidden, but
 // rebuilding cores/tables/charts per sample unseen is main-thread waste. Defer the
 // visible redraw to the newest pending sample on return; trouble notices still fire

@@ -845,8 +845,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // fleet list and topology canvas paint from the entry meanwhile). Low priority
       // keeps them off the entry/CSS critical path; the names are read from the built
       // entry bytes, so they cannot drift from the served chunks. The insights hint
-      // covers its static dependencies too: importing the chunk executes them, so
-      // leaving them out would reintroduce the waterfall one hop deeper.
+      // covers its full static closure (from-imports and side-effect imports,
+      // transitively): importing the chunk executes them all, so leaving any out
+      // would reintroduce the waterfall one hop deeper.
       const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(pageHtmlCache)?.[1];
       if (entryChunk) {
         // The entry lazy-imports both chunks (`import("./chunk-….js")`) among many, so
@@ -869,8 +870,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         for (const [lazy, text] of lazyTexts) {
           if (!text.includes("Needs attention")) continue;
           hints += preloadLow(lazy);
-          for (const dep of new Set([...text.matchAll(/from"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
-            if (dep !== entryChunk && built.assets.has(dep) && !hints.includes(`href="/${dep}"`)) hints += preloadLow(dep);
+          // Walk the static closure breadth-first over built bytes only (no fetch):
+          // `from"./chunk-…"` and side-effect `import"./chunk-…"` edges alike,
+          // transitively, so depth-2 chunks (profile-views' bulk/resources) are
+          // hinted beside their parent instead of discovered a hop later.
+          const seen = new Set<string>([entryChunk, ...hints.matchAll(/href="\/(chunk-[A-Za-z0-9_-]+\.js)"/g).map((m) => defined(m[1]))]);
+          const queue = [lazy];
+          while (queue.length) {
+            const cur = defined(queue.shift());
+            const curText = cur === lazy ? text : lazyTexts.get(cur) ?? (built.assets.has(cur) ? decoder.decode(defined(built.assets.get(cur))) : "");
+            for (const dep of new Set([...curText.matchAll(/(?:from|import)"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
+              if (seen.has(dep) || !built.assets.has(dep)) continue;
+              seen.add(dep);
+              hints += preloadLow(dep);
+              queue.push(dep);
+            }
           }
           break;
         }

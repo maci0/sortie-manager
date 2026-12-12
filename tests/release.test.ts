@@ -1472,8 +1472,8 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
     const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(altServed)?.[1];
     // Mirror pageHtml's insertions: entry at high priority; the lanes chunk (the lazy
     // import whose bytes carry the #map-view panel) and the insights chunk (whose bytes
-    // carry the "Needs attention" card, plus every static dependency it imports from)
-    // beside it at low priority.
+    // carry the "Needs attention" card, plus its full static closure — from- and
+    // side-effect imports, transitively) beside it at low priority.
     let hints = "";
     if (entryChunk) {
       const textOf = (name: string): string => {
@@ -1491,8 +1491,17 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       for (const [lazy, text] of lazyTexts) {
         if (!text.includes("Needs attention")) continue;
         hints += preloadLow(lazy);
-        for (const dep of new Set([...text.matchAll(/from"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
-          if (dep !== entryChunk && altBuilt.assets[dep] && !hints.includes(`href="/${dep}"`)) hints += preloadLow(dep);
+        const seen = new Set<string>([entryChunk, ...hints.matchAll(/href="\/(chunk-[A-Za-z0-9_-]+\.js)"/g).map((m) => defined(m[1]))]);
+        const queue = [lazy];
+        while (queue.length) {
+          const cur = defined(queue.shift());
+          const curText = cur === lazy ? text : lazyTexts.get(cur) ?? textOf(cur);
+          for (const dep of new Set([...curText.matchAll(/(?:from|import)"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
+            if (seen.has(dep) || !altBuilt.assets[dep]) continue;
+            seen.add(dep);
+            hints += preloadLow(dep);
+            queue.push(dep);
+          }
         }
         break;
       }
