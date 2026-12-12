@@ -56,6 +56,9 @@ test("numeric names and chronological sorting keep unknown dates last", () => {
   expect([...dates].sort(compareCreated)).toEqual([earlier, later, "unknown"]);
   expect([...dates].sort((a, b) => compareCreated(a, b, true))).toEqual([later, earlier, "unknown"]);
   expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Date.parse(later))).toEqual([3600, 0]);
+  // A non-finite clock names no age (NaN would poison the median and the sort).
+  expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Number.NaN)).toEqual([]);
+  expect(sessionAges(dates.map((created) => ({ created, machine: "running", profile: "shell" })), Number.POSITIVE_INFINITY)).toEqual([]);
 });
 
 test("profile views cover the launch catalog and arbitrary script names", () => {

@@ -180,7 +180,7 @@ function bytes(v: number | null, suffix = "", startUnit = 0): string {
   }
   // 1023.9 B would round to "1024 B"; promote so the displayed unit matches the number.
   if (i === 0 && Math.abs(v) >= 999.5) return `${(v / 1024).toFixed(1)} KiB${suffix}`;
-  const shown = v.toFixed(v < 10 && i > 0 ? 1 : 0);
+  const shown = v.toFixed(Math.abs(v) < 10 && i > 0 ? 1 : 0);
   // Rounding at the top unit (1048575 B = "1024 KiB") or here (last unit) still names the next unit's number.
   if (i < units.length - 1 && Math.abs(Number(shown)) >= 1024) return `${(v / 1024).toFixed(1)} ${units[i + 1]}${suffix}`;
   return `${shown} ${units[i]}${suffix}`;

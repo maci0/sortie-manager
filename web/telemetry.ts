@@ -24,9 +24,12 @@ export type TelemetrySample = {
 };
 
 export function gpuReadout(m: TelemetrySample): string {
-  const busy = m.gpuPct == null ? "n/a" : `${m.gpuPct.toFixed(0)}% busy`;
-  const memory = m.gpuMemoryUsedMiB == null || m.gpuMemoryTotalMiB == null ? "n/a" : `${m.gpuMemoryUsedMiB}/${m.gpuMemoryTotalMiB} MiB`;
-  const heat = m.gpuTemperatureC == null ? "n/a" : `${m.gpuTemperatureC} °C`;
+  // Non-finite readings are missing, never literal "NaN%"/"Infinity °C" text: the
+  // JSON wire can only carry finite numbers, but a nullish-only check let a
+  // computed NaN (e.g. an overflowing upstream average) through verbatim.
+  const busy = m.gpuPct == null || !Number.isFinite(m.gpuPct) ? "n/a" : `${m.gpuPct.toFixed(0)}% busy`;
+  const memory = m.gpuMemoryUsedMiB == null || m.gpuMemoryTotalMiB == null || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${m.gpuMemoryUsedMiB}/${m.gpuMemoryTotalMiB} MiB`;
+  const heat = m.gpuTemperatureC == null || !Number.isFinite(m.gpuTemperatureC) ? "n/a" : `${m.gpuTemperatureC} °C`;
   return `${busy} · VRAM ${memory} · ${heat}`;
 }
 
@@ -80,7 +83,9 @@ export class TelemetryHistory {
     const point = { at: m.uptimeS, values: {
       cpu: m.cpuPct, iowait: m.iowaitPct, mem, rx: m.netRxBps, tx: m.netTxBps,
       rd: m.diskReadBps, wr: m.diskWriteBps, gpu: m.gpuPct ?? null,
-      vram: m.gpuMemoryUsedMiB != null && m.gpuMemoryTotalMiB ? (m.gpuMemoryUsedMiB / m.gpuMemoryTotalMiB) * 100 : null,
+      // Clamp like `mem` above: used past total (a stale/counter-reset read) or a
+      // negative used reading must not chart as 150%/-50% VRAM on a 0-100 axis.
+      vram: m.gpuMemoryUsedMiB != null && m.gpuMemoryTotalMiB ? Math.min(100, Math.max(0, (m.gpuMemoryUsedMiB / m.gpuMemoryTotalMiB) * 100)) : null,
     } };
     if (last?.at === m.uptimeS) this.points[this.points.length - 1] = point;
     else this.append(point);
@@ -114,10 +119,14 @@ export class TelemetryHistory {
       let avg = 0;
       for (const point of this.points) {
         const v = point?.values[key];
-        if (v !== null && v !== undefined && Number.isFinite(v)) avg += (v - avg) / ++n;
+        if (v !== null && v !== undefined && Number.isFinite(v)) {
+          // Divide first, then add: `(v - avg) / ++n` overflows when v and avg are
+          // opposite-signed extremes (1e308 and -1e308: their difference is
+          // Infinity, poisoning a true mean of 0). The increment form keeps every
+          // partial result finite for finite samples, so no mean is dropped.
+          avg += v / ++n - avg / n;
+        }
       }
-      // `v - avg` overflows to Infinity for opposite-signed extremes near 1e308
-      // even though every sample (and the true mean) is finite: no mean, not Infinity.
       return n && Number.isFinite(avg) ? avg : null;
     };
     return { seconds, samples, means: {

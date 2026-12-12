@@ -12,6 +12,10 @@ import { parseInstantMs } from "./time.ts";
 type Session = { machine: string; created: string; profile: string };
 
 export function sessionAges(items: Session[], now: number): number[] {
+  // A non-finite clock names no age: `now - at` would be NaN/Infinity, and a NaN
+  // age poisons the median and breaks the sort ordering below (comparators
+  // returning NaN are treated as 0, leaving ages unsorted). No ages, like no dates.
+  if (!Number.isFinite(now)) return [];
   const ages: number[] = [];
   for (const i of items) {
     const at = parseInstantMs(i.created);

@@ -63,10 +63,22 @@ test("health toasts fire once per ongoing condition and when OOM count increases
   history.record({ ...sample, uptimeS: 16 }, { ...stressed, psiMemory: 0 });
   expect(history.record({ ...sample, uptimeS: 18 }, stressed)).toEqual(["memory pressure 12%"]);
 });
-test("summary mean overflows to missing, never Infinity, for opposite-signed extremes", () => {
+test("summary mean stays finite for opposite-signed extremes instead of overflowing to missing", () => {
   const history = new TelemetryHistory();
   history.select("a");
   history.record({ ...sample, cpuPct: 1e308 }, health);
   history.record({ ...sample, uptimeS: 12, cpuPct: -1e308 }, health);
-  expect(history.summary().means.cpu).toBeNull();
+  // True mean is 0; `(v - avg) / n` overflowed the difference to Infinity and
+  // dropped the mean entirely. Dividing each sample first keeps it finite.
+  expect(history.summary().means.cpu).toBe(0);
+});
+
+test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
+  expect(gpuReadout({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe("n/a · VRAM n/a · n/a");
+  const history = new TelemetryHistory();
+  history.select("a");
+  history.record({ ...sample, gpuMemoryUsedMiB: 150, gpuMemoryTotalMiB: 100 }, health);
+  history.record({ ...sample, uptimeS: 12, gpuMemoryUsedMiB: -50, gpuMemoryTotalMiB: 100 }, health);
+  // 150% and -50% clamp to 100 and 0, so the mean is 50, never outside the axis.
+  expect(history.summary().means.vram).toBe(50);
 });

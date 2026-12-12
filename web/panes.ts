@@ -26,7 +26,13 @@ export function mountPanes(): void {
     const coordinate = side ? "clientX" : "clientY";
     const key = `sortie-manager.${name}`;
     let size = 0;
-    try { size = Number(localStorage.getItem(key)); } catch { /* Optional preference. */ }
+    // Stored size is a plain pixel count this code wrote; anything else (a stale
+    // or hand-edited value) is no preference. `Number()` alone reads "abc" as NaN,
+    // which then poisons `clamp`/`aria-valuenow`, and "1e999" as Infinity.
+    try {
+      const storedSize = Number(localStorage.getItem(key));
+      if (Number.isFinite(storedSize) && storedSize > 0) size = storedSize;
+    } catch { /* Optional preference. */ }
     Object.assign(grip.style, {
       position: "absolute", inset: side ? "0 0 0 auto" : "auto 0 0 0",
       gridColumn: side ? "1" : "-2 / -1", gridRow: side ? "1 / -1" : "1",
