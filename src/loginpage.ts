@@ -15,17 +15,17 @@ export const LOGIN_PAGE = `<!doctype html>
 <meta charset="utf-8">
 <title>sortie-manager sign-in</title>
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#0a1424">
+<meta name="theme-color" content="#0c100d">
 <style>
 /* Same glass-cockpit tokens as web/style.css: night plate, B612, magenta only for the mark. Sign-in carries
    the palette without loading it: one line, no font fetch, same night plate as the app it opens onto. Flat:
    no shadow, no gradient. */
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a1424; color: #d7e2f0; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
-main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #12203a; border: 1px solid rgba(79, 216, 232, 0.16); border-left: 0.25rem solid #e26ad4; }
-h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.04em; color: #e26ad4; }
-h1 span { color: #8fa4bf; font-weight: 400; }
-#signin-status { margin: 0; color: #8fa4bf; font-size: 0.8125rem; }
-::selection { background: #3a1f4a; color: #d7e2f0; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0c100d; color: #e8ece7; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
+main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #171c18; border: 1px solid #2c3830; border-left: 0.25rem solid #b8a6ff; }
+h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.04em; color: #b8a6ff; }
+h1 span { color: #a8b3a6; font-weight: 400; }
+#signin-status { margin: 0; color: #a8b3a6; font-size: 0.8125rem; }
+::selection { background: #333d33; color: #e8ece7; }
 </style>
 </head>
 <body>

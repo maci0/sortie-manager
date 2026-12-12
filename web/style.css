@@ -1,20 +1,20 @@
 :root {
-  --night: #0a1424;
-  --panel: #141e2c;
-  --panel-raised: #202e40;
-  --selection: #302d57;
-  --grid: #29394c;
-  --rule: #8396ae;
-  --hair: #2c394b;
-  --text: #f1f5fc;
-  --dim: #a9b8cb;
+  --night: #0c100d;
+  --panel: #171c18;
+  --panel-raised: #232a24;
+  --selection: #333d33;
+  --grid: #2a332a;
+  --rule: #8fa294;
+  --hair: #2c3830;
+  --text: #e8ece7;
+  --dim: #a8b3a6;
   --cyan: #80cdff;
   --magenta: #b8a6ff;
   --amber: #f8c46a;
   --red: #ff898d;
   --green: #55deb1;
-  --idle: #9cabc1;
-  --ui: system-ui, "B612", sans-serif;
+  --idle: #9db0a0;
+  --ui: "B612", system-ui, sans-serif;
   --num: "B612 Mono", ui-monospace, monospace;
   --step--2: 0.6875rem;
   --step--1: 0.8125rem;
@@ -22,8 +22,8 @@
   --step-1: 1.125rem;
   --step-2: 1.75rem;
   --gap: 1rem;
-  --radius-control: 0.4rem;
-  --radius-panel: 0.75rem;
+  --radius-control: 0.25rem;
+  --radius-panel: 0.375rem;
   --row: 3.625rem;
   color-scheme: dark;
 }
@@ -71,7 +71,7 @@ textarea { font: inherit; color: inherit; }
 
 button {
   background: var(--panel-raised);
-  border: 1px solid #536378;
+  border: 1px solid #4a5a4f;
   border-radius: var(--radius-control);
   /* Keep buttons at least 24x24 CSS px (WCAG 2.5.8). Padding alone may fall short. */
   min-height: 1.5rem; min-width: 1.5rem;
@@ -82,7 +82,7 @@ button {
 }
 button:hover:not(:disabled) { border-color: var(--cyan); }
 button.primary { color: var(--night); background: var(--magenta); border-color: transparent; font-weight: 700; }
-button.primary:hover:not(:disabled) { background: #d1c5ff; border-color: transparent; }
+button.primary:hover:not(:disabled) { background: #c9bcff; border-color: transparent; }
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
 button.danger:hover:not(:disabled) { border-color: var(--red); }
 button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }
@@ -106,7 +106,7 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
 input, select, textarea {
   width: 100%;
   background: var(--night);
-  border: 1px solid #536378;
+  border: 1px solid #4a5a4f;
   border-radius: var(--radius-control);
   padding: 0.3125rem 0.5rem;
 }
@@ -513,7 +513,7 @@ dialog label[hidden] { display: none; }
 .desktop-bar { display: flex; gap: 0.375rem; padding-bottom: 0.375rem; font-size: var(--step--1); }
 .desktop-bar button { padding: 0.25rem 0.5rem; min-height: 1.5rem; }
 .pane.desktop .desktop-screen { flex: 1; min-height: 0; height: auto; }
-.pane.desktop:fullscreen { padding: 0.5rem; background: var(--night, #0a1424); }
+.pane.desktop:fullscreen { padding: 0.5rem; background: var(--night, #0c100d); }
 .grid .close { border: 1px solid var(--rule); background: transparent; padding: 0 0.25rem; min-width: 1.5rem; min-height: 1.5rem; color: var(--dim); }
 .grid .close:hover { color: var(--red); }
 button.mini { padding: 0.25rem 0.5rem; min-height: 1.5rem; font-size: var(--step--1); margin-left: auto; }

@@ -75,8 +75,10 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
 
 test("cockpit corners stay square: meters take no radius, cards stay flat on the panel", () => {
   const css = readFileSync("web/style.css", "utf8");
-  expect(css).not.toContain("border-radius: 0.25rem;");
   expect(css).not.toContain("border-radius: 0.1875rem");
+  // Instrument corners: square at control scale, a small break only at panel scale.
+  expect(css).toContain("--radius-control: 0.25rem;");
+  expect(css).toContain("--radius-panel: 0.375rem;");
   expect(css).toContain("border: 1px solid var(--hair); border-radius: var(--radius-control);");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
   expect(css).toContain("border-left: 0.25rem solid var(--magenta);");

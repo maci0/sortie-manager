@@ -24,21 +24,21 @@ export function lampOf(machine: string): Lamp {
  *  `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace), so a magenta
  *  or amber trace cannot be mistaken for the selected route or a caution. */
 export const COLORS = {
-  night: "#0a1424",
-  panel: "#141e2c",
-  selection: "#302d57",
-  grid: "#29394c",
-  rule: "#8396ae",
-  text: "#f1f5fc",
-  dim: "#a9b8cb",
+  night: "#0c100d",
+  panel: "#171c18",
+  selection: "#333d33",
+  grid: "#2a332a",
+  rule: "#8fa294",
+  text: "#e8ece7",
+  dim: "#a8b3a6",
   cyan: "#80cdff",
   magenta: "#b8a6ff",
   amber: "#f8c46a",
   red: "#ff898d",
   green: "#55deb1",
-  idle: "#9cabc1",
+  idle: "#9db0a0",
   trace: "#80cdff",
-  trace2: "#f1f5fc",
+  trace2: "#e8ece7",
 } as const;
 
 /** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */

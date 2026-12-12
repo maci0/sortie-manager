@@ -4,6 +4,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- Reshape the cockpit identity: B612 now leads the UI stack instead of system-ui, the blue night plate gives way to night-flight green neutrals, panel corners tighten to instrument scale, and the sign-in and history charts carry the same palette instead of a second one.
 - Fixed rate and average display math: disk/network rates that round up to a whole next unit now promote (`1023.96 B/s` reads `1.0 KiB/s`, not `1024 B/s`), and overflowing fleet/scan/history averages read as missing instead of `Infinity`; profile meters clamp to 0-100%.
 - Fix Unicode matching leftovers: fleet and log search fold capital ẞ to ss like ß, and Prometheus counter lookups and history workload terms drop lone surrogates to the U+FFFD spelling stored for them.
 - Terminals fall back to pipes when the host cannot open a PTY (headless CI sandboxes, restricted `/dev/ptmx`, minimal musl images), so launch/attach/components sockets still run the validated argv instead of refusing to spawn; the collector's NVIDIA leg uses plain `timeout 1` so BusyBox hosts report GPU data instead of silently dropping it.

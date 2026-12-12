@@ -15,7 +15,8 @@ const hostMetrics = {
   gpuMemory: "GPU memory used %", gpuTemperature: "Hottest GPU °C",
 };
 const workloadMetrics = { workloadCpu: "Process-group CPU % of one core", workloadMemory: "Process-group RSS % of RAM" };
-const colors = ["#4fd8e8", "#e26ad4", "#5ad98f", "#f0b43c", "#d7e2f0", "#ff6b6b", "#a69aff", "#faaa74"];
+// Series hues from the cockpit palette (web/viz/model.ts COLORS) plus their neighbours, not a second rainbow.
+const colors = ["#80cdff", "#b8a6ff", "#55deb1", "#f8c46a", "#e8ece7", "#ff898d", "#d1c5ff", "#faaa74"];
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
