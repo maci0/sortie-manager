@@ -1,7 +1,8 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "../src/log.ts";
-import { currentLogCapture, currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
+import { bindProcessContext, clearProcessContext, currentLogCapture, currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
+import { LogSearch, logQuery } from "../src/log-search.ts";
 import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
@@ -430,6 +431,9 @@ test("a refused probe counts once under its kind and never touches in-flight", (
 
 test("runInRequest binds rid and registry for one async handling, and nothing outside it", async () => {
   const reg = new Registry();
+  // A process default from an earlier file's live server (shared process) must not
+  // masquerade as this lane's context: clear it for the assertions below.
+  clearProcessContext();
   expect(currentRequestId()).toBeNull();
   expect(currentRegistry()).toBeNull();
   const seen = await runInRequest("rid-1", reg, async () => {
@@ -452,6 +456,7 @@ test("runInRequest binds rid and registry for one async handling, and nothing ou
 
 test("enterRequest binds rid and registry for the handler's async lane", async () => {
   const reg = new Registry();
+  clearProcessContext();
   expect(currentRequestId()).toBeNull();
   expect(currentRegistry()).toBeNull();
   const seen = await (async () => {
@@ -476,6 +481,7 @@ test("enterRequest's captureLog feeds logLine to the log ring, and runInRequest 
   const reg = new Registry();
   const captured: Array<Record<string, unknown>> = [];
   const sink: string[] = [];
+  clearProcessContext();
   expect(currentLogCapture()).toBeUndefined();
   await (async () => {
     enterRequest("rid-ring-1", reg, (entry) => captured.push({ ...entry }));
@@ -649,6 +655,46 @@ test("logLine and errFields redact credential-shaped remote text in fields", () 
   expect(f.error).not.toContain(secret);
   expect("stack" in f).toBe(false);
   expect(errFields(`Bearer ${secret}`).error).not.toContain(secret);
+});
+
+test("a null-ts log row (unnameable instant) still reaches the ring instead of being dropped whole", () => {
+  const ring = new LogSearch();
+  ring.append({ ts: null, level: "warn", msg: "odd-clock failure" });
+  const q = logQuery(new URLSearchParams("q=odd-clock"));
+  expect(q).not.toBeNull();
+  if (q) expect(ring.search(q)).toMatchObject([{ ts: null, msg: "odd-clock failure" }]);
+});
+
+test("background work with no request context counts and rings through the process default; an ALS store suppresses it", () => {
+  // Collector timers, stream callbacks and the global escape handlers run with no ALS
+  // store (`fetch` is the only bind in production). Before the process default they
+  // counted on no registry and reached no ring: `sortie_manager_unhandled_total` and
+  // every background failure line existed only on stderr, unpivoted.
+  const reg = new Registry();
+  const ring = new LogSearch();
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    bindProcessContext(reg, ring.append);
+    try {
+      logUnhandled("unhandledRejection", new Error("background boom"));
+      logLine("warn", "telemetry stream ended", { id: "m1", kind: "telemetry" }, () => {});
+      // Inside a request the ALS store wins (here: no ring, explicit null registry).
+      runInRequest("rid-bg-1", null, () => logLine("info", "request-only line", {}, () => {}));
+    } finally {
+      clearProcessContext(reg, ring.append);
+    }
+    // After the clear (server stop), background work counts nowhere again.
+    logUnhandled("unhandledRejection", new Error("after stop"));
+  } finally { restoreStderr(); }
+  const lines: string[] = [];
+  reg.renderInto(lines);
+  expect(lines.join("\n")).toContain('sortie_manager_unhandled_total{kind="unhandledRejection"} 1');
+  const bg = logQuery(new URLSearchParams("q=telemetry"));
+  expect(bg).not.toBeNull();
+  if (bg) expect(ring.search(bg)).toMatchObject([{ msg: "telemetry stream ended", id: "m1" }]);
+  const reqOnly = logQuery(new URLSearchParams("q=request-only"));
+  if (reqOnly) expect(ring.search(reqOnly)).toEqual([]);
+  expect(seen.length).toBeGreaterThanOrEqual(2);
 });
 
 test("logUnhandled stamps the injected instant, so an escape line replays byte-for-byte", () => {

@@ -16,5 +16,5 @@ export type LogField = string | number | boolean | null;
  */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
-/** One structured line: required `ts`/`level`/`msg`, every other field a `LogField`. */
-export type LogEntry = Record<string, LogField> & { ts: string; level: LogLevel; msg: string };
+/** One structured line: required `ts`/`level`/`msg`, every other field a `LogField`. `ts` is `null` only for the unnameable-instant fallback (`logLine` in `log.ts`): the field stays present so the line and its ring row survive. */
+export type LogEntry = Record<string, LogField> & { ts: string | null; level: LogLevel; msg: string };

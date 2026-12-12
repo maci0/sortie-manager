@@ -39,7 +39,7 @@ import { PaseoTunnels, parsePaseoAgents, parsePaseoProbe, paseoProbe, validPort 
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "./log.ts";
-import { currentRequestId, enterRequest, ridField } from "./requestctx.ts";
+import { bindProcessContext, clearProcessContext, currentRequestId, enterRequest, ridField } from "./requestctx.ts";
 import { routeOf } from "./route.ts";
 import { Registry } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
@@ -276,6 +276,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // A caller-supplied registry with no clock of its own reads this server's clock too:
   // uptime must not run on a second real clock a test's injected `cfg.now` cannot advance.
   reg.bindClock(now);
+  // Process default for work with no request ALS (stream callbacks, provisioning retries,
+  // global escapes): their sortie counts and failure lines land on this server's registry
+  // and log ring instead of vanishing (`requestctx.ts`). Cleared in `stopAll` below.
+  bindProcessContext(reg, logSearch.append);
   const assetCache: AssetCache = new Map();
   const collectors = new Map<string, Collector>();
   const idle = new Map<Collector, Timer>();
@@ -2170,6 +2174,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // to this; tests call `server.stop(true)` directly and never install
   // signal handlers.
   managerServer.stopAll = () => {
+    clearProcessContext(reg, logSearch.append);
     provisioning.stop();
     paseoTunnels.stopAll();
     // Parked idle collectors hold a 45 s stop timer outside `Collector.stop`:

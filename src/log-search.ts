@@ -41,10 +41,12 @@ export class LogSearch {
   private next = 0;
 
   // `src/server.ts` binds this capture for every request except `/api/logs` itself
-  // (`route === "/api/logs" ? undefined : logSearch.append`): a search request's own
-  // access/errors would otherwise append to the ring mid-search and self-match the
-  // next query. The exclusion lives at the bind site, not here — a caller binding
-  // `append` unconditionally reintroduces that self-reference.
+  // (`route === "/api/logs" ? undefined : logSearch.append`, an explicit ALS store that
+  // suppresses the process default in `requestctx.ts`), and as the process default for
+  // background work (collector/terminal/provisioning callbacks, escapes): a search
+  // request's own access/errors would otherwise append to the ring mid-search and
+  // self-match the next query. The exclusion lives at the bind site, not here — a
+  // caller binding `append` unconditionally reintroduces that self-reference.
   append = (entry: LogEntry): void => {
     // Copy field-by-field so the stored row is a `LogEntry` by construction:
     // `ts`/`level`/`msg` are the required strings, every other field only when
@@ -54,7 +56,9 @@ export class LogSearch {
     // swallowing the field instead of storing it as data (a `constructor` key would
     // shadow likewise). `Object.entries` still lists such a key as data.
     const row: LogEntry = Object.assign(Object.create(null), {
-      ts: truncateUtf8(entry.ts, 2048),
+      // `null` only for `logLine`'s unnameable-instant fallback: keep the row (the
+      // browser renders a null stamp as `n/a`) rather than dropping the whole line.
+      ts: entry.ts === null ? null : truncateUtf8(entry.ts, 2048),
       level: entry.level,
       msg: truncateUtf8(entry.msg, 2048),
     });

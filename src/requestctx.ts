@@ -2,8 +2,15 @@
  * `src/server.ts` binds one store per `/api` or `/metrics` request via `runInRequest` /
  * `enterRequest`. Deep calls (`sshProbe`, `sortieJSON`) can log failures with the response’s
  * `x-request-id` and count completed local calls in the serving registry without passing
- * either through helpers. Never share log context. Startup, WebSocket streams and tests lack
- * request context.
+ * either through helpers. Never share log context: a request store carries its rid and
+ * clock, so two requests' lines never merge. Around that, one process-level default
+ * (`bindProcessContext`, this process's one server) supplies only the registry and the
+ * log ring for work that outlives or precedes any request — collector/terminal/desktop
+ * stream callbacks, provisioning retries, the global escape handlers — which otherwise
+ * counted nothing and reached no ring a `/api/logs` pivot could find. The default adds
+ * no rid or clock: background lines stay rid-less and real-clocked, named by their own
+ * fields (`id`, `kind`, `job`). Startup before `startServer` and tests without a server
+ * keep the old null context.
  *
  * A leaf module: it names the registry only through the structural
  * `SortieCounter` surface `sortie.ts` actually calls, so the log sink
@@ -23,8 +30,31 @@ export interface SortieCounter {
 type CaptureLog = (entry: LogEntry) => void;
 const requestContext = new AsyncLocalStorage<{ rid: string; reg: SortieCounter | null; captureLog?: CaptureLog; now?: () => number }>();
 
+// This process's one server's registry + log ring, bound once by `startServer` and cleared
+// by its `stopAll`. Only a fallback: an ALS store (even a rid-less re-entered one) always wins.
+let processReg: SortieCounter | null = null;
+let processCapture: CaptureLog | undefined;
+
+/** Bind the process default registry/ring for background work (see module doc). Rebinding replaces it; `clearProcessContext` (server stop) drops it so a stopped server's counters never absorb a later process's lines. */
+export function bindProcessContext(reg: SortieCounter | null, captureLog?: CaptureLog): void {
+  processReg = reg;
+  processCapture = captureLog;
+}
+
+export function clearProcessContext(reg?: SortieCounter | null, captureLog?: CaptureLog): void {
+  // Identity-checked: a stop of an older server must not clear a successor's bind.
+  if (reg !== undefined && processReg !== reg) return;
+  if (captureLog !== undefined && processCapture !== captureLog) return;
+  processReg = null;
+  processCapture = undefined;
+}
+
 export function currentLogCapture(): CaptureLog | undefined {
-  return requestContext.getStore()?.captureLog;
+  // An ALS store suppresses the process default even when it names no capture (the
+  // `/api/logs` self-exclusion, a `runInRequest` lane): only a store-less execution
+  // (background callback, escape handler) falls back, mirroring `currentRegistry`.
+  const store = requestContext.getStore();
+  return store ? store.captureLog : processCapture;
 }
 
 export function runInRequest<T>(rid: string, reg: SortieCounter | null, fn: () => T, now?: () => number): T {
@@ -41,7 +71,10 @@ export function currentRequestId(): string | null {
 }
 
 export function currentRegistry(): SortieCounter | null {
-  return requestContext.getStore()?.reg ?? null;
+  // An ALS store with an explicit null reg (a re-entered test lane) suppresses the default:
+  // only a store-less execution (background callback, escape handler) falls back.
+  const store = requestContext.getStore();
+  return store ? store.reg : processReg;
 }
 
 /**

@@ -18,7 +18,7 @@ const logMarkup = `<form id="log-search-form" class="row">
 
 type Api = <T>(path: string) => Promise<T>;
 const errText = (e: unknown) => e instanceof Error && e.message ? e.message : "the manager did not say why — try again, and check the manager logs if it persists";
-type LogEntry = { ts: string; level: string; msg: string; [key: string]: string | number | boolean | null };
+type LogEntry = { ts: string | null; level: string; msg: string; [key: string]: string | number | boolean | null };
 type TimelineEvent = { time: string; action: string; exit_code: number | null };
 
 export function mountOperations(api: Api, selected: () => string | null, localTime: (iso: string) => string): void {
@@ -52,7 +52,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
       logResults.replaceChildren(...items.map(({ ts, level, msg, ...fields }) => {
         const li = document.createElement("li");
         const title = document.createElement("strong");
-        title.textContent = `${localTime(ts)} · ${level} · ${msg}`;
+        title.textContent = `${localTime(ts ?? "")} · ${level} · ${msg}`;
         const detail = document.createElement("pre");
         detail.textContent = JSON.stringify(fields, null, 2);
         li.className = "card";

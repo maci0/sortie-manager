@@ -39,7 +39,9 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
     // carries it even when the caller forgot the spread (the historical sites spread
     // `ridField()` or threaded `rid` by hand, and the misses read as pivot-less). An
     // explicit field wins verbatim, including an explicit empty/null suppression; an
-    // unbound (startup/stream/test) context adds nothing, like `ridField()`.
+    // unbound (startup/test) context adds nothing, like `ridField()`. Background work
+    // under the process default (`requestctx.ts`) likewise adds no rid — it has none —
+    // but its line still reaches that server's ring and registry.
     if (!Object.hasOwn(entry, "rid")) {
       const bound = currentRequestId();
       if (bound !== null && bound !== "") entry.rid = redact(replaceLoneSurrogates(bound));
@@ -53,9 +55,10 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
 
 /* Global capture for escapes no handler claimed: one error line each, ALS rid when present. */
 export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e: unknown, now?: () => number): void {
-  // Count the escape on the bound registry (when inside a request) so a fatal
-  // rejection is visible in metrics as well as in the log line below; a counting
-  // failure must not mask the line, so this runs guarded before it.
+  // Count the escape on the serving registry — the ALS-bound one inside a request, else
+  // the process default (`requestctx.ts`), which is where a collector/timer escape lands
+  // — so a fatal rejection is visible in metrics as well as in the log line below; a
+  // counting failure must not mask the line, so this runs guarded before it.
   try { currentRegistry()?.unhandledEscape?.(kind); } catch { /* best effort: the log line below stands */ }
   try {
     const rid = currentRequestId();
