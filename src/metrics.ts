@@ -331,5 +331,8 @@ export function addReading(r: Reading[], at: number, tokens: number | null, keep
   if (tokens === null || !Number.isFinite(at) || !Number.isFinite(tokens) || tokens < 0) return [];
   if ((r.at(-1)?.at ?? -Infinity) > at) return r;
   if (!Number.isFinite(keepMs) || keepMs <= 0) return [{ at, tokens }];
-  return [...r.filter((x) => Number.isFinite(x.at) && Number.isFinite(x.tokens) && at - x.at < keepMs), { at, tokens }];
+  // A scrape stamped at the last reading's instant replaces it: keeping both leaves
+  // two readings at one `at`, so `ratePerS` picks the later duplicate as its start
+  // and silently drops the tokens gained before it.
+  return [...r.filter((x) => Number.isFinite(x.at) && Number.isFinite(x.tokens) && at - x.at < keepMs && x.at !== at), { at, tokens }];
 }

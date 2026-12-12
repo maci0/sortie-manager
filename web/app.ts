@@ -12,6 +12,7 @@ import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
+import { formatBytes } from "./bytes.ts";
 import { parseInstantMs, ServerClock } from "./time.ts";
 import type { Card, Item, Run } from "./types.ts";
 
@@ -169,22 +170,7 @@ function reportLoadTiming(): void {
 reportLoadTiming();
 
 const na = "n/a";
-const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
-function bytes(v: number | null, suffix = "", startUnit = 0): string {
-  if (v === null || !Number.isFinite(v)) return na;
-  const units = BYTE_UNITS;
-  let i = startUnit;
-  while (Math.abs(v) >= 1024 && i < units.length - 1) {
-    v /= 1024;
-    i++;
-  }
-  // 1023.9 B would round to "1024 B"; promote so the displayed unit matches the number.
-  if (i === 0 && Math.abs(v) >= 999.5) return `${(v / 1024).toFixed(1)} KiB${suffix}`;
-  const shown = v.toFixed(Math.abs(v) < 10 && i > 0 ? 1 : 0);
-  // Rounding at the top unit (1048575 B = "1024 KiB") or here (last unit) still names the next unit's number.
-  if (i < units.length - 1 && Math.abs(Number(shown)) >= 1024) return `${(v / 1024).toFixed(1)} ${units[i + 1]}${suffix}`;
-  return `${shown} ${units[i]}${suffix}`;
-}
+const bytes = formatBytes;
 /** KiB starting at the KiB unit, so a huge malformed counter never forms `v * 1024` (Infinity past ~1e308, which read n/a). Zero stays "0 B" as before: 0 KiB is 0 bytes either way. */
 const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : v === 0 ? bytes(0) : bytes(v, "", 1));
 const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);

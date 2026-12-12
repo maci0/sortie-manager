@@ -100,8 +100,17 @@ export class TelemetryHistory {
   networkActivity(): number | null {
     const values = this.points.at(-1)?.values;
     if (!values || values.rx === null || values.tx === null) return null;
+    // A non-finite or negative rate names no activity (missing telemetry is null
+    // end to end): one NaN rate must not poison the ratio to NaN, which the caller
+    // reads as a pulse phase, and a negative must not cancel a positive leg.
+    if (!Number.isFinite(values.rx) || !Number.isFinite(values.tx) || values.rx < 0 || values.tx < 0) return null;
     let peak = NET_FLOOR_BPS;
-    for (const p of this.points) if (p) peak = Math.max(peak, p.values.rx ?? 0, p.values.tx ?? 0);
+    for (const p of this.points) {
+      if (!p) continue;
+      const { rx, tx } = p.values;
+      if (rx !== null && Number.isFinite(rx) && rx > peak) peak = rx;
+      if (tx !== null && Number.isFinite(tx) && tx > peak) peak = tx;
+    }
     return Math.min(1, Math.max(0, values.rx / peak + values.tx / peak));
   }
 

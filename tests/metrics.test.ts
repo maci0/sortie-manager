@@ -208,6 +208,10 @@ test("token readings: a failed scrape forgets them, a scrape that finished late 
   expect(addReading(r, 30_000, 400, 600_000)).toEqual(r);
   expect(addReading(r, 120_000, null, 600_000)).toEqual([]);
   expect(addReading(r, 650_000, 900, 600_000)).toEqual([{ at: 60_000, tokens: 700 }, { at: 650_000, tokens: 900 }]);
+  // A scrape stamped at the last reading's instant replaces it: keeping both
+  // left duplicate `at`s, so ratePerS started from the later duplicate and
+  // dropped the tokens gained before it.
+  expect(addReading(addReading([], 1_000, 100, 600_000), 1_000, 150, 600_000)).toEqual([{ at: 1_000, tokens: 150 }]);
 });
 
 test("scrapeScript splices only a valid session id: injection shapes are refused, legacy ids accepted", () => {

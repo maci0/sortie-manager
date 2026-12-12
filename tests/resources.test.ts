@@ -29,7 +29,11 @@ test("named fleet presets persist count and attach and read old stored forms", (
 });
 test("rate formatting promotes a rounding overflow and reads non-finite as missing", () => {
   expect(formatRate(0)).toBe("0 B/s");
-  expect(formatRate(1023.4)).toBe("1023 B/s");
+  // One promotion rule (web/bytes.ts, shared with app `bytes`): a B value that
+  // would round to 1000+ promotes to KiB, so 1023.4 never reads "1023 B/s"
+  // while the fleet panel reads "1.0 KiB" for the same count.
+  expect(formatRate(999.4)).toBe("999 B/s");
+  expect(formatRate(1023.4)).toBe("1.0 KiB/s");
   expect(formatRate(1023.96)).toBe("1.0 KiB/s");
   expect(formatRate(1023.999 * 1024)).toBe("1.0 MiB/s");
   expect(formatRate(1536)).toBe("1.5 KiB/s");

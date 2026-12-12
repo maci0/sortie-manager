@@ -87,7 +87,7 @@ export function probeScript(profile: string, id: string): string | null {
       break;
     case "k0s":
       body = [
-        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | cut -c1-200 | head -n 10;`,
+        `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | cut -c1-${PS_ARGS_CHARS} | head -n 10;`,
         `echo @@kubelet; ${fetchCmd(KUBELET_HEALTHZ)};`,
         `echo @@datadir; ls ${K0S_DATA_DIR} 2>&1 | head -n 20;`,
         TAILSCALE_STATUS,

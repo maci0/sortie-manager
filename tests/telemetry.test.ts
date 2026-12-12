@@ -73,6 +73,17 @@ test("summary mean stays finite for opposite-signed extremes instead of overflow
   expect(history.summary().means.cpu).toBe(0);
 });
 
+test("network activity reads missing for a non-finite or negative latest rate, never NaN", () => {
+  const history = new TelemetryHistory();
+  history.select("a");
+  history.record({ ...sample, netRxBps: Number.NaN }, health);
+  expect(history.networkActivity()).toBeNull();
+  history.record({ ...sample, uptimeS: 12, netRxBps: -5, netTxBps: 10 }, health);
+  expect(history.networkActivity()).toBeNull();
+  history.record({ ...sample, uptimeS: 14, netRxBps: 1024, netTxBps: 0 }, health);
+  expect(history.networkActivity()).toBe(1024 / 65536);
+});
+
 test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
   expect(gpuReadout({ ...sample, gpuPct: Number.NaN, gpuTemperatureC: Number.POSITIVE_INFINITY })).toBe("n/a · VRAM n/a · n/a");
   const history = new TelemetryHistory();
