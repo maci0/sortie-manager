@@ -2004,6 +2004,38 @@ async function deleteChosenPreset() {
   setStatus("launch-status", `Deleted preset ${name}`);
 }
 
+function exportPresets() {
+  const { parsePresets, serializePresets } = launchPresets;
+  const blob = new Blob([serializePresets(parsePresets(storeGet(PRESETS_KEY)))], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "sortie-manager-presets.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setStatus("launch-status", "Exported presets as sortie-manager-presets.json.");
+}
+
+// Presets live only in this browser's localStorage; an exported file is the
+// off-browser backup (docs/recovery.md). Import merges by name through the
+// same parse gate as stored data, so a corrupt file refuses loudly instead
+// of silently restoring nothing.
+async function importPresets(file: File) {
+  const { parsePresets, mergePresets } = launchPresets;
+  let merged: ReturnType<typeof mergePresets>;
+  try {
+    merged = mergePresets(parsePresets(storeGet(PRESETS_KEY)), await file.text());
+  } catch {
+    merged = null;
+  }
+  if (!merged || !storeSet(PRESETS_KEY, JSON.stringify(merged))) {
+    setStatus("launch-status", "could not import presets: invalid backup file or browser storage is unavailable", "bad");
+    return;
+  }
+  fillPresets("");
+  setStatus("launch-status", `Imported presets: ${merged.length} saved.`, "good");
+}
+
 function syncLaunchCount() {
   // attaching follows one machine's terminal tab; copies have none. The label says
   // why the checkbox is dimmed (WCAG 3.3.1), so a disabled control is never unexplained.
@@ -2363,6 +2395,13 @@ async function boot() {
     savePresetAs();
   });
   $("preset-delete").addEventListener("click", () => void guard(deleteChosenPreset(), "launch-status"));
+  $("preset-export").addEventListener("click", () => { void guard(Promise.resolve().then(exportPresets), "launch-status"); });
+  $<HTMLInputElement>("preset-import").addEventListener("change", (e) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (file) void guard(importPresets(file), "launch-status");
+  });
   $<HTMLFormElement>("launch-form").addEventListener("submit", (e) => {
     const f = e.target as HTMLFormElement;
     if ((e.submitter as HTMLButtonElement | null)?.value !== "launch") return;

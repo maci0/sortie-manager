@@ -227,7 +227,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   return { name, path, script: lf };
 }
 
-/** Deletes profile `name` from `dir` if it exists; a missing profile is not an error. Serialized per profile path against a concurrent save. The file moves to `<dir>/.trash/<name>.<timestamp>.sh` (newest `TRASH_KEEP` kept per name) instead of being unlinked, so an accidental or malicious delete is recoverable by renaming it back; the trash never lists as a profile. */
+/** Deletes profile `name` from `dir` if it exists; a missing profile is not an error. Serialized per profile path against a concurrent save. The file moves to `<dir>/.trash/<name>.<timestamp>.sh` (newest `TRASH_KEEP` kept per name) instead of being unlinked, so an accidental or malicious delete is recoverable by renaming it back; the trash never lists as a profile. If the trash move fails the delete is refused (`ProfileError`, live file untouched) rather than hard-unlinking past the only restore point. */
 export async function deleteProfile(dir: string, name: string, now: () => number = () => Date.now()): Promise<void> {
   const path = pathOf(dir, name);
   return serialize(path, () => deleteProfileLocked(dir, name, now));
@@ -249,7 +249,7 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
   }
   // Soft-delete to the trash, never an unlink: a mistaken DELETE (or a fat-fingered
   // one) stays recoverable until the operator removes `.trash`. The destination is
-  // unique per call and falls back to a hard remove only if the move itself fails.
+  // unique per call; a failed move refuses the delete (below), never hard-removes.
   const trash = join(dir, TRASH_DIR);
   // Zero-pad the epoch-ms stamp so lexicographic name order is chronological order:
   // bare `toString(36)` varies in length (epoch 0 is "0"), and the recovery doc's
@@ -280,13 +280,14 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
     await rename(path, dest);
   } catch (e) {
     // The trash move failed (trash dir unwritable, cross-device rename, ...):
-    // a hard remove is the documented fallback, but it must be named: the
-    // soft-delete guarantee the operator relies on is gone, and the cause
-    // says why. A failing fallback rm propagates instead of reading as a
-    // successful delete while the profile still sits on disk.
-    logLine("warn", "profile trash move failed, hard delete fallback", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
-    await rm(path, { force: true });
-    return;
+    // refuse the delete instead of hard-unlinking. The soft-delete to trash is
+    // the only restore point for a mistaken DELETE (docs/recovery.md); a hard
+    // fallback would report success while destroying the script irrecoverably
+    // — exactly the logical-corruption/mistaken-delete disaster the trash exists
+    // for. Leaving the live file in place keeps it listed and launchable, and
+    // the caller sees a failure it can retry after fixing the trash dir.
+    logLine("warn", "profile trash move failed, delete refused", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
+    throw new ProfileError(`profile trash move failed, delete refused: ${name}`);
   }
   await fsyncDir(dir, now);
   await fsyncDir(trash, now);

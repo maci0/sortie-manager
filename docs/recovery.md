@@ -16,6 +16,7 @@ restored once, treat an instance loss as total loss of the stores below.
 | Metric history + recorded alerts | `$SORTIE_MANAGER_HISTORY` (opt-in SQLite file, WAL sidecars `-wal`/`-shm` beside it) | `src/history.ts` (`MetricHistory`) | No — samples are 15 s readings with a 7-day retention; no backfill exists |
 | Nomad job catalog | `$SORTIE_MANAGER_NOMAD` (opt-in file) | Operator edits; manager only reads/submits (`src/nomad.ts`) | No — jobs, placement and credentials live only there |
 | Operator config | Environment / `.env` beside the checkout (`config.example`) | Operator | No — includes `SORTIE_MANAGER_OTLP_TOKEN`; the per-start session token is never stored |
+| Launch presets | Browser `localStorage` (`sortie-manager.presets`, `web/presets.ts`) | Browser (`web/app.ts`) | No — full launch forms exist only in that browser until exported; export downloads `sortie-manager-presets.json`, import merges it back by name |
 | In-memory only | Dedup/provisioning ledgers, TTL probe caches, log ring, collector/incident state (`src/server.ts`) | Server process | Yes — empty after restart; a retried launch after a restart may duplicate remote work (see [fleet operations](operations.md)) |
 
 Everything else is derived at read time: fleet state from `sortie -o json`,
@@ -36,6 +37,12 @@ it loses the profiles used to launch new ones and the local history record.
 - **Config/catalog: RPO = last synced copy.** Both are plain files an
   operator already edits; keep them under whatever backs up the checkout and
   the profiles directory.
+- **Presets: RPO = last exported file, RTO = minutes.** Browser storage is
+  per-browser, per-origin, and cleared with site data; until exported the
+  presets have no off-browser copy at all. Export from the Launch dialog
+  (`Export presets`) and keep the JSON with the profiles/config backup;
+  import (`Import presets`) merges by name, import wins, a corrupt file
+  refuses loudly instead of restoring nothing.
 
 ## Backup
 
@@ -58,7 +65,10 @@ it loses the profiles used to launch new ones and the local history record.
    bytes), fsynced (file and parent directory) before the backup returns,
    and a failed snapshot unlinks its partial destination, so a torn copy
    cannot masquerade as a good one to an age/size check.
-3. **Alerts on missed backups:** none ships. A backup that silently stops is
+3. **Presets:** from the Launch dialog, `Export presets` downloads
+   `sortie-manager-presets.json` — the backup unit, the exact stored JSON.
+   Keep it under different credentials than the live browser profile.
+4. **Alerts on missed backups:** none ships. A backup that silently stops is
    indistinguishable from no backup; alert on the copy's age or size in your
    scheduler, not on exit code alone. Verify by restoring (below) — a
    backup never restored is a hypothesis, not a backup.
@@ -68,7 +78,9 @@ it loses the profiles used to launch new ones and the local history record.
 1. **Profiles (bad delete, bad overwrite, disk loss):** stop nothing. For a
    bad delete, rename the newest `<profiles>/.trash/<name>.<stamp>.sh` back
    to `<profiles>/<name>.sh`; the profile lists again immediately and the
-   trash keeps the newest 32 copies per name. An overwrite preserves the
+   trash keeps the newest 32 copies per name; a delete whose trash move
+   fails is refused and leaves the live script listed, never hard-unlinked.
+   An overwrite preserves the
    prior version the same way (the previous script is copied to `.trash/`
    before the replacement renames in), so a bad edit restores identically:
    rename the newest copy back over `<profiles>/<name>.sh`. For disk loss, restore the
@@ -87,10 +99,15 @@ it loses the profiles used to launch new ones and the local history record.
    retention above).
 3. **Config/catalog:** restore the file and restart; invalid values abort
    startup naming the variable, which doubles as the restore check.
-4. **Whole host:** reinstall the pinned Bun (`make install`), restore the
+4. **Presets (browser cleared, new browser/host):** open Launch,
+   `Import presets`, and choose the exported JSON. Import merges by name
+   (import wins); a corrupt or wrong-shaped file refuses without touching
+   the saved presets.
+5. **Whole host:** reinstall the pinned Bun (`make install`), restore the
    profiles directory, history snapshot, catalog and environment from the
    off-host copy, then `make run`. The session token is minted per start;
-   no credential recovery is needed or possible.
+   no credential recovery is needed or possible. In a fresh browser,
+   import the exported presets file from the Launch dialog.
 
 ## What this does not protect against
 
@@ -112,6 +129,7 @@ delete and overwrite; a failed preservation copy is logged, not silent) and
 `tests/history.test.ts` (`backup()` snapshot reopened and read, a failed
 backup leaves no partial destination, a corrupted snapshot fails to open),
 plus `tests/cli.test.ts` (the `--backup-history` offline snapshot reopened
-and read, refuse-overwrite exit 1), exercise all three restores above on
+and read, refuse-overwrite exit 1), and `tests/presets.test.ts`
+(export/import round-trip, corrupt backup refused), exercise all restores above on
 every run. The tests prove the primitives; the restore you have not run
-against your own off-host copy is still a hypothesis (see Backup step 3).
+against your own off-host copy is still a hypothesis (see Backup step 4).

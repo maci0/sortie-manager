@@ -166,6 +166,22 @@ test("saveProfile overwrite preservation failure is logged, not silent", async (
   expect(seen.join("")).toContain("profile overwrite preservation failed");
 });
 
+test("deleteProfile refuses when the trash move fails, leaving the live profile recoverable in place", async () => {
+  const d = dir();
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
+  // A regular file squatting on .trash makes the trash move fail: the delete
+  // must refuse (ProfileError, logged) instead of hard-unlinking past the
+  // only restore point docs/recovery.md promises.
+  writeFileSync(join(d, ".trash"), "squat", { mode: 0o600 });
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    await expect(deleteProfile(d, "demo", () => 1700000000000)).rejects.toBeInstanceOf(ProfileError);
+  } finally { restoreStderr(); }
+  expect(seen.join("")).toContain("profile trash move failed, delete refused");
+  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho v1\n");
+  expect((await listProfiles(d)).map((p) => p.script)).toEqual(["#!/bin/sh\necho v1\n"]);
+});
+
 test("saveProfile validation: name, shebang, size and content rejections write nothing", async () => {
   const d = dir();
   for (const bad of ["../evil", "Demo", "-demo", "demo x", "a".repeat(41), ""]) {

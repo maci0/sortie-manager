@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { deletePreset, parsePresets, presetName, savePreset, validName, type PresetForm } from "../web/presets.ts";
+import { deletePreset, mergePresets, parsePresets, presetName, savePreset, serializePresets, validName, type PresetForm } from "../web/presets.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
 
@@ -108,4 +108,18 @@ test("ZWJ/ZWNJ at a preset name's edge are refused: they join nothing and render
 test("a blank or padded name is refused", () => {
   expect(() => savePreset([], "", form)).toThrow("preset name");
   expect(() => savePreset([], " a", form)).toThrow("preset name");
+});
+
+test("export/import round-trips presets off-browser; a corrupt backup refuses loudly (docs/recovery.md)", () => {
+  const all = savePreset(savePreset([], "a", form), "b", { ...form, keep: false });
+  const exported = serializePresets(all);
+  expect(mergePresets([], exported)).toEqual(all);
+  const clash = savePreset([], "a", { ...form, dir: "/other" });
+  expect(mergePresets(clash, exported)).toEqual(all);
+  expect(mergePresets(all, "{not json")).toBeNull();
+  expect(mergePresets(all, JSON.stringify([all[0], { name: "b" }]))).toBeNull();
+  expect(mergePresets(all, null)).toBeNull();
+  expect(mergePresets(all, "[]")).toEqual(all);
+  const many = parsePresets(JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ name: `p${i}`, form }))));
+  expect(mergePresets(many, serializePresets(savePreset([], "extra", form)))).toBeNull();
 });

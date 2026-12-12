@@ -108,6 +108,29 @@ export function deletePreset(all: Preset[], name: string): Preset[] {
   return all.filter((p) => presetName(p.name) !== presetName(name));
 }
 
+/** The stored JSON for `all`, for an off-browser copy (export). Presets live only in
+ * this browser's `localStorage` (`docs/recovery.md`); this is the backup unit —
+ * the exact `parsePresets` input, so an exported file re-imports verbatim. */
+export function serializePresets(all: Preset[]): string {
+  return JSON.stringify(all);
+}
+
+/** Merge an imported preset list into `all` by name (import wins on a name clash),
+ * sorted by name. The import is validated with the same `parsePresets` gate as
+ * stored data: any corrupt or wrong-shaped entry refuses the whole import
+ * (returns `null`) rather than silently dropping presets — a backup that looks
+ * restored while losing entries is worse than a loud refusal. An empty JSON
+ * array is a valid (empty) backup and merges as a no-op. */
+export function mergePresets(all: Preset[], raw: string | null): Preset[] | null {
+  if (raw === null) return null;
+  const incoming = parsePresets(raw);
+  if (incoming.length === 0 && raw.trim() !== "[]") return null;
+  const byName = new Map(all.map((p) => [presetName(p.name), p]));
+  for (const p of incoming) byName.set(presetName(p.name), p);
+  if (byName.size > MAX_PRESETS) return null;
+  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export function setupLaunchBudget(form: HTMLFormElement, meta: {
   workloadTTL?: boolean;
   launchLimits?: { maxMachines?: number; maxTtlSeconds?: number };
