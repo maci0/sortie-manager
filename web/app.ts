@@ -963,7 +963,10 @@ const BULK_BTN: Record<string, string> = { pull: "bulk-pull", release: "bulk-rel
 
 async function bulk(verb: BulkVerb, retry?: Item[]) {
   if (bulking) {
-    // A second bulk click during a run must say why nothing happened, not just return.
+    // A second bulk click during a run must say why nothing happened, not just return:
+    // the first line clears any stale success from the previous run so the busy
+    // reason below is the line the user reads, not a leftover outcome.
+    setStatus("bulk-status", "");
     setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad");
     return;
   }
@@ -1099,7 +1102,7 @@ async function refreshGauntlet() {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
     if (gen !== gauntletGen) return;
-    setStatus("totals-note", `Could not read gauntlet stats — ${errMessage(e)}. This refreshes automatically; if it persists, check the manager logs.`, "bad");
+    setStatus("totals-note", `Could not read gauntlet stats — Gauntlet totals unavailable — ${errMessage(e)}. They retry automatically on the next fleet refresh. This refreshes automatically; if it persists, check the manager logs.`, "bad");
     return;
   }
   if (gen !== gauntletGen) return;
@@ -1249,7 +1252,7 @@ function select(id: string, focusDetail = false) {
       lastStatus = s;
       renderFacts(s);
     },
-    (e: Error) => id === selected && setStatus("action-status", `status: ${e.message}`, "bad"),
+    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status — ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
   );
   renderRunCard();
   watchStats(id);
@@ -1422,7 +1425,7 @@ async function endProcess(pid: number, started: number, comm: string) {
     clearSubmitKey(pullSubmits, `kill:${i.id}`);
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
-    setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${errMessage(e)}`, "bad");
+    setStatus("action-status", `Could not end ${comm} (pid ${pid}) — ${errMessage(e)}. Press its × button to try again.`, "bad");
   } finally {
     btn?.removeAttribute("aria-busy");
     btn?.removeAttribute("disabled");
@@ -1596,7 +1599,7 @@ async function probe(id: string, profile: string) {
     );
     refocus(probeFocus, box);
   } catch (e) {
-    if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `Could not read the ${profile} profile: ${errMessage(e)}`));
+    if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `Could not read the ${profile} profile — ${errMessage(e)}. It retries automatically; pick the machine again to retry now.`));
   }
 }
 
@@ -2024,7 +2027,8 @@ async function queueLaunch(spec: Record<string, unknown>, count: number) {
     void guard(openProvisioning(), "fleet-action-status");
   } catch (e) {
     if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch");
-    setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Fix the problem above, then press Launch again.`, "bad");
+    // The launch dialog already closed, so the next step is reopening it; a network/protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
+    setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Fix the problem above, then press Launch again. Press Launch to reopen the form and resubmit.`, "bad");
   }
 }
 
@@ -2681,8 +2685,8 @@ async function guard(p: Promise<unknown>, statusId?: string) {
       // Clear first so an identical repeated failure still announces (WCAG 4.1.3).
       const announceDoctor = $("doctor-status");
       announceDoctor.textContent = "";
-      announceDoctor.textContent = errMessage(e);
-      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, errMessage(e)));
+      announceDoctor.textContent = `Could not load preflight — ${errMessage(e)}. Press Run checks to try again.`;
+      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, `Could not load preflight — ${errMessage(e)}.`));
     }
     else if (statusId) setStatus(statusId, `Could not complete the action — ${errMessage(e)}. Check the connection, then try again.`, "bad");
   }

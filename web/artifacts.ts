@@ -65,7 +65,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
         const result: Preview = await res.json();
         if (closed.signal.aborted) return;
         preview.textContent = result.text || "(Empty preview)";
-        status.textContent = result.truncated ? "Preview truncated — download the file to see the rest." : "";
+        status.textContent = result.truncated ? "Preview truncated — download the file to see the rest. Only the start of the file is shown. Download it for the full text." : "";
       } else {
         const blob = await res.blob();
         if (closed.signal.aborted) return;
@@ -75,7 +75,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
         link.download = path.split("/").at(-1) ?? "artifact";
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"}.`;
+        status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"} — check your downloads if the save prompt does not appear.`;
       }
     } catch (e) {
       if (!closed.signal.aborted) status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts — ${e instanceof Error ? e.message : "Artifact request failed."} Close and reopen to try again.`;

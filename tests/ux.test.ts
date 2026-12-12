@@ -392,3 +392,25 @@ test("resources refresh shows sampling state and names failed samples", () => {
   expect(resources).toContain("Could not sample ");
   expect(resources).toContain("Press Refresh samples to try again");
 });
+
+test("failed status, probe, kill, preflight-load and gauntlet reads name the next step", () => {
+  // Moments: picking a machine while its status fetch fails; a profile card that
+  // fails and retries on the 30s probe poll; ending a process that fails (recovery
+  // is its x button, re-enabled in finally); the doctor chunk failing to load
+  // (Run checks is the recovery, not the bare cause); gauntlet totals failing
+  // (next fleet refresh retries, never a manual pick).
+  expect(app).toContain("Could not read this machine's status —");
+  expect(app).toContain("pick the machine again to re-check");
+  expect(app).not.toContain(["`status: $", "{e.message}`"].join(""));
+  expect(app).toContain("Could not read the " + "${" + "profile} profile —");
+  expect(app).toContain("It retries automatically; pick the machine again to retry now");
+  expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}) —");
+  expect(app).toContain("Press its × button to try again");
+  expect(app).toContain("Could not load preflight —");
+  expect(app).toContain("Press Run checks to try again");
+  expect(app).toContain("Gauntlet totals unavailable —");
+  expect(app).toContain("They retry automatically on the next fleet refresh");
+  expect(prov).toContain("Press Cancel queued copies to try again");
+  expect(artifacts).toContain("Download it for the full text");
+  expect(artifacts).toContain("check your downloads if the save prompt does not appear");
+});

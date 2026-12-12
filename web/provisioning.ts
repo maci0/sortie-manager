@@ -97,7 +97,7 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
       await api(`provisioning/${encodeURIComponent(button.dataset.cancel)}`, { method: "DELETE" });
       await refresh();
     } catch (error) {
-      status.textContent = `Could not cancel queued copies — ${errText(error)}. Try again.`;
+      status.textContent = `Could not cancel queued copies — ${errText(error)}. Press Cancel queued copies to try again.`;
       button.disabled = false;
     }
   });
