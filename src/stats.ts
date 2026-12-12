@@ -5,6 +5,7 @@ import { defined } from "../defined.ts";
  * contains `@@name` sections and ends with `@@end`.
  */
 import type { Sections } from "./frames.ts";
+import { PID_MAX } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 /** Highest per-core index kept: `cores[]` is index-sized, so a remote `cpu100000000` line
@@ -488,14 +489,22 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       }
       if (!digits) v = numField(line.slice(pos, end));
       const rssPages = v;
+      // The walk always emits six fields (`pid utime stime starttime rss comm`): a line
+      // cut mid-fields has no comm slot to read, and the fields past the cut read as the
+      // 0 fallback above — a torn row, dropped like every other malformed one. A line
+      // ending exactly at rss (all five numeric fields whole, comm cut off) keeps its
+      // row with an empty comm. `sp` here is the space after rss, or -1 at line end:
+      // the comm slot exists only when the line ran past rss, so a cut before rss (the
+      // last space is before it, not after) drops while a cut at rss keeps.
+      if (sp < 0 && end < line.length) continue;
       pos = sp < 0 ? line.length : sp + 1;
       const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos)).normalize("NFC");
       // The pid is the row's identity (the kill guard trusts it): a negative, fractional, or
       // unsafe pid is a malformed row, dropped — never shown in `top` as a killable pid.
-      // 0 and pids past the kill endpoint's 4194304 cap (`PID_MAX` in src/server.ts) are
+      // 0 and pids past the kill endpoint's cap (`PID_MAX` in src/session.ts) are
       // refused there too, so they must not reach `top` as rows whose end button 400s.
       // Negative ticks/RSS stay: `busiest` already skips ticks below base and clamps RSS share.
-      if (!Number.isSafeInteger(pid) || pid < 2 || pid > 4194304) continue;
+      if (!Number.isSafeInteger(pid) || pid < 2 || pid > PID_MAX) continue;
       // Starttime is the kill guard's second half: the kill endpoint requires a non-negative
       // safe integer, so a row carrying any other start could never be ended from its button.
       if (!Number.isSafeInteger(start) || start < 0) continue;

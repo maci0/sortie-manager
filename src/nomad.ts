@@ -14,8 +14,10 @@ type Job = { ID: string; Namespace?: string; Region?: string; Stop?: boolean };
 export type Nomad = { port: number; managed?: boolean; token?: string; tls?: BunFetchRequestInitTLS; jobs: Job[] };
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+/** Byte cap shared by the catalog file and every credential file it names: past it the file is not a catalog/key this server can use. */
+const MAX_NOMAD_FILE_BYTES = 1_048_576;
 
-function localCredential(path: string, limit = 1_048_576, secret = false): Buffer {
+function localCredential(path: string, limit = MAX_NOMAD_FILE_BYTES, secret = false): Buffer {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = fstatSync(fd);
@@ -36,7 +38,7 @@ function localCredential(path: string, limit = 1_048_576, secret = false): Buffe
 export function readNomad(path: string): Nomad {
   if (!isAbsolute(path)) throw Error();
   const file = statSync(path);
-  if (!file.isFile() || file.size > 1048576) throw Error();
+  if (!file.isFile() || file.size > MAX_NOMAD_FILE_BYTES) throw Error();
   // Explicit encoding, fatal and BOM-tolerant: `readFileSync(path, "utf8")` silently replaced
   // invalid bytes with U+FFFD and kept a BOM, so both a corrupt catalog and a valid BOM-led
   // one failed as an opaque JSON error. The decoder strips one leading BOM (the WHATWG
@@ -66,7 +68,7 @@ export function readNomad(path: string): Nomad {
   const ca = localCredential(join(tlsDir, "ca.pem"));
   new X509Certificate(ca);
   const cert = localCredential(join(tlsDir, "cli.pem"));
-  const key = localCredential(join(tlsDir, "cli-key.pem"), 1_048_576, true);
+  const key = localCredential(join(tlsDir, "cli-key.pem"), MAX_NOMAD_FILE_BYTES, true);
   const server = new X509Certificate(localCredential(join(tlsDir, "server.pem")));
   if (!server.checkIP("127.0.0.1") || !server.checkHost("server.global.nomad", { subject: "never", wildcards: false })) throw Error();
   createSecureContext({ ca, cert, key });
@@ -182,8 +184,8 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     return { data: data + decoder.decode(), truncated: false };
   }
   async function call<T>(path: string, method = "GET", body?: string): Promise<T> {
-    const { data, truncated } = await read(path, 2_097_152, method, body);
-    if (truncated) throw Error(`Nomad ${method} ${path} reply exceeds 2 MiB`);
+    const { data, truncated } = await read(path, 2 * MAX_NOMAD_FILE_BYTES, method, body);
+    if (truncated) throw Error(`Nomad ${method} ${path} reply exceeds ${2 * MAX_NOMAD_FILE_BYTES} bytes`);
     return JSON.parse(data);
   }
   const path = `job/${job.ID}`;

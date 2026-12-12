@@ -199,9 +199,9 @@ export function termArgv(kind: string, id: string, mode: string | null): string[
     case "logs":
       return ["logs", id];
     case "shell":
-      return SESSION_ID.test(id) ? ["ssh", id, "--"] : null;
+      return ["ssh", id, "--"];
     case "session-shell":
-      return SESSION_ID.test(id) ? ["ssh", id, "--", `cd "$HOME/.sortie/${id}" && exec "\${SHELL:-sh}" -l`] : null;
+      return ["ssh", id, "--", `cd "$HOME/.sortie/${id}" && exec "\${SHELL:-sh}" -l`];
     case "components":
       // Only check and update exist (the HTTP twin at `POST .../components` refuses the rest):
       // any other mode would silently run an update.

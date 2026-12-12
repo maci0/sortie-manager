@@ -29,7 +29,7 @@ import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type P
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { errnoCode } from "./errno.ts";
 import { cleanDoctorReport, cleanLaunchResult, jsonDepth, MAX_JSON_DEPTH, parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
-import { SESSION_ID } from "./session.ts";
+import { PID_MAX, SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { PaseoTunnels, parsePaseoAgents, parsePaseoProbe, paseoProbe, validPort } from "./paseo.ts";
 import { componentsScript } from "./components.ts";
@@ -143,7 +143,6 @@ type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
 const CLOSE_REASON_MAX = 123;
-const PID_MAX = 4194304;
 /** Login throttling: the only credential is a per-start bearer token, so refused sign-ins are
  * capped in a sliding window. Past the cap every sign-in (right token included) is refused
  * until the window slides past — a guessing burst slows to the window rate, and the operator's

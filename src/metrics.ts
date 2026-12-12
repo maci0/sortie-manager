@@ -77,20 +77,21 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
   if (!name) return null;
   let pos = NAME_AT.lastIndex;
   const own: string[] = [];
+  const skipSep = (): void => { while (line[pos] === " " || line[pos] === "\t") pos++; };
   if (line[pos] === "{") {
     pos++;
     const seen = new Set<string>();
     for (;;) {
-      while (line[pos] === " " || line[pos] === "\t") pos++;
+      skipSep();
       if (line[pos] === "}") { pos++; break; }
       LABEL_NAME_AT.lastIndex = pos;
       const key = LABEL_NAME_AT.exec(line)?.[0];
       if (!key) return null;
       pos = LABEL_NAME_AT.lastIndex;
-      while (line[pos] === " " || line[pos] === "\t") pos++;
+      skipSep();
       if (line[pos] !== "=") return null;
       pos++;
-      while (line[pos] === " " || line[pos] === "\t") pos++;
+      skipSep();
       if (line[pos] !== '"') return null;
       const valStart = pos + 1;
       const valEnd = line.indexOf('"', valStart);
@@ -106,7 +107,7 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
       if (own.some((o) => o.startsWith(`${rendered}="`))) return null;
       own.push(`${rendered}="${val}"`);
       pos = valEnd + 1;
-      while (line[pos] === " " || line[pos] === "\t") pos++;
+      skipSep();
       if (line[pos] === ",") { pos++; continue; }
       if (line[pos] === "}") { pos++; break; }
       return null;
@@ -114,7 +115,7 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
   }
   // SAMPLE requires separator whitespace before the value: `x{a="1"}5` is no sample.
   const sepStart = pos;
-  while (line[pos] === " " || line[pos] === "\t") pos++;
+  skipSep();
   if (pos === sepStart) return null;
   VALUE_AT.lastIndex = pos;
   const vt = VALUE_AT.exec(line)?.[0];
@@ -207,7 +208,8 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     }
     const fast = fastSeries(line, extra, conflict);
     if (fast) {
-      const nm = fast.series.slice(0, fast.series.indexOf("{") >= 0 ? fast.series.indexOf("{") : undefined);
+      const braceAt = fast.series.indexOf("{");
+      const nm = braceAt >= 0 ? fast.series.slice(0, braceAt) : fast.series;
       const owner = current && (nm === current || FAMILY_SUFFIXES.some((x) => nm === current + x)) ? current : nm;
       const f = fam(owner);
       f.seen ??= new Set();

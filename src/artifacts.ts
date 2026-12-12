@@ -4,8 +4,8 @@ import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
 import { hasLoneSurrogate, lastLines, tailChars, truncateUtf8 } from "./text.ts";
 
-const downloadLimit = 4 * 1024 * 1024;
-const previewLimit = 32 * 1024;
+const DOWNLOAD_MAX_BYTES = 4 * 1024 * 1024;
+const PREVIEW_MAX_BYTES = 32 * 1024;
 type Entry = { path: string; size: number };
 type ArtifactResult =
   | { entries: Entry[]; truncated: boolean }
@@ -131,7 +131,7 @@ def run():
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             emit(error="missing")
             return
-        limit = ${previewLimit} if mode == "preview" else ${downloadLimit}
+        limit = ${PREVIEW_MAX_BYTES} if mode == "preview" else ${DOWNLOAD_MAX_BYTES}
         if mode == "download" and info.st_size > limit:
             emit(error="large")
             return
@@ -181,7 +181,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
       }
       return { entries, truncated: payload.truncated === true };
     }
-    const limit = mode === "preview" ? previewLimit : downloadLimit;
+    const limit = mode === "preview" ? PREVIEW_MAX_BYTES : DOWNLOAD_MAX_BYTES;
     if (typeof payload.data !== "string" || payload.data.length > 4 * Math.ceil(limit / 3)) throw Error();
     const bytes = Uint8Array.fromBase64(payload.data, { lastChunkHandling: "strict" });
     if (bytes.length > limit) throw Error();
@@ -199,7 +199,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
     }
     // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
     const clean = redact(text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/g, ""));
-    const preview = truncateUtf8(clean, previewLimit);
+    const preview = truncateUtf8(clean, PREVIEW_MAX_BYTES);
     return { text: preview, truncated: payload.truncated === true || preview !== clean };
   } catch (e) {
     // The 502 stands, but which shape broke (unparseable stdout, bad entries, bad

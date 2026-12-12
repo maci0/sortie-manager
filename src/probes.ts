@@ -20,6 +20,8 @@ const K0S_DATA_DIR = "/var/lib/k0s-sortie";
 const PS_ARGS_CHARS = 200;
 const BLENDER_PS_ARGS_CHARS = 300;
 const TAILSCALE_JSON_BYTES = 400_000;
+/** Byte cap on the remote `agent/self` fetch: past it the card's JSON is cut rather than buffered unbounded. */
+const NOMAD_SELF_BYTES = 200_000;
 /**
  * Process listing as `pid etimes args` rows, for every probe card that reads processes.
  * `etimes` is procps-only (BSD ps has `etime`, BusyBox ps has neither, and BusyBox is what
@@ -97,7 +99,7 @@ export function probeScript(profile: string, id: string): string | null {
     case "nomad":
       body = [
         `echo @@health; ${fetchCmd(`'${NOMAD_API}/v1/agent/health?type=client'`)};`,
-        `echo @@agent; ${fetchCmd(`${NOMAD_API}/v1/agent/self`)} | head -c 200000; echo;`,
+        `echo @@agent; ${fetchCmd(`${NOMAD_API}/v1/agent/self`)} | head -c ${NOMAD_SELF_BYTES}; echo;`,
         scriptRunLog(id),
       ].join(" ");
       break;

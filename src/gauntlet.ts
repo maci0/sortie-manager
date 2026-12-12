@@ -123,7 +123,9 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     linesRemoved: null,
     // Null prototype: an agent named __proto__ or constructor is data, not a prototype to mutate.
     byAgent: Object.create(null) as RunStats["byAgent"],
-    truncated: reviews.length > MAX_EVENTS || Number(s.get("events")?.[0] ?? 0) > MAX_EVENTS,
+    // The script tails MAX_EVENTS + 1 review events (journalScript), so a length past
+    // MAX_EVENTS is exactly the overflow sentinel's signal; no second count exists.
+    truncated: reviews.length > MAX_EVENTS,
   };
   // A retried attempt starts again without an end, so only a review's latest start can be open.
   const open = new Map<string, number>();
