@@ -490,7 +490,10 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   // The browser harness is Python: `bun run check` must parse it in the
   // blocking gate (ast.parse needs no playwright install and writes no
   // __pycache__), or a syntax error merges green and fails only test-browser.
-  expect(pkg.scripts?.check).toContain("python3 -c \"import ast; ast.parse(open('tests/browser/run.py').read())\"");
+  // Explicit encoding: a C-locale python3 without UTF-8 mode/coercion reads
+  // the harness as ASCII and dies on its first non-ASCII byte, so the same
+  // tree parsed on one host and failed the gate on another.
+  expect(pkg.scripts?.check).toContain("python3 -c \"import ast; ast.parse(open('tests/browser/run.py', encoding='utf-8').read())\"");
   expect(read(".github/workflows/ci.yml")).toContain("make check");
   // No gate entry point may auto-load a stray operator `.env*` beside the
   // checkout (Bun loads it before any script runs): it could set
@@ -802,9 +805,14 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // The bundled-browser hint must name the pinned driver (`playwright==1.61.0`
   // in the script metadata above): an unpinned `uvx playwright` floats to the
   // latest release and installs a Chromium the pinned driver cannot launch.
-  expect(browser).toContain("uvx --no-config --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  // Same hermeticity as the `uv run` resolve below (no-config, pinned index,
+  // declared system interpreter only) plus the pinned uv version named:
+  // without them this one-time install floats the interpreter/config the
+  // pinned driver runs under, even though the driver pin itself is exact.
+  expect(browser).toContain("uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(browser).toContain("uv 0.13.15");
   expect(browser).not.toContain("uvx playwright install chromium");
-  expect(read("docs/browser-e2e.md")).toContain("uvx --no-config --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.

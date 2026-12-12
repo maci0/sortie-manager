@@ -598,7 +598,7 @@ def main() -> None:
                         if chromium is None:
                             raise RuntimeError(
                                 "Playwright's bundled Chromium is not installed; "
-                                "run `uvx --no-config --default-index=https://pypi.org/simple playwright==1.61.0 install chromium` once, or set "
+                                "run `uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium` once (with uv 0.13.15, as `make test-browser` requires), or set "
                                 "CHROMIUM=/path/to/chromium (see docs/browser-e2e.md)"
                             ) from launch_error
                         raise
