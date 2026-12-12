@@ -116,7 +116,7 @@ test("fuzz: parseSortieError takes the last well-formed error line, else the bou
     expect(r.message.length <= Math.max(message.length, STDERR_TAIL_CHARS), `${where} message bounded by document or tail`).toBe(true);
     // A lone surrogate in the document cannot survive: the parser's clean step
     // rewrites it, so a message still carrying one must be the tail arm's text,
-    // which the fix in parseSortieError also cleans; either way hasLoneSurrogate
+    // which parseSortieError also cleans; either way hasLoneSurrogate
     // above already failed the iteration if either arm leaked one.
   }
 });

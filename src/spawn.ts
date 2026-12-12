@@ -8,6 +8,16 @@ export const GROUP_SPAWN = { detached: true } as const;
 /** Stderr tail retained in memory for a stream's exit report. */
 export const STDERR_KEEP = 2048;
 
+/** Release a stream reader's lock, swallowing an already-released lock. */
+export function releaseReader(reader: { releaseLock(): void }): void {
+  try { reader.releaseLock(); } catch { /* already released */ }
+}
+
+/** End a child's stdin, swallowing an already-closed pipe. */
+export function endStdin(proc: { stdin: { end(): void } }): void {
+  try { proc.stdin.end(); } catch { /* already closed */ }
+}
+
 /**
  * Kill a spawned child's whole process group (it runs detached, as its own group
  * leader), so grandchildren it spawned die with it instead of outliving their
@@ -130,14 +140,13 @@ export async function collectOutput(
       } finally {
         const at = readers.indexOf(reader);
         if (at >= 0) readers.splice(at, 1);
-        try { reader.releaseLock(); } catch { /* already released */ }
+        releaseReader(reader);
       }
       // Flush a genuinely truncated tail (child died mid-sequence) as U+FFFD; at the cap
       // the held bytes are the cut sequence dropped above, so they never flush.
       if (state.kept < cap) state.text += decoder.decode();
     };
-    const snapshot = (): string => state.text;
-    return { run, snapshot };
+    return { run, text: () => state.text };
   };
 
   const outR = makeReader(proc.stdout, opts.maxBytes);
@@ -149,7 +158,7 @@ export async function collectOutput(
   let pipesDone = false;
   void Promise.all([outP, errP]).then(() => {
     pipesDone = true;
-    settle({ out: outR.snapshot(), err: errR.snapshot() });
+    settle({ out: outR.text(), err: errR.text() });
   });
 
   let timedOut = false;
@@ -160,7 +169,7 @@ export async function collectOutput(
       if (pipesDone) return;
       killGroup(proc); // closing the pipes is the point; the reads then finish with what they kept
       later(PIPE_GRACE_MS, () => {
-        if (!pipesDone) settle({ out: outR.snapshot(), err: errR.snapshot() });
+        if (!pipesDone) settle({ out: outR.text(), err: errR.text() });
       });
     });
 
@@ -220,7 +229,7 @@ export function drainStderr(
       // that never comes, so without this the tail silently misses its last character
       // instead of naming the torn write.
       stderr = tailChars(stderr + decoder.decode(), STDERR_KEEP);
-      try { reader.releaseLock(); } catch { /* already released */ }
+      releaseReader(reader);
     }
   })();
   return {

@@ -1,5 +1,6 @@
 /** Browser twin: the strict parser lives once in root `instant.ts`, shared with the server (`web/` never imports `src/`). */
-export { parseInstantMs } from "../instant.ts";
+import { DATE_MAX_MS } from "../instant.ts";
+export { DATE_MAX_MS, parseInstantMs } from "../instant.ts";
 
 /** Production browser clocks: the wall and monotonic sources, read at call time. A seeded harness constructs `ServerClock` with its own pair instead, so one seed replays every age and stamp. */
 export const browserClocks = { wall: (): number => Date.now(), mono: (): number => performance.now() } as const;
@@ -30,6 +31,6 @@ export class ServerClock {
     const elapsed = monoMs - this.anchorMonoMs;
     if (!Number.isFinite(elapsed) || elapsed < 0) return wallMs;
     const anchored = this.anchorEpochMs + elapsed;
-    return Number.isFinite(anchored) && Math.abs(anchored) <= 8640000000000000 ? anchored : wallMs;
+    return Number.isFinite(anchored) && Math.abs(anchored) <= DATE_MAX_MS ? anchored : wallMs;
   }
 }

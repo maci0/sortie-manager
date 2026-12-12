@@ -16,6 +16,9 @@ const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})[Tt ](\d{2}):(\d{2}):(\d{2})(?:\.(\
 const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const isLeapYear = (y: number): boolean => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
 
+/** Largest absolute epoch-ms a `Date` can hold (±8.64e15); past it `new Date(v).toISOString()` throws RangeError. */
+export const DATE_MAX_MS = 8640000000000000;
+
 /** Days from 1970-01-01 for a civil date (Howard Hinnant's days_from_civil); exact across years 0000-9999, no Date mapping quirks. */
 function daysFromCivil(y0: number, mo: number, d: number): number {
   const y = mo <= 2 ? y0 - 1 : y0;

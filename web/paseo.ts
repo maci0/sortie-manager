@@ -21,9 +21,9 @@ export function mountPaseo(
 
   function connection(port: number | null, message = "") {
     const item = current();
-    const busy = !!item && paseoPending.has(item.id);
+    const busy = item !== undefined && paseoPending.has(item.id);
     const canStart = !busy && port === null && current()?.machine === "running";
-    const stopped = !!item && item.machine !== "running" && port === null && !busy;
+    const stopped = item !== undefined && item.machine !== "running" && port === null && !busy;
     $<HTMLInputElement>("paseo-port").disabled = !canStart;
     const connectBtn = $<HTMLButtonElement>("paseo-connect");
     connectBtn.disabled = !canStart;

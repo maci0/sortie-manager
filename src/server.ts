@@ -23,7 +23,7 @@ import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { redact, redactDeep } from "./redact.ts";
-import { drainStderr, GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
+import { drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { AgentTraces } from "./agent-telemetry.ts";
 import { logQuery, LogSearch } from "./log-search.ts";
 import { timelineItems } from "./timeline.ts";
@@ -1380,7 +1380,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
         return finish(json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500));
       };
-      // Boundary guard (error-review): every fetch path below must answer via a handler,
+      // Boundary guard: every fetch path below must answer via a handler,
       // never escape to Bun's stack-trace page (no security headers, internal paths, no log).
       const guarded = async (what: string, run: () => Promise<Response | undefined>): Promise<Response | undefined> => {
         try {
@@ -1787,7 +1787,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const onDesktopStall = (): void => {
             logLine("warn", "desktop socket stalled, ending stream", { ...ridField(), id: d.id }, undefined, ts);
             d.stopStdout?.();
-            try { vnc.stdin.end(); } catch { /* already closed */ }
+            endStdin(vnc);
             killGroup(vnc);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, "desktop reader stalled");
           };
@@ -1830,7 +1830,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // client side is gone and the script exits even if the VNC read never ends.
             // Without this the open pipe fd outlives the socket whenever this process
             // (not the kill in `close`) is what ends the stream.
-            try { vnc.stdin.end(); } catch { /* already closed */ }
+            endStdin(vnc);
             const last = lastLines(drained.text(), 1);
             logLine(code === 0 ? "info" : "warn", "desktop stream ended", { ...ridField(), id: d.id, kind: "desktop", exitCode: code, outcome: code === 0 ? "ok" : "error", stderr: tailChars(last, 500) || null }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(redact(last), CLOSE_REASON_MAX) || "desktop stream ended");
@@ -1946,7 +1946,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return proc.exitCode ?? -1;
         });
         void settledExited.then((code) => {
-          // The slot/metric bookkeeping sits in `finally` (error-review): a throw
+          // The slot/metric bookkeeping sits in `finally`: a throw
           // in the log or socket half must not skip the stream-slot release and
           // strand the counter at its cap for the server's life. The send arm
           // already handles its own throw; the outer catch reports the rest.
@@ -2083,7 +2083,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // when a grandchild holds them, and a reader left pending pins its stream.
           d.stopStdout?.();
           if (d.proc) {
-            try { d.proc.stdin.end(); } catch { /* already closed */ }
+            endStdin(d.proc);
             killGroup(d.proc);
           }
           return;

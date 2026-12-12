@@ -10,6 +10,7 @@
 import type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
 import { redact } from "./redact.ts";
 import { currentLogCapture, currentLogClock, currentRegistry, currentRequestId } from "./requestctx.ts";
+import { DATE_MAX_MS } from "./time.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now?: () => number): void {
@@ -27,7 +28,7 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
     // must not drop the line: read it as the null instant the log schema admits, the way
     // `web/time.ts` ServerClock falls back for an unnameable instant.
     const stamp = (now ?? currentLogClock() ?? (() => Date.now()))();
-    entry.ts = Number.isFinite(stamp) && Math.abs(stamp) <= 8640000000000000 ? new Date(stamp).toISOString() : null;
+    entry.ts = Number.isFinite(stamp) && Math.abs(stamp) <= DATE_MAX_MS ? new Date(stamp).toISOString() : null;
     entry.level = level;
     entry.msg = replaceLoneSurrogates(msg);
     for (const k of Object.keys(fields)) {

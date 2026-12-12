@@ -389,7 +389,7 @@ async function mountGraphics() {
           // browser's WebGL context quota, and an over-quota browser force-loses the oldest context —
           // which could be a real renderer's, not this probe's.
           probe?.getExtension("WEBGL_lose_context")?.loseContext();
-          return !!probe;
+          return probe !== null;
         } catch { return false; }
       })();
       if (!gpuCapable) return;
@@ -921,7 +921,7 @@ function insightsModule(): Promise<typeof import("./insights.ts")> {
 function renderDashboard() {
   const box = $("dashboard");
   const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
-  $("fleet-stats").hidden = !!scoped || !!selected;
+  $("fleet-stats").hidden = Boolean(scoped) || selected !== null;
   if (!selected) $("machine-title").textContent = view.value ? `${view.value} overview` : NO_PICK_TITLE;
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden || !view.value) stopWorkload();

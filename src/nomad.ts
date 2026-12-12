@@ -5,6 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, stat
 import { isAbsolute, join } from "node:path";
 import { createSecureContext } from "node:tls";
 import { bounded } from "./concurrency.ts";
+import { releaseReader } from "./spawn.ts";
 import { redact } from "./redact.ts";
 import { SESSION_ID } from "./session.ts";
 import { hasLoneSurrogate, truncateUtf8 } from "./text.ts";
@@ -218,7 +219,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
       await reader.cancel().catch(() => {});
       throw e;
     } finally {
-      try { reader.releaseLock(); } catch { /* already released */ }
+      releaseReader(reader);
     }
     return { data: data + decoder.decode(), truncated: false };
   }
