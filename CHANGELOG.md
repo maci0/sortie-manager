@@ -33,6 +33,8 @@ also change this file in the same commit (enforced by
 
 - Doctor reports and launch-copy failures now mask credential-shaped values (`src/sortie.ts` `cleanDoctorReport`/`cleanLaunchResult`, applied in `src/server.ts`): these two reachable stdout/stderr payloads were the last display paths returned unredacted while the `fromSortie` envelope, probe tails, logs and metrics labels already masked them (`src/redact.ts`). A `sortie doctor` check message or a launch failure naming a credential flag handed its value to the page verbatim; both now read `[redacted]` like every other remote tail. The desktop stream's close reason takes the same mask.
 - Document and API responses gain `Cross-Origin-Opener-Policy: same-origin` and a denying `Permissions-Policy` (camera/microphone/geolocation/payment) alongside the existing CSP/nosniff/frame headers (`securityHeaders` in `src/server.ts`): the page never uses those features or an opener link, so the grants are removed without behavior change.
+- Metrics HELP text folds to NFC and blank short names fall back to the full name (`src/metrics.ts`, `web/app.ts`): HELP strings spelled NFD previously rode to Prometheus un-folded while labels already folded, and a machine whose short name is blank (or folds to blank) showed an empty fleet label instead of its id. Same values, unfolded spellings only.
+- `SECURITY.md` redaction claim and threat-model T9/§4/§5 now match the shipped doctor/launch/`fromSortie`-success redaction above (they still named those payloads unredacted after the fix landed). Display-only; no behavior change.
 
 ### Breaking changes
 

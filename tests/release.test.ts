@@ -33,6 +33,29 @@ test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });
 
+// Redaction scope is a consumer-visible security claim restated in SECURITY.md
+// and the threat model; both drifted once (naming doctor reports, launch-copy
+// results and fromSortie successes unredacted after cleanDoctorReport/
+// cleanLaunchResult/redactDeep shipped). Pin the claim to the code paths so a
+// future unredacted display path fails here instead of in a prose-only pass.
+test("redaction claims in SECURITY.md and threat model match the shipped paths", () => {
+  const security = read("SECURITY.md");
+  const threat = read("docs/THREAT_MODEL.md");
+  for (const doc of [security, threat]) {
+    expect(doc).not.toContain("launch-copy results (`POST /api/launch` returns");
+    expect(doc).not.toContain("stdout passthrough payloads (session/meta data, not error strings)");
+    expect(doc).not.toContain("Not redacted: launch-copy");
+  }
+  expect(security).toContain("`redactDeep`");
+  expect(threat).toContain("cleanDoctorReport");
+  expect(threat).toContain("cleanLaunchResult");
+  // Code side: the three paths must stay wired or the prose above lies.
+  expect(read("src/server.ts")).toContain("redactDeep(cleanDoctorReport(");
+  expect(read("src/server.ts")).toContain("redactDeep(r.data)");
+  expect(read("src/copies.ts")).toContain("redactDeep(r.data)");
+  expect(read("src/sortie.ts")).toContain("export function cleanLaunchResult");
+});
+
 // The heading guard above only proves a matching heading exists somewhere; it
 // passes while the version is still "[Unreleased]" with the release cut from
 // the manifest alone (0.4.0 shipped exactly that way: manifest and heading

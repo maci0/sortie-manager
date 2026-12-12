@@ -102,13 +102,12 @@ moving to a current release. There is no backport promise.
   quoted values, URL passwords and `curl -u` passwords included) are
   redacted from displayed probe/component lines, probe/component/journal/scrape/
   kill error tails, the `sortieJSON` error envelope (`fromSortie`),
-  structured log string fields and error messages/stacks, and fleet
-  metrics label values and HELP text (`src/redact.ts` `redact`,
-  applied in `src/server.ts`, `src/log.ts`, `src/metrics.ts`).
-  Not redacted: launch-copy results (`POST /api/launch`), the doctor
-  report parsed from `sortie doctor` stdout (`src/server.ts`),
-  telemetry top-process `comm` (`src/stats.ts`, 15-char kernel name,
-  low risk), reachable `sortieJSON` stdout passthrough payloads
-  (session/meta data, not error strings), and terminal output
+  structured log string fields and error messages/stacks, fleet
+  metrics label values and HELP text, doctor reports, launch-copy
+  results and `fromSortie` success payloads (`src/redact.ts` `redact`/
+  `redactDeep`, applied in `src/server.ts`, `src/copies.ts`,
+  `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`).
+  Not redacted: telemetry top-process `comm` (`src/stats.ts`,
+  15-char kernel name, low risk), and terminal output
   including git `show` — the deliberate exception (T9). Redaction is
   shape-based, not a guarantee against an unlisted spelling.
