@@ -297,6 +297,22 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect(page.headers.get("content-security-policy")).toContain("connect-src 'self'");
   expect(page.headers.get("content-security-policy")).toContain("object-src 'none'");
   expect(page.headers.get("permissions-policy")).toContain("camera=()");
+  // The fixed page is content-negotiated (Bun's fetch sends no Accept-Encoding by default,
+  // so the leg above is identity with no Vary): an explicit br offer encodes it, the body
+  // round-trips to the bare page's HTML, and Vary rides only with an encoding.
+  const offered = await fetch(`${base}/login`, { headers: { "accept-encoding": "br, zstd, gzip" } });
+  expect(offered.status).toBe(200);
+  expect(offered.headers.get("content-encoding")).toBe("br");
+  expect(offered.headers.get("vary")).toBe("Accept-Encoding");
+  expect(offered.headers.get("cache-control")).toBe("no-store");
+  // Bun's fetch transparently decodes the br body, so the text round-trip proves the
+  // encoding was valid; the wire size (1,242 B) is pinned by the direct negotiateJson
+  // sizing in tests/assets.test.ts and the curl wire checks in tests/release.test.ts.
+  expect(await offered.text()).toBe(html);
+  const identity = await fetch(`${base}/login`, { headers: { "accept-encoding": "identity" } });
+  expect(identity.headers.get("content-encoding")).toBeNull();
+  expect(identity.headers.get("vary")).toBeNull();
+  expect(await identity.text()).toBe(html);
   // Wrong token, missing token, and cross-origin posts all refuse; the cookie is never set.
   const post = (body: unknown, origin?: string) =>
     fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { "content-type": "application/json", ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });

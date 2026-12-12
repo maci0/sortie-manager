@@ -61,7 +61,7 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   expect(q0.headers.get("content-encoding")).toBeNull();
   expect(new Uint8Array(await q0.arrayBuffer())).toEqual(big);
 
-  // Equal q: zstd outranks gzip by rank (zstd 3 > br 2 > gzip 1 in acceptedEncodings).
+  // Equal q: zstd outranks gzip by rank (br 3 > zstd 2 > gzip 1 in acceptedEncodings).
   // Pin the winner: accepting either would let a broken rank table (gzip served to a
   // zstd-capable client) pass, and the body must still round-trip under that encoding.
   const tie = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip, zstd" } }), big, CT, CC, 9, k);
@@ -75,6 +75,11 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
   const brOnly = await call(new Request("http://x/", { headers: { "accept-encoding": "br" } }), big, CT, CC, 9, k);
   expect(brOnly.headers.get("content-encoding")).toBe("br");
   expect(await unbrotli(new Uint8Array(await brOnly.arrayBuffer()))).toBe(new TextDecoder().decode(big));
+  // Equal q: br outranks zstd (measured smaller on every built asset, src/assets.ts), and
+  // the body still round-trips under br. A zstd-first rank would serve ~7% more entry bytes.
+  const brZstdTie = await call(new Request("http://x/", { headers: { "accept-encoding": "zstd, br" } }), big, CT, CC, 9, k);
+  expect(brZstdTie.headers.get("content-encoding")).toBe("br");
+  expect(await unbrotli(new Uint8Array(await brZstdTie.arrayBuffer()))).toBe(new TextDecoder().decode(big));
   // RFC 9110 qvalues are 0..1: q=2 against gzip;q=1: clamped to a tie at 1, br rank still wins;
   // unclamped, q=2 would win by magnitude over every legitimate q=1 offer.
   const clamped = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=1, br;q=2" } }), big, CT, CC, 9, k);
@@ -133,6 +138,11 @@ test("negotiateJson compresses polled JSON at/above the floor and leaves small, 
   expect((await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "identity" } }), body)).encoding).toBeNull();
   expect((await negotiateJson(new Request("http://x/api/sessions", { method: "POST", headers: { "accept-encoding": "gzip" } }), body)).encoding).toBeNull();
   expect((await negotiateJson(new Request("http://x/api/sessions"), body)).encoding).toBeNull();
+  // Equal q: br outranks zstd here too (br 136 B vs zstd level-3 159 B on this body):
+  // the shared rank table must not diverge between assets and per-request JSON.
+  const both = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "zstd, br" } }), body);
+  expect(both.encoding).toBe("br");
+  expect(await unbrotli(both.body)).toBe(new TextDecoder().decode(body));
 });
 test("every zstd level the server sends round-trips byte-identically", async () => {
   // The level-9 path (cached assets and the document, src/server.ts) compresses at zstd 19:

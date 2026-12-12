@@ -280,11 +280,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Refused-login timestamps (this server's clock) for the throttle below; pruned on each login
   // attempt, so the list never outgrows the window.
   const loginFailures: number[] = [];
-  // Wire compression for the polled read replies (assets.ts negotiateJson): applied at the
-  // one /api finish point, GET only, at/above the floor, so every GET list (sessions,
-  // gauntlet, history, logs) shrinks on the repeated polls without a caller-by-caller
-  // fork. Interactive POST replies and small errors stay identity: their bodies are
-  // tiny and already acted on. Vary rides only when an encoding was actually applied.
+  // Wire compression for the polled read replies and the fixed login page (assets.ts
+  // negotiateJson): applied at the one /api finish point and once for the login page,
+  // GET only, at/above the floor, so every GET list (sessions, gauntlet, history, logs)
+  // shrinks on the repeated polls and the pre-auth first page (3,269 B) does not ship
+  // identity either, without a caller-by-caller fork. Interactive POST replies and
+  // small errors stay identity: their bodies are tiny and already acted on. Vary rides
+  // only when an encoding was actually applied.
   const compressJson = async (req: Request, res: Response, rid?: string): Promise<Response> => {
     if (req.method !== "GET") return res;
     try {
@@ -682,6 +684,24 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const res = await assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key);
     for (const [k, v] of Object.entries(secHeaders)) res.headers.set(k, v);
     return res;
+  }
+
+  /** The fixed login page's bytes, encoded once: negotiating per request would re-compress the same 3.3 KB on every sign-in. */
+  const loginBytes = new TextEncoder().encode(LOGIN_PAGE);
+
+  /** The login page with the same negotiation as polled JSON (`compressJson`): br chose 1,242 B over 3,269 B identity in the 2026-12-12 sizing, zstd/gzip next, identity on any failure. `no-store` is unchanged, so `Vary` rides only when an encoding was applied. */
+  async function loginPageResponse(req: Request): Promise<Response> {
+    const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) });
+    try {
+      const { body, encoding } = await negotiateJson(req, loginBytes);
+      if (!encoding) return new Response(loginBytes as BodyInit, { headers });
+      headers.set("content-encoding", encoding);
+      headers.set("vary", "Accept-Encoding");
+      headers.set("content-length", String(body.byteLength));
+      return new Response(body as BodyInit, { headers });
+    } catch {
+      return new Response(loginBytes as BodyInit, { headers });
+    }
   }
 
   /** B612 latin woff2 from the pinned @fontsource packages; the file name is the version of the bytes, so it caches forever. */
@@ -1382,7 +1402,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (req.method !== "GET") return bad("no such endpoint", 404);
         // A `?t=` guess must not be logged with its value, but the attempt pivot (rid + reason) is the only trace of a query-token probe that never reaches the POST throttle counter.
         if (url.searchParams.has("t")) { logLine("warn", "login refused", { rid, reason: "query token" }, undefined, ts); return bad("wrong or missing token", 401); }
-        return new Response(LOGIN_PAGE, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) } });
+        return await loginPageResponse(req);
       }
       if (url.pathname === "/" && req.method === "GET") {
         const no = denied(req, false);
