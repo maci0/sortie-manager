@@ -8,9 +8,6 @@ import { errnoCode } from "./errno.ts";
 import { bounded } from "./concurrency.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
-/** Re-export for existing profiles.ts importers; definition in leaf errno.ts. */
-export { errnoCode } from "./errno.ts";
-
 /** Profile name shape: 1 to 40 lowercase letters, digits and hyphens, starting with a letter or digit. */
 export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Windows reserves these device names (with any extension) as files on every directory. */

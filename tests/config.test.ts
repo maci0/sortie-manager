@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { childEnv, ConfigError, loadConfig, monoClock, sessionEnv, wallClock } from "../src/config.ts";
+import { childEnv, ConfigError, loadConfig, sessionEnv } from "../src/config.ts";
+import { monoClock, wallClock } from "../src/clock.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
   const env = sessionEnv({
@@ -217,7 +218,7 @@ test("loadConfig rejects sortie '.' and '..' and NUL-bearing paths", () => {
 });
 
 test("wallClock and monoClock return the injected clock verbatim, else wall and monotonic defaults", () => {
-  const base = { port: 7777, sortie: "sortie", intervalS: 2, profilesDir: "/tmp/profiles" };
+  const base = { port: 7777, sortie: "sortie", intervalS: 2, profilesDir: "/tmp/profiles", now: undefined };
   const injected = () => 1_234_567;
   expect(wallClock({ ...base, now: injected })).toBe(injected);
   expect(monoClock({ ...base, now: injected })).toBe(injected);

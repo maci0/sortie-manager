@@ -7,7 +7,8 @@ import { join, resolve } from "node:path";
 import { runInRequest } from "../src/requestctx.ts";
 import { loadConfig } from "../src/config.ts";
 import { startServer } from "../src/server.ts";
-import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile, type CustomProfile } from "../src/profiles.ts";
+import { deleteProfile, listProfiles, ProfileError, saveProfile, type CustomProfile } from "../src/profiles.ts";
+import { errnoCode } from "../src/errno.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 // Resolve tmpdir: a relative TMPDIR otherwise lands beside the checkout (cwd-relative).

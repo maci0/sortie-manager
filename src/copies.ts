@@ -2,7 +2,8 @@
  * Launch copies: one validated launch argv run N times without a terminal, a few at a time.
  * Each copy is its own `sortie -o json ... --detach`, so one failure never stops the others.
  */
-import { monoClock, wallClock, type Config } from "./config.ts";
+import { monoClock, wallClock } from "./clock.ts";
+import type { Config } from "./config.ts";
 import { LaunchError } from "./launch.ts";
 import { errFields, logLine, type LogField } from "./log.ts";
 import { currentRequestId } from "./requestctx.ts";

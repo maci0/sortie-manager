@@ -81,16 +81,6 @@ export type Config = {
 
 export class ConfigError extends Error {}
 
-/** The injected clock's instant source, else the real wall clock. `monoClock` must never stamp a log line: its default counts ms since process start, not an instant `Date` can stamp. */
-export function wallClock(cfg: Config): () => number {
-  return cfg.now ?? (() => Date.now());
-}
-
-/** The injected clock, else monotonic: the elapsed-time read behind durations and `Registry` uptime. */
-export function monoClock(cfg: Config): () => number {
-  return cfg.now ?? (() => performance.now());
-}
-
 /** Values arrive from the shell or a `.env` file, where padding is common: trim once here so every key treats it the same way. */
 function trimmed(raw: string | undefined): string | undefined {
   const v = raw?.trim();

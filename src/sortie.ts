@@ -1,4 +1,5 @@
-import { childEnv, monoClock, wallClock, type Config } from "./config.ts";
+import { monoClock, wallClock } from "./clock.ts";
+import { childEnv, type Config } from "./config.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { logLine, type LogField } from "./log.ts";
 import { currentRegistry, currentRequestId } from "./requestctx.ts";

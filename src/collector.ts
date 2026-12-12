@@ -5,7 +5,8 @@ import { defined } from "../defined.ts";
  * `src/server.ts` owns the WebSocket that feeds it; this module owns the stream lifecycle.
  */
 import type { Subprocess } from "bun";
-import { childEnv, wallClock, type Config } from "./config.ts";
+import { wallClock } from "./clock.ts";
+import { childEnv, type Config } from "./config.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
