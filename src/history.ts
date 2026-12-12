@@ -182,6 +182,10 @@ export class MetricHistory {
     }
     state.active = active;
 
+    // `now` is the wall clock (`ts()` in server.ts): the stamp must persist across restarts
+    // and read back against later wall clocks, so a monotonic reading cannot be stored here.
+    // A step back therefore reuses an earlier bucket; the ON CONFLICT guard below keeps a
+    // valued row from being overwritten by the stepped-back sample.
     const at = Math.floor(now / SAMPLE_MS) * SAMPLE_MS;
     this.db.transaction(() => {
       const saved = this.db.query(`INSERT INTO history_host VALUES (?,?,?,?,?,?,?,?,?,?,?)
@@ -219,7 +223,12 @@ export class MetricHistory {
     const { ids, range, workload, alerts } = query;
     const since = now - range;
     const step = Math.max(SAMPLE_MS, range / 120);
-    const start = Math.floor(since / step) * step;
+    // Anchor the grid at `since`, not at the host epoch: an epoch-aligned `start` can run
+    // almost a whole step past `since` (same-time-yesterday splits across a fall-back, or a
+    // mid-step wall-clock step back), leaving the first bucket empty while `since` itself is
+    // already outside it; `buckets` is then up to one short of the range. Anchoring also
+    // keeps a stepped clock's rows from landing one bucket past the end below.
+    const start = since;
     const columns = workload ? Object.values(WORK_FIELDS) : Object.values(HOST_FIELDS);
     if (!columns.includes(query.field)) throw new Error("invalid history metric");
     const slots = ids.map(() => "?").join(",");

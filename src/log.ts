@@ -26,7 +26,11 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
     // entries array plus a mapped array per call, and `entry[k] = …` on a plain object
     // would let a `__proto__` key swallow the value instead of logging it as data.
     const entry: Record<string, LogField> = Object.create(null);
-    entry.ts = new Date(now()).toISOString();
+    // An out-of-range injected/default reading (`Date` throws RangeError past ±8.64e15)
+    // must not drop the line: read it as the null instant the log schema admits, the way
+    // `web/time.ts` ServerClock falls back for an unnameable instant.
+    const stamp = now();
+    entry.ts = Number.isFinite(stamp) && Math.abs(stamp) <= 8640000000000000 ? new Date(stamp).toISOString() : null;
     entry.level = level;
     entry.msg = replaceLoneSurrogates(msg);
     for (const k of Object.keys(fields)) {

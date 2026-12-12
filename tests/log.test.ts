@@ -56,6 +56,13 @@ test("logLine stamps an injected instant verbatim, so a fixed clock replays byte
   const live: string[] = [];
   logLine("info", "ready", {}, (l) => live.push(l));
   expect(String((JSON.parse(live[0] ?? "{}") as Record<string, unknown>).ts)).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  // An unnameable instant (past the last `Date`, or non-finite) reads as no instant, not a dropped line.
+  const odd: string[] = [];
+  logLine("info", "x", {}, (l) => odd.push(l), () => Infinity);
+  logLine("info", "y", {}, (l) => odd.push(l), () => 8640000000000001);
+  expect(odd).toHaveLength(2);
+  expect((JSON.parse(odd[0] ?? "{}") as Record<string, unknown>).ts).toBeNull();
+  expect((JSON.parse(odd[1] ?? "{}") as Record<string, unknown>).ts).toBeNull();
 });
 
 test("errFields keeps message and stack for errors, stringifies the rest", () => {

@@ -83,6 +83,32 @@ test("history backup() snapshots a restorable copy and refuses to clobber", () =
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("history grid anchors at the range start, so a stepped clock cannot push a bucket past the end", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-step-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));
+  const store = new MetricHistory(cfg, () => {});
+  try {
+    const m = metrics();
+    // Fall-back 01:30 EDT and 01:30 EST are one hour apart in epoch ms: distinct buckets.
+    const first = Date.parse("2026-11-01T05:30:00Z");
+    const second = Date.parse("2026-11-01T06:30:00Z");
+    store.sample(a, first, { ...m, cpuPct: 40 });
+    store.sample(a, second, { ...m, cpuPct: 80 });
+    // A wall-clock step back writes an earlier stamp; it must land inside the grid.
+    store.sample(a, second - 2 * 3600000, { ...m, cpuPct: 99 });
+    const result = store.read(query({ range: "24h" }), second + 1000);
+    expect(result.start).toBe(second + 1000 - 86400000);
+    expect(result.buckets).toBe(121);
+    expect(result.points.map((p) => [p.bucket, p.value])).toEqual([
+      [109, 99],
+      [114, 40],
+      [119, 80],
+    ]);
+    const stepped = store.read(query({ range: "24h" }), second - 2 * 3600000 + 1000);
+    expect(stepped.points.every((p) => p.bucket >= 0 && p.bucket < stepped.buckets)).toBe(true);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("alert destinations receive deduplicated incidents and recover on fresh samples", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-alerts-"));
   const logged: HistoryResult["events"][number]["kind"][] = [];
