@@ -453,6 +453,52 @@ test("a df mount point containing a space is kept whole", () => {
   expect(s.fs.some((f) => f.mount === "/mnt/my disk")).toBe(true);
 });
 
+test("df rows wrapped onto two lines (BSD/macOS long device names) fold whole; the mount is never dropped", () => {
+  const wrapped = (hdr: string, rows: string) =>
+    `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 0 0 0 1000 0 0 0 0\n@@meminfo\nMemTotal: 1000 kB\n@@df\n${hdr}\n${rows}@@end\n`;
+  const one = (hdr: string, rows: string) => defined(parseSample(defined(splitFrames(wrapped(hdr, rows)).frames[0]), null, null)).fs;
+  // No-type wrapped row, then a normal row: both read; the wrapped mount leads.
+  expect(one("Filesystem 1024-blocks Used Available Capacity Mounted on",
+    "/dev/disk3s5s1\n265591976 15172676 250402916 6% /\n/dev/vdc 1000 500 500 50% /data\n"))
+    .toEqual([{ mount: "/", type: "", sizeKiB: 265591976, usedKiB: 15172676 }, { mount: "/data", type: "", sizeKiB: 1000, usedKiB: 500 }]);
+  // Wrapped row under `-T`: the type column survives the fold.
+  expect(one("Filesystem Type 1024-blocks Used Available Capacity Mounted on", "/dev/disk3s5s1\next4 1000 500 500 50% /\n"))
+    .toEqual([{ mount: "/", type: "ext4", sizeKiB: 1000, usedKiB: 500 }]);
+  // A wrapped pseudo-filesystem still drops by its folded device name.
+  expect(one("Filesystem 1024-blocks Used Available Capacity Mounted on", "tmpfs\n1000 500 500 50% /run\n/dev/vdc 2000 100 1900 5% /data\n"))
+    .toEqual([{ mount: "/data", type: "", sizeKiB: 2000, usedKiB: 100 }]);
+  // A lone trailing device token fabricates no row.
+  expect(one("Filesystem 1024-blocks Used Available Capacity Mounted on", "/dev/vdc 2000 100 1900 5% /data\n/dev/lonely\n"))
+    .toEqual([{ mount: "/data", type: "", sizeKiB: 2000, usedKiB: 100 }]);
+});
+
+test("collector df leg requires a data row before accepting a fallback (header-only -T leg never suppresses the table)", async () => {
+  // A df that accepts `-T` but prints only its header (per-mount errors
+  // swallowed) must not suppress the `-kP`/plain fallbacks the way the old
+  // `||` chain did; a partial-then-fail leg likewise never stacks tables.
+  // The leg text is extracted from collectorScript and run under POSIX sh
+  // against a stub df on PATH, so the pin covers the shipped string, not a copy.
+  const script = collectorScript(1, true);
+  const at = script.indexOf("echo @@df;");
+  const marker = "printf '%s\\n' \"$_df\";";
+  const leg = script.slice(at, script.indexOf(marker) + marker.length);
+  expect(leg).toContain("df -kPT");
+  expect(leg).toContain("df -k /");
+  const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(tmpdir(), "dfstub-"));
+  writeFileSync(join(dir, "df"), '#!/bin/sh\ncase "$*" in\n  *"-kPT"*) printf \'Filesystem Type 1024-blocks Used Available Capacity Mounted on\\n\'; exit 0 ;;\n  *"-kP"*) exit 1 ;;\n  *) printf \'Filesystem 1024-blocks Used Available Capacity Mounted on\\n/dev/vdc 1000 500 500 50%% /\\n\' ;;\nesac\n');
+  chmodSync(join(dir, "df"), 0o755);
+  const proc = Bun.spawn(["sh", "-c", leg], { stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  const out = await new Response(proc.stdout).text();
+  expect(await proc.exited).toBe(0);
+  expect(out).toContain("@@df");
+  expect(out).toContain("/dev/vdc 1000 500 500 50% /");
+  // Exactly one table: the header-only leg's header never reaches the wire.
+  expect(out.match(/Filesystem/g)?.length).toBe(1);
+});
+
 test("df without a type column (BSD/BusyBox fallback) still parses, pseudo filesystems dropped", () => {
   const noType = first
     .replace("Filesystem     Type  1024-blocks", "Filesystem 1024-blocks")

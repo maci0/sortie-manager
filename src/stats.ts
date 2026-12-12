@@ -59,7 +59,16 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
   // `-T` (print the type) is GNU-only: BSD/BusyBox df reject it and print
   // nothing, so fall back to plain `df -k` (no type column; the parser
   // below detects the missing column from the shifted numeric fields).
-  const df = (path: "" | "/") => `echo @@df; df -kPT ${path} 2>/dev/null || df -kP ${path} 2>/dev/null || df -k ${path} 2>/dev/null;`;
+  // Each leg's output is captured and required to hold a data row (a second
+  // line; command substitution strips trailing newlines, so a header-only
+  // capture has none) rather than trusting its exit status alone (the PSLIST
+  // pattern in probes.ts): a df that accepts the flags but errors per-mount
+  // can exit 0 with only its header — or print a partial table then fail —
+  // and `||` alone would either suppress every fallback (header-only table,
+  // filesystems read as `[]`) or, where the failed leg still printed rows,
+  // stack the next leg's whole table under the first. The last leg prints
+  // whatever it produced (header-only included): it is the best answer left.
+  const df = (path: "" | "/") => `echo @@df; _nl=$(printf '\\nx'); _nl=\${_nl%x}; _df=$(df -kPT ${path} 2>/dev/null); case "$_df" in *"$_nl"*) ;; *) _df=$(df -kP ${path} 2>/dev/null); case "$_df" in *"$_nl"*) ;; *) _df=$(df -k ${path} 2>/dev/null);; esac;; esac; printf '%s\\n' "$_df";`;
   // Plain `timeout 1`: coreutils `-s KILL` is absent from BusyBox timeout
   // (Alpine/BusyBox: first signal is TERM by `-s`, and a wedged nvidia-smi
   // ignoring TERM would hang the collector sample — but `gpu=1` is only set
@@ -422,7 +431,27 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     sample.tcpRetrans = Number.isSafeInteger(v) && v >= 0 ? v : null;
   }
   const seen = new Set<string>();
+  // BSD/macOS (and long-device GNU) `df` wraps a device name too long for its
+  // column onto its own line, numbers on the next: a lone single-token line is
+  // the first half of such a row, never a filesystem of its own — hold it as a
+  // prefix for the next line so the row reads whole instead of dropping the
+  // mount (and its disk alert) entirely. A lone token with no following line
+  // (end of output) is simply never emitted, and a folded row must still pass
+  // every field check below, so no fabricated row can result.
+  const dfRows: string[] = [];
+  let heldDev = "";
   for (const line of (s.get("df") ?? []).slice(1)) {
+    const trimmed = line.trim();
+    if (trimmed && !/\s/.test(trimmed)) {
+      heldDev = trimmed;
+    } else if (heldDev) {
+      dfRows.push(`${heldDev} ${trimmed}`);
+      heldDev = "";
+    } else {
+      dfRows.push(line);
+    }
+  }
+  for (const line of dfRows) {
     const f = line.trim().split(/\s+/);
     // With `-T` the row is dev type size used avail cap mount; without it (BSD/BusyBox
     // fallback) type is absent and the mount starts one field earlier. The capacity
