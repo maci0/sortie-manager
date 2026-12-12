@@ -109,6 +109,11 @@ function privateDatabase(path: string): Database {
 
 const percent = (used: number | null, total: number | null) =>
   used !== null && total !== null && total > 0 ? Math.max(0, Math.min(100, (used / total) * 100)) : null;
+// A non-finite reading is missing telemetry, never a stored value: SQLite binds
+// NaN as NULL but Infinity as an infinite REAL, which then reads back into
+// JSON/alert math as a non-finite point. `sample()` takes remote-derived
+// metrics, so every number it stores passes here first.
+const finiteOrNull = (v: number | null): number | null => (v !== null && Number.isFinite(v) ? v : null);
 // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
 const stripControls = (value: string) => value.replace(/[\x00-\x1f\x7f]/g, "");
 // Clean lone surrogates before folding, like the stored side (`label()` cuts via
@@ -176,8 +181,8 @@ export class MetricHistory {
         WHERE history_host.cpu IS NULL AND excluded.cpu IS NOT NULL`);
     this.deleteWorkload = this.db.query("DELETE FROM history_workload WHERE session = ? AND at = ?");
     this.insertWorkload = this.db.query(`INSERT INTO history_workload VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET
-          cpu = cpu + excluded.cpu,
-          memory = CASE WHEN memory IS NULL OR excluded.memory IS NULL THEN NULL ELSE memory + excluded.memory END`);
+          cpu = CASE WHEN cpu + excluded.cpu IS NOT NULL AND ABS(cpu + excluded.cpu) < 1e308 THEN cpu + excluded.cpu ELSE cpu END,
+          memory = CASE WHEN memory IS NULL OR excluded.memory IS NULL THEN NULL WHEN ABS(memory + excluded.memory) < 1e308 THEN memory + excluded.memory ELSE memory END`);
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
   }
@@ -276,15 +281,21 @@ export class MetricHistory {
     const at = Math.floor(now / SAMPLE_MS) * SAMPLE_MS;
     this.db.transaction(() => {
       const saved = this.insertHost.run(
-        session, at, m.cpuPct, percent(m.memUsedKiB, m.memTotalKiB), m.diskReadBps, m.diskWriteBps,
-        m.netRxBps, m.netTxBps, m.gpuPct, percent(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB), m.gpuTemperatureC,
+        session, at, finiteOrNull(m.cpuPct), percent(m.memUsedKiB, m.memTotalKiB), finiteOrNull(m.diskReadBps), finiteOrNull(m.diskWriteBps),
+        finiteOrNull(m.netRxBps), finiteOrNull(m.netTxBps), finiteOrNull(m.gpuPct), percent(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB), finiteOrNull(m.gpuTemperatureC),
       );
       if (!saved.changes) return;
       this.deleteWorkload.run(session, at);
       for (const p of m.top) {
         const name = label(p.comm);
         if (!name) continue;
-        this.insertWorkload.run(session, at, name, p.cpu, p.mem);
+        // `history_workload.cpu` is NOT NULL: a non-finite workload cpu is a
+        // missing reading, so the row is skipped whole instead of throwing
+        // the sample's transaction (NaN binds as NULL and failed the
+        // constraint; the server's try/catch then dropped every sample).
+        const cpu = finiteOrNull(p.cpu);
+        if (cpu === null) continue;
+        this.insertWorkload.run(session, at, name, cpu, finiteOrNull(p.mem));
       }
     })();
     this.prune(now);
