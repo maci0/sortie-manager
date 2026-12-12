@@ -31,6 +31,7 @@ h1 span { color: #a8b3a6; font-weight: 400; }
 /* Visible focus on the only stop a failed sign-in offers: Retry (WCAG 2.4.7). */
 a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 2px; }
 @media (forced-colors: active) { a:focus-visible, button:focus-visible { outline: 2px solid Highlight; } }
+@media (pointer: coarse) { button { min-height: 2.75rem; min-width: 2.75rem; } }
 </style>
 </head>
 <body>

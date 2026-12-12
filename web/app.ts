@@ -703,7 +703,7 @@ function fleetRow(i: Item): HTMLLIElement {
     else syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
-  b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}`);
+  b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.id === selected ? ", currently selected" : ""}`);
   b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
   b.dataset.id = i.id;
   b.dataset.focusKey = `pick:${i.id}`;
@@ -784,7 +784,13 @@ function renderFleet() {
   if (restore) (focusIsCheckbox ? restore.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]') : restore)?.focus();
   else if (focusGroup !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focusGroup)?.focus();
   syncBulk();
-  if (document.activeElement === $("fleet-filter")) $("fleet-live").textContent = shown.length === items.length ? `${items.length} machine${items.length === 1 ? "" : "s"} shown` : `Showing ${shown.length} of ${items.length} machines`;
+  // Announce only when the count changed (polls rebuild every 2 s; re-setting identical text
+  // would re-announce the same count forever) and only while the filter holds focus.
+  if (document.activeElement === $("fleet-filter")) {
+    const countText = shown.length === items.length ? `${items.length} machine${items.length === 1 ? "" : "s"} shown` : `Showing ${shown.length} of ${items.length} machines`;
+    const live = $("fleet-live");
+    if (live.textContent !== countText) live.textContent = countText;
+  }
   drawTopology();
   renderDashboard();
 }

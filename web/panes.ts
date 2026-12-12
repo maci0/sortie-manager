@@ -21,6 +21,9 @@ export function mountPanes(): void {
     const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": `${name} panel resize`,
       "aria-orientation": side ? "vertical" : "horizontal", "aria-controls": target.id,
       title: "Drag or use arrow keys to resize. Double-click or press Home to reset." });
+    // Window splitter pattern (WCAG 4.1.2): announce keys in the label, not only in a
+    // hover title a keyboard/SR user never reaches; aria-valuenow/text below carry the value.
+    grip.setAttribute("aria-label", `${name} panel resize. Arrow keys resize, Home resets, End maximizes.`);
     const axis = side ? "width" : "height";
     const template = side ? "--columns" : "--rows";
     const coordinate = side ? "clientX" : "clientY";

@@ -335,3 +335,23 @@ test("a11y round 7: preset import button, wall inert, separator name, paseo hint
   // Disclosure summaries meet the 24px target floor (WCAG 2.2 SC 2.5.8).
   expect(css).toContain("summary { cursor: pointer; min-height: 1.5rem;");
 });
+
+test("a11y round 8: dock initial state, coarse targets, text resize, splitter keys, selected name", () => {
+  // Dock starts closed: aria-expanded and label match the pane it first opens (WCAG 4.1.2).
+  expect(html).toContain('id="dock-toggle" aria-expanded="false" aria-controls="panes">Show terminals');
+  // Coarse pointers get 44px targets at any viewport, not only narrow ones (WCAG 2.5.8/2.5.5).
+  expect(css).toContain("@media (pointer: coarse)");
+  expect(css).toContain(".fleet input[type=\"checkbox\"] { min-width: 2.75rem; min-height: 2.75rem; }");
+  expect(LOGIN_PAGE).toContain("@media (pointer: coarse)");
+  // Text-resize: fixed heights become minimums and clipped one-liners wrap (WCAG 1.4.4/1.4.12).
+  expect(css).toContain(".fleet-list .row { display: flex; align-items: center; min-height: var(--row);");
+  expect(css).toContain("position: relative; min-height: 4.75rem;");
+  expect(css).not.toContain("position: relative; height: 4.75rem;");
+  // Links are not color-alone (WCAG 1.4.1).
+  expect(css).toContain("a { text-decoration: underline;");
+  // Splitter grips name their keys in the accessible name, not only in a hover title.
+  expect(panes).toContain("Arrow keys resize, Home resets, End maximizes.");
+  // Selected fleet card and filter-count announcement (WCAG 4.1.2/4.1.3).
+  expect(app).toContain("currently selected");
+  expect(app).toContain("live.textContent !== countText");
+});
