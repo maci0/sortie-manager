@@ -62,10 +62,7 @@ release line is supported (`SECURITY.md`); there is no backport promise.
 2. Run `make verify` (the tagged-HEAD guards in `tests/release.test.ts`
    assert `[Unreleased]` is empty and the `vX.Y.Z` tag matches the
    manifest, so cut the tag only after this passes).
-3. Tag the bump commit `vX.Y.Z`. Never move or reuse a published tag, and
-   never cut `v0.4.0` on a tree whose `[Unreleased]` breaks are still
-   parked above the `[0.4.0]` heading: the entries ship only under the
-   next bump (see the note at the top of `CHANGELOG.md`).
+3. Tag the bump commit `vX.Y.Z`. Never move or reuse a published tag.
 
 Layout, security rules and invariants: [AGENTS.md](AGENTS.md). Runtime
 configuration: [README.md](README.md#configuration). Release history:

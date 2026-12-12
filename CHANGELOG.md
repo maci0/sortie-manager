@@ -12,15 +12,12 @@ a new version heading at release time, and bump `package.json` in the same
 commit so the manifest, the tag, and this file cannot drift.
 `package.json` `version` is the single source: `SECURITY.md` and
 `docs/THREAT_MODEL.md` name it in prose and must be updated in that same
-release commit (a test fails when they drift). Entries parked here are not
-in any released version: the [0.4.0] heading below names the manifest
-version at the time it was written, and the changes since that
-reconciliation (including the fixes below) ship only under the next
-version bump — tag `v0.4.0` must not be
-cut on this tree without moving these entries under that new heading.
-Every commit since that reconciliation that changes `src/` or `web/` must
-also change this file in the same commit (enforced by
+release commit (a test fails when they drift). Every commit that changes
+`src/` or `web/` must also change this file in the same commit (enforced by
 `tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
+
+## [0.5.0] - 2026-12-12
+
 - [Internal] Module-boundary pass: request context leaves the log sink (`src/requestctx.ts`, structural `SortieCounter`, so `log.ts` no longer imports `registry.ts`), capped concurrency leaves process spawning (`src/concurrency.ts` `bounded()`), and desktop socket delivery plus login-page bytes leave the entry file (`src/desktopws.ts` `wsDesktopSend`, `src/loginpage.ts` `LOGIN_PAGE`); `src/server.ts` keeps auth, routing and wiring only. No behavior change.
 - [Internal] Minimalism pass: one shared Prometheus label escaper (`src/promlabel.ts`) for the self-metrics and fleet-page writers, and `age()` computes `since()` once.
 - [Internal] Documentation audit: desktop connector doc now names both branches (bash `/dev/tcp`, else a `python3` socket pump); `src/log.ts` names `enterRequest` (in `src/server.ts`) as the request-context binder, not the removed `runInRequest`; docstrings added for exported APIs that had none (`parseInfo`/`toMetrics`, `routeOf`, `redact`/`redactDeep`, `buildPage`, `parseProbe`, `copyCount`, `PROFILE_NAME` and the profile CRUD functions, `HISTORY`/`warpRow`/`LAMP_COLOR`); `AGENTS.md` module map completed for `src/promlabel.ts` and the desktop connector.
