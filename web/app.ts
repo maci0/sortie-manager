@@ -1063,7 +1063,7 @@ function syncGauntletActions(i: Item) {
   }
   // Attach/Logs/Shell/Desktop stay visible but say why they refuse on a stopped machine (act() blocks them).
   const needsLive = i.machine === "running" ? null : stoppedReason(i, "");
-  for (const actName of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop"]) {
+  for (const actName of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
     if (!b) continue;
     if (b.dataset.liveTitle === undefined) b.dataset.liveTitle = b.title;
@@ -1859,7 +1859,7 @@ function presetForm(): PresetForm {
   const { PRESET_TEXT_FIELDS } = launchPresets;
   const d = new FormData($<HTMLFormElement>("launch-form"));
   const s = (k: string) => String(d.get(k) ?? "");
-  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, s(k)])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: d.get("keep") === "on", count: Number(d.get("count")), attach: $<HTMLInputElement>("launch-attach").checked };
+  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, s(k)])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: d.get("keep") === "on", count: Number(d.get("count")), attach: $<HTMLInputElement>("launch-attach").checked, ...(s("ttlSeconds") ? { ttlSeconds: Number(s("ttlSeconds")) } : {}) };
 }
 
 function fillPresets(chosen: string) {
@@ -1880,6 +1880,8 @@ function applyPreset(name: string) {
   (form.elements.namedItem("keep") as HTMLInputElement).checked = p.form.keep;
   $<HTMLInputElement>("launch-count").value = String(p.form.count ?? 1);
   $<HTMLInputElement>("launch-attach").checked = p.form.attach ?? true;
+  const ttl = form.elements.namedItem("ttlSeconds") as HTMLInputElement | null;
+  if (ttl) ttl.value = p.form.ttlSeconds === undefined ? "" : String(p.form.ttlSeconds);
   syncLaunchCount();
   syncLaunchFields();
   // a select keeps no value it has no option for: a removed backend or custom profile

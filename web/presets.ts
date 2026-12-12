@@ -8,7 +8,14 @@ export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profil
 const MAX_PRESET_NAME = 64;
 const MAX_PRESETS = 200;
 
-export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & { keep: boolean; count?: number; attach?: boolean };
+export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & { keep: boolean; count?: number; attach?: boolean; ttlSeconds?: number };
+
+/** Workload lifetime cap, mirroring `MAX_TTL_SECONDS` in `src/launch-budget.ts` (web/ never imports src/). */
+const MAX_PRESET_TTL_SECONDS = 2_592_000;
+
+function validTtl(ttl: unknown): ttl is number {
+  return typeof ttl === "number" && Number.isInteger(ttl) && ttl >= 1 && ttl <= MAX_PRESET_TTL_SECONDS;
+}
 export type Preset = { name: string; form: PresetForm };
 
 function isPreset(v: unknown): v is Preset {
@@ -18,7 +25,8 @@ function isPreset(v: unknown): v is Preset {
   if (typeof p.form !== "object" || p.form === null) return false;
   const f = p.form as Record<string, unknown>;
   return typeof f.keep === "boolean" && PRESET_TEXT_FIELDS.every((k) => typeof f[k] === "string") &&
-    (f.count === undefined || validCount(f.count)) && (f.attach === undefined || typeof f.attach === "boolean");
+    (f.count === undefined || validCount(f.count)) && (f.attach === undefined || typeof f.attach === "boolean") &&
+    (f.ttlSeconds === undefined || validTtl(f.ttlSeconds));
 }
 
 /** Invisible format characters and lone surrogates cannot be part of a preset identity: they
@@ -83,7 +91,8 @@ function validCount(count: unknown): count is number {
 
 function pickForm(f: PresetForm): PresetForm {
   if (f.count !== undefined && !validCount(f.count)) throw new Error("Machine count must be from 1 to 20");
-  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, f[k]])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: f.keep, ...(f.count === undefined ? {} : { count: f.count }), ...(f.attach === undefined ? {} : { attach: f.attach }) };
+  if (f.ttlSeconds !== undefined && !validTtl(f.ttlSeconds)) throw new Error(`Workload lifetime must be from 1 to ${MAX_PRESET_TTL_SECONDS} seconds`);
+  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, f[k]])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: f.keep, ...(f.count === undefined ? {} : { count: f.count }), ...(f.attach === undefined ? {} : { attach: f.attach }), ...(f.ttlSeconds === undefined ? {} : { ttlSeconds: f.ttlSeconds }) };
 }
 
 /** Insert or replace `name` with `form` and return the list sorted by name. Names store as NFC. */
