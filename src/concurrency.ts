@@ -8,8 +8,12 @@ export async function bounded<T>(count: number, parallel: number, run: (i: numbe
   // A count or parallelism that is not a positive integer could never settle or would run unbounded:
   // `parallel: 0` starts no worker and the batch hangs forever, `parallel: Infinity` starts `count`
   // workers, and a fractional count truncates differently in the worker loop and the result length.
-  if (!Number.isInteger(count) || count < 0) throw new Error(`count must be a non-negative integer, got ${count}`);
-  if (!Number.isInteger(parallel) || parallel < 1) throw new Error(`parallel must be a positive integer, got ${parallel}`);
+  // An unsafe integer (`2**53`) passes `isInteger` but its `next++`/`i >= count` loop never
+  // settles within any bound and `Array.from({ length: Math.min(parallel, count) })` can throw
+  // a raw `RangeError`: refuse it like the sibling aggregates (`Provisioning`, `DedupLedger`)
+  // that already require a safe integer.
+  if (!Number.isSafeInteger(count) || count < 0) throw new Error(`count must be a non-negative integer, got ${count}`);
+  if (!Number.isSafeInteger(parallel) || parallel < 1) throw new Error(`parallel must be a positive integer, got ${parallel}`);
   const out: T[] = [];
   let next = 0;
   let failure: unknown;

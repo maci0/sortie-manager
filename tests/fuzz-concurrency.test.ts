@@ -14,14 +14,14 @@ import { bounded } from "../src/concurrency.ts";
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 300);
 
-const COUNTS = [0, 1, 2, 3, 5, 8, 20, -1, 1.5, NaN, Infinity, -Infinity] as const;
-const PARALLELS = [1, 2, 3, 4, 0, -1, 1.5, NaN, Infinity] as const;
+const COUNTS = [0, 1, 2, 3, 5, 8, 20, -1, 1.5, NaN, Infinity, -Infinity, 2 ** 53, Number.MAX_SAFE_INTEGER + 1] as const;
+const PARALLELS = [1, 2, 3, 4, 0, -1, 1.5, NaN, Infinity, 2 ** 53, Number.MAX_SAFE_INTEGER + 1] as const;
 
 function validCount(v: number): boolean {
-  return Number.isInteger(v) && v >= 0;
+  return Number.isSafeInteger(v) && v >= 0;
 }
 function validParallel(v: number): boolean {
-  return Number.isInteger(v) && v >= 1;
+  return Number.isSafeInteger(v) && v >= 1;
 }
 
 test("fuzz: bounded honours its cap, order and first-failure model over random batches", async () => {
