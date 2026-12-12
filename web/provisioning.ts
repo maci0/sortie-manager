@@ -32,7 +32,7 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
     if (document.hidden) return;
     if (pending) return;
     pending = true;
-    if (!rendered) status.textContent = "Loading provisioning jobs…";
+    if (!rendered) status.textContent = "Reading provisioning jobs…";
     try {
       const { jobs } = await api<{ jobs: Job[] }>("provisioning");
       if (!dialog.open) return;

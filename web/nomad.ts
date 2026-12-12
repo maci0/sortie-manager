@@ -83,10 +83,10 @@ export function mountNomad(
     // read as silence, and a second submit stacked a second confirm over the first.
     busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
     // Only a user-initiated load announces progress: this also runs on the 5s poll, and
-    // writing "Loading Nomad jobs…"/"" into the role=status region twice per poll would flood a
+    // writing "Reading Nomad jobs…"/"" into the role=status region twice per poll would flood a
     // screen reader reading allocations (WCAG 4.1.3). Polls stay silent; real changes
     // are written below only when the snapshot actually differs.
-    if (!action && !polling) status.textContent = "Loading Nomad jobs…";
+    if (!action && !polling) status.textContent = "Reading Nomad jobs…";
     const job = select.value;
     try {
       if (action) {

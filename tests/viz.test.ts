@@ -126,10 +126,15 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
 test("cockpit corners stay square: meters take no radius, cards stay flat on the panel", () => {
   const css = readFileSync("web/style.css", "utf8");
   expect(css).not.toContain("border-radius: 0.1875rem");
-  // Instrument corners: square at control scale, a small break only at panel scale.
-  expect(css).toContain("--radius-control: 0.25rem;");
-  expect(css).toContain("--radius-panel: 0.375rem;");
-  expect(css).toContain("border: 1px solid var(--hair); border-radius: var(--radius-control);");
+  // Instrument corners are square everywhere: no radius token, no rounded lamp,
+  // and the wordmark stays on the --step scale instead of tracking-tight.
+  expect(css).not.toMatch(/--radius|border-radius:\s*(?!0[; }])/);
+  expect(css).not.toContain("border-radius: 50%");
+  expect(css).toContain("border: 1px solid var(--hair);");
+  expect(css).toContain(".mark { display: flex; align-items: center; gap: 0.3rem; font-size: var(--step-1); letter-spacing: 0.01em; }");
+  expect(css).not.toMatch(/letter-spacing:\s*-/);
+  expect(css).not.toContain("font-size: 1.375rem;");
+  expect(css).not.toContain("font-size: 1rem;");
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
   expect(css).toContain("border-left: 0.25rem solid var(--route);");
   expect(css).toContain("border-left: 2px solid var(--rule);");

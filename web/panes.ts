@@ -43,7 +43,7 @@ export function mountPanes(): void {
     });
     const mark = el("span");
     Object.assign(mark.style, { width: side ? "4px" : "3rem", height: side ? "3rem" : "4px",
-      borderRadius: "4px", background: "var(--rule)" });
+      background: "var(--rule)" });
     grip.append(mark);
     deck.append(grip);
     const min = side ? 300 : 170;

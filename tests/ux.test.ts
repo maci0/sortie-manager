@@ -172,7 +172,7 @@ test("manager-log and timeline failures carry the server reason and the next ste
 });
 
 test("provisioning names its loading state and never shows a bare Error:", () => {
-  expect(prov).toContain("Loading provisioning jobs…");
+  expect(prov).toContain("Reading provisioning jobs…");
   expect(prov).toContain("Could not load provisioning jobs —");
   expect(prov).toContain("Could not cancel queued copies —");
   expect(prov).not.toContain("status.textContent = String(error)");
@@ -207,7 +207,7 @@ const resources = readFileSync("web/resources.ts", "utf8");
 
 test("Nomad busy disables every action and failures name the retry", () => {
   expect(nomad).toContain('runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true');
-  expect(nomad).toContain("Loading Nomad jobs…");
+  expect(nomad).toContain("Reading Nomad jobs…");
   expect(nomad).toContain("Could not load Nomad jobs —");
   expect(nomad).toContain("Press Refresh to try again");
   expect(nomad).toContain("Could not read this allocation log —");

@@ -120,7 +120,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       status.textContent = `Select up to eight sessions — ${ids.length} are selected. Deselect the extra ${ids.length - 8}, then Refresh.`;
       return;
     }
-    status.textContent = "Loading history…";
+    status.textContent = "Reading history…";
     const data = () => {
       const query = new URLSearchParams({ range: range.value, metric: metric.value, alerts: "1" });
       if (ids.length) query.set("ids", ids.join(","));
