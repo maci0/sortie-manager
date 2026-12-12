@@ -14,7 +14,7 @@ restored once, treat an instance loss as total loss of the stores below.
 | --- | --- | --- | --- |
 | Custom profile scripts | `$SORTIE_MANAGER_PROFILES_DIR` (default `$XDG_CONFIG_HOME/sortie-manager/profiles`), one `<name>.sh` per profile, plus `.trash/` | `src/profiles.ts` (`saveProfile`) | No — operator-authored launch scripts, may embed secrets |
 | Metric history + recorded alerts | `$SORTIE_MANAGER_HISTORY` (opt-in SQLite file, WAL sidecars `-wal`/`-shm` beside it) | `src/history.ts` (`MetricHistory`) | No — samples are 15 s readings with a 7-day retention; no backfill exists |
-| Nomad job catalog | `$SORTIE_MANAGER_NOMAD` (opt-in file) | Operator edits; manager only reads/submits (`src/nomad.ts`) | No — jobs, placement and credentials live only there |
+| Nomad job catalog (+ its credential files) | `$SORTIE_MANAGER_NOMAD` (opt-in file), plus the `tlsDir` files it names (`ca.pem`, `cli.pem`/`cli-key.pem`, `server.pem`) and `tokenFile` when set | Operator edits; manager only reads/submits (`src/nomad.ts`) | No — jobs, placement and credentials live only there; a managed catalog restores only with the TLS directory and scoped token beside it (`docs/nomad.md`) |
 | Operator config | Environment / `.env` beside the checkout (`config.example`) | Operator | No — includes `SORTIE_MANAGER_OTLP_TOKEN`; the per-start session token is never stored |
 | Launch presets | Browser `localStorage` (`sortie-manager.presets`, plus the `sortie-manager.presets.trash` soft-delete copy, `web/presets.ts`) | Browser (`web/app.ts`) | No — full launch forms exist only in that browser until exported; export downloads `sortie-manager-presets.json`, import merges it back by name |
 | In-memory only | Dedup/provisioning ledgers, TTL probe caches, log ring, collector/incident state (`src/server.ts`) | Server process | Yes — empty after restart; a retried launch after a restart may duplicate remote work (see [fleet operations](operations.md)) |
@@ -30,10 +30,13 @@ it loses the profiles used to launch new ones and the local history record.
   backup unit. Copy the profiles directory (including `.trash/`) with your
   normal file backup and restore it verbatim. Without an off-host copy,
   RPO is unbounded: a disk loss takes every custom profile with it.
-- **History: RPO ≤ 7 days, RTO = minutes.** Retention already discards
-  everything older than seven days, so the worst case bounded by the design
-  is seven days of samples and recorded alerts. A snapshot older than the
-  retention window restores to an empty database, not a partial one.
+- **History: RPO = snapshot interval (total loss until the first snapshot),
+  RTO = minutes.** Retention already discards everything older than seven
+  days, so the *floor* bounded by the design is seven days of samples and
+  recorded alerts — the snapshot interval sets the real objective, and
+  with no snapshot a host loss takes the whole retained window, not one
+  interval of it. A snapshot older than the retention window restores to
+  an empty database, not a partial one.
 - **Config/catalog: RPO = last synced copy.** Both are plain files an
   operator already edits; keep them under whatever backs up the checkout and
   the profiles directory.
@@ -47,10 +50,13 @@ it loses the profiles used to launch new ones and the local history record.
 ## Backup
 
 1. **Profiles and config:** back up the profiles directory, the Nomad catalog
-   file, and your `.env`/shell environment with your ordinary file backup.
+   file with the `tlsDir` directory and `tokenFile` it names when set
+   (the catalog alone restores to a startup refusal, not a working panel),
+   and your `.env`/shell environment with your ordinary file backup.
    Profile saves are write-temp-then-rename with `fsync` of file and
-   directory (`src/profiles.ts`), so a copied profile is never a torn write;
-   still, prefer copying while the manager is idle.
+   directory (`src/profiles.ts`), and an overwrite's preservation copy is
+   fsynced in the trash before the live rename lands, so a copied profile
+   is never a torn write; still, prefer copying while the manager is idle.
 2. **History:** take a consistent snapshot with `MetricHistory.backup()`
    (`src/history.ts`) — from a cron job, the offline CLI
    `SORTIE_MANAGER_HISTORY=/path/to/metrics.db bun src/server.ts --backup-history /path/to/snapshot.db`
@@ -111,8 +117,12 @@ it loses the profiles used to launch new ones and the local history record.
    refuses like any wrong version. There is no point-in-time recovery: the restore point is the
    snapshot instant, and samples after it are gone (bounded by the 7-day
    retention above).
-3. **Config/catalog:** restore the file and restart; invalid values abort
-   startup naming the variable, which doubles as the restore check.
+3. **Config/catalog:** restore the files and restart; invalid values abort
+   startup naming the variable, which doubles as the restore check. A
+   managed Nomad catalog refuses to load without its `tlsDir` files
+   (validated and pinned at startup, `src/nomad.ts`) or a 0600 `tokenFile`,
+   so restore those beside the catalog and fix modes before restarting —
+   a catalog restored alone fails closed, never into plaintext.
 4. **Presets (browser cleared, new browser/host):** open Launch,
    `Import presets`, and choose the exported JSON. Import merges by name
    (import wins); a corrupt or wrong-shaped file refuses without touching
@@ -122,9 +132,13 @@ it loses the profiles used to launch new ones and the local history record.
    copies per name; a failed trash write refuses the delete with the
    preset still listed), and the newest trashed copy merges back through
    the same import gate — the corrupt-import message names a restorable
-   trashed preset when one exists. The trash shares the browser storage
-   it protects against a fat finger, not against cleared site data; the
-   exported file remains the off-browser copy.
+   trashed preset when one exists. An overwrite by the same name is
+   preserved the same way: saving over a preset first trashes its prior
+   form (a failed trash write refuses the save with the prior preset
+   still listed; an identical re-save trashes nothing), so a bad edit
+   restores through the same import gate. The trash shares the browser
+   storage it protects against a fat finger, not against cleared site
+   data; the exported file remains the off-browser copy.
 5. **Whole host:** reinstall the pinned Bun (`make install`), restore the
    profiles directory, history snapshot, catalog and environment from the
    off-host copy, then `make run`. The session token is minted per start;
@@ -152,8 +166,10 @@ delete and overwrite; a failed preservation copy refuses the save) and
 backup leaves no partial destination, a corrupted snapshot fails to
 open, a wrong schema version refused at open),
 plus `tests/cli.test.ts` (the `--backup-history` offline snapshot reopened
-and read, refuse-overwrite exit 1), and `tests/presets.test.ts`
-(export/import round-trip, corrupt backup refused, deleted preset
-restored from the trash), exercise all restores above on
+and read, refuse-overwrite exit 1), and `tests/presets.test.ts` /
+`tests/ux.test.ts` (export/import round-trip, corrupt backup refused,
+deleted preset restored from the trash, an overwrite trashing its prior
+form through the same gate and refusing the save when that write fails),
+exercise all restores above on
 every run. The tests prove the primitives; the restore you have not run
 against your own off-host copy is still a hypothesis (see Backup step 4).

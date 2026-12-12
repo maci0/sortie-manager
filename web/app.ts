@@ -2158,12 +2158,25 @@ function applyPreset(name: string) {
 }
 
 function savePresetAs() {
-  const { savePreset } = launchPresets;
+  const { savePreset, trashPreset, parseTrash, presetName } = launchPresets;
   const nameEl = $<HTMLInputElement>("preset-name");
   const name = nameEl.value.trim();
   if (refuseCorruptPresets()) { nameEl.setAttribute("aria-invalid", "true"); nameEl.setAttribute("aria-describedby", "launch-status"); nameEl.focus(); return; }
   try {
-    if (!storeSet(PRESETS_KEY, JSON.stringify(savePreset(storedPresets().list, name, presetForm())))) throw new Error("could not save the preset: browser storage is unavailable");
+    const list = storedPresets().list;
+    const next = savePreset(list, name, presetForm());
+    // Preserve the version an overwrite would destroy, like a profile save (src/profiles.ts):
+    // a same-name save replaces the stored form with no other copy, so a fat-fingered or buggy
+    // overwrite is unrecoverable past this point. A failed trash write refuses the save with the
+    // prior preset still listed (docs/recovery.md); an identical re-save trashes nothing. The name
+    // is valid by now (savePreset threw otherwise), and the prior lookup folds NFC like savePreset.
+    const prior = list.find((p) => presetName(p.name) === presetName(name));
+    const replacement = next.find((p) => presetName(p.name) === presetName(name));
+    if (prior && replacement && JSON.stringify(prior.form) !== JSON.stringify(replacement.form)
+      && !storeSet(PRESET_TRASH_KEY, JSON.stringify(trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), prior)))) {
+      throw new Error("could not save the preset: browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data, then press Save preset again.");
+    }
+    if (!storeSet(PRESETS_KEY, JSON.stringify(next))) throw new Error("could not save the preset: browser storage is unavailable");
   } catch (e) {
     setStatus("launch-status", `Could not save the preset — ${errMessage(e)}. Press Save preset to try again.`, "bad");
     nameEl.setAttribute("aria-invalid", "true");

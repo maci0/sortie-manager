@@ -350,6 +350,12 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).toContain('setStatus("launch-status", "Could not import presets — browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
   expect(app).toContain('"Could not delete the preset — browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again."');
   expect(app).toContain('"Could not delete the preset — browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again."');
+  // A preset overwrite preserves its prior form in the same trash before the live write
+  // (docs/recovery.md), refuses the save when that write fails, and skips the trash on an
+  // identical re-save — the profile preservation rule (`src/profiles.ts`) in the browser.
+  expect(app).toContain("could not save the preset: browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data, then press Save preset again.");
+  expect(app).toContain('JSON.stringify(prior.form) !== JSON.stringify(replacement.form)');
+  expect(app).toContain("trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), prior)");
   expect(app).toContain("is still kept in the browser trash");
   expect(app).not.toContain('"could not import presets:');
   expect(app).not.toContain('"could not delete the preset:');

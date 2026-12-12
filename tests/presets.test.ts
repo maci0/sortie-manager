@@ -167,3 +167,24 @@ test("a deleted preset stays restorable from the browser trash (docs/recovery.md
   expect(parseTrash("{not json")).toEqual([]);
   expect(parseTrash(JSON.stringify([{ name: "x" }]))).toEqual([]);
 });
+
+test("an overwritten preset restores its prior form from the same trash (docs/recovery.md)", () => {
+  // The ordering that makes this true is `web/app.ts` `savePresetAs` (source-pinned in
+  // tests/ux.test.ts): it trashes the prior form through `trashPreset` before the live
+  // write, refuses the save when that write fails, and skips the trash on an identical
+  // re-save, the profile preservation rule in `src/profiles.ts`. Here the pure pieces
+  // that ordering composes: the prior reaches the trash, and its newest copy merges
+  // back over the bad edit through the same import gate.
+  const prior = savePreset([], "a", form)[0];
+  if (!prior) throw new Error("preset a missing");
+  const all = savePreset([], "a", { ...form, dir: "/bad-edit" });
+  expect(all[0]?.form.dir).toBe("/bad-edit");
+  const trash = trashPreset([], prior);
+  const restored = [...parseTrash(JSON.stringify(trash))].reverse().find((p) => presetName(p.name) === "a");
+  expect(restored?.form).toEqual(form);
+  expect(mergePresets(all, JSON.stringify([restored]))).toEqual([{ name: "a", form }]);
+  // An identical re-save replaces nothing: prior and replacement forms serialize
+  // identically, so the app's byte-compare gate trashes nothing.
+  const same = savePreset([prior], "a", form)[0];
+  expect(JSON.stringify(same?.form)).toBe(JSON.stringify(prior.form));
+});

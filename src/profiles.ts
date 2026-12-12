@@ -214,7 +214,26 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
     if (prior !== undefined && !prior.equals(Buffer.from(lf))) {
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
-      await copyFile(path, await trashDest(trash, name, trashStamp(now, dir, name)));
+      const dest = await trashDest(trash, name, trashStamp(now, dir, name));
+      await copyFile(path, dest);
+      // The preservation copy is this save's only pre-overwrite restore point (docs/recovery.md):
+      // fsync its bytes before the rename below lands, like the live write's handle.sync(),
+      // or a power loss after a reported save can lose the copy while keeping the replacement.
+      // Best-effort like fsyncDir: a filesystem that refuses the sync logs it and the copy
+      // stands, so a refusal here must not fail a copy the bytes already reached.
+      const handle = await open(dest, "r+").catch((e: unknown) => {
+        logLine("warn", "profile preservation copy fsync skipped: cannot open copy", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
+        return null;
+      });
+      if (handle) {
+        try { await handle.sync(); } catch (e) {
+          logLine("warn", "profile preservation copy fsync unsupported", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
+        } finally {
+          await handle.close().catch((e: unknown) => {
+            logLine("warn", "profile preservation copy handle close failed", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
+          });
+        }
+      }
       await fsyncDir(trash, now);
       await pruneTrash(trash, name).catch((e: unknown) => {
         logLine("warn", "profile trash prune failed", { ...ridField(), file: name, ...errFields(e) }, undefined, now);
