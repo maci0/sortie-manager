@@ -314,7 +314,16 @@ function ensureTelemetry(): Promise<void> {
       telemetryBuffer = [];
       for (const m of buffered) renderMetrics(m);
     }
-  }, () => telemetryMissing());
+  }, (e: unknown) => {
+    // A rejected chunk load must not cache forever: drop the promise (like
+    // dock()/insightsModule()) so the next pick retries the import instead of
+    // replaying the same rejection while telemetryFailed stays set for the
+    // page's life. Name the cause in the console beside the status line:
+    // telemetryMissing() itself records only the visible outcome.
+    telemetryPromise = null;
+    console.warn("sortie-manager: telemetry chart import failed", e);
+    telemetryMissing();
+  });
   return telemetryPromise;
 }
 /** Last gauntlet journal answer per running gauntlet machine. */
@@ -882,14 +891,21 @@ function wallCard(): HTMLElement {
       const endPromise = showDesktopLazy(screen, i.id, true);
       // Register a stopper now; the loaded view's own stop runs when it arrives, unless Hide beat it.
       let stop: (() => void) | null = null;
+      let ended = false;
       const entry = () => {
         if (stop) stop();
-        else void endPromise.then((loaded) => loaded());
+        else if (!ended) void endPromise.then((loaded) => loaded(), (e: unknown) => console.warn("sortie-manager: desktop view stop failed", e));
       };
       wall.ends.push(entry);
-      void endPromise.then((loaded) => {
-        stop = loaded;
-      });
+      void endPromise.then(
+        (loaded) => {
+          stop = loaded;
+        },
+        (e: unknown) => {
+          ended = true;
+          console.warn("sortie-manager: desktop view failed to load", e);
+        },
+      );
     }
     if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list. Start a machine, then press Show desktops again."));
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; select or filter machines`));

@@ -2239,8 +2239,19 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
 function packageVersion(): string {
   try {
     const pkg = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(import.meta.dir, "..", "package.json")))) as { version?: unknown };
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "unknown";
-  } catch {
+    // A manifest that parses but carries no usable version is a broken
+    // install, not an unknown one: name both spellings on stderr instead
+    // of silently printing "unknown" as if the version were merely absent.
+    if (!(typeof pkg.version === "string" && pkg.version)) {
+      logLine("error", "package.json carries no usable version", { path: "package.json" });
+      return "unknown";
+    }
+    return pkg.version;
+  } catch (e) {
+    // Name the read that failed: a bare "unknown" version gives the operator
+    // no way to tell a renamed manifest from corrupt JSON or a permission
+    // error without inspecting this source.
+    logLine("error", "cannot read package.json version", { path: "package.json", ...errFields(e) });
     return "unknown";
   }
 }
