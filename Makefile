@@ -12,8 +12,11 @@ export SOURCE_DATE_EPOCH ?= 0
 # tests/release.test.ts checks package.json packageManager agrees. check-bun gates every Bun
 # target. check-deps names the missing node_modules install before tsc (otherwise
 # `tsc: command not found`, 127), vendored-asset tests and run/demo page builds (otherwise 503
-# `Bundle failed`). Exempt test/test-one so most suites and the single-file loop work before
-# install.
+# `Bundle failed`). `make test` (all suites) needs node_modules too: page-build and
+# vendored-asset suites resolve packages from it and fail cryptically (`Could not
+# resolve "@fontsource/..."`) on a bare clone, so it shares check-deps. `make test-one`
+# stays exempt for the fast single-file loop on pure suites (e.g. tests/text.test.ts);
+# a page-building single file without node_modules still fails with Bun's resolve error.
 .DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
@@ -36,7 +39,7 @@ help:
 	  'make install     bun install --frozen-lockfile (bun pinned in .bun-version)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
-	  'make test        bun test (all tests; TEST_ARGS=-t <name-regex> runs matching tests only)' \
+	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
 	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text)' \
 	  'make test-browser  Chromium E2E against local fixtures (see docs/browser-e2e.md)' \
 	  'make typecheck   tsc --noEmit' \
@@ -58,7 +61,7 @@ check: check-bun check-deps
 verify: check-bun check-deps
 	$(MAKE) check && $(MAKE) validate
 
-test: check-bun
+test: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun test $(TEST_ARGS)
 
 test-one: check-bun

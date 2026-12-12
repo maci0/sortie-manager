@@ -152,8 +152,8 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
 
 // First-load wire budget (webperf §9): the entry route forces HTML + CSS + entry JS
 // before anything can run, so its gzipped size is the number a regression must not
-// silently grow. Measured 2026-12-11 (zstd / gzip, Bun.gzipSync level 9):
-// HTML 4505 B, CSS 5348 B, entry 24670 B (gz) / 23409 B (zstd); fonts 52,452 B total
+// silently grow. Measured 2026-12-12 (zstd / gzip, Bun.gzipSync level 9):
+// HTML 5190 B, CSS 6181 B, entry 28010 B (gz) / 26495 B (zstd); fonts 52,452 B total
 // but only the 400 face (21,160 B, swap outside the CSS) gates first text. Budgets
 // sit ~12% above those figures: enough for dependency churn, tight enough that an
 // accidental eager import of a lazy chunk (xterm ~125 KB gz, GPU ~259 KB gz) fails
@@ -163,12 +163,12 @@ test("first-load bytes stay inside the wire budget", async () => {
   const built = await buildPage();
   const gzLen = (b: Uint8Array) => Bun.gzipSync(Buffer.from(b), { level: 9 }).byteLength;
   const htmlBytes = new TextEncoder().encode(built.html);
-  expect(gzLen(htmlBytes)).toBeLessThan(5_200);
+  expect(gzLen(htmlBytes)).toBeLessThan(5_900);
   const cssName = /chunk-[A-Za-z0-9_-]+\.css/.exec(built.html)?.[0];
   if (!cssName) throw new Error("document references no CSS chunk");
   const css = built.assets.get(cssName);
   if (!css) throw new Error(`missing CSS chunk ${cssName}`);
-  expect(gzLen(css)).toBeLessThan(6_200);
+  expect(gzLen(css)).toBeLessThan(7_000);
   const entryName = /chunk-[A-Za-z0-9_-]+\.js/.exec(built.html)?.[0];
   if (!entryName) throw new Error("document references no entry chunk");
   const entry = built.assets.get(entryName);

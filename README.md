@@ -95,13 +95,14 @@ Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH h
 
 ## Develop
 
-Install make and Bun 1.4.5. Tests use Python 3 and a fake Sortie executable. The frozen lockfile pins Biome for TypeScript, HTML, CSS and JSON linting. Full HTML parsing is experimental. The stylesheet uses shared state and responsive selectors across components, so selector specificity order is outside this check.
+Install make and Bun 1.4.5, then `make install`. Tests also need `python3` on `PATH` (the desktop-fallback suite skips silently without it and the JSON-depth suite fails spawning it). The Chromium suite (`make test-browser`, not part of `make verify`) additionally needs `uv` and a Chromium executable — see [docs/browser-e2e.md](docs/browser-e2e.md). Tests use a fake Sortie executable. The frozen lockfile pins Biome for TypeScript, HTML, CSS and JSON linting. Full HTML parsing is experimental. The stylesheet uses shared state and responsive selectors across components, so selector specificity order is outside this check.
 
 ```sh
 make install       # bun install --frozen-lockfile
 make check         # tsc --noEmit, bun test, bash -n on the shell scripts
 make verify        # make check + make validate
-make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name
+make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name (works before make install for pure suites)
+make test          # all tests (needs make install first)
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states
 make validate      # lint application code, tests and configuration with Biome

@@ -315,6 +315,11 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // of starting the server and answering every page with a 503 Bundle failed.
   expect(make).toContain("run: check-bun check-deps");
   expect(make).toContain("demo: check-bun check-deps");
+  // All-suites `make test` builds the page in assets/release suites, so a bare
+  // clone must name `make install` there instead of failing every page-build
+  // suite with Bun's `Could not resolve "@fontsource/..."`. test-one stays
+  // exempt for the pure-suite single-file loop before install.
+  expect(make).toContain("test: check-bun check-deps");
   expect(make).toContain("bun not found on PATH; install bun");
   expect(make).toContain("https://bun.sh");
   // test-one names a path-like FILE that does not exist instead of bun's note.
