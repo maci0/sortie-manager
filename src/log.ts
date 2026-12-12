@@ -9,7 +9,7 @@
 
 import type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
 import { redact } from "./redact.ts";
-import { currentLogCapture, currentLogClock, currentRequestId } from "./requestctx.ts";
+import { currentLogCapture, currentLogClock, currentRegistry, currentRequestId } from "./requestctx.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now?: () => number): void {
@@ -52,6 +52,10 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
 
 /* Global capture for escapes no handler claimed: one error line each, ALS rid when present. */
 export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e: unknown, now?: () => number): void {
+  // Count the escape on the bound registry (when inside a request) so a fatal
+  // rejection is visible in metrics as well as in the log line below; a counting
+  // failure must not mask the line, so this runs guarded before it.
+  try { currentRegistry()?.unhandledEscape?.(kind); } catch { /* best effort: the log line below stands */ }
   try {
     const rid = currentRequestId();
     logLine("error", kind, { ...(rid !== null ? { rid } : {}), ...errFields(e) }, undefined, now);

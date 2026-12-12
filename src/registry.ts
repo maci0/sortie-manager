@@ -65,6 +65,8 @@ export class Registry {
   private otlpIngest: { accepted: number; dropped: number; deduped: number } | null = null;
   // Telemetry alerts emitted (history routes=log), by kind. Bounded to the four AlertKinds.
   private telemetryAlerts = new Map<string, number>();
+  // Fatal escapes captured by the global handlers (`logUnhandled`), by kind. Bounded to the two kinds.
+  private unhandled = new Map<string, number>();
   // Seconds since construction, for sortie_manager_process_uptime_seconds.
   private startedAt: number;
 
@@ -120,6 +122,7 @@ export class Registry {
     this.streamingRefused.clear();
     this.otlpIngest = null;
     this.telemetryAlerts.clear();
+    this.unhandled.clear();
   }
 
   /** One finished HTTP request. `seconds` is its duration. */
@@ -215,6 +218,12 @@ export class Registry {
   telemetryAlert(kind: string): void {
     const k = kind === "disk-full" || kind === "memory-pressure" || kind === "oom" ? kind : "disconnect";
     this.telemetryAlerts.set(k, (this.telemetryAlerts.get(k) ?? 0) + 1);
+  }
+
+  /** One fatal escape captured by `logUnhandled`, by kind (unhandledRejection | uncaughtException; anything else folds to unhandledRejection so no label can be minted per error). */
+  unhandledEscape(kind: string): void {
+    const k = kind === "uncaughtException" ? "uncaughtException" : "unhandledRejection";
+    this.unhandled.set(k, (this.unhandled.get(k) ?? 0) + 1);
   }
 
   private sshOutcome(k: string, outcome: string, seconds: number): void {
@@ -355,6 +364,12 @@ export class Registry {
       lines.push(`sortie_manager_otlp_spans_total{outcome="accepted"} ${this.otlpIngest.accepted}`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="dropped"} ${this.otlpIngest.dropped}`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="deduped"} ${this.otlpIngest.deduped}`);
+    }
+    if (this.unhandled.size) {
+      lines.push(`# HELP sortie_manager_unhandled_total Fatal unhandled rejections and exceptions captured by the global handlers, by kind.`, `# TYPE sortie_manager_unhandled_total counter`);
+      for (const [kind, n] of [...this.unhandled].sort()) {
+        lines.push(`sortie_manager_unhandled_total{kind="${esc(kind)}"} ${n}`);
+      }
     }
     if (this.telemetryAlerts.size) {
       lines.push(`# HELP sortie_manager_telemetry_alerts_total Telemetry alerts emitted (history log route), by kind.`, `# TYPE sortie_manager_telemetry_alerts_total counter`);

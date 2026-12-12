@@ -540,7 +540,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const logOrphan = (e: unknown): void => {
       if (orphanLogged) return;
       orphanLogged = true;
-      logLine("warn", "ttl cache probe failed with no awaiting joiner", { route: key, ...errFields(e) }, undefined, now);
+      logLine("warn", "ttl cache probe failed with no awaiting joiner", { route: key, ...errFields(e) }, undefined, ts);
     };
     void deferred.catch(logOrphan);
     const entry: { at: number; answer: Promise<V>; settled?: boolean } = { at: now(), answer: deferred };
@@ -1376,7 +1376,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       let buildingPromise!: Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }>;
       buildingPromise = buildPage().catch((e: unknown) => {
         if (bundlePromise === buildingPromise) bundlePromise = null;
-        logLine("error", "page bundle failed, next request retries", { route: "/", ...errFields(e) }, undefined, now);
+        logLine("error", "page bundle failed, next request retries", { route: "/", ...errFields(e) }, undefined, ts);
         throw e;
       });
       bundlePromise = buildingPromise;
@@ -1702,13 +1702,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return finish(bad("OTLP requires application/json", 415));
         }
         try {
-          const droppedBefore = agentTraces.dropped;
+          const countsBefore = { accepted: agentTraces.accepted, dropped: agentTraces.dropped, deduped: agentTraces.deduped };
           const ok = agentTraces.ingest(await body(req), now());
           reg.otlpIngestCounts(agentTraces);
-          if (ok && agentTraces.dropped > droppedBefore) {
+          if (ok && agentTraces.dropped > countsBefore.dropped) {
             // Valid envelope, unusable spans (wrong scope/name, zeroed ids): the fleet
-            // reads null traces with no other reason — name the counts beside the rid.
-            logLine("warn", "OTLP spans dropped", { rid, route, accepted: agentTraces.accepted, dropped: agentTraces.dropped, deduped: agentTraces.deduped }, undefined, ts);
+            // reads null traces with no other reason — name this request's delta beside
+            // the rid (cumulative totals would misattribute earlier exporters' drops).
+            logLine("warn", "OTLP spans dropped", { rid, route, accepted: agentTraces.accepted - countsBefore.accepted, dropped: agentTraces.dropped - countsBefore.dropped, deduped: agentTraces.deduped - countsBefore.deduped }, undefined, ts);
           }
           return finish(ok ? json({}) : bad("invalid OTLP trace export"));
         } catch (e) {

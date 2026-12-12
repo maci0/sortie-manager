@@ -35,6 +35,36 @@ test("Registry counts logins by outcome and login_refused page failures", () => 
   expect(after.join("\n")).not.toContain("sortie_manager_logins_total");
 });
 
+test("Registry counts unhandled escapes by kind and folds unknown kinds", () => {
+  const r = new Registry();
+  r.unhandledEscape("unhandledRejection");
+  r.unhandledEscape("uncaughtException");
+  r.unhandledEscape("other-kind");
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const text = lines.join("\n");
+  expect(text).toContain('sortie_manager_unhandled_total{kind="unhandledRejection"} 2');
+  expect(text).toContain('sortie_manager_unhandled_total{kind="uncaughtException"} 1');
+  r.reset();
+  const after: string[] = [];
+  r.renderInto(after);
+  expect(after.join("\n")).not.toContain("sortie_manager_unhandled_total");
+});
+
+test("logUnhandled counts the escape on the bound registry", () => {
+  const reg = new Registry();
+  const { lines: seen, restore } = captureStderr();
+  try {
+    runInRequest("rid-escape-1", reg, () => logUnhandled("uncaughtException", new Error("boom")));
+    logUnhandled("unhandledRejection", new Error("outside request"));
+  } finally { restore(); }
+  expect(seen).toHaveLength(2);
+  const lines: string[] = [];
+  reg.renderInto(lines);
+  expect(lines.join("\n")).toContain('sortie_manager_unhandled_total{kind="uncaughtException"} 1');
+  expect(lines.join("\n")).not.toContain("unhandledRejection");
+});
+
 test("logLine writes one JSON object with ts, level, msg and fields", () => {
   const lines: string[] = [];
   logLine("warn", "ssh probe failed", { id: "20261211-122115", exitCode: 255 }, (l) => lines.push(l));

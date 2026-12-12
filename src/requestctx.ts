@@ -17,6 +17,7 @@ import type { LogEntry } from "./logtypes.ts";
 /** The one registry call dependency instrumentation makes: count one finished `sortie -o json` call. */
 export interface SortieCounter {
   sortieEnd(kind: string, outcome: string, seconds: number): void;
+  unhandledEscape?(kind: string): void;
 }
 
 type CaptureLog = (entry: LogEntry) => void;
