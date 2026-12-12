@@ -64,8 +64,13 @@ moving to a current release. There is no backport promise.
 - "Requests are logged" — one structured JSON stderr line per `/api/*` and
   `/metrics` request (`src/log.ts`) logging route/status/duration under
   `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
-  failure lines; WebSocket opens and the *intent* of acting routes are not
-  logged. No actor identity exists and no shipped rotation: the shared
+  failure lines (including failed Nomad actions, `artifact probe failed`,
+  live-socket `terminal pipe read failed`, and refusal lines for
+  fall-through/asset/WebSocket/login/`/metrics` denials); WebSocket opens
+  and the *intent* of acting routes are not logged. Two refusals log no
+  `request denied` line: a malformed request target answered with the bare
+  421, and the OTLP route's bad-Host/bearer refusals (tracked access line
+  only). No actor identity exists and no shipped rotation: the shared
   token makes actions unattributable. No rate limiting on authenticated
   actions and no per-user authorisation: one token authorises everything
   (exceptions: sign-in itself — refused `POST /login` attempts are
@@ -77,6 +82,13 @@ moving to a current release. There is no backport promise.
   (`SORTIE_MANAGER_MAX_TTL_SECONDS`) but not cumulative spend, see
   `docs/THREAT_MODEL.md` §8). Named gaps in
   `docs/THREAT_MODEL.md` (T11, T4), not features.
+- "Remote output renders as text, not HTML" — sampled/probe text renders
+  via `textContent`; the only `insertAdjacentHTML` calls insert fixed
+  bundled markup constants with no remote interpolation
+  (`web/artifacts.ts`, `web/resources.ts`, `web/provisioning.ts`,
+  `web/nomad.ts`, `web/paseo.ts`, `web/operations.ts`, `web/presets.ts`).
+  Terminal bytes to xterm and desktop pixels to RFB remain the deliberate
+  exceptions (threat-model T3).
 - "Remote output is bounded before it reaches the page" — probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at

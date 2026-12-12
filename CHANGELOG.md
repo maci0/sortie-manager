@@ -653,3 +653,4 @@ Add entries with the change they ship. Every commit touching `src/` or `web/` mu
   potato as the fallback when both GPU APIs fail.
 - Dependencies pinned to exact versions and Bun pinned via
   `packageManager`.
+- Reconcile the threat model and SECURITY.md with HEAD: record the Nomad/artifact/terminal failure-cause logging, correct the HTML-sink wording (fixed-markup panels), name the history SQLite store and the OTLP-token env deletion, and scope the request-denied logging claim to the malformed-target 421 and OTLP refusals that log no denial line.
