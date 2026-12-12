@@ -1031,7 +1031,8 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // The pinned-tarball fetch stays on HTTPS/TLS 1.2+ even if a redirect or a
   // future mirror tries to downgrade it: `--proto` gates the first fetch only,
   // `--proto-redir` gates every redirect hop (a 302 to plain HTTP otherwise
-  // passes the first-hop check); the sha256 check below then only has to
+  // passes the first-hop check; without it a redirect to http/file would
+  // still follow under `-L`); the sha256 check below then only has to
   // prove integrity, not transport.
   expect(ci).toContain("--proto '=https' --proto-redir '=https' --tlsv1.2");
   expect(ci).toContain("sha256sum -c -");
@@ -1064,6 +1065,14 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain('SOURCE_DATE_EPOCH: "0"');
   expect(ci).toContain("- name: SBOM (CycloneDX inventory from the frozen lockfile)");
   expect(ci).toContain("make sbom || _rc=$?");
+  // The generated SBOM is uploaded per leg (not discarded with the runner),
+  // so a license/inventory drift survives past the job. The `!cancelled()`
+  // condition keeps a cancelled run from uploading; `if-no-files-found:
+  // error` refuses to pose as a success when the generator wrote nothing.
+  expect(ci).toContain("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2");
+  expect(ci).toContain("if: $" + "{{ !cancelled() }}");
+  expect(ci).toContain("sbom-$" + "{{ matrix.os }}");
+  expect(ci).toContain("if-no-files-found: error");
 });
 
 // No gate test may pass by silently doing nothing: every early return that
@@ -1105,10 +1114,11 @@ test("CI pins every action to a full commit SHA", () => {
     expect(u, u).toMatch(/^[^@\s]+@[0-9a-f]{40}$/);
   }
   expect(ci).not.toMatch(/uses:\s*\S+@v\d+\b/);
-  // The four actions this workflow uses, at the versions the comments name.
+  // The actions this workflow uses, at the versions the comments name.
   expect(ci).toContain("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2");
   expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0");
   expect(ci).toContain("actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
+  expect(ci).toContain("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2");
 });
 
 // The dotenv ignore must cover every Bun env-file variant while exempting the

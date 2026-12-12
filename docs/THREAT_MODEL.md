@@ -206,7 +206,7 @@ alerts when enabled.
    runs install lifecycle scripts implicitly, and `make check`
    (via `bun run check`) runs
    `bun audit --registry=https://registry.npmjs.org` (explicit registry, `58a9f99`) plus
-   `python3 -c "import ast; ast.parse(open('tests/browser/run.py').read())"` so a syntax error in the Python harness fails the blocking gate instead of only `test-browser` (`f7c0dd0`, `package.json` `check`, pinned in `tests/release.test.ts`; `ast.parse` needs no playwright install and writes no `__pycache__`); every build/test entry point (`install`, tsc, `test`, `audit`, `validate`, `sbom` in `Makefile`/`package.json`) runs `bun --no-env-file`, so a stray operator `.env*` beside the checkout cannot set `NODE_ENV`/`BUN_ENV`/`BUN_CONFIG_REGISTRY`/`TZ`/`LC_ALL` for the gate itself (`bun start` keeps the documented operator `.env` auto-load), and the page build pins `sourcemap: "none"` so an emitted map
+   `python3 -c "import ast; ast.parse(open('tests/browser/run.py', encoding='utf-8').read())"` so a syntax error in the Python harness fails the blocking gate instead of only `test-browser` (`f7c0dd0`, `package.json` `check`, pinned in `tests/release.test.ts`; `ast.parse` needs no playwright install and writes no `__pycache__`); every build/test entry point (`install`, tsc, `test`, `audit`, `validate`, `sbom` in `Makefile`/`package.json`) runs `bun --no-env-file`, so a stray operator `.env*` beside the checkout cannot set `NODE_ENV`/`BUN_ENV`/`BUN_CONFIG_REGISTRY`/`TZ`/`LC_ALL` for the gate itself (`bun start` keeps the documented operator `.env` auto-load), and the page build pins `sourcemap: "none"` so an emitted map
    cannot embed absolute source paths and ship as a chunk (`src/page.ts`)),
    `.gitattributes` pins LF for text (`*.sh` LF, `*.bat`/`*.cmd` CRLF;
    pinned in `tests/release.test.ts`) so a CRLF checkout cannot break the
@@ -235,7 +235,11 @@ pinning Bun via `.bun-version` and the
    is pinned to a full commit SHA with its version named beside it
    (`actions/checkout` v4.2.2, `oven-sh/setup-bun` v2.2.0,
    `actions/cache` v4.2.3 for the
-   lockfile-keyed bun install cache), never a floating major tag. Both runner
+   lockfile-keyed bun install cache, `actions/upload-artifact` v4.6.2 for the
+   per-leg SBOM artifact), never a floating major tag.  The SBOM upload runs
+   under `if: ${{ !cancelled() }}` with `if-no-files-found: error`, so a
+   failed gate still keeps its inventory while a cancelled run uploads nothing
+   and a generator that wrote no file fails loudly instead of posing as green. Both runner
    labels are pinned to a release (`ubuntu-24.04`, `macos-26` -- boundary 5 in
    section 5); neither floats on a `-latest` label that can move OS majors
    under the gate without a commit here.
