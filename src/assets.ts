@@ -159,6 +159,11 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
   const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !isFont;
   const headers = new Headers({ "content-type": contentType, "cache-control": cacheControl });
   if (compressible) headers.set("vary", "Accept-Encoding");
+  // HEAD answers carry GET's headers (including the negotiated Content-Length) and no
+  // body: Bun does not strip a Response body for HEAD, so the server strips it here
+  // instead of sending real bytes a HEAD client discards.
+  const head = req.method === "HEAD";
+  const reply = (body: Uint8Array): Response => new Response(head ? null : (body as BodyInit), { headers });
   if (compressible) {
     // The ETag comes from the cached entry when there is one; hashing is the only cold cost.
     // A 304 (or an identity-only client) never compresses, and each encoding is built only
@@ -174,14 +179,14 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
         headers.set("content-encoding", enc);
         // Known-length bodies frame without chunked encoding and let the browser size its read.
         headers.set("content-length", String(bodyBytes.byteLength));
-        return new Response(bodyBytes as BodyInit, { headers });
+        return reply(bodyBytes);
       }
     }
     headers.set("content-length", String(bytes.byteLength));
     // `new Response(bytes)` copies a view exactly once internally (measured 2.5x cheaper
     // than `Buffer.from(bytes)` + Response for the 1 MB chunk) and honours byteOffset;
     // the extra Buffer.from was a second full copy on every asset serve.
-    return new Response(bytes as BodyInit, { headers });
+    return reply(bytes);
   }
   // Fonts and tiny bodies skip encoding but still carry a strong ETag: a revalidation
   // answers 304 instead of re-sending immutable bytes the browser has not kept.
@@ -189,14 +194,15 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
   headers.set("etag", etag);
   if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
   headers.set("content-length", String(bytes.byteLength));
-  return new Response(bytes as BodyInit, { headers });
+  return reply(bytes);
 }
-// Per-request JSON bodies are rebuilt on every poll, unlike the precompressed
-// cached assets, so they negotiate the client best accepted encoding at a
-// cheap level (br, then zstd, then gzip). The browser decodes transparently,
-// so callers keep the identity body object. Bodies under the floor, non-GET
-// methods, and compressor failures stay identity: a failed build never fails
-// the request. Brotli is async (CompressionStream), awaited only here.
+// Per-request bodies rebuilt on every poll/scrape, unlike the precompressed
+// cached assets, negotiate the client's best accepted encoding at a cheap
+// level (br, then zstd, then gzip): polled JSON and the /metrics text page.
+// The browser/scraper decodes transparently, so callers keep the identity
+// body object. Bodies under the floor, non-GET methods, and compressor
+// failures stay identity: a failed build never fails the request. Brotli is
+// async (CompressionStream), awaited only here.
 export async function negotiateJson(req: Request, bytes: Uint8Array): Promise<{ body: Uint8Array; encoding: string | null }> {
   if (req.method !== "GET") return { body: bytes, encoding: null };
   if (bytes.byteLength < COMPRESS_MIN_BYTES) return { body: bytes, encoding: null };

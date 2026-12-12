@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- `/metrics` now negotiates content encoding (`br`/`zstd`/`gzip` at the cheap level, `Vary: Accept-Encoding` always) like the polled JSON, and the document, its chunks/fonts, and `/xterm.css` answer `HEAD` with GET's headers and no body bytes, so scrapes and header probes ship fewer bytes (`src/server.ts`, `src/assets.ts`). Pinned in `tests/server.test.ts`.
+
 - Profile/backend enum identity folds to NFC at launch, doctor and clone (`src/launch.ts`, `src/server.ts`, `web/app.ts`): an NFD spelling of a schema profile/backend matches and argv carries the schema spelling, never the caller variant; lane titles capitalize the first code point and Nomad id prefixes count code points, so an astral character is never split or lone-surrogated (`web/lanes.ts`, `web/nomad.ts`). Pinned in `tests/launch.test.ts`/`tests/ux.test.ts`.
 
 - HEAD on the document and its assets (`/`, `/xterm.css`, hashed chunks, fonts) now answers like GET (same negotiated headers, `Content-Length`/`ETag`, no body) instead of the fall-through 404, so caches and probes can revalidate without paying body bytes (`src/server.ts`, `denied(req, false)` unchanged). The lanes chunk is imported once and reused by every topology draw instead of a fresh `import()` per poll/pick/sample (`web/app.ts`). Pinned in `tests/server.test.ts`.

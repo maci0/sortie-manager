@@ -24,6 +24,7 @@ afterAll(() => server.stop(true));
 
 const base = `http://127.0.0.1:${port}`;
 const authed = { cookie: `sortie_manager=${token}` };
+const FONT_BYTES = readFileSync(join(import.meta.dir, "..", "web", "fonts", "b612-latin-400-normal.woff2")).byteLength;
 // This server's own registry: other test files' scrapes must not inflate the exact counts asserted below.
 beforeEach(() => serverRegistry.reset());
 
@@ -1400,15 +1401,36 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   // HEAD is read-only like GET: cookie required, Origin not checked, and no handler acts on it.
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD" })).status).toBe(401);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: authed })).status).toBe(404);
-  // Page assets answer HEAD like GET (same headers, no body): a cache or probe
+  // Page assets answer HEAD like GET (same headers, no body bytes): a cache or probe
   // asking HEAD for the document gets its encoding/length/ETag instead of the
-  // fall-through 404, and never pays the body bytes.
+  // fall-through 404, and never pays the body bytes. Bun does not strip a Response
+  // body for HEAD, so the asset and document paths strip it (assetResponse /
+  // pageHtml) instead of sending bytes a HEAD client discards: the document,
+  // its chunk, and a font.
   const headDoc = await fetch(`${base}/`, { method: "HEAD", headers: { ...authed, "accept-encoding": "gzip" } });
   expect(headDoc.status).toBe(200);
   expect(headDoc.headers.get("content-encoding")).toBe("gzip");
   expect(headDoc.headers.get("etag")).toStartWith('"');
   expect(Number(headDoc.headers.get("content-length"))).toBeGreaterThan(0);
   expect(await headDoc.text()).toBe("");
+  for (const path of ["/", "/xterm.css"]) {
+    const head = await fetch(`${base}${path}`, { method: "HEAD", headers: authed });
+    expect(head.status, path).toBe(200);
+    expect(await head.text(), path).toBe("");
+    expect(head.headers.get("etag"), path).not.toBeNull();
+  }
+  const chunk = /chunk-[A-Za-z0-9_-]+\.js/.exec((await (await fetch(`${base}/`, { headers: authed })).text()))?.[0];
+  expect(chunk).toBeTruthy();
+  const chunkHead = await fetch(`${base}/${chunk}`, { method: "HEAD", headers: { ...authed, "accept-encoding": "gzip" } });
+  expect(chunkHead.status).toBe(200);
+  expect(chunkHead.headers.get("content-encoding")).toBe("gzip");
+  expect(Number(chunkHead.headers.get("content-length"))).toBeGreaterThan(0);
+  expect((await chunkHead.arrayBuffer()).byteLength).toBe(0);
+  const fontHead = await fetch(`${base}/fonts/b612-latin-400-normal.woff2`, { method: "HEAD", headers: authed });
+  expect(fontHead.status).toBe(200);
+  expect(fontHead.headers.get("content-length")).toBe(String(FONT_BYTES));
+  expect((await fontHead.arrayBuffer()).byteLength).toBe(0);
+  // HEAD on the document without the cookie is refused by the same session gate.
   expect((await fetch(`${base}/`, { method: "HEAD" })).status).toBe(401);
   // Deny by default: a path matching no handler is refused before it is a 404,
   // so a future handler added at the fall-through cannot ship unauthenticated.
@@ -1426,6 +1448,37 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   // a wrong last value never authenticates, and a correct last value does.
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=${token}; sortie_manager=wrong` } })).status).toBe(401);
   expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=wrong; sortie_manager=${token}` } })).status).toBe(200);
+});
+
+test("metrics negotiates encoding like polled JSON: Vary always, encoding only when offered", async () => {
+  const plain = await fetch(`${base}/metrics`, { headers: { ...authed, "accept-encoding": "identity" } });
+  expect(plain.headers.get("vary")).toBe("Accept-Encoding");
+  expect(plain.headers.get("content-encoding")).toBeNull();
+  const body = await plain.text();
+  expect(body).toContain("sortie_manager_process_uptime_seconds");
+  // The unauthenticated self-metrics reply negotiates too (same text path).
+  const self = await fetch(`${base}/metrics`, { headers: { "accept-encoding": "identity" } });
+  expect(self.headers.get("vary")).toBe("Accept-Encoding");
+  expect(self.headers.get("content-encoding")).toBeNull();
+  expect(await self.text()).toContain("sortie_manager_process_uptime_seconds");
+  for (const [offer, enc] of [["gzip", "gzip"], ["zstd", "zstd"]] as const) {
+    const gz = await fetch(`${base}/metrics`, { headers: { ...authed, "accept-encoding": offer } });
+    expect(gz.headers.get("vary")).toBe("Accept-Encoding");
+    expect(gz.headers.get("content-encoding")).toBe(enc);
+    expect(Number(gz.headers.get("content-length"))).toBeGreaterThan(0);
+    const raw = Buffer.from(await gz.arrayBuffer());
+    // `fetch` may already have decoded the body transparently; either way the
+    // decoded text is the identity page, and a still-encoded body gunzips /
+    // zstd-decompresses to that same page (never a truncated or wrong body).
+    const text = new TextDecoder().decode(raw);
+    if (text.includes("sortie_manager_process_uptime_seconds")) {
+      expect(text).toContain("sortie_manager_process_uptime_seconds");
+    } else {
+      const decoded = enc === "gzip" ? new TextDecoder().decode(Bun.gunzipSync(raw)) : new TextDecoder().decode(Bun.zstdDecompressSync(raw));
+      expect(decoded).toContain("sortie_manager_process_uptime_seconds");
+      expect(decoded.length).toBeGreaterThan(raw.byteLength);
+    }
+  }
 });
 
 test("document and api responses carry security headers; metrics is sniff-proof but CSP-free", async () => {
