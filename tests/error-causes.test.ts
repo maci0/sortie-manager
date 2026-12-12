@@ -69,3 +69,33 @@ test("history backup failure leaves no destination and success refuses to clobbe
 test("history backup directory-fsync failure logs instead of reading as durable", () => {
   expect(readFileSync("src/history.ts", "utf8")).toContain('logLine("warn", "history backup directory fsync failed; file fsync stands"');
 });
+
+// A failed page build was logged twice for one rid: the background arm in
+// pageHtml() and the awaiting `/` route's fail500. The route is the only
+// caller and always awaits, so the background arm must only drop the
+// rejected promise for retry; fail500 owns the one error line.
+test("page build failure is logged once by the awaiting route, not twice", () => {
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).not.toContain('"page build failed, next request retries"');
+  expect(server).toContain('fail500("page build failed", e, "page_build")');
+});
+
+// A file read rejection (unreadable chosen file) used to fall into the same
+// catch as mergePresets' null verdict and read as an invalid backup, sending
+// the user to re-export a good file. It now names the read failure; only a
+// null merge verdict means invalid backup.
+test("preset import names a file read failure apart from an invalid backup", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  expect(app).toContain("that file could not be read");
+  expect(app).toContain("it is not a valid presets backup");
+});
+
+// Artifact shape failures threw a bare Error() whose empty message logged
+// as an empty error field, forcing the operator to infer which field broke
+// from the stdout tail alone. Each now names the broken field; 502 stands.
+test("artifact response failures name the broken field in the log cause", () => {
+  const artifacts = readFileSync("src/artifacts.ts", "utf8");
+  expect(artifacts).not.toContain("throw Error()");
+  expect(artifacts).toContain("artifact list reply has no entries array");
+  expect(artifacts).toContain("artifact download reply is truncated");
+});

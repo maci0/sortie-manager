@@ -878,12 +878,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return pageHtmlCache;
     })();
     pageHtmlPromise = build;
-    // Drop the rejected promise so the next request retries, and name the failure
-    // here: the awaiting request already fails 503 through fail500, but a build
-    // nobody awaited to completion would otherwise vanish with only the drop.
-    void build.catch((e: unknown) => {
+    // Drop the rejected promise so the next request retries. That drop is all
+    // this arm does: the only caller is the `/` route, which awaits the build
+    // and fails 503 through fail500, so a second error line here duplicated
+    // fail500's for the same rid on every failed build. (ttlCached's orphan
+    // arm can log because its probes run without an awaiting holder; a page
+    // build never does.)
+    void build.catch(() => {
       if (pageHtmlPromise === build) pageHtmlPromise = null;
-      logLine("error", "page build failed, next request retries", { route: "/", ...errFields(e) }, undefined, now);
     });
     return build;
   }

@@ -2138,8 +2138,13 @@ async function importPresets(file: File) {
   let merged: ReturnType<typeof mergePresets>;
   try {
     merged = mergePresets(storedPresets().list, await file.text());
-  } catch {
-    merged = null;
+  } catch (e) {
+    // mergePresets never throws (it returns null on a bad backup); the only
+    // throw left is `file.text()` failing to read the chosen file. Naming it
+    // as an invalid backup sent the user to re-export a good file while the
+    // real fault — an unreadable file handle — stayed hidden.
+    setStatus("launch-status", `Could not import presets — that file could not be read (${errMessage(e)}). Pick the backup file again, then Import it.`, "bad");
+    return;
   }
   if (!merged) {
     // A mistaken-delete restore rides the same import: an exported file is

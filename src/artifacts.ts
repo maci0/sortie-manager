@@ -171,7 +171,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
     if (payload.error === "missing") return { error: "Artifact unavailable", status: 404 };
     if (payload.error === "large") return { error: "Artifact exceeds 4 MiB. Use sortie artifacts pull for larger files.", status: 413 };
     if (mode === "list") {
-      if (!Array.isArray(payload.entries)) throw Error();
+      if (!Array.isArray(payload.entries)) throw new Error("artifact list reply has no entries array");
       const entries: Entry[] = [];
       for (const raw of payload.entries.slice(0, 250)) {
         if (typeof raw !== "object" || raw === null) continue;
@@ -183,18 +183,18 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
       return { entries, truncated: payload.truncated === true };
     }
     const limit = mode === "preview" ? PREVIEW_MAX_BYTES : DOWNLOAD_MAX_BYTES;
-    if (typeof payload.data !== "string" || payload.data.length > 4 * Math.ceil(limit / 3)) throw Error();
+    if (typeof payload.data !== "string" || payload.data.length > 4 * Math.ceil(limit / 3)) throw new Error(`artifact ${mode} reply data is missing or oversize`);
     const bytes = Uint8Array.fromBase64(payload.data, { lastChunkHandling: "strict" });
-    if (bytes.length > limit) throw Error();
+    if (bytes.length > limit) throw new Error(`artifact ${mode} reply exceeds the ${limit}-byte limit`);
     if (mode === "download") {
-      if (payload.truncated !== false) throw Error();
+      if (payload.truncated !== false) throw new Error("artifact download reply is truncated");
       return { bytes };
     }
     let text: string;
     try {
       const end = payload.truncated === true ? bytes.lastIndexOf(10) + 1 : bytes.length;
       text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end));
-      if (text.includes("\0")) throw Error();
+      if (text.includes("\0")) throw new Error("artifact preview contains NUL");
     } catch {
       return { error: "Preview requires a UTF-8 text file", status: 415 };
     }
