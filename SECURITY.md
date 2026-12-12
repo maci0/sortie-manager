@@ -4,7 +4,10 @@ sortie-manager is a single-operator, loopback-only web app. It binds
 `127.0.0.1` only, requires a per-start session token for `/ws/*`,
 `/novnc/*`, the app shell (`/` and its chunks), and `/api/*` except
 `POST /api/otlp/v1/traces` (Host plus a dedicated ingest bearer, never
-the session cookie; `src/server.ts`), cookie-free `GET /metrics`
+the session cookie; `src/server.ts`; generate the bearer with
+`openssl rand -hex 32` and rotate it by setting a new value and
+restarting — no hot reload or revocation list, `docs/agents.md`),
+cookie-free `GET /metrics`
 (self series only, below) and cookie-free `GET /healthz`
 (liveness `ok` only, no fan-out), and checks Host on every
 route (and Origin for writes and WebSockets). Document/API replies carry a

@@ -62,7 +62,7 @@ it loses the profiles used to launch new ones and the local history record.
    first so SQLite checkpoints and removes the `-wal`, then copy the `.db`
    alone; copy the whole private directory (`-shm` included) only as a
    cold-stop fallback. Snapshots are verified (`quick_check` on the written
-   bytes), fsynced (file and parent directory) before the backup returns,
+   bytes), fsynced (file, plus a parent-directory fsync that is attempted and only warns — logged as `history backup directory fsync failed` — where it fails, so the snapshot is not claimed durable against directory-entry loss; `53e849d`, `src/history.ts` `backup`) before the backup returns,
    and a failed snapshot unlinks its partial destination, so a torn copy
    cannot masquerade as a good one to an age/size check.
 3. **Presets:** from the Launch dialog, `Export presets` downloads
