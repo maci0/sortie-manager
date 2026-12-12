@@ -62,7 +62,7 @@ export class AgentTraces {
       const attrs = list(field(field(resource, "resource"), "attributes"));
       const sessions = attrs.filter((attr) => field(attr, "key") === "sortie.session.id");
       const session = field(field(sessions[0], "value"), "stringValue");
-      if (sessions.length !== 1 || typeof session !== "string" || !SESSION_ID.test(session)) continue;
+      if (sessions.length !== 1 || typeof session !== "string" || !SESSION_ID.test(session)) { this.dropped += unexamined(resource); continue; }
       const scopeList = list(field(resource, "scopeSpans"));
       for (const skipped of scopeList.slice(MAX_REQUEST_SCOPE_SPANS)) this.dropped += list(field(skipped, "spans")).length;
       for (const scope of scopeList.slice(0, MAX_REQUEST_SCOPE_SPANS)) {

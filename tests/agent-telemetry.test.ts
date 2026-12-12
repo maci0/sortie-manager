@@ -214,6 +214,28 @@ test("OTLP spans past the resource/scope caps count dropped, like spans past the
   expect(scopes.dropped).toBe(12);
 });
 
+test("OTLP spans in a resource with no valid session id count dropped, not silently skipped", () => {
+  // Missing, malformed, and duplicated `sortie.session.id` resources drop every
+  // span they carry, like over-cap containers and bad spans.
+  const span = { name: "invoke_agent microagent", traceId: trace, spanId: "0000000000000001" };
+  const withAttrs = (attributes: unknown) => ({
+    resourceSpans: [{ resource: { attributes }, scopeSpans: [{ scope: { name: "microagent" }, spans: [span] }] }],
+  });
+  for (const attributes of [
+    [],
+    [{ key: "sortie.session.id", value: { stringValue: "not-a-session" } }],
+    [
+      { key: "sortie.session.id", value: { stringValue: session } },
+      { key: "sortie.session.id", value: { stringValue: session } },
+    ],
+  ]) {
+    const traces = new AgentTraces();
+    expect(traces.ingest(withAttrs(attributes), 0)).toBe(true);
+    expect(traces.accepted).toBe(0);
+    expect(traces.dropped).toBe(1);
+  }
+});
+
 test("OTLP ingest caps the per-request walk: excess spans count dropped, not accepted", () => {
   const traces = new AgentTraces();
   const spans = Array.from({ length: 1500 }, (_, i) => ({
