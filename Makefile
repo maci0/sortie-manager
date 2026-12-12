@@ -6,8 +6,11 @@ export TZ := UTC
 # preserve operator values and .env selection instead of forcing .env.test*. Default the
 # epoch to 0 like package.json (`${SOURCE_DATE_EPOCH:-0}`). A git-derived default made
 # `make test`/`make run` stamp different artifacts from `bun run test`/`bun start` on the same
-# checkout.
-export SOURCE_DATE_EPOCH ?= 0
+# checkout. An empty env value counts as unset (`make`'s `?=` treats it as defined), so
+# normalize it too, matching package.json's `:-0`.
+ifeq ($(strip $(SOURCE_DATE_EPOCH)),)
+export SOURCE_DATE_EPOCH := 0
+endif
 # .bun-version alone pins Bun (native bun/mise/asdf support, no python3/jq).
 # tests/release.test.ts checks package.json packageManager agrees. check-bun gates every Bun
 # target. check-deps names the missing node_modules install before tsc (otherwise

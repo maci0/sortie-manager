@@ -100,12 +100,12 @@ jobs:
       - name: Install dependencies
         timeout-minutes: 5
         run: |
-          _t0=$(date +%s); make install; _rc=$?; echo "gate-step: install dependencies $(( $(date +%s) - _t0 ))s"; exit $_rc
+          _t0=$(date +%s); make install || _rc=$?; echo "gate-step: install dependencies $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
       - name: Check (typecheck, test, audit, shell lint)
         timeout-minutes: 10
         run: |
-          _t0=$(date +%s); make check; _rc=$?; echo "gate-step: make check $(( $(date +%s) - _t0 ))s"; exit $_rc
+          _t0=$(date +%s); make check || _rc=$?; echo "gate-step: make check $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
       - name: Validate (Biome lint)
         timeout-minutes: 5
         run: |
-          _t0=$(date +%s); make validate; _rc=$?; echo "gate-step: make validate $(( $(date +%s) - _t0 ))s"; exit $_rc
+          _t0=$(date +%s); make validate || _rc=$?; echo "gate-step: make validate $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}

@@ -339,7 +339,11 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   const make = read("Makefile");
   const pkg = JSON.parse(read("package.json"));
   expect(pkg.devDependencies["@biomejs/biome"]).toMatch(/^\d+\.\d+\.\d+$/);
-  expect(pkg.scripts.validate).toContain("biome lint --error-on-warnings .");
+  // Biome runs through the pinned bun, like tsc above: its bin shims a
+  // `#!/usr/bin/env node` launcher, and Node is undeclared (engines pins bun
+  // only), so a bun-only clone must not die at the validate gate on a missing
+  // Node while every other gate runs bun-only.
+  expect(pkg.scripts.validate).toContain("bun node_modules/@biomejs/biome/bin/biome lint --error-on-warnings .");
   expect(JSON.parse(read("biome.json")).html.experimentalFullSupportEnabled).toBe(true);
   // Pin the non-recommended Biome rules the tree passes (verified by a clean
   // `biome lint --only=lint/<rule>` run per rule), so dropping one reopens its
@@ -400,6 +404,10 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   const browser = read("tests/browser/run.py");
   expect(browser).toContain("PATH is unset");
   expect(browser).toContain("uvx playwright install chromium");
+  // Interpreter floor is declared in the harness itself: `uv run` honors
+  // `requires-python` before resolving, so an old system python fails naming
+  // the floor instead of dying mid-run on a newer syntax/stdlib use.
+  expect(browser).toContain('requires-python = ">=3.10"');
 });
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {
@@ -415,7 +423,10 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // One timestamp base everywhere: Makefile defaults SOURCE_DATE_EPOCH to 0,
   // matching the `${SOURCE_DATE_EPOCH:-0}` package.json default. A git-derived
   // make default made `make test`/`make run` differ from `bun run test`/`bun start`.
-  expect(make).toContain("export SOURCE_DATE_EPOCH ?= 0");
+  // An empty env value counts as unset in package.json's `:-0` but as defined for
+  // make's `?=`, so the Makefile normalizes empty to 0 explicitly.
+  expect(make).toContain("ifeq ($(strip $(SOURCE_DATE_EPOCH)),)");
+  expect(make).toContain("export SOURCE_DATE_EPOCH := 0");
   expect(read("src/page.ts")).toContain('sourcemap: "none"');
   // Chunk-reference canonicalization replaces longest names first (like
   // rewrite): a shorter name inside a longer one must not depend on Bun
@@ -517,6 +528,14 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("gate-step: install dependencies");
   expect(ci).toContain("gate-step: make check");
   expect(ci).toContain("gate-step: make validate");
+  // Timing must fire on failure too: GitHub `run:` steps execute under
+  // `bash -e`, so a bare `make check; _rc=$?` exits at the failing make and
+  // the gate-step line never prints exactly when it matters. The `|| _rc=$?`
+  // guard plus `${_rc:-0}` keeps both the timing line and the failure code.
+  expect(ci).toContain("make install || _rc=$?");
+  expect(ci).toContain("make check || _rc=$?");
+  expect(ci).toContain("make validate || _rc=$?");
+  expect(ci).not.toContain("; _rc=$?; echo");
 });
 
 // No gate test may pass by silently doing nothing: every early return that
