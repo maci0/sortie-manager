@@ -45,7 +45,7 @@ moving to a current release. There is no backport promise.
   `Origin`. See the threat model, T1 and boundary 1.
 - "Token changes each start" — 32 random bytes per process start,
   compared in constant time (hashed both sides, so length does not
-  short-circuit), set as `HttpOnly; Secure; SameSite=Strict`. Refused sign-ins are
+  short-circuit), set as `HttpOnly; SameSite=Strict`. Refused sign-ins are
   throttled (10 per 60 s sliding window, claimed before the body is read) and
   logged with rid and reason only (`login refused` reason `throttled` /
   `malformed body` / `bad token` / `query token`, never the presented value; a
@@ -80,7 +80,7 @@ moving to a current release. There is no backport promise.
   (`bindProcessContext`/`clearProcessContext`, `src/requestctx.ts`,
   `src/server.ts`, `src/log-search.ts`; an explicit request store still
   suppresses it, so `/api/logs` never self-matches, and a `ts: null` line is
-  kept whole), refusal lines for
+  kept whole), a `stopAll` throw on SIGTERM/SIGINT logs `shutdown cleanup failed` and exits 1 instead of a swallowed clean exit 0 (`src/server.ts` `main`); refusal lines for
   fall-through/asset/WebSocket/login/`/metrics`/`/healthz` denials and the
   OTLP route's bad-Host/bad-bearer refusals (`request denied`, reasons
   `bad host`/`bad OTLP bearer`, beside the tracked access line), and the
@@ -118,7 +118,7 @@ moving to a current release. There is no backport promise.
   empty operand set reaches EOF instead of reading the held-open ssh stdin
   (blocking the detailed loop or eating watch-mode `next` lines), and a stats
   subscriber whose send fails is dropped and closed so it cannot pin its
-  collector (`src/collector.ts` `send`); telemetry parser rejects negative
+  collector (`src/collector.ts` `send`); artifact downloads name the saved file (`Content-Disposition: attachment; filename="<basename>"; filename*=UTF-8''<percent-encoded basename>`, quotes/CR/LF/backslash/control/non-ASCII stripped from the ASCII fallback, `src/server.ts`); telemetry parser rejects negative
   readings per field (uptime/load/OOM, CPU fields, `ctxt`, counts,
   net/disk/filesystem counters, TCP retransmits), torn netdev lines, torn
   pid rows (a process-walk line cut mid-fields is dropped, never shown with
