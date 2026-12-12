@@ -50,6 +50,7 @@ export class Registry {
   private sshWait = 0;
   // Per-kind in-flight, same accounting as the total. So an operator can tell a journal storm queued behind the bound from a scrape storm without a machine label.
   private sshInFlightByKind = new Map<string, number>();
+  private sshWaitByKind = new Map<string, number>();
   private sshTotal = new Map<string, number>();
   private sshDur = new Map<string, Histogram>();
   private sortieTotal = new Map<string, number>();
@@ -107,6 +108,7 @@ export class Registry {
     this.sshInFlight = 0;
     this.sshWait = 0;
     this.sshInFlightByKind.clear();
+    this.sshWaitByKind.clear();
     this.sshTotal.clear();
     this.sshDur.clear();
     this.sortieTotal.clear();
@@ -136,12 +138,16 @@ export class Registry {
     this.sshInFlightByKind.set(k, (this.sshInFlightByKind.get(k) ?? 0) + 1);
   }
 
-  sshQueued(): void {
+  sshQueued(kind = "other"): void {
     this.sshWait++;
+    const k = folded(SSH_KINDS, kind);
+    this.sshWaitByKind.set(k, (this.sshWaitByKind.get(k) ?? 0) + 1);
   }
 
-  sshDequeued(): void {
+  sshDequeued(kind = "other"): void {
     this.sshWait = Math.max(0, this.sshWait - 1);
+    const k = folded(SSH_KINDS, kind);
+    this.sshWaitByKind.set(k, Math.max(0, (this.sshWaitByKind.get(k) ?? 0) - 1));
   }
 
   sshEnd(outcome: string, seconds: number, kind = "other"): void {
@@ -279,6 +285,11 @@ export class Registry {
     for (const kind of [...this.sshInFlightByKind.keys()].sort()) {
       const n = this.sshInFlightByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${esc(kind)}"} ${n}`);
+    }
+    // Per-kind waiting, same rule: a journal queue behind a scrape storm reads apart from the total. The queue is one FIFO, so kinds wait in arrival order; this splits depth by kind, not service order.
+    for (const kind of [...this.sshWaitByKind.keys()].sort()) {
+      const n = this.sshWaitByKind.get(kind) ?? 0;
+      if (n > 0) lines.push(`sortie_manager_ssh_probes_waiting{kind="${esc(kind)}"} ${n}`);
     }
     if (this.streamTotal.size) {
       lines.push(`# HELP sortie_manager_streams_total Streaming spawns finished, by kind and outcome.`, `# TYPE sortie_manager_streams_total counter`);

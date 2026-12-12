@@ -664,3 +664,38 @@ test("debug is a first-class log level for low-value samples", () => {
   expect(o.level).toBe("debug");
   expect(o.rid).toBe("r1");
 });
+
+test("a bare logLine inside a request carries the bound rid; outside or explicitly suppressed it does not", () => {
+  const lines: string[] = [];
+  runInRequest("rid-auto-1", null, () => {
+    logLine("warn", "no rid spread", { id: "x" }, (l) => lines.push(l));
+    logLine("warn", "explicit wins", { rid: "rid-explicit" }, (l) => lines.push(l));
+    logLine("warn", "explicit empty suppresses", { rid: "" }, (l) => lines.push(l));
+  });
+  logLine("warn", "outside a request", {}, (l) => lines.push(l));
+  enterRequest("", null);
+  const objs = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+  expect(objs).toHaveLength(4);
+  expect(objs[0]?.rid).toBe("rid-auto-1");
+  expect(objs[1]?.rid).toBe("rid-explicit");
+  expect(objs[2]?.rid).toBe("");
+  expect(objs[3]?.rid).toBeUndefined();
+});
+
+test("ssh waiting splits by kind only while queued; the total gauge is unchanged", () => {
+  const r = new Registry();
+  r.sshQueued("journal");
+  r.sshQueued("scrape");
+  r.sshQueued("totally-bogus-kind");
+  const mid = (() => { const l: string[] = []; r.renderInto(l); return l.join("\n"); })();
+  expect(mid).toContain("sortie_manager_ssh_probes_waiting 3");
+  expect(mid).toContain('sortie_manager_ssh_probes_waiting{kind="journal"} 1');
+  expect(mid).toContain('sortie_manager_ssh_probes_waiting{kind="scrape"} 1');
+  expect(mid).toContain('sortie_manager_ssh_probes_waiting{kind="other"} 1');
+  r.sshDequeued("journal");
+  r.sshDequeued("scrape");
+  r.sshDequeued("totally-bogus-kind");
+  const done = (() => { const l: string[] = []; r.renderInto(l); return l.join("\n"); })();
+  expect(done).toContain("sortie_manager_ssh_probes_waiting 0");
+  expect(done).not.toContain("sortie_manager_ssh_probes_waiting{");
+});

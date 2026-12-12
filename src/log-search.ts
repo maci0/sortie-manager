@@ -41,6 +41,11 @@ export class LogSearch {
   private readonly folded: string[][] = [];
   private next = 0;
 
+  // `src/server.ts` binds this capture for every request except `/api/logs` itself
+  // (`route === "/api/logs" ? undefined : logSearch.append`): a search request's own
+  // access/errors would otherwise append to the ring mid-search and self-match the
+  // next query. The exclusion lives at the bind site, not here — a caller binding
+  // `append` unconditionally reintroduces that self-reference.
   append = (entry: LogEntry): void => {
     // Copy field-by-field so the stored row is a `LogEntry` by construction:
     // `ts`/`level`/`msg` are the required strings, every other field only when

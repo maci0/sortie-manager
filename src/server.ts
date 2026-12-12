@@ -434,9 +434,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return { out: "", err: "cannot run sortie: ssh probe queue full", code: -1, spawn: true };
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
-      reg.sshQueued();
+      reg.sshQueued(kind);
       await new Promise<void>((go) => sshWaiting.push(go));
-      reg.sshDequeued();
+      reg.sshDequeued(kind);
     }
     const started = now();
     reg.sshStart(kind);
@@ -528,9 +528,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // synchronously past the claim) must not leave a rejection unobserved: the
     // chain below rethrows to every real joiner, and this arm names the orphan
     // instead of swallowing it into the void. Log, do not suppress silently.
-    void deferred.catch((e: unknown) => {
+    // One orphan line per failed probe, not one per promise arm: `orphanLogged`
+    // guards both arms below (the deferred the prefix joiner holds and the chain
+    // every later joiner holds settle with the same rejection), so a fleet-wide
+    // outage logs `route` once instead of twice per machine per poll. A prefix
+    // joiner who does await still gets the rejection itself; only the duplicate
+    // orphan line is folded.
+    let orphanLogged = false;
+    const logOrphan = (e: unknown): void => {
+      if (orphanLogged) return;
+      orphanLogged = true;
       logLine("warn", "ttl cache probe failed with no awaiting joiner", { route: key, ...errFields(e) }, undefined, now);
-    });
+    };
+    void deferred.catch(logOrphan);
     const entry: { at: number; answer: Promise<V>; settled?: boolean } = { at: now(), answer: deferred };
     const current = () => cache.get(key) === entry;
     cache.set(key, entry);
@@ -554,9 +564,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // prefix joiner captured settles with the chain, exactly once. The no-joiner arm
     // logs (the deferred arm above covers a prefix joiner): a probe that fails before
     // any caller awaits must still leave an operator trace, not a silent eviction.
-    void chained.catch((e: unknown) => {
-      logLine("warn", "ttl cache probe failed with no awaiting joiner", { route: key, ...errFields(e) }, undefined, now);
-    });
+    void chained.catch(logOrphan);
     void chained.then(settleEntry, failEntry);
     // Joiners after this point get the chain itself (settled/at/evict state lives there);
     // a prefix joiner already holds the deferred, which now mirrors it.
@@ -1402,7 +1410,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       } catch {
         // Bun hands a malformed-Host request target through as a bare path, which `new URL`
         // rejects: an escaping exception here would reach Bun's stack-trace page (no security
-        // headers, internal paths). Answer it like any other bad Host instead.
+        // headers, internal paths). Answer it like any other bad Host instead, and log it
+        // like the other 421s: this refusal predates the `enterRequest` bind below, so the
+        // mint binds nothing and the line carries this request's own rid/route directly
+        // (route is `other`: no pathname survives the failed parse). Method only, never the
+        // raw target, which can carry a credential-shaped value.
+        logLine("warn", "request denied", { rid, route: "other", reason: "bad host", method: req.method }, undefined, ts);
         return bad("unexpected Host header", 421);
       }
       const route = routeOf(url.pathname);
@@ -1701,7 +1714,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           return finish(ok ? json({}) : bad("invalid OTLP trace export"));
         } catch (e) {
-          if (e instanceof LaunchError) return finish(bad("invalid or oversized OTLP JSON"));
+          if (e instanceof LaunchError) {
+            // A malformed/oversized body before ingest names no span counts (nothing
+            // was walked), so the dropped-spans warn above never fires for it: log the
+            // refusal with rid+route+cause beside the 400, or a broken exporter reads
+            // as a silent accepted-nothing. The body itself is never logged.
+            logLine("warn", "OTLP body invalid", { rid, route, ...errFields(e) }, undefined, ts);
+            return finish(bad("invalid or oversized OTLP JSON"));
+          }
           return failApi500("OTLP ingestion failed", e);
         }
       }
@@ -2204,8 +2224,9 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
  * shutdown); 1 runtime failure (sortie missing or schema unreadable, port taken,
  * uncaught escape, second shutdown signal); 2 usage/config failure (unknown
  * argument, invalid `SORTIE_MANAGER_*` value). Diagnostics are JSON lines on
- * stderr (`logLine`); stdout carries only the login link on a successful start,
- * or help/version text. `--help` and `--version` read no configuration and spawn
+ * stderr (`logLine`); stdout carries only help/version text on those exits, and a
+ * successful start prints the login link as a bare line on stderr (the one line
+ * that bears the token; stdout stays clean of it). `--help` and `--version` read no configuration and spawn
  * no `sortie`: they work with a broken env and no sortie installed.
  *
  * Effects: read-only for `--help`/`--version`; `--backup-history` writes one
@@ -2449,7 +2470,7 @@ async function main() {
   };
   process.once("SIGTERM", () => onSignal("SIGTERM"));
   process.once("SIGINT", () => onSignal("SIGINT"));
-  // The login link stays a bare stdout line: it is the operator's entry point, not a log record.
+  // The login link stays a bare (non-JSON) stderr line: it is the operator's entry point, not a log record.
   // The ready line carries the full effective config (tokens excluded) so a misconfigured
   // start (wrong sortie, unexpected profiles dir, a budget/history/Nomad setting the
   // operator believes is on but a stray .env left off) is visible in the log, not
@@ -2457,7 +2478,12 @@ async function main() {
   // Absent optionals log explicitly (null/false), never by omission: logLine folds a
   // missing field away, so an absent key would read the same as a field never added.
   logLine("info", "ready", readyFields(cfg, server.port ?? cfg.port, schema), undefined, ts);
-  console.log(`open http://${BIND_HOST}:${server.port}/login#${token}`);
+  // The one stderr line that carries the bearer token: stdout keeps it mergeable with
+  // shell history / `script` captures, stderr is where a supervisor's journald capture
+  // already lands (and where the redacted `ready` line above goes) — the token still
+  // exists only in this line, never in a log field. stderr is this program's only
+  // diagnostic channel; stdout stays the clean channel nothing else writes to.
+  process.stderr.write(`open http://${BIND_HOST}:${server.port}/login#${token}\n`);
 }
 
 if (import.meta.main) await main();

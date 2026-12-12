@@ -144,6 +144,9 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
         const deniedBearer = await post(exportTrace(session, "gauntlet", review), { ...headers, "x-request-id": "rid-otlp-bearer" });
         expect(deniedBearer.status).toBe(401);
         await deniedBearer.text();
+        const malformed = await fetch(`${base}/api/otlp/v1/traces`, { method: "POST", headers: { ...ingest, "x-request-id": "rid-otlp-malformed" }, body: "{not json" });
+        expect(malformed.status).toBe(400);
+        await malformed.text();
       } finally { restore(); }
       const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
       const dropped = objs.find((o) => o.msg === "OTLP spans dropped");
@@ -153,6 +156,11 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
       expect(objs.find((o) => o.rid === "rid-otlp-host")?.msg).toBe("request denied");
       expect(objs.find((o) => o.rid === "rid-otlp-host")?.route).toBe("/api/otlp/v1/traces");
       expect(objs.find((o) => o.rid === "rid-otlp-bearer")?.reason).toBe("bad OTLP bearer");
+      // A malformed JSON body never reaches ingest, so no dropped-count warn fires for it:
+      // the refusal logs its own `OTLP body invalid` line (rid+route+cause, body unlogged).
+      const badBody = objs.find((o) => o.rid === "rid-otlp-malformed" && o.msg === "OTLP body invalid");
+      expect(badBody?.route).toBe("/api/otlp/v1/traces");
+      expect(typeof badBody?.error).toBe("string");
       const m2 = await (await fetch(`${base}/metrics`)).text();
       expect(m2).toContain('sortie_manager_otlp_spans_total{outcome="accepted"}');
       expect(m2).toMatch(/sortie_manager_otlp_spans_total\{outcome="dropped"\} [1-9]/);

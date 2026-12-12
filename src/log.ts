@@ -37,6 +37,15 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
       const v: LogField = fields[k] ?? null;
       entry[k] = typeof v === "string" ? redact(replaceLoneSurrogates(v)) : v;
     }
+    // The bound request id is the log<->metric pivot, so a line emitted inside a request
+    // carries it even when the caller forgot the spread (the historical sites spread
+    // `ridField()` or threaded `rid` by hand, and the misses read as pivot-less). An
+    // explicit field wins verbatim, including an explicit empty/null suppression; an
+    // unbound (startup/stream/test) context adds nothing, like `ridField()`.
+    if (!Object.hasOwn(entry, "rid")) {
+      const bound = currentRequestId();
+      if (bound !== null && bound !== "") entry.rid = redact(replaceLoneSurrogates(bound));
+    }
     currentLogCapture()?.(entry as LogEntry);
     sink(JSON.stringify(entry));
   } catch {
