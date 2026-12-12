@@ -14,10 +14,6 @@ const DEFAULT_PORT = 7777;
 const DEFAULT_INTERVAL_S = 2;
 const MAX_INTERVAL_S = 60;
 
-/** Spawn-env strippers live in leaf `childenv.ts` (so spawners never value-import this load chain); re-exported here for existing importers. */
-export { childEnv, sessionEnv } from "./childenv.ts";
-/** Launch-cap shape/ceiling live in leaf `launchlimits.ts`; re-exported here for existing importers. */
-export { MAX_TTL_SECONDS, type LaunchLimits } from "./launchlimits.ts";
 
 export type Config = {
   launchLimits?: LaunchLimits;

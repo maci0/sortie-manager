@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// Architecture pins: leaf ownership is direct, with no facade re-exports
+// re-widening a module's public surface through a heavier neighbour.
+// `PID_MAX` lives in `src/pid.ts` (not the session-id owner), spawn-env
+// strippers in `src/childenv.ts` (not `config.ts`), launch caps in
+// `src/launchlimits.ts` (not `launch-budget.ts`/`config.ts`), and log-line
+// types in `src/logtypes.ts` (not `log.ts`/`log-search.ts`).
+test("leaves own their symbols directly; facades do not re-export them", async () => {
+  const root = join(import.meta.dir, "..");
+  const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+  const [config, budget, log, logSearch] = await Promise.all([
+    Promise.resolve(read("src/config.ts")),
+    Promise.resolve(read("src/launch-budget.ts")),
+    Promise.resolve(read("src/log.ts")),
+    Promise.resolve(read("src/log-search.ts")),
+  ]);
+  // `config.ts` legitimately imports leaf `foldedKey`/`MAX_TTL_SECONDS` to
+  // build its config; the facade it must not grow is re-exporting the
+  // spawner-facing symbols (`childEnv`/`sessionEnv`/`LaunchLimits`).
+  expect(config).not.toContain("export { childEnv");
+  expect(config).not.toContain("export { MAX_TTL_SECONDS");
+  // `launch-budget.ts`/`log.ts` legitimately consume their leaves; the
+  // facade is the re-export statement, which must not reappear.
+  expect(budget).not.toContain("export { MAX_TTL_SECONDS");
+  expect(log).not.toContain("export type { LogEntry");
+  expect(logSearch).not.toContain("export type { LogEntry");
+  // Direct consumers name the leaf, never the former facade.
+  expect(read("src/server.ts")).toContain("from \"./childenv.ts\"");
+  expect(read("src/copies.ts")).toContain("from \"./logtypes.ts\"");
+  expect(read("src/sortie.ts")).toContain("from \"./logtypes.ts\"");
+  const { PID_MAX } = await import("../src/pid.ts");
+  expect(PID_MAX).toBe(4194304);
+  expect(read("src/session.ts")).not.toContain("PID_MAX");
+  expect(read("src/stats.ts")).toContain("from \"./pid.ts\"");
+});
+
+// One card builder: `web/dashboard.ts` must not re-grow a plain-section
+// twin of `web/disclosure.ts::disclosure`, and the fleet comparator lives
+// in leaf `web/dom.ts`, not in the dashboard summary module.
+test("web card/comparator ownership stays single-sourced", () => {
+  const root = join(import.meta.dir, "..");
+  const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+  const dashboard = read("web/dashboard.ts");
+  expect(dashboard).not.toContain("dashCard");
+  expect(dashboard).not.toContain("export const natural");
+  expect(read("web/dom.ts")).toContain("export const natural");
+  expect(read("web/app.ts")).toContain("from \"./disclosure.ts\"");
+  expect(read("web/resources.ts")).not.toContain("from \"./dashboard.ts\"");
+});

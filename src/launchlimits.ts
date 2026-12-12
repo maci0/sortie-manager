@@ -1,5 +1,5 @@
 /** Optional local launch caps (`SORTIE_MANAGER_MAX_MACHINES`/`_MAX_TTL_SECONDS`), as a leaf:
- *  the shape `config.ts` builds and the ceilings `launch.ts`/`launch-budget.ts` enforce, so
+ *  the shape `config.ts` builds and the ceilings `launch.ts` enforces, so
  *  neither value-imports the other (nor `config.ts`'s load chain) for a cap constant. */
 export type LaunchLimits = { maxMachines?: number; maxTtlSeconds?: number };
 

@@ -3,7 +3,7 @@
  * `sessionEnv` (terminals, same strip plus `TERM` pin), so low-level spawners
  * (`sortie.ts`, `collector.ts`, `paseo.ts`, `server.ts`) never value-import
  * `config.ts` — and its `bun:sqlite` history / Nomad load chain — just to
- * scrub a child env. `config.ts` re-exports both for existing importers.
+ * scrub a child env. Consumers import this leaf directly (no `config.ts` facade).
  */
 
 /**

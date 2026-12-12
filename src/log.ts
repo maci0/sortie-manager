@@ -12,9 +12,6 @@ import { redact } from "./redact.ts";
 import { currentLogCapture, currentLogClock, currentRequestId } from "./requestctx.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
-/** Re-exported so existing `log.ts` type importers (`sortie.ts`, `copies.ts`) keep naming the sink module; the definitions live in leaf `logtypes.ts`. */
-export type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
-
 export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now?: () => number): void {
   // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
   // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way

@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { childEnv, ConfigError, loadConfig, sessionEnv } from "../src/config.ts";
+import { ConfigError, loadConfig } from "../src/config.ts";
+import { childEnv, sessionEnv } from "../src/childenv.ts";
 import { monoClock, wallClock } from "../src/clock.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {

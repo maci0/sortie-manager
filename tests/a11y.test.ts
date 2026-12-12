@@ -11,6 +11,7 @@ const css = readFileSync("web/style.css", "utf8");
 const app = readFileSync("web/app.ts", "utf8");
 const insights = readFileSync("web/insights.ts", "utf8");
 const dashboard = readFileSync("web/dashboard.ts", "utf8");
+const disclosure = readFileSync("web/disclosure.ts", "utf8");
 const alerts = readFileSync("web/alerts.ts", "utf8");
 const term = readFileSync("web/term.ts", "utf8");
 const desktop = readFileSync("web/desktop.ts", "utf8");
@@ -60,8 +61,10 @@ test("topology keyboard: arrows, Home/End, Enter and Space select", () => {
 });
 
 test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit", () => {
-  expect(dashboard).toContain('el("h3", {}, title)');
-  expect(dashboard).not.toContain('el("h4", {}, title)');
+  // Card headings live in the one card owner (`web/disclosure.ts`); dashboard.ts no longer builds cards.
+  expect(disclosure).toContain('el("h3", {}, title)');
+  expect(disclosure).not.toContain('el("h4", {}, title)');
+  expect(dashboard).not.toContain('el("h3", {}, title)');
   expect(app).toContain("hideCanvases");
   expect(app).toContain('setAttribute("aria-hidden", "true")');
   expect(app).toContain('aria-busy');

@@ -1,9 +1,6 @@
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 
-/** Cap shape/ceiling live in leaf `launchlimits.ts`; re-exported here for existing importers. */
-export { MAX_TTL_SECONDS, type LaunchLimits } from "./launchlimits.ts";
-
 type Admission = { release: () => void } | { status: 429 | 503; message: string };
 
 export class LocalLaunchBudget {

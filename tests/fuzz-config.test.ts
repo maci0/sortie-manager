@@ -15,7 +15,8 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { isAbsolute, join } from "node:path";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
-import { ConfigError, loadConfig, sessionEnv } from "../src/config.ts";
+import { ConfigError, loadConfig } from "../src/config.ts";
+import { sessionEnv } from "../src/childenv.ts";
 import { routeOf } from "../src/route.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);

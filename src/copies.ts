@@ -4,7 +4,8 @@
  */
 import { monoClock, wallClock } from "./clock.ts";
 import { LaunchError } from "./launch.ts";
-import { errFields, logLine, type LogField } from "./log.ts";
+import { errFields, logLine } from "./log.ts";
+import type { LogField } from "./logtypes.ts";
 import { ridField } from "./requestctx.ts";
 import { redactDeep } from "./redact.ts";
 import { sortieJSON, type SortieConfig, type SortieResult } from "./sortie.ts";

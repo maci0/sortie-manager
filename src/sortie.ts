@@ -1,7 +1,8 @@
 import { monoClock, wallClock } from "./clock.ts";
 import { childEnv } from "./childenv.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
-import { logLine, type LogField } from "./log.ts";
+import { logLine } from "./log.ts";
+import type { LogField } from "./logtypes.ts";
 import { currentRegistry, ridField } from "./requestctx.ts";
 import { mapJsonStrings, redact } from "./redact.ts";
 import { headChars, replaceLoneSurrogates, tailChars } from "./text.ts";

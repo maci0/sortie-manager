@@ -1,8 +1,8 @@
 import { defined } from "../defined.ts";
 import { mountPanes } from "./panes.ts";
 import type { Item } from "./types.ts";
-import { LAMP_NAME, LAMP_ORDER, natural } from "./dashboard.ts";
-import { el } from "./dom.ts";
+import { LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
+import { el, natural } from "./dom.ts";
 import type { Graph, MachineNode } from "./viz/model.ts";
 
 /** State lane titles: `LAMP_NAME` capitalized, in worst-first `LAMP_ORDER`. */

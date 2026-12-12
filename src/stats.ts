@@ -5,8 +5,8 @@ import { defined } from "../defined.ts";
  * contains `@@name` sections and ends with `@@end`.
  */
 import type { Sections } from "./frames.ts";
+import { PID_MAX } from "./pid.ts";
 import { redact } from "./redact.ts";
-import { PID_MAX } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 /** Highest per-core index kept: `cores[]` is index-sized, so a remote `cpu100000000` line
@@ -483,7 +483,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       const comm = pos >= line.length ? "" : redact(replaceLoneSurrogates(line.slice(pos)).normalize("NFC"));
       // The pid is the row's identity (the kill guard trusts it): a negative, fractional, or
       // unsafe pid is a malformed row, dropped — never shown in `top` as a killable pid.
-      // 0 and pids past the kill endpoint's cap (`PID_MAX` in src/session.ts) are
+      // 0 and pids past the kill endpoint's cap (`PID_MAX` in src/pid.ts) are
       // refused there too, so they must not reach `top` as rows whose end button 400s.
       // Negative or fractional ticks/RSS are malformed counters: the row stays (its pid/start are
       // still the kill identity `busiest` reads), but `busiest` refuses a bad tick base, so a

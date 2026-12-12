@@ -3,6 +3,7 @@
  * stores them, and `requestctx.ts` names the capture sink that receives them.
  * Owning the types here (not in `log.ts`) keeps that graph acyclic:
  * `requestctx.ts` -> `logtypes.ts` <- `log.ts` -> `requestctx.ts`.
+ * Consumers import this leaf directly (no `log.ts`/`log-search.ts` type facade).
  */
 
 export type LogField = string | number | boolean | null;

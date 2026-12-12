@@ -1,9 +1,7 @@
-import { el } from "./dom.ts";
 /** Pure fleet summaries for the start page to render. */
+import { natural } from "./dom.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
 import { parseInstantMs } from "./time.ts";
-
-export const natural: (a: string, b: string) => number = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
 /** Missing dates sort last in either direction. */
 export function compareCreated(a: string, b: string, newest = false): number {
@@ -43,6 +41,3 @@ export const DASH_ROWS = 6;
 /** Worst first, so sorting or grouping by state opens on what needs attention. */
 export const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
 export const LAMP_NAME: Record<Lamp, string> = { failed: "failed", caution: "finished or unknown", running: "running", idle: "stopped" };
-export function dashCard(title: string, ...body: HTMLElement[]): HTMLElement {
-  return el("section", { className: "card" }, el("h3", {}, title), ...body);
-}

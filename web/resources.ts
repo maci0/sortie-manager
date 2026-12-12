@@ -1,7 +1,6 @@
 import { defined } from "../defined.ts";
-import { showDialogRestoringFocus } from "./dom.ts";
+import { natural, showDialogRestoringFocus } from "./dom.ts";
 import { formatBytes } from "./bytes.ts";
-import { natural } from "./dashboard.ts";
 
 const markup = `<dialog id="resources" aria-labelledby="resources-title">
   <div class="map-head">

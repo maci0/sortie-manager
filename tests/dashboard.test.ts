@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { sessionAges } from "../web/insights.ts";
 import { compareReading, meanStep, profileFocus, renderTotals } from "../web/profile-views.ts";
-import { breakdown, head, natural, compareCreated } from "../web/dashboard.ts";
+import { breakdown, head, compareCreated } from "../web/dashboard.ts";
+import { natural } from "../web/dom.ts";
 
 const fleet = [
   { machine: "running", backend: "grok" },
