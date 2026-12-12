@@ -564,6 +564,7 @@ def main() -> None:
             "HOME": tmp,
             "LC_ALL": "C",
             "TZ": "UTC",
+            "SOURCE_DATE_EPOCH": "0",
             "DEMO_SEED": "42",
             "DEMO_NOW": "1796996400",
             "DEMO_CWD": str(checkout),

@@ -760,7 +760,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       expect(biomeRules[group]?.[rule], `biome ${group}.${rule}`).toBe(level);
     }
   }
-  expect(make).toContain("bun run validate");
+  expect(make).toContain("bun --no-env-file run validate");
   expect(make).toContain("check-deps:");
   expect(make).toContain("run 'make install' first");
   expect(make).toContain("check: check-bun check-deps");
@@ -862,6 +862,17 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // screenshots and fixture timestamps must not depend on the host clock).
   expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run");
   expect(make).toContain("SOURCE_DATE_EPOCH");
+  // The Makefile gate wrappers (`check`/`typecheck`/`validate`) delegate via
+  // `bun run <script>` under `bun --no-env-file run`, sealing the outer wrapper
+  // like every other gate process (the inner package.json scripts carry their
+  // own `--no-env-file` seals on the load-bearing invocations).
+  // The browser fixture server inherits the same timestamp base the harness
+  // resolve carries: without it a host SOURCE_DATE_EPOCH leaks into the demo
+  // fleet page the walkthrough screenshots.
+  expect(make).toContain("bun --no-env-file run check");
+  expect(make).toContain("bun --no-env-file run typecheck");
+  expect(make).toContain("bun --no-env-file run validate");
+  expect(read("tests/browser/run.py")).toContain('"SOURCE_DATE_EPOCH": "0"');
   // One timestamp base everywhere: Makefile defaults SOURCE_DATE_EPOCH to 0,
   // matching the `${SOURCE_DATE_EPOCH:-0}` package.json default. A git-derived
   // make default made `make test`/`make run` differ from `bun run test`/`bun start`.
@@ -996,9 +1007,11 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81");
   expect(ci).toContain("releases/download/v0.10.0/");
   // The pinned-tarball fetch stays on HTTPS/TLS 1.2+ even if a redirect or a
-  // future mirror tries to downgrade it; the sha256 check below then only
-  // has to prove integrity, not transport.
-  expect(ci).toContain("--proto '=https' --tlsv1.2");
+  // future mirror tries to downgrade it: `--proto` gates the first fetch only,
+  // `--proto-redir` gates every redirect hop (a 302 to plain HTTP otherwise
+  // passes the first-hop check); the sha256 check below then only has to
+  // prove integrity, not transport.
+  expect(ci).toContain("--proto '=https' --proto-redir '=https' --tlsv1.2");
   expect(ci).toContain("sha256sum -c -");
   expect(ci).toContain("shasum -a 256 -c -");
   expect(ci).not.toContain("apt-get");

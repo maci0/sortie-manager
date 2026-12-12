@@ -1,6 +1,6 @@
 # Pin locale, timezone and timestamp base so builds and tests do not depend on host env.
-# Build/test entry points also pass `bun --no-env-file` (install, tsc, test, audit,
-# validate, sbom): Bun auto-loads `.env*` from the cwd, so a stray operator file beside
+# Build/test entry points also pass `bun --no-env-file` (install, run wrappers,
+# tsc, test, audit, validate, sbom): Bun auto-loads `.env*` from the cwd, so a stray operator file beside
 # the checkout could set `NODE_ENV`/`BUN_ENV`/`BUN_CONFIG_REGISTRY`/`TZ`/`LC_ALL` for the
 # gate itself and make one checkout build differently from the same tree elsewhere.
 # Real environment still wins; `bun start` keeps the documented operator `.env` auto-load.
@@ -78,7 +78,7 @@ run: check-bun check-deps
 	bun start
 
 check: check-bun check-deps check-tools
-	bun run check
+	bun --no-env-file run check
 
 # Run sequentially even with make -j. sbom joins check+validate so the documented
 # full gate runs everything CI runs (CI's SBOM step had no local counterpart here).
@@ -103,11 +103,11 @@ test-browser: check-bun check-deps
 	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py
 
 typecheck: check-bun check-deps
-	NODE_ENV=test BUN_ENV=test bun run typecheck
+	NODE_ENV=test BUN_ENV=test bun --no-env-file run typecheck
 
 validate: check-bun check-deps
 	@test -x node_modules/.bin/biome || { echo "validate: Biome missing, run make install" >&2; exit 2; }
-	bun run validate
+	bun --no-env-file run validate
 
 demo: check-bun check-deps
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
