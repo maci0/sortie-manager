@@ -3,6 +3,7 @@
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": { "includes": ["**", "!web/xterm.css"] },
   "html": { "experimentalFullSupportEnabled": true },
+  "javascript": { "globals": ["Bun"] },
   "linter": {
     "rules": {
       "correctness": {
@@ -11,7 +12,28 @@
         "noPrivateImports": "warn",
         "useExhaustiveDependencies": "error",
         "useHookAtTopLevel": "error",
-        "noRenderReturnValue": "error"
+        "noRenderReturnValue": "error",
+        "noConstAssign": "error",
+        "noConstantCondition": "error",
+        "noConstructorReturn": "error",
+        "noDuplicateArgumentNames": "error",
+        "noDuplicateVariableNames": "error",
+        "noEmptyPattern": "error",
+        "noInnerDeclarations": "error",
+        "noInvalidUseBeforeDeclaration": "error",
+        "noPrecisionLoss": "error",
+        "noSelfAssign": "error",
+        "noSetterReturn": "error",
+        "noSwitchDeclarations": "error",
+        "noUndeclaredVariables": "error",
+        "noUnreachable": "error",
+        "noUnsafeFinally": "error",
+        "noUnsafeOptionalChaining": "error",
+        "noUnusedFunctionParameters": "warn",
+        "noUnusedImports": "warn",
+        "noUnusedVariables": "warn",
+        "useIsNan": "error",
+        "useValidTypeof": "error"
       },
       "complexity": {
         "noDivRegex": "warn",
@@ -21,19 +43,43 @@
         "useRegexpTest": "warn",
         "noUselessCatchBinding": "warn",
         "noUnnecessaryTemplateExpression": "warn",
-        "noRedundantDefaultExport": "warn"
+        "noRedundantDefaultExport": "warn",
+        "noArguments": "warn",
+        "noBannedTypes": "warn",
+        "noCommaOperator": "warn",
+        "noEmptyTypeParameters": "warn",
+        "noExtraBooleanCast": "warn",
+        "noFlatMapIdentity": "warn",
+        "noUselessCatch": "warn",
+        "noUselessConstructor": "warn",
+        "noUselessContinue": "warn",
+        "noUselessEmptyExport": "warn",
+        "noUselessEscapeInRegex": "warn",
+        "noUselessLabel": "warn",
+        "noUselessLoneBlockStatements": "warn",
+        "noUselessRename": "warn",
+        "noUselessStringRaw": "warn",
+        "noUselessSwitchCase": "warn",
+        "noUselessTernary": "warn",
+        "noUselessThisAlias": "warn",
+        "noUselessTypeConstraint": "warn",
+        "noUselessUndefinedInitialization": "warn"
       },
       "performance": {
         "noNamespaceImport": "warn",
         "noReExportAll": "warn",
         "noSyncScripts": "warn",
         "noUnwantedPolyfillio": "warn",
-        "noImgElement": "warn"
+        "noImgElement": "warn",
+        "noAccumulatingSpread": "warn"
       },
       "security": {
         "useIframeSandbox": "error",
         "noDangerouslySetInnerHtml": "error",
-        "noDangerouslySetInnerHtmlWithChildren": "error"
+        "noDangerouslySetInnerHtmlWithChildren": "error",
+        "noBlankTarget": "error",
+        "noGlobalEval": "error",
+        "noScriptUrl": "error"
       },
       "style": {
         "noDescendingSpecificity": "off",
@@ -71,7 +117,14 @@
         "useThrowOnlyError": "warn",
         "useTrimStartEnd": "warn",
         "useUnifiedTypeSignatures": "warn",
-        "useVarsOnTop": "warn"
+        "useVarsOnTop": "warn",
+        "noNonNullAssertion": "warn",
+        "useArrayLiterals": "warn",
+        "useConst": "warn",
+        "useExponentiationOperator": "warn",
+        "useImportType": "warn",
+        "useNodejsImportProtocol": "warn",
+        "useTemplate": "warn"
       },
       "suspicious": {
         "noImportCycles": "warn",
@@ -94,7 +147,24 @@
         "useDeprecatedDate": "warn",
         "useGuardForIn": "warn",
         "useStaticResponseMethods": "warn",
-        "useStrictMode": "warn"
+        "useStrictMode": "warn",
+        "noAssignInExpressions": "error",
+        "noAsyncPromiseExecutor": "error",
+        "noDebugger": "error",
+        "noDoubleEquals": "error",
+        "noDuplicateClassMembers": "error",
+        "noDuplicateObjectKeys": "error",
+        "noEmptyBlock": "warn",
+        "noExplicitAny": "error",
+        "noFallthroughSwitchClause": "error",
+        "noGlobalAssign": "error",
+        "noImportAssign": "error",
+        "noProto": "warn",
+        "noSelfCompare": "error",
+        "noShadowRestrictedNames": "error",
+        "noTsIgnore": "warn",
+        "noWith": "error",
+        "useGetterReturn": "error"
       },
       "a11y": {
         "noNoninteractiveElementInteractions": "warn"
