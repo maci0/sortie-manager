@@ -1163,6 +1163,11 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/stats.test.ts", "SKIP collector live-/proc under"],
     ["tests/metrics.test.ts", "SKIP scrape under"],
     ["tests/browser/run.py", "SKIP full-graphics connections scenario:"],
+    ["tests/desktop.test.ts", "SKIP desktop python3-fallback: host already runs a VNC server"],
+    ["tests/profiles.test.ts", "SKIP saveProfile unreadable-prior: running as root"],
+    ["tests/stats.test.ts", "SKIP collector live-/proc: none of bash/zsh/sh on PATH"],
+    ["Makefile", "SKIP shell lint: shellcheck not on PATH"],
+    ["package.json", "SKIP shell lint: shellcheck not on PATH"],
   ] as const;
   for (const [file, needle] of named) expect(read(file), `${file} names its skip/prerequisite`).toContain(needle);
 });
