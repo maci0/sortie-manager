@@ -47,7 +47,7 @@ export type Item = {
   host?: string | null;
 };
 type Status = { run: string | null; machine: string; machine_error: string | null };
-type Meta = { workloadTTL?: boolean; launchLimits?: { maxMachines?: number; maxTtlSeconds?: number }; metricHistory?: boolean; nomadJobs?: string[]; version: string; profiles: string[]; backends: string[]; intervalS: number; profilesDir: string };
+type Meta = { workloadTTL?: boolean; launchLimits?: { maxMachines?: number; maxTtlSeconds?: number }; metricHistory?: boolean; nomadJobs?: string[]; version: string; profiles: string[]; backends: string[]; intervalS: number };
 type Custom = { name: string; path: string; script: string };
 export type Card =
   | { kind: "kv"; title: string; rows: [string, string][]; paths?: string[] }

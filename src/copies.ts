@@ -53,7 +53,8 @@ export async function launchCopy(cfg: Config, argv: string[], cwd: string, i: nu
     if (r.ok) return { ...r, data: redactDeep(r.data) };
     return { ...r, message: redactDeep(r.message) as string };
   } catch (e) {
-    const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
+    // The failure detail names the binary path (`posix_spawn '<path>'`); the page sees the bare form, the log keeps the detail via errFields below.
+    const message = "cannot run sortie";
     failLog("spawn", -1, errFields(e));
     return { ok: false, kind: "spawn", message, exitCode: -1 } satisfies SortieResult;
   }

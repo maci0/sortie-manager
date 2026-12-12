@@ -377,6 +377,8 @@ test("sessions pass sortie's JSON through; meta comes from sortie schema", async
   expect(meta.version).toBe("9.9.9");
   expect(meta.launch).toBe("run");
   expect(meta.profiles).toEqual(["gauntlet", "shell"]);
+  // The absolute profiles dir is a local install fact the page never reads: it stays out of meta.
+  expect(meta).not.toHaveProperty("profilesDir");
 });
 
 test("sortie's JSON error line becomes the response error; usage maps to 400", async () => {
@@ -636,6 +638,13 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
   // An inbound id outside the bounded charset is replaced, never reflected into the log line.
   const junk = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": "has spaces/and slashes" } });
   expect(junk.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  // The session token supplied as the rid would be echoed and stored in the log ring
+  // (served at /api/logs): it is replaced with a minted id, like the OTLP token.
+  const leak = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": token } });
+  expect(leak.headers.get("x-request-id")).not.toBe(token);
+  expect(leak.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  const logs = (await (await fetch(`${base}/api/logs?q=${token}`, { headers: authed })).json()) as { items: { rid: string }[] };
+  expect(logs.items.some((i) => i.rid === token)).toBe(false);
 });
 
 test("a failed /api request pivots by rid to its sortie failure line, and counts the sortie call", async () => {
@@ -850,7 +859,10 @@ test("a missing sortie binary answers spawn errors instead of crashing the serve
     const gbase = `http://127.0.0.1:${ghostPort}`;
     const api = await fetch(`${gbase}/api/sessions`, { headers: authed });
     expect(api.status).toBe(502);
-    expect(((await api.json()) as { error: { kind: string } }).error.kind).toBe("spawn");
+    const spawnErr = ((await api.json()) as { error: { kind: string; message: string } }).error;
+    expect(spawnErr.kind).toBe("spawn");
+    // The configured binary path is a local install fact: the page sees the bare form.
+    expect(spawnErr.message).not.toContain("/nonexistent/sortie-xyz-123");
     const lines: string[] = [];
     ghostRegistry.renderInto(lines);
     expect(lines.join("\n")).toContain('route="/api/sessions",status="5xx"');

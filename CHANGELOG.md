@@ -13,6 +13,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Name page-build chunks from content independent of Bun output order.
 - Fixed Unicode matching on the log-search and history-workload paths: log search now folds NFC, full case folding (ß to ss) and final sigma like the fleet filter, with its 256 limit counted in folded UTF-8 bytes; history workload lookups fold to the NFC form stored for them; artifact paths with lone surrogates are rejected instead of passing the U+FFFD check to the wire; Nomad and Paseo decoders name UTF-8 explicitly and the Nomad catalog decodes fatally (BOM-led catalogs parse, invalid UTF-8 is rejected). Tests cover each case.
 - Remove fabricated type evidence: dedup claims carry no placeholder promise, gauntlet agent maps keep their null prototype when sorted, log rows and artifact entries are built field-by-field, doctor cleaning shares one tree walk, and the desktop socket narrows once to its typed form.
+- Never echo the session token as a request id, expose the profiles directory in `/api/meta`, or name the configured sortie path in page-visible spawn errors.
 
 ## [0.10.0] - 2026-12-12
 

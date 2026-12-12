@@ -7,7 +7,7 @@ import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
 import { wallClock, type Config } from "./config.ts";
 import { splitFrames } from "./frames.ts";
-import { errFields, errMessage, logLine } from "./log.ts";
+import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
@@ -187,7 +187,7 @@ export class Collector {
       this.last = null;
       this.prev = null;
       this.notify(null);
-      this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${errMessage(e)}`, retryMs: STATS_RETRY_MS });
+      this.send({ t: "down", message: `cannot run sortie ssh ${this.id}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       else this.dropSlot();
       return;

@@ -249,7 +249,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // usage errors are the caller's fault; everything else is sortie or the machine failing.
     // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
     // other displayed remote tail (probes, components), keeping the error shape unchanged.
-    return json({ error: { kind: r.kind, message: redact(r.message) } }, r.kind === "usage" ? 400 : 502);
+    // A spawn failure names the configured binary path (and the failure detail repeats it:
+    // `posix_spawn '<path>'`), a local install fact the page does not need: collapse the
+    // whole message to the bare form; the operator log line keeps the detail.
+    const message = r.kind === "spawn" && r.message.startsWith("cannot run ") ? "cannot run sortie" : r.message;
+    return json({ error: { kind: r.kind, message: redact(message) } }, r.kind === "usage" ? 400 : 502);
   };
   const bad = (message: string, status = 400): Response => json({ error: { kind: "usage", message } }, status);
   // Refused-login timestamps (this server's clock) for the throttle below; pruned on each login
@@ -748,7 +752,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
     }
     if (m === "GET" && route === "meta") {
-      return json({ ...schema, ...(cfg.launchLimits ? { launchLimits: cfg.launchLimits } : {}), ...(history ? { metricHistory: true } : {}), ...(cfg.nomad ? { nomadJobs: cfg.nomad.jobs.map(j => j.ID) } : {}), intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
+      return json({ ...schema, ...(cfg.launchLimits ? { launchLimits: cfg.launchLimits } : {}), ...(history ? { metricHistory: true } : {}), ...(cfg.nomad ? { nomadJobs: cfg.nomad.jobs.map(j => j.ID) } : {}), intervalS: cfg.intervalS });
     }
     if (route === "nomad" && cfg.nomad && (m === "POST" || m === "GET")) {
       const input = m === "POST" ? await body(req) as { job?: unknown; action?: unknown } | null : null;
@@ -953,11 +957,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const ids = [...new Set(requested)];
       const [runs, scrapesForIds] = await Promise.all([Promise.all(ids.map((x) => journal(x))), Promise.all(ids.map((x) => scrape(x)))]);
       // A missing sortie binary is not a per-machine answer: when every journal probe failed to spawn, say so as 502.
-      // The spawn error already names the binary (`cannot run <sortie>: …`); fall back to the bare form if it ever does not.
-      const spawnRun = runs.find((r): r is { error: string; spawn: true } => "error" in r && r.spawn === true);
+      // The bare form only: the spawn error names the configured binary path, a local install fact for the operator log, not the page.
       if (ids.length > 0 && runs.every((r) => "error" in r && r.spawn) && scrapesForIds.every((s) => !s.ok && s.spawn)) {
-        const spawnError = spawnRun && "error" in spawnRun && spawnRun.error.startsWith("cannot run ") ? spawnRun.error : `cannot run ${cfg.sortie}`;
-        return json({ error: { kind: "spawn", message: spawnError } }, 502);
+        return json({ error: { kind: "spawn", message: "cannot run sortie" } }, 502);
       }
       const machines: Record<string, (RunStats & { live: number | null }) | { error: string }> = {};
       const rates = ids.map((x) => liveRate(x));
@@ -1101,7 +1103,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // page bundle are not requests in that sense and stay unlogged.
       const started = now();
       const suppliedId = req.headers.get("x-request-id") ?? "";
-      const rid = cfg.otlpToken && suppliedId.includes(cfg.otlpToken)
+      // A credential supplied as the rid would be echoed in x-request-id and stored in the
+      // log ring (served at /api/logs): mint a fresh id instead, as for the OTLP token.
+      const rid = (cfg.otlpToken && suppliedId.includes(cfg.otlpToken)) || suppliedId.trim() === token
         ? requestId(new Headers(), cfg.requestId)
         : requestId(req.headers, cfg.requestId);
       // Bind rid + this server's registry for the whole handling (requestctx.ts `enterRequest`): the
@@ -1460,7 +1464,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // total, but no live gauge was claimed (streamStart below never ran), so no end.
             reg.streamEnd("desktop", "spawn");
             logLine("error", "desktop spawn failed", { ...ridField(), id: d.id, kind: "desktop", outcome: "spawn", ...errFields(e) }, undefined, ts);
-            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run ${cfg.sortie} ssh ${d.id}`, CLOSE_REASON_MAX));
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, truncateUtf8(`cannot run sortie ssh ${d.id}`, CLOSE_REASON_MAX));
             return;
           }
           d.proc = vnc;
@@ -1577,7 +1581,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           logLine("error", "terminal spawn failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
-            ws.close(1011, `cannot run ${cfg.sortie}`);
+            ws.close(1011, `cannot run sortie`);
           }
           return;
         }

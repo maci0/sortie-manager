@@ -40,7 +40,8 @@ test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntle
   expect(broken.status).toBe(502);
   const brokenBody = (await broken.json()) as { error?: { kind: string; message: string } };
   expect(brokenBody.error?.kind).toBe("spawn");
-  expect(brokenBody.error?.message).toContain("/nonexistent/sortie-manager-test");
+  // The configured binary path stays in the operator log; the page sees the bare form.
+  expect(brokenBody.error?.message).toBe("cannot run sortie");
 
   // Binary repaired within the same TTL window: both must answer without waiting out
   // the 15 s ls cache or the 45 s journal cache held by a poisoned rejected promise.
