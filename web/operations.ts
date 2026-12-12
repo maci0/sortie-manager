@@ -13,6 +13,7 @@ const logMarkup = `<form id="log-search-form" class="row">
 <ul id="log-search-results"></ul>`;
 
 type Api = <T>(path: string) => Promise<T>;
+const errText = (e: unknown) => e instanceof Error && e.message ? e.message : "the manager did not say why — try again, and check the manager logs if it persists";
 type LogEntry = { ts: string; level: string; msg: string; [key: string]: string | number | boolean | null };
 type TimelineEvent = { time: string; action: string; exit_code: number | null };
 
@@ -49,8 +50,8 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
         li.append(title, detail);
         return li;
       }));
-    } catch {
-      if (version === searchVersion) logStatus.textContent = "Could not search manager logs";
+    } catch (e) {
+      if (version === searchVersion) logStatus.textContent = `Could not search manager logs — ${errText(e)}. Adjust the filters and search again.`;
     }
   }
 
@@ -64,14 +65,14 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     try {
       const { items } = await api<{ items: TimelineEvent[] }>(`sessions/${id}/timeline`);
       if (!current()) return;
-      timelineStatus.textContent = items.length ? "" : "No lifecycle events recorded";
+      timelineStatus.textContent = items.length ? "" : "No lifecycle events recorded yet. Actions on this machine (launch, exit, release) appear here.";
       timelineResults.replaceChildren(...items.map((event) => {
         const li = document.createElement("li");
         li.textContent = `${localTime(event.time)} · ${event.action}${event.exit_code === null ? "" : ` · exit ${event.exit_code}`}`;
         return li;
       }));
-    } catch {
-      if (current()) timelineStatus.textContent = "Could not load job timeline";
+    } catch (e) {
+      if (current()) timelineStatus.textContent = `Could not load job timeline — ${errText(e)}. Press Refresh to try again.`;
     }
   }
 

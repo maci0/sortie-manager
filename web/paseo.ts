@@ -22,10 +22,13 @@ export function mountPaseo(
     const item = current();
     const busy = !!item && paseoPending.has(item.id);
     const canStart = !busy && port === null && current()?.machine === "running";
+    const stopped = !!item && item.machine !== "running" && port === null && !busy;
     $<HTMLInputElement>("paseo-port").disabled = !canStart;
-    $<HTMLButtonElement>("paseo-connect").disabled = !canStart;
+    const connectBtn = $<HTMLButtonElement>("paseo-connect");
+    connectBtn.disabled = !canStart;
+    connectBtn.title = stopped ? "Start the machine first — the forward needs a running machine" : "Start a loopback forward to Paseo on this machine";
     $<HTMLButtonElement>("paseo-disconnect").disabled = busy || port === null;
-    setStatus("paseo-status", message || (port === null ? "" : `Paseo on this host: 127.0.0.1:${port}`));
+    setStatus("paseo-status", message || (stopped ? "Paseo forward unavailable: this machine is not running. Start it, then start the forward." : port === null ? "" : `Paseo on this host: 127.0.0.1:${port}`));
   }
 
   async function changePaseoForward(start: boolean) {

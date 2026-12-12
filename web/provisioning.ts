@@ -22,10 +22,12 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
   let pending = false;
   let rendered = "";
   let started: number | null = null;
+  const errText = (e: unknown) => e instanceof Error && e.message ? e.message : String(e);
 
   async function refresh() {
     if (pending) return;
     pending = true;
+    if (!rendered) status.textContent = "Loading provisioning jobs…";
     try {
       const { jobs } = await api<{ jobs: Job[] }>("provisioning");
       if (!dialog.open) return;
@@ -35,7 +37,7 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
         changed();
       }
       const snapshot = JSON.stringify(jobs);
-      status.textContent = jobs.length ? "" : "No provisioning jobs.";
+      status.textContent = jobs.length ? "" : "No provisioning jobs. Launch machines to fill the queue.";
       if (snapshot === rendered) return;
       rendered = snapshot;
       const focused = (document.activeElement as HTMLElement | null)?.dataset.cancel;
@@ -76,7 +78,7 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
       }));
       if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? dialog.querySelector("form button"))?.focus();
     } catch (error) {
-      if (dialog.open) status.textContent = String(error);
+      if (dialog.open) status.textContent = `Could not load provisioning jobs — ${errText(error)}.`;
     } finally {
       pending = false;
     }
@@ -90,7 +92,7 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
       await api(`provisioning/${encodeURIComponent(button.dataset.cancel)}`, { method: "DELETE" });
       await refresh();
     } catch (error) {
-      status.textContent = String(error);
+      status.textContent = `Could not cancel queued copies — ${errText(error)}. Try again.`;
       button.disabled = false;
     }
   });

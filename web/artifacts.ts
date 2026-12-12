@@ -59,7 +59,7 @@ export function openArtifacts(id: string): void {
         if (closed.signal.aborted) return;
         files.replaceChildren(...result.entries.map(file =>
           new Option(`${file.path} (${file.size.toLocaleString()} bytes)`, file.path)));
-        status.textContent = result.truncated ? "Listing limit reached." : result.entries.length ? "" : "No artifacts available.";
+        status.textContent = result.truncated ? "Listing limit reached — only the first artifacts are shown. Download or preview one to see it." : result.entries.length ? "" : "No artifacts available for this session yet. Files appear here once the run writes them.";
       } else if (mode === "preview") {
         const result: Preview = await res.json();
         if (closed.signal.aborted) return;
@@ -74,7 +74,7 @@ export function openArtifacts(id: string): void {
         link.download = path.split("/").at(-1) ?? "artifact";
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status.textContent = "";
+        status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"}.`;
       }
     } catch (e) {
       if (!closed.signal.aborted) status.textContent = e instanceof Error ? e.message : "Artifact request failed.";

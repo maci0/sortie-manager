@@ -7,6 +7,10 @@ import { readFileSync } from "node:fs";
 
 const app = readFileSync("web/app.ts", "utf8");
 const html = readFileSync("web/index.html", "utf8");
+const ops = readFileSync("web/operations.ts", "utf8");
+const prov = readFileSync("web/provisioning.ts", "utf8");
+const paseoWeb = readFileSync("web/paseo.ts", "utf8");
+const artifacts = readFileSync("web/artifacts.ts", "utf8");
 
 test("byte sizes name PiB past TiB and huge KiB counters never overflow through v * 1024", () => {
   expect(app).toContain('"PiB"');
@@ -129,4 +133,37 @@ test("api() timeout covers the body read, not only the headers", () => {
   // poll forever; the arm must survive `await res.json()` and clear after it.
   expect(fn.indexOf("await res.json()")).toBeGreaterThan(fn.indexOf("await fetch"));
   expect(fn.lastIndexOf("clearTimeout(timer)")).toBeGreaterThan(fn.indexOf("await res.json()"));
+});
+
+test("manager-log and timeline failures carry the server reason and the next step", () => {
+  expect(ops).toContain("Could not search manager logs —");
+  expect(ops).toContain("Adjust the filters and search again");
+  expect(ops).toContain("Could not load job timeline —");
+  expect(ops).toContain("Press Refresh to try again");
+  expect(ops).not.toContain('logStatus.textContent = "Could not search manager logs"');
+  expect(ops).not.toContain('timelineStatus.textContent = "Could not load job timeline"');
+});
+
+test("provisioning names its loading state and never shows a bare Error:", () => {
+  expect(prov).toContain("Loading provisioning jobs…");
+  expect(prov).toContain("Could not load provisioning jobs —");
+  expect(prov).toContain("Could not cancel queued copies —");
+  expect(prov).not.toContain("status.textContent = String(error)");
+  expect(prov).toContain("No provisioning jobs. Launch machines to fill the queue.");
+});
+
+test("a stopped Paseo machine names why the forward is unavailable", () => {
+  expect(paseoWeb).toContain("Paseo forward unavailable: this machine is not running");
+  expect(paseoWeb).toContain("Start the machine first");
+});
+
+test("launch validation names the on-screen label, not the field key", () => {
+  const submit = app.slice(app.indexOf('addEventListener("submit"'));
+  expect(submit).toContain('closest("label")');
+  expect(app).not.toContain("Check “" + "$" + "{id}” before launching");
+});
+
+test("artifact download confirms, and the empty list says what happens next", () => {
+  expect(artifacts).toContain("Downloaded ");
+  expect(artifacts).toContain("Files appear here once the run writes them");
 });

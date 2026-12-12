@@ -2280,8 +2280,8 @@ async function boot() {
     if (invalid.length) {
       e.preventDefault();
       const first = defined(invalid[0]);
-      const id = first.id || first.name;
-      setStatus("launch-status", `Check “${id}” before launching.`, "bad");
+      const label = first.closest("label")?.textContent?.trim().split("\n")[0]?.trim() || first.id || first.name || "a field";
+      setStatus("launch-status", `Check “${label}” before launching.`, "bad");
       first.setAttribute("aria-invalid", "true");
       first.focus();
       return;
