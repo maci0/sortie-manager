@@ -863,6 +863,12 @@ test("a missing sortie binary answers spawn errors instead of crashing the serve
     expect(spawnErr.kind).toBe("spawn");
     // The configured binary path is a local install fact: the page sees the bare form.
     expect(spawnErr.message).not.toContain("/nonexistent/sortie-xyz-123");
+    // sshProbe spawn errors (probe/gauntlet per-machine tails) take the same bare form:
+    // the detail repeats the path via `posix_spawn '<path>'` and stays in errFields logs only.
+    const probeErr = ((await (await fetch(`${gbase}/api/sessions/20261211-122115/probe?profile=gauntlet`, { headers: authed })).json()) as { error?: { message: string } }).error;
+    expect(probeErr?.message).toBe("cannot run sortie");
+    const gauntletBody = await (await fetch(`${gbase}/api/gauntlet?ids=20261211-122115`, { headers: authed })).text();
+    expect(gauntletBody).not.toContain("/nonexistent/sortie-xyz-123");
     const lines: string[] = [];
     ghostRegistry.renderInto(lines);
     expect(lines.join("\n")).toContain('route="/api/sessions",status="5xx"');

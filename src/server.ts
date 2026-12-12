@@ -337,7 +337,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // and the next ask retries promptly instead of caching the refusal.
       reg.sshRefused(kind);
       logLine("warn", "ssh probe refused: queue full", { ...ridField, id, kind, waiting: sshWaitingCount() }, undefined, ts);
-      return { out: "", err: `cannot run ${cfg.sortie}: ssh probe queue full (${sshWaitingCount()} waiting)`, code: -1, spawn: true };
+      return { out: "", err: "cannot run sortie: ssh probe queue full", code: -1, spawn: true };
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
       reg.sshQueued();
@@ -358,7 +358,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
         // The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
         // machine that is down from a binary that is missing (see the /api/gauntlet handler).
-        return { out: "", err: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, code: -1, spawn: true };
+        // Bare form only: the detail repeats the configured binary path (`posix_spawn '<path>'`),
+        // a local install fact the page never needs; the log line above keeps it via errFields.
+        return { out: "", err: "cannot run sortie", code: -1, spawn: true };
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;

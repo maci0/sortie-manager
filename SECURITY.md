@@ -107,7 +107,7 @@ moving to a current release. There is no backport promise.
   metrics label values and HELP text, doctor reports, launch-copy
   results and `fromSortie` success payloads (`src/redact.ts` `redact`/
   `redactDeep`, applied in `src/server.ts`, `src/copies.ts`,
-  `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`).
+  `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`). Spawn-error tails to the page are bare (`cannot run sortie`, no configured path, no exception detail) on every spawn path (`sortieJSON`, `launchCopies`, `POST /api/launch`, terminal/launch sockets, `sshProbe` probe/gauntlet tails); the log keeps path and detail auth-free via `errFields`.
   Not redacted: telemetry top-process `comm` (`src/stats.ts`,
   15-char kernel name, low risk), and terminal output
   including git `show` — the deliberate exception (T9). Redaction is
