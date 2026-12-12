@@ -83,6 +83,11 @@ export async function collectOutput(
   const makeReader = (stream: ReadableStream<Uint8Array> | null, cap: number) => {
     const state = { text: "", kept: 0 };
     const decoder = new TextDecoder("utf-8"); // explicit: sortie/ssh output is UTF-8; invalid bytes become U+FFFD
+    // Kept bytes (at most `cap`) so the cap cut can later be judged on the whole
+    // kept prefix: the streaming decoder's held-back bytes span chunk boundaries,
+    // so judging only the chunk that reaches the cap manufactures U+FFFDs for a
+    // sequence split across chunks. The buffer is bounded by the same cap as the text.
+    const keptChunks: Uint8Array[] = [];
     const run = async (): Promise<void> => {
       if (!stream) return;
       const reader = stream.getReader();
@@ -93,13 +98,21 @@ export async function collectOutput(
           if (done) break;
           if (state.kept < cap) {
             const take = Math.min(value.byteLength, cap - state.kept);
-            // The cap cuts bytes, not characters: when it falls inside this chunk (or
-            // exactly at its end), decode only to the last complete UTF-8 sequence, so a
-            // cut sequence is dropped whole instead of flushing as a manufactured U+FFFD.
-            // Mid-stream chunk boundaries keep the streaming decode, which holds an
-            // incomplete sequence for the next chunk.
-            const n = state.kept + take >= cap ? completePrefixLen(value, take) : take;
-            state.text += decoder.decode(value.subarray(0, n), { stream: true });
+            const hitsCap = state.kept + take >= cap;
+            keptChunks.push(value.subarray(0, take));
+            if (hitsCap) {
+              // Decode only to the last complete UTF-8 sequence in the kept prefix so a
+              // cut sequence is dropped whole instead of flushing as a manufactured U+FFFD.
+              // Re-decode the buffered kept bytes from scratch: the live streaming decoder
+              // holds a split sequence's prefix and would flush it as one U+FFFD at the cap.
+              const joined = new Uint8Array(state.kept + take);
+              let off = 0;
+              for (const chunk of keptChunks) { joined.set(chunk, off); off += chunk.byteLength; }
+              const n = completePrefixLen(joined, joined.byteLength);
+              state.text = new TextDecoder("utf-8").decode(joined.subarray(0, n));
+            } else {
+              state.text += decoder.decode(value.subarray(0, take), { stream: true });
+            }
             state.kept += take;
           }
           // Past the cap the stream is still drained, so the child never blocks on a full pipe.
