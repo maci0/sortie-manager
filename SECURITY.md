@@ -61,7 +61,7 @@ moving to a current release. There is no backport promise.
   the `POST /login` reply and its errors. The bare `GET /login` page alone carries a
   relaxed CSP (`loginHeaders(port)`,
   `script-src 'unsafe-inline'`) for its inline fragment script; it still
-  forbids framing and defaults to `'none'`. `/metrics` carries `nosniff`
+  forbids framing and defaults to `'none'`. `/metrics` and `/healthz` carry `nosniff`
   + `DENY` + `referrer-policy` + denying `Permissions-Policy` only (no CSP,
   no COOP). No HSTS: loopback HTTP. See
   the threat model, T12.
