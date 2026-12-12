@@ -233,6 +233,21 @@ test("the tailscale probe calls the client beside the running tailscaled with it
     expect(await run(`"${dir}/tailscaled --state=/x/s --socket=/x/ts.sock --tun=ts0"`)).toBe('@@tailscale\n{"args":"--socket=/x/ts.sock status --json"}\n');
     expect(await run(`"/bin/sh ${dir}/tailscaled"`)).toBe('@@tailscale\n{"args":"status --json"}\n'); // default socket
     expect(await run("")).toBe("@@tailscale\n");
+    // BusyBox ps has no `-o` on common builds: the first form prints nothing
+    // matching and the bare-`ps` fallback must still find the daemon.
+    const busy = async (psLines: string) => {
+      writeFileSync(join(dir, "ps"), `#!/bin/sh\ncase "$1" in -e*) exit 1;; esac\nprintf '%s\\n' "bash -c other" ${psLines}\n`, { mode: 0o755 });
+      const proc = Bun.spawn(["bash", "-c", section], { stdout: "pipe", stderr: "ignore", env: { PATH: `${dir}:${process.env.PATH}` } });
+      return new Response(proc.stdout).text();
+    };
+    expect(await busy(`"${dir}/tailscaled --state=/x/s --socket=/x/ts.sock --tun=ts0"`)).toBe('@@tailscale\n{"args":"--socket=/x/ts.sock status --json"}\n');
+    // Byte caps ride `dd bs=1 count=N`, not `head -c N` (`-c` is absent from
+    // POSIX head): the cap is a byte count either way, pinned here.
+    expect(script).toContain("dd bs=1 count=");
+    expect(script).not.toContain("head -c");
+    const nomadScript = defined(probeScript("nomad", "20261211-122115"));
+    expect(nomadScript).toContain("dd bs=1 count=");
+    expect(nomadScript).not.toContain("head -c");
   } finally {
     rmSync(dir, { recursive: true });
   }

@@ -52,7 +52,11 @@ const fetchCmd = (url: string): string =>
  */
 const TAILSCALE_STATUS = [
   "echo @@tailscale;",
-  "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | head -n 1);",
+  // `ps -eo args` is procps/BSD; BusyBox ps has no `-o` on common builds (it
+  // prints usage, the grep finds nothing, the card stays empty forever), so
+  // fall back to bare `ps` (same dialect split as PSLIST below, one tier less:
+  // no etimes column is needed here, only the args line).
+  "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | head -n 1); [ -n \"$tsd\" ] || tsd=$(ps 2>/dev/null | grep '[t]ailscaled' | head -n 1);",
   'if [ -n "$tsd" ]; then',
   // ps output is remote and untrusted: any local process can carry a tailscaled-looking args line, so the
   // beside-daemon client is trusted only when ps names an absolute daemon path and that client file is owned
@@ -60,7 +64,10 @@ const TAILSCALE_STATUS = [
   // user could not already do); otherwise PATH lookup decides. The socket must be a plain absolute path.
   `daemon=$(printf '%s' "$tsd" | grep -o '[^ ]*tailscale[d]' | head -n 1); ts=tailscale; case "$daemon" in /*) cand="$(dirname "$daemon")/tailscale"; me=$(id -u); if [ -x "$cand" ]; then cown=$(stat -L -c %u "$cand" 2>/dev/null || stat -L -f %u "$cand" 2>/dev/null); if [ "$cown" = "$me" ] || [ "$cown" = "0" ]; then ts="$cand"; fi; fi;; esac;`,
   `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p'); printf '%s' "$sock" | grep -Eq '^/[A-Za-z0-9_./-]+$' || sock="";`,
-  `"$ts" \${sock:+--socket="$sock"} status --json 2>&1 | head -c ${TAILSCALE_JSON_BYTES} | tr -d '\\n'; echo;`,
+  // Byte cap by `dd bs=1 count=N`, not `head -c N`: `-c` is a GNU/BSD
+  // extension absent from POSIX head (and stripped BusyBox builds), while
+  // `dd` with 1-byte blocks is the POSIX spelling of the same cut.
+  `"$ts" \${sock:+--socket="$sock"} status --json 2>&1 | dd bs=1 count=${TAILSCALE_JSON_BYTES} 2>/dev/null | tr -d '\\n'; echo;`,
   "fi;",
 ].join(" ");
 
@@ -104,7 +111,9 @@ export function probeScript(profile: string, id: string): string | null {
     case "nomad":
       body = [
         `echo @@health; ${fetchCmd(`'${NOMAD_API}/v1/agent/health?type=client'`)};`,
-        `echo @@agent; ${fetchCmd(`${NOMAD_API}/v1/agent/self`)} | head -c ${NOMAD_SELF_BYTES}; echo;`,
+        // `dd bs=1 count=N` byte cap, not `head -c N` (a GNU/BSD extension;
+        // see the Tailscale leg above for the POSIX spelling).
+        `echo @@agent; ${fetchCmd(`${NOMAD_API}/v1/agent/self`)} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
         scriptRunLog(id),
       ].join(" ");
       break;
