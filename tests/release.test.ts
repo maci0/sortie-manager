@@ -815,10 +815,10 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // declared system interpreter only) plus the pinned uv version named:
   // without them this one-time install floats the interpreter/config the
   // pinned driver runs under, even though the driver pin itself is exact.
-  expect(browser).toContain("uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(browser).toContain("PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   expect(browser).toContain("uv 0.13.15");
   expect(browser).not.toContain("uvx playwright install chromium");
-  expect(read("docs/browser-e2e.md")).toContain("uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.
@@ -852,6 +852,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {
   const make = read("Makefile");
+  const browser = read("tests/browser/run.py");
   expect(make).toContain("export LC_ALL := C");
   expect(make).toContain("export TZ := UTC");
   // NODE_ENV/BUN_ENV pinned per test recipe and in package.json scripts, never exported:
@@ -861,8 +862,15 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("NODE_ENV=test BUN_ENV=test bun --no-env-file test");
   // The browser-harness resolve carries the same locale/TZ/epoch base (its
   // screenshots and fixture timestamps must not depend on the host clock).
-  expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run");
+  expect(make).toContain("LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR=\"$(CURDIR)/.scratch/uv-cache\" PLAYWRIGHT_BROWSERS_PATH=\"$(CURDIR)/.scratch/ms-playwright\" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run");
   expect(make).toContain("SOURCE_DATE_EPOCH");
+  // Hash randomization + $HOME caches float the harness resolve: a host
+  // PYTHONHASHSEED varies set/dict iteration order per run, and ambient
+  // UV_CACHE_DIR / PLAYWRIGHT_BROWSERS_PATH read or poison whatever
+  // $HOME cache a prior uv/playwright left behind. Pin seed 0 and both
+  // caches under the checkout's gitignored .scratch/.
+  expect(make).toContain('PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright"');
+  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=<checkout>/.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=<checkout>/.scratch/ms-playwright");
   // The Makefile gate wrappers (`check`/`typecheck`/`validate`) delegate via
   // `bun run <script>` under `bun --no-env-file run`, sealing the outer wrapper
   // like every other gate process (the inner package.json scripts carry their
@@ -909,6 +917,14 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   }
   expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
+  // Runtime entry points build and serve the page too, so they carry the
+  // pinned-bun refusal like check-bun instead of floating on whatever `bun`
+  // a bare `bun start`/`bun run demo` resolves.
+  for (const name of ["start", "demo"] as const) {
+    const script = pkg.scripts?.[name] ?? "";
+    expect(script, `${name} refuses a floating bun`).toContain("need bun $p (.bun-version)");
+    expect(script, `${name} guards the pin file`).toContain(".bun-version missing or empty; refusing to float the bun version");
+  }
   expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC");
   // Bare-clone bun run scripts name make install instead of Script not found.
   expect(pkg.scripts?.typecheck).toContain("run 'make install' first");

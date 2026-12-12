@@ -9,7 +9,7 @@ import sys
 
 USAGE = """browser-e2e — run the manager against local fixtures in headless Chromium
 
-Usage: uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py [OPTIONS]
+Usage: PYTHONHASHSEED=0 UV_CACHE_DIR=<checkout>/.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=<checkout>/.scratch/ms-playwright uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py [OPTIONS]
        make test-browser           (same entry point; needs uv)
 
 Options:
@@ -609,7 +609,7 @@ def main() -> None:
                         if chromium is None:
                             raise RuntimeError(
                                 "Playwright's bundled Chromium is not installed; "
-                                "run `uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium` once (with uv 0.13.15, as `make test-browser` requires), or set "
+                                "run `PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium` once (with uv 0.13.15, as `make test-browser` requires), or set "
                                 "CHROMIUM=/path/to/chromium (see docs/browser-e2e.md)"
                             ) from launch_error
                         raise

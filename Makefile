@@ -102,7 +102,7 @@ test-browser: check-bun check-deps
 	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
 	@test -n "$(PINNED_UV)" || { echo "test-browser: uv pin missing from .tool-versions; refusing to float the uv version" >&2; exit 2; }
 	@test "$$(uv --version)" = "uv $(PINNED_UV)" || { echo "test-browser: need uv $(PINNED_UV), found '$$(uv --version)'; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/)" >&2; exit 2; }
-	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py
+	LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple tests/browser/run.py
 
 typecheck: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun --no-env-file run typecheck
@@ -136,5 +136,5 @@ sbom: check-bun check-deps
 # after which make install is required - the other gates name that.
 clean:
 	rm -f sbom.cdx.json
-	@rm -rf .scratch/browser-e2e-*/
-	@echo "clean: removed sbom.cdx.json and browser-e2e dirs (node_modules stays; rm -rf node_modules for a full reset)"
+	@rm -rf .scratch/browser-e2e-*/ .scratch/uv-cache .scratch/ms-playwright
+	@echo "clean: removed sbom.cdx.json, browser-e2e dirs and uv/playwright caches (node_modules stays; rm -rf node_modules for a full reset)"
