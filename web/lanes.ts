@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { codepoint } from "../codepoint.ts";
 import { mountPanes } from "./panes.ts";
 import type { Item } from "./types.ts";
 import { LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
@@ -51,8 +52,9 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     if (labels.has(label)) duplicates.add(label);
     labels.add(label);
   });
+  // State rows tie-break on the group name (codepoint): two groups share a lamp, so lamp order alone would leave their order to group-insertion order.
   const rows = [...groups].sort(([a, left], [b, right]) => mode === "state"
-    ? LAMP_ORDER.indexOf(defined(left[0]).lamp) - LAMP_ORDER.indexOf(defined(right[0]).lamp)
+    ? LAMP_ORDER.indexOf(defined(left[0]).lamp) - LAMP_ORDER.indexOf(defined(right[0]).lamp) || codepoint(a, b)
     : right.length - left.length || natural(a, b));
   const active = document.activeElement;
   const fragment = document.createDocumentFragment();

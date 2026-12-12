@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { codepoint } from "../codepoint.ts";
 import type { Card, Item, Run } from "./types.ts";
 import { runBulk } from "./bulk.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
@@ -84,6 +85,8 @@ export type Sampling = {
   interval: number;
   /** Epoch-ms source for the panel's "Checked" stamp: the server-anchored clock (`ServerClock` in app.ts). The browser wall clock would stamp the scan by its skew (see web/time.ts). Called at report time, never a paint-time snapshot. (`nowMs`, not `now`: insights' Context carries a paint-time `now` number and extends this type.) */
   nowMs: () => number;
+  /** Monotonic-ms source for the scan throttle (`performance.now()` in production via app.ts); a seeded harness passes its simulated monotonic clock so one seed replays the throttle. */
+  monoMs: () => number;
 };
 
 type Render = Extract<Card, { kind: "progress" }>;
@@ -303,7 +306,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   function reorder(order: Item[]) {
     fleetOrder = order;
     const key = sort;
-    const sorted = key ? order.toSorted((a, b) => compareReading(readings.get(a.id)?.[key], readings.get(b.id)?.[key], ascending)) : order;
+    const sorted = key ? order.toSorted((a, b) => compareReading(readings.get(a.id)?.[key], readings.get(b.id)?.[key], ascending) || codepoint(a.id, b.id)) : order;
     if (sorted.some((i, n) => rows.get(i.id) !== body.rows[n])) {
       const active = document.activeElement;
       body.replaceChildren(...sorted.map(i => defined(rows.get(i.id))));
@@ -493,7 +496,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     if (!signal.aborted && (cluster || profile === "blender")) updateFilters();
     if (!signal.aborted && sort) reorder(fleetOrder);
     current = undefined;
-    next = signal.aborted ? 0 : performance.now() + 30000;
+    next = signal.aborted ? 0 : context.monoMs() + 30000;
     refresh.disabled = false;
     refresh.removeAttribute("aria-busy");
     refresh.textContent = refreshLabel;
@@ -505,7 +508,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     else current?.abort();
   });
   function update() {
-    if (panel.open && performance.now() >= next && !refresh.disabled && !pending) {
+    if (panel.open && context.monoMs() >= next && !refresh.disabled && !pending) {
       pending = window.setTimeout(() => { pending = undefined; void scan(); }, 250);
     }
   }

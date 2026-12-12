@@ -150,6 +150,10 @@ const byIndexDesc = (a: unknown, b: unknown): number => {
   const kb = indexOfDesc(b);
   return kb > ka ? 1 : kb < ka ? -1 : 0;
 };
+// Equal-index id order: the 32-allocation cap must cut the same rows on every
+// replay, so ties break on the codepoint-sorted id, never on the API's row order.
+const byAllocDesc = (a: { CreateIndex: number; ID: string }, b: { CreateIndex: number; ID: string }): number =>
+  byIndexDesc(a.CreateIndex, b.CreateIndex) || codepoint(a.ID, b.ID);
 const logLimit = 16_384;
 
 export function nomadLog(query: URLSearchParams): Log | null {
@@ -242,7 +246,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   }
   const evaluations = optional("evaluations", () => call<Evaluation[] | null>(`${path}/evaluations`));
   const rows = (list ?? []).filter(a => typeof a.ID === "string" && uuid.test(a.ID))
-    .sort((a, b) => byIndexDesc(a.CreateIndex, b.CreateIndex)).slice(0, 32);
+    .sort(byAllocDesc).slice(0, 32);
   const nodes = new Map<string, Promise<string | null>>();
   function sessionFor(node: string) {
     let result = nodes.get(node);
@@ -269,7 +273,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task)).sort();
     const event = tasks.flatMap(task => a.TaskStates?.[task]?.Events ?? [])
       .filter(e => typeof e.DisplayMessage === "string" && e.DisplayMessage)
-      .sort((a, b) => byIndexDesc(a.Time, b.Time))[0];
+      .sort((a, b) => byIndexDesc(a.Time, b.Time) || codepoint(String(a.DisplayMessage ?? ""), String(b.DisplayMessage ?? "")))[0];
     return {
       id: a.ID, node, session, tasks,
       state: ["running", "pending", "complete", "failed", "lost", "unknown"].includes(a.ClientStatus) ? a.ClientStatus : "unknown",

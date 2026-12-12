@@ -1,6 +1,9 @@
 /** Browser twin: the strict parser lives once in root `instant.ts`, shared with the server (`web/` never imports `src/`). */
 export { parseInstantMs } from "../instant.ts";
 
+/** Production browser clocks: the wall and monotonic sources, read at call time. A seeded harness constructs `ServerClock` with its own pair instead, so one seed replays every age and stamp. */
+export const browserClocks = { wall: (): number => Date.now(), mono: (): number => performance.now() } as const;
+
 /**
  * "Now" for elapsed ages, anchored to the server's HTTP `Date` header plus
  * monotonic elapsed time since that reply, never the browser wall clock: a

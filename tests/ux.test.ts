@@ -296,7 +296,10 @@ test("profile panel stamps its Checked time on the server-anchored clock, not th
   // The browser wall clock (`new Date()`) would stamp the scan by the device's skew/step, hours away from the ages `since` computes on the same panel; `context.nowMs` is `ServerClock` (HTTP Date + monotonic elapsed) from app.ts, evaluated at report time.
   expect(pv).toContain("new Date(context.nowMs())");
   expect(pv).not.toContain("Checked ${new Date()");
-  expect(app).toContain("nowMs: () => serverClock.now(Date.now(), performance.now())");
+  expect(app).toContain("nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono())");
+  expect(app).toContain("monoMs: browserClocks.mono");
+  expect(pv).not.toMatch(/\bperformance\.now\(\) \+/);
+  expect(pv).toContain("context.monoMs()");
 });
 
 test("empty results, a busy single-machine action, and the Nomad submit name the next step", () => {

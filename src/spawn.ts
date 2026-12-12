@@ -40,6 +40,13 @@ const PIPE_GRACE_MS = 1_000;
  * decode to U+FFFD through the streaming decoder as before. Scans back over continuation
  * bytes to the lead byte and checks its expected length.
  */
+/** Timer seam for `collectOutput`: production is the real timers; a seeded test substitutes its own, so timeout and grace fire off simulated time. */
+export interface CollectTimers {
+  setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimeout: (timer: ReturnType<typeof setTimeout>) => void;
+}
+/** Production timers for `CollectTimers`. */
+const realTimers: CollectTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
 function completePrefixLen(chunk: Uint8Array, take: number): number {
   const end = take;
   while (end > 0) {
@@ -72,8 +79,9 @@ function completePrefixLen(chunk: Uint8Array, take: number): number {
  */
 export async function collectOutput(
   proc: Pick<Subprocess<"ignore", "pipe", "pipe">, "pid" | "kill" | "stdout" | "stderr" | "exited" | "exitCode">,
-  opts: { timeoutMs?: number; maxBytes: number },
+  opts: { timeoutMs?: number; maxBytes: number; timers?: CollectTimers },
 ): Promise<{ out: string; err: string; code: number; timedOut: boolean }> {
+  const timersImpl = opts.timers ?? realTimers;
   // Each reader owns its kept text, so a grace-expiry settle can return what was
   // read instead of discarding it when a grandchild keeps a pipe open past the kill.
   // Readers are tracked so a grace-settle can cancel them: a reader left pending
@@ -146,7 +154,7 @@ export async function collectOutput(
 
   let timedOut = false;
   const timers: ReturnType<typeof setTimeout>[] = [];
-  const later = (ms: number, fn: () => void) => timers.push(setTimeout(fn, ms));
+  const later = (ms: number, fn: () => void) => timers.push(timersImpl.setTimeout(fn, ms));
   const settleOnGrace = () =>
     later(PIPE_GRACE_MS, () => {
       if (pipesDone) return;
@@ -177,7 +185,7 @@ export async function collectOutput(
     const [{ out, err }] = await Promise.all([settled, exitedSettled]);
     return { out, err, code: proc.exitCode ?? -1, timedOut };
   } finally {
-    for (const t of timers) clearTimeout(t);
+    for (const t of timers) timersImpl.clearTimeout(t);
     for (const reader of [...readers]) void reader.cancel().catch(() => {});
   }
 }

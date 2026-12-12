@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { codepoint } from "../codepoint.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import { profilePanel, type Sampling } from "./profile-views.ts";
 import type { Item, Run } from "./types.ts";
@@ -222,9 +223,10 @@ export function overview(items: Item[], ctx: Context): HTMLElement[] {
     return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(i, figure(i))), ...(more > 0 ? [el("li", { className: "hint" }, `and ${more} more`)] : [])) : el("p", { className: "status-line good" }, empty));
   }
 
-  const attention = items.filter((i) => ["failed", "caution"].includes(lampOf(i.machine))).sort(sorters.state);
-  const fastest = items.filter((i) => tokRate(i.id) !== null).sort(sorters.rate);
-  const oldest = [...items].sort(sorters.oldest);
+  // Codepoint id tie-break: equal sorter keys must order identically on every replay, never by input order.
+  const attention = items.filter((i) => ["failed", "caution"].includes(lampOf(i.machine))).sort((a, b) => sorters.state(a, b) || codepoint(a.id, b.id));
+  const fastest = items.filter((i) => tokRate(i.id) !== null).sort((a, b) => sorters.rate(a, b) || codepoint(a.id, b.id));
+  const oldest = [...items].sort((a, b) => sorters.oldest(a, b) || codepoint(a.id, b.id));
   return [
     ...(view ? profilePanel(view, items, runs, select, ctx) : []),
     insights(view, items, now, duration, view ? setFilter : changeView),

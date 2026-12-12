@@ -15,7 +15,7 @@ import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount } from "./bytes.ts";
-import { parseInstantMs, ServerClock } from "./time.ts";
+import { browserClocks, parseInstantMs, ServerClock } from "./time.ts";
 import type { Card, Item, Run } from "./types.ts";
 
 const FLEET_POLL_MS = 15_000;
@@ -102,7 +102,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // whenever this device is skewed or stepped (see ServerClock in time.ts).
     // `?? null` on NaN only: `|| null` would also drop a valid epoch-0 header (and read as a falsy-default idiom).
     const httpDateMs = Date.parse(res.headers.get("date") ?? "");
-    serverClock.observe(Number.isNaN(httpDateMs) ? null : httpDateMs, performance.now());
+    serverClock.observe(Number.isNaN(httpDateMs) ? null : httpDateMs, browserClocks.mono());
   } catch (e) {
     clearTimeout(timer);
     // Name a timeout distinctly: an aborted fetch otherwise reads as a
@@ -230,7 +230,7 @@ function since(iso: string): string {
   // Measure absolute elapsed time. A `duration` day is 86400 s, though matching wall times
   // across DST can be 23 or 25 h apart. Use ServerClock (HTTP Date plus monotonic elapsed)
   // to exclude browser skew. Clamp future stamps to 0 only for genuine machine/server skew.
-  return duration(Math.max(0, (serverClock.now(Date.now(), performance.now()) - at) / 1000));
+  return duration(Math.max(0, (serverClock.now(browserClocks.wall(), browserClocks.mono()) - at) / 1000));
 }
 
 /** Local rendering of a stamp's instant, or n/a when the stamp names no instant. The zone
@@ -942,9 +942,10 @@ function paintDashboard({ overview }: typeof import("./insights.ts")) {
   const shown = visibleItems();
   if (!shown.length) stopWorkload();
   box.replaceChildren(...(shown.length ? overview(shown, {
-    view: view.value, now: serverClock.now(Date.now(), performance.now()), duration, since,
+    view: view.value, now: serverClock.now(browserClocks.wall(), browserClocks.mono()), duration, since,
     setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
-    nowMs: () => serverClock.now(Date.now(), performance.now()),
+    nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
+    monoMs: browserClocks.mono,
   }) : [el("p", { className: "hint" }, "No machines match the current filter, profile view or state. Clear the fleet search (/) and the state chips to see the full fleet.")]), wallCard());
 
   refocus(dashFocus, box);
@@ -2033,10 +2034,13 @@ const updateSubmits = new Map<string, { key: string; payload: string }>();
 const pullSubmits = new Map<string, { key: string; payload: string }>();
 const pruneSubmits = new Map<string, { key: string; payload: string }>();
 
-function submitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, payload: string): string {
+/** Production submit-key mint (see `submitKey`). */
+const mintSubmitKey: () => string = () => crypto.randomUUID();
+/** Test/simulation seam: pass a counter `mint` to `submitKey` so one seed replays every key. Production omits it and mints from `crypto.randomUUID()`; the key is never a credential (the session token is minted server-side). */
+function submitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, payload: string, mint: () => string = mintSubmitKey): string {
   const entry = map instanceof Map ? (map.get(scope) ?? { key: "", payload: "" }) : map;
   if (!entry.key || entry.payload !== payload) {
-    entry.key = crypto.randomUUID();
+    entry.key = mint();
     entry.payload = payload;
   }
   if (map instanceof Map) map.set(scope, entry);
@@ -2458,7 +2462,7 @@ async function boot() {
   logDetails.addEventListener("toggle", loadOperations);
   timelineDetails.addEventListener("toggle", loadOperations);
   // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
-  activity = new Activity(select, () => serverClock.now(Date.now(), performance.now()));
+  activity = new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()));
   // Meta and the fleet fetch in parallel: the head preloads both, but boot used to await meta before
   // the first sessions poll below, waterfalling the fleet behind a response it does not need.
   // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that
