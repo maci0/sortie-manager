@@ -1,6 +1,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { formatRate, resourceSample, sampleMachine, sortResources } from "../web/resources.ts";
-import { formatBytes } from "../web/bytes.ts";
+import { formatBytes, formatCount } from "../web/bytes.ts";
 import { parsePresets, PRESET_TEXT_FIELDS, savePreset, type PresetForm } from "../web/presets.ts";
 
 test("resource measurements distinguish zero from missing and use the root filesystem", () => {
@@ -164,6 +164,25 @@ test("formatBytes promotes at every unit, ceilings at EiB, keeps negative deltas
   expect(formatBytes(1, "", 1)).toBe("1.0 KiB");
   expect(formatBytes(1023.9, "", 1)).toBe("1.0 MiB");
   expect(formatBytes(1048575, "", 1)).toBe("1.0 GiB");
+});
+
+test("compact counts promote at every rung (k/M/B/T) and read non-finite as missing", () => {
+  // The app-local tok had no called test and no B rung: 999999999 read 1000.0M.
+  expect(formatCount(Number.NaN)).toBe("n/a");
+  expect(formatCount(Number.POSITIVE_INFINITY)).toBe("n/a");
+  expect(formatCount(0)).toBe("0");
+  expect(formatCount(999)).toBe("999");
+  expect(formatCount(999.9)).toBe("1.0k");
+  expect(formatCount(1500)).toBe("1.5k");
+  expect(formatCount(999999)).toBe("1.0M");
+  expect(formatCount(1500000)).toBe("1.5M");
+  expect(formatCount(999949999)).toBe("999.9M");
+  expect(formatCount(999950000)).toBe("1.0B");
+  expect(formatCount(999999999)).toBe("1.0B");
+  expect(formatCount(2500000000)).toBe("2.5B");
+  expect(formatCount(999950000000)).toBe("1.0T");
+  expect(formatCount(Number.MAX_SAFE_INTEGER)).toBe("9007.2T");
+  expect(formatCount(-999999999)).toBe("-1.0B");
 });
 
 test("rate formatting promotes a rounding overflow and reads non-finite as missing", () => {

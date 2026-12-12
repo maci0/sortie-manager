@@ -1,13 +1,13 @@
 /**
- * Binary byte sizes (`B`, `KiB`, …) shared by the entry (`formatBytes` in `app.ts`,
- * negative-capable: a signed delta may format) and the resources panel
+ * Byte sizes (`B`, `KiB`, …) and compact counts (`1.5k`, `2.5M`, …) shared by
+ * the entry (`formatBytes`/`tok` in `app.ts`) and the resources panel
  * (`formatRate` in `resources.ts`, `/s` suffix, negative reads missing).
- * One promotion rule owns both: a value that rounds to 1024 in its unit is
- * promoted to `1.0` of the next unit, never printed as `1024 <unit>`
- * (the last unit EiB excepted: no next unit exists there).
+ * One promotion rule owns both: a value that rounds to the top of its unit
+ * (1024 bytes, 1000 count) is promoted to `1.0` of the next unit, never
+ * printed at the top number (the last unit excepted: EiB/T).
  */
 
-// Ceiling: the last unit (EiB) has no promotion target, so a value rounding to
+// Ceiling: the last byte unit (EiB) has no promotion target, so a value rounding to
 // 1024 EiB (~2^70 bytes, past any real counter) prints in full; add ZiB/YiB to extend.
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
 
@@ -36,4 +36,32 @@ export function formatBytes(value: number | null, suffix = "", startUnit = 0): s
   // 1024 there is printed in full EiB (1023.9 EiB reads "1024 EiB", never a
   // one-decimal "1024.0 EiB" that overshoots the same boundary from above).
   return `${shown} ${BYTE_UNITS[index]}${suffix}`;
+}
+
+/**
+ * Decimal compact count (`999`, `1.5k`, `2.5M`, `1.0B`, `1.0T`) for token
+ * totals/rates: the same promotion rule in base 1000. Fleet totals pass 1e9
+ * (each agent line is capped at the safe-integer ceiling), so without the
+ * B/T rungs `999999999` read "1000.0M". T is the ceiling unit: past it the
+ * full figure prints. Non-finite reads `n/a`.
+ */
+export function formatCount(n: number): string {
+  if (!Number.isFinite(n)) return "n/a";
+  const a = Math.abs(n);
+  if (a >= 1e9) {
+    const shown = (n / 1e9).toFixed(1);
+    return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e12).toFixed(1)}T` : `${shown}B`;
+  }
+  if (a >= 1e6) {
+    const shown = (n / 1e6).toFixed(1);
+    // 999950000 rounds to "1000.0M"; show it in the next unit instead.
+    return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e9).toFixed(1)}B` : `${shown}M`;
+  }
+  if (a >= 1e3) {
+    const shown = (n / 1e3).toFixed(a >= 1e5 ? 0 : 1);
+    // 999999 rounds to "1000k"; show it in the next unit instead.
+    return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e6).toFixed(1)}M` : `${shown}k`;
+  }
+  const shown = n.toFixed(0);
+  return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e3).toFixed(1)}k` : shown;
 }

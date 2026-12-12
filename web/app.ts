@@ -13,7 +13,7 @@ import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
-import { formatBytes } from "./bytes.ts";
+import { formatBytes, formatCount } from "./bytes.ts";
 import { parseInstantMs, ServerClock } from "./time.ts";
 import type { Card, Item, Run } from "./types.ts";
 
@@ -1067,18 +1067,8 @@ function tokRate(id: string): number | null {
   return r && !("error" in r) ? (r.live ?? r.tokPerS) : null;
 }
 
-function tok(n: number): string {
-  if (!Number.isFinite(n)) return na;
-  const a = Math.abs(n);
-  if (a >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (a >= 1e3) {
-    const shown = (n / 1e3).toFixed(a >= 1e5 ? 0 : 1);
-    // 999999 rounds to "1000k"; show it in the next unit instead.
-    return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e6).toFixed(1)}M` : `${shown}k`;
-  }
-  const shown = n.toFixed(0);
-  return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e3).toFixed(1)}k` : shown;
-}
+/** Token counts/rates: the shared compact formatter in `bytes.ts` (`formatCount`). */
+const tok = formatCount;
 
 /** "X ok, Y failed, …" omits zero counts. */
 function outcomes(s: { ok: number; failed: number; timeouts: number; skipped: number; other: number }): string {
