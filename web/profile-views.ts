@@ -214,7 +214,7 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
     const limit = 4;
     const rows = path && card.paths ? card.rows.filter((_, n) => card.paths?.[n] === path) : card.rows;
     for (const [key, value] of rows.slice(0, limit)) line(`${key} · ${value}`);
-    if (rows.length > limit) line(`+${rows.length - limit} more in details`);
+    if (rows.length > limit) line(`+${rows.length - limit} more — open this machine for the rest`);
   }
   if (reading.failed) line("Probe unavailable");
   if (!box.childNodes.length) line("n/a");

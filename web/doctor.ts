@@ -9,7 +9,7 @@ export async function runDoctor(
   doctorRunning = true;
   const runBtn = $<HTMLButtonElement>("doctor-run");
   runBtn.disabled = true;
-  runBtn.textContent = "Checking";
+  runBtn.textContent = "Checking…";
   const q = new URLSearchParams({
     backend: $<HTMLSelectElement>("doctor-backend").value,
     profile: $<HTMLSelectElement>("doctor-profile").value,

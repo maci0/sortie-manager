@@ -494,3 +494,27 @@ test("provisioning cancel, Nomad submit and a failed artifact listing name their
   expect(artifacts).toContain('retry.onclick = () => void load("list");');
   expect(artifacts).not.toContain("Close and reopen to try again.");
 });
+
+test("dashboard overflow rows expand in place and in-flight labels carry the ellipsis", () => {
+  // Moments: reading "and N more" on a start-page card with no control on it (the
+  // hidden rows were reachable only by clearing filters and scanning the fleet);
+  // pressing Doctor/wall while the button reads "Checking"/"Connecting" bare
+  // against every sibling in-flight label. Overflow now expands like the lanes
+  // tiles, persisting across poll rebuilds, and the profile tile overflow names
+  // the next action instead of an inner details view that does not exist.
+  const insights = readFileSync("web/insights.ts", "utf8");
+  const pv = readFileSync("web/profile-views.ts", "utf8");
+  const css = readFileSync("web/style.css", "utf8");
+  expect(insights).toContain("function overflowRow(title: string, rest: HTMLElement[], collapsed: string)");
+  expect(insights).toContain('more.textContent = open ? "Show less" : collapsed;');
+  expect(insights).toContain("const dashExpanded = new Set<string>();");
+  expect(insights).toContain('`and ' + '$' + '{h.restGroups} more with ' + '$' + '{h.restMachines} machines`');
+  expect(insights).toContain('`and ' + '$' + '{rest.length} more`');
+  expect(insights).not.toContain('el("li", { className: "hint" }, ' + '`and `');
+  expect(doctor).toContain('runBtn.textContent = "Checking…"');
+  expect(app).toContain('toggle.textContent = "Connecting…"');
+  expect(pv).toContain("more — open this machine for the rest");
+  expect(pv).not.toContain("more in details");
+  expect(css).toContain(".dash-more { margin-left: 0; }");
+  expect(css).toContain(".profiles-split { grid-template-columns: minmax(0, 1fr); }");
+});

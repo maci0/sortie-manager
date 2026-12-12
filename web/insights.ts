@@ -51,9 +51,32 @@ function breakdownRow(r: Breakdown, filterText: string, max: number, setFilter: 
   return el("li", {}, b);
 }
 
+// Overflow rows beyond DASH_ROWS expand in place, like the lanes tiles (`lanes.ts`):
+// a plain "and N more" hint was a dead end — the rows it counted were reachable only by
+// clearing filters and scanning the fleet list by eye. The choice is kept across poll
+// rebuilds, like the disclosure folded-memory in `disclosure.ts`.
+const dashExpanded = new Set<string>();
+
+function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTMLElement {
+  const more = el("button", { type: "button", className: "mini dash-more" });
+  more.dataset.focusKey = `dash-more:${title}`;
+  function show(open: boolean) {
+    for (const row of rest) row.hidden = !open;
+    if (open) dashExpanded.add(title);
+    else dashExpanded.delete(title);
+    more.setAttribute("aria-expanded", String(open));
+    more.textContent = open ? "Show less" : collapsed;
+    more.setAttribute("aria-label", `${more.textContent} in ${title}`);
+  }
+  show(dashExpanded.has(title));
+  more.onclick = () => show(more.getAttribute("aria-expanded") !== "true");
+  return el("li", { className: "hint" }, more);
+}
+
 function breakdownCard(setFilter: (key: string) => void, title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k, empty = "sortie ls returned no machines."): HTMLElement {
   const h = head(rows, DASH_ROWS);
-  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...(h.restGroups ? [el("li", { className: "hint" }, `and ${h.restGroups} more with ${h.restMachines} machines`)]: [])) : el("p", { className: "status-line good" }, empty));
+  const rest = rows.slice(h.shown.length).map((r) => breakdownRow(r, filterOf(r.key), defined(rows[0]).total, setFilter));
+  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${h.restGroups} more with ${h.restMachines} machines`)] : [])) : el("p", { className: "status-line good" }, empty));
 }
 
 function timeline(items: Session[], now: number, duration: (seconds: number) => string) {
@@ -212,8 +235,8 @@ export function overview(items: Item[], ctx: Context): HTMLElement[] {
   }
 
   function machineCard(title: string, list: Item[], figure: (i: Item) => string, empty: string): HTMLElement {
-    const more = list.length - DASH_ROWS;
-    return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(i, figure(i))), ...(more > 0 ? [el("li", { className: "hint" }, `and ${more} more`)] : [])) : el("p", { className: "status-line good" }, empty));
+    const rest = list.slice(DASH_ROWS).map((i) => machineRow(i, figure(i)));
+    return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(i, figure(i))), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${rest.length} more`)] : [])) : el("p", { className: "status-line good" }, empty));
   }
 
   // Codepoint id tie-break: equal sorter keys must order identically on every replay, never by input order.

@@ -466,6 +466,9 @@ dialog label[hidden] { display: none; }
   .fleet input[type="checkbox"] { min-width: 2.75rem; min-height: 2.75rem; }
 }
 @media (max-width: 30rem) {
+  /* Dash overflow toggle matches the sibling row links; the editor split stacks like the deck does below 60rem. */
+  .dash-more { margin-left: 0; }
+  .profiles-split { grid-template-columns: minmax(0, 1fr); }
   .state-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .state-chips button { flex-direction: row; align-items: center; gap: 0.375rem; padding-left: 0.375rem; }
   .state-chips .lamp { position: static; margin: 0; }
