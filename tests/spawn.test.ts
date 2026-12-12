@@ -84,7 +84,10 @@ test("collectOutput keeps read output when a detached grandchild holds the pipes
   // this on Linux but macOS has no setsid command, so go through perl (POSIX
   // setsid) when it is there, else skip: the macOS host claim needs this test
   // to pass there too, not to fail on a missing util-linux binary.
-  if (!Bun.which("setsid") && !Bun.which("perl")) return;
+  if (!Bun.which("setsid") && !Bun.which("perl")) {
+    console.error("SKIP collectOutput grandchild: neither setsid nor perl on PATH (pinned on the Linux CI leg)");
+    return;
+  }
   const detach = (cmd: string) =>
     Bun.which("setsid") ? `setsid ${cmd} &` : `perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' -- ${cmd.split(" ")[0]} ${cmd.split(" ").slice(1).join(" ")} &`;
   const t0 = Date.now();

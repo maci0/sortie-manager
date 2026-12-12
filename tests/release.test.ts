@@ -127,9 +127,13 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
   try {
     log = git("log", "--format=%H", "--name-only", "HEAD");
   } catch {
+    console.error("SKIP changelog-touch guard: git log unavailable (packed export or shallow clone); CI pins fetch-depth: 0 so it runs there");
     return;
   }
-  if (!log) return;
+  if (!log) {
+    console.error("SKIP changelog-touch guard: git log is empty (no history reachable from HEAD)");
+    return;
+  }
   // `%H` lines start a commit; following non-blank lines are its files.
   // (git emits one blank line before each hash, so blocks split on "\n\n"
   // would glue the next hash onto the previous block's file list.)
@@ -144,7 +148,10 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
   // Stop at (including) the newest commit that touched CHANGELOG.md.
   const stopAt = commits.findIndex((c) => c.files.includes("CHANGELOG.md"));
   if (stopAt >= 0) commits.length = stopAt + 1;
-  if (commits.length === 0) return;
+  if (commits.length === 0) {
+    console.error("SKIP changelog-touch guard: no commits parsed from git log");
+    return;
+  }
   for (const c of commits.slice(0, -1)) {
     const touchesCode = c.files.some((f) => f.startsWith("src/") || f.startsWith("web/"));
     if (touchesCode && !c.files.includes("CHANGELOG.md")) {
@@ -167,9 +174,13 @@ test("every version tag has a changelog heading; a tagged HEAD matches package.j
   try {
     tags = git("tag", "-l", "v*").split("\n").map((t) => t.trim()).filter(Boolean);
   } catch {
+    console.error("SKIP version-tag guard: git tag unavailable (packed export); CI pins fetch-depth: 0 so it runs there");
     return;
   }
-  if (tags.length === 0) return;
+  if (tags.length === 0) {
+    console.error("SKIP version-tag guard: no v* tags in this checkout (nothing to check headings against yet)");
+    return;
+  }
   const md = read("CHANGELOG.md");
   const released = [...md.matchAll(/^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}$/gm)].map((m) => m[1]);
   for (const t of tags) expect(released, `changelog heading for ${t}`).toContain(t.slice(1));
@@ -487,6 +498,35 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).not.toContain("apt-get");
   expect(ci).not.toContain("brew install");
   expect(ci).not.toContain("shellcheck=0.10.0-2");
+  // The timed gate steps carry names (GitHub step history keys on name), and
+  // every install/check/validate step prints its wall time so a slow step is
+  // visible in the log itself, not only in the hosted UI.
+  expect(ci).toContain("- name: Install dependencies");
+  expect(ci).toContain("- name: Check (typecheck, test, audit, shell lint)");
+  expect(ci).toContain("- name: Validate (Biome lint)");
+  expect(ci).toContain("gate-step: install dependencies");
+  expect(ci).toContain("gate-step: make check");
+  expect(ci).toContain("gate-step: make validate");
+});
+
+// No gate test may pass by silently doing nothing: every early return that
+// skips a premise names the skip on stderr, and every prerequisite the suite
+// needs (python3/sh/curl) fails naming the tool. Dropping a SKIP line or
+// turning a prerequisite throw back into a bare return fails here.
+test("gate skips name themselves; missing prerequisites fail instead of passing silently", () => {
+  const named = [
+    ["tests/desktop.test.ts", "SKIP desktop python3-fallback: no /proc"],
+    ["tests/desktop.test.ts", "test prerequisite missing from PATH:"],
+    ["tests/probes.test.ts", "test prerequisite missing from PATH:"],
+    ["tests/metrics.test.ts", "test prerequisite missing from PATH: curl"],
+    ["tests/metrics.test.ts", "posix scrape loop ran over no shell"],
+    ["tests/stats.test.ts", "SKIP collector live-/proc: no /proc"],
+    ["tests/spawn.test.ts", "SKIP collectOutput grandchild: neither setsid nor perl"],
+    ["tests/profiles.test.ts", "SKIP listProfiles EACCES: running as root"],
+    ["tests/release.test.ts", "SKIP changelog-touch guard:"],
+    ["tests/release.test.ts", "SKIP version-tag guard:"],
+  ] as const;
+  for (const [file, needle] of named) expect(read(file), `${file} names its skip/prerequisite`).toContain(needle);
 });
 
 // A floating action tag can be retargeted upstream without a commit here.

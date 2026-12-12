@@ -187,7 +187,10 @@ test("listProfiles skips one unreadable file (EACCES) instead of failing the who
   // Root ignores mode 0o000, so the EACCES premise cannot be constructed there:
   // asserting ["good"] anyway would fail on a correct implementation. Skip the
   // premise explicitly when the chmod proves unreadable-to-nobody (uid 0).
-  if (getuid?.() === 0) return;
+  if (getuid?.() === 0) {
+    console.error("SKIP listProfiles EACCES: running as root (uid 0), mode 0o000 stays readable so the premise cannot be constructed");
+    return;
+  }
   const d = dir();
   await saveProfile(d, "good", "#!/bin/sh\necho ok\n");
   const { writeFileSync: wf, chmodSync: cf } = await import("node:fs");

@@ -96,7 +96,7 @@ test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox 
   // kubelet/agent sections under sh with PATH excluding curl's directory.
   const curlBin = Bun.which("curl");
   const sh = Bun.which("sh");
-  if (!curlBin || !sh) return;
+  if (!curlBin || !sh) throw new Error(`test prerequisite missing from PATH: ${!curlBin ? "curl" : "sh"}`);
   const root = join(import.meta.dir, "..", ".scratch", `fetch-wget-${Bun.randomUUIDv7()}`);
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });
@@ -139,7 +139,7 @@ test("process panels still list agents where ps has no etimes (BusyBox/musl ps)"
   // fallback (POSIX sh has no pipefail). A stub ps that rejects etimes but
   // lists pid+args, run under sh, pins both.
   const sh = Bun.which("sh");
-  if (!sh) return; // CI always has it; nothing to pin against a shell-less host
+  if (!sh) throw new Error("test prerequisite missing from PATH: sh");
   const root = join(import.meta.dir, "..", ".scratch", `ps-fallback-${Bun.randomUUIDv7()}`);
   const bin = join(root, "bin");
   mkdirSync(bin, { recursive: true });

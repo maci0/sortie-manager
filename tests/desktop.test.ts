@@ -138,18 +138,28 @@ test("desktop script connects through python3 where bash is absent, and fails cl
   // echo server standing in for the VNC server, with PATH restricted two ways.
   const py = Bun.which("python3");
   const sh = Bun.which("sh");
-  if (!py || !sh) return; // CI always has both; nothing to pin against a shell-less host
+  // python3/sh are gate prerequisites (README), not optional extras: a missing
+  // one must fail naming it, never pass as a silent early return (the false
+  // green that hid this suite until the docs named it).
+  if (!py || !sh) throw new Error(`test prerequisite missing from PATH: ${!py ? "python3" : "sh"} (install python3; see README)`);
   // The script discovers the port by scanning /proc cmdlines, last match wins: a host
   // already running a VNC server (a dev box serving its own desktop) would win over the
   // fake below depending on pid order, so that precondition cannot pin anything here.
   // No /proc (macOS CI): discovery cannot see the fake, so the script dials the 5901
-  // default. Remotes are Linux; the leg is pinned on the Linux CI runner.
-  if (!existsSync("/proc/self/cmdline")) return;
+  // default. Remotes are Linux; the leg is pinned on the Linux CI runner. Both skips
+  // name themselves on stderr so the run log shows what did not run and why.
+  if (!existsSync("/proc/self/cmdline")) {
+    console.error("SKIP desktop python3-fallback: no /proc on this host (pinned on the Linux CI leg)");
+    return;
+  }
   for (const pid of readdirSync("/proc")) {
     if (!/^\d+$/.test(pid)) continue;
     let cmd = "";
     try { cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { continue; }
-    if (/vnc[\s\S]*-rfbport/.test(cmd)) return;
+    if (/vnc[\s\S]*-rfbport/.test(cmd)) {
+      console.error(`SKIP desktop python3-fallback: host already runs a VNC server (pid ${pid}); its cmdline would win discovery over the fake`);
+      return;
+    }
   }
   const srv = Bun.listen({
     hostname: "127.0.0.1",

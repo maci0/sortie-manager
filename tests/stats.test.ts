@@ -200,6 +200,8 @@ test("new readings: disk busy, packet loss and OOM kills", () => {
 // The collector itself is Linux-only by design (it reads /proc on the remote machine);
 // on a macOS server host there is no /proc to run it against, so skip rather than fail.
 const hasProc = existsSync("/proc/stat");
+if (!hasProc) console.error("SKIP collector live-/proc: no /proc on this host (pinned on the Linux CI leg)");
+else if (!["bash", "zsh"].some((s) => Bun.which(s))) console.error("SKIP collector live-/proc: neither bash nor zsh on PATH (pinned where a login shell exists)");
 for (const shell of hasProc ? ["bash", "zsh"].filter((s) => Bun.which(s)) : []) {
   test(`collector under ${shell}: /proc reads only, df and the process walk on the first two samples`, async () => {
     const proc = Bun.spawn([shell, "-c", collectorScript(1)], { stdout: "pipe", stderr: "pipe" });

@@ -255,7 +255,10 @@ test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", 
   mkdirSync(join(home, ".sortie", id), { recursive: true });
   writeFileSync(join(home, ".sortie", id, "env"), "OTEL_EXPORTER_PROMETHEUS_PORT=1\n");
   try {
-    for (const sh of ["sh", "dash"].filter((s) => Bun.which(s))) {
+    const shells = ["sh", "dash"].filter((s) => Bun.which(s));
+    // A PATH with neither sh nor dash must fail, not pass vacuously over zero shells.
+    expect(shells, "posix scrape loop ran over no shell (need sh or dash on PATH)").not.toEqual([]);
+    for (const sh of shells) {
       const p = Bun.spawn([sh, "-c", scrapeScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
       const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
       expect({ sh, code, out }).toEqual({ sh, code: 7, out: "" }); // curl refused, not a shell error
@@ -271,7 +274,7 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
   // image ships wget without curl (or neither); without the fallback the scrape
   // would 127 forever and that machine would read scrape_up 0 permanently.
   const curlBin = Bun.which("curl");
-  if (!curlBin) return; // the stub delegates to curl; CI always has it
+  if (!curlBin) throw new Error("test prerequisite missing from PATH: curl");
   const id = "20261211-122115";
   const root = join(import.meta.dir, "..", ".scratch", `scrape-wget-${Bun.randomUUIDv7()}`);
   const home = join(root, "home");
