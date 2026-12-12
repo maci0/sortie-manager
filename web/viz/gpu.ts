@@ -125,7 +125,6 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   return { r, name, dispose, fireLost };
 }
 
-
 /**
  * A link as one flat, hard-edged line like the potato stroke; only the selected route
  * carries `flow`, whose bright pulses travel source (uv.x 0) to target (uv.x 1) so the

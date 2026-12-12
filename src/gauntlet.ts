@@ -1,10 +1,10 @@
-import { codepoint } from "../codepoint.ts";
-import { defined } from "../defined.ts";
 /**
  * Read each machine's gauntlet journal at ~/.local/state/gauntlet/runs/DAY/RUN.jsonl.
  * If its env file sets GAUNTLET_HOME or XDG_STATE_HOME, report the override and skip the read.
  * Reviews record outcome and tokens only at completion, so journal rates exclude live token ticks.
  */
+import { codepoint } from "../codepoint.ts";
+import { defined } from "../defined.ts";
 import { splitFrames } from "./frames.ts";
 import { redact } from "./redact.ts";
 import { requireSessionId } from "./session.ts";

@@ -63,18 +63,14 @@ export async function parseBody(req: Request): Promise<unknown> {
 				text += decoder.decode(value, { stream: true });
 			} catch (e) {
 				await reader.cancel().catch(() => {});
-				throw new LaunchError(
-					`request body is not valid UTF-8: ${errMessage(e)}`,
-				);
+				throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
 			}
 		}
 		try {
 			text += decoder.decode();
 		} catch (e) {
 			await reader.cancel().catch(() => {});
-			throw new LaunchError(
-				`request body is not valid UTF-8: ${errMessage(e)}`,
-			);
+			throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
 		}
 	} finally {
 		releaseReader(reader);

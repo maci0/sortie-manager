@@ -89,23 +89,6 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   const cursor = svg("line", { y1: 0, y2: 92, stroke: "var(--text)", visibility: "hidden" });
   chart.append(cursor);
   const summary = detail.textContent;
-  chart.onpointermove = (e) => {
-    const rect = chart.getBoundingClientRect();
-    const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width * 600 / 592));
-    const age = latest + (1 - fraction) * span;
-    const index = ages.findIndex((a) => a < age);
-    cursor.setAttribute("visibility", "visible");
-    cursor.setAttribute("x1", String(fraction * 592));
-    cursor.setAttribute("x2", String(fraction * 592));
-    detail.textContent = `${label(age)} · ${index < 0 ? count : index} of ${count} already created`;
-  };
-  chart.onpointerleave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
-  // Keyboard cursor: the pointer sweep above is the only way to read a point on the
-  // cumulative line, so a keyboard/switch user gets only the median summary (WCAG
-  // 2.1.1). Arrow keys move the same cursor; the detail line is a live region only
-  // while the chart holds focus, so pointer sweeps do not flood a screen reader.
-  chart.tabIndex = 0;
-  chart.setAttribute("aria-label", `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}. Arrow keys move through the starts.`);
   let fraction = 0;
   const showAt = (next: number) => {
     fraction = Math.max(0, Math.min(1, next));
@@ -116,6 +99,17 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
     cursor.setAttribute("x2", String(fraction * 592));
     detail.textContent = `${label(age)} · ${index < 0 ? count : index} of ${count} already created`;
   };
+  chart.onpointermove = (e) => {
+    const rect = chart.getBoundingClientRect();
+    showAt((e.clientX - rect.left) / rect.width * 600 / 592);
+  };
+  chart.onpointerleave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
+  // Keyboard cursor: the pointer sweep above is the only way to read a point on the
+  // cumulative line, so a keyboard/switch user gets only the median summary (WCAG
+  // 2.1.1). Arrow keys move the same cursor; the detail line is a live region only
+  // while the chart holds focus, so pointer sweeps do not flood a screen reader.
+  chart.tabIndex = 0;
+  chart.setAttribute("aria-label", `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}. Arrow keys move through the starts.`);
   chart.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); showAt(fraction + 1 / 40); }
     else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); showAt(fraction - 1 / 40); }

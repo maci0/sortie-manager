@@ -2,7 +2,6 @@ import { defined } from "../defined.ts";
 import type { LogEntry } from "./logtypes.ts";
 import { replaceLoneSurrogates, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 
-
 const CAPACITY = 1024;
 const RESULT_LIMIT = 100;
 const LEVELS = new Set(["debug", "info", "warn", "error"]);

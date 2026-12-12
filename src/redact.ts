@@ -113,7 +113,6 @@ export function redactDeep(v: unknown): unknown {
   return mapJsonStrings(v, redact);
 }
 
-
 /** Redact credential values in one displayed remote/log line. */
 export function redact(line: string): string {
   if (!REDACT_HINT.test(line)) return line;

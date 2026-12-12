@@ -123,12 +123,7 @@ export class DedupLedger<T> {
     }
     this.cap();
     const token = {};
-    let settleEntry!: (v: T) => void;
-    let failEntry!: (e: unknown) => void;
-    const entryPromise = new Promise<T>((resolve, reject) => {
-      settleEntry = resolve;
-      failEntry = reject;
-    });
+    const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();
     void entryPromise.catch(() => {});
     const opEntry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise, claim: true, token };
     this.entries.set(opKey, opEntry);
@@ -187,12 +182,7 @@ export class DedupLedger<T> {
     // The entry's promise is a deferred settled once `run` does: a duplicate joining during
     // that prefix (only reachable if `run` synchronously re-enters the ledger) reads this
     // promise, never a placeholder value.
-    let settleEntry!: (v: T) => void;
-    let failEntry!: (e: unknown) => void;
-    const entryPromise = new Promise<T>((resolve, reject) => {
-      settleEntry = resolve;
-      failEntry = reject;
-    });
+    const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();
     // A run nobody joined must not surface as an unhandled rejection on this branch.
     void entryPromise.catch(() => {});
     const entry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise };

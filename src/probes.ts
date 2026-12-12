@@ -11,7 +11,6 @@ import { requireSessionId } from "./session.ts";
 import { headChars, headGraphemes, replaceLoneSurrogates } from "./text.ts";
 import { redact } from "./redact.ts";
 
-
 const LOG_TAIL_LINES = 40;
 const GIT_LOG_LINES = 15;
 const GIT_STATUS_LINES = 40;

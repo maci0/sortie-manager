@@ -15,7 +15,6 @@ const DEFAULT_PORT = 7777;
 const DEFAULT_INTERVAL_S = 2;
 const MAX_INTERVAL_S = 60;
 
-
 export type Config = {
   launchLimits?: LaunchLimits;
   history?: HistoryConfig;

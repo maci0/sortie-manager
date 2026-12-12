@@ -38,7 +38,6 @@ export function stallMsFor(intervalS: number): number {
   return Math.max(60_000, 2 * intervalS * 1000 + 30_000);
 }
 
-
 /** One stats subscriber: the sending half is all the collector needs, plus an
  * optional close for a socket dropped after a send failure — without it a dead
  * socket whose close event never arrives stays subscribed (and counted live)
