@@ -156,7 +156,7 @@ async function trashDest(trash: string, name: string, stamp: string): Promise<st
   return seq < 0 ? join(trash, `${name}.${stamp}${EXT}`) : join(trash, `${name}.${stamp}_${String(seq + 1).padStart(6, "0")}${EXT}`);
 }
 
-/** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. When a different script already lives at the path, the prior version is first copied to `<dir>/.trash/` (newest `TRASH_KEEP` kept per name) so an overwrite stays recoverable by renaming it back, like a delete; see `docs/recovery.md`. `now` stamps that copy. */
+/** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. When a different script already lives at the path, the prior version is first copied to `<dir>/.trash/` (newest `TRASH_KEEP` kept per name) so an overwrite stays recoverable by renaming it back, like a delete; a failed preservation copy refuses the save (`ProfileError`, live file untouched) rather than destroying the only restore point and reporting success; see `docs/recovery.md`. `now` stamps that copy. */
 export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string, now: () => number = () => Date.now()): Promise<CustomProfile> {
   const path = pathOf(dir, name);
   return serialize(path, () => saveProfileLocked(dir, name, script, mintTmp, now));
@@ -187,8 +187,9 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // the only pre-overwrite snapshot (see docs/recovery.md). Copy (not move) so
   // the live file stays in place until the renamed replacement lands, and
   // skip when the stored bytes already equal the new script (a no-op save
-  // must not churn the trash). Best-effort like the trash prune: a preservation
-  // failure must not fail a save whose own write is sound.
+  // must not churn the trash). A preservation failure refuses the save
+  // below, like a failed delete trash move: destroying the only restore
+  // point while reporting success would be silent data loss.
   try {
     // Byte-compare, not a lossy text read: decoding the prior with U+FFFD replacements
     // could equate distinct bytes (a latin-1 0xE9 prior decodes to the same string as a
@@ -213,11 +214,15 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
       });
     }
   } catch (e) {
-    // Preservation is a recovery aid, never a save precondition — but a
-    // failed copy must be named: the overwrite below destroys the only
-    // pre-overwrite restore point, and silence reads as "still recoverable"
-    // in docs/recovery.md when it is not.
-    logLine("warn", "profile overwrite preservation failed; prior version not recoverable from trash", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
+    // The preservation copy is the only pre-overwrite restore point
+    // (docs/recovery.md): a failed copy must refuse the overwrite, never
+    // destroy the prior version and report success — the same refusal
+    // `deleteProfileLocked` gives a failed trash move, so no save or
+    // delete path hard-destroys a profile past its restore point. The
+    // live file stays in place and listed; the caller fixes the trash
+    // dir and retries.
+    logLine("warn", "profile overwrite preservation failed, save refused", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) }, undefined, now);
+    throw new ProfileError(`profile overwrite preservation failed, save refused: ${name}`);
   }
   const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${crypto.randomUUID()}`}`;
   try {

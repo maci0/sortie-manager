@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { deletePreset, mergePresets, parsePresets, presetName, savePreset, serializePresets, validName, type PresetForm } from "../web/presets.ts";
+import { deletePreset, mergePresets, parsePresets, parseTrash, presetName, PRESET_TRASH_KEEP, savePreset, serializePresets, trashedPreset, trashPreset, validName, type PresetForm } from "../web/presets.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
 
@@ -122,4 +122,23 @@ test("export/import round-trips presets off-browser; a corrupt backup refuses lo
   expect(mergePresets(all, "[]")).toEqual(all);
   const many = parsePresets(JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ name: `p${i}`, form }))));
   expect(mergePresets(many, serializePresets(savePreset([], "extra", form)))).toBeNull();
+});
+
+test("a deleted preset stays restorable from the browser trash (docs/recovery.md)", () => {
+  let all = savePreset(savePreset([], "a", form), "b", { ...form, dir: "/keep" });
+  const victim = all.find((p) => p.name === "a");
+  if (!victim) throw new Error("preset a missing");
+  let trash = trashPreset([], victim);
+  all = deletePreset(all, "a");
+  expect(all.map((p) => p.name)).toEqual(["b"]);
+  const restored = trashedPreset(parseTrash(JSON.stringify(trash)), "a");
+  expect(restored?.form).toEqual(form);
+  expect(mergePresets(all, JSON.stringify([restored]))?.map((p) => p.name)).toEqual(["a", "b"]);
+  trash = trashPreset(trash, { name: "a", form: { ...form, dir: "/newer" } });
+  expect(trashedPreset(trash, "a")?.form.dir).toBe("/newer");
+  for (let i = 0; i < PRESET_TRASH_KEEP + 2; i++) trash = trashPreset(trash, { name: "a", form: { ...form, dir: `/v${i}` } });
+  expect(trash.filter((p) => p.name === "a")).toHaveLength(PRESET_TRASH_KEEP);
+  expect(trashedPreset(trash, "a")?.form.dir).toBe(`/v${PRESET_TRASH_KEEP + 1}`);
+  expect(parseTrash("{not json")).toEqual([]);
+  expect(parseTrash(JSON.stringify([{ name: "x" }]))).toEqual([]);
 });

@@ -16,7 +16,7 @@ restored once, treat an instance loss as total loss of the stores below.
 | Metric history + recorded alerts | `$SORTIE_MANAGER_HISTORY` (opt-in SQLite file, WAL sidecars `-wal`/`-shm` beside it) | `src/history.ts` (`MetricHistory`) | No — samples are 15 s readings with a 7-day retention; no backfill exists |
 | Nomad job catalog | `$SORTIE_MANAGER_NOMAD` (opt-in file) | Operator edits; manager only reads/submits (`src/nomad.ts`) | No — jobs, placement and credentials live only there |
 | Operator config | Environment / `.env` beside the checkout (`config.example`) | Operator | No — includes `SORTIE_MANAGER_OTLP_TOKEN`; the per-start session token is never stored |
-| Launch presets | Browser `localStorage` (`sortie-manager.presets`, `web/presets.ts`) | Browser (`web/app.ts`) | No — full launch forms exist only in that browser until exported; export downloads `sortie-manager-presets.json`, import merges it back by name |
+| Launch presets | Browser `localStorage` (`sortie-manager.presets`, plus the `sortie-manager.presets.trash` soft-delete copy, `web/presets.ts`) | Browser (`web/app.ts`) | No — full launch forms exist only in that browser until exported; export downloads `sortie-manager-presets.json`, import merges it back by name |
 | In-memory only | Dedup/provisioning ledgers, TTL probe caches, log ring, collector/incident state (`src/server.ts`) | Server process | Yes — empty after restart; a retried launch after a restart may duplicate remote work (see [fleet operations](operations.md)) |
 
 Everything else is derived at read time: fleet state from `sortie -o json`,
@@ -82,7 +82,9 @@ it loses the profiles used to launch new ones and the local history record.
    fails is refused and leaves the live script listed, never hard-unlinked.
    An overwrite preserves the
    prior version the same way (the previous script is copied to `.trash/`
-   before the replacement renames in), so a bad edit restores identically:
+   before the replacement renames in), and a failed preservation copy
+   refuses the save the same way, leaving the prior version live; a bad
+   edit restores identically:
    rename the newest copy back over `<profiles>/<name>.sh`. For disk loss, restore the
    directory copy, after which the manager serves the restored scripts on
    the next `GET /api/profiles` — no restart needed.
@@ -94,7 +96,14 @@ it loses the profiles used to launch new ones and the local history record.
    before restarting rather than loosening them. Opening verifies the file
    (`quick_check`, `src/history.ts`), so a damaged snapshot fails at startup
    naming the integrity check rather than serving silently corrupted
-   samples. There is no point-in-time recovery: the restore point is the
+   samples. The same open refuses a file whose SQLite schema version
+   (`PRAGMA user_version`, `HISTORY_SCHEMA_VERSION` in `src/history.ts`)
+   does not match this build: a snapshot from another build (or a future
+   incompatible schema) is never silently adopted, and a backup whose
+   written bytes fail the version check unlinks its partial destination
+   instead of landing as a copy this build could not restore from. Bump
+   the version only with a schema change, and roll back only to a
+   snapshot written by the matching build. There is no point-in-time recovery: the restore point is the
    snapshot instant, and samples after it are gone (bounded by the 7-day
    retention above).
 3. **Config/catalog:** restore the file and restart; invalid values abort
@@ -103,6 +112,14 @@ it loses the profiles used to launch new ones and the local history record.
    `Import presets`, and choose the exported JSON. Import merges by name
    (import wins); a corrupt or wrong-shaped file refuses without touching
    the saved presets.
+   A mistaken delete needs no export: deleting a preset first copies it
+   to the in-browser trash (`sortie-manager.presets.trash`, newest 8
+   copies per name; a failed trash write refuses the delete with the
+   preset still listed), and the newest trashed copy merges back through
+   the same import gate — the corrupt-import message names a restorable
+   trashed preset when one exists. The trash shares the browser storage
+   it protects against a fat finger, not against cleared site data; the
+   exported file remains the off-browser copy.
 5. **Whole host:** reinstall the pinned Bun (`make install`), restore the
    profiles directory, history snapshot, catalog and environment from the
    off-host copy, then `make run`. The session token is minted per start;
@@ -125,11 +142,13 @@ it loses the profiles used to launch new ones and the local history record.
   gauntlet journals are the machines' to back up, not this manager's.
 
 Restore proof: `tests/profiles.test.ts` (trash restore by rename, for both
-delete and overwrite; a failed preservation copy is logged, not silent) and
+delete and overwrite; a failed preservation copy refuses the save) and
 `tests/history.test.ts` (`backup()` snapshot reopened and read, a failed
-backup leaves no partial destination, a corrupted snapshot fails to open),
+backup leaves no partial destination, a corrupted snapshot fails to
+open, a wrong schema version refused at open),
 plus `tests/cli.test.ts` (the `--backup-history` offline snapshot reopened
 and read, refuse-overwrite exit 1), and `tests/presets.test.ts`
-(export/import round-trip, corrupt backup refused), exercise all restores above on
+(export/import round-trip, corrupt backup refused, deleted preset
+restored from the trash), exercise all restores above on
 every run. The tests prove the primitives; the restore you have not run
 against your own off-host copy is still a hypothesis (see Backup step 4).

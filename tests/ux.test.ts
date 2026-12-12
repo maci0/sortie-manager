@@ -331,7 +331,9 @@ test("an attach launch whose terminal chunk fails to load says so on the fleet p
 test("preset import/delete and the failed status probe name the recovery, not a bare cause", () => {
   expect(app).toContain('setStatus("launch-status", "Could not import presets — that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");');
   expect(app).toContain('setStatus("launch-status", "Could not import presets — browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
-  expect(app).toContain('"Could not delete the preset — browser storage is unavailable. The preset is still listed; allow this site to store data, then press Delete preset again."');
+  expect(app).toContain('"Could not delete the preset — browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again."');
+  expect(app).toContain('"Could not delete the preset — browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again."');
+  expect(app).toContain("is still kept in the browser trash");
   expect(app).not.toContain('"could not import presets:');
   expect(app).not.toContain('"could not delete the preset:');
   expect(app).toContain(["status check failed: $", "{status.machine_error}", ". The fleet state above is still listed; reload the page to re-check."].join(""));

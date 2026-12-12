@@ -92,6 +92,32 @@ export function serializePresets(all: Preset[]): string {
   return JSON.stringify(all);
 }
 
+/** Deleted presets per name kept in the trash: the browser counterpart of the
+ * profile `.trash/` (`src/profiles.ts`), so a mistaken delete restores without
+ * an exported backup. The trash is a separate localStorage value, never the
+ * live list `parsePresets` reads. */
+export const PRESET_TRASH_KEEP = 8;
+
+/** Append `preset` to a trash list (oldest first), trimming each name to its
+ * newest `PRESET_TRASH_KEEP` copies. A copy of an already-live name is kept
+ * too: the trash entry is history, the live list is current. */
+export function trashPreset(trash: Preset[], preset: Preset): Preset[] {
+  const kept = trash.filter((p) => presetName(p.name) === presetName(preset.name)).slice(-(PRESET_TRASH_KEEP - 1));
+  return [...trash.filter((p) => presetName(p.name) !== presetName(preset.name)), ...kept, preset];
+}
+
+/** Parse a stored trash value with the same gate as the live list: a corrupt
+ * trash reads as empty (its only job is restoring deletes, and the import
+ * path already refuses corrupt restores loudly). */
+export function parseTrash(raw: string | null): Preset[] {
+  return parsePresets(raw);
+}
+
+/** The newest trashed copy of `name`, or `undefined` when none survives. */
+export function trashedPreset(trash: Preset[], name: string): Preset | undefined {
+  return [...trash].reverse().find((p) => presetName(p.name) === presetName(name));
+}
+
 /** Merge an imported preset list into `all` by name (import wins on a name clash),
  * sorted by name. The import is validated with the same `parsePresets` gate as
  * stored data: any corrupt or wrong-shaped entry refuses the whole import

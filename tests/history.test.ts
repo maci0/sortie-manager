@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { historyConfig, MetricHistory, parseHistoryQuery, type HistoryResult } from "../src/history.ts";
+import { HISTORY_SCHEMA_VERSION, historyConfig, MetricHistory, parseHistoryQuery, type HistoryResult } from "../src/history.ts";
 import { loadConfig } from "../src/config.ts";
 import { splitFrames } from "../src/frames.ts";
 import { parseSample, toMetrics, type Metrics } from "../src/stats.ts";
@@ -143,6 +143,26 @@ test("history backup() leaves no partial destination on failure, and a corrupted
     writeFileSync(copy, bytes, { mode: 0o600 });
     expect(() => new MetricHistory({ ...cfg, file: copy }, () => {})).toThrow(/integrity check|malformed/);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("history schema pin: a wrong-version file refuses to open, and a fresh file adopts the pin", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-schema-"));
+  const file = join(dir, "metrics.db");
+  const cfg = defined(historyConfig(file, undefined, undefined));
+  try {
+    // A fresh database adopts the current schema version and reopens cleanly.
+    const store = new MetricHistory(cfg, () => {});
+    store.sample(a, t, metrics());
+    store.close();
+    new MetricHistory(cfg, () => {}).close();
+    // Simulate a file from another build (future/incompatible schema):
+    // restamp the version and confirm the open refuses loudly, naming the pin.
+    const { Database } = require("bun:sqlite");
+    const db = new Database(file);
+    db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION + 1}`);
+    db.close();
+    expect(() => new MetricHistory(cfg, () => {})).toThrow(new RegExp(`schema version ${HISTORY_SCHEMA_VERSION + 1} does not match expected ${HISTORY_SCHEMA_VERSION}`));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("history grid anchors at the range start, so a stepped clock cannot push a bucket past the end", () => {

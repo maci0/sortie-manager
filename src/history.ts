@@ -11,6 +11,8 @@ import type { Metrics } from "./stats.ts";
 
 const DAY_MS = 86400000;
 const RETENTION_MS = 7 * DAY_MS;
+/** SQLite schema pin (`PRAGMA user_version`): bumped only with a schema change below. Existing files with any other version refuse to open, so a future incompatible schema (or a snapshot from a different build) fails loudly at startup instead of being silently migrated, truncated, or misread; a fresh 0-byte file adopts the current version. See `docs/recovery.md`. */
+export const HISTORY_SCHEMA_VERSION = 1;
 const SAMPLE_MS = 15000;
 const ORPHAN_WINDOW_MS = 600000;
 const RANGE_MS = { "1h": 3600000, "24h": DAY_MS, "7d": RETENTION_MS };
@@ -89,6 +91,18 @@ function privateDatabase(path: string): Database {
           .map((r) => Object.values(r)[0])
           .filter((v) => v !== "ok");
         if (bad.length) throw new Error(`SORTIE_MANAGER_HISTORY database failed integrity check: ${String(bad[0])}`);
+        // Schema-version pin: a file from another build (or a future
+        // incompatible schema) must not be silently adopted by the
+        // `CREATE TABLE IF NOT EXISTS` below and read as this build's
+        // shape. A version-0 file with pages is one written before the
+        // pin existed (or by another tool) — refuse it too rather than
+        // guess; the operator restores a pinned snapshot instead.
+        const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+        if (version !== HISTORY_SCHEMA_VERSION) {
+          throw new Error(`SORTIE_MANAGER_HISTORY schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
+        }
+      } else {
+        db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
       }
       db.exec(`
         PRAGMA busy_timeout = 100;
@@ -228,6 +242,13 @@ export class MetricHistory {
           .map((r) => Object.values(r)[0])
           .filter((v) => v !== "ok");
         if (bad.length) throw new Error(`history backup failed integrity check: ${String(bad[0])}`);
+        // Same schema pin as the open path: a snapshot whose version does
+        // not match this build could not be restored by it, so the backup
+        // must fail here (and unlink its partial destination below)
+        // instead of landing as a good-looking copy that refuses at
+        // restore time.
+        const version = verify.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+        if (version !== HISTORY_SCHEMA_VERSION) throw new Error(`history backup schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}`);
       } finally { verify.close(); }
       // Fsync the parent directory so the new name itself survives power
       // loss (same guarantee profiles.ts gives a rename); best-effort on

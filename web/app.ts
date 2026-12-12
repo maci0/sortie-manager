@@ -25,6 +25,7 @@ const GROUP_KEY = "sortie-manager.group";
 const SORT_KEY = "sortie-manager.sort";
 const LAUNCH_KEY = "sortie-manager.launch";
 const PRESETS_KEY = "sortie-manager.presets";
+const PRESET_TRASH_KEY = "sortie-manager.presets.trash";
 /** Releases or pulls running at once from a bulk action: each is a sortie process on this computer. */
 const BULK_PARALLEL = 4;
 const BULK_FAILURES_SHOWN = 3;
@@ -2080,16 +2081,25 @@ function savePresetAs() {
 }
 
 async function deleteChosenPreset() {
-  const { deletePreset } = launchPresets;
+  const { deletePreset, trashPreset, parseTrash, presetName } = launchPresets;
   const name = $<HTMLSelectElement>("launch-preset").value;
-  if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes.", "Delete", true))) return;
+  if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) return;
   const delBtn = $<HTMLButtonElement>("preset-delete");
   delBtn.disabled = true;
   delBtn.setAttribute("aria-busy", "true");
   try {
     if (refuseCorruptPresets()) return;
-    if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(storedPresets().list, name)))) {
-      setStatus("launch-status", "Could not delete the preset — browser storage is unavailable. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
+    const list = storedPresets().list;
+    const victim = list.find((p) => presetName(p.name) === presetName(name));
+    // Soft-delete first, like a profile trash move: if the trash write
+    // fails the delete refuses and the preset stays listed, never gone
+    // past its only in-browser restore point (docs/recovery.md).
+    if (victim && !storeSet(PRESET_TRASH_KEY, JSON.stringify(trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), victim)))) {
+      setStatus("launch-status", "Could not delete the preset — browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
+      return;
+    }
+    if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(list, name)))) {
+      setStatus("launch-status", "Could not delete the preset — browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again.", "bad");
       return;
     }
     fillPresets("");
@@ -2118,7 +2128,7 @@ function exportPresets() {
 // same parse gate as stored data, so a corrupt file refuses loudly instead
 // of silently restoring nothing.
 async function importPresets(file: File) {
-  const { mergePresets } = launchPresets;
+  const { mergePresets, parseTrash } = launchPresets;
   if (refuseCorruptPresets()) return;
   let merged: ReturnType<typeof mergePresets>;
   try {
@@ -2127,6 +2137,17 @@ async function importPresets(file: File) {
     merged = null;
   }
   if (!merged) {
+    // A mistaken-delete restore rides the same import: an exported file is
+    // the backup unit, but the in-browser trash (docs/recovery.md) is the
+    // first restore point — when the chosen file is invalid, offer the
+    // newest trashed copy of a preset this browser no longer lists, if any.
+    const trash = parseTrash(storeGet(PRESET_TRASH_KEY));
+    const live = new Set(storedPresets().list.map((p) => p.name));
+    const restored = [...trash].reverse().find((p) => !live.has(p.name));
+    if (restored) {
+      setStatus("launch-status", `Could not import that file — it is not a valid presets backup. Export the current presets file again, then Import it. (Deleted preset ${restored.name} is still kept in the browser trash; re-save a preset with that name to restore it.)`, "bad");
+      return;
+    }
     setStatus("launch-status", "Could not import presets — that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");
     return;
   }

@@ -155,18 +155,21 @@ test("saveProfile overwrite preserves the prior version in .trash for rename-bac
   expect(readdirSync(join(d, ".trash"))).toEqual(before);
 });
 
-test("saveProfile overwrite preservation failure is logged, not silent", async () => {
+test("saveProfile overwrite preservation failure refuses the save, leaving the prior version live", async () => {
   const d = dir();
-  // A regular file squatting on .trash makes the preservation copy fail;
-  // the save must still land, but the lost restore point must be named.
+  // A regular file squatting on .trash makes the preservation copy fail:
+  // like a failed delete trash move, the save must refuse (ProfileError,
+  // logged) instead of destroying the prior version past its only
+  // restore point and reporting success.
   writeFileSync(join(d, ".trash"), "squat", { mode: 0o600 });
   await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    await saveProfile(d, "demo", "#!/bin/sh\necho v2\n");
+    await expect(saveProfile(d, "demo", "#!/bin/sh\necho v2\n")).rejects.toBeInstanceOf(ProfileError);
   } finally { restoreStderr(); }
-  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho v2\n");
-  expect(seen.join("")).toContain("profile overwrite preservation failed");
+  expect(seen.join("")).toContain("profile overwrite preservation failed, save refused");
+  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho v1\n");
+  expect((await listProfiles(d)).map((p) => p.script)).toEqual(["#!/bin/sh\necho v1\n"]);
 });
 
 test("saveProfile overwrite with an unreadable prior names the lost restore point instead of treating it as a first save", async () => {
@@ -180,16 +183,16 @@ test("saveProfile overwrite with an unreadable prior names the lost restore poin
   cf(join(d, "demo.sh"), 0o000);
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
-    await saveProfile(d, "demo", "#!/bin/sh\necho v2\n");
+    await expect(saveProfile(d, "demo", "#!/bin/sh\necho v2\n")).rejects.toBeInstanceOf(ProfileError);
   } finally {
     restoreStderr();
     cf(join(d, "demo.sh"), 0o600);
   }
-  // The save still lands (the write side is sound), but the unreadable
-  // prior fails preservation loudly: folding EACCES into the ENOENT case
-  // would destroy v1 with no signal that no restore point survived.
-  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho v2\n");
-  expect(seen.join("")).toContain("profile overwrite preservation failed; prior version not recoverable from trash");
+  // The unreadable prior fails preservation loudly and the save refuses:
+  // folding EACCES into the ENOENT case would destroy v1 with no signal
+  // that no restore point survived. v1 stays live (mode restored above).
+  expect(seen.join("")).toContain("profile overwrite preservation failed, save refused");
+  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho v1\n");
   expect(readdirSync(d)).not.toContain(".trash");
 });
 
