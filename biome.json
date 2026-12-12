@@ -6,6 +6,7 @@
   "javascript": { "globals": ["Bun"] },
   "linter": {
     "rules": {
+      "preset": "recommended",
       "correctness": {
         "noUndeclaredDependencies": "error",
         "useUniqueElementIds": "error",
@@ -49,7 +50,18 @@
         "noConstantMathMinMaxClamp": "error",
         "useParseIntRadix": "error",
         "noUnreachableSuper": "error",
-        "noVoidTypeReturn": "error"
+        "noVoidTypeReturn": "error",
+        "noDuplicateAttributes": "error",
+        "noDuplicateEnumValueNames": "error",
+        "noDuplicateFieldDefinitionNames": "error",
+        "noDuplicateInputFieldNames": "error",
+        "noInvalidPositionAtImportRule": "error",
+        "noUnknownProperty": "error",
+        "noUnknownPseudoClass": "error",
+        "noUnknownPseudoElement": "error",
+        "noUnknownUnit": "error",
+        "noUnmatchableAnbSelector": "error",
+        "noVoidElementsWithChildren": "error"
       },
       "complexity": {
         "noDivRegex": "warn",
@@ -79,7 +91,10 @@
         "noUselessTernary": "warn",
         "noUselessThisAlias": "warn",
         "noUselessTypeConstraint": "warn",
-        "noUselessUndefinedInitialization": "warn"
+        "noUselessUndefinedInitialization": "warn",
+        "noAdjacentSpacesInRegex": "error",
+        "noStaticOnlyClass": "warn",
+        "noThisInStatic": "warn"
       },
       "performance": {
         "noNamespaceImport": "warn",
@@ -141,7 +156,9 @@
         "useExponentiationOperator": "warn",
         "useImportType": "warn",
         "useNodejsImportProtocol": "warn",
-        "useTemplate": "warn"
+        "useTemplate": "warn",
+        "useDeprecatedReason": "warn",
+        "useExportType": "warn"
       },
       "suspicious": {
         "noImportCycles": "warn",
@@ -224,7 +241,19 @@
         "noShorthandPropertyOverrides": "error",
         "noUnsafeDeclarationMerging": "error",
         "noDuplicateTestHooks": "error",
-        "noExportsInTest": "error"
+        "noExportsInTest": "error",
+        "noApproximativeNumericConstant": "warn",
+        "noCommentText": "warn",
+        "noConfusingLabels": "warn",
+        "noDeprecatedMediaType": "warn",
+        "noDocumentCookie": "warn",
+        "noDuplicateAtImportRules": "error",
+        "noMisleadingInstantiator": "warn",
+        "noRedundantUseStrict": "warn",
+        "noUnknownAtRules": "error",
+        "useDefaultSwitchClauseLast": "warn",
+        "useIterableCallbackReturn": "error",
+        "useNamespaceKeyword": "error"
       },
       "nursery": {
         "noAccidentalBitwiseOperators": "warn",
@@ -295,10 +324,60 @@
         "useBigintLiterals": "warn",
         "useExhaustiveSwitchCases": "warn",
         "useGlobalRegexInMatchAll": "error",
-        "useGlobalRegexInReplaceAll": "error"
+        "useGlobalRegexInReplaceAll": "error",
+        "noArraySortForMinMax": "warn",
+        "noAsyncPromiseFinally": "warn",
+        "noAwaitInPromiseMethods": "warn",
+        "noJsonUnsafeValues": "warn",
+        "noLateEventControl": "warn",
+        "noOctal": "warn",
+        "noReturnInFinally": "warn",
+        "noYamlBooleanKeys": "warn",
+        "noYamlEmptyMapKeys": "error",
+        "noYamlEmptySequenceEntries": "warn",
+        "useConsistentObjectKeys": "warn",
+        "useObjectFromEntries": "warn",
+        "useValidCharacterComparison": "error"
       },
       "a11y": {
-        "noNoninteractiveElementInteractions": "warn"
+        "noNoninteractiveElementInteractions": "warn",
+        "noAccessKey": "error",
+        "noAmbiguousAnchorText": "error",
+        "noAriaHiddenOnFocusable": "error",
+        "noAriaUnsupportedElements": "error",
+        "noAutofocus": "error",
+        "noDistractingElements": "error",
+        "noHeaderScope": "error",
+        "noInteractiveElementToNoninteractiveRole": "error",
+        "noLabelWithoutControl": "error",
+        "noNoninteractiveElementToInteractiveRole": "error",
+        "noNoninteractiveTabindex": "error",
+        "noPositiveTabindex": "error",
+        "noRedundantAlt": "error",
+        "noRedundantRoles": "error",
+        "noStaticElementInteractions": "error",
+        "noSvgWithoutTitle": "error",
+        "useAltText": "error",
+        "useAnchorContent": "error",
+        "useAriaActivedescendantWithTabindex": "error",
+        "useAriaPropsForRole": "error",
+        "useAriaPropsSupportedByRole": "error",
+        "useButtonType": "error",
+        "useFocusableInteractive": "error",
+        "useGenericFontNames": "error",
+        "useHeadingContent": "error",
+        "useHtmlLang": "error",
+        "useIframeTitle": "error",
+        "useKeyWithClickEvents": "error",
+        "useKeyWithMouseEvents": "error",
+        "useMediaCaption": "error",
+        "useSemanticElements": "error",
+        "useValidAnchor": "error",
+        "useValidAriaProps": "error",
+        "useValidAriaRole": "error",
+        "useValidAriaValues": "error",
+        "useValidAutocomplete": "error",
+        "useValidLang": "error"
       }
     }
   }

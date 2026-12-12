@@ -43,7 +43,7 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
     toggle.disabled = true;
     toggle.setAttribute("aria-busy", "true");
     toggle.setAttribute("aria-label", "Connecting to live desktops");
-    toggle.textContent = "Connecting";
+    toggle.textContent = "Connecting…";
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items().filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
     for (const i of running.slice(0, WALL_MAX)) {

@@ -514,7 +514,8 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   expect(insights).toContain('`and ' + '$' + '{rest.length} more`');
   expect(insights).not.toContain('el("li", { className: "hint" }, ' + '`and `');
   expect(doctor).toContain('runBtn.textContent = "Checking…"');
-  expect(app).toContain('toggle.textContent = "Connecting…"');
+  const wall = readFileSync("web/wall.ts", "utf8");
+  expect(wall).toContain('toggle.textContent = "Connecting…"');
   expect(pv).toContain("more — open this machine for the rest");
   expect(pv).not.toContain("more in details");
   expect(css).toContain(".dash-more { margin-left: 0; }");
