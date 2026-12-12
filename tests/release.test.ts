@@ -599,6 +599,14 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.
   expect(browser).toContain('requires-python = ">=3.10"');
+  // Hermetic resolve: `--no-project` alone still reads ambient `tool.uv.sources`
+  // and user `uv.toml`/`$HOME` config (a parent `pyproject.toml` or a global
+  // index can redirect the resolve off the `playwright==` pin), so the harness
+  // entry points pin `--no-sources --no-config` and the default index, exactly
+  // as `make install` pins `--registry` over `BUN_CONFIG_REGISTRY`.
+  expect(read("Makefile")).toContain("uv run --no-project --no-sources --no-config --default-index=https://pypi.org/simple tests/browser/run.py");
+  expect(browser).toContain("uv run --no-project --no-sources --no-config --default-index=https://pypi.org/simple tests/browser/run.py");
+  expect(read("docs/browser-e2e.md")).toContain("--no-sources --no-config --default-index=https://pypi.org/simple");
 });
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {
