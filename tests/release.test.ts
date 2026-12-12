@@ -269,6 +269,18 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   expect(pkg.devDependencies["@biomejs/biome"]).toMatch(/^\d+\.\d+\.\d+$/);
   expect(pkg.scripts.validate).toContain("biome lint --error-on-warnings .");
   expect(JSON.parse(read("biome.json")).html.experimentalFullSupportEnabled).toBe(true);
+  // Pin the non-recommended Biome rules the tree passes (verified by a clean
+  // `biome lint --only=lint/<rule>` run per rule), so dropping one reopens its
+  // defect class silently. `preset: "all"` stays off: 66 rules fire on this tree.
+  const biomeRules = (JSON.parse(read("biome.json")) as { linter?: { rules?: Record<string, Record<string, unknown>> } }).linter?.rules ?? {};
+  expect(biomeRules.correctness?.noUndeclaredDependencies).toBe("error");
+  expect(biomeRules.correctness?.useImportExtensions).toBe("warn");
+  expect(biomeRules.suspicious?.noImportCycles).toBe("warn");
+  expect(biomeRules.suspicious?.noSkippedTests).toBe("warn");
+  expect(biomeRules.suspicious?.noVar).toBe("warn");
+  expect(biomeRules.performance?.noNamespaceImport).toBe("warn");
+  expect(biomeRules.performance?.noReExportAll).toBe("warn");
+  expect(biomeRules.security?.useIframeSandbox).toBe("error");
   expect(make).toContain("bun run validate");
   expect(make).toContain("check-deps:");
   expect(make).toContain("run 'make install' first");

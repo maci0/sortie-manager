@@ -5,7 +5,21 @@
   "html": { "experimentalFullSupportEnabled": true },
   "linter": {
     "rules": {
-      "style": { "noDescendingSpecificity": "off" }
+      "correctness": {
+        "noUndeclaredDependencies": "error",
+        "useImportExtensions": "warn"
+      },
+      "performance": {
+        "noNamespaceImport": "warn",
+        "noReExportAll": "warn"
+      },
+      "security": { "useIframeSandbox": "error" },
+      "style": { "noDescendingSpecificity": "off" },
+      "suspicious": {
+        "noImportCycles": "warn",
+        "noSkippedTests": "warn",
+        "noVar": "warn"
+      }
     }
   }
 }
