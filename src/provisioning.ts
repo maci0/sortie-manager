@@ -67,8 +67,13 @@ export class Provisioning {
       }
     }
     if (!admitted) return { kind: "budget" };
-    if (!Number.isInteger(count) || count < 1 || count > 20 || this.controller.signal.aborted || this.jobs.size >= MAX_JOBS ||
-      this.list().reduce((total, j) => total + j.copies.filter((c) => c.state === "queued").length, 0) + count > 80) return { kind: "full" };
+    if (!Number.isInteger(count) || count < 1 || count > 20 || this.controller.signal.aborted || this.jobs.size >= MAX_JOBS) return { kind: "full" };
+    // Queued-copy headroom counted in place: routing it through `list()` built the whole
+    // view (reversed copy, per-copy map, session-id test) on every submit so a lone
+    // `.filter` could count the queued states.
+    let queued = 0;
+    for (const j of this.jobs.values()) for (const c of j.copies) if (c.state === "queued") queued++;
+    if (queued + count > 80) return { kind: "full" };
     const id = this.mintId();
     const { promise: done, resolve } = Promise.withResolvers<SortieResult[]>();
     const job: Job = { id, ...(key ? { key } : {}), hash, copies: Array.from({ length: count }, () => ({ state: "queued" })), run, done, resolve };

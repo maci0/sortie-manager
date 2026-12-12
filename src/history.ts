@@ -6,7 +6,7 @@ import { errnoCode } from "./errno.ts";
 import { errFields, logLine } from "./log.ts";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
-import { replaceLoneSurrogates, truncateUtf8 } from "./text.ts";
+import { replaceLoneSurrogates, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 import type { Metrics } from "./stats.ts";
 
 const DAY_MS = 86400000;
@@ -165,7 +165,7 @@ export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
   const workload = rawWorkload ? foldedLabel(rawWorkload) || null : null;
   const fields = workload ? WORK_FIELDS : HOST_FIELDS;
   if (!Object.hasOwn(RANGE_MS, q.get("range") ?? "1h") || !Object.hasOwn(fields, metric) ||
-      ids.length > 8 || ids.some((id) => !SESSION_ID.test(id)) || (workload && new TextEncoder().encode(workload).length > 80)) return null;
+      ids.length > 8 || ids.some((id) => !SESSION_ID.test(id)) || (workload && utf8ByteLengthCapped(workload, 80) > 80)) return null;
   const field = defined(Object.entries(fields).find(([key]) => key === metric))[1];
   return { ids, range, field, workload, alerts: q.get("alerts") === "1" };
 }

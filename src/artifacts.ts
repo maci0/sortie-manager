@@ -2,7 +2,7 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
-import { hasLoneSurrogate, lastLines, tailChars, truncateUtf8 } from "./text.ts";
+import { hasLoneSurrogate, lastLines, tailChars, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 
 const DOWNLOAD_MAX_BYTES = 4 * 1024 * 1024;
 const PREVIEW_MAX_BYTES = 32 * 1024;
@@ -19,7 +19,7 @@ function validPath(path: unknown): path is string {
   // the regex alone would pass it to the wire, where `encodeURIComponent` throws and
   // `URLSearchParams` silently mangles it to U+FFFD: reject unpaired halves explicitly.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-  return typeof path === "string" && new TextEncoder().encode(path).length <= 512 && !hasLoneSurrogate(path) && !/[\u0000-\u001f\u007f\ufffd]/.test(path) &&
+  return typeof path === "string" && utf8ByteLengthCapped(path, 512) <= 512 && !hasLoneSurrogate(path) && !/[\u0000-\u001f\u007f\ufffd]/.test(path) &&
     path.split("/").every(part => part && part !== "." && part !== "..");
 }
 

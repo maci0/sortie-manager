@@ -267,6 +267,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // allowlists below) are re-scoped to the bound port after the listen call, or every
   // request bearing the real port's Host would 421.
   let secHeaders = securityHeaders(cfg.port);
+  // One encoder per server for the polled GET replies below: `json` runs per poll per
+  // client, and a fresh `TextEncoder` per call only buys allocation; encoding is
+  // stateless, so the instance is safe to share (the login/page bytes keep their own
+  // one-shot encodes, which run once per server).
+  const encoder = new TextEncoder();
   const json = (body: unknown, status = 200, req?: Request): Response => {
     // GET replies must revalidate before reuse (private, no-cache + strong ETag), so the
     // head's fetch preloads (/api/meta, /api/sessions) can be reused by boot's first fetch
@@ -274,7 +279,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // must never be served from cache. The ETag covers the identity body; a status-200
     // whose If-None-Match matches answers 304 (empty body, ETag + Cache-Control kept).
     if (req && req.method === "GET" && status === 200) {
-      const bytes = new TextEncoder().encode(JSON.stringify(body));
+      const bytes = encoder.encode(JSON.stringify(body));
       const etag = `"${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}"`;
       const headers = new Headers({ "cache-control": "private, no-cache", etag, ...secHeaders });
       if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
