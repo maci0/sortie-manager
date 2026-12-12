@@ -154,12 +154,18 @@ export async function collectOutput(
       settleOnGrace();
     });
   }
-  void proc.exited.then(() => {
+  // `exited` is a promise a child runtime can reject (a wait failure); treat its
+  // rejection like its resolution — the settle below reads `exitCode` (null → -1)
+  // — instead of letting it reject `collectOutput`, whose callers (`sortieJSON`,
+  // `sshProbe`) document a never-throw result contract and would lose the kept
+  // pipe output to an unhandled rejection.
+  const exitedSettled: Promise<null> = proc.exited.then(() => null, () => null);
+  void exitedSettled.then(() => {
     if (!pipesDone) settleOnGrace();
   });
 
   try {
-    const [{ out, err }] = await Promise.all([settled, proc.exited.then(() => null)]);
+    const [{ out, err }] = await Promise.all([settled, exitedSettled]);
     return { out, err, code: proc.exitCode ?? -1, timedOut };
   } finally {
     for (const t of timers) clearTimeout(t);

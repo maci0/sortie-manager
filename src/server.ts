@@ -980,8 +980,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               stdoutTail: tailChars(out.slice(0, split), 500) || null,
               stderr: tailChars(lastLines(result.err, 1), 500) || null }, undefined, ts);
           }
-          return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id),
-            agents: info && result?.code === 0 ? parsePaseoAgents(out.slice(split)) : null });
+          // A valid daemon line with an agents body that does not parse (bad JSON
+          // or a row without a string status) answers `agents: null`, the same
+          // shape as "daemon absent" above — but here the daemon answered, so name
+          // the agents failure in the log instead of folding it into the absent case.
+          const agents = info && result?.code === 0 ? parsePaseoAgents(out.slice(split)) : null;
+          if (info && result?.code === 0 && agents === null) {
+            logLine("warn", "paseo agents unparseable", { rid, id, exitCode: result.code,
+              stdoutTail: tailChars(out.slice(split), 500) || null }, undefined, ts);
+          }
+          return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id), agents });
         }
         if (session.machine !== "running") return bad("A running Paseo session is required", 409);
         const local = (await body(req) as { localPort?: unknown } | null)?.localPort;
