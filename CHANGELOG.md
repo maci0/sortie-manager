@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- Threat model reconciled to HEAD through `524c9cb`: HTTP body/cookie/`dim` loci now `src/httpbody.ts` with fuzz pins (`2711053`), grapheme `processes` re-cut and fleet-profile NFC fold, codepoint topology/Nomad-task sorts with the metrics HELP JS-order carve-out, single-owner 2100 ceilings, and collector/Nomad/HEAD/paseo/trash test pins recorded; SECURITY claims re-verified accurate, unchanged (`docs/THREAT_MODEL.md`). No behavior change.
+
 - Threat model and SECURITY claims reconciled to HEAD through `4911322`: epoch-unit journal/metrics stamps, step-proof history retention and alert priming, dedup/collector construction guards, lost-response key retention, grapheme-counted limits, fsynced profile-preservation copies, injected-clock compression/history log stamps, CLI `=` flag naming, SBOM refuse-clobber writes, Nomad tie-breaks, and named discarded causes now recorded with code references (`docs/THREAT_MODEL.md`, `SECURITY.md`). No behavior change.
 
 - [Internal] Duplicated guarded-cleanup spells collapse into the spawn leaf: `releaseReader`/`endStdin` (`src/spawn.ts`) replace the server-local helper and the copy in `collectOutput`, `drainStderr` and the Nomad fetch reader; the Date-range literal is one `DATE_MAX_MS` in root `instant.ts` for the log stamp and the browser `ServerClock`; review-process tags and a `snapshot` rename dropped from comments/`collectOutput`. No behavior change.
