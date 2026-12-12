@@ -1400,6 +1400,16 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   // HEAD is read-only like GET: cookie required, Origin not checked, and no handler acts on it.
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD" })).status).toBe(401);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: authed })).status).toBe(404);
+  // Page assets answer HEAD like GET (same headers, no body): a cache or probe
+  // asking HEAD for the document gets its encoding/length/ETag instead of the
+  // fall-through 404, and never pays the body bytes.
+  const headDoc = await fetch(`${base}/`, { method: "HEAD", headers: { ...authed, "accept-encoding": "gzip" } });
+  expect(headDoc.status).toBe(200);
+  expect(headDoc.headers.get("content-encoding")).toBe("gzip");
+  expect(headDoc.headers.get("etag")).toStartWith('"');
+  expect(Number(headDoc.headers.get("content-length"))).toBeGreaterThan(0);
+  expect(await headDoc.text()).toBe("");
+  expect((await fetch(`${base}/`, { method: "HEAD" })).status).toBe(401);
   // Deny by default: a path matching no handler is refused before it is a 404,
   // so a future handler added at the fall-through cannot ship unauthenticated.
   // Read verbs need the cookie (Origin not checked); acting verbs need both.

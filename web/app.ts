@@ -449,6 +449,9 @@ function layoutOf(g: Graph, w: number, h: number): ReturnType<typeof layout> {
   return computed;
 }
 
+/** The lanes chunk (grouped panels beside the topology), imported once and reused by every draw. */
+let lanesPromise: Promise<typeof import("./lanes.ts")["lanes"]> | null = null;
+
 function drawTopology() {
   const g: Graph = {
     machines: visibleItems().map((i) => {
@@ -469,7 +472,18 @@ function drawTopology() {
   // layout and its grouping pass run once per draw instead of once per side. The renderer
   // re-measures the same host element, so the size is the one it would compute with.
   const host = $("topology");
-  void guard(import("./lanes.ts").then(({ lanes }) => {
+  // Cache the lanes import: drawTopology runs on every fleet poll, pick and
+  // sample, and a fresh import() each time re-walks the module graph (and, on
+  // failure, re-promises) for a chunk that is already loaded. A rejected load
+  // clears the cache so the next draw retries, matching dock()'s shape.
+  lanesPromise ??= import("./lanes.ts").then(
+    ({ lanes }) => lanes,
+    (e: unknown) => {
+      lanesPromise = null;
+      throw e;
+    },
+  );
+  void guard(lanesPromise.then((lanes) => {
     if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology);
   }), "action-status");
   topo?.render(g, layoutOf(g, host.clientWidth, host.clientHeight));
@@ -1156,6 +1170,16 @@ function current(): Item | undefined {
   return items.find((i) => i.id === selected);
 }
 
+/** The distro-mark table (22.6 KB raw), imported once: renderFacts runs on every pick/status/fleet redraw, so a fresh import per render re-chains the same loaded chunk. A rejected load clears the cache so the next render retries (and names the missing mark again). */
+let distroPromise: Promise<typeof import("./distro.ts")> | null = null;
+function distroModule(): Promise<typeof import("./distro.ts")> {
+  distroPromise ??= import("./distro.ts").catch((e: unknown) => {
+    distroPromise = null;
+    throw e;
+  });
+  return distroPromise;
+}
+
 /** Check/Update need a running gauntlet machine (the same gate the bulk bar uses); kept in sync from both select() and the 15 s poll, so a machine that stops loses them without a reselect. */
 function stoppedReason(i: Item, what: string): string {
   return `${shortName(i)} is ${i.machine}, not running; ${what ? `${what === "desktop" ? "open " : ""}${what} needs` : "this needs a running machine"}. Pull its work or release it instead.`;
@@ -1355,7 +1379,7 @@ function renderInfo(i: Info) {
   // the OS name is already on screen, and the icon swaps in beside it on arrival.
   if (i.os) {
     const os = i.os;
-    void import("./distro.ts").then(
+    void distroModule().then(
       ({ distroIcon }) => {
         if (osCell.isConnected) osCell.prepend(distroIcon(os));
       },

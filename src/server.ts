@@ -1502,7 +1502,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (url.searchParams.has("t")) { logLine("warn", "login refused", { rid, reason: "query token" }, undefined, ts); return bad("wrong or missing token", 401); }
         return await loginPageResponse(req);
       }
-      if (url.pathname === "/" && req.method === "GET") {
+      if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
         const no = denied(req, false);
         if (no) return no;
         try {
@@ -1512,7 +1512,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document"));
       }
-      if (req.method === "GET" && url.pathname === "/xterm.css") {
+      if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/xterm.css") {
         const no = denied(req, false);
         if (no) return no;
         try {
@@ -1524,7 +1524,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("xterm.css unavailable", e, "xterm_css");
         }
       }
-      if (req.method === "GET" && /^\/(?:chunk-[A-Za-z0-9_-]+\.(?:js|css)|fonts\/[^/]+\.woff2)$/.test(url.pathname)) {
+      if ((req.method === "GET" || req.method === "HEAD") && /^\/(?:chunk-[A-Za-z0-9_-]+\.(?:js|css)|fonts\/[^/]+\.woff2)$/.test(url.pathname)) {
         const no = denied(req, false);
         if (no) return no;
         const name = url.pathname.slice(1);
@@ -1540,7 +1540,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
         return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name));
       }
-      if (req.method === "GET" && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
+      if ((req.method === "GET" || req.method === "HEAD") && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
         if (no) return no;
         const file = fontBaseOf(url.pathname.split("/").pop() ?? "") ?? FONTS[url.pathname]?.split("/").pop();
