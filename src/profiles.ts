@@ -182,6 +182,19 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // reject a script whose stored bytes fit, because every CRLF pair shrinks by one byte.
   if (Buffer.byteLength(lf) > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
+  // Idempotent re-save: a byte-identical retry (a lost PUT response, a double
+  // click that slips the disabled button) returns the stored profile without
+  // rewriting it. The overwrite below would otherwise churn the file (new
+  // inode/mtime) on every replay for no state change, and under a frozen
+  // clock a later identical save of the preserved prior would mint the same
+  // trash name the first change created. Only the equality matters here; a
+  // read failure other than ENOENT falls through to the preservation block
+  // below, which names it and refuses the save like a first overwrite.
+  const priorBytes = await readFile(path).catch((e: unknown) => {
+    if (errnoCode(e) === "ENOENT") return undefined;
+    return null;
+  });
+  if (priorBytes?.equals(Buffer.from(lf))) return { name, path, script: lf };
   // Write then rename + fsync(file, dir), so a crash never leaves a half-written or
   // zero-length script for the next launch, and the rename itself survives power loss.
   // Unique per call, not per process: concurrent saves of one name must not share a tmp path (and rename away) one tmp file.

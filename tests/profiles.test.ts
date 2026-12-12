@@ -41,6 +41,21 @@ test("deleteProfile trash stamps pad so name order is chronological, even across
   expect(defined(names[1]) > defined(names[0]) && defined(names[2]) > defined(names[1])).toBe(true);
 });
 
+test("saveProfile replays a byte-identical script without rewriting it or churning trash", async () => {
+  // A lost PUT response retried with the same body must converge: no rewrite,
+  // no preservation copy, so running the save twice leaves the same state as once.
+  const d = dir();
+  const now = () => 1700000000000;
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n", undefined, now);
+  const again = await saveProfile(d, "demo", "#!/bin/sh\necho v1\n", undefined, now);
+  expect(again.script).toBe("#!/bin/sh\necho v1\n");
+  expect(readdirSync(d)).not.toContain(".trash");
+  await saveProfile(d, "demo", "#!/bin/sh\necho v2\n", undefined, now);
+  await saveProfile(d, "demo", "#!/bin/sh\necho v2\n", undefined, now);
+  expect(readdirSync(join(d, ".trash"))).toEqual(["demo.000loyw3v28.sh"]);
+  expect(readFileSync(join(d, ".trash", "demo.000loyw3v28.sh"), "utf8")).toBe("#!/bin/sh\necho v1\n");
+});
+
 test("saveProfile overwrite at one clock instant keeps every superseded copy in .trash", async () => {
   const d = dir();
   const now = () => 1700000000000;

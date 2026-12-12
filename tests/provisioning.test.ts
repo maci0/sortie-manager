@@ -140,6 +140,29 @@ test("pending copies expire, the queue has a hard cap, and shutdown signals the 
   expect((await active.done)[0]).toMatchObject({ ok: false, kind: "cancelled" });
 });
 
+test("two keys joining one in-flight job both replay it after settle instead of re-running", async () => {
+  // Two tabs hold distinct keys for one logical launch. The second key joins in
+  // flight; remembering only the first key would let the second tab\'s
+  // lost-response retry after settle provision a second fleet.
+  const queue = new Provisioning(1);
+  let runs = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const run = async () => { runs++; await gate; return { ok: true as const, data: { id: "20261212-140000" } }; };
+  const first = queue.submit("spec", "tab-a", 1, run);
+  const second = queue.submit("spec", "tab-b", 1, run);
+  expect(first.kind).toBe("ok");
+  if (first.kind !== "ok" || second.kind !== "ok") throw new Error("submit refused");
+  expect(second.id).toBe(first.id);
+  release();
+  await first.done;
+  const retry = queue.submit("spec", "tab-b", 1, run);
+  expect(retry.kind).toBe("ok");
+  if (retry.kind === "ok") { expect(retry.id).toBe(first.id); await retry.done; }
+  expect(runs).toBe(1);
+  queue.stop();
+});
+
 test("an expired provisioning process returns a timeout", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-provision-timeout-"));
   const sortie = join(dir, "sortie");

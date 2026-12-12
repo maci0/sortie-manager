@@ -311,6 +311,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const fleetActions = new DedupLedger<SortieResult>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   const killActions = new DedupLedger<{ ok: true } | { ok: false; message: string }>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   const nomadActions = new DedupLedger<Awaited<ReturnType<typeof nomad>>>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
+  // Managed `sortie nomad start` is one convergent ensure shared by every run/stop
+  // submit: concurrent submits for different jobs coalesce onto a single start
+  // instead of racing the same spawn, while a settled start is spent so the next
+  // deliberate submit re-ensures availability. Keyed replays of nomadActions never
+  // reach it, and a failed start rejects every joiner with its own 502 below.
+  const nomadStarts = new DedupLedger<SortieResult>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
   // Terminal launches claim here instead of the provisioning queue: a terminal result is a live stream,
   // not a replayable JSON body, so the two transports keep separate key spaces.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
@@ -945,8 +951,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const clientKey = idempotencyKey(req.headers);
           const runAction = async (): Promise<Awaited<ReturnType<typeof nomad>>> => {
             if (cfg.nomad?.managed) {
-              const start = await sortieJSON(cfg, ["nomad", "start"], undefined, { logFailure: true });
-              if (!start.ok) throw new ManagedNomadStart(start);
+              const started = await nomadStarts.guarded(null, "nomad-start", "nomad-start", async () => sortieJSON(cfg, ["nomad", "start"], undefined, { logFailure: true }));
+              if (started.kind === "mismatch") throw new ManagedNomadStart({ ok: false, kind: "internal", message: "managed nomad start already in progress", exitCode: -1 });
+              if (!started.value.ok) throw new ManagedNomadStart(started.value);
             }
             return nomad(defined(cfg.nomad), job, action, new Set<string>(), ts);
           };

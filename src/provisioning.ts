@@ -15,6 +15,10 @@ type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; 
 type Job = {
   id: string;
   key?: string;
+  /** Every client key that joined this job in flight (the first key in `key`): a
+   * same-hash retry under a second key replays the settled job instead of
+   * provisioning a second fleet when its own key was never stored. */
+  keys?: Set<string>;
   hash: string;
   copies: Copy[];
   run?: (index: number, signal: AbortSignal) => Promise<SortieResult>;
@@ -69,10 +73,14 @@ export class Provisioning {
       // launch is held by the page across retries, so an unkeyed retry of the same spec
       // (second tab, curl) must join its in-flight copies, not provision a second fleet;
       // a keyed retry of an unkeyed in-flight job likewise joins it and adopts the key,
-      // so a later keyed retry still replays the settled job within retention.
-      else if (key ? j.key === key || (j.hash === hash && j.settled === undefined) : j.hash === hash && j.settled === undefined) {
+      // so a later keyed retry still replays the settled job within retention. Every
+      // key that joins in flight is remembered, not only the first: a second tab's
+      // distinct key must replay too, or its lost-response retry after settle would
+      // provision a second fleet under the same logical operation.
+      else if (key ? j.key === key || j.keys?.has(key) || (j.hash === hash && j.settled === undefined) : j.hash === hash && j.settled === undefined) {
         if (j.hash !== hash) return { kind: "mismatch" };
         if (key && !j.key) j.key = key;
+        if (key) { j.keys ??= new Set(); j.keys.add(key); }
         return { kind: "ok", id, done: j.done, replay: true };
       }
     }

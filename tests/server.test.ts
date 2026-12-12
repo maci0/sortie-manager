@@ -1976,6 +1976,75 @@ test("managed Nomad start failure is logged with kind/exitCode/message, page kee
   expect(String(hits[0]?.error)).toContain("nomad server did not start");
 });
 
+test("managed Nomad start coalesces concurrent submits into one start spawn", async () => {
+  // Two run submits for different jobs racing one sleeping managed server must
+  // share a single `sortie nomad start`, not spawn it twice. The wrapper holds
+  // the start behind a gate file while counting invocations, like the launch
+  // gate in tests/idempotency.test.ts.
+  const { rmSync, readFileSync, writeFileSync, chmodSync } = await import("node:fs");
+  const countFile = join(import.meta.dir, "..", ".scratch", "test-nomad-start-count");
+  const gateFile = join(import.meta.dir, "..", ".scratch", "test-nomad-start-gate");
+  const wrapper = join(import.meta.dir, "..", ".scratch", "counting-nomad-sortie");
+  const fake = join(import.meta.dir, "fixtures", "fake-sortie");
+  chmodSync(fake, 0o755);
+  await Bun.write(wrapper, [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    'if [[ $1 == -o && $2 == json ]]; then shift 2; fi',
+    'if [[ $1 == nomad && $2 == start ]]; then',
+    `  echo start >> "${countFile}"`,
+    `  while [[ -e "${gateFile}" ]]; do sleep 0.05; done`,
+    `  printf '%s\\n' '{"ok":true,"data":{}}'; exit 0`,
+    "fi",
+    `exec "${fake}" -o json "$@"`,
+    "",
+  ].join("\n"));
+  chmodSync(wrapper, 0o755);
+  const agent = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path.endsWith("/allocations")) return Response.json([]);
+      if (path.endsWith("/evaluations")) return Response.json([]);
+      const body = (await req.clone().json().catch(() => ({}))) as { Job?: { ID?: string } };
+      return Response.json({ EvalID: "9b1b2c3d-4e5f-4a6b-8c7d-1e2f3a4b5c6d", Job: body.Job?.ID ?? null });
+    },
+  });
+  const jobs = [{ ID: "batch-a" }, { ID: "batch-b" }];
+  const options = { ...cfg, sortie: wrapper, nomad: { port: defined(agent.port), managed: true, jobs } };
+  const probe = startServer(options, parseSchema(schemaDoc.data), token);
+  const port = defined(probe.port);
+  await probe.stop(true);
+  const app = startServer({ ...options, port }, parseSchema(schemaDoc.data), token);
+  const starts = () => { try { return readFileSync(countFile, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
+  rmSync(countFile, { force: true });
+  writeFileSync(gateFile, "held\n");
+  try {
+    const origin = `http://127.0.0.1:${port}`;
+    const submit = (job: string) => fetch(`${origin}/api/nomad`, {
+      method: "POST", headers: { ...authed, origin, "content-type": "application/json" },
+      body: JSON.stringify({ action: "run", job }),
+    });
+    const first = submit("batch-a");
+    const deadline = Date.now() + 5_000;
+    while (starts() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(starts()).toBe(1);
+    const second = submit("batch-b");
+    await new Promise((r) => setTimeout(r, 250));
+    expect(starts()).toBe(1);
+    rmSync(gateFile, { force: true });
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.status).toBe(202);
+    expect(b.status).toBe(202);
+  } finally {
+    rmSync(gateFile, { force: true });
+    await app.stop(true);
+    await agent.stop(true);
+    rmSync(countFile, { force: true });
+    rmSync(wrapper, { force: true });
+  }
+});
+
 test("a running Paseo probe answering unparseably is logged, answer stays null version", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {
