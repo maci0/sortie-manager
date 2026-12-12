@@ -27,6 +27,10 @@ const SSH_EXIT = /^exit_\d{1,3}$/;
 // the sortie command (first non-flag argv, see sortie.ts metricKind) or the socket kind,
 // never a caller-supplied string.
 const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema", "info", "history", "nomad", "port"]);
+// Outcome patterns for the sortie/stream counters, compiled once here, not per call (`sortieEnd`
+// runs on every `sortie -o json` finish and `streamEnd` on every stream end).
+const SORTIE_OUTCOME = /^(ok|timeout|spawn|error|usage|remote|internal|protocol|cancelled)$/;
+const STREAM_OUTCOME = /^(ok|ended|spawn|error|refused)$/;
 const STREAM_KINDS = new Set(["telemetry", "desktop", "terminal", "term", "stats"]);
 const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused"]);
 
@@ -168,7 +172,7 @@ export class Registry {
   /* One finished non-ssh sortie call (ls/status/pull/rm/prune/doctor/run/up/schema/info/history/nomad). Same bounded outcome rule as SSH probes; a launch's copies each count once, so a 20-copy storm reads as 20 attempts. `cancelled` (shutdown abort) keeps its own label so a drain reads apart from failures. */
   sortieEnd(kind: string, outcome: string, seconds: number): void {
     const k = folded(SORTIE_KINDS, kind);
-    const label = /^(ok|timeout|spawn|error|usage|remote|internal|protocol|cancelled)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
+    const label = SORTIE_OUTCOME.test(outcome) || SSH_EXIT.test(outcome) ? outcome : "error";
     const key = `${k}\x00${label}`;
     this.sortieTotal.set(key, (this.sortieTotal.get(key) ?? 0) + 1);
     this.observe(this.sortieDur, k, seconds);
@@ -184,7 +188,7 @@ export class Registry {
     // hid the theft at zero. Every other outcome ends a stream that did start.
     if (outcome !== "spawn") this.streamingLive = Math.max(0, this.streamingLive - 1);
     const k = folded(STREAM_KINDS, kind);
-    const label = /^(ok|ended|spawn|error|refused)$/.test(outcome) ? outcome : "error";
+    const label = STREAM_OUTCOME.test(outcome) ? outcome : "error";
     const key = `${k}\x00${label}`;
     this.streamTotal.set(key, (this.streamTotal.get(key) ?? 0) + 1);
   }

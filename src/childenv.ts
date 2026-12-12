@@ -24,8 +24,20 @@ import { hasInvisible } from "../invisible.ts";
  * Env names never legitimately carry whitespace, so dropping every `\s` code
  * point cannot swallow a real operator variable. ZWJ/ZWNJ (`hasInvisible`
  * keeps them) stay: they change no env-name identity here and are not dropped.
+ * Clean-ASCII keys (printable 0x21-0x7e: no whitespace, invisible, NFC or Turkish-fold
+ * work to do) take the `isCleanAscii` fast path below; every exotic spelling keeps
+ * this full fold.
  */
+function isCleanAscii(k: string): boolean {
+  for (let i = 0; i < k.length; i++) {
+    const c = k.charCodeAt(i);
+    if (c < 0x21 || c > 0x7e) return false;
+  }
+  return true;
+}
+
 export function foldedKey(k: string): string {
+  if (isCleanAscii(k)) return k.toUpperCase();
   let stripped = "";
   for (const ch of k) if (!hasInvisible(ch) && !/\s/.test(ch)) stripped += ch;
   return stripped.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
