@@ -256,6 +256,10 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       { port: 4646, token: "", jobs: [job] },
       { port: 4646, jobs: [{ ID: "demo", Namespace: "" }] },
       { port: 4646, jobs: [{ ID: "demo", Region: "" }] },
+      // An unknown top-level key is a typo that used to load as absent (`tlsdir`
+      // silently downgraded HTTPS+pinning to plaintext); startup validity is kept
+      // per-catalog here, the full matrix lives in tests/nomad.test.ts.
+      { port: 4646, jobs: [job], tlsdir: "/abs/tls" },
     ]) {
       writeFileSync(path, JSON.stringify(catalog));
       expect(load).toThrow(ConfigError);

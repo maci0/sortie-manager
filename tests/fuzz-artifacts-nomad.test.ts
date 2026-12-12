@@ -307,6 +307,11 @@ const JOB_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 function catalogOk(doc: unknown): boolean {
 	if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return false;
 	const cfg = doc as Record<string, unknown>;
+	// Mirror readNomad: an unknown top-level key (the generator's `extra`) refuses,
+	// and the fuzz file is written 0644 so an inline token refuses with it; the
+	// 0600-token acceptance is unit-tested in tests/nomad.test.ts.
+	if (Object.keys(cfg).some((k) => !["port", "managed", "token", "jobs", "tlsDir", "tokenFile"].includes(k))) return false;
+	if (cfg.token !== undefined) return false;
 	if (!Number.isInteger(cfg.port) || (cfg.port as number) < 1 || (cfg.port as number) > 65535) return false;
 	if (cfg.managed !== undefined && typeof cfg.managed !== "boolean") return false;
 	if (cfg.managed && (cfg.port !== 4646 || cfg.token !== undefined)) return false;

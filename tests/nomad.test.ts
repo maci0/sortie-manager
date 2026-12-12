@@ -18,12 +18,26 @@ const list = [{ ID: allocation, NodeID: node, ClientStatus: "pending", CreateInd
   TaskStates: { [task]: { Events: [{ Time: 1, DisplayMessage: "Preparing" }, { Time: 2, DisplayMessage: "Waiting for image TOKEN=hidden" }] } },
 }];
 
-test("a BOM-led catalog parses and an invalid-UTF-8 catalog is rejected", () => {
+test("a BOM-led catalog parses, an unknown key or a world-readable inline token is rejected, and invalid UTF-8 is rejected", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-nomad-bom-"));
   const catalog = join(dir, "nomad.json");
   try {
-    writeFileSync(catalog, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(cfg))]));
+    // The fixture carries an inline token, so (like every token-bearing sibling file:
+    // tokenFile, the CLI key, the history DB) the catalog must be 0600 to load; the
+    // 0644 form below proves a hand-edited `jobs.json` left world-readable no longer
+    // rides an ACL token into every local user's reach behind a working panel.
+    writeFileSync(catalog, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(cfg))]), { mode: 0o600 });
     expect(readNomad(catalog)).toMatchObject(cfg);
+    chmodSync(catalog, 0o644);
+    expect(() => readNomad(catalog)).toThrow();
+    chmodSync(catalog, 0o600);
+    // A misspelled top-level key (`tlsdir`/`managd`/`por`) is a typo, not an extension:
+    // it used to load as absent — plaintext HTTP where the operator configured TLS,
+    // external mode where they configured managed — with no startup word.
+    for (const typo of [{ tlsdir: "/abs/tls" }, { managd: true }, { por: 9999 }]) {
+      writeFileSync(catalog, JSON.stringify({ ...cfg, ...typo }), { mode: 0o600 });
+      expect(() => readNomad(catalog)).toThrow();
+    }
     writeFileSync(catalog, Buffer.from([0x7b, 0xff, 0x7d]));
     expect(() => readNomad(catalog)).toThrow();
   } finally { rmSync(dir, { recursive: true, force: true }); }

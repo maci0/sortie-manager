@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
@@ -66,7 +66,8 @@ test("readyFields logs every optional explicitly and never a secret value", () =
     port: 7777, sortie: "sortie", intervalS: 2,
     launchLimitMachines: null, launchLimitTtlSeconds: null,
     history: null, historyWatch: null, alertRoutes: null,
-    nomadJobs: null, nomadManaged: null, otlpIngest: false,
+    nomadJobs: null, nomadManaged: null, nomadPort: null, nomadTls: null, nomadTokenAuth: null,
+    otlpIngest: false,
   });
   const secretShape = "a".repeat(43);
   const on = readyFields(loadConfig({
@@ -83,8 +84,45 @@ test("readyFields logs every optional explicitly and never a secret value", () =
     history: "/tmp/metrics.sqlite", historyWatch: "20261211-122115",
     alertRoutes: "history,log", otlpIngest: true,
   });
+  // Nomad reaches the ready line as port/transport/auth state only: enough to prove
+  // what the operator configured (target port, TLS on/off, token auth on/off) from
+  // the startup log, and never the token itself or a credential path. The token
+  // catalog loads only at 0600 (see tests/nomad.test.ts), so the fixture does too.
+  const nomadDir = mkdtempSync(join(tmpdir(), "manager-ready-nomad-"));
+  try {
+    const nomadPath = join(nomadDir, "jobs.json");
+    const nomadToken = "ready-line-nomad-token-must-never-appear";
+    writeFileSync(nomadPath, JSON.stringify({ port: 4650, token: nomadToken, jobs: [{ ID: "demo" }] }), { mode: 0o600 });
+    const withNomad = readyFields(loadConfig({ XDG_CONFIG_HOME: "/xdg", SORTIE_MANAGER_NOMAD: nomadPath }), 7777, schema);
+    expect(withNomad).toMatchObject({ nomadJobs: "demo", nomadManaged: false, nomadPort: 4650, nomadTls: false, nomadTokenAuth: true });
+    expect(JSON.stringify(withNomad)).not.toContain(nomadToken);
+    expect(JSON.stringify(withNomad)).not.toContain(nomadPath);
+  } finally { rmSync(nomadDir, { recursive: true, force: true }); }
   // No secret value rides the ready line: not the OTLP token, not a session token shape.
   expect(JSON.stringify({ off, on })).not.toContain(secretShape);
+});
+
+test("a corrupt history database at startup is named as a history open failure, not a bind failure", async () => {
+  // `MetricHistory` opens after `Bun.serve` inside `startServer`, so its throw used
+  // to reach main's catch as `cannot bind` with the configured port — sending the
+  // operator to free a port that was never taken while the real cause (a corrupt
+  // or wrongly-permissioned DB file) sat unmentioned. The bind case keeps its label.
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-startup-"));
+  const db = join(dir, "metrics.db");
+  try {
+    writeFileSync(db, "not a sqlite database");
+    chmodSync(db, 0o600);
+    const r = await run([bun, serverTs], {
+      SORTIE_MANAGER_HISTORY: db,
+      SORTIE_MANAGER_PROFILES_DIR: join(dir, "profiles"),
+      SORTIE_MANAGER_SORTIE: join(root, "tests", "fixtures", "fake-sortie"),
+      SORTIE_MANAGER_PORT: "17777",
+    });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('"msg":"cannot open history database"');
+    expect(r.err).toContain(db);
+    expect(r.err).not.toContain('"msg":"cannot bind"');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("server --help exits 0 on stdout with empty stderr, reading no config", async () => {

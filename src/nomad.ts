@@ -45,6 +45,24 @@ export function readNomad(path: string): Nomad {
   // default) and throws on invalid UTF-8; either way `readNomad` still throws, as before.
   const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } =
     JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)));
+  // Unknown top-level keys fail like a misspelled SORTIE_MANAGER_* aborts startup: a
+  // `tlsdir` typo read as absent and silently downgraded a managed catalog the
+  // operator believes is HTTPS+pinning to plaintext HTTP on the same port, and a
+  // `managd` typo dropped managed mode while keeping the inline token. A catalog
+  // is hand-edited JSON (`docs/nomad.md` jq recipes), so the name is the config:
+  // anything outside the documented six keys is a typo, not an extension point.
+  const CATALOG_KEYS = new Set(["port", "managed", "token", "jobs", "tlsDir", "tokenFile"]);
+  if (cfg === null || typeof cfg !== "object" || Array.isArray(cfg) ||
+      Object.keys(cfg).some((k) => !CATALOG_KEYS.has(k))) throw Error();
+  // An inline `token` is the one secret that lives in the catalog file itself
+  // (managed mode forces the 0600 `tokenFile` instead, below): readable by anyone
+  // on the host, the catalog hands the ACL token to every local user while the
+  // operator sees a working panel. Fail like `localCredential(..., secret)` and
+  // the history DB do — group/other bits on a file carrying a token is a
+  // misconfiguration to fix at startup, not at the first leak. Mode only, like
+  // the size check above: the stat precedes the read, so a same-instant rewrite
+  // is the operator's own edit, not an attacker swapping under a 0600 file.
+  if (cfg.token !== undefined && (file.mode & 0o077) !== 0) throw Error();
   // Empty strings fail like absent ones here: `token: ""` would otherwise be stored and
   // sent as an `X-Nomad-Token: ` header (an unauthenticated request wearing a token's
   // shape), and `Namespace`/`Region: ""` slipped past `j.Namespace && !== "default"`

@@ -2242,6 +2242,14 @@ export function readyFields(cfg: Config, port: number, schema: Schema): Record<s
     alertRoutes: cfg.history ? [...cfg.history.routes].sort().join(",") : null,
     nomadJobs: cfg.nomad ? cfg.nomad.jobs.map((j) => j.ID).join(",") : null,
     nomadManaged: cfg.nomad ? cfg.nomad.managed === true : null,
+    // Port, transport and token-auth state — booleans only, never the token or any
+    // path or key material: `nomadJobs`/`nomadManaged` alone left the ready line
+    // unable to prove the operator's belief that Nomad runs on 4646 over pinned
+    // HTTPS with an ACL token, the exact belief a stray `.env` used to falsify
+    // silently (wrong port, plaintext downgrade, token dropped) downstream.
+    nomadPort: cfg.nomad?.port ?? null,
+    nomadTls: cfg.nomad ? cfg.nomad.tls !== undefined : null,
+    nomadTokenAuth: cfg.nomad ? cfg.nomad.token !== undefined : null,
     otlpIngest: cfg.otlpToken !== undefined,
   };
 }
@@ -2324,7 +2332,16 @@ async function main() {
     server = startServer(cfg, schema, token);
   } catch (e) {
     // A taken port is the common start failure: name the configured port, not just Bun's EADDRINUSE.
-    logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) }, undefined, ts);
+    // A configured history DB that fails to open (corrupt, wrong mode/owner, unreadable —
+    // `MetricHistory` opens after `Bun.serve` inside `startServer`) reaches this same catch:
+    // reporting it as `cannot bind` with the port sent the operator to free a port that was
+    // never taken. Name the history file instead when history is configured, port included
+    // only in the bind case, so the two causes read apart in the log.
+    if (cfg.history) {
+      logLine("error", "cannot open history database", { history: cfg.history.file, ...errFields(e) }, undefined, ts);
+    } else {
+      logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) }, undefined, ts);
+    }
     process.exit(1);
   }
   // Graceful shutdown: SIGTERM/SIGINT from systemd/launchd/Ctrl-C must

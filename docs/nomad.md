@@ -25,7 +25,7 @@ SORTIE_MANAGER_NOMAD="$PWD/jobs.json" bun run start
 
 For Sortie-managed startup use `jq -e '{managed:true, port:4646, jobs:[.Job]}' request.json > jobs.json`. Managed mode requires port 4646. Keep RPC restricted to trusted clients.
 
-The JSON file contains the local API port and an array of Nomad Job objects. Each needs a unique ID of 1–128 letters, digits, underscores or hyphens. Use the default namespace and global region. Keep the file under 1 MiB. External plaintext catalogs can still use the existing top-level `token` string. Keep both JSON files private. Restart the manager after edits.
+The JSON file contains the local API port and an array of Nomad Job objects. Each needs a unique ID of 1–128 letters, digits, underscores or hyphens. Use the default namespace and global region. Keep the file under 1 MiB. External plaintext catalogs can still use the existing top-level `token` string. Keep both JSON files private. Restart the manager after edits. Only these top-level keys load — `port`, `managed`, `token`, `jobs`, `tlsDir`, `tokenFile`; any other key (a `tlsdir` typo included) stops startup naming the catalog invalid, so a misspelt TLS or managed flag can never silently mean plaintext/external. A catalog carrying an inline `token` must be mode `0600` (no group/other bits) or startup refuses it: the token lives in that file, so a world-readable `jobs.json` hands it to every local user.
 
 ### Managed TLS and ACLs
 
