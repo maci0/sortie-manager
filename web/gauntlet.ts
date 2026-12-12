@@ -1,6 +1,6 @@
 /**
  * Keep the page’s `/api/gauntlet` wire types in sync with server-computed
- * `RunStats`/`FleetStats` in `src/gauntlet.ts`. Like `Metrics` and `Card` in app.ts, copy
+ * `RunStats`/`FleetStats` in `src/gauntlet.ts`. Like `Metrics` in app.ts and `Card` in `types.ts`, copy
  * them because web/ never imports src/.
  */
 

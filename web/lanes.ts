@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { mountPanes } from "./panes.ts";
-import type { Item } from "./app.ts";
+import type { Item } from "./types.ts";
 import { natural } from "./dashboard.ts";
 import { el } from "./dom.ts";
 import type { Graph, Lamp, MachineNode } from "./viz/model.ts";

@@ -1,5 +1,5 @@
 import { defined } from "../defined.ts";
-import type { Card, Item, Run } from "./app.ts";
+import type { Card, Item, Run } from "./types.ts";
 import { runBulk } from "./bulk.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import { el, svg } from "./dom.ts";

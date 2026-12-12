@@ -11,8 +11,9 @@ import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type S
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
-import type { FleetStats, RunStats } from "./gauntlet.ts";
+import type { FleetStats } from "./gauntlet.ts";
 import { parseInstantMs, ServerClock } from "./time.ts";
+import type { Card, Item, Run } from "./types.ts";
 
 const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;
@@ -29,30 +30,11 @@ const BULK_FAILURES_SHOWN = 3;
 const TIP_OFFSET_PX = 14;
 const NO_PICK_TITLE = "Fleet summary";
 const PICK_HINT = "Select a machine for details.";
-export type Item = {
-  name?: string | null;
-  labels?: string[];
-  id: string;
-  backend: string;
-  machine: string;
-  repo: string | null;
-  branch: string | null;
-  profile: string;
-  created: string;
-  sortie_version: string | null;
-  gauntlet_version: string | null;
-  microagent_version: string | null;
-  /** Added in sortie after 0.16.0; absent from older builds. */
-  dir?: string;
-  host?: string | null;
-};
+
 type Status = { run: string | null; machine: string; machine_error: string | null };
 type Meta = { workloadTTL?: boolean; launchLimits?: { maxMachines?: number; maxTtlSeconds?: number }; metricHistory?: boolean; nomadJobs?: string[]; version: string; profiles: string[]; backends: string[]; intervalS: number };
 type Custom = { name: string; path: string; script: string };
-export type Card =
-  | { kind: "kv"; title: string; rows: [string, string][]; paths?: string[] }
-  | { kind: "lines"; title: string; lines: string[] }
-  | { kind: "progress"; title: string; done: number; total: number; label: string };
+
 type Metrics = TelemetrySample & {
   load: [number, number, number];
   procsRunning: number | null;
@@ -283,8 +265,6 @@ let probeTimer: ReturnType<typeof setInterval> | null = null;
 const telemetry = new TelemetryHistory();
 const telemetryView = mountTelemetry($("scope"));
 /** Last gauntlet journal answer per running gauntlet machine. */
-/** `live`: tokens per second from gauntlet's Prometheus counter, null until two scrapes a minute apart (or a gauntlet without the endpoint). */
-export type Run = RunStats & { live: number | null };
 let runs: Record<string, Run | { error: string }> = {};
 let agentTraces: Record<string, AgentTelemetry> = {};
 let topo: TopologyView | null = null;

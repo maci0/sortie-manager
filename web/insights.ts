@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 export { stopSampling } from "./profile-views.ts";
 import { profilePanel, type Sampling } from "./profile-views.ts";
-import type { Item, Run } from "./app.ts";
+import type { Item, Run } from "./types.ts";
 import { lampOf, LAMP_COLOR } from "./viz/model.ts";
 import { SERIES } from "./series.ts";
 import { el, svg } from "./dom.ts";

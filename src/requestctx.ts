@@ -12,7 +12,7 @@
  * series surface). `Registry` satisfies `SortieCounter` structurally.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { LogEntry } from "./log-search.ts";
+import type { LogEntry } from "./logtypes.ts";
 
 /** The one registry call dependency instrumentation makes: count one finished `sortie -o json` call. */
 export interface SortieCounter {

@@ -1,8 +1,8 @@
 import { defined } from "../defined.ts";
-import type { LogEntry } from "./log.ts";
+import type { LogEntry } from "./logtypes.ts";
 import { truncateUtf8 } from "./text.ts";
 
-export type { LogEntry };
+export type { LogEntry } from "./logtypes.ts";
 
 const CAPACITY = 1024;
 const RESULT_LIMIT = 100;

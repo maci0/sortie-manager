@@ -7,22 +7,13 @@
  * repeat telemetry deaths), `info`, `warn` and `error`.
  */
 
+import type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
 import { redact } from "./redact.ts";
 import { currentLogCapture, currentRequestId } from "./requestctx.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
-export type LogField = string | number | boolean | null;
-
-/**
- * `ts` is the wall instant behind a log line: production defaults to the real
- * clock, and a test or simulation passes its injected clock (the same `now`
- * behind the TTLs and durations) so a fixed instant replays line-for-line.
- * `logUnhandled` takes the same clock, so an escape line replays too.
- */
-export type LogLevel = "debug" | "info" | "warn" | "error";
-
-/** One captured log row; `src/log-search.ts` stores this shape. */
-export type LogEntry = Record<string, LogField> & { ts: string; level: LogLevel; msg: string };
+/** Re-exported so existing `log.ts` type importers (`sortie.ts`, `copies.ts`) keep naming the sink module; the definitions live in leaf `logtypes.ts`. */
+export type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
 
 export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now: () => number = () => Date.now()): void {
   // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
