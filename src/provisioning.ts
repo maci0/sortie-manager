@@ -23,7 +23,7 @@ type Job = {
   done: Promise<SortieResult[]>;
   resolve: (results: SortieResult[]) => void;
 };
-export type ProvisionView = { id: string; copies: { state: Copy["state"]; message?: string; session?: string }[] };
+type ProvisionView = { id: string; copies: { state: Copy["state"]; message?: string; session?: string }[] };
 
 function failure(kind: string, message: string): SortieResult {
   return { ok: false, kind, message, exitCode: -1 };

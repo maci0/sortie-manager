@@ -51,7 +51,7 @@ const PIPE_GRACE_MS = 1_000;
  * bytes to the lead byte and checks its expected length.
  */
 /** Timer seam for `collectOutput`: production is the real timers; a seeded test substitutes its own, so timeout and grace fire off simulated time. */
-export interface CollectTimers {
+interface CollectTimers {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimeout: (timer: ReturnType<typeof setTimeout>) => void;
 }

@@ -331,7 +331,7 @@ test("lane titles capitalize the first code point and Nomad id prefixes take who
   // head8 takes whole graphemes: a code-point cut shows half a flag or a lone
   // ZWJ-sequence person, a UTF-16 cut can lone-surrogate; the code-point cut
   // survives only as the no-segmenter fallback.
-  expect(nomad).toContain('granularity: "grapheme"');
+  expect(readFileSync("grapheme.ts", "utf8")).toContain('granularity: "grapheme"');
   expect(nomad).toContain("if (!graphemeSegmenter) return");
   expect(app).toContain("meta?.profiles.some");
 });

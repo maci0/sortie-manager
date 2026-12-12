@@ -28,8 +28,8 @@ const markup = `<dialog id="resources" aria-labelledby="resources-title">
 
 type Machine = { id: string; name: string; machine: string };
 export type Measure = { cpu: number | null; gpu: number | null; memory: number | null; disk: number | null; read: number | null; write: number | null; receive: number | null; send: number | null };
-export type ResourceRow = Machine & Measure;
-export type ResourceSort = keyof ResourceRow;
+type ResourceRow = Machine & Measure;
+type ResourceSort = keyof ResourceRow;
 
 const empty: Measure = { cpu: null, gpu: null, memory: null, disk: null, read: null, write: null, receive: null, send: null };
 

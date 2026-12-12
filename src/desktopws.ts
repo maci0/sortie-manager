@@ -11,13 +11,13 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 
 /** Parked-waiter queue holder on the desktop socket's data (`DesktopData.resumeDesktop` in `server.ts`). */
-export interface DesktopWsData {
+interface DesktopWsData {
   id: string;
   resumeDesktop?: Array<() => void> | undefined;
 }
 
 /** The slice of a Bun WebSocket `wsDesktopSend` drives: send/pause/resume plus its data. `sendBinary` mirrors `ServerWebSocketSendStatus` (bytes sent, 0 dropped, -1 backpressure). */
-export interface DesktopWs {
+interface DesktopWs {
   readyState: number;
   sendBinary(data: Uint8Array, compress?: boolean): number;
   pause(): void;
@@ -31,7 +31,7 @@ export interface DesktopWs {
  * pipe read (backpressure); a dead one never drains, so past this bound the child is
  * killed instead of holding a streaming slot and its fds for the socket's life.
  */
-export const DESKTOP_STALL_MS = 30_000;
+const DESKTOP_STALL_MS = 30_000;
 
 /**
  * How long a terminal socket that stopped draining may pin its PTY/pipe output

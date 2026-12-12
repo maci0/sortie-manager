@@ -1,5 +1,6 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
+import { graphemeSegmenter } from "../grapheme.ts";
 import { hasInvisible } from "../invisible.ts";
 /**
  * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
@@ -32,16 +33,6 @@ function isPreset(v: unknown): v is Preset {
     (f.count === undefined || validCount(f.count)) && (f.attach === undefined || typeof f.attach === "boolean") &&
     (f.ttlSeconds === undefined || validTtl(f.ttlSeconds));
 }
-
-/** Grapheme segmenter for the name length: one instance for the page's life, not
- * one per call (the `displayColumns` pattern in `viz/model.ts`). */
-const graphemeSegmenter: Intl.Segmenter | null = (() => {
-  try {
-    return new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  } catch {
-    return null;
-  }
-})();
 
 /** Grapheme count of `s`: what ``N characters'' in the limit means to the person
  * typing it — a flag, a ZWJ emoji sequence, or a letter with combining marks is

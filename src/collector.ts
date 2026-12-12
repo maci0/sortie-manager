@@ -18,7 +18,7 @@ import { lastLines, tailChars } from "./text.ts";
 export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch"; collector?: Collector };
 
 /** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
-export type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined };
+type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined };
 
 const STATS_RETRY_MS = 5_000;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
@@ -42,7 +42,7 @@ export function stallMsFor(intervalS: number): number {
  * optional close for a socket dropped after a send failure — without it a dead
  * socket whose close event never arrives stays subscribed (and counted live)
  * for the collector's life, pinning its fd past the peer's departure. */
-export type StatsSubscriber = { send?(s: string): void; close?: () => void };
+type StatsSubscriber = { send?(s: string): void; close?: () => void };
 
 /** All browsers watching a machine share one `sortie ssh` telemetry stream. */
 export class Collector {

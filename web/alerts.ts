@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
 
 export type FleetEntry = { id: string; name: string; machine: string };
-export type FleetEvent =
+type FleetEvent =
   | { kind: "changed"; id: string; name: string; from: Lamp; to: Lamp }
   | { kind: "appeared"; id: string; name: string; to: Lamp }
   | { kind: "disappeared"; id: string; name: string; from: Lamp };
@@ -56,8 +56,8 @@ export function toastLines(events: FleetEvent[]): { text: string; severity: "fai
 type Logged = { at: Date; event: FleetEvent };
 
 /** Owns #activity and #toasts; `select` is called with an id still in the fleet. */
-export const DISK_FULL_PCT = 90;
-export const MEMORY_PRESSURE_PCT = 10;
+const DISK_FULL_PCT = 90;
+const MEMORY_PRESSURE_PCT = 10;
 export type Health = { fs: { mount: string; sizeKiB: number; usedKiB: number }[]; psiMemory: number | null; oomKills: number | null };
 
 /** What is wrong in one telemetry sample, by a key that stays the same while the condition lasts. */

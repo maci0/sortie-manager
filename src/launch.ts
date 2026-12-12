@@ -9,22 +9,13 @@ import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Schema } from "./sortie.ts";
 import { errnoCode } from "./errno.ts";
+import { headGraphemes } from "./text.ts";
 
 const MAX_FIELD = 4096;
 const MAX_ARGS = 64;
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/; // sortie's provider name rule
 const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
 export class LaunchError extends Error {}
-
-/** Grapheme segmenter for the field length: one instance for the process's life,
- * not one per field (the `src/text.ts` pattern). */
-const graphemes: Intl.Segmenter | null = (() => {
-  try {
-    return new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  } catch {
-    return null; // older runtime: the length gate counts code points, the stricter fallback
-  }
-})();
 
 function text(name: string, v: unknown, allowEmpty = false): string | undefined {
   if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;
@@ -33,15 +24,10 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
   // a ZWJ sequence and a combining sequence are each one character. The cheap
   // UTF-16 length gate keeps the segmenter off short fields; it can only skip
   // the exact count when units exceed the limit, never admit past it.
-  if (v.length > MAX_FIELD) {
-    let count = 0;
-    const over = (): boolean => ++count > MAX_FIELD;
-    if (graphemes) {
-      for (const _segment of graphemes.segment(v)) if (over()) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
-    } else {
-      for (const _ch of v) if (over()) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
-    }
-  }
+  // `headGraphemes(v, MAX_FIELD)` falls short of `v` exactly when `v` holds more
+  // than MAX_FIELD graphemes (its code-point fallback on segmenter-less runtimes
+  // is stricter still), so this is the same gate `src/text.ts` counts with.
+  if (v.length > MAX_FIELD && headGraphemes(v, MAX_FIELD).length !== v.length) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
   if (hasInvisible(v)) throw new LaunchError(`${name} contains control or invisible characters`);
   return v;
 }

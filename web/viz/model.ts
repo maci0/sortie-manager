@@ -1,5 +1,6 @@
 import { codepoint } from "../../codepoint.ts";
 import { defined } from "../../defined.ts";
+import { graphemeSegmenter as GRAPHEME_SEGMENTER } from "../../grapheme.ts";
 /** Shared by the GPU (three.js) and potato (Canvas 2D) renderers, so both draw the same picture. */
 
 export type Lamp = "running" | "caution" | "failed" | "idle";
@@ -238,16 +239,9 @@ export function hubCaption(backend: string, machines: number): string {
  * This is an estimate for the fit gate only; renderers still clip/squash to the true box.
  */
 
-/** Grapheme segmenter for `displayColumns`: one instance for the page's life, not one per
- * caption (constructing it per call measured ~3x the cost of the segment run itself). */
-const GRAPHEME_SEGMENTER: Intl.Segmenter | null = (() => {
-  try {
-    return new Intl.Segmenter(undefined, { granularity: "grapheme" });
-  } catch {
-    return null; // older runtime: displayColumns falls back to per-code-point width
-  }
-})();
-
+// `GRAPHEME_SEGMENTER` (imported, `grapheme.ts`): one instance for the page's
+// life, not one per caption (constructing it per call measured ~3x the cost of
+// the segment run itself); null there falls back to per-code-point width below.
 function displayColumns(s: string): number {
   let cols = 0;
   const wide = (cp: number): boolean =>
