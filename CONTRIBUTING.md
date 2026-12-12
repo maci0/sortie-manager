@@ -33,7 +33,7 @@ Add a test as a new `tests/<name>.test.ts` file next to the code it covers;
 Run the full gate (`make verify`: `make check` plus VNU validate):
 
 ```sh
-make verify   # make check + VNU validate (uses .scratch/vnu.jar unless VNU_JAR set; needs a JRE)
+make verify   # make check + VNU validate (uses .scratch/vnu.jar unless VNU_JAR set; needs a JRE 21)
 ```
 
 `make check` alone (tsc + all tests + `bash -n` on the shell scripts, plus

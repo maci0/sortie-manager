@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -290,6 +291,11 @@ test("vnu.jar fetch is shared: Makefile pins the hash, CI runs make fetch-vnu", 
   expect(make).toContain("check: check-bun check-deps");
   expect(make).toContain("typecheck: check-bun check-deps");
   expect(make).toContain("validate: check-bun check-deps check-vnu");
+  // run/demo build the page at startup (buildPage bundles web/ against
+  // node_modules), so a bare clone must name `make install` there too instead
+  // of starting the server and answering every page with a 503 Bundle failed.
+  expect(make).toContain("run: check-bun check-deps");
+  expect(make).toContain("demo: check-bun check-deps");
   // Clean-clone preflights name the missing tool and how to get it, instead of
   // `found ''` / curl Error 127: bun via https://bun.sh or mise/asdf, curl for
   // the vnu.jar fetch.
@@ -420,6 +426,13 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // here. Require the full patch pin the workflow names.
   expect(ci).toContain('java-version: "21.0.5+11"');
   expect(ci).not.toMatch(/java-version:\s*"21"\s*$/m);
+  // Local validate must run the same JVM major: check-vnu refuses any other
+  // `java -version` major, or a host JRE 17/25 validates under a different
+  // checker than CI while `make validate` still exits 0.
+  const make = read("Makefile");
+  expect(make).toContain("java is not version 21");
+  expect(make).toContain("install a JRE 21");
+  expect(read("README.md")).toContain("a JRE 21 plus `vnu.jar`");
 });
 
 // Third-party actions run with the job token (even read-only) beside a
@@ -487,10 +500,13 @@ test("config.example matches the documented defaults and loads", async () => {
 // canonical text. Prove it end to end through the real server: build the
 // page in a child process from a foreign cwd under a hostile locale/TZ/
 // timestamp/env, and again from the repo under pinned values, and require
-// byte-identical HTML, assets and compressed wire variants. A regression
-// here (a path, timestamp or ambient env leaking into the bundle, or a
-// compressor embedding the wall clock) fails the check gate instead of
-// silently shipping a different page per host.
+// byte-identical HTML, assets and compressed wire variants. Vary the
+// checkout path itself too (a copy under a different-length tmp path,
+// buildPage imported from there), or an absolute-path leak into the bundle
+// passes unseen when only cwd changes. A regression here (a path, timestamp
+// or ambient env leaking into the bundle, or a compressor embedding the
+// wall clock) fails the check gate instead of silently shipping a
+// different page per host.
 test("page build is reproducible across cwd, locale, timezone and timestamp base", () => {
   // Serialized into the child: boot a server on an ephemeral port, fetch the
   // document and every chunk it references, print them base64. The schema doc
@@ -569,6 +585,54 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       if (enc === "gzip") expect([...body.subarray(4, 8)], `${name} gzip mtime`).toEqual([0, 0, 0, 0]);
     }
     expect(byEnc.identity!.split("|")[0]).toBe("");
+  }
+  // Checkout-path leg: the same src/+web/ copied under a different-length
+  // tmp path (node_modules symlinked, as in a second clone pointing at one
+  // install) must build byte-identical output. cwd alone does not exercise
+  // `import.meta.dir`-relative entrypoints, which is where Bun embeds them.
+  const alt = mkdtempSync(join(tmpdir(), "sortie-manager-alt-checkout-"));
+  try {
+    cpSync(join(root, "src"), join(alt, "src"), { recursive: true });
+    cpSync(join(root, "web"), join(alt, "web"), { recursive: true });
+    symlinkSync(join(root, "node_modules"), join(alt, "node_modules"), "dir");
+    const altChild = `const { buildPage } = await import(${JSON.stringify(join(alt, "src/page.ts"))}); const b = await buildPage(); const out = { html: b.html, assets: {}, fonts: {} }; for (const [n, v] of b.assets) out.assets[n] = Buffer.from(v).toString("base64"); for (const [n, v] of b.fonts) out.fonts[n] = Buffer.from(v).toString("base64"); console.log(JSON.stringify(out));`;
+    const res = spawnSync(process.execPath, ["-e", altChild], {
+      cwd: alt,
+      env: { ...process.env, LC_ALL: "en_US.UTF-8", TZ: "Pacific/Kiritimati", SOURCE_DATE_EPOCH: "999999999", NODE_ENV: "production", BUN_ENV: "production" },
+      encoding: "utf8",
+      timeout: 120_000,
+      maxBuffer: 1 << 26,
+    });
+    expect(res.status, res.stderr.slice(0, 2000)).toBe(0);
+    const altBuilt = JSON.parse(res.stdout.trim().split("\n").pop() ?? "{}") as { html: string; assets: Record<string, string>; fonts: Record<string, string> };
+    // buildPage emits `./chunk-…` refs; the server rewrites them absolute
+    // (pageHtml in src/server.ts). Apply the same rewrite before comparing,
+    // or the alt leg differs from the served document by prefix alone.
+    const altServed = altBuilt.html
+      .replaceAll('href="./chunk-', 'href="/chunk-')
+      .replaceAll('src="./chunk-', 'src="/chunk-')
+      .replaceAll('href="./fonts/', 'href="/fonts/')
+      .replaceAll('href="./b612-', 'href="/b612-');
+    const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(altServed)?.[1];
+    const altNormalized = entryChunk
+      ? altServed.replace(/<script type="module"[^>]*>/, `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">$&`)
+      : altServed;
+    expect(altNormalized).toBe(pinned.html);
+    // pinned.assets holds only chunks the served HTML references; buildPage
+    // also emits lazily-loaded chunks. Require every referenced chunk present
+    // byte-identical in the alt build, and every alt chunk content-named.
+    for (const name of Object.keys(pinned.assets)) {
+      const identity = Buffer.from(pinned.assets[name]!.identity!.split("|")[1] ?? "", "base64");
+      expect(altBuilt.assets[name], `alt-checkout ${name}`).toBe(identity.toString("base64"));
+    }
+    for (const name of Object.keys(altBuilt.assets)) expect(name, `alt chunk ${name}`).toMatch(/^chunk-[0-9a-f]{8}\.(js|css)$/);
+    // No absolute checkout path may leak into any built byte.
+    const hashOf = (b64: string) => createHash("sha256").update(Buffer.from(b64, "base64")).digest("hex");
+    for (const b64 of Object.values(altBuilt.assets)) expect(hashOf(b64)).toMatch(/^[0-9a-f]{64}$/);
+    expect(altBuilt.html).not.toContain(alt);
+    expect(altBuilt.html).not.toContain(root);
+  } finally {
+    rmSync(alt, { recursive: true, force: true });
   }
 });
 

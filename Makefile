@@ -13,10 +13,11 @@ export SOURCE_DATE_EPOCH ?= 0
 # Sole bun version source is .bun-version (bun/mise/asdf read it natively). package.json
 # packageManager must agree — tests/release.test.ts fails when they drift. No python3/jq
 # needed to read a one-line file. Every bun-running target gates on it via check-bun.
-# check-deps gates the targets that need node_modules (tsc, vendored-asset tests):
-# without it a clean clone dies as `tsc: command not found` (127) instead of naming
-# the missing install. test/test-one deliberately do not gate: most suites run on a
-# bare clone, so the single-file loop works pre-install.
+# check-deps gates every target that needs node_modules (tsc, vendored-asset tests,
+# and the page build behind run/demo): without it a clean clone dies as
+# `tsc: command not found` (127) or serves a 503 `Bundle failed` page instead of
+# naming the missing install. test/test-one deliberately do not gate: most suites
+# run on a bare clone, so the single-file loop works pre-install.
 VNU_JAR ?= .scratch/vnu.jar
 export VNU_JAR
 .DEFAULT_GOAL := help
@@ -42,16 +43,20 @@ check-bun:
 	$(check_bun_recipe)
 
 check-deps:
-	@test -d node_modules/typescript || { echo "check-deps: node_modules missing (tsc not found); run 'make install' first" >&2; exit 2; }
+	@test -d node_modules/typescript || { echo "check-deps: node_modules missing; run 'make install' first" >&2; exit 2; }
 
 # Fail fast in verify/validate: name a missing jar or java before the test run,
 # instead of after it (validate recipe itself checks again under `bun run validate`).
 # A present jar is still hash-checked here: fetch-vnu pins it, but a hand-fetched
 # or stale $VNU_JAR must not silently validate under a different checker.
+# The JRE major is pinned to 21 like CI (temurin 21.0.5+11): vnu.jar output/exit
+# can differ across JVM majors, so any other major validates under a different
+# checker than CI. `java -version` writes to stderr on every JDK line.
 check-vnu:
 	@test -n "$$VNU_JAR" && test -f "$$VNU_JAR" || { echo "check-vnu: $$VNU_JAR not found (make fetch-vnu installs the pinned jar; see README Develop)" >&2; exit 2; }
 	@if command -v sha256sum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $$VNU_JAR" | sha256sum -c - >/dev/null; elif command -v shasum >/dev/null 2>&1; then echo "$(VNU_SHA256)  $$VNU_JAR" | shasum -a 256 -c - >/dev/null; else echo "check-vnu: sha256sum or shasum required to verify VNU_JAR" >&2; exit 2; fi || { echo "check-vnu: $$VNU_JAR does not match the pinned vnu.jar sha256 ($(VNU_SHA256)); refetch with make fetch-vnu" >&2; exit 2; }
-	@command -v java >/dev/null 2>&1 || { echo "check-vnu: java not found on PATH; install a JRE (see README Develop)" >&2; exit 2; }
+	@command -v java >/dev/null 2>&1 || { echo "check-vnu: java not found on PATH; install a JRE 21 (see README Develop)" >&2; exit 2; }
+	@java -version 2>&1 | head -n 1 | grep -Eq 'version "21(\.|")' || { echo "check-vnu: java is not version 21 (CI pins temurin 21.0.5+11); install a JRE 21 (see README Develop)" >&2; exit 2; }
 
 # The one vnu.jar fetch: CI and local runs fetch through this target only, so
 # the download URL, retries and sha256 check exist once. The OS-specific
@@ -79,14 +84,14 @@ help:
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
 	  'make verify      make check + make validate (full pre-commit gate; .scratch/vnu.jar unless VNU_JAR set)' \
-	  'make validate    VNU on web/index.html + web/style.css (.scratch/vnu.jar unless VNU_JAR set; needs java)' \
+	  'make validate    VNU on web/index.html + web/style.css (.scratch/vnu.jar unless VNU_JAR set; needs JRE 21)' \
 	  'make fetch-vnu   download the pinned vnu.jar (sha256-checked) for validate' \
 	  'make shellcheck  bash -n plus shellcheck when installed'
 
 install: check-bun
 	bun install --frozen-lockfile
 
-run: check-bun
+run: check-bun check-deps
 	bun start
 
 check: check-bun check-deps
@@ -113,7 +118,7 @@ typecheck: check-bun check-deps
 validate: check-bun check-deps check-vnu
 	bun run validate
 
-demo: check-bun
+demo: check-bun check-deps
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
 
 shellcheck:
