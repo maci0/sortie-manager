@@ -61,6 +61,28 @@ process.exit(await child.exited);
   }
 });
 
+test("a bad session id is refused before any probe runs, never spliced into the reader script", async () => {
+  // `readArtifacts` splices `id` into the remote python reader argv. The
+  // SESSION_ID gate is the only thing between a caller-supplied id and that
+  // splice: a gate that stopped refusing would pass every listing test above
+  // (they all use a valid id) while putting `$(...)`/`;` text into the remote
+  // shell. Pin the refusal shape (400, same as any invalid selection) and
+  // that the probe — the SSH spawn — is never reached.
+  let calls = 0;
+  const probe = async () => {
+    calls++;
+    return { out: JSON.stringify({ entries: [], truncated: false }), code: 0 };
+  };
+  for (const bad of ["x;rm -rf ~", "$(id)", "--help", "20261211-122115x", "../etc", "", "20261211-122115\nid"]) {
+    expect(await readArtifacts(bad, new URLSearchParams("mode=list"), probe), JSON.stringify(bad)).toEqual({ error: "Invalid artifact selection", status: 400 });
+    expect(await readArtifacts(bad, new URLSearchParams("mode=preview&path=ok.txt"), probe), JSON.stringify(bad)).toEqual({ error: "Invalid artifact selection", status: 400 });
+  }
+  expect(calls).toBe(0);
+  // The valid twin reaches the probe exactly once.
+  expect(await readArtifacts("20261212-120000", new URLSearchParams("mode=list"), probe)).toEqual({ entries: [], truncated: false });
+  expect(calls).toBe(1);
+});
+
 test("artifact listings drop lone-surrogate paths instead of echoing them to the wire", async () => {
   // A `\udcXX` JSON escape (a non-UTF-8 filename byte via surrogateescape) is not U+FFFD, so
   // the control-character filter alone let it through; `validPath` now rejects unpaired halves.

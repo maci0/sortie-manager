@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { defined } from "../defined.ts";
 import { loadConfig } from "../src/config.ts";
 import { MetricHistory, historyConfig } from "../src/history.ts";
-import { parseCliArgs, readyFields } from "../src/server.ts";
+import { installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/server.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";
 
@@ -410,4 +412,54 @@ test("demo-sortie iso() fails loudly instead of emitting empty timestamps when n
     // when DEMO_NOW skips the clock), it must name the missing tool.
     expect(r.err).toMatch(/no usable (date conversion|clock)/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("installGlobalErrorCapture logs one redacted line per escape and exits 1, on the injected clock", () => {
+  // `logUnhandled` is pinned directly in log.test.ts, but the wiring in
+  // `installGlobalErrorCapture` (`src/server.ts`) had no test: swapping the
+  // two handlers, logging the wrong kind, redacting nothing (a raw error
+  // message reaching stderr/the ring), or forgetting `process.exit(1)`
+  // (the escape swallowed, the process serving on) all passed silently.
+  // Stub `process.exit` to record-and-throw, invoke each installed listener
+  // directly, and remove exactly the listeners this install added — the
+  // suite's own unhandledRejection guard must survive untouched.
+  const at = Date.parse("2026-12-11T13:40:00Z");
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  const origExit = process.exit.bind(process);
+  const codes: number[] = [];
+  const beforeRej = process.listeners("unhandledRejection");
+  const beforeUnc = process.listeners("uncaughtException");
+  (process as unknown as { exit: (code: number) => never }).exit = ((code: number) => {
+    codes.push(code);
+    throw new Error(`exit:${code}`);
+  }) as never;
+  try {
+    installGlobalErrorCapture(() => at);
+    const rej = process.listeners("unhandledRejection") as ((e: unknown) => void)[];
+    const unc = process.listeners("uncaughtException") as ((e: Error) => void)[];
+    expect(rej.length).toBe(beforeRej.length + 1);
+    expect(unc.length).toBe(beforeUnc.length + 1);
+    const onRejection = defined(rej[rej.length - 1]);
+    const onException = defined(unc[unc.length - 1]);
+    expect(() => onRejection(new Error("boom --token hunter2-secret"))).toThrow("exit:1");
+    expect(() => onException(new Error("kaboom"))).toThrow("exit:1");
+  } finally {
+    (process as unknown as { exit: typeof origExit }).exit = origExit;
+    restoreStderr();
+    // Remove only this install's listeners; any pre-existing guard stays.
+    const addedRej = (process.listeners("unhandledRejection") as ((e: unknown) => void)[]).slice(beforeRej.length);
+    const addedUnc = (process.listeners("uncaughtException") as ((e: Error) => void)[]).slice(beforeUnc.length);
+    for (const fn of addedRej) process.removeListener("unhandledRejection", fn);
+    for (const fn of addedUnc) process.removeListener("uncaughtException", fn);
+  }
+  expect(codes).toEqual([1, 1]);
+  expect(process.listeners("unhandledRejection")).toEqual(beforeRej);
+  expect(process.listeners("uncaughtException")).toEqual(beforeUnc);
+  const objs = seen.flatMap((l) => l.trim().split("\n")).filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
+  expect(objs).toHaveLength(2);
+  expect(objs[0]).toMatchObject({ level: "error", msg: "unhandledRejection", ts: "2026-12-11T13:40:00.000Z" });
+  expect(String(objs[0]?.error)).toContain("boom");
+  expect(seen.join("")).not.toContain("hunter2-secret");
+  expect(objs[1]).toMatchObject({ level: "error", msg: "uncaughtException", ts: "2026-12-11T13:40:00.000Z" });
+  expect(String(objs[1]?.error)).toContain("kaboom");
 });
