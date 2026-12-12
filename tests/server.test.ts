@@ -1173,6 +1173,27 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     if (dep === entry || dep === insightsChunk) continue;
     expect(html).toContain(`<link rel="modulepreload" href="/${dep}" fetchpriority="low">`);
   }
+  // The transitive static deps ride too: insights imports profile-views through
+  // a shared dep chunk, and paintDashboard lazy-imports it for stopSampling, so
+  // that dep's own chunk (the "Render farm" profile card, 5,647 B br) modulepreloads
+  // low as well instead of waterfalling behind insights.
+  {
+    const seen = new Set<string>([insightsChunk]);
+    const queue = [insightsChunk];
+    let sawProfile = false;
+    while (queue.length) {
+      const cur = defined(queue.shift());
+      const curText = dec.decode(new Uint8Array(await (await fetch(`${base}/${cur}`, { headers: authed })).arrayBuffer()));
+      if (curText.includes("Render farm")) sawProfile = true;
+      for (const dep of new Set([...curText.matchAll(/from"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
+        if (dep === entry || seen.has(dep)) continue;
+        seen.add(dep);
+        expect(html).toContain(`<link rel="modulepreload" href="/${dep}" fetchpriority="low">`);
+        queue.push(dep);
+      }
+    }
+    expect(sawProfile).toBe(true);
+  }
   // The telemetry chunk (mountTelemetry) modulepreloads low beside the entry:
   // it is lazy-imported on first pick, so without the hint it waterfalls behind
   // entry parse + pick on the detail paint.
