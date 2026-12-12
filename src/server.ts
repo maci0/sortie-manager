@@ -1489,8 +1489,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // detached local client exits once provisioned. A client still running
           // past the grace is wedged holding its pty and streaming slot with no
           // socket left to end it, so reap the local group (never the remote run).
+          // Clear any timer a duplicate close armed first: overwriting it would
+          // strand the earlier timer (uncancellable) and kill the group twice.
+          if (d.orphan) clearTimeout(d.orphan);
           d.orphan = setTimeout(() => { d.orphan = null; if (d.proc && d.proc.exitCode === null) killGroup(d.proc); }, cfg.orphanMs ?? ORPHAN_MS);
-        } else streamProcs.delete(d);
+        } else {
+          if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
+          streamProcs.delete(d);
+        }
       },
       drain(ws) {
         // Backpressured sends resume here: desktop reads parked in `wsDesktopSend`,
@@ -1526,6 +1532,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // Snapshot: killGroup/exited callbacks mutate the set as procs die.
     for (const d of [...streamProcs]) {
       d.stopStdout?.();
+      // A keepOnClose terminal whose tab closed is parked here with a live
+      // orphan timer: clear it, or it fires into a stopped server.
       if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
       if (d.proc) killGroup(d.proc);
     }

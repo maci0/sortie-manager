@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DESKTOP_SCRIPT, viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
 
@@ -132,6 +132,17 @@ test("desktop script connects through python3 where bash is absent, and fails cl
   const py = Bun.which("python3");
   const sh = Bun.which("sh");
   if (!py || !sh) return; // CI always has both; nothing to pin against a shell-less host
+  // The script discovers the port by scanning /proc cmdlines, last match wins: a host
+  // already running a VNC server (a dev box serving its own desktop) would win over the
+  // fake below depending on pid order, so that precondition cannot pin anything here.
+  try {
+    for (const pid of readdirSync("/proc")) {
+      if (!/^\d+$/.test(pid)) continue;
+      let cmd = "";
+      try { cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { continue; }
+      if (/vnc[\s\S]*-rfbport/.test(cmd)) return;
+    }
+  } catch { /* no /proc (macOS CI): the scan finds nothing either way */ }
   const srv = Bun.listen({
     hostname: "127.0.0.1",
     port: 0,
