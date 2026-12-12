@@ -135,7 +135,7 @@ test("negotiateJson compresses polled JSON at/above the floor and leaves small, 
   expect((await negotiateJson(new Request("http://x/api/sessions"), body)).encoding).toBeNull();
 });
 test("every zstd level the server sends round-trips byte-identically", async () => {
-  // The level-9 cached path compresses at zstd 19 and the document at 6 (src/assets.ts):
+  // The level-9 path (cached assets and the document, src/server.ts) compresses at zstd 19:
   // whichever level a caller passes, the served bytes must decode to the input exactly.
   // A level that silently truncated or corrupted would pass a size-only check.
   for (const level of [6, 9]) {

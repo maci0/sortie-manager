@@ -25,6 +25,10 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
   const errText = (e: unknown) => e instanceof Error && e.message ? e.message : String(e);
 
   async function refresh() {
+    // Background ticks while the tab is hidden fetch nothing; the visibility
+    // listener below refreshes at once on return. The open handler's own
+    // refresh is unaffected (the dialog is open and the tab visible then).
+    if (document.hidden) return;
     if (pending) return;
     pending = true;
     if (!rendered) status.textContent = "Loading provisioning jobs…";
@@ -99,7 +103,10 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
   dialog.addEventListener("close", () => {
     clearInterval(timer);
     timer = undefined;
+    document.removeEventListener("visibilitychange", onVisible);
   });
+  const onVisible = () => { if (!document.hidden && dialog.open) void refresh(); };
+  document.addEventListener("visibilitychange", onVisible);
   return () => {
     if (!dialog.open) dialog.showModal();
     if (timer === undefined) timer = setInterval(() => void refresh(), 1_000);

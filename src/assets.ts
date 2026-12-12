@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 
-/** Cached assets compress at level 9 (gzip 9, zstd 19 — built once, served forever); the document at 6. */
+/** Cached assets and the document compress at level 9 (gzip 9, zstd 19 — built once, served forever). The document's bytes are fixed per server, so its variants join the same cached path: zstd 19 on the ~19 KB document costs ~5 ms once and saves ~250 B on every first navigation. */
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
 /** Unhashed URLs (xterm.css, canonical font names, noVNC modules): revalidate on every use (`max-age=0` + `must-revalidate`), answered 304 by ETag when bytes are unchanged, so changed bytes under the same URL are never served stale after an upgrade. `immutable` is only for content-hashed chunk names. */
 export const REVALIDATE_CC = "public, max-age=0, must-revalidate";
@@ -57,8 +57,7 @@ function acceptedEncodings(req: Request): string[] {
 
 function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Array {
   if (encoding === "gzip") return Bun.gzipSync(Buffer.from(bytes), { level: Math.max(0, Math.min(9, level)) as 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 });
-  // Cached variants (level 9 from `server.ts`) build once and serve forever, so the caller's
-  // level is the floor: zstd 19 for those, the document's 6 stays 6. One recorded sizing
+  // level is the floor: zstd 19 for level-9 callers (cached assets and the document, above). One recorded sizing
   // (zstd 9→19, local build): entry 23,275 → 22,619 B; GPU 237,521 → 219,346 B; xterm
   // 105,096 → 97,540 B. The input bytes are not kept in the repo, so those figures are a
   // sizing note, not a rerunnable verdict; what tests pin is that every level round-trips
@@ -145,7 +144,7 @@ function ifNoneMatchHits(header: string | null, etag: string): boolean {
   return false;
 }
 
-/** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets, 6 for the document. */
+/** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets and the document. */
 export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
   const isFont = contentType.startsWith("font/");
   const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !isFont;

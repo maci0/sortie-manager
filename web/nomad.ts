@@ -142,9 +142,13 @@ export function mountNomad(
   const open = () => {
     dialog.showModal();
     void update();
+    // A hidden tab's dialog cannot be read: the tick skips the fetch (update() already
+    // refuses a closed dialog), and returning visible refreshes at once.
     const poll = () => { polling = true; void update(); };
-    const timer = setInterval(poll, 5000);
-    dialog.addEventListener("close", () => { clearInterval(timer); resetLog(); logs.hidden = true; pendingText = ""; pendingChoices = null; }, { once: true });
+    const timer = setInterval(() => { if (!document.hidden) poll(); }, 5000);
+    const onVisible = () => { if (!document.hidden && dialog.open) poll(); };
+    document.addEventListener("visibilitychange", onVisible);
+    dialog.addEventListener("close", () => { clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); resetLog(); logs.hidden = true; pendingText = ""; pendingChoices = null; }, { once: true });
   };
   // Apply a snapshot deferred while the task select held focus, so the rows never
   // lag a whole dialog session behind what the server last reported.

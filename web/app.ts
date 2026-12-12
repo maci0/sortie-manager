@@ -793,6 +793,16 @@ function wallCard(): HTMLElement {
 
 let stopWorkload = () => {};
 
+/** The dashboard chunk is painted on every fleet poll while visible, so the module is imported once and reused; a failed load clears the cache so the next poll retries instead of replaying the rejection. */
+let insightsPromise: Promise<typeof import("./insights.ts")> | null = null;
+function insightsModule(): Promise<typeof import("./insights.ts")> {
+  insightsPromise ??= import("./insights.ts").catch((e: unknown) => {
+    insightsPromise = null;
+    throw e;
+  });
+  return insightsPromise;
+}
+
 function renderDashboard() {
   const box = $("dashboard");
   const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
@@ -801,7 +811,7 @@ function renderDashboard() {
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden || !view.value) stopWorkload();
   if (box.hidden) return hideWall();
-  return guard(import("./insights.ts").then(paintDashboard), "action-status");
+  return guard(insightsModule().then(paintDashboard), "action-status");
 }
 
 function paintDashboard({ overview, stopSampling }: typeof import("./insights.ts")) {
