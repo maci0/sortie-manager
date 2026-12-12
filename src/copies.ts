@@ -21,13 +21,15 @@ export function copyCount(v: unknown): number {
   return v;
 }
 
-/** `argv` with `--detach` inserted after the command (argv[0]); options precede the profile in both forms. */
+/** `argv` with `--detach` inserted after the command (argv[0]); options precede the profile in both forms. An empty argv has no command to detach: refuse it here instead of spawning a bare `--detach` with no `run`/`up`. */
 export function detachedArgv(argv: string[]): string[] {
+  if (argv.length === 0) throw new LaunchError("launch argv must name a command");
   return [...argv.slice(0, 1), "--detach", ...argv.slice(1)];
 }
 
 /** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. Rid and registry come from the ALS request context (`enterRequest`), as for every other sortie call. */
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
+  copyCount(count); // the 1..MAX_COPIES rule owns every entry point, not only the HTTP route's copyCount
   return bounded(count, COPIES_PARALLEL, (i) => launchCopy(cfg, argv, cwd, i));
 }
 

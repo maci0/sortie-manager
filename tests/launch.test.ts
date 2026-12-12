@@ -134,6 +134,13 @@ test("termArgv components runs only check or update, reusing componentsScript ve
   for (const kind of ["", "rm", "SSH", "Attach", "show "]) {
     expect(termArgv(kind, id, null), JSON.stringify(kind)).toBeNull();
   }
+  // The session-id shape is enforced by the builder for every kind, not left to the
+  // caller: a flag-shaped id must not become sortie's option (`attach --help`) or an
+  // ssh target, and components must refuse (null), not throw past the builder.
+  for (const kind of ["attach", "logs", "shell", "session-shell", "components", "dmesg", "show"]) {
+    expect(termArgv(kind, "--help", kind === "show" ? "abc1234" : kind === "components" ? "check" : null), kind).toBeNull();
+    expect(termArgv(kind, "bad;id", kind === "show" ? "abc1234" : kind === "components" ? "check" : null), kind).toBeNull();
+  }
 });
 
 const backend = { name: "--backend", enum: ["grok", "ssh"] };

@@ -44,7 +44,8 @@ test("detachedArgv inserts --detach after the command (argv[0]) and never mutate
   expect(detachedArgv(orig)).toEqual(["run", "--detach", "--backend=ssh", "shell"]);
   expect(orig).toEqual(["run", "--backend=ssh", "shell"]);
   expect(detachedArgv(["up"])).toEqual(["up", "--detach"]);
-  expect(detachedArgv([])).toEqual(["--detach"]);
+  // An empty argv has no command to detach: a bare `--detach` would spawn no run/up.
+  expect(() => detachedArgv([])).toThrow("launch argv must name a command");
 });
 
 test("copyCount takes only integers from 1 to 20", () => {
@@ -52,6 +53,13 @@ test("copyCount takes only integers from 1 to 20", () => {
   expect(copyCount(20)).toBe(20);
   for (const bad of [0, 21, -1, 1.5, Number.NaN, "3", undefined, null]) {
     expect(() => copyCount(bad)).toThrow("count must be an integer from 1 to 20");
+  }
+});
+
+test("launchCopies enforces the copy-count rule itself, before any spawn", () => {
+  const cfg = { port: 0, sortie: "sortie", intervalS: 2, profilesDir: "" };
+  for (const bad of [0, 21, -1, 1.5, Number.NaN]) {
+    expect(() => launchCopies(cfg, ["run", "shell"], ".", bad), String(bad)).toThrow("count must be an integer from 1 to 20");
   }
 });
 

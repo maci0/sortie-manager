@@ -183,8 +183,9 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
 /** Terminal `show` commit id (moved from `src/server.ts` beside the other argv builder): 7 to 40 lowercase hex digits, guarded before the remote shell splice in `termArgv`. */
 const COMMIT_ID = /^[0-9a-f]{7,40}$/;
 
-/** Terminal tabs supply only the kind. The server builds every argv. */
+/** Terminal tabs supply only the kind. The server builds every argv. The session-id value object is enforced here, for every kind, not left to each caller: an unvalidated id becomes a sortie flag (`attach --help`) or an ssh target the builder never meant to admit. */
 export function termArgv(kind: string, id: string, mode: string | null): string[] | null {
+  if (!SESSION_ID.test(id)) return null;
   switch (kind) {
     case "attach":
       return ["attach", id];

@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - Check TypeScript, tests and JSON with Biome. Validate required values at runtime and preserve gaps in chart data.
+- Terminal and launch-copy builders now enforce their own session-id, command and copy-count rules for every caller, not only the HTTP entry points.
 
 ## [0.10.0] - 2026-12-12
 
