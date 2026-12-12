@@ -428,9 +428,22 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   // in scripts/sbom.ts otherwise merges green until an audit runs it.
   expect(read(".github/workflows/ci.yml"), "CI runs make sbom").toContain("make sbom");
   const dep = read(".github/dependabot.yml");
-  for (const eco of ["package-ecosystem: bun", "package-ecosystem: pip", "package-ecosystem: github-actions"]) {
+  for (const eco of ["package-ecosystem: bun", "package-ecosystem: github-actions"]) {
     expect(dep, eco).toContain(eco);
   }
+  // No pip/uv entry for the PEP 723 harness pin: the pip updater does
+  // not read inline script metadata (dependabot-core#11946) and the uv
+  // updater needs a committed uv.lock this harness deliberately has
+  // none of, so either entry would pose as bump coverage while never
+  // opening a PR. The pin is bumped by hand in run.py (with NOTICE and
+  // docs/browser-e2e.md, pinned above).
+  expect(dep).not.toContain("package-ecosystem: pip");
+  expect(dep).not.toContain("package-ecosystem: uv");
+  expect(dep).toContain("dependabot-core#11946");
+  // A github-actions bump must never execute a fork/other-repo action
+  // during the update job: the deny is Dependabot's default, pinned
+  // in-tree like every other CI default here so widening it is reviewed.
+  expect(dep).toContain("insecure-external-code-execution: deny");
   // The `bun` ecosystem, not `npm`: only it updates `bun.lock` (the sole
   // lockfile here; no package-lock/yarn/pnpm lockfile exists for the `npm`
   // ecosystem to write), so an `npm` entry would bump package.json versions
@@ -1158,6 +1171,12 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("if: $" + "{{ !cancelled() }}");
   expect(ci).toContain("sbom-$" + "{{ matrix.os }}");
   expect(ci).toContain("if-no-files-found: error");
+  // Re-running a failed leg re-uploads the same per-leg artifact name in
+  // the same run; v4 artifacts are immutable, so without `overwrite: true`
+  // the evidence upload fails on the re-run path itself. The SBOM is
+  // regenerated from the frozen lockfile each attempt, so replacing it
+  // cannot mix legs.
+  expect(ci).toContain("overwrite: true");
 });
 
 // No gate test may pass by silently doing nothing: every early return that

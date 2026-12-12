@@ -231,16 +231,24 @@ pinning Bun via `.bun-version` and the
    stays version-only with no committed hash or script lockfile, so the
    harness is not byte-reproducible the way `bun install
    --frozen-lockfile` is); Dependabot (`.github/dependabot.yml`) opens
-   reviewed weekly bump PRs for bun, the `bun`-ecosystem lockfile, pip, and
-   SHA-pinned Actions. Every action
+   reviewed weekly bump PRs for bun, the `bun`-ecosystem lockfile, and
+   SHA-pinned Actions (no `pip`/`uv` entry for the PEP 723 harness pin:
+   the `pip` updater does not read inline script metadata
+   (dependabot-core#11946) and the `uv` updater needs a committed
+   `uv.lock` this harness has none of, so either entry would pose as
+   bump coverage while never opening a PR — the pin is bumped by hand
+   in `run.py`, pinned in `tests/release.test.ts`). Every action
    is pinned to a full commit SHA with its version named beside it
    (`actions/checkout` v4.2.2, `oven-sh/setup-bun` v2.2.0,
    `actions/cache` v4.2.3 for the
    lockfile-keyed bun install cache, `actions/upload-artifact` v4.6.2 for the
    per-leg SBOM artifact), never a floating major tag.  The SBOM upload runs
-   under `if: ${{ !cancelled() }}` with `if-no-files-found: error`, so a
+   under `if: ${{ !cancelled() }}` with `if-no-files-found: error` and
+   `overwrite: true`, so a
    failed gate still keeps its inventory while a cancelled run uploads nothing
-   and a generator that wrote no file fails loudly instead of posing as green. Both runner
+   and a generator that wrote no file fails loudly instead of posing as green
+   (overwrite lets a re-run of a failed leg replace its immutable v4
+   artifact instead of failing the evidence upload on the re-run path). Both runner
    labels are pinned to a release (`ubuntu-24.04`, `macos-26` -- boundary 5 in
    section 5); neither floats on a `-latest` label that can move OS majors
    under the gate without a commit here.

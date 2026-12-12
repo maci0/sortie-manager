@@ -148,6 +148,12 @@ jobs:
         timeout-minutes: 5
         with:
           name: sbom-${{ matrix.os }}
+          # Re-running a failed job/leg re-uploads the same per-leg name in
+          # the same run; v4 artifacts are immutable, so without overwrite
+          # the evidence upload fails on exactly the re-run path used after
+          # a flaky red. The file is regenerated from the frozen lockfile
+          # each attempt, so replacing it cannot mix legs or attempts.
+          overwrite: true
           path: sbom.cdx.json
           if-no-files-found: error
           retention-days: 30

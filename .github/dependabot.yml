@@ -26,24 +26,27 @@ updates:
     commit-message:
       prefix: "build(deps)"
   # Browser harness: PEP 723 pin in tests/browser/run.py (playwright==).
-  # Dependabot's pip updater reads inline script metadata; a bump
-  # there must also move NOTICE and docs/browser-e2e.md (release
-  # tests fail otherwise).
-  - package-ecosystem: pip
-    directory: "/tests/browser"
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 1
-    commit-message:
-      prefix: "test(deps)"
+  # No Dependabot entry covers it, deliberately: the `pip` updater does
+  # not read PEP 723 inline script metadata (dependabot-core#11946, still
+  # open), and the `uv` updater needs a committed uv.lock, which this
+  # harness intentionally has none of (docs/browser-e2e.md: the pin is a
+  # version pin only, no lockfile). An entry here would pose as bump
+  # coverage while never opening a PR. Bump the pin in run.py
+  # deliberately instead; a bump must also move NOTICE and
+  # docs/browser-e2e.md (release tests fail otherwise). Pinned in
+  # tests/release.test.ts so re-adding a dead pip/uv entry fails there.
   # Actions are SHA-pinned in ci.yml; these PRs keep the SHA + the
   # version comment beside it current instead of floating on a tag.
+  # `insecure-external-code-execution: deny`: a bump must never point an
+  # action at a fork/other repo and execute it during the update job
+  # (the default is already deny; pin it in-tree so widening it is a
+  # reviewed change, pinned in tests/release.test.ts).
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: weekly
       day: monday
     open-pull-requests-limit: 2
+    insecure-external-code-execution: deny
     commit-message:
       prefix: "ci"
