@@ -121,8 +121,10 @@ test("telemetry chunk failure retries on next pick and names its cause", () => {
   const app = readFileSync("web/app.ts", "utf8");
   expect(app).toContain("telemetryPromise = null");
   expect(app).toContain("telemetry chart import failed");
-  expect(app).toContain("desktop view failed to load");
-  expect(app).toContain("desktop view stop failed");
+  // The wall moved to its lazy chunk (web/wall.ts); its stoppers name failures there.
+  const wall = readFileSync("web/wall.ts", "utf8");
+  expect(wall).toContain("desktop view failed to load");
+  expect(wall).toContain("desktop view stop failed");
 });
 
 // packageVersion read the manifest at --version/--help time and silently

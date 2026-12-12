@@ -155,9 +155,10 @@ test("dialogs and card grids reflow at 200% zoom", () => {
 });
 
 test("wall toggle exposes expanded state and a descriptive name", () => {
-  expect(app).toContain('toggle.setAttribute("aria-expanded", "false")');
-  expect(app).toContain('toggle.setAttribute("aria-label", "Hide live desktops")');
-  expect(app).toContain('b.setAttribute("aria-expanded", "false")');
+  const wall = readFileSync("web/wall.ts", "utf8");
+  expect(wall).toContain('toggle.setAttribute("aria-expanded", "false")');
+  expect(wall).toContain('toggle.setAttribute("aria-label", "Hide live desktops")');
+  expect(wall).toContain('b.setAttribute("aria-expanded", "false")');
 });
 
 test("bulk prerequisites are visible text, not title-only on disabled buttons", () => {
@@ -343,7 +344,7 @@ test("a11y round 7: preset import button, wall inert, separator name, paseo hint
   expect(app).toContain("preset-import-button");
   // Wall thumbnails: inert alone removes noVNC's focusable canvas from tab order
   // and the AT tree; aria-hidden on top hid focusable content (WCAG 4.1.2).
-  expect(app).toContain('{ className: "wall-screen", tabIndex: -1, inert: true }');
+  expect(readFileSync("web/wall.ts", "utf8")).toContain('{ className: "wall-screen", tabIndex: -1, inert: true }');
   // Separator name reads as a control, not a verb fragment (WCAG 4.1.2).
   expect(panes).toContain("panel resize");
   expect(panes).not.toContain("Resize " + "${" + "name}");

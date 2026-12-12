@@ -277,10 +277,12 @@ test("action failures name the action and the retry, never a bare error line", (
 });
 
 test("the wall toggle names desktops visibly and the launch ssh host is required before close", () => {
-  expect(app).toContain('el("button", { type: "button" }, "Show desktops")');
-  expect(app).toContain('textContent = "Hide desktops"');
-  expect(app).not.toContain('el("button", { type: "button" }, "Show")');
-  expect(app).not.toContain('textContent = "Hide"');
+  // The wall lives in its lazy chunk (web/wall.ts), out of the entry's first-paint bytes.
+  const wall = readFileSync("web/wall.ts", "utf8");
+  expect(wall).toContain('el("button", { type: "button" }, "Show desktops")');
+  expect(wall).toContain('textContent = "Hide desktops"');
+  expect(wall).not.toContain('el("button", { type: "button" }, "Show")');
+  expect(wall).not.toContain('textContent = "Hide"');
   expect(app).toContain('.required = backend === "ssh"');
   expect(app).toContain('#launch-form [name=host]');
 });

@@ -799,6 +799,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // The telemetry chunk (web/telemetry.ts, is mountTelemetry) is lazy-imported
         // on first pick: modulepreload it low beside the entry (3.8 KB, ~1.4 KB br).
         for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hints += preloadLow(lazy);
+        // The desktops wall (web/wall.ts) is lazy-imported on the first dashboard paint
+        // (paintDashboard awaits it like insights): modulepreload it low beside the entry
+        // (~2 KB) so the card paints with the dashboard instead of waterfalling a hop
+        // behind the entry parse. No wall stream connects until "Show desktops" is pressed.
+        for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hints += preloadLow(lazy);
         for (const [lazy, text] of lazyTexts) {
           if (!text.includes("Needs attention")) continue;
           hints += preloadLow(lazy);

@@ -1230,6 +1230,19 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!telemetryChunk) throw new Error("document entry references no telemetry chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${telemetryChunk}" fetchpriority="low">`);
+  // The desktops-wall chunk (web/wall.ts) modulepreloads low beside the entry too:
+  // paintDashboard awaits it on the first dashboard paint, so the hint keeps the
+  // card painting with the dashboard instead of waterfalling behind the entry parse.
+  let wallChunk: string | undefined;
+  for (const lazy of lazyNames) {
+    const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
+    if (body.includes("wall-screen")) {
+      wallChunk = lazy;
+      break;
+    }
+  }
+  if (!wallChunk) throw new Error("document entry references no desktops-wall chunk");
+  expect(html).toContain(`<link rel="modulepreload" href="/${wallChunk}" fetchpriority="low">`);
   // GET JSON revalidates (private, no-cache + strong ETag -> 304), so the head's
   // fetch preloads are reusable by boot's first fetch instead of discarded under
   // no-store; POST replies keep no-store and never carry the revalidating ETag.

@@ -845,87 +845,40 @@ function setFilter(text: string) {
   filter.value = fleetQuery = text;
   renderFleet();
 }
-
-/** Desktops shown at once on the start page: each is its own `sortie ssh` stream and a full-size framebuffer. */
-const WALL_MAX = 8;
-const wall = { card: null as HTMLElement | null, ends: [] as (() => void)[] };
-
-function hideWall() {
-  for (const end of wall.ends.splice(0)) end();
-  wall.card?.querySelector(".wall")?.replaceChildren();
-  const b = wall.card?.querySelector<HTMLButtonElement>("button");
-  if (b) { b.textContent = "Show desktops"; b.disabled = false; b.removeAttribute("aria-busy"); b.setAttribute("aria-expanded", "false"); if (b.dataset.focusKey === "wall-toggle") b.setAttribute("aria-label", "Show live desktops"); }
-}
-
-/** Live view-only desktops of the first running machines the fleet list shows. Click one to open it. */
-function wallCard(): HTMLElement {
-  if (wall.card) return wall.card;
-  const grid = el("div", { className: "wall" });
-  const toggle = el("button", { type: "button" }, "Show desktops");
-  toggle.setAttribute("aria-expanded", "false");
-  toggle.setAttribute("aria-label", "Show live desktops");
-  toggle.dataset.focusKey = "wall-toggle";
-  toggle.addEventListener("click", () => {
-    if (wall.ends.length) return hideWall();
-    toggle.disabled = true;
-    toggle.setAttribute("aria-busy", "true");
-    toggle.setAttribute("aria-label", "Connecting to live desktops");
-    toggle.textContent = "Connecting…";
-    // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
-    const running = (checked.size ? items.filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
-    for (const i of running.slice(0, WALL_MAX)) {
-      // Thumbnails are view-only previews; the Open button beside each names it. The
-      // stream (incl. noVNC's focusable canvas) must leave tab order and the AT tree
-      // together: inert covers the canvas noVNC appends after this div is built,
-      // aria-hidden alone would hide focusable content (WCAG 4.1.2). showDesktop
-      // sets inert on its own screen; this wrapper keeps the wall tile inert too.
-      // Why wall tiles carry no aria-hidden (WCAG 4.1.2): the old `aria-hidden`+`inert`
-      // pair hid the noVNC focusable canvas from AT but left a labelled-by-nothing
-      // preview in the tree. `inert` alone removes it from tab order and AT; the
-      // sibling "Open desktop" button is the tile's only stop, and its name is the
-      // text alternative (thumbnail stream is unlabelled bitmap, WCAG 1.1.1).
-      const screen = el("div", { className: "wall-screen", tabIndex: -1, inert: true });
-      const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
-      open.setAttribute("aria-label", `Open desktop of ${shortName(i)}`);
-      open.addEventListener("click", (e) => {
-        select(i.id, e.detail === 0);
-        openDesktop(`desktop ${shortName(i)}`, i.id);
-      });
-      grid.append(el("div", { className: "wall-tile" }, screen, open));
-      const endPromise = showDesktopLazy(screen, i.id, true);
-      // Register a stopper now; the loaded view's own stop runs when it arrives, unless Hide beat it.
-      let stop: (() => void) | null = null;
-      let ended = false;
-      const entry = () => {
-        if (stop) stop();
-        else if (!ended) void endPromise.then((loaded) => loaded(), (e: unknown) => console.warn("sortie-manager: desktop view stop failed", e));
-      };
-      wall.ends.push(entry);
-      void endPromise.then(
-        (loaded) => {
-          stop = loaded;
-        },
-        (e: unknown) => {
-          ended = true;
-          console.warn("sortie-manager: desktop view failed to load", e);
-        },
-      );
-    }
-    if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list. Start a machine, then press Show desktops again."));
-    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; select or filter machines`));
-    toggle.textContent = "Hide desktops";
-    toggle.disabled = false;
-    toggle.removeAttribute("aria-busy");
-    toggle.setAttribute("aria-expanded", "true");
-    toggle.setAttribute("aria-label", "Hide live desktops");
-    if (!running.length) wall.ends.push(() => {});
+// The desktops wall is painted on the first dashboard, but its streams connect only on
+// "Show desktops": keep its code (and the desktop lazy-load it drives) out of the entry
+// chunk, which every visit parses before first paint. `hideWall` stays a synchronous
+// no-op until the chunk lands (there is nothing to stop before it does), and a failed
+// chunk load is named in the card placeholder in place of the wall, never silent.
+type WallModule = typeof import("./wall.ts");
+type WallDeps = Parameters<WallModule["wallCard"]>[0];
+let wallPromise: Promise<WallModule> | null = null;
+let wallMod: WallModule | null = null;
+function wallModule(): Promise<WallModule> {
+  wallPromise ??= import("./wall.ts").then((mod) => {
+    wallMod = mod;
+    return mod;
+  }).catch((e: unknown) => {
+    wallPromise = null;
+    throw e;
   });
-  wall.card = dashCard("Desktops", grid);
-  wall.card.classList.add("wide");
-  wall.card.querySelector("h3")?.after(toggle);
-  return wall.card;
+  return wallPromise;
 }
-
+function hideWall() {
+  wallMod?.hideWall();
+}
+async function wallCardDeps(): Promise<HTMLElement> {
+  const deps: WallDeps = { checked, items: () => items, visibleItems, shortName, select, openDesktop, showDesktopLazy };
+  try {
+    const mod = await wallModule();
+    return mod.wallCard(deps);
+  } catch (e) {
+    console.warn("sortie-manager: desktops wall import failed", e);
+    const card = dashCard("Desktops", el("p", { className: "hint" }, "Could not load the desktops wall — nothing connected. Reload the page, then try again."));
+    card.classList.add("wide");
+    return card;
+  }
+}
 let stopWorkload = () => {};
 
 /** The dashboard chunk is painted on every fleet poll while visible, so the module is imported once and reused; a failed load clears the cache so the next poll retries instead of replaying the rejection. */
@@ -949,7 +902,7 @@ function renderDashboard() {
   return guard(insightsModule().then(paintDashboard), "action-status");
 }
 
-function paintDashboard({ overview }: typeof import("./insights.ts")) {
+async function paintDashboard({ overview }: typeof import("./insights.ts")) {
   const box = $("dashboard");
   if (box.hidden) return;
   // `stopSampling` is owned by `profile-views.ts`, already in this chunk's graph:
@@ -966,12 +919,14 @@ function paintDashboard({ overview }: typeof import("./insights.ts")) {
   const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const shown = visibleItems();
   if (!shown.length) stopWorkload();
+  const wall = await wallCardDeps();
+  if (box.hidden) return hideWall();
   box.replaceChildren(...(shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(browserClocks.wall(), browserClocks.mono()), duration, since,
     setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
-  }) : [el("p", { className: "hint" }, "No machines match the current filter, profile view or state. Clear the fleet search (/) and the state chips to see the full fleet.")]), wallCard());
+  }) : [el("p", { className: "hint" }, "No machines match the current filter, profile view or state. Clear the fleet search (/) and the state chips to see the full fleet.")]), wall);
 
   refocus(dashFocus, box);
 }
