@@ -167,3 +167,38 @@ test("artifact download confirms, and the empty list says what happens next", ()
   expect(artifacts).toContain("Downloaded ");
   expect(artifacts).toContain("Files appear here once the run writes them");
 });
+
+const nomad = readFileSync("web/nomad.ts", "utf8");
+const history = readFileSync("web/history.ts", "utf8");
+const doctor = readFileSync("web/doctor.ts", "utf8");
+const resources = readFileSync("web/resources.ts", "utf8");
+
+test("Nomad busy disables every action and failures name the retry", () => {
+  expect(nomad).toContain('runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true');
+  expect(nomad).toContain("Loading Nomad jobs…");
+  expect(nomad).toContain("Could not load Nomad jobs —");
+  expect(nomad).toContain("Press Refresh to try again");
+  expect(nomad).toContain("Could not read this allocation log —");
+  expect(nomad).not.toContain("rows.textContent = errMessage(e);");
+});
+
+test("a failed history load clears the stale chart and names the recovery", () => {
+  expect(history).toContain("Could not load history —");
+  expect(history).toContain("Press Refresh to try again");
+  expect(history).toContain("graph.hidden = true;");
+  expect(history).toContain("Pick another session, metric or range");
+  expect(history).toContain("Launch a machine and wait for it to report");
+});
+
+test("loading, closing or failing in Doctor and Resources names the next step", () => {
+  expect(doctor).toContain("Could not run preflight checks —");
+  expect(doctor).toContain("Press Run checks to try again");
+  expect(resources).toContain("No running machines to sample. Start a machine, then Refresh samples.");
+  expect(artifacts).toContain("Close and reopen to try again");
+});
+
+test("discarding profile edits asks first, on switch and on close", () => {
+  expect(app).toContain('confirm("Discard unsaved profile edits and load this profile?")');
+  expect(app).toContain('confirm("Discard unsaved profile edits?")');
+  expect(app).toContain("return dirty;");
+});

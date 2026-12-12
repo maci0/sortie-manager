@@ -77,7 +77,7 @@ export function openArtifacts(id: string): void {
         status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"}.`;
       }
     } catch (e) {
-      if (!closed.signal.aborted) status.textContent = e instanceof Error ? e.message : "Artifact request failed.";
+      if (!closed.signal.aborted) status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts — ${e instanceof Error ? e.message : "Artifact request failed."} Close and reopen to try again.`;
     } finally {
       busy = false;
       if (!closed.signal.aborted) controls();

@@ -44,6 +44,9 @@ export function mountNomad(
   const task = $<HTMLSelectElement>("nomad-task");
   const stream = $<HTMLSelectElement>("nomad-stream");
   const readLog = $<HTMLButtonElement>("nomad-read-log");
+  const runBtn = $<HTMLButtonElement>("nomad-run");
+  const stopBtn = $<HTMLButtonElement>("nomad-stop");
+  const refreshBtn = $<HTMLButtonElement>("nomad-refresh");
   fillSelect(select, jobs.map(j => [j, j]));
   let busy = false;
   let logRequest = 0;
@@ -67,13 +70,16 @@ export function mountNomad(
       if (request === logRequest && dialog.open) logText.textContent =
         (r.text || "No complete log output available.") + (r.truncated ? "\n[Output truncated]" : "");
     } catch (e) {
-      if (request === logRequest && dialog.open) logText.textContent = errMessage(e);
+      if (request === logRequest && dialog.open) logText.textContent = `Could not read this allocation log — ${errMessage(e)}. Try again, or pick another allocation.`;
     }
   };
   task.onchange = stream.onchange = () => { logRequest++; logText.textContent = ""; };
   async function update(action?: "run" | "stop") {
     if (busy || !dialog.open) return;
-    busy = select.disabled = true;
+    // Busy disables the other actions too: a queued refresh/submit during a slow round-trip
+    // read as silence, and a second submit stacked a second confirm over the first.
+    busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
+    if (!action) status.textContent = "Loading Nomad jobs…";
     const job = select.value;
     try {
       if (action) {
@@ -95,6 +101,7 @@ export function mountNomad(
       type Scheduling = { reason: string; failures: { group: string; exhausted: number | null; constraints: Count[]; resources: Count[] }[] };
       const r = await api<{ allocations: Row[]; total: number; scheduling: Scheduling | null }>(`nomad?job=${encodeURIComponent(job)}`);
       if (!dialog.open) return;
+      if (!action) status.textContent = "";
       rows.textContent = [
         r.scheduling?.reason || (r.scheduling ? "" : "Scheduling details unavailable"),
         ...(r.scheduling?.failures ?? []).map(f => [
@@ -115,10 +122,11 @@ export function mountNomad(
       if (previous && previous !== task.value) { logRequest++; logText.textContent = ""; }
       readLog.disabled = logs.hidden = !choices.length;
     } catch (e) {
-      rows.textContent = errMessage(e);
+      if (dialog.open) status.textContent = `Could not load Nomad jobs — ${errMessage(e)}. Press Refresh to try again.`;
+      rows.textContent = "";
       resetLog();
       logs.hidden = true;
-    } finally { busy = select.disabled = false; }
+    } finally { busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false; }
   }
   const open = () => {
     dialog.showModal();

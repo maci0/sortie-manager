@@ -136,7 +136,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
       const time = (at: number) => new Date(at).toLocaleString();
       status.textContent = points.length
         ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0–${max.toPrecision(3)}`
-        : choices.length ? "No readings for the selected sessions, metric and range." : "No sessions have recorded telemetry.";
+        : choices.length ? "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh." : "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh.";
       summary.replaceChildren(...ids.map((id, i) => {
         const values = points.filter((point) => point.id === id).map(({ value }) => defined(value));
         const mean = values.reduce((avg, value, index) => avg + (value - avg) / (index + 1), 0);
@@ -156,7 +156,14 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
         row.prepend(key);
       }
     } catch (error) {
-      if (generation === revision) status.textContent = error instanceof Error ? error.message : String(error);
+      if (generation !== revision) return;
+      // A failed load keeps no stale chart: the graph, summary and alerts still described the
+      // previous selections, so the next action after a failure read the wrong series as current.
+      status.textContent = `Could not load history — ${error instanceof Error ? error.message : String(error)}. Press Refresh to try again.`;
+      summary.replaceChildren();
+      events.replaceChildren();
+      graph.hidden = true;
+      paint = undefined;
     }
   }
 

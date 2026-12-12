@@ -1939,6 +1939,7 @@ function syncProfileUnsaved() {
   const script = (form.elements.namedItem("script") as HTMLTextAreaElement).value;
   const dirty = profileLoaded ? name !== profileLoaded.name || script !== profileLoaded.script : script !== "#!/usr/bin/env bash\nset -euo pipefail\n";
   row.hidden = !dirty;
+  return dirty;
 }
 
 async function openProfiles(keepEdit = false) {
@@ -1967,6 +1968,8 @@ async function openProfiles(keepEdit = false) {
           const b = el("button", { type: "button" }, c.name);
           if (keepEdit && nameEl.value.normalize("NFC") === c.name.normalize("NFC")) b.setAttribute("aria-current", "true");
           b.addEventListener("click", () => {
+            // Loading another profile replaces the editor; unsaved edits are lost silently otherwise.
+            if (syncProfileUnsaved() && !confirm("Discard unsaved profile edits and load this profile?")) return;
             profileLoaded = { name: c.name, script: c.script };
             nameEl.value = c.name;
             scriptEl.value = c.script;
@@ -2298,7 +2301,16 @@ async function boot() {
   $("launch-close").addEventListener("click", () => { storeLaunchDraft(); $<HTMLDialogElement>("launch").close(); });
   // Escape closes a native dialog without the click handler: keep the same draft either way out.
   $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
-  $("profiles-close").addEventListener("click", () => $<HTMLDialogElement>("profiles").close());
+  $("profiles-close").addEventListener("click", () => {
+    if (syncProfileUnsaved() && !confirm("Discard unsaved profile edits?")) return;
+    $<HTMLDialogElement>("profiles").close();
+  });
+  // Escape is the same door out: cancel the close while edits are unsaved.
+  $<HTMLDialogElement>("profiles").addEventListener("cancel", (e) => {
+    if (!syncProfileUnsaved()) return;
+    if (confirm("Discard unsaved profile edits?")) $<HTMLDialogElement>("profiles").close();
+    else e.preventDefault();
+  });
   $("doctor-close-top").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
   bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");
   bindDialogKey($<HTMLDialogElement>("profiles"), "profile-save");

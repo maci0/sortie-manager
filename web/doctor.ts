@@ -38,8 +38,8 @@ export async function runDoctor(
     );
   } catch (e) {
     announce.textContent = "";
-    announce.textContent = errMessage(e);
-    list.replaceChildren(el("li", { className: "status-line bad" }, errMessage(e)));
+    announce.textContent = `Could not run preflight checks — ${errMessage(e)}. Press Run checks to try again.`;
+    list.replaceChildren(el("li", { className: "status-line bad" }, `Could not run preflight checks — ${errMessage(e)}. Press Run checks to try again.`));
   } finally {
     doctorRunning = false;
     runBtn.disabled = false;

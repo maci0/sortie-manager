@@ -182,7 +182,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     rows = fleet().map((i) => ({ ...i, ...empty }));
     const targets = rows.filter((row) => row.machine === "running");
     let next = 0, finished = 0;
-    const report = () => { status.textContent = targets.length ? `Resource probes finished: ${finished} of ${targets.length}` : "No running machines to sample"; };
+    const report = () => { status.textContent = targets.length ? `Resource probes finished: ${finished} of ${targets.length}` : "No running machines to sample. Start a machine, then Refresh samples."; };
     report();
     render();
     await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
