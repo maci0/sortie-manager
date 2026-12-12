@@ -17,6 +17,15 @@ test("structured log search caps storage and results and combines case-insensiti
   expect(latest).toHaveLength(100);
   expect(latest[0]?.rid).toBe("1024");
   expect(logQuery(new URLSearchParams("level=WRONG"))).toBeNull();
+  // rid is an exact-match filter over request ids (requestId admits [A-Za-z0-9._-]{1,64}):
+  // a malformed rid must reject the whole query (400), never silently match nothing/then all rows.
+  expect(logQuery(new URLSearchParams("rid=a/b"))).toBeNull();
+  expect(logQuery(new URLSearchParams("rid=has spaces"))).toBeNull();
+  expect(logQuery(new URLSearchParams(`rid=${"a".repeat(65)}`))).toBeNull();
+  expect(logQuery(new URLSearchParams("rid="))).toEqual({ q: "", level: "", rid: "" });
+  expect(logQuery(new URLSearchParams("rid=abc-123_OK."))).toEqual({ q: "", level: "", rid: "abc-123_OK." });
+  expect(logQuery(new URLSearchParams("level=INFO"))).toBeNull();
+  expect(logQuery(new URLSearchParams("level=info"))).toEqual({ q: "", level: "info", rid: "" });
 });
 
 test("the log ring never serves a stack field to the page", () => {

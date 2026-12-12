@@ -42,7 +42,10 @@ test("breakdown folds NFC/NFD spellings of one key into one group", () => {
   ]);
 });
 
-test("distro marks carry no foreign brand colour", () => {
+test("distro marks carry no foreign brand colour (behaviour-pinned in distro.test.ts)", () => {
+  // distro.test.ts runs distroIcon with a fake document and asserts every mark's
+  // fill is var(--dim) on the path element itself; this source check stays only
+  // as a cheap brand-hex tripwire for values outside the path (e.g. a data: URI).
   const src = readFileSync("web/distro.ts", "utf8");
   expect(src).not.toMatch(/hex:/);
   expect(src).toContain("var(--dim)");

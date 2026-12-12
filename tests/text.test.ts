@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
 
@@ -144,4 +145,16 @@ test("tail cuts never start with a lone low surrogate or a bare combining mark",
   expect(tailChars(splitPair, 500)).toBe("y".repeat(499));
   const bareMark = `xe\u0301${"z".repeat(499)}`; // a raw slice(-500) starts with U+0301
   expect(tailChars(bareMark, 500)).toBe("z".repeat(499));
+});
+
+test("defined passes values through untouched (including falsy non-null) and names missing ones", () => {
+  // defined() guards every map/array lookup in src/ and web/; a version that
+  // treated falsy values as missing would throw on 0, "" and false entries.
+  expect(defined(0)).toBe(0);
+  expect(defined("")).toBe("");
+  expect(defined(false)).toBe(false);
+  const obj = { a: 1 };
+  expect(defined(obj)).toBe(obj);
+  expect(() => defined(null)).toThrow("Expected a value");
+  expect(() => defined(undefined)).toThrow("Expected a value");
 });

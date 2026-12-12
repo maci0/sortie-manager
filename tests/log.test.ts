@@ -1,6 +1,7 @@
+import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "../src/log.ts";
-import { currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
+import { currentLogCapture, currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
 import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
@@ -410,6 +411,34 @@ test("enterRequest binds rid and registry for the handler's async lane", async (
     enterRequest("y", null);
     expect(currentRequestId()).toBe("y");
   });
+});
+
+test("enterRequest's captureLog feeds logLine to the log ring, and runInRequest carries none", async () => {
+  const reg = new Registry();
+  const captured: Array<Record<string, unknown>> = [];
+  const sink: string[] = [];
+  expect(currentLogCapture()).toBeUndefined();
+  await (async () => {
+    enterRequest("rid-ring-1", reg, (entry) => captured.push({ ...entry }));
+    expect(currentLogCapture()).toBeDefined();
+    logLine("warn", "probe failed", { rid: "rid-ring-1" }, (l) => sink.push(l));
+    await new Promise((r) => setTimeout(r, 1));
+    logLine("info", "still bound", {}, (l) => sink.push(l));
+  })();
+  // The /api/logs pivot: the same entry reaches both stderr and the ring. Dropping
+  // the captureLog bind (or the currentLogCapture call in logLine) silently breaks it.
+  expect(captured).toHaveLength(2);
+  expect(captured[0]).toMatchObject({ level: "warn", msg: "probe failed", rid: "rid-ring-1" });
+  expect(captured[1]).toMatchObject({ level: "info", msg: "still bound" });
+  expect(sink).toHaveLength(2);
+  expect(JSON.parse(defined(sink[0])).msg).toBe("probe failed");
+  // runInRequest binds no capture: nested request work never double-appends to the ring.
+  await runInRequest("rid-ring-2", reg, async () => {
+    expect(currentLogCapture()).toBeUndefined();
+    logLine("info", "uncaptured", {}, () => {});
+  });
+  expect(captured).toHaveLength(2);
+  enterRequest("", null);
 });
 
 test("withRequestId stamps the header on the same response and overwrites a stale one", () => {
