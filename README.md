@@ -97,11 +97,11 @@ Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH h
 
 ## Develop
 
-Install make and Bun 1.4.5, then `make install`. Tests also need `python3` on `PATH` (without it the desktop-fallback and JSON-depth suites fail naming the missing tool; every remaining premise skip — no `/proc`, root, missing `setsid`/`perl` — prints a `SKIP …` line to stderr saying what did not run and why). The Chromium suite (`make test-browser`, not part of `make verify`) additionally needs `uv` and a Chromium executable — see [docs/browser-e2e.md](docs/browser-e2e.md). Tests use a fake Sortie executable. The frozen lockfile pins Biome for TypeScript, HTML, CSS and JSON linting. Full HTML parsing is experimental. The stylesheet uses shared state and responsive selectors across components, so selector specificity order is outside this check.
+Install make and Bun 1.4.5, then `make install`. Tests also need `python3` and `curl` on `PATH` (`make check`/`test`/`verify` name both through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, and every remaining premise skip — no `/proc`, root, missing `setsid`/`perl` — prints a `SKIP …` line to stderr saying what did not run and why). The Chromium suite (`make test-browser`, not part of `make verify`) additionally needs `uv` and a Chromium executable — see [docs/browser-e2e.md](docs/browser-e2e.md). Tests use a fake Sortie executable. The frozen lockfile pins Biome for TypeScript, HTML, CSS and JSON linting. Full HTML parsing is experimental. The stylesheet uses shared state and responsive selectors across components, so selector specificity order is outside this check.
 
 ```sh
 make install       # bun install --frozen-lockfile
-make check         # tsc --noEmit, bun test, bash -n on the shell scripts
+make check         # tsc --noEmit, bun test, bun audit, bash -n and shellcheck (when installed) on the shell scripts; CI runs pinned shellcheck 0.10.0 blocking
 make verify        # make check + make validate + make sbom (everything CI runs)
 make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name (works before make install for pure suites; a no-match pattern names itself)
 make test          # all tests (needs make install first)

@@ -2,7 +2,7 @@
 
 ## Setup (clean clone)
 
-Install `make` and the exact `bun` in `.bun-version` (mise/asdf read `.tool-versions`). `make install` rejects other versions and gives installation instructions if missing. Biome comes from the frozen lockfile. Development and tests need no `sortie`. Tests use `tests/fixtures/fake-sortie` and need `python3` on `PATH` (without it the desktop-fallback and JSON-depth suites fail naming the missing tool; every remaining premise skip prints a `SKIP …` line to stderr). `make test-browser` additionally needs `uv` and a Chromium executable (see [docs/browser-e2e.md](docs/browser-e2e.md)); it is not part of `make verify`.
+Install `make` and the exact `bun` in `.bun-version` (mise/asdf read `.tool-versions`). `make install` rejects other versions and gives installation instructions if missing. Biome comes from the frozen lockfile. Development and tests need no `sortie`. Tests use `tests/fixtures/fake-sortie` and need `python3` and `curl` on `PATH` (`make check`/`test`/`verify` name both through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, and every remaining premise skip prints a `SKIP …` line to stderr). `make test-browser` additionally needs `uv` and a Chromium executable (see [docs/browser-e2e.md](docs/browser-e2e.md)); it is not part of `make verify`.
 
 ```sh
 make install     # bun install --frozen-lockfile, after the bun version check
@@ -32,7 +32,7 @@ Run the full gate before committing.
 make verify   # tests, Biome validation and SBOM (everything CI runs)
 ```
 
-At minimum, run `make check` (tsc, all tests, `bash -n` on shell scripts and `shellcheck` when installed). Without `node_modules`, `make check`/`test`/`typecheck` point to `make install` and stop; `make test-one` still runs pure suites before install. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Never silently skip a gate or weaken it to pass. CI runs the same `check`, `validate` and `sbom` with shellcheck and Biome installed on every push and pull request. Failures block merge.
+At minimum, run `make check` (tsc, all tests, `bun audit`, `bash -n` on the three shell scripts and `shellcheck` when installed; CI installs pinned shellcheck 0.10.0 and runs it blocking). Without `node_modules`, `make check`/`test`/`typecheck`/`validate`/`run`/`demo`/`test-browser`/`sbom` point to `make install` and stop; `make test-one` still runs pure suites before install. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Never silently skip a gate or weaken it to pass. CI runs `make check`, `make validate` and `make sbom` on pushes to `main` and release tags and on pull requests. Failures block merge.
 
 ## Releasing
 

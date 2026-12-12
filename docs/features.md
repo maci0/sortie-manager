@@ -25,9 +25,9 @@ Planned features use the named sortie or kernel sources without inferring missin
 - Shift-click on a fleet tick box ticks or unticks the range from the last clicked row; the Desktops card shows the ticked machines when any are ticked.
 - Desktop tab Reconnect after the stream ends.
 - TCP retransmits per second from `/proc/net/snmp` (`RetransSegs`).
-- Threshold toasts for the watched machine: a filesystem at 90% or more, memory pressure at 10% or more, a new OOM kill; each once until it clears.
+- Threshold toasts for the watched machine: a filesystem at 90% or more, memory pressure at 10% or more, a new OOM kill; each once until it clears. OOM kills also appear as a readout and in the health state, not as markers on the memory chart.
 - Clone: machine action that prefills the launch form (checkout, backend, host, profile).
-- Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/vmstat` (OOM kills), `/proc/net/dev` (throughput, errors and drops), `/proc/diskstats` (throughput, busy time), `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `/proc/<pid>/stat` (busiest processes, CPU as the tick delta between two reads), `/proc/sys/kernel/*`, `/proc/cpuinfo`, `/etc/os-release`. The server parses the raw files; the machine runs only `awk` and `cat` to print them, and `df`, because filesystem usage comes from `statfs(2)` and no `/proc` file reports it. `df` and the process walk run on the first two samples, then every fifth.
+- Live kernel telemetry over one `sortie ssh` stream per watched machine: `/proc/stat` (CPU, per core, context switches), `/proc/meminfo`, `/proc/vmstat` (OOM kills), `/proc/net/dev` (throughput, errors and drops), `/proc/diskstats` (throughput, busy time), `/proc/pressure/*`, `/proc/net/sockstat`, `/proc/loadavg`, `/proc/uptime`, `/proc/<pid>/stat` (busiest processes, CPU as the tick delta between two reads), `/proc/sys/kernel/*`, `/proc/cpuinfo`, `/etc/os-release`, plus GPU telemetry where present (`nvidia-smi --query-gpu`, `/sys/class/drm/*/device/gpu_busy_percent`). The server parses the raw files; the machine runs only `awk` and `cat` to print them, and `df`, because filesystem usage comes from `statfs(2)` and no `/proc` file reports it. `df` and the process walk run on samples 0 and 1, then every fifth sample count (`n % 5 == 0`: samples 5, 10, 15, ...).
 - Terminal tabs: attach, logs, shell, launch, component update.
 - Launch form over `sortie run --detach` (0.17 on) or `sortie up --detach` (0.15, 0.16), whichever `sortie schema` lists; profile arguments are entered one per line (each trimmed, blank lines dropped); custom profile scripts with an editor.
 - Launch presets: the whole launch form saved under a name in this browser's localStorage; corrupt or wrong-shaped data yields no presets (`web/presets.ts`).
@@ -42,13 +42,11 @@ Planned features use the named sortie or kernel sources without inferring missin
 ### Telemetry
 
 - Fleet-wide overview: one stream per running machine at a slower interval, so the topology colours every node by load, not just the selected one.
-- Beyond the 150-sample window, retain each session's samples in `bun:sqlite` for the full run, with CSV export.
+- Beyond the 150-sample window, retain each session's samples in `bun:sqlite` for the full run, with CSV export. Built as an opt-in history database (`SORTIE_MANAGER_HISTORY`, [metric history](metric-history.md), seven days retained per session); CSV export remains unbuilt.
 - Per-process detail from `/proc/<pid>/status`, `io` and `fd` counts.
 - cgroup v2 view (`/sys/fs/cgroup/*/cpu.stat`, `memory.current`, `io.stat`) for docker `--image` runs.
 - Network detail: tailcat relay latency (a timed `sortie ssh ID true`).
-- GPU telemetry where present (`nvidia-smi --query-gpu`, `/sys/class/drm/*/device/gpu_busy_percent`).
-- OOM-kill markers on the memory chart (`/proc/vmstat` `oom_kill`).
-- A notification when a run exits (its `exit-code`), and browser notifications (not only toasts) for the disk, memory pressure and OOM thresholds.
+- A notification when a run exits (its `exit-code`). Browser notifications for fleet changes are built (Notify, above); threshold crossings still toast only.
 
 ### Fleet and topology
 
