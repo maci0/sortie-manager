@@ -1,7 +1,9 @@
 import { defined } from "../defined.ts";
 /**
  * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
- * builds and hand edits as untrusted. Invalid JSON or shape yields no presets.
+ * builds and hand edits as untrusted. Invalid JSON or shape yields no presets here; the
+ * entry (`storedPresets` in `app.ts`) treats a non-empty stored value that parses empty
+ * as unreadable and refuses writes over it.
  */
 
 export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profile", "envFile", "image", "message", "args"] as const;

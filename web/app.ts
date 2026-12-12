@@ -76,7 +76,7 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
 
 const serverClock = new ServerClock();
 
-/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. Bound from the server's own probe bound (SSH_PROBE_TIMEOUT_MS 60 s): an api() call never legitimately outlives two probes. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
+/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. Two server probe bounds (SSH_PROBE_TIMEOUT_MS 60 s each): an api() call never legitimately outlives two probes. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
 const API_TIMEOUT_MS = 120_000;
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = new AbortController();

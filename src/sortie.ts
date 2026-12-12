@@ -254,8 +254,8 @@ function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
 
 /**
  * Reads the launch command and the profile and backend lists from `sortie schema`, so a new sortie
- * profile shows up here unchanged. `run` takes its profile as a positional with no enum; `doctor
- * --profile` lists the same profiles.
+ * profile shows up here unchanged. On the `run` form the profile is a positional with no enum, so
+ * profiles come from `doctor --profile`; on the `up` form both lists come from that command.
  */
 export function parseSchema(doc: unknown): Schema {
   // Narrow once at the boundary: a non-object document or a non-array `commands` is a malformed
