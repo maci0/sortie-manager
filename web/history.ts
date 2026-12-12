@@ -133,7 +133,9 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
       // overflow to Infinity): they read as missing, never "Infinity".
       const points = result.points.filter(({ value }) => value !== null && Number.isFinite(value));
       const max = Math.max(1, ...points.map(({ value }) => value ?? 0));
-      const time = (at: number) => new Date(at).toLocaleString();
+      // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST),
+      // as `localTime` in app.ts already does; a bare `toLocaleString()` renders both instants alike.
+      const time = (at: number) => new Date(at).toLocaleString(undefined, { timeZoneName: "short" });
       status.textContent = points.length
         ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0–${max.toPrecision(3)}`
         : choices.length ? "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh." : "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh.";

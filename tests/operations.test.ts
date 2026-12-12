@@ -41,7 +41,15 @@ test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma
 test("the timeline validates dates and discards events from other sessions", () => {
   const event = { id, time: "2026-12-11T12:21:15Z", action: "token=private", exit_code: null };
   expect(timelineItems({ items: [event, { ...event, id: "20261211-130000" }, { ...event, time: "yesterday" }] }, id))
-    .toEqual([{ time: event.time, action: "token=[redacted]", exit_code: null }]);
+    .toEqual([{ time: "2026-12-11T12:21:15.000Z", action: "token=[redacted]", exit_code: null }]);
+  // An offset stamp canonicalizes to UTC: two instants in the fall-back repeated
+  // hour (01:30 EDT -04:00 and 01:30 EST -05:00) must not round-trip to one string.
+  const repeated = [
+    { id, time: "2026-11-01T01:30:00-04:00", action: "a", exit_code: null },
+    { id, time: "2026-11-01T01:30:00-05:00", action: "b", exit_code: null },
+  ];
+  expect(timelineItems({ items: repeated }, id)?.map((e) => e.time))
+    .toEqual(["2026-11-01T05:30:00.000Z", "2026-11-01T06:30:00.000Z"]);
 });
 
 test("the cockpit can pivot from a fixture timeline read to its request log", async () => {
@@ -58,8 +66,8 @@ test("the cockpit can pivot from a fixture timeline read to its request log", as
     });
     expect(timeline.status).toBe(200);
     expect(await timeline.json()).toEqual({ items: [
-      { time: "2026-12-11T12:21:15Z", action: "started", exit_code: null },
-      { time: "2026-12-11T12:22:45Z", action: "exited", exit_code: 7 },
+      { time: "2026-12-11T12:21:15.000Z", action: "started", exit_code: null },
+      { time: "2026-12-11T12:22:45.000Z", action: "exited", exit_code: 7 },
     ] });
     expect((await fetch(`${base}/api/logs`)).status).toBe(401);
     const logs = await fetch(`${base}/api/logs?rid=history-fixture&level=info&q=timeline`, { headers: { cookie } });

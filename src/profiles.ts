@@ -193,7 +193,13 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
   // one) stays recoverable until the operator removes `.trash`. The destination is
   // unique per call and falls back to a hard remove only if the move itself fails.
   const trash = join(dir, TRASH_DIR);
-  const stamp = now().toString(36);
+  // Zero-pad the epoch-ms stamp so lexicographic name order is chronological order:
+  // bare `toString(36)` varies in length (epoch 0 is "0"), and the recovery doc's
+  // "rename the newest back" plus the 32-copy prune both rely on name order. A
+  // non-finite or negative reading (stepped wall clock) names no instant; fall
+  // back to 0 so the copy still lands and prunes first rather than last.
+  const at = now();
+  const stamp = (Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0).toString(36).padStart(11, "0");
   const dest = join(trash, `${name}.${stamp}${EXT}`);
   try {
     await mkdir(trash, { recursive: true, mode: 0o700 });

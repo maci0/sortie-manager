@@ -64,7 +64,9 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   const median = (defined(ages[mid]) + defined(ages[count - 1 - mid])) / 2;
   const latest = defined(ages[count - 1]);
   const span = Math.max(60, defined(ages[0]) - latest);
-  const label = (age: number) => new Date(now - age * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST);
+  // without it two instants an hour apart label identically on the axis that night.
+  const label = (age: number) => new Date(now - age * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
   const detail = caption(`Median age ${duration(median)} · ${count} starts${count === items.length ? "" : ` · ${items.length - count} undated`}`);
   const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img",
     "aria-label": `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}.` });

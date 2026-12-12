@@ -367,9 +367,10 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 		});
 		expect(got.length, `${where} model count`).toBe(keptModel.length);
 		got.forEach((e, k) => {
-			expect(e.time, `${where} time`).toBe(
-				(keptModel[k] as { time: string }).time,
-			);
+			// Timeline stamps canonicalize to UTC (see src/timeline.ts): the kept
+			// instant, not the remote spelling, is what the browser renders.
+			const keptAt = parseInstantMs((keptModel[k] as { time: string }).time);
+			if (keptAt !== null) expect(e.time, `${where} time`).toBe(new Date(keptAt).toISOString());
 			expect(e.exit_code, `${where} exit`).toBe(
 				(keptModel[k] as { exit_code: number | null }).exit_code,
 			);
