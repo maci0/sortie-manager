@@ -853,7 +853,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // pick them out of the built graph by the markup they render ("#map-view" for
         // lanes, the "Needs attention" dashboard card for insights); a missing or
         // renamed chunk simply skips its hint.
-        const decoder = new TextDecoder("utf-8");
+        const decoder = new TextDecoder("utf-8"); // explicit like `spawn.ts`: built assets are UTF-8 by construction
         const entryText = decoder.decode(defined(built.assets.get(entryChunk)));
         const lazyTexts = new Map<string, string>();
         for (const lazy of new Set([...entryText.matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))) {

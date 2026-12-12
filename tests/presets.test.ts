@@ -76,14 +76,25 @@ test("NFC and NFD spellings of one name are one preset", () => {
   expect(parsePresets(JSON.stringify([{ name: nfc, form }, { name: nfd, form }]))).toEqual([]);
 });
 
-test("preset name length counts code points, not UTF-16 units", () => {
+test("preset name length counts graphemes, not UTF-16 units or code points", () => {
   expect(validName("\u{1f600}".repeat(64))).toBe(true);
   expect(validName("\u{1f600}".repeat(65))).toBe(false);
+  // A flag pair (2 code points), a ZWJ emoji sequence (5) and a combining sequence
+  // are each one character a user can see: 64 of them fit, 13 families are 13.
+  const flag = "\u{1F1FA}\u{1F1F8}";
+  const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}";
+  expect(validName(flag.repeat(64))).toBe(true);
+  expect(validName(flag.repeat(65))).toBe(false);
+  expect(validName(family.repeat(13))).toBe(true);
+  expect(validName(family.repeat(64))).toBe(true);
+  expect(validName(family.repeat(65))).toBe(false);
+  expect(validName("e\u0301".repeat(64))).toBe(true);
+  expect(validName("e\u0301".repeat(65))).toBe(false);
 });
 
-test("the preset-name input carries no maxlength: it counts UTF-16 units, validName counts code points", () => {
+test("the preset-name input carries no maxlength: it counts UTF-16 units, validName counts graphemes", () => {
   // maxlength=64 would stop a typist at 32 astral characters (64 UTF-16 units) though
-  // validName accepts 64 code points; savePreset's validation is the one authority.
+  // validName accepts 64 graphemes; savePreset's validation is the one authority.
   const html = readFileSync(join(import.meta.dir, "..", "web", "index.html"), "utf8");
   const input = html.split("\n").find((l) => l.includes('id="preset-name"')) ?? "";
   expect(input).toContain("<input");

@@ -311,11 +311,16 @@ test("empty results, a busy single-machine action, and the Nomad submit name the
   expect(nomad).not.toContain('id="nomad-run">Submit<');
 });
 
-test("lane titles capitalize the first code point and Nomad id prefixes count code points", () => {
+test("lane titles capitalize the first code point and Nomad id prefixes take whole graphemes", () => {
   const lanes = readFileSync("web/lanes.ts", "utf8");
   expect(lanes).toContain("String.fromCodePoint(defined(name.codePointAt(0)))");
   expect(lanes).not.toContain("name.charAt(0)");
   expect(nomad).toContain("const head8");
+  // head8 takes whole graphemes: a code-point cut shows half a flag or a lone
+  // ZWJ-sequence person, a UTF-16 cut can lone-surrogate; the code-point cut
+  // survives only as the no-segmenter fallback.
+  expect(nomad).toContain('granularity: "grapheme"');
+  expect(nomad).toContain("if (!graphemeSegmenter) return");
   expect(app).toContain("meta?.profiles.some");
 });
 

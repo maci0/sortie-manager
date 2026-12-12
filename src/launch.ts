@@ -16,14 +16,30 @@ const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/; // sortie's provider name rul
 const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
 export class LaunchError extends Error {}
 
+/** Grapheme segmenter for the field length: one instance for the process's life,
+ * not one per field (the `src/text.ts` pattern). */
+const graphemes: Intl.Segmenter | null = (() => {
+  try {
+    return new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  } catch {
+    return null; // older runtime: the length gate counts code points, the stricter fallback
+  }
+})();
+
 function text(name: string, v: unknown, allowEmpty = false): string | undefined {
   if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;
   if (typeof v !== "string") throw new LaunchError(`${name} must be text`);
-  // Code points, not UTF-16 units: an astral character is one character, counted once.
+  // Graphemes, not UTF-16 units or code points: an astral character, a flag pair,
+  // a ZWJ sequence and a combining sequence are each one character. The cheap
+  // UTF-16 length gate keeps the segmenter off short fields; it can only skip
+  // the exact count when units exceed the limit, never admit past it.
   if (v.length > MAX_FIELD) {
     let count = 0;
-    for (const _ch of v) {
-      if (++count > MAX_FIELD) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
+    const over = (): boolean => ++count > MAX_FIELD;
+    if (graphemes) {
+      for (const _segment of graphemes.segment(v)) if (over()) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
+    } else {
+      for (const _ch of v) if (over()) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
     }
   }
   if (hasInvisible(v)) throw new LaunchError(`${name} contains control or invisible characters`);

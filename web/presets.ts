@@ -32,9 +32,32 @@ function isPreset(v: unknown): v is Preset {
     (f.ttlSeconds === undefined || validTtl(f.ttlSeconds));
 }
 
+/** Grapheme segmenter for the name length: one instance for the page's life, not
+ * one per call (the `displayColumns` pattern in `viz/model.ts`). */
+const graphemeSegmenter: Intl.Segmenter | null = (() => {
+  try {
+    return new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  } catch {
+    return null;
+  }
+})();
+
+/** Grapheme count of `s`: what ``N characters'' in the limit means to the person
+ * typing it — a flag, a ZWJ emoji sequence, or a letter with combining marks is
+ * one character, not 2-5 code points. No segmenter (older runtime) counts code
+ * points, the stricter fallback. */
+function graphemeCount(s: string): number {
+  if (!graphemeSegmenter) return [...s].length;
+  let n = 0;
+  for (const _segment of graphemeSegmenter.segment(s)) n++;
+  return n;
+}
+
 export function validName(name: string): boolean {
-  // Length counts code points, not UTF-16 units: an astral character is one character.
-  const n = [...name.normalize("NFC")].length;
+  // Length counts graphemes of the NFC spelling, not UTF-16 units or code points:
+  // an astral character, a flag pair, a ZWJ sequence and a combining sequence are
+  // each one character a user can see and type.
+  const n = graphemeCount(name.normalize("NFC"));
   // ZWJ/ZWNJ are allowed inside a word for scripts that need them, but at either edge they
   // join nothing, render as nothing, and make visibly identical names distinct stored values:
   // `"\u200Dabc"` and `"abc"` would coexist. Trimming cannot catch them (not whitespace).

@@ -96,7 +96,7 @@ test("fuzz: validName agrees with save/delete on every generated name", () => {
     const valid = validName(name);
     if (valid) {
       expect(name.trim(), `${where} no surrounding space`).toBe(name);
-      expect([...name.normalize("NFC")].length, `${where} code-point length in range`).toBeLessThanOrEqual(64);
+      expect([...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name.normalize("NFC"))].length, `${where} grapheme length in range`).toBeLessThanOrEqual(64);
       // Pair: what validName accepts, the store keeps and delete removes — by
       // the typed name and by any spelling of it (lookup folds to NFC).
       const saved = savePreset([], name, EMPTY_FORM);

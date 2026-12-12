@@ -70,9 +70,12 @@ test("run takes a profile file as the PROFILE positional", () => {
   expect(argv).toEqual(["run", "--backend=provider", "--provider=box-1", "--provider-opt=size=s", "--image=alpine", import.meta.path, "-o", "json"]);
 });
 
-test("field length counts code points, not UTF-16 units", () => {
-  const message = "\u{1f600}".repeat(4096); // 8192 UTF-16 units, 4096 characters
-  expect(launchArgv({ dir, message }, schema).argv).toContain(`--message=${message}`);
+test("field length counts graphemes: a ZWJ sequence is one character", () => {
+  const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}";
+  expect(launchArgv({ dir, message: family.repeat(4096) }, schema).argv).toContain(`--message=${family.repeat(4096)}`);
+  expect(() => launchArgv({ dir, message: family.repeat(4097) }, schema)).toThrow("longer than 4096 characters");
+  const grinning = "\u{1f600}".repeat(4096); // 8192 UTF-16 units, 4096 characters
+  expect(launchArgv({ dir, message: grinning }, schema).argv).toContain(`--message=${grinning}`);
   expect(() => launchArgv({ dir, message: "\u{1f600}".repeat(4097) }, schema)).toThrow("longer than 4096 characters");
 });
 

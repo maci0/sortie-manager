@@ -1,8 +1,28 @@
 import { showDialogRestoringFocus } from "./dom.ts";
 
-/** First 8 code points: `slice(0, 8)` counts UTF-16 units and can cut an astral
- * character in half, leaving a lone surrogate in the display. */
-const head8 = (s: string): string => [...s].slice(0, 8).join("");
+/** First 8 graphemes: `slice(0, 8)` counts UTF-16 units and can cut an astral
+ * character in half, leaving a lone surrogate in the display; counting code
+ * points still splits a flag pair, a ZWJ emoji sequence, or a base letter from
+ * its combining marks, showing half a character. One segmenter for the page's
+ * life, like `displayColumns` in `viz/model.ts`; no segmenter (older runtime)
+ * falls back to code points, which at least never lone-surrogates. */
+const graphemeSegmenter: Intl.Segmenter | null = (() => {
+  try {
+    return new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  } catch {
+    return null;
+  }
+})();
+const head8 = (s: string): string => {
+  if (!graphemeSegmenter) return [...s].slice(0, 8).join("");
+  let out = "";
+  let taken = 0;
+  for (const { segment } of graphemeSegmenter.segment(s)) {
+    if (taken++ >= 8) break;
+    out += segment;
+  }
+  return out;
+};
 
 const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
   <form method="dialog">
