@@ -72,7 +72,20 @@ test("machine admission serializes counts, holds reservations and fails closed",
   for (const count of [0, -100, 0.5, 1.5, NaN]) {
     expect(await budget.reserve(count, 2, async () => 2)).toMatchObject({ status: 429 });
   }
-  expect(await budget.reserve(1, 2, async () => 1)).toHaveProperty("release");
+  const claimed = await budget.reserve(1, 2, async () => 1);
+  expect(claimed).toHaveProperty("release");
+  if ("release" in claimed) claimed.release();
+  // A non-count current fails closed like a null read: a negative or NaN count would otherwise
+  // pass `current + reserved + count > max` at a full store and admit past the cap.
+  for (const current of [-1, 0.5, NaN, Infinity, 2 ** 53] as const) {
+    expect(await budget.reserve(1, 2, async () => current)).toMatchObject({ status: 503 });
+  }
+  // The probe's declared type admits only `number | null`; one that resolves `undefined`
+  // (a coercing probe) is a non-count too, never headroom.
+  expect(await budget.reserve(1, 2, async () => undefined as unknown as number)).toMatchObject({ status: 503 });
+  const after = await budget.reserve(1, 2, async () => 1);
+  expect(after).toHaveProperty("release");
+  if ("release" in after) after.release();
 });
 
 test("REST tags launches with TTL and enforces one machine budget across both launch routes", async () => {

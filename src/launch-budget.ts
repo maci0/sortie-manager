@@ -32,7 +32,11 @@ export class LocalLaunchBudget {
         logLine("warn", "launch budget count failed", { ...ridField(), ...errFields(e) });
         return null;
       });
-      if (current === null) return { status: 503, message: "Cannot read the local sortie session count. Launch blocked by the machine budget." };
+      // A non-count current (negative, fractional, NaN/Infinity, or past safe-integer range,
+      // from a probe that coerced one) must fail closed like a null read: `current + reserved +
+      // count > max` alone admits it — a negative or NaN current makes the sum pass at a full
+      // store, understating saved sessions the budget exists to count.
+      if (current === null || !Number.isSafeInteger(current) || current < 0) return { status: 503, message: "Cannot read the local sortie session count. Launch blocked by the machine budget." };
       if (current + reserved + count > max) return full;
       this.reserved += count;
       let released = false;
