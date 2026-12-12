@@ -188,6 +188,31 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
   }
 });
 
+test("OTLP spans past the resource/scope caps count dropped, like spans past the span cap", () => {
+  // THREAT_MODEL T5: the walk is capped at 64 resources / 64 scopes / 1,024 spans and
+  // over-cap spans count dropped. Spans are the counted unit: a skipped resource or
+  // scope drops every span it carries, not one per container.
+  const spanAt = (i: number) => ({ name: "invoke_agent microagent", traceId: trace, spanId: (i + 1).toString(16).padStart(16, "0") });
+  const resourceWith = (spans: unknown[]) => ({
+    resource: { attributes: [{ key: "sortie.session.id", value: { stringValue: session } }] },
+    scopeSpans: [{ scope: { name: "microagent" }, spans }],
+  });
+  const resources = new AgentTraces();
+  expect(resources.ingest({ resourceSpans: Array.from({ length: 70 }, (_, i) => resourceWith([spanAt(i)])) }, 0)).toBe(true);
+  expect(resources.accepted).toBe(64);
+  expect(resources.dropped).toBe(6);
+  const scopes = new AgentTraces();
+  const manyScopes = {
+    resourceSpans: [{
+      resource: { attributes: [{ key: "sortie.session.id", value: { stringValue: session } }] },
+      scopeSpans: Array.from({ length: 70 }, (_, i) => ({ scope: { name: "microagent" }, spans: [spanAt(i), spanAt(100 + i)] })),
+    }],
+  };
+  expect(scopes.ingest(manyScopes, 0)).toBe(true);
+  expect(scopes.accepted).toBe(128);
+  expect(scopes.dropped).toBe(12);
+});
+
 test("OTLP ingest caps the per-request walk: excess spans count dropped, not accepted", () => {
   const traces = new AgentTraces();
   const spans = Array.from({ length: 1500 }, (_, i) => ({

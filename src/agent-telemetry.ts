@@ -47,12 +47,25 @@ export class AgentTraces {
     const resources = field(payload, "resourceSpans");
     if (!Array.isArray(resources)) return false;
     let examined = 0;
+    // Spans in a resource or scope past its walk cap are never examined, but they are
+    // still dropped spans: count every span a skipped container carries, or an exporter
+    // flooding containers reads accepted-only on the outcome series. Counting walks only
+    // the container arrays (spans.length, no per-span field reads), so the cap's walk
+    // bound stands; a non-array spans field carries no spans to count.
+    const unexamined = (resource: unknown): number => {
+      let n = 0;
+      for (const scope of list(field(resource, "scopeSpans"))) n += list(field(scope, "spans")).length;
+      return n;
+    };
+    for (const skipped of resources.slice(MAX_REQUEST_RESOURCES)) this.dropped += unexamined(skipped);
     for (const resource of resources.slice(0, MAX_REQUEST_RESOURCES)) {
       const attrs = list(field(field(resource, "resource"), "attributes"));
       const sessions = attrs.filter((attr) => field(attr, "key") === "sortie.session.id");
       const session = field(field(sessions[0], "value"), "stringValue");
       if (sessions.length !== 1 || typeof session !== "string" || !SESSION_ID.test(session)) continue;
-      for (const scope of list(field(resource, "scopeSpans")).slice(0, MAX_REQUEST_SCOPE_SPANS)) {
+      const scopeList = list(field(resource, "scopeSpans"));
+      for (const skipped of scopeList.slice(MAX_REQUEST_SCOPE_SPANS)) this.dropped += list(field(skipped, "spans")).length;
+      for (const scope of scopeList.slice(0, MAX_REQUEST_SCOPE_SPANS)) {
         const source = field(field(scope, "scope"), "name");
         for (const span of list(field(scope, "spans"))) {
           if (examined >= MAX_REQUEST_SPANS) { this.dropped++; continue; }

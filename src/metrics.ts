@@ -112,7 +112,7 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
       const valEnd = line.indexOf('"', valStart);
       if (valEnd < 0) return null;
       const val = line.slice(valStart, valEnd);
-      if (seen.has(key) || NEEDS_REESCAPE.test(val)) return null;
+      if (seen.has(key) || NEEDS_REESCAPE.test(val) || isCredentialLabel(key)) return null;
       seen.add(key);
       // A page carrying both `machine` and its rename target `exported_machine` would render
       // the label twice, which Prometheus rejects (voiding the scrape): fall back so the slow
@@ -167,6 +167,29 @@ type Family = { help?: string; type?: string; samples: string[]; seen?: Set<stri
 export type Page = Map<string, Family>;
 
 const escapeLabel = (v: string) => escLabel(replaceLoneSurrogates(redact(v).normalize("NFC")));
+
+// Label names that carry a credential value by definition (underscore-delimited parts, so a
+// benign enum label like gauntlet_token_type survives): the value alone shows redact() no
+// credential shape (`hunter2` reads as plain text), so a fleet page would ship it verbatim
+// unless the name+value pair is redacted together. The part list mirrors redact's own
+// credential words (plus authorization).
+const CREDENTIAL_LABEL_PART = /^(?:token|secret|password|passwd|credential|authorization|api[-_]?key)$/i;
+// gauntlet_token_type is a benign enum (output|thinking), not a credential carrier: a
+// *_type label classifies its value, so it is exempt even when a part matches above.
+const isCredentialLabel = (name: string): boolean =>
+  !/type$/i.test(name) && (CREDENTIAL_LABEL_PART.test(name) || name.split("_").some((part) => CREDENTIAL_LABEL_PART.test(part)));
+
+// escapeLabel for one own-page label: a credential-named label's value is redacted as the
+// name="value" pair redact's JSON/colon shapes recognize, keeping name and quotes.
+const escapeOwnLabel = (name: string, rawValue: string): string => {
+  const clean = replaceLoneSurrogates(unescapeLabel(rawValue)).normalize("NFC");
+  // A credential-named label carries its value as a credential by definition, whatever the
+  // value reads as: replace it whole. (Redacting the name+value pair would keep a quoted or
+  // spaced value's tail past redact's \S+ run; stripping to "[redacted]" loses nothing
+  // a credential label legitimately publishes.)
+  const value = isCredentialLabel(name) ? "[redacted]" : clean;
+  return escLabel(replaceLoneSurrogates(redact(value).normalize("NFC")));
+};
 
 /** Undo exposition escaping so a value can fold to NFC as text: normalizing the escaped form would
  * compose an escape letter with a following combining mark, changing the value. A NUL placeholder
@@ -247,7 +270,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     // one agent name in two spellings would otherwise stay two series for one identity. The
     // fold goes through unescape/escapeLabel: normalizing the still-escaped bytes would
     // compose an escape letter with a following combining mark and change the value.
-    const own = s.labels.map(([k, v]) => `${Object.hasOwn(labels, k) ? `exported_${k}` : k}="${escapeLabel(unescapeLabel(v))}"`);
+    const own = s.labels.map(([k, v]) => `${Object.hasOwn(labels, k) ? `exported_${k}` : k}="${escapeOwnLabel(k, v)}"`);
     // Renaming a clashing label can collide with one the page already carries (`machine` next
     // to `exported_machine`): the rendered label would repeat, which Prometheus rejects
     // outright, so drop the sample like a repeated series instead of voiding the fleet page.

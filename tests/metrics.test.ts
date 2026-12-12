@@ -390,6 +390,27 @@ test("non-finite, negative and zero-span rates are null, never NaN or Infinity",
   expect(counterSum('m{x="y"} 1e308\nm{x="y"} 1e308\n', "m", { x: "y" })).toBeNull();
 });
 
+test("a credential-named label leaks no value on either merge path", () => {
+  // The fleet page must not carry a credential value verbatim just because the
+  // name carrying it (`token="..."`) is the label name: redact() on the bare value
+  // alone sees no credential shape, so both paths must redact by name+value.
+  const render1 = (text: string) => {
+    const page: Page = new Map();
+    addPage(page, text, { machine: "m" });
+    return render(page);
+  };
+  for (const name of ["token", "password", "api_key", "secret", "passwd", "credential", "Authorization"]) {
+    const fast = render1(`m{${name}="hunter2-out"} 1\n`);
+    const slow = render1(`m{${name}="hunter2-out",x="a\\\\b"} 1\n`); // backslash forces the slow path
+    expect(fast, name).not.toContain("hunter2-out");
+    expect(fast, name).toContain("[redacted]");
+    expect(slow, name).not.toContain("hunter2-out");
+    expect(slow, name).toContain("[redacted]");
+  }
+  // A value that merely contains the word, under an innocent name, is not a credential.
+  expect(render1('m{note="token"} 1\n')).toContain('note="token"');
+});
+
 test("addPage and render redact credential-shaped remote text from the fleet page", () => {
   // A remote page is attacker-shaped text: its own label values, HELP text and the
   // injected repo label must not carry credential values to the fleet page verbatim.
