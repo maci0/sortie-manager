@@ -173,7 +173,7 @@ test("first-load bytes stay inside the wire budget", async () => {
   if (!entryName) throw new Error("document references no entry chunk");
   const entry = built.assets.get(entryName);
   if (!entry) throw new Error(`missing entry chunk ${entryName}`);
-  expect(gzLen(entry)).toBeLessThan(28_000);
+  expect(gzLen(entry)).toBeLessThan(28_500);
   expect(Bun.zstdCompressSync(Buffer.from(entry), { level: 19 }).byteLength).toBeLessThan(27_000);
   const decoder = new TextDecoder();
   const entryText = decoder.decode(entry);

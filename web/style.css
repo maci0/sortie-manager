@@ -71,7 +71,7 @@ textarea { font: inherit; color: inherit; }
 
 button {
   background: var(--panel-raised);
-  border: 1px solid #4a5a4f;
+  border: 1px solid var(--rule);
   border-radius: var(--radius-control);
   /* Keep buttons at least 24x24 CSS px (WCAG 2.5.8). Padding alone may fall short. */
   min-height: 1.5rem; min-width: 1.5rem;
@@ -106,7 +106,7 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
 input, select, textarea {
   width: 100%;
   background: var(--night);
-  border: 1px solid #4a5a4f;
+  border: 1px solid var(--rule);
   border-radius: var(--radius-control);
   padding: 0.3125rem 0.5rem;
 }

@@ -13,6 +13,7 @@ const dashboard = readFileSync("web/dashboard.ts", "utf8");
 const alerts = readFileSync("web/alerts.ts", "utf8");
 const term = readFileSync("web/term.ts", "utf8");
 const desktop = readFileSync("web/desktop.ts", "utf8");
+const panes = readFileSync("web/panes.ts", "utf8");
 const doctor = readFileSync("web/doctor.ts", "utf8");
 
 test("every id the page script dereferences exists in index.html (launch dialog opened)", () => {
@@ -77,7 +78,9 @@ test("rebuilt panels restore detached focus by data-focus-key", () => {
 });
 
 test("cores expose meter value/text; missing stays n/a, never zero", () => {
-  expect(app).toContain('box.setAttribute("role", "meter")');
+  expect(app).toContain('role: "meter"');
+  expect(app).toContain('"aria-valuemin": "0"');
+  expect(app).toContain('"aria-valuemax": "100"');
   expect(app).toContain('box.setAttribute("aria-valuetext", na)');
   expect(app).not.toContain(`aria-label", \`core \${i}: \${pct(c)}\``);
 });
@@ -121,6 +124,16 @@ test("doctor and profile errors re-announce and mark the field invalid", () => {
   expect(doctor).toContain('announce.textContent = "";');
   expect(app).toContain('nameEl.setAttribute("aria-invalid", "true")');
   expect(app).toContain('nameEl.setAttribute("aria-describedby", "profile-status")');
+  // Launch errors tie the status text to the field without clobbering an existing hint (WCAG 3.3.1).
+  expect(app).toContain('"aria-describedby"), "launch-status"');
+  expect(app).toContain('"launch-status"');
+});
+
+test("pane splitters expose value text and large-step keys (WCAG 4.1.2)", () => {
+  expect(panes).toContain('grip.setAttribute("aria-valuetext"');
+  expect(panes).toContain('aria-valuetext');
+  expect(panes).toContain('"PageDown"');
+  expect(panes).toContain('"PageUp"');
 });
 
 test("desktop tools enable only while connected", () => {
@@ -190,6 +203,8 @@ test("targets, disabled legibility, reflow and forced-colors rules are present",
   expect(css).toContain("button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }");
   expect(css).toContain(".tab .close { border: 1px solid var(--rule);");
   expect(css).toContain(".grid .close { border: 1px solid var(--rule);");
+  // Control borders must clear 3:1 on their surfaces (WCAG 1.4.11).
+  expect(css).not.toContain("#536378");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
   expect(css).toContain("@media (forced-colors: active)");
   expect(css).toContain(".pane:focus-within { outline: 2px solid Highlight;");

@@ -55,7 +55,9 @@ export function mountPanes(): void {
         : size > 0 ? `${clamp(size)}px minmax(0, 1fr)` : "");
       grip.setAttribute("aria-valuemin", String(min));
       grip.setAttribute("aria-valuemax", String(max()));
-      grip.setAttribute("aria-valuenow", String(clamp(Math.round(target.getBoundingClientRect()[axis]))));
+      const now = String(clamp(Math.round(target.getBoundingClientRect()[axis])));
+      grip.setAttribute("aria-valuenow", now);
+      grip.setAttribute("aria-valuetext", now);
     }
     function save() {
       try { localStorage.setItem(key, String(size)); } catch { /* Optional preference. */ }
@@ -65,13 +67,12 @@ export function mountPanes(): void {
     grip.ondblclick = reset;
     grip.onkeydown = e => {
       if (e.key === "Home") return reset();
-      const direction = e.key === (side ? "ArrowRight" : "ArrowDown") ? 1
-        : e.key === (side ? "ArrowLeft" : "ArrowUp") ? -1 : 0;
-      if (!direction) return;
+      const k = e.key;
+      const dir = k === "PageDown" || k === (side ? "ArrowRight" : "ArrowDown") ? 1 : k === "PageUp" || k === (side ? "ArrowLeft" : "ArrowUp") ? -1 : 0;
+      if (!dir) return;
       e.preventDefault();
-      size = clamp(target.getBoundingClientRect()[axis] + direction * 24);
-      layout();
-      save();
+      size = clamp(target.getBoundingClientRect()[axis] + dir * (k[0] === "P" ? 240 : 24));
+      layout(); save();
     };
     let offset = 0;
     grip.onpointerdown = e => {

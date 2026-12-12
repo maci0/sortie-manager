@@ -1346,13 +1346,9 @@ function renderMetrics(m: Metrics, counted = false) {
   $("v-disk").textContent = `read ${bytes(m.diskReadBps, "/s")}, write ${bytes(m.diskWriteBps, "/s")}`;
   $("cores").replaceChildren(
     ...m.corePct.map((c, i) => {
-      const box = el("div", { className: `core${c === null ? " missing" : ""}` });
-      box.setAttribute("role", "meter");
-      box.setAttribute("aria-label", `core ${i}`);
+      const box = el("div", { className: `core${c === null ? " missing" : ""}`, role: "meter", "aria-label": `core ${i}`, "aria-valuemin": "0", "aria-valuemax": "100" });
       if (c === null || !Number.isFinite(c)) box.setAttribute("aria-valuetext", na);
       else {
-        box.setAttribute("aria-valuemin", "0");
-        box.setAttribute("aria-valuemax", "100");
         box.setAttribute("aria-valuenow", String(Math.round(Math.min(100, Math.max(0, c)))));
         box.setAttribute("aria-valuetext", pct(c));
       }
@@ -2284,6 +2280,7 @@ async function boot() {
       const label = first.closest("label")?.textContent?.trim().split("\n")[0]?.trim() || first.id || first.name || "a field";
       setStatus("launch-status", `Check “${label}” before launching.`, "bad");
       first.setAttribute("aria-invalid", "true");
+      first.setAttribute("aria-describedby", [first.getAttribute("aria-describedby"), "launch-status"].filter(Boolean).join(" "));
       first.focus();
       return;
     }
