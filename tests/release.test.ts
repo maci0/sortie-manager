@@ -438,7 +438,10 @@ test("bun pins agree: .bun-version, packageManager, engines, .tool-versions", ()
   expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
   expect(pkg.packageManager).toBe(`bun@${pinned}`);
   expect(pkg.engines?.bun).toBe(pinned);
-  expect(read(".tool-versions").trim()).toBe(`bun ${pinned}`);
+  expect(read(".tool-versions")).toContain(`bun ${pinned}`);
+  // uv is refused unless exactly 0.13.15 by `make test-browser`, so the
+  // mise/asdf pin must carry it too or that path installs a floating uv.
+  expect(read(".tool-versions")).toContain("uv 0.13.15");
 });
 
 // Supply-chain pin beyond versions: no package may run install lifecycle
@@ -705,9 +708,9 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // The bundled-browser hint must name the pinned driver (`playwright==1.61.0`
   // in the script metadata above): an unpinned `uvx playwright` floats to the
   // latest release and installs a Chromium the pinned driver cannot launch.
-  expect(browser).toContain("uvx playwright==1.61.0 install chromium");
+  expect(browser).toContain("uvx --no-config --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   expect(browser).not.toContain("uvx playwright install chromium");
-  expect(read("docs/browser-e2e.md")).toContain("uvx playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("uvx --no-config --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.
