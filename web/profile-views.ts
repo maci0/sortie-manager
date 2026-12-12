@@ -339,6 +339,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     filters.style.maxWidth = "100%";
     filters.style.marginRight = "auto";
     filters.disabled = true;
+    filters.title = "Checking workers — paths appear here when the check finishes";
     filters.append(new Option("Checking workers", ""));
     filters.onchange = () => {
       filterWorkers();

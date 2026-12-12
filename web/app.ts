@@ -852,7 +852,7 @@ function paintDashboard({ overview, stopSampling }: typeof import("./insights.ts
   box.replaceChildren(...(shown.length ? overview(shown, {
     view: view.value, now: serverClock.now(Date.now(), performance.now()), duration, since,
     setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
-  }) : [el("p", { className: "hint" }, "No matching sessions.")]), wallCard());
+  }) : [el("p", { className: "hint" }, "No machines match the current filter, profile view or state. Clear the fleet search (/) and the state chips to see the full fleet.")]), wallCard());
 
   refocus(dashFocus, box);
 }
@@ -860,6 +860,8 @@ function paintDashboard({ overview, stopSampling }: typeof import("./insights.ts
 /** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */
 type BulkVerb = "pull" | "release" | "check" | "update";
 let bulking = false;
+/** True while a single-machine pull/release runs: a second click must not stack a second pull or release (bulk already guards). */
+let acting = false;
 let bulkCancel: AbortController | undefined;
 let bulkRetry: { verb: BulkVerb; targets: Item[] } | undefined;
 
@@ -1606,19 +1608,32 @@ async function act(what: string) {
       if (selected !== i.id) return; // confirm awaited: the machine the user confirmed on may no longer be selected
       void term("components", { mode: "update" }).then(() => refreshFleet());
       return;
-    case "pull":
-      setStatus("action-status", "pulling the machine's commits into your checkout");
+    case "pull": {
+      if (acting) { setStatus("action-status", "an action is already running on this machine; wait for it to finish", "bad"); return; }
+      acting = true;
+      const pullBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
+      pullBtns.forEach((b) => { b.setAttribute("aria-busy", "true"); b.disabled = true; });
+      setStatus("action-status", `Pulling work from ${shortName(i)}…`);
       try {
         const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${i.id}/pull`, { method: "POST" });
         if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
-        if (selected === i.id) setStatus("action-status", `Pull failed: ${errMessage(e)}`, "bad");
+        if (selected === i.id) setStatus("action-status", `Could not pull work from ${shortName(i)} — ${errMessage(e)}. Press Pull work to try again.`, "bad");
+      } finally {
+        acting = false;
+        pullBtns.forEach((b) => { b.removeAttribute("aria-busy"); b.disabled = false; });
       }
       return;
+    }
     case "release": {
+      if (acting) { setStatus("action-status", "an action is already running on this machine; wait for it to finish", "bad"); return; }
       if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) return;
       if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
-      setStatus("action-status", "releasing");
+      acting = true;
+      const actBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
+      actBtns.forEach((b) => { b.setAttribute("aria-busy", "true"); b.disabled = true; });
+      const endActing = () => { acting = false; actBtns.forEach((b) => { b.removeAttribute("aria-busy"); b.disabled = false; }); };
+      setStatus("action-status", `Releasing ${shortName(i)}…`);
       try {
         // Held across retries under this machine+payload scope: a lost response retried
         // replays server-side instead of running `rm` again (see `submitKey` below).
@@ -1628,7 +1643,8 @@ async function act(what: string) {
       } catch (e) {
         const msg = errMessage(e);
         if (!(await ask("Release failed. Force it?", `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
-          setStatus("action-status", `Release failed: ${msg}`, "bad");
+          setStatus("action-status", `Release failed: ${msg}. Press Release to try again.`, "bad");
+          endActing();
           return;
         }
         try {
@@ -1636,10 +1652,12 @@ async function act(what: string) {
           await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
           clearSubmitKey(releaseSubmits, i.id);
         } catch (e2) {
-          setStatus("action-status", `Forced release failed: ${errMessage(e2)}`, "bad");
+          setStatus("action-status", `Forced release failed: ${errMessage(e2)}. Press Release to try again.`, "bad");
+          endActing();
           return;
         }
       }
+      endActing();
       checked.delete(i.id);
       deselect();
       void refreshFleet();
@@ -1655,6 +1673,10 @@ let bootMeta: Promise<boolean> | null = null;
 async function needMeta(): Promise<boolean> {
   return bootMeta !== null && (await bootMeta) && meta !== undefined;
 }
+// A failed boot meta is terminal for dialogs (no poll refetches it and the fleet
+// count owns the Retry button), so the click that cannot open names that retry
+// instead of asking the user to try again in a moment forever.
+const META_LOAD_FAILED = "could not load the manager settings — press Retry in the header, or reload the page";
 
 function setupNomad(jobs: string[]) {
   const button = $<HTMLButtonElement>("open-nomad");
@@ -1740,7 +1762,7 @@ async function openLaunch() {
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
     console.warn("sortie-manager: invalid launch choices", e);
   }
-  if (!(await needMeta()) || !meta) { setStatus("launch-status", "Launch options did not load. Press Launch again.", "bad"); return; }
+  if (!(await needMeta()) || !meta) { setStatus("launch-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return; }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
   fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
   const form = $<HTMLFormElement>("launch-form");
@@ -2326,8 +2348,13 @@ async function boot() {
     if (invalid.length) {
       e.preventDefault();
       const first = defined(invalid[0]);
-      const label = first.closest("label")?.textContent?.trim().split("\n")[0]?.trim() || first.id || first.name || "a field";
-      setStatus("launch-status", `Check “${label}” before launching.`, "bad");
+      const label = (first.closest("label")?.textContent?.replace(/\s+/g, " ").trim().split(/\s{2,}/)[0] ?? "").trim() || first.name || first.id || "a field";
+      const why = first.validity.valueMissing ? "is required"
+        : first instanceof HTMLInputElement && first.type === "number" && first.validity.badInput ? "needs a whole number"
+        : first.validity.rangeOverflow ? `must be at most ${first instanceof HTMLInputElement ? first.max || "the maximum" : "the maximum"}`
+        : first.validity.rangeUnderflow ? `must be at least ${first instanceof HTMLInputElement ? first.min || "the minimum" : "the minimum"}`
+        : "is not valid yet";
+      setStatus("launch-status", `${label} ${why} — fix it, then launch again.`, "bad");
       first.setAttribute("aria-invalid", "true");
       first.setAttribute("aria-describedby", [first.getAttribute("aria-describedby"), "launch-status"].filter(Boolean).join(" "));
       first.focus();
@@ -2340,7 +2367,7 @@ async function boot() {
   $("profile-save").addEventListener("click", () => void guard(saveProfile(false), "profile-status"));
   $("profile-delete").addEventListener("click", () => void guard(saveProfile(true), "profile-status"));
   $("open-doctor").addEventListener("click", async () => {
-    if (!(await needMeta()) || !meta) { setStatus("action-status", "Preflight options did not load. Press Preflight again.", "bad"); return; }
+    if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Preflight options did not load. Press Preflight again.", "bad"); return; }
     fillSelect($("doctor-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, $<HTMLSelectElement>("launch-backend").value || undefined, "grok"));
     fillSelect($("doctor-profile"), meta.profiles.map((p) => [p, p]), pickOption(meta.profiles, $<HTMLSelectElement>("launch-profile").value || undefined, "gauntlet"));
     const picked = current();

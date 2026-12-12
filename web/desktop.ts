@@ -41,6 +41,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   const ended = (text: string) => {
     note.hidden = false;
     note.textContent = text;
+    if (!thumbnail) reconnect.disabled = false;
   };
   const tools: HTMLButtonElement[] = [];
   // Connection-dependent tools start disabled with a visible reason in `note`; noVNC
@@ -69,6 +70,10 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   reconnect.type = "button";
   reconnect.textContent = "Reconnect";
   reconnect.title = "Connect again after the desktop stream ended";
+  // Reconnect is only actionable once an attempt has ended; while Connecting…
+  // shows it reads as a second way to start the same connection.
+  reconnect.disabled = true;
+  const setReconnect = (on: boolean) => { reconnect.disabled = !on; };
   const refused = document.createElement("span");
   refused.className = "hint";
   refused.setAttribute("role", "alert");
@@ -108,6 +113,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     const mine = ++attempt;
     note.hidden = false;
     note.textContent = "Connecting…";
+    setReconnect(false);
     setToolsEnabled(false);
     screen.replaceChildren();
     rfb?.disconnect();
@@ -127,6 +133,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         client.addEventListener("connect", () => {
           if (mine !== attempt) return;
           note.hidden = true;
+          setReconnect(false);
           setToolsEnabled(true);
           // No focus steal: a screen-reader or keyboard user who just activated
           // Reconnect/Attach keeps the pointer at their control; the desktop is

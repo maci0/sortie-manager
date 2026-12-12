@@ -108,7 +108,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
     const generation = ++revision;
     let ids = [...sessions.selectedOptions].map((item) => item.value);
     if (ids.length > 8) {
-      status.textContent = "Select up to eight sessions.";
+      status.textContent = `Select up to eight sessions — ${ids.length} are selected. Deselect the extra ${ids.length - 8}, then Refresh.`;
       return;
     }
     status.textContent = "Loading history…";

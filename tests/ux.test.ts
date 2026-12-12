@@ -80,14 +80,15 @@ test("closing the launch dialog keeps the half-typed spec", () => {
 });
 
 test("action failures land outside the hidden machine body, so they are visible with no machine picked", () => {
-  // #action-status serves early/post-deselection failures (meta still loading,
+  // #action-status serves early/post-deselection failures (manager settings still loading,
   // a dialog that never opened, the terminal chunk): inside #machine-body[hidden]
   // those writes were invisible dead ends.
   const status = html.indexOf('id="action-status"');
   const body = html.indexOf('id="machine-body"');
   expect(status).toBeGreaterThan(-1);
   expect(body).toBeGreaterThan(status);
-  expect(app).toContain('setStatus("action-status", "Preflight options did not load. Press Preflight again.", "bad")');
+  expect(app).toContain('setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Preflight options did not load. Press Preflight again.", "bad")');
+  expect(app).toContain('setStatus("launch-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad")');
 });
 
 test("a closed telemetry socket says how to reopen even after an SSH retry", () => {
