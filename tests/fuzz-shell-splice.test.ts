@@ -79,11 +79,11 @@ function modelArgv(kind: string, id: string, mode: string | null): string[] | nu
   switch (kind) {
     case "attach": return ["attach", id];
     case "logs": return ["logs", id];
-    case "shell": return ["ssh", id, "--"];
-    case "session-shell": return ["ssh", id, "--", `cd "$HOME/.sortie/${id}" && exec "\${SHELL:-sh}" -l`];
-    case "components": return mode === "check" || mode === "update" ? ["ssh", id, componentsScript(id, mode === "check")] : null;
-    case "dmesg": return ["ssh", id, "dmesg --follow"];
-    case "show": return mode !== null && COMMIT.test(mode) ? ["ssh", id, `git --no-pager show --stat --patch --color=always ${mode}`] : null;
+    case "shell": return ["ssh", "--", id];
+    case "session-shell": return ["ssh", "--", id, `cd "$HOME/.sortie/${id}" && exec "\${SHELL:-sh}" -l`];
+    case "components": return mode === "check" || mode === "update" ? ["ssh", "--", id, componentsScript(id, mode === "check")] : null;
+    case "dmesg": return ["ssh", "--", id, "dmesg --follow"];
+    case "show": return mode !== null && COMMIT.test(mode) ? ["ssh", "--", id, `git --no-pager show --stat --patch --color=always ${mode}`] : null;
     default: return null;
   }
 }
@@ -111,7 +111,7 @@ test("fuzz: termArgv builds exactly the model argv, and no accepted argv carries
       expect(SESSION_ID.test(id), `${where} accepted id shape`).toBe(true);
       expect(got.includes(id), `${where} id element`).toBe(true);
       if (kind === "show") {
-        const tail = got[2] ?? "";
+        const tail = got[3] ?? "";
         expect(tail.endsWith(mode as string), `${where} commit spliced verbatim at tail`).toBe(true);
         expect(COMMIT.test(mode as string), `${where} commit shape`).toBe(true);
         expect(META.test((mode as string).replace(COMMIT, "")), `${where} commit residue`).toBe(false);

@@ -256,6 +256,8 @@ test("Collector and its stall bound refuse a non-count interval or stall at cons
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: 1, stallMs: bad }, "20261211-122115"), String(bad)).toThrow("stall must be a positive integer");
   }
+  expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: 1 }, "--help")).toThrow("invalid session id");
+  expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: 1 }, "bad;id")).toThrow("invalid session id");
   expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1 }, "20261211-122115")).toBeInstanceOf(Collector);
   expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1, stallMs: 250 }, "20261211-122115")).toBeInstanceOf(Collector);
 });

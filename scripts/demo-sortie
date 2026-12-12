@@ -291,6 +291,7 @@ case ${1:-} in
     printf '%s]}\n' "$out"
     ;;
   status)
+    [[ ${2:-} == -- ]] && shift
     # A missing id is usage (exit 2), not a remote miss on an empty session:
     # scripts can tell "you typed it wrong" from "no such session" (exit 1).
     [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: status requires exactly one session id (try --help)"}}' >&2; exit 2; }
@@ -298,11 +299,13 @@ case ${1:-} in
     printf '{"run":"%s","machine":"%s","machine_error":null}\n' "${states[n]}" "${states[n]}"
     ;;
   pull)
+    [[ ${2:-} == -- ]] && shift
     [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: pull requires exactly one session id (try --help)"}}' >&2; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"refs":[{"ref":"sortie/%s/review-1","subject":"review: fix retry backoff"},{"ref":"sortie/%s/review-2","subject":"review: pin rounding"}]}\n' "${ids[n]}" "${ids[n]}"
     ;;
   history)
+    [[ ${2:-} == -- ]] && shift
     # Same usage rule as status/pull above: a missing or extra id is exit 2,
     # never a remote miss on an empty/false session (exit 1).
     [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: history requires exactly one session id (try --help)"}}' >&2; exit 2; }
@@ -340,9 +343,11 @@ case ${1:-} in
     printf '{"removed":[]}\n'
     ;;
   ssh)
+    [[ ${2:-} == -- ]] && shift
+    [[ ${3:-} == -- ]] && shift
     [[ -n ${2:-} && -n ${3:-} ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id and a remote command (try --help)"}}' >&2; exit 2; }
     n=$(index_of "${2:-}")
-    script=${3:-}; [[ $script == -- ]] && script=${4:-} # sshProbe passes `--` before the script for session checks
+    script=${3:-}
     case $script in
       */dev/tcp/*) echo "no VNC server on port 5901" >&2; exit 1 ;; # the demo has no desktops
       *@@info*) collector "$n" ;;

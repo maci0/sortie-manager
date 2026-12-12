@@ -12,6 +12,7 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
+import { requireSessionId } from "./session.ts";
 import { lastLines, tailChars } from "./text.ts";
 
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. `collector` pins the subscribed collector at open so `close` detaches from it (never a successor installed by a release) even after it leaves the server's map. */
@@ -92,6 +93,7 @@ export class Collector {
     // (config's 1..60 interval, tests' short stall) pass unchanged.
     if (!Number.isSafeInteger(cfg.intervalS) || cfg.intervalS < 1) throw new Error("interval must be a positive integer");
     if (cfg.stallMs !== undefined && (!Number.isSafeInteger(cfg.stallMs) || cfg.stallMs < 1)) throw new Error("stall must be a positive integer");
+    requireSessionId(id);
     this.cfg = cfg;
     this.id = id;
     this.onRelease = onRelease ?? null;
@@ -204,7 +206,7 @@ export class Collector {
     }
     let proc: Subprocess<"ignore" | "pipe", "pipe", "pipe">;
     try {
-      proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS, summary)], {
+      proc = Bun.spawn([this.cfg.sortie, "ssh", "--", this.id, collectorScript(this.cfg.intervalS, summary)], {
         stdin: this.interactive ? "pipe" : "ignore",
         stdout: "pipe",
         stderr: "pipe",

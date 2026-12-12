@@ -323,7 +323,7 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect((await post({ t: token })).status).toBe(403);
   const ok = await post({ t: token }, base);
   expect(ok.status).toBe(303);
-  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Path=/`);
+  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; Secure; SameSite=Strict; Path=/`);
   expect(ok.headers.get("location")).toBe("/");
 });
 
@@ -1058,7 +1058,7 @@ test("release forwards --force only for force:true", async () => {
     expect((await post({ force: true })).status).toBe(502);
     expect((await post({ force: "yes" })).status).toBe(502);
     const lines = readFileSync(log, "utf8").split("\n").filter((l) => l.includes(" rm "));
-    expect(lines).toEqual(["-o json rm 20261211-122115", "-o json rm --force 20261211-122115", "-o json rm 20261211-122115"]);
+    expect(lines).toEqual(["-o json rm -- 20261211-122115", "-o json rm --force -- 20261211-122115", "-o json rm -- 20261211-122115"]);
   } finally {
     await relServer2.stop(true);
     rmSync(dir, { recursive: true, force: true });
@@ -1547,6 +1547,10 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   expect(doc.headers.get("referrer-policy")).toBe("no-referrer");
   expect(doc.headers.get("permissions-policy")).toContain("camera=()");
   expect(doc.headers.get("permissions-policy")).toContain("microphone=()");
+  expect(doc.headers.get("permissions-policy")).toContain("clipboard-read=()");
+  expect(doc.headers.get("permissions-policy")).toContain("clipboard-write=()");
+  expect(doc.headers.get("permissions-policy")).toContain("fullscreen=()");
+  expect(doc.headers.get("permissions-policy")).toContain("screen-wake-lock=()");
   const csp = doc.headers.get("content-security-policy") ?? "";
   expect(csp).toContain("default-src 'none'");
   expect(csp).toContain("object-src 'none'");

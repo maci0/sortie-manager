@@ -97,6 +97,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   });
   bar.append(
     tool("Fullscreen", "Fill the screen with this desktop; Escape leaves", () => {
+      if (document.fullscreenEnabled === false) { refused.textContent = "Fullscreen is disabled."; return; }
       target.requestFullscreen().catch(() => (refused.textContent = "The browser refused fullscreen."));
     }),
     tool("Ctrl+Alt+Del", "Send Ctrl+Alt+Del to the machine", (c) => c.sendCtrlAltDel()),

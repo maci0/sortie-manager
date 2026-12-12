@@ -45,7 +45,7 @@ moving to a current release. There is no backport promise.
   `Origin`. See the threat model, T1 and boundary 1.
 - "Token changes each start" — 32 random bytes per process start,
   compared in constant time (hashed both sides, so length does not
-  short-circuit), set as `HttpOnly; SameSite=Strict`. Refused sign-ins are
+  short-circuit), set as `HttpOnly; Secure; SameSite=Strict`. Refused sign-ins are
   throttled (10 per 60 s sliding window, claimed before the body is read) and
   logged with rid and reason only (`login refused` reason `throttled` /
   `malformed body` / `bad token` / `query token`, never the presented value; a
@@ -60,7 +60,7 @@ moving to a current release. There is no backport promise.
   `ws://127.0.0.1:<port>`/`ws://localhost:<port>`/`ws://[::1]:<port>` at this server's
   bound port only (7777 by default), never a wildcard or another port, `nosniff`, `DENY`,
   `no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, denying
-  `Permissions-Policy`) on documents/API/assets (unknown endpoints and 503s included), and on
+  `Permissions-Policy` (including `clipboard-read`/`clipboard-write`/`fullscreen`/`screen-wake-lock`) on documents/API/assets (unknown endpoints and 503s included), and on
   the `POST /login` reply and its errors. The bare `GET /login` page alone carries a
   relaxed CSP (`loginHeaders(port)`,
   `script-src 'unsafe-inline'`) for its inline fragment script; it still

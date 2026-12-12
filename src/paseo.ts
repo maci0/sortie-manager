@@ -118,7 +118,7 @@ export class PaseoTunnels {
         const port = await remote();
         if (this.tunnels.get(id) !== tunnel) return;
         if (!validPort(port)) { this.stop(id); return; }
-        const proc = Bun.spawn([this.sortie, "port", id, `${local}:${port}`], {
+        const proc = Bun.spawn([this.sortie, "port", "--", id, `${local}:${port}`], {
           stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env),
         });
         tunnel.proc = proc;

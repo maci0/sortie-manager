@@ -6,25 +6,25 @@ test("termArgv builds server-owned argv for every valid kind, mode ignored excep
   const id = "20261211-122115";
   expect(termArgv("attach", id, null)).toEqual(["attach", id]);
   expect(termArgv("logs", id, null)).toEqual(["logs", id]);
-  expect(termArgv("shell", id, null)).toEqual(["ssh", id, "--"]);
+  expect(termArgv("shell", id, null)).toEqual(["ssh", "--", id]);
   expect(termArgv("session-shell", id, "arbitrary command")).toEqual([
-    "ssh", id, "--", `cd "$HOME/.sortie/20261211-122115" && exec "\${SHELL:-sh}" -l`,
+    "ssh", "--", id, `cd "$HOME/.sortie/20261211-122115" && exec "\${SHELL:-sh}" -l`,
   ]);
   expect(termArgv("session-shell", "$(bad)", null)).toBeNull();
-  expect(termArgv("dmesg", id, null)).toEqual(["ssh", id, "dmesg --follow"]);
+  expect(termArgv("dmesg", id, null)).toEqual(["ssh", "--", id, "dmesg --follow"]);
   // A browser-supplied mode narrates nothing for kinds that take none: it must not
   // widen argv (the server builds every element; the browser supplies only kind).
   expect(termArgv("attach", id, "rm -rf /")).toEqual(["attach", id]);
-  expect(termArgv("shell", id, "x;id")).toEqual(["ssh", id, "--"]);
-  expect(termArgv("dmesg", id, "check")).toEqual(["ssh", id, "dmesg --follow"]);
+  expect(termArgv("shell", id, "x;id")).toEqual(["ssh", "--", id]);
+  expect(termArgv("dmesg", id, "check")).toEqual(["ssh", "--", id, "dmesg --follow"]);
 });
 
 test("termArgv show splices only a 7-to-40 lowercase-hex commit id, exactly at both boundaries", () => {
   const id = "20261211-122115";
   const show = (mode: string) => `git --no-pager show --stat --patch --color=always ${mode}`;
-  expect(termArgv("show", id, "4be81c2")).toEqual(["ssh", id, show("4be81c2")]); // 7: shortest accepted
-  expect(termArgv("show", id, "a".repeat(40))).toEqual(["ssh", id, show("a".repeat(40))]); // 40: longest accepted
-  expect(termArgv("show", id, "0123456789abcdef")).toEqual(["ssh", id, show("0123456789abcdef")]);
+  expect(termArgv("show", id, "4be81c2")).toEqual(["ssh", "--", id, show("4be81c2")]); // 7: shortest accepted
+  expect(termArgv("show", id, "a".repeat(40))).toEqual(["ssh", "--", id, show("a".repeat(40))]); // 40: longest accepted
+  expect(termArgv("show", id, "0123456789abcdef")).toEqual(["ssh", "--", id, show("0123456789abcdef")]);
   // Just outside the window, and every shell shape, is refused (null -> 400), never spliced:
   // a relaxed COMMIT_ID (uppercase, 6 or 41 digits, `;`/space/`$()`) would put browser text
   // into the remote login shell via `sortie ssh ID <script>`.
@@ -38,8 +38,8 @@ test("termArgv components runs only check or update, reusing componentsScript ve
   const id = "20261211-122115";
   // Exact script, not a substring: a mode mapped to the wrong flag (check running an
   // update, or vice versa) must fail here even though both contain "gauntlet update".
-  expect(termArgv("components", id, "check")).toEqual(["ssh", id, componentsScript(id, true)]);
-  expect(termArgv("components", id, "update")).toEqual(["ssh", id, componentsScript(id, false)]);
+  expect(termArgv("components", id, "check")).toEqual(["ssh", "--", id, componentsScript(id, true)]);
+  expect(termArgv("components", id, "update")).toEqual(["ssh", "--", id, componentsScript(id, false)]);
   // Any other mode silently running an update is the bug this guard exists against.
   for (const bad of [null, "", "rm -rf", "CHECK", "check ", " update", "update;id"]) {
     expect(termArgv("components", id, bad), JSON.stringify(bad)).toBeNull();

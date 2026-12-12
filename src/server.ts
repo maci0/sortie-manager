@@ -128,7 +128,7 @@ function securityHeaders(port: number): Readonly<Record<string, string>> {
     // No feature beyond the page's own (fullscreen for the desktop view, clipboard/system
     // calls it already makes from the operator's click) is granted to any framed embedding or
     // future page code path the headers travel with; `*` would name camera/mic/geo/etc. defaults.
-    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=()"
+    "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), accelerometer=(), gyroscope=(), magnetometer=(), interest-cohort=(), clipboard-read=(), clipboard-write=(), fullscreen=(), screen-wake-lock=()"
   };
 }
 /** The login page's own headers: the shared set with its inline-script policy substituted. */
@@ -377,7 +377,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     try {
       let proc: Subprocess<"ignore" | Blob, "pipe", "pipe">;
       try {
-        proc = Bun.spawn([cfg.sortie, "ssh", id, ...(requireSession ? ["--"] : []), script], { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
+        proc = Bun.spawn([cfg.sortie, "ssh", ...(requireSession ? ["--"] : []), id, script], { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
       } catch (e) {
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
@@ -901,7 +901,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return query ? json({ items: logSearch.search(query) }, 200, req) : bad("invalid log search filters");
     }
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "timeline") {
-      const result = await sortieJSON(cfg, ["history", id], undefined, { logFailure: true });
+      const result = await sortieJSON(cfg, ["history", "--", id], undefined, { logFailure: true });
       if (!result.ok) return fromSortie(result, req);
       const items = timelineItems(result.data, id);
       return items ? json({ items }, 200, req) : bad("invalid sortie history response", 502);
@@ -998,7 +998,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return json({ ok: true });
     }
     if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached(), req);
-    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true }), req);
+    if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", "--", id], undefined, { logFailure: true }), req);
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
       const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", true, input), ts);
       if ("error" in result) return bad(result.error, result.status);
@@ -1068,7 +1068,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // re-running would fetch again into the same checkout; a failed pull frees its key.
       const pullKey = idempotencyKey(req.headers);
       const pullHash = `pull:${id}`;
-      const pullRes = await fleetActions.guarded(pullKey, pullHash, pullHash, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
+      const pullRes = await fleetActions.guarded(pullKey, pullHash, pullHash, async () => sortieJSON(cfg, ["pull", "--", id], undefined, { logFailure: true }));
       if (pullRes.kind === "mismatch") return bad(pullKey ? "idempotency-key was already used with a different pull" : "pull already in progress for this machine", 409);
       if (pullKey && !pullRes.value.ok) fleetActions.forget(pullKey, pullRes.value);
       lsBust();
@@ -1090,7 +1090,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           readings.delete(id);
         };
         dropProbeCaches();
-        const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true });
+        const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), "--", id], undefined, { logFailure: true });
         if (r.ok) paseoTunnels.stop(id);
         else if (cfg.history?.watch.includes(id)) watchHistory(id);
         // `rm` awaited above: a poll during that window (the cached `ls` still lists the
@@ -1442,7 +1442,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           logLine("info", "login accepted", { rid }, undefined, ts);
           return new Response(null, {
             status: 303,
-            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...secHeaders },
+            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/`, ...secHeaders },
           });
         }
         if (req.method !== "GET") return bad("no such endpoint", 404);
@@ -1761,7 +1761,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Raw RFB both ways: the page's VNC client talks to the machine's server through this pipe.
           let vnc: Subprocess<"pipe", "pipe", "pipe">;
           try {
-            vnc = Bun.spawn([cfg.sortie, "ssh", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
+            vnc = Bun.spawn([cfg.sortie, "ssh", "--", d.id, DESKTOP_SCRIPT], { stdin: "pipe", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env) });
           } catch (e) {
             streamDone();
             // Counted like the collector's spawn failure (collector.ts): the attempt is in the

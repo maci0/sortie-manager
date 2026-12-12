@@ -90,6 +90,7 @@ case ${1:-} in
     exit 1
     ;;
   pull)
+    [[ ${2:-} == -- ]] && shift
     [[ $# == 2 ]] || { printf '{"error":{"kind":"usage","message":"fake-sortie: pull requires a session id (try --help)"}}' >&2; exit 2; }
     printf '%s\n' '{"refs":[{"ref":"refs/heads/main","subject":"work"}]}'
     ;;
@@ -112,15 +113,19 @@ case ${1:-} in
     # Usage errors carry the one structured stderr object like every other
     # arm here, never a silent exit 2 a script cannot tell from success-path
     # silence on stderr.
+    [[ ${2:-} == -- ]] && shift
     [[ $# == 2 && $2 == 20261211-122115 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: history requires the fixture session id 20261211-122115 (try --help)"}}' >&2; exit 2; }
     printf '%s\n' '{"items":[{"id":"20261211-122115","time":"2026-12-11T12:21:15Z","action":"started","exit_code":null},{"id":"20261211-122115","time":"2026-12-11T12:22:45Z","action":"exited","exit_code":7}]}'
     ;;
   status)
+    [[ ${2:-} == -- ]] && shift
     [[ $# == 2 && -n ${2:-} ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: status requires exactly one session id (try --help)"}}' >&2; exit 2; }
     printf '%s\n' '{"error":{"kind":"usage","message":"invalid session id"}}' >&2
     exit 2
     ;;
   ssh)
+    [[ ${2:-} == -- ]] && shift
+    [[ ${3:-} == -- ]] && shift
     # The desktop pipe: a VNC server's greeting, then an echo of what the client sends.
     if [[ ${3:-} == */dev/tcp/* ]]; then
       printf 'RFB 003.008\n'

@@ -60,7 +60,7 @@ test("a retried Paseo start for a ready forward replays success without a second
   const sortie = join(dir, "sortie");
   writeFileSync(join(dir, "calls"), "");
   writeFileSync(sortie, `#!/usr/bin/env bun
-const [cmd, id, spec] = process.argv.slice(2);
+let a = process.argv.slice(2); const viaJson = a[0] === "-o"; if (viaJson) a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id, spec] = a; const args = a;
 if (cmd !== "port") process.exit(2);
 const fs = require("node:fs");
 fs.appendFileSync(import.meta.dir + "/calls", "x");
@@ -90,7 +90,7 @@ test("a Paseo forward whose exited promise rejects is stopped and logged", async
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-exit-"));
   const sortie = join(dir, "sortie");
   writeFileSync(sortie, `#!/usr/bin/env bun
-const [cmd, id, spec] = process.argv.slice(2);
+let a = process.argv.slice(2); const viaJson = a[0] === "-o"; if (viaJson) a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id, spec] = a; const args = a;
 if (cmd !== "port") process.exit(2);
 const [local, remote] = spec.split(":");
 process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
@@ -155,13 +155,13 @@ test("authenticated Paseo routes validate the session and manage loopback forwar
   const sortie = join(dir, "sortie");
   const entries = [id, second, "20261212-140002"].map((id, i) => ({ id, profile: i < 2 ? "paseo" : "shell", machine: "running" }));
   writeFileSync(sortie, `#!/usr/bin/env bun
-const [cmd, id, spec] = process.argv.slice(2);
-if (cmd === "-o") {
-  console.log(spec === "ls" ? ${JSON.stringify(JSON.stringify({ items: entries }))} : "{}");
+let a = process.argv.slice(2); const viaJson = a[0] === "-o"; if (viaJson) a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id, spec] = a; const args = a;
+if (viaJson) {
+  console.log(cmd === "ls" ? ${JSON.stringify(JSON.stringify({ items: entries }))} : "{}");
 } else if (cmd === "ssh") {
-  if (spec !== "--") process.exit(2);
+  if (!/^[0-9-]+$/.test(id)) process.exit(2);
   console.log(${JSON.stringify(`${build} 7680`)});
-  if (process.argv[5]?.includes("agent ls")) {
+  if (args.some((v) => v.includes("agent ls"))) {
     require("node:fs").appendFileSync(import.meta.dir + "/calls", "x");
     await Bun.sleep(150);
     if (id === "${second}") process.exit(124);
