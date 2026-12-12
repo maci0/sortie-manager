@@ -79,6 +79,9 @@ const COMPONENTS_DEDUP_MAX = 1024;
 /** Fleet-action dedup window: a keyed retry of one logical release replays within it; overlapping unkeyed pull/prune/kill coalesce. */
 const FLEET_ACTION_DEDUP_TTL_MS = 10 * 60_000;
 const FLEET_ACTION_DEDUP_MAX = 512;
+/** Nomad-action dedup window: a keyed retry of one logical run/stop replays within it; overlapping unkeyed run/stop of one job coalesce. */
+const NOMAD_DEDUP_TTL_MS = 10 * 60_000;
+const NOMAD_DEDUP_MAX = 512;
 /**
  * Streaming spawns alive at once (`/ws/term`, `/ws/desktop`, one collector stream
  * per watched machine): each is a `sortie` process plus its fds pinned for the
@@ -298,6 +301,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Terminal launches claim here instead of the provisioning queue: a terminal result is a live stream,
   // not a replayable JSON body, so the two transports keep separate key spaces.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
+  // Nomad run/stop: keyed retries replay the accepted evaluation; unkeyed duplicates coalesce in flight.
+  const nomadActions = new DedupLedger<Awaited<ReturnType<typeof nomad>>>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
   let streamingLive = 0;
@@ -765,6 +770,28 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const target = log ? nomadLog(url.searchParams) : null;
       if (log && !target) return bad("invalid Nomad log selection");
       try {
+        if (target === null && action !== "status") {
+          // run/stop are cluster writes: a duplicate (double-click, lost response retried)
+          // must not register or stop the job twice. Keyed retries replay the accepted
+          // evaluation within the window; unkeyed duplicates coalesce while in flight, so
+          // a later deliberate submit/stop runs again. The managed-server start rides inside
+          // the guarded run, so a replay never starts it again either. A refused managed
+          // start maps to its own 502 inside the guard, never the generic failure below.
+          const actKey = `nomad:${job.ID}:${action}`;
+          const actHash = createHash("sha256").update(JSON.stringify({ op: "nomad", job: job.ID, action })).digest("hex");
+          const clientKey = idempotencyKey(req.headers);
+          const runAction = async (): Promise<Awaited<ReturnType<typeof nomad>>> => {
+            if (cfg.nomad?.managed) {
+              const start = await sortieJSON(cfg, ["nomad", "start"]);
+              if (!start.ok) return null;
+            }
+            return nomad(defined(cfg.nomad), job, action, new Set<string>());
+          };
+          const done = clientKey ? await nomadActions.once(clientKey, actHash, runAction) : await nomadActions.coalesce(actKey, actHash, runAction);
+          if (done.kind === "mismatch") return bad(clientKey ? "idempotency-key was already used with a different Nomad action" : "Nomad action already in progress for this job", 409);
+          if (done.value === null) return bad(cfg.nomad?.managed ? "Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP." : "Nomad allocation or task is unavailable", cfg.nomad?.managed ? 502 : 404);
+          return json(done.value, 202);
+        }
         if (cfg.nomad.managed && action !== "status") {
           const start = await sortieJSON(cfg, ["nomad", "start"]);
           if (!start.ok) return bad("Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP.", 502);

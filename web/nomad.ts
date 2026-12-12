@@ -27,6 +27,11 @@ export function mountNomad(
   ask: (title: string, text: string, okLabel: string, danger?: boolean) => Promise<boolean>,
   fillSelect: (select: HTMLSelectElement, options: [string, string][], chosen?: string) => void,
   errMessage: (e: unknown) => string,
+  // One key per logical submit, held across retries (see `submitKey` in app.ts): a lost
+  // response retried by pressing Submit/Stop again replays server-side instead of
+  // registering or stopping the job twice. Cleared only on completion.
+  submitKey: (scope: string, payload: string) => string,
+  clearSubmitKey: (scope: string) => void,
 ): () => void {
   document.body.insertAdjacentHTML("beforeend", markup);
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -70,8 +75,10 @@ export function mountNomad(
     try {
       if (action) {
         if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) return;
-        const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", body: JSON.stringify({ job, action }) });
+        const payload = JSON.stringify({ job, action });
+        const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}:${action}`, payload) }, body: payload });
         status.textContent = `Accepted · ${r.evaluation ?? job}`;
+        clearSubmitKey(`nomad:${job}:${action}`);
       }
       type Row = { id: string; node: string | null; session: string | null; tasks: string[]; state: string; reason: string; cpu: number | null; rss: number | null };
       type Count = { reason: string; count: number | null };

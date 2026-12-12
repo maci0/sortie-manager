@@ -1525,8 +1525,31 @@ test("Nomad limits submissions and log reads to the authenticated catalog", asyn
     expect((await fetch(`${log}foreign`, { headers: authed })).status).toBe(404);
     expect(await (await fetch(`${log}worker`, { headers: authed })).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: false });
     expect((await post("stop", "batch")).status).toBe(202);
+    // A duplicate run/stop (double-click, lost response retried) must reach Nomad once:
+    // unkeyed duplicates coalesce while in flight, a keyed retry replays the accepted
+    // evaluation, and the same key with a different action conflicts. A later deliberate
+    // submit runs again (coalesce frees on settle; only the key ledger replays).
+    const before = calls.length;
+    const keyed = (action: string, key?: string) => fetch(url, {
+      method: "POST", headers: { ...authed, origin, "content-type": "application/json", ...(key ? { "idempotency-key": key } : {}) },
+      body: JSON.stringify({ action, job: "batch" }),
+    });
+    const [d1, d2] = await Promise.all([keyed("run"), keyed("run")]);
+    expect(d1.status).toBe(202);
+    expect(d2.status).toBe(202);
+    expect(await d1.text()).toBe(await d2.text());
+    expect(calls.slice(before)).toEqual(["POST /v1/jobs"]);
+    const k1 = await keyed("run", "nomad-op-1");
+    expect(k1.status).toBe(202);
+    const k2 = await keyed("run", "nomad-op-1");
+    expect(k2.status).toBe(202);
+    expect(await k2.clone().text()).toBe(await k1.text());
+    expect(calls.filter((c) => c === "POST /v1/jobs")).toHaveLength(3);
+    expect((await keyed("stop", "nomad-op-1")).status).toBe(409);
+    expect(calls.filter((c) => c === "POST /v1/jobs")).toHaveLength(3);
+    expect(calls.filter((c) => c === "DELETE /v1/job/batch")).toHaveLength(1);
     expect(calls.sort()).toEqual([
-      "POST /v1/jobs", "GET /v1/job/batch/allocations", "GET /v1/job/batch/evaluations",
+      "POST /v1/jobs", "POST /v1/jobs", "POST /v1/jobs", "GET /v1/job/batch/allocations", "GET /v1/job/batch/evaluations",
       `GET /v1/client/allocation/${id}/stats`, "GET /v1/job/batch/allocations",
       "GET /v1/job/batch/allocations", `GET /v1/client/fs/logs/${id}`, "DELETE /v1/job/batch",
     ].sort());

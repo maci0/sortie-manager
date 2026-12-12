@@ -1611,7 +1611,7 @@ function setupNomad(jobs: string[]) {
     button.disabled = true;
     try {
       const { mountNomad } = await import("./nomad.ts");
-      const open = mountNomad(jobs, api, ask, fillSelect, errMessage);
+      const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(releaseSubmits, s, p), (s) => clearSubmitKey(releaseSubmits, s));
       button.onclick = open;
       open();
     } catch (e) {
@@ -1749,6 +1749,7 @@ let launching = false;
  * payload or a completed submit mints a new one.
  */
 const launchSubmit = { key: "", payload: "" };
+// Release scopes are session ids; Nomad scopes are `nomad:<job>:<action>` — one map, no clash.
 const releaseSubmits = new Map<string, { key: string; payload: string }>();
 
 function submitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, payload: string): string {

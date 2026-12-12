@@ -451,4 +451,11 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Prune: the button disables itself for the submit, so a double-click cannot
   // confirm-and-run a second prune while the first is in flight.
   expect(app).toContain("pruneBtn.disabled = true");
+  // Nomad run/stop: the dialog holds one key per job+action submit across retries.
+  const nomad = readFileSync("web/nomad.ts", "utf8");
+  expect(nomad).toContain("submitKey(");
+  expect(nomad).toContain("clearSubmitKey(");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the dialog's template-literal scope text verbatim
+  expect(nomad).toContain("nomad:${job}:${action}");
+  expect(app).toContain("mountNomad(jobs, api, ask, fillSelect, errMessage");
 });
