@@ -26,12 +26,13 @@ const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFin
 /** Sums are clamped: JSON cannot carry Infinity, and a sum past 2^53 invents precision (MAX + MAX reads back 2^54 - 2). */
 const fin = (v: number): number => (Number.isFinite(v) ? Math.min(v, Number.MAX_SAFE_INTEGER) : Number.MAX_SAFE_INTEGER);
 
-/** Epoch seconds for a remote `date`-style reading in s/ms/µs/ns, or the raw value when it names no plausible instant. Values past 2100 in seconds (4102444800) can only be a finer unit of a real instant; each window ends at 2100 in that unit, so a far-future reading stays raw and ages every stamp out instead of landing in-window. */
+/** Epoch seconds for a `date +%s`-style reading in s/ms/µs/ns, or the raw value when it names no plausible instant. Values past 2100 in seconds can only be a finer unit of a real instant; each window ends at 2100 in that unit, so a far-future reading stays raw and ages every stamp out instead of landing in-window. The bounds are that one ceiling scaled per unit, so the four windows cannot drift apart. */
+const EPOCH_2100_S = 4102444800; // 2100-01-01 in epoch seconds
 function epochSeconds(raw: number): number {
-  if (!Number.isFinite(raw) || raw <= 4102444800) return raw;
-  if (raw <= 4102444800000) return raw / 1000;
-  if (raw <= 4102444800000000) return raw / 1e6;
-  if (raw <= 4102444800000000000) return raw / 1e9;
+  if (!Number.isFinite(raw) || raw <= EPOCH_2100_S) return raw;
+  if (raw <= EPOCH_2100_S * 1000) return raw / 1000;
+  if (raw <= EPOCH_2100_S * 1e6) return raw / 1e6;
+  if (raw <= EPOCH_2100_S * 1e9) return raw / 1e9;
   return raw;
 }
 

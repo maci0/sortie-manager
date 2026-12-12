@@ -74,12 +74,13 @@ const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[
  * the 2100 ms ceiling and would be dropped as far-future); drop the rest. A
  * nanosecond reading exceeds the safe-integer guard and drops with it. */
 const TS_MAX_MS = 4102444800000; // 2100-01-01 in epoch ms
+const TS_MAX_S = TS_MAX_MS / 1000; // the same ceiling in epoch seconds: the seconds window's bound
 function promTs(ts: string): string {
   if (!ts) return "";
   const n = Number(ts.trim());
   if (!Number.isSafeInteger(n) || n < 0) return "";
-  const ms = n >= 1e9 && n <= 4102444800 ? n * 1000
-    : n > TS_MAX_MS && n <= 4102444800000000 ? Math.round(n / 1000)
+  const ms = n >= 1e9 && n <= TS_MAX_S ? n * 1000
+    : n > TS_MAX_MS && n <= TS_MAX_MS * 1000 ? Math.round(n / 1000)
     : n;
   return ms <= TS_MAX_MS ? ` ${ms}` : "";
 }

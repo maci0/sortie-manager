@@ -309,7 +309,8 @@ function digitField(line: string, pos: number, end: number): number {
     const c = line.charCodeAt(i);
     if (c < 48 || c > 57) { digits = false; break; }
     v = v * 10 + (c - 48);
-    if (v > 9007199254740991) { digits = false; break; }
+    // Past the safe-integer bound the accumulate rounds, so fall back to numField's exact parse.
+    if (v > Number.MAX_SAFE_INTEGER) { digits = false; break; }
   }
   return digits ? v : numField(line.slice(pos, end));
 }

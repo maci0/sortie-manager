@@ -1,3 +1,4 @@
+import { codepoint } from "../../codepoint.ts";
 import { defined } from "../../defined.ts";
 /** Shared by the GPU (three.js) and potato (Canvas 2D) renderers, so both draw the same picture. */
 
@@ -136,7 +137,7 @@ export function layout(g: Graph, w: number, h: number): Layout {
   // `ordered` aliases the map's buckets in place; nothing mutates them, and the sorted map
   // rides home on the layout so renderers never regroup the same fleet.
   const byBackend = groupByBackend(g.machines);
-  const names = [...byBackend.keys()].sort();
+  const names = [...byBackend.keys()].sort(codepoint);
   const ordered = names.map((n) => byBackend.get(n) ?? []);
   const groups = new Map<string, MachineNode[]>(names.map((n, i) => [n, defined(ordered[i])]));
   const count = g.machines.length;
