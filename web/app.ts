@@ -613,15 +613,17 @@ const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
  * (list, topology, bulk bar, dashboard), and each ask re-sorted O(n log n) and re-folded
  * the query. `items` is replaced wholesale per poll; `runs` is replaced wholesale per
  * gauntlet poll (visibleItems reads rates only under the rate sorter, so the memo keys on
- * `runs` only there); query, chip and sort are the remaining inputs. */
-let visibleMemo: { items: Item[]; runs: typeof runs; q: string; state: Lamp | null; sort: SortBy; out: Item[] } | null = null;
+ * `runs` only there); query, chip, sort and the profile view (`queried()` scopes by it,
+ * and the Clear-filters remedy resets it without going through `changeView`) are the
+ * remaining inputs. */
+let visibleMemo: { items: Item[]; runs: typeof runs; q: string; state: Lamp | null; sort: SortBy; view: string; out: Item[] } | null = null;
 function visibleItems(): Item[] {
   const keyRuns = sortBy === "rate" ? runs : null;
-  if (visibleMemo && visibleMemo.items === items && visibleMemo.q === fleetQuery && visibleMemo.state === stateFilter && visibleMemo.sort === sortBy && (sortBy !== "rate" || visibleMemo.runs === keyRuns)) return visibleMemo.out;
+  if (visibleMemo && visibleMemo.items === items && visibleMemo.q === fleetQuery && visibleMemo.state === stateFilter && visibleMemo.sort === sortBy && visibleMemo.view === view.value && (sortBy !== "rate" || visibleMemo.runs === keyRuns)) return visibleMemo.out;
   const out = queried()
     .filter((i) => !stateFilter || lampOf(i.machine) === stateFilter)
     .sort((a, b) => SORTERS[sortBy](a, b) || natural(a.id, b.id));
-  visibleMemo = { items, runs: keyRuns as typeof runs, q: fleetQuery, state: stateFilter, sort: sortBy, out };
+  visibleMemo = { items, runs: keyRuns as typeof runs, q: fleetQuery, state: stateFilter, sort: sortBy, view: view.value, out };
   return out;
 }
 
