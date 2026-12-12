@@ -22,6 +22,28 @@ test("foldedKey folds trim, NFC, Turkish İ/ı and case onto the canonical key",
   expect(foldedKey(" XDG_CONFIG_HOME ")).toBe("XDG_CONFIG_HOME");
   expect(foldedKey("PATH")).toBe("PATH");
   expect(foldedKey("path")).toBe("PATH");
+  // Invisible characters are dropped wherever they sit (interior, leading BOM, control):
+  // a hand-written .env pasted through a rich-text editor folds onto the canonical key,
+  // so startup rejects it as unknown and every spawn strip removes it.
+  expect(foldedKey("SORTIE\u200b_MANAGER_PORT")).toBe("SORTIE_MANAGER_PORT");
+  expect(foldedKey("\ufeffSORTIE_MANAGER_PORT")).toBe("SORTIE_MANAGER_PORT");
+  expect(foldedKey("SORTIE_MANAGER_PORT\u200b")).toBe("SORTIE_MANAGER_PORT");
+  expect(foldedKey("SORTIE\u00ad_MANAGER_PORT")).toBe("SORTIE_MANAGER_PORT");
+  expect(foldedKey("SORTIE_MANAGER_\u202ePORT")).toBe("SORTIE_MANAGER_PORT");
+  expect(foldedKey("SORTIE\u200e_MANAGER_PORT")).toBe("SORTIE_MANAGER_PORT");
+  expect(foldedKey("SORTIE_MANAGER_PORT\u0007")).toBe("SORTIE_MANAGER_PORT");
+  expect(foldedKey("XDG\u200b_CONFIG_HOME")).toBe("XDG_CONFIG_HOME");
+  // Interior whitespace (NBSP, tab) is dropped too: env names never legitimately
+  // carry whitespace, so a tab inside the name folds onto the canonical key.
+  expect(foldedKey("SORTIE\u00a0_MANAGER_PORT")).toBe("SORTIE_MANAGER_PORT");
+  expect(foldedKey("SORTIE_MANAGER_\tPORT")).toBe("SORTIE_MANAGER_PORT");
+  // Whitespace replacing the underscore folds off-prefix (inert), like any near-miss.
+  expect(foldedKey("SORTIE_MANAGER\u00a0PORT")).toBe("SORTIE_MANAGERPORT");
+  expect(foldedKey("SORTIE MANAGER PORT")).toBe("SORTIEMANAGERPORT");
+  // ZWJ/ZWNJ stay (hasInvisible keeps them for scripts that need them in a word):
+  // they keep the key off the manager prefix, like any other near-miss spelling.
+  expect(foldedKey("SORTIE\u200d_MANAGER_PORT")).toBe("SORTIE\u200d_MANAGER_PORT");
+  expect(foldedKey("SORTIE\u200c_MANAGER_PORT")).toBe("SORTIE\u200c_MANAGER_PORT");
 });
 
 test("foldedKey keeps near-miss spellings off the manager prefix", () => {
@@ -48,5 +70,7 @@ test("childEnv never inherits a folded manager spelling or XDG_CONFIG_HOME, sess
   expect(childEnv(env)).toEqual({ PATH: "/bin", TERM: "dumb" });
   expect(sessionEnv(env)).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
   // A near-miss name is the operator's own variable: it rides along untouched.
+  // ZWJ/ZWNJ spellings are near-misses too (kept by the fold, never on the prefix).
   expect(childEnv({ SORTIE_MANAGERX_PORT: "1", SORTIE_MANAGER: "2", PATH: "/bin" })).toEqual({ SORTIE_MANAGERX_PORT: "1", SORTIE_MANAGER: "2", PATH: "/bin" });
+  expect(childEnv({ "SORTIE\u200d_MANAGER_PORT": "1", PATH: "/bin" })).toEqual({ "SORTIE\u200d_MANAGER_PORT": "1", PATH: "/bin" });
 });

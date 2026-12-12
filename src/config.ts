@@ -1,4 +1,5 @@
 import { foldedKey } from "./childenv.ts";
+import { hasInvisible } from "../invisible.ts";
 import { MAX_TTL_SECONDS, type LaunchLimits } from "./launchlimits.ts";
 import { historyConfig, type HistoryConfig } from "./history.ts";
 import { errnoCode } from "./errno.ts";
@@ -49,6 +50,21 @@ function trimmed(raw: string | undefined): string | undefined {
   return v === "" ? undefined : v;
 }
 
+/**
+ * Free-text values (paths, the sortie name) keep an interior invisible only as
+ * a silent second spelling: a directory name carrying U+200B is distinct
+ * from the same name without it, so a value pasted through a rich-text editor
+ * silently relocates profiles, history or the sortie binary while every dump
+ * looks right. `intIn` and the OTLP shape check already refuse such a value
+ * by failing their grammar; refuse it here by name, like `launch.ts` refuses
+ * invisibles in form values. ZWJ/ZWNJ (`hasInvisible` keeps them) stay
+ * allowed for path names that carry them.
+ */
+function noInvisible(name: string, raw: string | undefined, v: string): string {
+  if (hasInvisible(v)) throw new ConfigError(`${name} contains control or invisible characters, got ${JSON.stringify(raw)}`);
+  return v;
+}
+
 function intIn(name: string, raw: string | undefined, fallback: number, min: number, max: number): number {
   const v = trimmed(raw);
   if (v === undefined) return fallback;
@@ -62,6 +78,7 @@ function intIn(name: string, raw: string | undefined, fallback: number, min: num
 function absDir(name: string, raw: string | undefined, fallback: string): string {
   const v = trimmed(raw);
   if (v === undefined) return fallback;
+  noInvisible(name, raw, v);
   if (!isAbsolute(v) || v.includes("\u0000")) throw new ConfigError(`${name} must be an absolute path, got ${JSON.stringify(raw)}`);
   return v;
 }
@@ -111,8 +128,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // `SORTİE_MANAGER_PORT=9999`, `" SORTIE_MANAGER_PORT"=9999` in a hand-written
     // .env) matches no known key at its exact spelling and would otherwise be
     // silently ignored while the server runs on defaults the operator thinks
-    // they overrode. One fold (foldedKey) covers all three; the exact known
-    // spellings are the only ones that take effect.
+    // they overrode. One fold (foldedKey) covers all three — and invisible
+    // characters anywhere in the name (a U+200B inside the prefix, a leading
+    // BOM), which the same fold drops here and in the child-env strips. The
+    // exact known spellings are the only ones that take effect.
     if (KNOWN_KEYS.has(k) || trimmed(env[k]) === undefined) continue;
     const folded = foldedKey(k);
     if (folded.startsWith("SORTIE_MANAGER_")) {
@@ -137,6 +156,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     if (!isAbsolute(configHome)) throw new ConfigError(`HOME must be an absolute path, got ${JSON.stringify(homedir())}`);
   }
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
+  noInvisible("SORTIE_MANAGER_SORTIE", env.SORTIE_MANAGER_SORTIE, sortie);
   // `.` and `..` are separators without a separator: left through, they name
   // the cwd (or its parent) and every spawn fails obscurely downstream.
   // A NUL would truncate or throw at spawn. Both fail here, naming the variable.
@@ -157,6 +177,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const path = trimmed(env.SORTIE_MANAGER_NOMAD);
   let nomad: Nomad | undefined;
   if (path) {
+    noInvisible("SORTIE_MANAGER_NOMAD", env.SORTIE_MANAGER_NOMAD, path);
     if (!isAbsolute(path)) throw new ConfigError(`SORTIE_MANAGER_NOMAD must be an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_NOMAD)}`);
     try { nomad = readNomad(path); }
     catch (e) {

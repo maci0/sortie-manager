@@ -5,6 +5,7 @@
  * `config.ts` — and its `bun:sqlite` history / Nomad load chain — just to
  * scrub a child env. Consumers import this leaf directly (no `config.ts` facade).
  */
+import { hasInvisible } from "../invisible.ts";
 
 /**
  * One fold for every env-name comparison: NFC, surrounding whitespace (a padded
@@ -13,10 +14,21 @@
  * composition from I + U+0307) and dotless ı mapped to I (`toUpperCase()`
  * leaves İ as itself), then uppercase. Used by the unknown-key check in
  * `loadConfig` and by the spawn-env strips, so a spelling one rejects the
- * other also strips.
+ * other also strips. Invisible/code-point format characters and controls
+ * (`hasInvisible`, the predicate `launch.ts` applies to form values) and every
+ * whitespace code point are dropped before the fold: an interior
+ * `SORTIE\u200b_MANAGER_PORT`, a NBSP/tab inside the name, or a leading
+ * `\uFEFFSORTIE_MANAGER_PORT` from a hand-written `.env` copied through a
+ * rich-text editor used to fold to a key that matched nothing, so startup
+ * silently ran on defaults and the same spelling rode into spawn children.
+ * Env names never legitimately carry whitespace, so dropping every `\s` code
+ * point cannot swallow a real operator variable. ZWJ/ZWNJ (`hasInvisible`
+ * keeps them) stay: they change no env-name identity here and are not dropped.
  */
 export function foldedKey(k: string): string {
-  return k.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
+  let stripped = "";
+  for (const ch of k) if (!hasInvisible(ch) && !/\s/.test(ch)) stripped += ch;
+  return stripped.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
 }
 
 /**
@@ -27,8 +39,8 @@ export function foldedKey(k: string): string {
  * `/proc/<pid>/environ`, and a local `sortie` shim can too — and deleting the one
  * exact spelling from the parent env left every case/Turkish/padded variant behind.
  * `TERM` is untouched here: only terminals pin it (`sessionEnv`).
- * Spellings `loadConfig` rejects (case variants, Turkish İ, padded names) never take
- * effect, but a child reads `env` literally: strip by the same folded/trimmed key,
+ * Spellings `loadConfig` rejects (case variants, Turkish İ, padded/invisible-infested
+ * names) never take effect, but a child reads `env` literally: strip by the same fold,
  * not only the exact prefix, or a lowercase `sortie_manager_port` would ride along.
  */
 export function childEnv(env: Record<string, string | undefined>): Record<string, string> {

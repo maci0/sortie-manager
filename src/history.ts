@@ -5,6 +5,7 @@ import { dirname, isAbsolute } from "node:path";
 import { errnoCode } from "./errno.ts";
 import { errFields, logLine } from "./log.ts";
 import { SESSION_ID } from "./session.ts";
+import { hasInvisible } from "../invisible.ts";
 import { redact } from "./redact.ts";
 import { replaceLoneSurrogates, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 import type { Metrics } from "./stats.ts";
@@ -31,6 +32,9 @@ export function historyConfig(file: string | undefined, watch: string | undefine
     return undefined;
   }
   if (!isAbsolute(file) || file.includes("\0")) throw new Error("SORTIE_MANAGER_HISTORY must be an absolute database path");
+  // An invisible in the path names a byte-distinct file from the documented spelling
+  // (loadConfig refuses the same in its other path values); fail here naming the variable.
+  if (hasInvisible(file)) throw new Error("SORTIE_MANAGER_HISTORY contains control or invisible characters");
   // Fail here, at loadConfig, naming the variable: a path naming a directory or
   // whose parent does not exist otherwise passes validation, binds, and fails
   // only when MetricHistory opens it — raw EISDIR/ENOENT with no variable named,

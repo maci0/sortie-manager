@@ -4,11 +4,13 @@ import { defined } from "../defined.ts";
  * and the bounded route labels (`src/route.ts`).
  *
  * Go beyond unit samples of untrusted .env strings (case variants, Turkish İ, padded names,
- * huge numerics) and request paths (mutated session IDs, overlong profile segments).
+ * invisible-infested names and values, huge numerics) and request paths (mutated session IDs, overlong profile segments).
  * `loadConfig` must match an independent model of documented acceptance and values,
  * rejecting with its own `ConfigError` naming the expected variable. `sessionEnv` strips
  * exactly keys folding to the manager prefix or `XDG_CONFIG_HOME`, keeping rejected
- * spellings out of terminal children. `routeOf` must return only enumerated labels even for
+ * spellings out of terminal children; invisible/control characters in free-text
+ * path/sortie values are rejected by name in both model and code. `routeOf` must
+ * return only enumerated labels even for
  * malformed paths to bound metric cardinality. Set FUZZ_SEED / FUZZ_ITERS to replay or
  * extend. Failures print seed and input.
  */
@@ -26,7 +28,24 @@ const ITERS = fuzzEnv("FUZZ_ITERS", 600);
 // prose; this re-derives them so a drift in either direction fails here).
 
 const KNOWN_KEYS = new Set(["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
-const fold = (k: string): string => k.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
+// Independent model of hasInvisible (invisible.ts) for single code points: invisible.ts
+// feeds the fold one code point at a time, so this predicate mirrors its ranges.
+const cpInvisible = (cp: number): boolean =>
+  cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f) || (cp >= 0xd800 && cp <= 0xdfff) ||
+  ((cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) ||
+    (cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x206f) || cp === 0xfeff ||
+    cp === 0x00ad || cp === 0x061c || cp === 0x180e || (cp >= 0xfff9 && cp <= 0xfffb) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) || (cp >= 0xe0100 && cp <= 0xe01ef) ||
+    (cp >= 0xe0000 && cp <= 0xe0fff));
+const cpHasInvisible = (s: string): boolean => {
+  for (const ch of s) if (cpInvisible(ch.codePointAt(0) ?? 0)) return true;
+  return false;
+};
+const fold = (k: string): string => {
+  let stripped = "";
+  for (const ch of k) if (!cpInvisible(ch.codePointAt(0) ?? 0) && !/\s/.test(ch)) stripped += ch;
+  return stripped.trim().normalize("NFC").replaceAll("\u0130", "I").replaceAll("\u0131", "I").toUpperCase();
+};
 const trimmed = (raw: string | undefined): string | undefined => {
   const v = raw?.trim();
   return v === "" ? undefined : v;
@@ -42,7 +61,7 @@ function modelLoadConfig(env: Record<string, string>): ModelLoad {
   const profilesDirRaw = trimmed(env.SORTIE_MANAGER_PROFILES_DIR);
   const absDir = (name: string, raw: string | undefined): { err: string } | { v: string } => {
     const v = trimmed(raw);
-    return v === undefined || !isAbsolute(v) || v.includes("\u0000") ? { err: name } : { v };
+    return v === undefined || !isAbsolute(v) || v.includes("\u0000") || cpHasInvisible(v) ? { err: name } : { v };
   };
   let configHome: string;
   if (profilesDirRaw !== undefined) {
@@ -61,6 +80,7 @@ function modelLoadConfig(env: Record<string, string>): ModelLoad {
     throw new Error("generation invariant violated: no profiles-dir source");
   }
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
+  if (cpHasInvisible(sortie)) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
   if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
   if ((sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
   let profilesDir: string;
@@ -101,6 +121,13 @@ function mutateKey(rand: () => number, key: string): string {
     else out += ch;
   }
   if (rand() < 0.15) out = pick(rand, [" ", "\t", ""] as const) + out;
+  if (rand() < 0.2) {
+    // Invisible insertions anywhere in the name (incl. a leading BOM): the fold drops
+    // them, so an infested spelling of a known key is rejected as unknown and stripped.
+    const ch = pick(rand, ["\u200b", "\ufeff", "\u00ad", "\u202e", "\u200e", "\u2060", "\u0007", "\u200c", "\u200d"] as const);
+    const at = Math.floor(rand() * (out.length + 1));
+    out = out.slice(0, at) + ch + out.slice(at);
+  }
   if (rand() < 0.1) out += pick(rand, [" ", "\t", ""] as const);
   return out;
 }
@@ -146,6 +173,9 @@ test("fuzz: loadConfig matches an independent model and sessionEnv strips exactl
     // Pair across the terminal boundary: a spelling startup rejects by the
     // fold must be stripped from the child environment by the same fold.
     const childEnv: Record<string, string | undefined> = { ...env };
+    // ZWJ/ZWNJ are kept by hasInvisible, so they survive the fold and stay off the
+    // manager prefix: a near-miss operator variable rides along untouched in both.
+    if (rand() < 0.3) childEnv["SORTIE\u200d_MANAGER_PORT"] = "1";
     if (rand() < 0.3) childEnv.PATH = undefined;
     if (rand() < 0.3) childEnv[mutateKey(rand, "SORTIE_MANAGER_TOKEN")] = "x";
     const expected: Record<string, string> = {};

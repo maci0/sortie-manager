@@ -218,6 +218,59 @@ test("loadConfig rejects sortie '.' and '..' and NUL-bearing paths", () => {
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "/tmp/\u0000x" })).toThrow("SORTIE_MANAGER_PROFILES_DIR");
 });
 
+test("loadConfig rejects an invisible-infested key instead of silently ignoring it, and strips it from children", () => {
+  // A hand-written .env copied through a rich-text editor can carry U+200B, U+00AD or a
+  // BOM inside the variable name: the spelling folded to nothing known, so startup ran
+  // on defaults the operator believed overridden and the same spelling rode into spawn
+  // children. The fold drops invisibles, so these now fail naming the key like every
+  // other misspelling, and childEnv/sessionEnv strip them by the same fold.
+  for (const k of ["SORTIE\u200b_MANAGER_PORT", "\ufeffSORTIE_MANAGER_PORT", "SORTIE_MANAGER_PORT\u200b", "SORTIE\u00ad_MANAGER_PORT", "SORTIE\u00a0_MANAGER_PORT", "SORTIE_MANAGER_\tPORT"]) {
+    expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" })).toThrow("is not a known configuration variable");
+    expect(childEnv({ [k]: "9999", PATH: "/bin" })).toEqual({ PATH: "/bin" });
+  }
+  // XDG_CONFIG_HOME is not a SORTIE_MANAGER_* key, so the unknown-key check cannot
+  // see its invisible spelling; it takes no effect (exact NAME lookup) and is stripped.
+  expect(loadConfig({ "XDG\u200b_CONFIG_HOME": "/cfg", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).profilesDir).toBe("/tmp/x");
+  expect(childEnv({ "XDG\u200b_CONFIG_HOME": "/cfg", PATH: "/bin" })).toEqual({ PATH: "/bin" });
+  for (const k of ["SORTIE\u200b_MANAGER_PORT", "\ufeffsortie_manager_otlp_token"]) {
+    expect(sessionEnv({ [k]: "x", PATH: "/bin" })).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
+  }
+  // Empty invisible-infested keys count as unset, like every other variable.
+  expect(loadConfig({ "SORTIE\u200b_MANAGER_PORT": "  ", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).port).toBe(7777);
+  // Whitespace-joined non-keys stay inert near-misses (fold drops the space, no prefix match).
+  expect(loadConfig({ "SORTIE MANAGER PORT": "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).port).toBe(7777);
+  // ZWJ/ZWNJ are kept (hasInvisible keeps them): those spellings stay near-misses that
+  // neither take effect nor are stripped, like any other operator variable.
+  expect(loadConfig({ "SORTIE\u200d_MANAGER_PORT": "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).port).toBe(7777);
+  expect(childEnv({ "SORTIE\u200d_MANAGER_PORT": "9999", PATH: "/bin" })).toEqual({ "SORTIE\u200d_MANAGER_PORT": "9999", PATH: "/bin" });
+});
+
+test("loadConfig rejects an invisible character in a free-text value instead of silently relocating it", () => {
+  // A path carrying U+200B is a distinct directory/binary from the same spelling
+  // without it: it used to pass the absolute-path check and silently split profiles,
+  // history or the sortie executable from the documented location while every dump
+  // looked right. Integer and OTLP-token values already failed their grammars.
+  const zwsp = "\u200b";
+  for (const [name, e4] of [
+    ["SORTIE_MANAGER_PROFILES_DIR", { SORTIE_MANAGER_PROFILES_DIR: `/tmp/x${zwsp}` }],
+    ["SORTIE_MANAGER_PROFILES_DIR", { SORTIE_MANAGER_PROFILES_DIR: `${zwsp}/tmp/x` }],
+    ["SORTIE_MANAGER_SORTIE", { SORTIE_MANAGER_SORTIE: `sortie${zwsp}` }],
+    ["SORTIE_MANAGER_SORTIE", { SORTIE_MANAGER_SORTIE: `${zwsp}sortie` }],
+    ["SORTIE_MANAGER_NOMAD", { SORTIE_MANAGER_NOMAD: `/tmp/n${zwsp}.json` }],
+    ["SORTIE_MANAGER_HISTORY", { SORTIE_MANAGER_HISTORY: `/tmp/h${zwsp}.db`, SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }],
+    ["XDG_CONFIG_HOME", { XDG_CONFIG_HOME: `/cfg${zwsp}` }],
+    ["HOME", { HOME: `/home${zwsp}` }],
+  ] as const) {
+    expect(() => loadConfig(e4), name).toThrow("contains control or invisible characters");
+    expect(() => loadConfig(e4), name).toThrow(name);
+  }
+  // A control character is refused the same way, by name.
+  expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "/tmp/x\u0007" })).toThrow("SORTIE_MANAGER_PROFILES_DIR");
+  // ZWJ/ZWNJ stay allowed for path names that carry them (hasInvisible keeps them):
+  expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "/tmp/x\u200dy" }).profilesDir).toBe("/tmp/x\u200dy");
+  expect(loadConfig({ SORTIE_MANAGER_SORTIE: "sortie\u200dz" }).sortie).toBe("sortie\u200dz");
+});
+
 test("loadConfig rejects a flag-like sortie name instead of failing obscurely at first spawn", () => {
   // `-rf`/`--help` are option spellings, not a PATH name or absolute path:
   // they passed every shape check and then named a missing binary at the
