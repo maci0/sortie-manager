@@ -72,7 +72,15 @@ moving to a current release. There is no backport promise.
   `/metrics` and `/healthz` request (`src/log.ts`) logging route/status/duration under
   `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
   failure lines (including failed Nomad actions, `artifact probe failed`,
-  live-socket `terminal pipe read failed`, compression-fallback lines (`brotli compression failed`, falling back to identity), the history-open `history database adopted` line and profile preservation-copy fsync refusals (all stamped from the server's injected wall clock like the other failure lines, `src/assets.ts`, `src/history.ts`, `src/profiles.ts`), refusal lines for
+  live-socket `terminal pipe read failed`, compression-fallback lines (`brotli compression failed`, falling back to identity), the history-open `history database adopted` line and profile preservation-copy fsync refusals (all stamped from the server's injected wall clock like the other failure lines, `src/assets.ts`, `src/history.ts`, `src/profiles.ts`); work with no request
+  context — collector/terminal/desktop stream callbacks, provisioning retries,
+  process escapes — likewise counts its `sortie` calls and unhandled escapes on
+  the serving registry and lands in the `/api/logs` ring through a process
+  default bound at server start and cleared on stop, rid-less
+  (`bindProcessContext`/`clearProcessContext`, `src/requestctx.ts`,
+  `src/server.ts`, `src/log-search.ts`; an explicit request store still
+  suppresses it, so `/api/logs` never self-matches, and a `ts: null` line is
+  kept whole), refusal lines for
   fall-through/asset/WebSocket/login/`/metrics`/`/healthz` denials and the
   OTLP route's bad-Host/bad-bearer refusals (`request denied`, reasons
   `bad host`/`bad OTLP bearer`, beside the tracked access line), and the
@@ -102,7 +110,13 @@ moving to a current release. There is no backport promise.
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
   2 KiB (`src/collector.ts`); the desktop pipe pauses on socket
   backpressure and a reader that never drains is torn down after 30 s
-  (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/desktopws.ts`), and a stats
+  (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/desktopws.ts`); a backpressured
+  terminal send pauses and arms the same 30 s bound (`termStall`/`TERM_STALL_MS`
+  in `src/desktopws.ts`, cleared on drain/close/exit/stop) so a non-draining
+  reader cannot pin its stream slot for the socket's life, and every collector
+  `awk` leg redirects `</dev/null` (`collectorScript`, `src/stats.ts`) so an
+  empty operand set reaches EOF instead of reading the held-open ssh stdin
+  (blocking the detailed loop or eating watch-mode `next` lines), and a stats
   subscriber whose send fails is dropped and closed so it cannot pin its
   collector (`src/collector.ts` `send`); telemetry parser rejects negative
   readings per field (uptime/load/OOM, CPU fields, `ctxt`, counts,
