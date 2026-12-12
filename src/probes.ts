@@ -137,7 +137,9 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
     // A field can carry a lone surrogate via "\ud800" inside the JSON text, which the
     // line-level clean in parseProbe cannot see (the escape is six ASCII chars there):
     // clean the parsed string too, or the unpaired half reaches the wire.
-    const s = (v: unknown): string => (typeof v === "string" && v ? replaceLoneSurrogates(v) : "n/a");
+    // Redacted after parse, like resultCard: a `\uXXXX` escape in the JSON text hides the
+    // credential shape from the line-level redact in parseProbe, and parse restores it.
+    const s = (v: unknown): string => (typeof v === "string" && v ? redact(replaceLoneSurrogates(v)) : "n/a");
     cards.push({
       kind: "kv",
       title: "Nomad client",
@@ -161,7 +163,7 @@ type TailscalePeer = { HostName?: string; Online?: boolean; Active?: boolean; Cu
 
 /** How packets reach a peer: a peer relay ahead of a direct address, DERP when neither is set. */
 function peerPath(p: TailscalePeer): [kind: string, label: string] {
-  const str = (v: unknown): string => (typeof v === "string" ? replaceLoneSurrogates(v) : "");
+  const str = (v: unknown): string => (typeof v === "string" ? redact(replaceLoneSurrogates(v)) : "");
   const peerRelay = str(p.PeerRelay);
   const curAddr = str(p.CurAddr);
   const relay = str(p.Relay);
@@ -185,7 +187,7 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     // Codepoint order, not localeCompare: this card is server-rendered, so its row order must not vary with the host locale/ICU.
     if (!peers.length) return { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
     const entries = peers.map(p => ({
-      name: typeof p.HostName === "string" && p.HostName ? replaceLoneSurrogates(p.HostName) : "n/a",
+      name: typeof p.HostName === "string" && p.HostName ? redact(replaceLoneSurrogates(p.HostName)) : "n/a",
       path: peerPath(p),
     })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
     return {
@@ -235,7 +237,9 @@ function resultCard(line: string | undefined): Card | null {
     // order replays byte-for-byte (a replay cannot fix the writer's key order).
     const rows: [string, string][] = Object.entries(r)
       .filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v))
-      .map(([k, v]) => [replaceLoneSurrogates(k), v === null ? "n/a" : typeof v === "string" ? replaceLoneSurrogates(v) : String(v)] as [string, string])
+      // Keys and values redacted after parse: a JSON `\uXXXX` escape hides the credential
+      // shape from the line-level redact, and JSON.parse restores it (`token\u003d…`).
+      .map(([k, v]) => [redact(replaceLoneSurrogates(k)), v === null ? "n/a" : typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v)] as [string, string])
       .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {

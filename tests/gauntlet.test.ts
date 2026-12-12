@@ -78,6 +78,16 @@ test("NFC and NFD spellings of one agent total together; a lone surrogate agent 
   expect(Object.keys(lone.byAgent)).toEqual(["a\uFFFDb"]);
 });
 
+test("a credential-shaped agent name is redacted before it keys byAgent", () => {
+  // The agent name is journal text a workload controls and `byAgent` keys ride to the page
+  // verbatim; a credential-shaped name must not survive as a key, in the per-run or fleet map.
+  const ghp = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "ghp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
+  expect(JSON.stringify(ghp)).not.toContain("ghp_A");
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "Bearer AGENTSECRETVALUE1", attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
+  expect(Object.keys(s.byAgent)).toEqual(["Bearer [redacted]"]);
+  expect(Object.keys(aggregate([s]).byAgent)).toEqual(["Bearer [redacted]"]);
+});
+
 test("byAgent wire order is name-sorted, not encounter order: a replay replays byte-for-byte", () => {
   // Concurrent reviews end in varying order; the same totals encountered zeta-first
   // and alpha-first must serialize identically, in parseJournal and in the fleet

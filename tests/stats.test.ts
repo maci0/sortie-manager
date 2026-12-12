@@ -553,3 +553,16 @@ test("DRM sysfs and NVIDIA readings combine with matching units and preserve mis
     gpuPct: null, gpuMemoryUsedMiB: null, gpuMemoryTotalMiB: null, gpuTemperatureC: null,
   });
 });
+
+test("credential-shaped comm and info text is redacted at parse", () => {
+  // comm (the top row) and the info identity strings are displayed remote text a workload
+  // controls; a credential-shaped value must not reach the stream.
+  const base = frame({ uptime: "100.00", cpu: "1000", cpu0: "1000", rx: 0, tx: 0, vdaRead: 0, vdaWritten: 0, ctxt: 1000, utime: 100 });
+  const sample = frame({ uptime: "102.00", cpu: "2500", cpu0: "2500", rx: 0, tx: 0, vdaRead: 0, vdaWritten: 0, ctxt: 1000, utime: 250 }).replace("gauntlet", "Bearer COMMSECRETVALUE1 x");
+  const [fa, fb] = splitFrames(base + sample).frames.map((x, i, arr) => parseSample(x, i ? parseSample(defined(arr[i - 1]), null, 4) : null, 4));
+  const m = fa && fb ? toMetrics(defined(fb), defined(fa)) : null;
+  expect(JSON.stringify(m)).not.toContain("COMMSECRETVALUE1");
+  expect(m?.top[0]?.comm).toBe("Bearer [redacted] x");
+  const [f] = splitFrames('@@info\n@@ostype\nLinux\n@@hostname\nBearer INFOSECRETVALUE1\n@@end\n').frames;
+  expect(parseInfo(defined(f))?.hostname).toBe("Bearer [redacted]");
+});

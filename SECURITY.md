@@ -140,8 +140,7 @@ moving to a current release. There is no backport promise.
   non-terminal spawns pass `childEnv` and terminals `sessionEnv` (folded
   spellings included, `src/childenv.ts`), so the OTLP ingest bearer cannot
   reach a `sortie` shim or a remote `/proc/<pid>/environ`.
-  Not redacted: telemetry top-process `comm` (`src/stats.ts`,
-  15-char kernel name, low risk), and terminal output
+  Not redacted: terminal output
   including git `show` — the deliberate exception (T9). Redaction is
   shape-based, never a guarantee against an unlisted spelling.
 - "No manager credential reaches a child env" — every non-terminal spawn

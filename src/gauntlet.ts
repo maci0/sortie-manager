@@ -5,6 +5,7 @@ import { defined } from "../defined.ts";
  * Reviews record outcome and tokens only at completion, so journal rates exclude live token ticks.
  */
 import { splitFrames } from "./frames.ts";
+import { redact } from "./redact.ts";
 import { requireSessionId } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 import { parseInstantMs } from "./time.ts";
@@ -177,7 +178,10 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + Math.floor(Math.max(0, e.ins));
       if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + Math.floor(Math.max(0, e.del));
       // Agent names are identities: one NFC form, so NFD and NFC spellings of one agent total together.
-      const agentKey = replaceLoneSurrogates((typeof e.agent === "string" && e.agent ? e.agent : "unknown").normalize("NFC"));
+      // Redacted like every other displayed remote string: an agent name is journal text a
+      // workload controls, and a credential-shaped name (`Bearer …`, `token=…`) must not ride
+      // to the page as a byAgent key — the wire keys are displayed verbatim (`web/app.ts`).
+      const agentKey = redact(replaceLoneSurrogates((typeof e.agent === "string" && e.agent ? e.agent : "unknown").normalize("NFC")));
       st.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
       const a = st.byAgent[agentKey];
       a.reviews++;
@@ -245,7 +249,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     if (typeof r.linesAdded === "number" && Number.isFinite(r.linesAdded)) f.linesAdded = (f.linesAdded ?? 0) + Math.max(0, Math.floor(r.linesAdded));
     if (typeof r.linesRemoved === "number" && Number.isFinite(r.linesRemoved)) f.linesRemoved = (f.linesRemoved ?? 0) + Math.max(0, Math.floor(r.linesRemoved));
     for (const [agent, a] of Object.entries(r.byAgent ?? {})) {
-      const agentKey = replaceLoneSurrogates(agent.normalize("NFC"));
+      const agentKey = redact(replaceLoneSurrogates(agent.normalize("NFC")));
       f.byAgent[agentKey] ??= { reviews: 0, tokens: 0 };
       const t = f.byAgent[agentKey];
       t.reviews += intCount(a?.reviews);

@@ -417,6 +417,19 @@ test("nested JSON lone surrogates cannot reach a card field", () => {
   expect(parseProbe("x", '@@result\n{"b":1,"a":2}\n@@end\n')).toEqual(parseProbe("x", '@@result\n{"a":2,"b":1}\n@@end\n'));
 });
 
+test("JSON-escaped credential shapes are redacted after parse, not only as line text", () => {
+  // A `\uXXXX` escape hides the shape from the line-level redact in parseProbe; JSON.parse
+  // restores it, so result keys/values, the Nomad agent Name and the Tailscale HostName
+  // are redacted again on their parsed values.
+  expect(parseProbe("bench", '@@result\n{"note":"Bearer\\u0020USECRETVALUE1"}\n@@end\n'))
+    .toEqual([{ kind: "kv", title: "Result", rows: [["note", "Bearer [redacted]"]] }]);
+  const nomad = parseProbe("nomad", '@@agent\n{"member":{"Name":"Bearer\\u0020NSECRETVALUE1"}}\n@@end\n');
+  expect(JSON.stringify(nomad)).not.toContain("NSECRETVALUE1");
+  expect(nomad).toContainEqual({ kind: "kv", title: "Nomad client", rows: [["Node", "Bearer [redacted]"], ["Datacenter", "n/a"], ["Node class", "n/a"], ["Known servers", "n/a"], ["Allocations", "n/a"], ["Last heartbeat", "n/a"]] });
+  const ts = parseProbe("k0s", '@@tailscale\n{"Peer":{"p":{"HostName":"Bearer\\u0020TSECRETVALUE1","CurAddr":""}}}\n@@end\n');
+  expect(JSON.stringify(ts)).not.toContain("TSECRETVALUE1");
+});
+
 test("every finite remote script runs under POSIX sh, not only under bash", async () => {
   // probeScript/journalScript/paseoProbe/componentsScript/DESKTOP_SCRIPT run in the watched
   // machine's login shell, which may be dash (or BusyBox sh on a musl image): the scripts are

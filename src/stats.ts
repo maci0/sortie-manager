@@ -5,6 +5,7 @@ import { defined } from "../defined.ts";
  * contains `@@name` sections and ends with `@@end`.
  */
 import type { Sections } from "./frames.ts";
+import { redact } from "./redact.ts";
 import { PID_MAX } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
@@ -139,11 +140,11 @@ export function parseInfo(s: Sections): Info | null {
     // Hostname, OS and CPU model are remote text: clean any lone surrogate (a kernel string is
     // bytes decoded by collectOutput, so this is defense for the JSON-ingestion path) before it
     // reaches the wire as an unpaired half.
-    kernel: replaceLoneSurrogates([one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" ")).normalize("NFC"),
-    hostname: replaceLoneSurrogates(one("hostname")).normalize("NFC"),
+    kernel: redact(replaceLoneSurrogates([one("ostype"), one("osrelease"), one("arch")].filter(Boolean).join(" ")).normalize("NFC")),
+    hostname: redact(replaceLoneSurrogates(one("hostname")).normalize("NFC")),
     cpus,
-    cpuModel: model ? replaceLoneSurrogates(model.replace(/^model name\s*:\s*/, "")).normalize("NFC") : null,
-    os: os ? replaceLoneSurrogates(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")).normalize("NFC") : null,
+    cpuModel: model ? redact(replaceLoneSurrogates(model.replace(/^model name\s*:\s*/, "")).normalize("NFC")) : null,
+    os: os ? redact(replaceLoneSurrogates(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")).normalize("NFC")) : null,
     pageKiB: Number.isSafeInteger(pageKiB) ? pageKiB || null : null,
   };
 }
@@ -435,7 +436,9 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // Sizes are non-negative whole KiB with used within size: a negative, fractional, or
     // over-full read is malformed, so the filesystem is missing this sample.
     if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || sizeKiB < 0 || usedKiB < 0 || usedKiB > sizeKiB) continue;
-    sample.fs.push({ mount: replaceLoneSurrogates(mount).normalize("NFC"), type: replaceLoneSurrogates(type).normalize("NFC"), sizeKiB, usedKiB });
+    // Mount/type are displayed remote text (fs rows, disk alerts): redact at parse, like
+    // probe lines and journal agents, so a credential-shaped mount never reaches the page.
+    sample.fs.push({ mount: redact(replaceLoneSurrogates(mount).normalize("NFC")), type: redact(replaceLoneSurrogates(type).normalize("NFC")), sizeKiB, usedKiB });
   }
   const pids = s.get("pids");
   if (pids) {
@@ -477,7 +480,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // at line end; a cut at rss leaves a non-empty token ending at line end.
       if (pos >= line.length) continue;
       pos = sp < 0 ? line.length : sp + 1;
-      const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos)).normalize("NFC");
+      const comm = pos >= line.length ? "" : redact(replaceLoneSurrogates(line.slice(pos)).normalize("NFC"));
       // The pid is the row's identity (the kill guard trusts it): a negative, fractional, or
       // unsafe pid is a malformed row, dropped — never shown in `top` as a killable pid.
       // 0 and pids past the kill endpoint's cap (`PID_MAX` in src/session.ts) are

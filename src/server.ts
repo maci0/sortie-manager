@@ -1054,7 +1054,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if ("error" in result) return bad(result.error, result.status);
       if ("bytes" in result) {
         return new Response(result.bytes, { headers: {
-          ...secHeaders, "cache-control": "no-store", "content-type": "application/octet-stream", "content-disposition": "attachment",
+          ...secHeaders, "cache-control": "no-store", "content-type": "application/octet-stream", "content-disposition": "attachment", "content-security-policy": "default-src 'none'",
         } });
       }
       return json(result, 200, req);

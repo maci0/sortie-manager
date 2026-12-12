@@ -52,6 +52,9 @@ process.exit(await child.exited);
     expect((await get("download", "large")).status).toBe(413);
     const raw = await get("download", "blob");
     expect(raw.headers.get("content-disposition")).toBe("attachment");
+    // Downloads ride the page CSP otherwise (secHeaders): `default-src 'none'` keeps a
+    // downloaded HTML/SVG artifact inert even if a browser ignores the disposition.
+    expect(raw.headers.get("content-security-policy")).toBe("default-src 'none'");
     expect(raw.headers.get("cache-control")).toBe("no-store");
     expect(raw.headers.get("content-type")).toBe("application/octet-stream");
     expect(new Uint8Array(await raw.arrayBuffer())).toEqual(new Uint8Array([0, 255, 2]));
