@@ -109,7 +109,7 @@ moving to a current release. There is no backport promise.
   net/disk/filesystem counters, TCP retransmits), torn netdev lines, torn
   pid rows (a process-walk line cut mid-fields is dropped, never shown with
   its own numbers as its `comm`) and pids outside 2..`PID_MAX` (4194304,
-  `src/session.ts`, the kill endpoint's bound), and psi `avg10` over 100 as missing, and counters that
+  `src/pid.ts`, the kill endpoint's shared bound), and psi `avg10` over 100 as missing, and counters that
   overflow on sum or scaling and over-range meminfo/TCP counts likewise read
   as missing with percentages saturating (`src/stats.ts`; the browser
   `/ws/stats` consumer `sampleMachine` likewise requires both VRAM
@@ -136,7 +136,9 @@ moving to a current release. There is no backport promise.
   kill error tails, the `sortieJSON` error envelope (`fromSortie`),
   structured log string fields and error messages (no `stack` field is
   logged or served), fleet
-  metrics label values and HELP text, doctor reports, launch-copy
+  metrics label values (credential-named labels such as a `token` value
+  are replaced whole by `[redacted]`, `isCredentialLabel`/`escapeOwnLabel`
+  in `src/metrics.ts`) and HELP text, doctor reports, launch-copy
   results and `fromSortie` success payloads (`src/redact.ts` `redact`/
   `redactDeep`, applied in `src/server.ts`, `src/copies.ts`,
   `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`). Spawn-error tails to the page are bare (`cannot run sortie`, no configured path, no exception detail) on every spawn path (`sortieJSON`, `POST /api/launch`, terminal/launch sockets, `sshProbe` probe/gauntlet tails); the log keeps path and detail auth-free via `errFields`. Spawned children never inherit `SORTIE_MANAGER_*`:
