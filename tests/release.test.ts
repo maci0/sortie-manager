@@ -712,6 +712,9 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.
   expect(browser).toContain('requires-python = ">=3.10"');
+  // The fixture server's port line is UTF-8 on every host; an unpinned
+  // text=True would decode it with the locale codec (non-UTF-8 locales fail).
+  expect(browser).toContain('encoding="utf-8"');
   // Hermetic resolve: `--no-project` alone still reads ambient `tool.uv.sources`
   // and user `uv.toml`/`$HOME` config (a parent `pyproject.toml` or a global
   // index can redirect the resolve off the `playwright==` pin), so the harness

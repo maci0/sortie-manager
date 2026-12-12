@@ -21,6 +21,12 @@ test("Paseo probe accepts only the native release and a valid loopback port", ()
   expect(agents).toContain('ls -l "/proc/$pid/exe"');
   expect(agents).toContain('%" (deleted)"');
   expect(agents).toContain("command -v timeout");
+  // A session whose pid file is gone is an expected answer (exit 1), so the
+  // read is grouped with stderr redirected after `<` — on a bare `read` that
+  // order still prints `cannot open` in dash/bash (left-to-right redirects).
+  expect(paseoProbe(id)).toContain('{ IFS= read -r pid < "$HOME/.sortie/');
+  expect(paseoProbe(id)).toContain("} 2>/dev/null || exit 1");
+  expect(paseoProbe(id)).toContain('tr "\\000" "\\n" 2>/dev/null < "/proc/$pid/environ"');
 });
 
 test("duplicate Paseo starts join one forward; stopping a pending forward prevents a late probe from starting it", async () => {

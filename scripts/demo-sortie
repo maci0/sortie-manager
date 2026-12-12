@@ -47,6 +47,31 @@ states=(running running running running running running)
 profiles=(gauntlet gauntlet gauntlet gauntlet gauntlet gauntlet)
 hosts=("" "" "" "" build-01.example.net build-01.example.net)
 reviews=40
+# GNU date -d and BSD date -r disagree; try GNU, then BSD, then perl where present.
+# If none works, print nothing and return 1: every caller captures via $() and
+# must check (an `exit` inside $() only kills the subshell, silently emitting
+# an empty timestamp). `iso_or_die` does that check in the parent shell;
+# `now_epoch` covers the two bare `date +%s` legs the same way. A startup
+# probe below proves `iso(now)` in the open, before any command can nest a
+# failing $() and emit empty timestamps.
+iso() {
+  date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+  date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
+  { command -v perl >/dev/null 2>&1 && perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($ARGV[0]))' "$1"; }
+}
+iso_or_die() {
+  local out
+  out=$(iso "$1") || { printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}' >&2; exit 1; }
+  printf '%s' "$out"
+}
+now_epoch() {
+  local out
+  out=$(date -u +%s 2>/dev/null) && [[ $out =~ ^[0-9]+$ ]] && { printf '%s' "$out"; return; }
+  command -v perl >/dev/null 2>&1 && out=$(perl -e 'print time' 2>/dev/null) && [[ $out =~ ^[0-9]+$ ]] && { printf '%s' "$out"; return; }
+  printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable clock (need `date +%s` or perl)"}}' >&2
+  return 1
+}
+
 # A pinned clock and seed make the whole fleet byte-for-byte; unset stays live.
 # Draws advance rnd_state inline (RND=$((...))): a rand() helper called via
 # $(rand) would run in a subshell and never advance the parent sequence. The LCG
@@ -60,13 +85,19 @@ if [[ -n ${DEMO_SEED:-} ]]; then
   [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}' >&2; exit 2; }
   rnd_state=$(( (10#$DEMO_SEED & 2147483647) | 1 ))
 else
-  rnd_state=$(( (($$ + $(date -u +%s)) & 2147483647) | 1 ))
+  _seed_clock=$(now_epoch) || exit 1
+  rnd_state=$(( (($$ + ${_seed_clock:-0}) & 2147483647) | 1 ))
 fi
-now=${DEMO_NOW:-$(date -u +%s)}
+if [[ -n ${DEMO_NOW:-} ]]; then now=$DEMO_NOW; else now=$(now_epoch) || exit 1; fi
 [[ $now =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2; exit 2; }
 now=$((10#$now))
 # Reject values date cannot stamp instead of emitting empty timestamps downstream.
 ((now >= 0 && now <= 253402300799)) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2; exit 2; }
+# Probe once up front: every command stamps via iso(), and a failure nested in
+# a $() capture cannot abort the parent — so prove the conversion in the open
+# here, before any command emits a partial/empty payload.
+_probe=$(iso "$now") || { printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}' >&2; exit 1; }
+[[ $_probe =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || { printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable date conversion (need GNU date -d, BSD date -r, or perl)"}}' >&2; exit 1; }
 
 size=${DEMO_FLEET_SIZE:-6}
 [[ $size =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2; exit 2; }
@@ -97,12 +128,6 @@ if ((size != 6)); then
   done
 fi
 
-# GNU date -d and BSD date -r disagree; try GNU, then BSD, then perl where present.
-iso() {
-  date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
-  date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null ||
-  { command -v perl >/dev/null 2>&1 && perl -MPOSIX -e 'print strftime("%Y-%m-%dT%H:%M:%SZ", gmtime($ARGV[0]))' "$1"; }
-}
 
 index_of() {
   local i
@@ -156,17 +181,17 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
 journal() { # $1 machine index: the latest run's review events
   local n=$1 i start=$((now - 7200)) agents=(microagent microagent codex claude)
   printf '@@now\n%s\n@@journal\n' "$now"
-  printf '{"ev":"run_start","ts":"%s","dir":"/workspace","loop":1}\n' "$(iso "$start")"
+  printf '{"ev":"run_start","ts":"%s","dir":"/workspace","loop":1}\n' "$(iso_or_die "$start")"
   for ((i = 0; i < reviews; i++)); do
     local end=$((now - (reviews - i) * 170)) agent=${agents[$(((i + n) % 4))]} status=ok tokens=$((14000 + (i * 7919 + n * 104729) % 30000))
     ((i % 13 == 7)) && status="skipped"
     ((i % 29 == 11)) && status="timeout"
-    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1}\n' "$(iso $((end - 300)))" "$i" "$agent"
+    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1}\n' "$(iso_or_die $((end - 300)))" "$i" "$agent"
     printf '{"ev":"review_end","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"%s","attempt":1,"status":"%s","elapsed_s":300,"tokens":%s,"thinking":%s}\n' \
-      "$(iso "$end")" "$i" "$agent" "$status" "$tokens" $((tokens / 3))
+      "$(iso_or_die "$end")" "$i" "$agent" "$status" "$tokens" $((tokens / 3))
   done
   for ((i = reviews; i < reviews + 3; i++)); do
-    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"microagent","attempt":1}\n' "$(iso $((now - 60)))" "$i"
+    printf '{"ev":"review_start","ts":"%s","dir":"/workspace","loop":1,"review":"r%s","agent":"microagent","attempt":1}\n' "$(iso_or_die $((now - 60)))" "$i"
   done
   echo @@end
 }
@@ -229,7 +254,7 @@ case ${1:-} in
       [[ -n ${hosts[i]} ]] && host="\"${hosts[i]}\""
       ((i)) && out+=,
       out+=$(printf '{"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.16.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
-        "${ids[i]}" "${backends[i]}" "$host" "${states[i]}" "${repos[i]}" "${profiles[i]}" "${repos[i]#acme/}" "$(iso $((now - 7200 - i * 900 * 6 / size)))")
+        "${ids[i]}" "${backends[i]}" "$host" "${states[i]}" "${repos[i]}" "${profiles[i]}" "${repos[i]#acme/}" "$(iso_or_die $((now - 7200 - i * 900 * 6 / size)))")
     done
     printf '%s]}\n' "$out"
     ;;
@@ -247,7 +272,7 @@ case ${1:-} in
     ;;
   history)
     n=$(index_of "${2:-}")
-    printf '{"items":[{"id":"%s","time":"%s","action":"started","exit_code":null}]}\n' "${ids[n]}" "$(iso $((now - 7200)))"
+    printf '{"items":[{"id":"%s","time":"%s","action":"started","exit_code":null}]}\n' "${ids[n]}" "$(iso_or_die $((now - 7200)))"
     ;;
   up | run)
     detached=false

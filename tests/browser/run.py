@@ -540,9 +540,9 @@ def main() -> None:
             "DEMO_CWD": str(checkout),
             "BROWSER_TEST_TOKEN": token,
         }
-        with (output / "server.log").open("w") as log, subprocess.Popen(
+        with (output / "server.log").open("w", encoding="utf-8") as log, subprocess.Popen(
             ["bun", "--no-env-file", str(HERE / "server.ts")],
-            cwd=home, env=env, stdout=subprocess.PIPE, stderr=log, text=True,
+            cwd=home, env=env, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8",
         ) as server:
             try:
                 assert server.stdout is not None

@@ -385,5 +385,29 @@ test("sbom reads its inputs as fatal BOM-tolerant UTF-8, not lossy utf8 with the
   // names the fatal BOM-tolerant decoder; the SBOM generator now shares it.
   const src = readFileSync(join(root, "scripts", "sbom.ts"), "utf8");
   expect(src).toContain('new TextDecoder("utf-8", { fatal: true })');
-  expect(src).not.toContain('readFileSync(join(root, p), "utf8")');
+  expect(src).not.toContain(
+    'readFileSync(join(root, p), "utf8")',
+  );
+});
+
+test("demo-sortie iso() fails loudly instead of emitting empty timestamps when no date conversion works", async () => {
+  // A musl/BusyBox host without GNU date -d, BSD date -r or perl previously
+  // produced empty timestamps, silently corrupting the whole fleet payload.
+  // Stub `date` to fail both legs and keep perl off PATH; the demo must exit 1
+  // naming the missing conversion, never emit an empty created_at.
+  const demo = join(root, "scripts", "demo-sortie");
+  const dir = mkdtempSync(join(tmpdir(), "demo-iso-"));
+  try {
+    const stub = join(dir, "date");
+    writeFileSync(stub, "#!/bin/sh\necho 'date: unsupported' >&2\nexit 1\n", { mode: 0o755 });
+    // A failing `perl` stub shadows any real perl the same way (the `env bash`
+    // shebang still needs the real PATH for bash itself).
+    writeFileSync(join(dir, "perl"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const r = await run([demo, "-o", "json", "ls"], { PATH: `${dir}:${process.env.PATH ?? ""}`, DEMO_NOW: "1796996400" });
+    expect(r.code).toBe(1);
+    expect(r.out).not.toContain('"created_at":""');
+    // Whichever leg dies first (live clock seed, or the iso conversion probe
+    // when DEMO_NOW skips the clock), it must name the missing tool.
+    expect(r.err).toMatch(/no usable (date conversion|clock)/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
