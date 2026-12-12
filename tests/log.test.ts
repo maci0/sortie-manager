@@ -156,6 +156,13 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf("/api/doctor")).toBe("/api/doctor");
   expect(routeOf("/api/launch")).toBe("/api/launch");
   expect(routeOf("/api/profiles")).toBe("/api/profiles");
+  // Every FIXED_ROUTES member is pinned here: a new fixed route fails until it is
+  // named, so it cannot ship outside the deny-side matrix in tests/server.test.ts.
+  expect(routeOf("/api/history")).toBe("/api/history");
+  expect(routeOf("/api/logs")).toBe("/api/logs");
+  expect(routeOf("/api/nomad")).toBe("/api/nomad");
+  expect(routeOf("/api/provisioning")).toBe("/api/provisioning");
+  expect(routeOf("/api/otlp/v1/traces")).toBe("/api/otlp/v1/traces");
   expect(routeOf("/api/sessions/20261211-122115/paseo")).toBe("/api/sessions/:id/paseo");
   expect(routeOf("/api/sessions/20261211-122115/artifacts")).toBe("/api/sessions/:id/artifacts");
   expect(routeOf("/api/sessions/20261211-122115/timeline")).toBe("/api/sessions/:id/timeline");

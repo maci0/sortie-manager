@@ -1392,9 +1392,15 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     "/api/sessions",
     "/api/sessions/20261211-122115",
     "/api/sessions/20261211-122115/probe?profile=gauntlet",
+    "/api/sessions/20261211-122115/artifacts",
+    "/api/sessions/20261211-122115/timeline",
     "/api/gauntlet?ids=20261211-122115",
     "/api/doctor",
     "/api/profiles",
+    "/api/logs",
+    "/api/history",
+    "/api/nomad?job=batch",
+    "/api/provisioning",
   ];
   for (const path of getRoutes) {
     expect((await fetch(`${base}${path}`)).status, path).toBe(401);
@@ -1410,6 +1416,10 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     ["POST", "/api/perf"],
     ["PUT", "/api/profiles/demo"],
     ["DELETE", "/api/profiles/demo"],
+    ["POST", "/api/nomad"],
+    ["POST", "/api/provisioning"],
+    ["DELETE", "/api/provisioning/123e4567-e89b-12d3-a456-426614174000"],
+    ["DELETE", "/api/sessions/20261211-122115/paseo"],
   ];
   for (const [method, path] of writeRoutes) {
     expect((await fetch(`${base}${path}`, { method, headers: { origin: base }, body: "{}" })).status, `${method} ${path}`).toBe(401);
