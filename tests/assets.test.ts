@@ -144,6 +144,34 @@ test("negotiateJson compresses polled JSON at/above the floor and leaves small, 
   expect(both.encoding).toBe("br");
   expect(await unbrotli(both.body)).toBe(new TextDecoder().decode(body));
 });
+
+// A brotli writer that rejects must fail the read, not hang it: `Response(cs.readable)`
+// locks the readable, so cancelling it fails (ERR_INVALID_STATE) and the old fallback
+// awaited forever — one asset request wedged per cold variant. The writer abort errors
+// the stream, so negotiation falls through to the next encoding. Real CompressionStream
+// with only its writer's write forced to reject (fake stream shapes cannot model the
+// lock/abort pair).
+test("a rejecting brotli write falls back instead of hanging the request", async () => {
+  const orig = globalThis.CompressionStream;
+  globalThis.CompressionStream = class extends orig {
+    constructor(...args: ConstructorParameters<typeof orig>) {
+      super(...args);
+      const writer = this.writable.getWriter();
+      Object.defineProperty(writer, "write", { value: async () => { throw new Error("codec wedged"); } });
+    }
+  } as typeof CompressionStream;
+  try {
+    const withGzip = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "br, gzip" } }), big);
+    expect(withGzip.encoding).toBe("gzip");
+    expect(await gunzip(withGzip.body)).toBe(new TextDecoder().decode(big));
+    const res = await assetResponse(new Map(), new Request("http://x/", { headers: { "accept-encoding": "br, gzip" } }), big, CT, CC, 9, key());
+    expect(res.headers.get("content-encoding")).toBe("gzip");
+    expect(await gunzip(new Uint8Array(await res.arrayBuffer()))).toBe(new TextDecoder().decode(big));
+  } finally {
+    globalThis.CompressionStream = orig;
+  }
+});
+
 test("every zstd level the server sends round-trips byte-identically", async () => {
   // The level-9 path (cached assets and the document, src/server.ts) compresses at zstd 19:
   // whichever level a caller passes, the served bytes must decode to the input exactly.

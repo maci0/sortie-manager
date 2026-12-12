@@ -69,10 +69,11 @@ export type Snapshot = Measure & { vram?: number; temperature?: number };
 
 export function sampleMachine(id: string, timeout: number, signal: AbortSignal, recurring = false): Promise<Snapshot> {
   if (signal.aborted) return Promise.resolve(empty);
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}&summary=${recurring ? "watch" : "1"}`);
     let sample: Snapshot = empty;
     let count = 0;
+    let opened = false;
     const finish = () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
@@ -81,12 +82,21 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
     };
     const timer = setTimeout(finish, timeout);
     signal.addEventListener("abort", finish, { once: true });
+    ws.addEventListener("open", () => { opened = true; });
     ws.addEventListener("close", () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
-      resolve(sample);
+      // A socket that closed before it ever opened never ran a sample: resolving
+      // the empty snapshot here made a refused stats stream read exactly like a
+      // machine with no telemetry (n/a, no warning). Reject so callers name it.
+      if (!opened && count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} closed before opening`));
+      else resolve(sample);
     }, { once: true });
-    ws.addEventListener("error", finish, { once: true });
+    ws.addEventListener("error", () => {
+      if (opened) finish();
+      // Pre-open error: the close event that follows rejects above; resolving an
+      // empty sample here would swallow the failure into n/a.
+    }, { once: true });
     ws.addEventListener("message", (event) => {
       try {
         const frame = JSON.parse(String(event.data)) as { t?: string; m?: unknown } | null;
@@ -189,6 +199,17 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     const refreshLabel = refreshBtn.textContent;
     refreshBtn.textContent = "Sampling…";
     const done = () => { refreshBtn.disabled = false; refreshBtn.removeAttribute("aria-busy"); refreshBtn.textContent = refreshLabel; };
+    // A scan failure above the per-machine catch (render, fleet read) must re-enable
+    // the button and name itself in the status line: the bare `void scan()` callers
+    // would otherwise strand a disabled "Sampling…" button with no trace.
+    const failScan = (e: unknown) => {
+      done();
+      if (!cancel.signal.aborted) {
+        console.error("sortie-manager: resource scan failed", e);
+        status.textContent = `Resource sampling failed — ${e instanceof Error ? e.message : String(e)}. Press Refresh samples to try again.`;
+      }
+    };
+    void (async () => {
     rows = fleet().map((i) => ({ ...i, ...empty }));
     const targets = rows.filter((row) => row.machine === "running");
     let next = 0, finished = 0;
@@ -205,7 +226,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
         const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal).catch((e: unknown) => {
           if (!cancel.signal.aborted) {
             console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);
-            failedNames.push(row.name);
+            failedNames.push(`${row.name} (${e instanceof Error ? e.message : String(e)})`);
           }
           return empty;
         });
@@ -218,6 +239,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     }));
     if (failedNames.length && !cancel.signal.aborted) status.textContent = `Could not sample ${failedNames.join(", ")} — shown as n/a. Press Refresh samples to try again.`;
     done();
+    })().catch(failScan);
   }
 
   dialog.addEventListener("close", () => {

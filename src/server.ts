@@ -516,7 +516,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       settleEntry = resolve;
       failEntry = reject;
     });
-    void deferred.catch(() => {});
+    // A prefix joiner that never awaits its snapshot (the first caller returned
+    // synchronously past the claim) must not leave a rejection unobserved: the
+    // chain below rethrows to every real joiner, and this arm names the orphan
+    // instead of swallowing it into the void. Log, do not suppress silently.
+    void deferred.catch((e: unknown) => {
+      logLine("warn", "ttl cache probe failed with no awaiting joiner", { route: key, ...errFields(e) }, undefined, now);
+    });
     const entry: { at: number; answer: Promise<V>; settled?: boolean } = { at: now(), answer: deferred };
     const current = () => cache.get(key) === entry;
     cache.set(key, entry);
@@ -537,8 +543,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       },
     );
     // A rejected chain with no joiner of its own must not go unhandled; and the deferred a
-    // prefix joiner captured settles with the chain, exactly once.
-    void chained.catch(() => {});
+    // prefix joiner captured settles with the chain, exactly once. The no-joiner arm
+    // logs (the deferred arm above covers a prefix joiner): a probe that fails before
+    // any caller awaits must still leave an operator trace, not a silent eviction.
+    void chained.catch((e: unknown) => {
+      logLine("warn", "ttl cache probe failed with no awaiting joiner", { route: key, ...errFields(e) }, undefined, now);
+    });
     void chained.then(settleEntry, failEntry);
     // Joiners after this point get the chain itself (settled/at/evict state lives there);
     // a prefix joiner already holds the deferred, which now mirrors it.
@@ -850,8 +860,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       return pageHtmlCache;
     })();
     pageHtmlPromise = build;
-    void build.catch(() => {
+    // Drop the rejected promise so the next request retries, and name the failure
+    // here: the awaiting request already fails 503 through fail500, but a build
+    // nobody awaited to completion would otherwise vanish with only the drop.
+    void build.catch((e: unknown) => {
       if (pageHtmlPromise === build) pageHtmlPromise = null;
+      logLine("error", "page build failed, next request retries", { route: "/", ...errFields(e) }, undefined, now);
     });
     return build;
   }
@@ -1346,6 +1360,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       let buildingPromise!: Promise<{ html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> }>;
       buildingPromise = buildPage().catch((e: unknown) => {
         if (bundlePromise === buildingPromise) bundlePromise = null;
+        logLine("error", "page bundle failed, next request retries", { route: "/", ...errFields(e) }, undefined, now);
         throw e;
       });
       bundlePromise = buildingPromise;
@@ -1935,32 +1950,45 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return proc.exitCode ?? -1;
         });
         void settledExited.then((code) => {
-          clearTimeout(provisionTimer);
-          d.provisionSlot?.();
-          if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
-          // The child is gone but a grandchild can hold its pipes: cancel the
-          // pipe-term readers here too, as the desktop exited path does, or they
-          // stay pending until that grandchild exits on its own.
-          d.stopStdout?.();
-          streamProcs.delete(d);
-          reg.streamEnd("terminal", code === 0 ? "ok" : "error");
-          if (code !== 0) logLine("warn", "terminal exited nonzero", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
-          else logLine("info", "terminal stream ended", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "ok" }, undefined, ts);
-          streamDone();
-          if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
-          // The launch ran (or the backend refused it): keep the launch claim for the dedup
-          // window so a retried socket cannot provision a second machine.
-          if (ws.readyState !== WebSocket.OPEN) return;
+          // The slot/metric bookkeeping sits in `finally` (error-review): a throw
+          // in the log or socket half must not skip the stream-slot release and
+          // strand the counter at its cap for the server's life. The send arm
+          // already handles its own throw; the outer catch reports the rest.
+          let slotReleased = false;
           try {
-            ws.send(JSON.stringify({ t: "exit", code }));
+            clearTimeout(provisionTimer);
+            d.provisionSlot?.();
+            if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
+            // The child is gone but a grandchild can hold its pipes: cancel the
+            // pipe-term readers here too, as the desktop exited path does, or they
+            // stay pending until that grandchild exits on its own.
+            d.stopStdout?.();
+            streamProcs.delete(d);
+            if (code !== 0) logLine("warn", "terminal exited nonzero", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
+            else logLine("info", "terminal stream ended", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "ok" }, undefined, ts);
+            // The launch ran (or the backend refused it): keep the launch claim for the dedup
+            // window so a retried socket cannot provision a second machine.
+            if (ws.readyState !== WebSocket.OPEN) return;
+            try {
+              ws.send(JSON.stringify({ t: "exit", code }));
+            } catch (e) {
+              // The peer went away between the check and the send: the terminal already
+              // ended and its bookkeeping below is done, so this is a lost exit frame,
+              // not a failure to report by throwing out of the exited handler.
+              logLine("warn", "terminal exit send failed, frame dropped", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
+              return;
+            }
+            ws.close(1000, "process exited");
           } catch (e) {
-            // The peer went away between the check and the send: the terminal already
-            // ended and its bookkeeping above is done, so this is a lost exit frame,
-            // not a failure to report by throwing out of the exited handler.
-            logLine("warn", "terminal exit send failed, frame dropped", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
-            return;
+            logLine("error", "terminal exit cleanup failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
+          } finally {
+            if (!slotReleased) {
+              slotReleased = true;
+              reg.streamEnd("terminal", code === 0 ? "ok" : "error");
+              streamDone();
+              if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
+            }
           }
-          ws.close(1000, "process exited");
         });
       },
       message(ws, msg) {

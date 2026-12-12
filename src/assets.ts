@@ -5,6 +5,7 @@
  * `src/server.ts` owns auth and routing; this module only turns bytes into replies.
  */
 import { createHash } from "node:crypto";
+import { errFields, logLine } from "./log.ts";
 
 /** Cached assets and the document compress at level 9 (gzip 9, zstd 19 — built once, served forever). The document's bytes are fixed per server, so its variants join the same cached path: zstd 19 on the ~19 KB document costs ~5 ms once and saves ~250 B on every first navigation. */
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
@@ -67,11 +68,14 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
   return bytes;
 }
 
-/** Brotli via CompressionStream: web types have no brotli, Bun does. The write is fire-and-forget on purpose: awaiting it before draining the readable deadlocks under Bun.serve backpressure, and the catch aborts the readable so the await fails into the caller instead of hanging. */
-async function brotliCompress(bytes: Uint8Array): Promise<Uint8Array> {
+/** Brotli via CompressionStream: web types have no brotli, Bun does. The write is fire-and-forget on purpose: awaiting it before draining the readable deadlocks under Bun.serve backpressure. On rejection the catch logs and aborts the writer (not the readable: `Response(cs.readable)` locks it, so `cancel()` fails with ERR_INVALID_STATE and the await would hang forever) so the read fails into the caller instead of hanging. */
+async function brotliCompress(bytes: Uint8Array, key?: string): Promise<Uint8Array> {
   const cs = new CompressionStream("brotli" as CompressionFormat);
   const w = cs.writable.getWriter();
-  void w.write(bytes as BufferSource).then(() => w.close()).catch(() => void cs.readable.cancel().catch(() => {}));
+  void w.write(bytes as BufferSource).then(() => w.close()).catch(async (e: unknown) => {
+    logLine("warn", "brotli compression failed, falling back", { ...(key === undefined ? {} : { key }), ...errFields(e) });
+    try { await w.abort(e instanceof Error ? e : new Error(String(e))); } catch { /* readable already errored */ }
+  });
   return new Uint8Array(await new Response(cs.readable).arrayBuffer());
 }
 
@@ -102,7 +106,7 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
     let made: Uint8Array;
     if (enc === "br") {
       try {
-        made = await brotliCompress(bytes);
+        made = await brotliCompress(bytes, key);
       } catch {
         return undefined; // No brotli here: another accepted encoding or identity still covers the client.
       }

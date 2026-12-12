@@ -148,6 +148,34 @@ function storeSet(k: string, v: string): boolean {
  * once to the server log on first paint. No endpoint, no cookie, no fleet data; a failed send
  * is silent. Future passes judge rewrites against these numbers instead of a fast LAN.
  */
+
+/**
+ * Stored presets, or a loud refusal when storage holds unreadable data. A corrupt
+ * or wrong-shaped stored value used to parse as "no presets" everywhere, so Save
+ * overwrote a damaged-but-recoverable list as if it were empty and Export
+ * downloaded an empty backup over the real one — silent data loss behind a
+ * console warning only the developer tools showed. Reads that fail here surface
+ * in the launch status the user is looking at; the missing key stays quiet.
+ */
+function storedPresets(): { list: ReturnType<typeof import("./presets.ts")["parsePresets"]>; corrupt: boolean } {
+  const { parsePresets } = launchPresets;
+  const raw = storeGet(PRESETS_KEY);
+  if (raw === null) return { list: [], corrupt: false };
+  const list = parsePresets(raw);
+  // `[]` is a valid empty store; anything else that parses to empty is corrupt data.
+  const corrupt = list.length === 0 && raw.trim() !== "[]";
+  if (corrupt) console.warn(`sortie-manager: stored presets for ${PRESETS_KEY} are unreadable; refusing to treat them as empty`);
+  return { list, corrupt };
+}
+
+/** Refuse a preset write (save/delete/export/import-merge) while stored data is unreadable:
+ * overwriting it would destroy the only copy the recovery docs name. Returns true when refused. */
+function refuseCorruptPresets(): boolean {
+  if (!storedPresets().corrupt) return false;
+  setStatus("launch-status", "Stored presets are unreadable in this browser, so nothing was changed — your saved presets were not overwritten or emptied. Check site data/storage, then reload.", "bad");
+  return true;
+}
+
 function reportLoadTiming(): void {
   const run = () => {
     try {
@@ -1289,6 +1317,13 @@ function watchStats(id: string) {
       disconnected(`Stream lost, retrying${secs > 0 ? ` in ${secs}s` : ""}: ${msg.message ?? ""}`);
     }
   });
+  // Name a socket that never opened (refused stream) distinctly from a live
+  // stream lost mid-read: the close that follows says "closed", which reads as
+  // an ended stream when nothing ever ran.
+  ws.addEventListener("error", () => {
+    if (ws !== statsWS) return;
+    disconnected(`Telemetry stream for ${picked ? shortName(picked) : id} could not open; pick the machine again to retry`);
+  });
   ws.addEventListener("close", () => {
     if (ws !== statsWS) return;
     disconnected("Telemetry stream closed; pick the machine again to reopen it");
@@ -1993,8 +2028,7 @@ function presetForm(): PresetForm {
 }
 
 function fillPresets(chosen: string) {
-  const { parsePresets } = launchPresets;
-  const all = parsePresets(storeGet(PRESETS_KEY));
+  const { list: all } = storedPresets();
   fillSelect($("launch-preset"), [["", "None"], ...all.map((p) => [p.name, p.name] as [string, string])], chosen);
   $<HTMLButtonElement>("preset-delete").disabled = !$<HTMLSelectElement>("launch-preset").value;
   $("preset-name-row").hidden = true;
@@ -2020,11 +2054,12 @@ function applyPreset(name: string) {
 }
 
 function savePresetAs() {
-  const { parsePresets, savePreset } = launchPresets;
+  const { savePreset } = launchPresets;
   const nameEl = $<HTMLInputElement>("preset-name");
   const name = nameEl.value.trim();
+  if (refuseCorruptPresets()) { nameEl.setAttribute("aria-invalid", "true"); nameEl.setAttribute("aria-describedby", "launch-status"); nameEl.focus(); return; }
   try {
-    if (!storeSet(PRESETS_KEY, JSON.stringify(savePreset(parsePresets(storeGet(PRESETS_KEY)), name, presetForm())))) throw new Error("could not save the preset: browser storage is unavailable");
+    if (!storeSet(PRESETS_KEY, JSON.stringify(savePreset(storedPresets().list, name, presetForm())))) throw new Error("could not save the preset: browser storage is unavailable");
   } catch (e) {
     setStatus("launch-status", `Could not save the preset — ${errMessage(e)}. Press Save preset to try again.`, "bad");
     nameEl.setAttribute("aria-invalid", "true");
@@ -2039,14 +2074,15 @@ function savePresetAs() {
 }
 
 async function deleteChosenPreset() {
-  const { parsePresets, deletePreset } = launchPresets;
+  const { deletePreset } = launchPresets;
   const name = $<HTMLSelectElement>("launch-preset").value;
   if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes.", "Delete", true))) return;
   const delBtn = $<HTMLButtonElement>("preset-delete");
   delBtn.disabled = true;
   delBtn.setAttribute("aria-busy", "true");
   try {
-    if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(parsePresets(storeGet(PRESETS_KEY)), name)))) {
+    if (refuseCorruptPresets()) return;
+    if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(storedPresets().list, name)))) {
       setStatus("launch-status", "Could not delete the preset — browser storage is unavailable. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
       return;
     }
@@ -2059,8 +2095,9 @@ async function deleteChosenPreset() {
 }
 
 function exportPresets() {
-  const { parsePresets, serializePresets } = launchPresets;
-  const blob = new Blob([serializePresets(parsePresets(storeGet(PRESETS_KEY)))], { type: "application/json" });
+  const { serializePresets } = launchPresets;
+  if (refuseCorruptPresets()) return;
+  const blob = new Blob([serializePresets(storedPresets().list)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -2075,10 +2112,11 @@ function exportPresets() {
 // same parse gate as stored data, so a corrupt file refuses loudly instead
 // of silently restoring nothing.
 async function importPresets(file: File) {
-  const { parsePresets, mergePresets } = launchPresets;
+  const { mergePresets } = launchPresets;
+  if (refuseCorruptPresets()) return;
   let merged: ReturnType<typeof mergePresets>;
   try {
-    merged = mergePresets(parsePresets(storeGet(PRESETS_KEY)), await file.text());
+    merged = mergePresets(storedPresets().list, await file.text());
   } catch {
     merged = null;
   }
