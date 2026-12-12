@@ -25,6 +25,7 @@ import { basename, join } from "node:path";
  */
 export type BuiltPage = { html: string; assets: Map<string, Uint8Array>; fonts: Map<string, Uint8Array> };
 
+/** Builds `web/index.html` and its chunks for serving (minified, code-split, vendored fonts stripped from the CSS). Returns the page HTML plus the asset and font maps `assetResponse` serves. */
 export async function buildPage(): Promise<BuiltPage> {
   const result = await Bun.build({
     entrypoints: [join(import.meta.dir, "..", "web", "index.html")],

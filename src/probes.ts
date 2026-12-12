@@ -229,6 +229,7 @@ function resultCard(line: string | undefined): Card | null {
   }
 }
 
+/** Cards for one profile's probe output (`probeScript`): remote text is surrogate-cleaned and credential-redacted before any line reaches a card. No complete `@@` frame reads as one "the probe printed no complete answer" card, never as empty data. */
 export function parseProbe(profile: string, output: string): Card[] {
   const s = splitFrames(output).frames[0];
   if (!s) return [{ kind: "lines", title: "Probe", lines: ["the probe printed no complete answer"] }];

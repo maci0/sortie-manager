@@ -3,6 +3,8 @@
  * gauntlet and microagent both update themselves (checksum-verified, atomic rename);
  * a running gauntlet loop hot-reloads the new binary at its next review boundary.
  * Both always run; the exit status is non-zero when either failed.
+ * Callers pass `check` for a check-only run; `id` must match `SESSION_ID`, guarded
+ * here before the shell splice.
  */
 import { SESSION_ID } from "./session.ts";
 

@@ -5,6 +5,7 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
+/** Profile name shape: 1 to 40 lowercase letters, digits and hyphens, starting with a letter or digit. */
 export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Windows reserves these device names (with any extension) as files on every directory. */
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
@@ -42,6 +43,7 @@ function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Every custom profile in `dir` (regular `*.sh` files whose names pass `PROFILE_NAME`), in name order. A missing dir reads as no profiles, not an error; a file deleted mid-list is skipped. `now` stamps the skip log lines so a replay fixes them. */
 export async function listProfiles(dir: string, now: () => number = () => Date.now()): Promise<CustomProfile[]> {
   let names: string[];
   try {
@@ -107,6 +109,7 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
   return found.filter((p): p is CustomProfile => p !== null);
 }
 
+/** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. */
 export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string): Promise<CustomProfile> {
   const path = pathOf(dir, name);
   return serialize(path, () => saveProfileLocked(dir, name, script, mintTmp));
@@ -142,6 +145,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   return { name, path, script: lf };
 }
 
+/** Deletes profile `name` from `dir` if it exists; a missing profile is not an error. Serialized per profile path against a concurrent save. */
 export async function deleteProfile(dir: string, name: string): Promise<void> {
   const path = pathOf(dir, name);
   return serialize(path, () => deleteProfileLocked(dir, name));

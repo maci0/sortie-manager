@@ -67,6 +67,11 @@ export function collectorScript(intervalS: number): string {
 
 export type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 
+/**
+ * The `info` section of one sample frame (`@@name` sections from `splitFrames`): kernel,
+ * hostname, CPU count and model, OS, page size. Returns `null` when the frame carries no
+ * `info` section, so a partial first frame never renders as host data.
+ */
 export function parseInfo(s: Sections): Info | null {
   if (!s.has("info")) return null;
   const one = (name: string) => s.get(name)?.[0] ?? "";
@@ -490,6 +495,11 @@ function sum(values: (number | null)[]): number | null {
   return Number.isFinite(v) ? v : null;
 }
 
+/**
+ * Rates for one sample against the previous one (`null` prev: gauges only, every rate
+ * `null`). A field is `null` when its read was missing or malformed: a rate over a zero
+ * baseline would read as a real zero, so missing telemetry stays missing end to end.
+ */
 export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
   const dt = prev ? cur.uptime - prev.uptime : 0;
   const cpuDelta = (a: CpuTimes | null | undefined, b: CpuTimes | null | undefined) =>

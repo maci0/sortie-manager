@@ -52,7 +52,7 @@ const SECRET_BARE = /(?:\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,255
  */
 const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
 
-/** Redact credential values before displaying process command lines and run logs. */
+/** `redact` over every string (keys and values) in a parsed JSON value; scalars pass through. */
 export function redactDeep(v: unknown): unknown {
   if (typeof v === "string") return redact(v);
   if (Array.isArray(v)) return v.map(redactDeep);
@@ -60,6 +60,7 @@ export function redactDeep(v: unknown): unknown {
   return v;
 }
 
+/** Redact credential values in one displayed remote/log line. */
 export function redact(line: string): string {
   if (!REDACT_HINT.test(line)) return line;
   // Colon shapes run before FLAG: FLAG's `\s+` separator would otherwise eat the spaced colon

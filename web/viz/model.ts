@@ -45,6 +45,7 @@ export function chartScale(max: number): number {
   return Number.isFinite(max) && max > 0 ? max : 0;
 }
 
+/** Lamp to stroke/fill colour for both renderers, from the shared `COLORS` palette. */
 export const LAMP_COLOR: Record<Lamp, string> = {
   running: COLORS.green,
   caution: COLORS.amber,
@@ -289,6 +290,7 @@ export function link(a: Point, b: Point, steps: number): Point[] {
   return pts;
 }
 
+/** Samples kept per scope series: the last 150 readings, at the telemetry interval (2 s by default, about five minutes of history). */
 export const HISTORY = 150;
 
 // SCOPE_TIME_WARP bends the scope's time axis (tmog-style): older samples pack toward the left
@@ -320,6 +322,7 @@ export function warpX(j: number, n: number): number {
  * Callers only read the row, so sharing one array is safe; it is frozen against mutation.
  */
 const warpRowMemo = new Map<number, readonly number[]>();
+/** Frozen memoised `warpX` row for a series of length `n`; see the block above. `n` that names no samples reads as the empty row. */
 export function warpRow(n: number): readonly number[] {
   // A length naming no samples (negative, fractional, non-finite) is the empty row:
   // `new Array(n)` would throw RangeError before the guard below could run.

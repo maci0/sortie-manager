@@ -2,7 +2,7 @@
  * One structured JSON line per event on stderr. Correlation is the
  * request id: every `/api` and
  * `/metrics` response carries `x-request-id`, and the access, error and dependency-failure lines
- * for that request carry the same id (`runInRequest` in `requestctx.ts` binds it for the whole request, dependency
+ * for that request carry the same id (`enterRequest`/`runInRequest` in `requestctx.ts`, bound in `src/server.ts`, bind it for the whole request, dependency
  * probes included), so a metric anomaly, a log line and a
  * sortie failure pivot on one value. No tracing: this is one loopback
  * process, and a span per `sortie ssh` probe would cost more than it answers.
