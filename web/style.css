@@ -381,7 +381,8 @@ dialog {
   /* At 200% zoom a long dialog would clip its actions; bound height to the viewport (WCAG 1.4.10). */
   max-height: calc(100dvh - 2rem); overflow: auto;
 }
-dialog::backdrop { background: rgba(4, 9, 18, 0.78); }
+/* Scrim is the night plate at 78%: the same green-black as every other surface, not an off-palette navy. */
+dialog::backdrop { background: rgba(12, 16, 13, 0.78); }
 dialog form { display: grid; gap: 0.75rem; }
 dialog label { display: grid; gap: 0.25rem; color: var(--dim); font-size: var(--step--1); }
 dialog label[hidden] { display: none; }
@@ -532,7 +533,7 @@ dialog label, .fleet-tools label, .render-mode label { overflow-wrap: anywhere; 
 #log-search { color: var(--dim); padding-top: 0.625rem; font-size: var(--step--1); }
 summary { cursor: pointer; }
 .dashboard .card { padding: 0.875rem; border-color: transparent; background: var(--night); }
-.dashboard .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--text); }
+/* Dashboard cards take the placard label like every other heading: no sentence-case override. */
 .dashboard .card .status-line { color: var(--dim); }
 
 .xterm-accessibility { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -316,6 +316,16 @@ test("one palette carries every view: login, dashboard series and history quote 
   expect(css).toContain('--ui: "B612", system-ui, sans-serif;');
 });
 
+test("one night plate carries every surface: dialog scrim is night at 78%, dashboard headings keep the placard style, primary carries no ornament", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  const html = readFileSync("web/index.html", "utf8");
+  expect(css).toContain("dialog::backdrop { background: rgba(12, 16, 13, 0.78); }");
+  expect(css).not.toContain("rgba(4, 9, 18");
+  expect(css).not.toContain(".dashboard .card h3 { font-size");
+  expect(html).not.toContain("\uFF0B");
+  expect(html).toContain('id="open-launch">Launch</button>');
+});
+
 test("the route accent is chosen, not the generated lavender default", () => {
   const css = readFileSync("web/style.css", "utf8");
   const html = readFileSync("web/index.html", "utf8");
