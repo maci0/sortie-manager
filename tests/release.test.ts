@@ -571,6 +571,15 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   // the harness as ASCII and dies on its first non-ASCII byte, so the same
   // tree parsed on one host and failed the gate on another.
   expect(pkg.scripts?.check).toContain("python3 -c \"import ast; ast.parse(open('tests/browser/run.py', encoding='utf-8').read())\"");
+  // Each `check` leg prints its own wall time (`gate-step: <leg> <n>s` on
+  // stderr, in a subshell whose exit is the leg's own code), so a grown
+  // typecheck/audit/shell-lint leg shows in the log itself instead of
+  // hiding inside the CI step total for `make check`. The subshell shape
+  // keeps the `&&` short-circuit: a failed leg still stops the chain.
+  for (const leg of ["typecheck", "test", "audit", "shell lint"]) {
+    expect(pkg.scripts?.check, `check leg ${leg} is timed`).toContain(`gate-step: ${leg} $(( $(date +%s) - _t0 ))s`);
+  }
+  expect(pkg.scripts?.check).toContain("exit $_rc");
   expect(read(".github/workflows/ci.yml")).toContain("make check");
   // No gate entry point may auto-load a stray operator `.env*` beside the
   // checkout (Bun loads it before any script runs): it could set
@@ -1157,6 +1166,16 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("gate-step: install dependencies");
   expect(ci).toContain("gate-step: make check");
   expect(ci).toContain("gate-step: make validate");
+  // Every step is named (step history keys on name; an unnamed `uses:`
+  // step shows only as its action slug), and the shellcheck install — the
+  // one timed-fetch step before the gate steps — prints its wall time via
+  // an EXIT trap, so a slow or retrying curl shows in the log on failure
+  // too, like the gate-step lines below.
+  expect(ci).toContain("- name: Checkout");
+  expect(ci).toContain("- name: Set up Bun");
+  expect(ci).toContain("- name: Restore Bun install cache");
+  expect(ci).toContain("- name: Upload SBOM artifact");
+  expect(ci).toContain("trap 'echo \"gate-step: install shellcheck");
   // Timing must fire on failure too: GitHub `run:` steps execute under
   // `bash -e`, so a bare `make check; _rc=$?` exits at the failing make and
   // the gate-step line never prints exactly when it matters. The `|| _rc=$?`

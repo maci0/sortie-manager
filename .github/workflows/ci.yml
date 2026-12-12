@@ -49,8 +49,10 @@ jobs:
     timeout-minutes: 15
     steps:
       # Even with contents:read, keep the checkout token out of reach of later third-party
-      # code.
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # code. Every step carries a name: step history keys on name, and an
+      # unnamed action step shows only as its action slug.
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
         with:
           persist-credentials: false
@@ -59,7 +61,8 @@ jobs:
           # fetch silently skips both in CI, so a src/web commit missing its
           # CHANGELOG entry merged green.
           fetch-depth: 0
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         timeout-minutes: 5
         with:
           bun-version-file: .bun-version
@@ -86,6 +89,11 @@ jobs:
           SHELLCHECK_PLATFORM: ${{ runner.os == 'Linux' && runner.arch == 'X64' && 'linux.x86_64' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'darwin.aarch64' || '' }}
           SHELLCHECK_SHA256: ${{ runner.os == 'Linux' && runner.arch == 'X64' && '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87' || runner.os == 'macOS' && runner.arch == 'ARM64' && 'bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81' || '' }}
         run: |
+          # Timed like the gate steps below: the pinned-tarball fetch (curl
+          # retries included) is on the chain that ends last, and an EXIT
+          # trap prints its wall time on failure too, not only on success.
+          _t0=$(date +%s)
+          trap 'echo "gate-step: install shellcheck $(( $(date +%s) - _t0 ))s"' EXIT
           test -n "$SHELLCHECK_PLATFORM" && test -n "$SHELLCHECK_SHA256" || { echo "unsupported shellcheck runner: ${{ runner.os }}/${{ runner.arch }} (only Linux/X64 and macOS/ARM64 are pinned)" >&2; exit 1; }
           SHELLCHECK_TARBALL="shellcheck-v0.10.0.$SHELLCHECK_PLATFORM.tar.xz"
           curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 3 --retry-delay 5 --retry-all-errors "https://github.com/koalaman/shellcheck/releases/download/v0.10.0/$SHELLCHECK_TARBALL" -o "$RUNNER_TEMP/$SHELLCHECK_TARBALL"
@@ -114,7 +122,8 @@ jobs:
       # cache under the new Bun — the exact misread the hash exists to prevent.
       # A lockfile-only bump re-downloads once instead; setup-bun's own cache
       # still covers the Bun binary, not this install cache.
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      - name: Restore Bun install cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
@@ -151,7 +160,8 @@ jobs:
         timeout-minutes: 5
         run: |
           _t0=$(date +%s); make sbom || _rc=$?; echo "gate-step: make sbom $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         with:
