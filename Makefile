@@ -105,6 +105,9 @@ shellcheck:
 	@for f in $(SHELL_SCRIPTS); do bash -n "$$f" || exit 1; done && { if command -v shellcheck >/dev/null 2>&1; then shellcheck $(SHELL_SCRIPTS); else echo "make shellcheck: shellcheck not installed, skipping shell lint (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }
 
 # CycloneDX inventory from the frozen lockfile (scripts/sbom.ts, no network).
+# check-deps gates it: licenseFor reads node_modules/<pkg>/package.json, so on
+# a bare clone the generator silently emits NOASSERTION for every component
+# (exit 0, plausible-looking file) instead of naming the missing install.
 # Output is gitignored: regenerating is the point, committing it would drift.
-sbom: check-bun
+sbom: check-bun check-deps
 	bun scripts/sbom.ts

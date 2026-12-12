@@ -335,7 +335,10 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(read("docs/browser-e2e.md")).toContain(`playwright==${pin}`);
   const sbomGen = read("scripts/sbom.ts");
   expect(sbomGen).toContain("playwright==");
-  expect(read("Makefile")).toContain("sbom: check-bun");
+  // sbom reads license ids from installed node_modules, so it shares
+  // check-deps: ungated on a bare clone it exits 0 having stamped
+  // NOASSERTION on every component instead of naming the missing install.
+  expect(read("Makefile")).toContain("sbom: check-bun check-deps");
   expect(read("Makefile")).toContain("bun scripts/sbom.ts");
   expect(read(".gitignore")).toContain("sbom.cdx.json");
   // The generator must run in CI, not only by hand: a lockfile-format break
@@ -580,6 +583,14 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("runner.os == 'macOS' && runner.arch == 'ARM64' && 'darwin.aarch64'");
   expect(ci).not.toContain("SHELLCHECK_ARCH");
   expect(ci).not.toContain("SHELLCHECK_HOSTOS");
+  // The install step's own version print must name the just-installed
+  // binary by full path: GITHUB_PATH takes effect in later steps only, so
+  // a bare `shellcheck --version` there resolves the runner image's own
+  // unpinned (possibly absent) shellcheck, not the pinned 0.10.0 — the
+  // version line that proves the pin would fail or lie about which binary
+  // ships. Later steps keep the bare name on the GITHUB_PATH entry.
+  expect(ci).toContain('"$RUNNER_TEMP/bin/shellcheck" --version');
+  expect(ci).not.toMatch(/(^|\n)[ \t]*shellcheck --version/);
   expect(ci).toContain("6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87");
   expect(ci).toContain("bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81");
   expect(ci).toContain("releases/download/v0.10.0/");

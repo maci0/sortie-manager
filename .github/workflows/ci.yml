@@ -84,7 +84,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$RUNNER_TEMP/bin/shellcheck"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          shellcheck --version
+          # GITHUB_PATH applies to later steps only, so this step's own
+          # version print must use the full path or it resolves whatever
+          # (unpinned, possibly absent) shellcheck the runner image ships.
+          "$RUNNER_TEMP/bin/shellcheck" --version
       # Key Bun’s global install cache on the frozen lockfile and the pinned Bun
       # version. Cold `bun install` downloads all tarballs. Each lockfile or Bun
       # bump misses once and saves again. setup-bun already restored Bun. Scoped by
