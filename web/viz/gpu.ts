@@ -23,16 +23,16 @@ import {
   type Material,
   type Object3D,
 } from "three/webgpu";
-import { abs, color, exp, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
+import { abs, color, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
 import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, routeCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
 const LINK_STEPS = 48;
-/** Traffic pulses visible on one link at a time. */
+/** Traffic pulses visible on the selected link at a time. */
 const PULSES_PER_LINK = 3;
-/** Pulse speed in link lengths per second: idle links, and the selected route at full traffic. */
+/** Selected-route pulse speed baseline and full-traffic span, in link lengths per second. */
 const IDLE_FLOW = 0.12;
 const BUSY_FLOW = 1.2;
 /** The topology animates at this rate: pulses read the same, and the page keeps frames for scrolling. */
@@ -124,8 +124,9 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
 
 
 /**
- * A link as a flat line; with `flow`, bright pulses travel from source (uv.x 0) to target
- * (uv.x 1) at `flow` link lengths per second, so the selected route shows its traffic.
+ * A link as one flat, hard-edged line like the potato stroke; only the selected route
+ * carries `flow`, whose bright pulses travel source (uv.x 0) to target (uv.x 1) so the
+ * route shows its traffic. No exponential profile: a gaussian falloff is a glow.
  */
 function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNodeMaterial {
   // DoubleSide: the y-flip camera mirrors these ribbons, and one-sided culling would eat them on a backend that flips winding.
@@ -133,7 +134,7 @@ function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNo
   // ribbon that draws the same additive fragment twice (double brightness), so keep one pass.
   const m = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide, forceSinglePass: true });
   const d = abs(uv().y.sub(0.5)).mul(2);
-  const line = exp(d.mul(d).mul(-14));
+  const line = float(1).sub(smoothstep(0.42, 0.5, d));
   m.colorNode = color(hex);
   if (!flow) {
     m.opacityNode = line.mul(base);
@@ -161,7 +162,6 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   const scene = new Scene();
   const camera = new OrthographicCamera(0, 1, 0, -1, -10, 10);
   const routeFlow = flowUniform(0);
-  const idleFlow = flowUniform(0);
   let graph: Graph | null = null;
   // Layout handed in by the caller for `graph` at the host size its draw measured; consumed by
   // the next rebuild (a resize rebuild computes its own). Null between draws.
@@ -207,8 +207,8 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     m.position.set(...at(p, z));
     scene.add(m);
   };
-  const wire = (a: Point, b: Point, hex: string, base: number, flow: "route" | "idle" | null) => {
-    const mat = once(`link ${hex} ${base} ${flow}`, () => linkMaterial(hex, base, flow === "route" ? routeFlow : flow === "idle" ? idleFlow : null));
+  const wire = (a: Point, b: Point, hex: string, base: number, flow: "route" | null) => {
+    const mat = once(`link ${hex} ${base} ${flow}`, () => linkMaterial(hex, base, flow === "route" ? routeFlow : null));
     // Plain index loop, not map+closure: `u` is the same quotient i / LINK_STEPS and
     // `-p.y` negates the same value, so ribbon() receives bit-identical points.
     const sampled = link(a, b, LINK_STEPS);
@@ -267,7 +267,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
         const hex = LAMP_COLOR[m.lamp];
-        if (!dense || sel) wire(b, mp, sel ? COLORS.route : COLORS.cyan, sel ? 0.9 : 0.3, m.lamp === "running" ? (sel ? "route" : "idle") : null);
+        if (!dense || sel) wire(b, mp, sel ? COLORS.route : COLORS.cyan, sel ? 0.9 : 0.3, sel ? "route" : null);
         else if (mp.x === firstX) wire(b, mp, COLORS.rule, 0.5, null);
         if (m.id === focused) {
           disc(mp, dot * 2.2 + 4, COLORS.amber, 0.7);
@@ -309,7 +309,6 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   });
   let drawn = "";
   let lastFrame = 0;
-  let idlePhase = 0;
   let routePhase = 0;
   r.setAnimationLoop((now: number) => {
     try {
@@ -318,9 +317,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
       lastFrame = now;
       const still = reducedMotion();
       const routeSpeed = still ? 0 : IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW;
-      idlePhase = advancePhase(idlePhase, dt, still ? 0 : IDLE_FLOW, PULSES_PER_LINK);
       routePhase = advancePhase(routePhase, dt, routeSpeed, PULSES_PER_LINK);
-      idleFlow.value = still ? 0 : idlePhase;
       routeFlow.value = still ? 0 : routePhase;
       // A still picture (reduced motion) with an unchanged scene has nothing new to present:
       // re-rendering submits the same frame at up to 30 fps for no visible change. A rebuild

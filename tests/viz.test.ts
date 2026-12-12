@@ -76,9 +76,11 @@ test("advancePhase stays bounded over a long session and survives bad inputs wit
   expect(advancePhase(0.5, 1e307, 1e307, 1)).toBe(0.5);
 });
 
-test("the GPU pulse clock is a bounded CPU phase, not an unbounded shader time", () => {
+test("the GPU pulse clock is a bounded CPU phase on the selected route only, not an unbounded shader time", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(src.match(/advancePhase\(/g)?.length).toBe(2); // idle and route phases are both fed from it
+  expect(src.match(/advancePhase\(/g)?.length).toBe(1); // only the selected route's phase is fed from it; unselected links carry no ambient pulse
+  expect(src).toContain('sel ? "route" : null');
+  expect(src).not.toContain("idleFlow");
   expect(src).not.toMatch(/from "three\/tsl"[^;]*\btime\b/);
   expect(src).not.toMatch(/clock\.getElapsedTime|elapsedTime/); // a growing elapsed time reintroduces the float32 drift advancePhase exists to avoid
 });
@@ -86,7 +88,7 @@ test("the GPU pulse clock is a bounded CPU phase, not an unbounded shader time",
 test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
   const src = readFileSync("web/viz/gpu.ts", "utf8");
   const calls = [...src.matchAll(/smoothstep\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,/g)];
-  expect(calls.length).toBe(3); // pulse head/tail, trace edge; a fourth must be checked here too
+  expect(calls.length).toBe(4); // link edge, pulse head/tail, trace edge; a fifth must be checked here too
   for (const m of calls) {
     expect(Number(m[1])).toBeLessThan(defined(Number(m[2])));
   }
@@ -150,7 +152,9 @@ test("scope series use the trace colours, never the state or selection colours",
 test("scope traces draw flat in both renderers: no halo pass, no glow copy", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   const potato = readFileSync("web/viz/potato.ts", "utf8");
-  expect(gpu).toContain("float(1).sub(smoothstep(0.42, 0.5, d))");
+  // Both scope and link ribbons share the one hard edge; the old exp(-14 d^2) link profile was a glow.
+  expect(gpu.match(/float\(1\)\.sub\(smoothstep\(0\.42, 0\.5, d\)\)/g)?.length).toBe(2);
+  expect(gpu).not.toContain("exp(d.mul(d)");
   expect(gpu).not.toContain("soft halo");
   expect(potato).toContain("ctx.lineWidth = 1.5;");
   expect(potato).not.toContain("GPU glow");
@@ -389,6 +393,9 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   expect(term).toContain("cursor: COLORS.route");
   // Sign-in carries the wordmark favicon too, not the browser default: one mark everywhere.
   expect(login).toContain("%23ff8a3d");
+  // The sign-in heading draws the same route glyph as the app bar, not the wordmark alone.
+  expect(login).toContain('viewBox="0 0 30 30" fill="currentColor"><path d="M2 14 28 3 17 29l-3-11 8-9-10 8z"/></svg>sortie <span>manager</span>');
+  expect(login).toContain("h1 svg { flex: none; color: #ff8a3d; margin-right: 0.25rem; }");
   // Every ANSI slot is a plate paint: no xterm stock colour leaks into remote output.
   for (const slot of ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"]) {
     expect(term).toContain(`${slot}: COLORS.`);

@@ -64,7 +64,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 
 ## Graphics
 
-**Full** draws the connection map and charts with three.js on WebGPU, falling back to WebGL2, using TSL shaders for link pulses, node glow and phosphor traces; terminals use xterm's WebGL renderer. **Potato** skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same palette and layout. Full falls back to potato if both GPU APIs fail to start or the GPU device is lost.
+**Full** draws the connection map and charts with three.js on WebGPU, falling back to WebGL2, using TSL shaders for flat link lines, a pulse on the selected route only, and flat traces; terminals use xterm's WebGL renderer. **Potato** skips three.js, animation and the GPU: Canvas 2D drawn once per sample, xterm's DOM renderer, same palette and layout. Full falls back to potato if both GPU APIs fail to start or the GPU device is lost.
 
 ![Potato graphics](docs/potato.png)
 

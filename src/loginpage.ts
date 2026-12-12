@@ -24,7 +24,8 @@ export const LOGIN_PAGE = `<!doctype html>
    no shadow, no gradient. */
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0c100d; color: #e8ece7; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
 main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #171c18; border: 1px solid #2c3830; border-left: 0.25rem solid #ff8a3d; }
-h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.01em; color: #ff8a3d; }
+h1 { display: flex; align-items: center; gap: 0.3rem; margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.01em; }
+h1 svg { flex: none; color: #ff8a3d; margin-right: 0.25rem; }
 h1 span { color: #a8b3a6; font-weight: 400; }
 #signin-status { margin: 0; color: #a8b3a6; font-size: 0.8125rem; }
 ::selection { background: #333d33; color: #e8ece7; }
@@ -36,7 +37,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
 </head>
 <body>
 <main>
-<h1>sortie <span>manager</span></h1>
+<h1><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M2 14 28 3 17 29l-3-11 8-9-10 8z"/></svg>sortie <span>manager</span></h1>
 <p id="signin-status" role="status" aria-live="polite">Signing in…</p>
 </main>
 <script>
