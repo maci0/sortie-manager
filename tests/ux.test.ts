@@ -197,10 +197,36 @@ test("loading, closing or failing in Doctor and Resources names the next step", 
   expect(artifacts).toContain("Close and reopen to try again");
 });
 
-test("discarding profile edits asks first, on switch and on close", () => {
+test("discarding profile edits asks first, on switch and on close, on the shared confirm dialog", () => {
   // Styled ask(), never a native confirm prompt: those cannot run inside the modal
-  // Profiles dialog without trapping focus behind it (WCAG 2.1.1, 2.4.3).
+  // Profiles dialog without trapping focus behind it (WCAG 2.1.1, 2.4.3); same styled
+  // ask() as every other destructive confirm (#confirm vs a browser chrome prompt).
   expect(app).not.toMatch(/\bconfirm\(/);
+  expect(app).toContain('ask("Discard unsaved profile edits and load this profile?"');
   expect(app).toContain('ask("Discard unsaved profile edits?"');
+  expect(app).toContain('"Discard edits", true');
+  expect(app).not.toContain('confirm("Discard unsaved');
   expect(app).toContain("return dirty;");
+});
+
+test("the fleet empty state clears the profile-view scope as well as the text/state filters", () => {
+  // queried() scopes by the profile view; clearing only the text/state filters
+  // re-rendered the same empty list the remedy promised to fix.
+  expect(app).toContain('view.value = "";');
+  expect(app).toContain('"Clear filters"');
+  expect(app).not.toContain('"Clear filter"');
+});
+
+test("action failures name the action and the retry, never a bare error line", () => {
+  expect(app).toContain("Could not complete the bulk action —");
+  expect(app).toContain("Could not open artifacts —");
+  expect(app).toContain("Could not open Nomad —");
+  expect(app).toContain("Could not save the preset —");
+  expect(app).toContain("Press Save preset to try again");
+  expect(app).toContain("Could not open manager logs or job timeline —");
+  expect(app).toContain("Could not open History —");
+  expect(app).toContain("Could not complete the action —");
+  expect(app).toContain("(retrying automatically)");
+  expect(app).not.toContain('errMessage(e), "bad")');
+  expect(app).not.toContain("toast(errMessage(error)");
 });

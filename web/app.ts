@@ -586,7 +586,7 @@ async function refreshFleet() {
     fleetLoaded = true;
   } catch (e) {
     if (gen !== fleetGen) return;
-    if (!bootFailed) $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)}`;
+    if (!bootFailed) $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)} (retrying automatically)`;
     return;
   }
   if (!bootFailed) $("fleet-count").textContent = meta ? `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}` : `${items.length} machine${items.length === 1 ? "" : "s"}`;
@@ -701,9 +701,12 @@ function renderFleet() {
     emptyNote.append(" ", launchBtn);
   }
   if (items.length && shown.length === 0) {
-    const clearFilter = el("button", { type: "button", className: "mini" }, stateFilter ? "Clear filters" : "Clear filter");
+    // Clear every scope that can empty the list: the text/state filters AND the profile view
+    // above them (queried() scopes by view.value), else the remedy re-renders the same empty list.
+    const clearFilter = el("button", { type: "button", className: "mini" }, "Clear filters");
     clearFilter.addEventListener("click", () => {
       stateFilter = null;
+      view.value = "";
       setFilter("");
       $<HTMLInputElement>("fleet-filter").focus();
     });
@@ -876,7 +879,7 @@ async function bulk(verb: BulkVerb, retry?: Item[]) {
   btn.setAttribute("disabled", "");
   // finally below clears the guard on every exit, including a cancelled confirm.
   try { await bulkOnce(verb, retry); } catch (e) {
-    setStatus("bulk-status", errMessage(e), "bad");
+    setStatus("bulk-status", `Could not complete the bulk action — ${errMessage(e)}. Tick the machines again and retry.`, "bad");
   } finally {
     bulkCancel = undefined;
     bulking = false;
@@ -1529,7 +1532,7 @@ async function act(what: string) {
         const { openArtifacts } = await import("./artifacts.ts");
         if (current()?.id === i.id) openArtifacts(i.id);
       } catch (e) {
-        if (current()?.id === i.id) setStatus("action-status", errMessage(e), "bad");
+        if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts — ${errMessage(e)}. Press Artifacts to try again.`, "bad");
       }
       return;
     case "desktop":
@@ -1615,7 +1618,7 @@ function setupNomad(jobs: string[]) {
       button.onclick = open;
       open();
     } catch (e) {
-      activity.toast(`Nomad: ${errMessage(e)}`, "failed");
+      activity.toast(`Could not open Nomad — ${errMessage(e)}. Press Nomad to try again.`, "failed");
     } finally {
       button.disabled = false;
     }
@@ -1895,7 +1898,7 @@ function savePresetAs() {
   try {
     if (!storeSet(PRESETS_KEY, JSON.stringify(savePreset(parsePresets(storeGet(PRESETS_KEY)), name, presetForm())))) throw new Error("could not save the preset: browser storage is unavailable");
   } catch (e) {
-    setStatus("launch-status", errMessage(e), "bad");
+    setStatus("launch-status", `Could not save the preset — ${errMessage(e)}. Press Save preset to try again.`, "bad");
     return;
   }
   fillPresets(name);
@@ -1972,7 +1975,7 @@ async function openProfiles(keepEdit = false) {
             // A native confirm prompt cannot run inside the modal Profiles dialog (focus is trapped
             // behind it and the return path is inconsistent), so use the styled ask() dialog,
             // which stacks above it and returns focus to this button (WCAG 2.1.1, 2.4.3).
-            if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits?", "Loading another profile replaces the editor. Unsaved edits will be lost.", "Discard edits", true))) return;
+            if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits and load this profile?", "The unsaved edits to the profile in the editor are lost.", "Discard edits", true))) return;
             profileLoaded = { name: c.name, script: c.script };
             nameEl.value = c.name;
             scriptEl.value = c.script;
@@ -2016,7 +2019,7 @@ async function saveProfile(remove: boolean) {
       nameEl.removeAttribute("aria-describedby");
     }
   } catch (e) {
-    setStatus("profile-status", errMessage(e), "bad");
+    setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile — ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
     // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
     if (!remove) {
       const nameEl = form.elements.namedItem("name") as HTMLInputElement;
@@ -2048,7 +2051,7 @@ async function boot() {
     logDetails.removeEventListener("toggle", loadOperations);
     timelineDetails.removeEventListener("toggle", loadOperations);
     void import("./operations.ts").then(({ mountOperations }) => mountOperations(api, () => selected, localTime)).catch((e: unknown) => {
-      setStatus("action-status", errMessage(e), "bad");
+      setStatus("action-status", `Could not open manager logs or job timeline — ${errMessage(e)}. Close and reopen the panel to try again.`, "bad");
       logDetails.addEventListener("toggle", loadOperations);
       timelineDetails.addEventListener("toggle", loadOperations);
     });
@@ -2074,7 +2077,7 @@ async function boot() {
             button.onclick = open;
             open();
           } catch (error) {
-            activity.toast(errMessage(error), "failed");
+            activity.toast(`Could not open History — ${errMessage(error)}. Press History to try again.`, "failed");
           } finally { button.disabled = false; }
         };
         document.querySelector(".bar-actions")?.append(button);
@@ -2397,7 +2400,7 @@ async function guard(p: Promise<unknown>, statusId?: string) {
       announceDoctor.textContent = errMessage(e);
       $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, errMessage(e)));
     }
-    else if (statusId) setStatus(statusId, errMessage(e), "bad");
+    else if (statusId) setStatus(statusId, `Could not complete the action — ${errMessage(e)}. Try again.`, "bad");
   }
 }
 
