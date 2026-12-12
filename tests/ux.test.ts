@@ -410,6 +410,23 @@ test("resources refresh shows sampling state and names failed samples", () => {
   expect(resources).toContain("Press Refresh samples to try again");
 });
 
+test("profile readings refresh and the dock toggle name their in-flight and folded state", () => {
+  // Moments: pressing Refresh readings on a profile panel scanning a large fleet
+  // (the button only disabled, label unchanged, so the multi-second scan read as
+  // silence — Resources already showed Sampling… for the same wait); folding the
+  // terminal dock with tabs open ("Show terminals" alone read as no terminals);
+  // closing a components-update tab (keepOnClose keeps it running server-side, so
+  // "try again" would invite a duplicate install racing the first).
+  const pv = readFileSync("web/profile-views.ts", "utf8");
+  const term = readFileSync("web/term.ts", "utf8");
+  expect(pv).toContain('refresh.textContent = "Checking…"');
+  expect(pv).toContain("refresh.textContent = refreshLabel");
+  expect(pv).toContain('refresh.setAttribute("aria-busy", "true")');
+  expect(term).toContain("Show terminals (${" + "open})");
+  expect(term).toContain("The update keeps running without this tab");
+  expect(term).toContain('params.kind === "components" && params.mode !== "check"');
+});
+
 test("failed status, probe, kill, preflight-load and gauntlet reads name the next step", () => {
   // Moments: picking a machine while its status fetch fails; a profile card that
   // fails and retries on the 30s probe poll; ending a process that fails (recovery

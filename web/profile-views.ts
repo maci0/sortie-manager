@@ -397,6 +397,11 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     current = new AbortController();
     const signal = AbortSignal.any([lifetime, current.signal]);
     refresh.disabled = true;
+    // In-flight label like Resources/Doctor (see ux.test "resources refresh"): a disabled
+    // "Refresh readings" alone read as silence for the whole multi-second scan.
+    const refreshLabel = refresh.textContent;
+    refresh.textContent = "Checking…";
+    refresh.setAttribute("aria-busy", "true");
     const frames: Render[] = [];
     let count = 0;
     // Running mean, not a sum: two finite 1e308 readings sum to Infinity (reading n/a
@@ -490,6 +495,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     current = undefined;
     next = signal.aborted ? 0 : performance.now() + 30000;
     refresh.disabled = false;
+    refresh.removeAttribute("aria-busy");
+    refresh.textContent = refreshLabel;
     if (signal.aborted && !lifetime.aborted) update();
   }
   refresh.onclick = scan;

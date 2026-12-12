@@ -115,7 +115,10 @@ export class Dock {
 
   private fold(on: boolean) {
     this.root.classList.toggle("folded", on);
-    this.toggle.textContent = on ? "Show terminals" : "Hide terminals";
+    // Name the count so a folded strip with tabs still open does not read as "no
+    // terminals": the user path back is this button, and its label is the only cue.
+    const open = this.tabs.size;
+    this.toggle.textContent = on ? (open ? `Show terminals (${open})` : "Show terminals") : "Hide terminals";
     this.toggle.setAttribute("aria-expanded", String(!on));
   }
 
@@ -263,8 +266,11 @@ export class Dock {
       ws.addEventListener("close", (e) => {
         // e.reason carries the server's refusal (for example, "component update already in progress");
         // a bare numeric code tells the user nothing about what to do next.
+        // A components update whose tab closes is detached server-side (keepOnClose):
+        // "try again" there would invite a duplicate install racing the first.
+        const detached = params.kind === "components" && params.mode !== "check";
         const why = code === null ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
-        const hint = code === null ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
+        const hint = detached && code === null ? " The update keeps running without this tab; reopen it from the machine to watch it." : code === null ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         term.write(`\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);
       });
@@ -291,6 +297,8 @@ export class Dock {
     this.tabs.delete(n);
     const keys = [...this.tabs.keys()];
     const next = keys.pop();
+    // Keep the folded toggle's count current when its dock stays folded.
+    if (this.root.classList.contains("folded")) this.fold(true);
     if (next === undefined) {
       this.root.classList.remove("open");
       if (hadFocus) this.toggle.focus();
