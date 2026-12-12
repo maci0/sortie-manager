@@ -264,6 +264,12 @@ also change this file in the same commit (enforced by
 
 ### Security fixes
 
+- Release process now has a written checklist (`CONTRIBUTING.md` "Releasing"):
+  bump `package.json` (single source) with the `[Unreleased]` → version-heading
+  move and the `SECURITY.md`/`docs/THREAT_MODEL.md` prose copies in one commit,
+  verify, then tag `vX.Y.Z` (never move a published tag; the parked
+  `[Unreleased]` breaks ship only under the next bump, not `v0.4.0` on this
+  tree). Docs-only; no behavior change.
 - Desktop delivery is backpressured and a stalled reader is torn down after
   30 s instead of holding a streaming slot for the socket's life, a stats
   subscriber whose send fails is dropped and closed instead of pinning its
@@ -285,18 +291,11 @@ also change this file in the same commit (enforced by
   run instead of provisioning a second fleet (double submit, two tabs); a
   later identical call after it settles is a deliberate new launch. Keyed
   launches are unchanged.
-- Desktop streams apply backpressure (`wsDesktopSend`): a socket that stops
-  draining pauses the VNC pipe read and is torn down after 30 s instead of
-  silently dropping frames; a telemetry subscriber whose send fails is now
-  closed and dropped instead of pinning its collector.
 - Disabled controls and stale fields now say why: bulk and machine actions
   name the ticked/running precondition in their title, the attach hint is
   described to assistive tech only while shown, empty fleet/dashboard
   states explain themselves, and selection honors `prefers-reduced-motion`
   (instant, not smooth, scroll).
-- The merged `/metrics` page drops a sample whose `machine`/`repo` rename
-  to `exported_*` collides with a label the page already carries, instead
-  of rendering the label twice and voiding the whole scrape.
 - `AGENTS.md` gate text now names `bun audit` in `bun run check`, the
   `CHANGELOG.md`/`docs/provenance.md` same-commit rules, the POSIX-`sh`
   remote-script constraint, and the vendored web assets; redacted

@@ -47,6 +47,26 @@ silently, and never weaken a gate to pass it. CI runs the same `check` and
 vnu.jar installed, so the gate blocks merge rather than only guarding local
 commits.
 
+## Releasing
+
+Pre-1.0: `package.json` `version` is the single source of truth, and a
+minor bump may carry breaking changes (each marked **Breaking** in
+`CHANGELOG.md` with before/after and the migration). Only the current
+release line is supported (`SECURITY.md`); there is no backport promise.
+
+1. Move `[Unreleased]` under a new `## [X.Y.Z] - YYYY-MM-DD` heading (UTC
+   date) and bump `package.json` `version` in the same commit. Update the
+   prose copies in `SECURITY.md` (`running version (X.Y.Z)`) and
+   `docs/THREAT_MODEL.md` (`at release X.Y.Z`) in that commit — a test
+   fails when they drift (`tests/release.test.ts`).
+2. Run `make verify` (the tagged-HEAD guards in `tests/release.test.ts`
+   assert `[Unreleased]` is empty and the `vX.Y.Z` tag matches the
+   manifest, so cut the tag only after this passes).
+3. Tag the bump commit `vX.Y.Z`. Never move or reuse a published tag, and
+   never cut `v0.4.0` on a tree whose `[Unreleased]` breaks are still
+   parked above the `[0.4.0]` heading: the entries ship only under the
+   next bump (see the note at the top of `CHANGELOG.md`).
+
 Layout, security rules and invariants: [AGENTS.md](AGENTS.md). Runtime
 configuration: [README.md](README.md#configuration). Release history:
 [CHANGELOG.md](CHANGELOG.md).
