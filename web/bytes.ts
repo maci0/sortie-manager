@@ -32,7 +32,9 @@ export function formatBytes(value: number | null, suffix = "", startUnit = 0): s
   if (value === null || !Number.isFinite(value)) return "n/a";
   // Fold -0 (and a tiny negative that rounds to it below): "-0 B" names a negative zero bytes that never existed.
   let v = value === 0 ? 0 : value;
-  let index = startUnit;
+  // An out-of-range startUnit (past EiB, negative, fractional) names no unit:
+  // clamp to the valid unit range so the label never reads `undefined`.
+  let index = Number.isInteger(startUnit) ? Math.min(BYTE_UNITS.length - 1, Math.max(0, startUnit)) : 0;
   while (Math.abs(v) >= 1024 && index < BYTE_UNITS.length - 1) {
     v /= 1024;
     index++;

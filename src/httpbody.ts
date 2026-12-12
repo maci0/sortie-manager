@@ -1,5 +1,7 @@
 import { LaunchError } from "./launch.ts";
 import { errMessage } from "./log.ts";
+export { releaseReader } from "./spawn.ts";
+import { releaseReader } from "./spawn.ts";
 
 /** Byte ceiling for one request body (`src/server.ts` routes read it through `parseBody`). */
 export const MAX_BODY_BYTES: number = 512 * 1024;
@@ -31,17 +33,6 @@ export function cookieOf(
 		if (k === name) found = v.join("=");
 	}
 	return found;
-}
-
-/** Release a stream reader's lock, swallowing an already-released lock. Shared by the
- * streaming arms in `src/server.ts` (desktop stdout, terminal pipes), which release
- * their readers in a `finally` exactly as `parseBody` does. */
-export function releaseReader(reader: { releaseLock(): void }): void {
-	try {
-		reader.releaseLock();
-	} catch {
-		/* already released */
-	}
 }
 
 /**

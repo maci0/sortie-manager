@@ -1,3 +1,4 @@
+import { defined } from "../defined.ts";
 import { graphemeSegmenter } from "../grapheme.ts";
 import { showDialogRestoringFocus } from "./dom.ts";
 
@@ -53,7 +54,7 @@ export function mountNomad(
   clearSubmitKey: (scope: string) => void,
 ): (opener?: HTMLElement | null) => void {
   document.body.insertAdjacentHTML("beforeend", markup);
-  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  const $ = <T extends HTMLElement = HTMLElement>(id: string) => defined(document.getElementById(id)) as T;
   const dialog = $<HTMLDialogElement>("nomad");
   const select = $<HTMLSelectElement>("nomad-job");
   const rows = $("nomad-rows");

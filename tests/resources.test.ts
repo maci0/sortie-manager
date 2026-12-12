@@ -177,6 +177,10 @@ test("formatBytes promotes at every unit, ceilings at EiB, keeps negative deltas
   expect(formatBytes(1, "", 1)).toBe("1.0 KiB");
   expect(formatBytes(1023.9, "", 1)).toBe("1.0 MiB");
   expect(formatBytes(1048575, "", 1)).toBe("1.0 GiB");
+  // Out-of-range startUnit clamps to the valid range, never an `undefined` unit.
+  expect(formatBytes(1, "", 99)).toBe("1.0 EiB");
+  expect(formatBytes(1, "", -1)).toBe("1 B");
+  expect(formatBytes(1, "", 1.5)).toBe("1 B");
 });
 
 test("compact counts promote at every rung (k/M/B/T) and read non-finite as missing", () => {
