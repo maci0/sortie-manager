@@ -569,3 +569,27 @@ test("a stream whose exited promise rejects still runs the exit path: down, slot
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a collector deferred by the streaming cap counts a stats refusal", async () => {
+  // Deferred by the cap must read on /metrics like every other cap refusal:
+  // the log line alone is invisible to an operator watching the refusal series.
+  const { Registry } = await import("../src/registry.ts");
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-refused-count");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  const reg = new Registry();
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115", () => {}, reg, undefined, () => false);
+  c.subs.add({ send: () => {} });
+  try {
+    c.start();
+    const lines: string[] = [];
+    reg.renderInto(lines);
+    expect(lines.join("\n")).toContain('sortie_manager_streams_refused_total{kind="stats"} 1');
+  } finally {
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

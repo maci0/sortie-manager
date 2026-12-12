@@ -296,7 +296,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const reserveLaunch = async (count: number) => {
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
     return launchBudget.reserve(count, cfg.launchLimits.maxMachines, async () => {
-      const r = await sortieJSON(cfg, ["info"], undefined, { timeoutMs: 5_000, maxBytes: 8192 });
+      const r = await sortieJSON(cfg, ["info"], undefined, { timeoutMs: 5_000, maxBytes: 8192, logFailure: true });
       if (!r.ok) {
         logLine("warn", "sortie command failed", { ...ridField(), cmd: "info", kind: r.kind, exitCode: r.exitCode, error: tailChars(r.message, 1000) || null }, undefined, ts);
         return null;
@@ -939,7 +939,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const clientKey = idempotencyKey(req.headers);
           const runAction = async (): Promise<Awaited<ReturnType<typeof nomad>>> => {
             if (cfg.nomad?.managed) {
-              const start = await sortieJSON(cfg, ["nomad", "start"]);
+              const start = await sortieJSON(cfg, ["nomad", "start"], undefined, { logFailure: true });
               if (!start.ok) throw new ManagedNomadStart(start);
             }
             return nomad(defined(cfg.nomad), job, action, new Set<string>(), ts);
@@ -2453,7 +2453,7 @@ async function main() {
   // the injected clock (`ts`) instead of the real one a replay cannot fix.
   const ts = wallClock(cfg);
   installGlobalErrorCapture(ts);
-  const r = await sortieJSON(cfg, ["schema"]);
+  const r = await sortieJSON(cfg, ["schema"], undefined, { logFailure: true });
   if (!r.ok) {
     logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)` }, undefined, ts);
     process.exit(1);

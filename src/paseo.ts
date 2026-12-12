@@ -117,15 +117,26 @@ export class PaseoTunnels {
       try {
         const port = await remote();
         if (this.tunnels.get(id) !== tunnel) return;
-        if (!validPort(port)) { this.stop(id); return; }
+        if (!validPort(port)) {
+          // An unusable remote answer is named here: it otherwise reads only
+          // as the caller's bare 502.
+          logLine("warn", "paseo tunnel remote port invalid", { ...ridField(), id, port: local }, undefined, this.ts);
+          this.stop(id);
+          return;
+        }
         const proc = Bun.spawn([this.sortie, "port", "--", id, `${local}:${port}`], {
           stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env),
         });
         tunnel.proc = proc;
         // A rejected `exited` (a wait failure) must still stop the tunnel: the
         // rejection arm stops it, so a dead forward cannot linger as ready.
-        void proc.exited.then(() => {
-          if (this.tunnels.get(id) === tunnel) this.stop(id);
+        void proc.exited.then((code) => {
+          if (this.tunnels.get(id) !== tunnel) return;
+          // A forward that was ready turning up dead is an outage: name it, or
+          // the session simply loses its Paseo pane with no trace (an exit
+          // before ready is already answered by the startup-line check below).
+          if (tunnel.ready) logLine("warn", "paseo tunnel exited", { ...ridField(), id, port: local, exitCode: code }, undefined, this.ts);
+          this.stop(id);
         }, (e: unknown) => {
           logLine("warn", "paseo tunnel exited promise rejected", { ...ridField(), id, ...errFields(e) }, undefined, this.ts);
           if (this.tunnels.get(id) === tunnel) this.stop(id);
@@ -144,6 +155,9 @@ export class PaseoTunnels {
             // halves that no prefix match could ever reassemble.
             line += decoder.decode(chunk.subarray(0, end === -1 ? 256 : Math.min(end, 256)), { stream: true });
             if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
+              // Name the mismatch (line capped to the 256 already read): a
+              // silent stop here left a failed start with only the caller's 502.
+              logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, port: local, line: line.slice(0, 256) }, undefined, this.ts);
               this.stop(id);
             } else if (end !== -1) {
               tunnel.ready = true;

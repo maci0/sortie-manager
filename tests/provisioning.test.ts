@@ -248,3 +248,22 @@ test("injected clock and job-id source replay job lists byte-for-byte and expire
   }
   expect(await runOnce()).toBe(await runOnce());
 });
+
+test("a returned (not thrown) failed provisioning copy is logged once with kind and exit code", async () => {
+  const queue = new Provisioning(1);
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    const job = queue.submit("spec-returned-failure", undefined, 1, async () => ({ ok: false as const, kind: "timeout", message: "sortie run timed out", exitCode: -1 }));
+    if (job.kind !== "ok") throw new Error(job.kind);
+    expect((await job.done)[0]?.ok).toBe(false);
+    const lines = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } }).filter((o) => o.msg === "provisioning copy failed");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.job).toBe(job.id);
+    expect(lines[0]?.copy).toBe(0);
+    expect(lines[0]?.kind).toBe("timeout");
+    expect(lines[0]?.exitCode).toBe(-1);
+  } finally {
+    restoreStderr();
+    queue.stop();
+  }
+});

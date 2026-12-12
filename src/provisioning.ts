@@ -29,6 +29,9 @@ function failure(kind: string, message: string): SortieResult {
   return { ok: false, kind, message, exitCode: -1 };
 }
 
+/** A settled copy that already logged its cause in the thrown arm (`logged`). */
+type Settled = SortieResult & { logged?: boolean };
+
 export class Provisioning {
   private readonly jobs = new Map<string, Job>();
   private readonly controller = new AbortController();
@@ -164,10 +167,17 @@ export class Provisioning {
           // with the job/copy so the operator can pivot from the UI state to the cause.
           const cause = tailChars(redact(errMessage(e)), 500);
           logLine("warn", "provisioning copy failed", { ...ridField(), job: job.id, copy: index, ...errFields(e) }, undefined, this.ts);
-          return failure("internal", cause ? `Provisioning worker failed: ${cause}` : "Provisioning worker failed");
-        }).then((result) => {
-          copy.result = result;
-          copy.state = result.ok ? "started" : "failed";
+          const failed: Settled = { ...failure("internal", cause ? `Provisioning worker failed: ${cause}` : "Provisioning worker failed"), logged: true };
+          return failed;
+        }).then((result: Settled) => {
+          // A worker may return an ordinary failed SortieResult without throwing
+          // or logging (a bare test worker); count it here so every failed copy
+          // reads on /metrics, pivoting by job/copy from this line. The thrown
+          // arm above already named its cause, so it logs once.
+          const { logged, ...copyResult } = result;
+          if (!copyResult.ok && !logged) logLine("warn", "provisioning copy failed", { ...ridField(), job: job.id, copy: index, kind: copyResult.kind, exitCode: copyResult.exitCode }, undefined, this.ts);
+          copy.result = copyResult;
+          copy.state = copyResult.ok ? "started" : "failed";
           this.active--;
           this.settle(job);
           this.pump();

@@ -222,3 +222,36 @@ if (viaJson) {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a Paseo forward that closes after ready is logged with its exit code", async () => {
+  // A ready forward turning up dead must name itself: the readiness line is
+  // already out, so no startup check answers this, and the session would
+  // otherwise simply lose its Paseo pane with no trace.
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-exitcode-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/usr/bin/env bun
+let a = process.argv.slice(2); if (a[0] === "-o") a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id, spec] = a;
+if (cmd !== "port") process.exit(2);
+const [local, remote] = spec.split(":");
+process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
+await Bun.sleep(30);
+process.exit(7);
+`, { mode: 0o700 });
+  const seen: string[] = [];
+  const origWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  const tunnels = new PaseoTunnels(sortie);
+  try {
+    expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
+    const deadline = Date.now() + 5_000;
+    while (tunnels.port(id) !== null && Date.now() < deadline) await Bun.sleep(10);
+    expect(tunnels.port(id)).toBeNull();
+    const deadline2 = Date.now() + 5_000;
+    while (!seen.some((l) => l.includes("paseo tunnel exited") && l.includes('"exitCode":7')) && Date.now() < deadline2) await Bun.sleep(10);
+    expect(seen.some((l) => l.includes("paseo tunnel exited") && l.includes('"exitCode":7'))).toBe(true);
+  } finally {
+    process.stderr.write = origWrite;
+    tunnels.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

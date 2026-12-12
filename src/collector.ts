@@ -73,7 +73,7 @@ export class Collector {
   private readonly onRelease: ((c: Collector) => void) | null;
   // Declared here, not as a parameter property: parameter properties are not erasable
   // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.
-  private readonly metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void } | undefined;
+  private readonly metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void; streamRefused(kind: string): void } | undefined;
   private readonly observe: ((metrics: Metrics | null) => void) | undefined;
   readonly id: string;
 
@@ -81,7 +81,7 @@ export class Collector {
     cfg: CollectorConfig,
     id: string,
     onRelease?: (c: Collector) => void,
-    metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void },
+    metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void; streamRefused(kind: string): void },
     observe?: (metrics: Metrics | null) => void,
     onClaim?: () => boolean,
   ) {
@@ -198,6 +198,9 @@ export class Collector {
       // was created, but the cap has since filled: claiming here anyway overshot STREAMING_MAX
       // on every retry/revive. Defer to the same retry tick a dead stream uses; the slot frees
       // as streams exit, and a watcherless collector arms no timer (its next subscribe restarts it).
+      // Counted like every other cap refusal: a collector that keeps deferring
+      // while full must read on /metrics, not only as a repeated deferred line.
+      this.metrics?.streamRefused("stats");
       logLine("warn", "telemetry stream deferred: streaming cap reached", { ...ridField(), id: this.id }, undefined, wallClock(this.cfg));
       this.send({ t: "down", message: "telemetry busy: streaming cap reached", retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
