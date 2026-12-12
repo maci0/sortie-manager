@@ -17,6 +17,17 @@ const list = [{ ID: allocation, NodeID: node, ClientStatus: "pending", CreateInd
   TaskStates: { [task]: { Events: [{ Time: 1, DisplayMessage: "Preparing" }, { Time: 2, DisplayMessage: "Waiting for image TOKEN=hidden" }] } },
 }];
 
+test("a BOM-led catalog parses and an invalid-UTF-8 catalog is rejected", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-nomad-bom-"));
+  const catalog = join(dir, "nomad.json");
+  try {
+    writeFileSync(catalog, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(cfg))]));
+    expect(readNomad(catalog)).toMatchObject(cfg);
+    writeFileSync(catalog, Buffer.from([0x7b, 0xff, 0x7d]));
+    expect(() => readNomad(catalog)).toThrow();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 describe("Nomad job inspection", () => {
   test("joins by node UUID and displays the pending event and blocked placement metrics", async () => {
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {

@@ -1,6 +1,6 @@
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
-import { truncateUtf8 } from "./text.ts";
+import { hasLoneSurrogate, truncateUtf8 } from "./text.ts";
 
 const downloadLimit = 4 * 1024 * 1024;
 const previewLimit = 32 * 1024;
@@ -13,8 +13,11 @@ type ArtifactResult =
 type Probe = (script: string, input: string) => Promise<{ out: string; code: number }>;
 
 function validPath(path: unknown): path is string {
+  // A lone surrogate (a `\udcXX` JSON escape for a non-UTF-8 filename byte) is not U+FFFD, so
+  // the regex alone would pass it to the wire, where `encodeURIComponent` throws and
+  // `URLSearchParams` silently mangles it to U+FFFD: reject unpaired halves explicitly.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-  return typeof path === "string" && new TextEncoder().encode(path).length <= 512 && !/[\u0000-\u001f\u007f\ufffd]/.test(path) &&
+  return typeof path === "string" && new TextEncoder().encode(path).length <= 512 && !hasLoneSurrogate(path) && !/[\u0000-\u001f\u007f\ufffd]/.test(path) &&
     path.split("/").every(part => part && part !== "." && part !== "..");
 }
 

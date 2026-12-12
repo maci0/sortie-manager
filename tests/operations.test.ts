@@ -19,6 +19,18 @@ test("structured log search caps storage and results and combines case-insensiti
   expect(logQuery(new URLSearchParams("level=WRONG"))).toBeNull();
 });
 
+test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma spellings match", () => {
+  const search = new LogSearch();
+  search.append({ ts: "", level: "info", msg: "Café Straße ΟΣ" });
+  // NFD query (e + combining acute) against the NFC row, ß against ss, medial σ against final ς.
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "Cafe\u0301" }))))).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "STRASSE" }))))).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "οσ" }))))).toHaveLength(1);
+  // The 256 limit counts the folded form in UTF-8 bytes: 129 ß fold to 258 bytes of "ss".
+  expect(logQuery(new URLSearchParams({ q: "ß".repeat(129) }))).toBeNull();
+  expect(logQuery(new URLSearchParams({ q: "ß".repeat(128) }))).not.toBeNull();
+});
+
 test("the timeline validates dates and discards events from other sessions", () => {
   const event = { id, time: "2026-12-11T12:21:15Z", action: "token=private", exit_code: null };
   expect(timelineItems({ items: [event, { ...event, id: "20261211-130000" }, { ...event, time: "yesterday" }] }, id))

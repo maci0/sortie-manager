@@ -75,7 +75,9 @@ function privateDatabase(path: string): Database {
 const percent = (used: number | null, total: number | null) =>
   used !== null && total !== null && total > 0 ? Math.max(0, Math.min(100, (used / total) * 100)) : null;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-const label = (value: string) => truncateUtf8(redact(value.replace(/[\x00-\x1f\x7f]/g, "").normalize("NFC")), 80);
+const stripControls = (value: string) => value.replace(/[\x00-\x1f\x7f]/g, "");
+const foldedLabel = (value: string) => redact(stripControls(value).normalize("NFC"));
+const label = (value: string) => truncateUtf8(foldedLabel(value), 80);
 
 export type HistoryQuery = { ids: string[]; range: number; field: string; workload: string | null; alerts: boolean };
 
@@ -83,7 +85,11 @@ export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
   const ids = [...new Set(q.get("ids")?.split(",") ?? [])];
   const range = RANGE_MS[(q.get("range") ?? "1h") as keyof typeof RANGE_MS];
   const metric = q.get("metric") ?? "cpu";
-  const workload = q.get("workload") || null;
+  // Stored names are `label()` output: NFC, controls stripped, redacted, cut to 80 UTF-8 bytes.
+  // Fold the lookup term the same way (minus the cut, kept as the length gate below) so an NFD
+  // spelling ("Cafe\u0301") hits the NFC row ("Café") instead of missing the exact `name = ?`.
+  const rawWorkload = q.get("workload") || null;
+  const workload = rawWorkload ? foldedLabel(rawWorkload) || null : null;
   const fields = workload ? WORK_FIELDS : HOST_FIELDS;
   if (!Object.hasOwn(RANGE_MS, q.get("range") ?? "1h") || !Object.hasOwn(fields, metric) ||
       ids.length > 8 || ids.some((id) => !SESSION_ID.test(id)) || (workload && new TextEncoder().encode(workload).length > 80)) return null;

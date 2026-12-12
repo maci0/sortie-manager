@@ -37,7 +37,12 @@ export function readNomad(path: string): Nomad {
   if (!isAbsolute(path)) throw Error();
   const file = statSync(path);
   if (!file.isFile() || file.size > 1048576) throw Error();
-  const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } = JSON.parse(readFileSync(path, "utf8"));
+  // Explicit encoding, fatal and BOM-tolerant: `readFileSync(path, "utf8")` silently replaced
+  // invalid bytes with U+FFFD and kept a BOM, so both a corrupt catalog and a valid BOM-led
+  // one failed as an opaque JSON error. The decoder strips one leading BOM (the WHATWG
+  // default) and throws on invalid UTF-8; either way `readNomad` still throws, as before.
+  const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } =
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)));
   if (!Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535 ||
       (cfg.managed !== undefined && typeof cfg.managed !== "boolean") ||
       (cfg.managed && (cfg.port !== 4646 || cfg.token !== undefined)) ||
@@ -142,7 +147,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
       await res.body?.cancel();
       throw Error();
     }
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder("utf-8"); // Nomad API text is UTF-8 by contract; explicit like `spawn.ts`
     let data = "", size = 0;
     for await (const chunk of res.body) {
       if (chunk.length > limit - size) {

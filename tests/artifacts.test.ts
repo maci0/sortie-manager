@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { readArtifacts } from "../src/artifacts.ts";
 import { startServer } from "../src/server.ts";
 
 test("artifact browsing is authenticated, scoped to one session and bounded", async () => {
@@ -45,6 +46,8 @@ process.exit(await child.exited);
     expect(await (await get("preview", name)).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: true });
     for (const bad of ["../env", "/etc/passwd", "nested/../blob"]) expect((await get("download", bad)).status).toBe(400);
     for (const missing of ["symlink", "escape/env", "hardlink"]) expect((await get("download", missing)).status).toBe(404);
+    // A lone surrogate in the requested path is rejected like any invalid path, never echoed.
+    expect((await get("download", "bad\udcff-name")).status).toBe(400);
     expect((await get("preview", "blob")).status).toBe(415);
     expect((await get("download", "large")).status).toBe(413);
     const raw = await get("download", "blob");
@@ -56,4 +59,15 @@ process.exit(await child.exited);
     server.stopAll();
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("artifact listings drop lone-surrogate paths instead of echoing them to the wire", async () => {
+  // A `\udcXX` JSON escape (a non-UTF-8 filename byte via surrogateescape) is not U+FFFD, so
+  // the control-character filter alone let it through; `validPath` now rejects unpaired halves.
+  const probe = async () => ({ out: JSON.stringify({ entries: [
+    { path: "good.txt", size: 3 }, { path: "bad\udcff-name.txt", size: 3 },
+  ], truncated: false }), code: 0 });
+  const result = await readArtifacts("20261212-120000", new URLSearchParams("mode=list"), probe);
+  if (!("entries" in result)) throw new Error("expected a listing");
+  expect(result.entries).toEqual([{ path: "good.txt", size: 3 }]);
 });

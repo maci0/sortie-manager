@@ -55,6 +55,9 @@ test("history persists downsampled host and workload data across restarts and ex
     expect(store.read(query({ metric: "gpuTemperature" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 63], [a, 63], [b, 50]]);
     expect(defined(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]).value).toBe(120);
     expect(defined(store.read(query({ metric: "workloadMemory", workload: "worker" }), t + 40_000).points[0]).value).toBe(10);
+    // Stored names are NFC (`label()`); an NFD lookup term folds to the same NFC row.
+    store.sample(a, t + 60_000, { ...m, top: [{ pid: 4, started: 1, comm: "café", cpu: 7, mem: 1, elapsedS: 1 }] });
+    expect(defined(store.read(query({ metric: "workloadCpu", workload: "cafe\u0301" }), t + 90_000).points[0]).value).toBe(7);
     expect(store.read(query({ range: "7d", alerts: "1" }), t + 8 * 86400000)).toMatchObject({ sessions: [], events: [], points: [] });
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });

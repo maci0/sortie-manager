@@ -94,7 +94,7 @@ export class PaseoTunnels {
         // Drain CLI diagnostics without buffering them after the startup line.
         const expected = `==> 127.0.0.1:${local} -> 127.0.0.1:${port} on ${id}`;
         let line = "";
-        const decoder = new TextDecoder();
+        const decoder = new TextDecoder("utf-8"); // CLI diagnostics are UTF-8; explicit like `spawn.ts`
         await proc.stderr.pipeTo(new WritableStream<Uint8Array>({
           write: (chunk) => {
             if (tunnel.ready || this.tunnels.get(id) !== tunnel) return;

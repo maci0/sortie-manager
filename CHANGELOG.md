@@ -10,6 +10,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Terminal and launch-copy builders now enforce their own session-id, command and copy-count rules for every caller, not only the HTTP entry points.
 - [Internal] Harden the CI gate wiring: full-history checkout so the changelog/tag tests run in CI instead of silently skipping, per-ref concurrency that never cancels a release-tag run, fail-closed shellcheck platform pairing (OS+arch) instead of an arch-blind chained expression, arch-scoped Bun cache keys, and a `make test-browser` uv check plus a named-path `CHROMIUM` failure.
 - Name page-build chunks from content independent of Bun output order.
+- Fixed Unicode matching on the log-search and history-workload paths: log search now folds NFC, full case folding (ß to ss) and final sigma like the fleet filter, with its 256 limit counted in folded UTF-8 bytes; history workload lookups fold to the NFC form stored for them; artifact paths with lone surrogates are rejected instead of passing the U+FFFD check to the wire; Nomad and Paseo decoders name UTF-8 explicitly and the Nomad catalog decodes fatally (BOM-led catalogs parse, invalid UTF-8 is rejected). Tests cover each case.
 
 ## [0.10.0] - 2026-12-12
 
