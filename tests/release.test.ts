@@ -132,7 +132,10 @@ test("current version is the newest released heading; a tagged HEAD carries no U
     // HEAD is not tagged (the common case between releases): staged
     // [Unreleased] entries are expected and must ship under the next bump.
   }
-  if (!tagged) return;
+  if (!tagged) {
+    console.error("SKIP tagged-HEAD Unreleased guard: HEAD is not tagged (staged [Unreleased] entries are expected)");
+    return;
+  }
   const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
   expect(unreleased, "[Unreleased] must be empty at a tagged HEAD").not.toContain("###");
 });
@@ -211,15 +214,20 @@ test("every version tag has a changelog heading; a tagged HEAD matches package.j
   const md = read("CHANGELOG.md");
   const released = [...md.matchAll(/^## \[([^\]]+)\] - \d{4}-\d{2}-\d{2}$/gm)].map((m) => m[1]);
   for (const t of tags) expect(released, `changelog heading for ${t}`).toContain(t.slice(1));
+  // HEAD is not tagged: the release tag lands after the bump commit, so
+  // there is nothing to compare yet (the heading guard above is the
+  // pre-tag check). Only the describe probe may fail into the skip: running
+  // the expect inside the try would swallow a real version mismatch at a
+  // tagged HEAD as "not tagged" and pass.
+  let atHead: string;
   try {
-    const atHead = git("describe", "--tags", "--exact-match", "HEAD");
-    const pkg = JSON.parse(read("package.json")) as { version: string };
-    expect(atHead, "tagged HEAD vs package.json").toBe(`v${pkg.version}`);
+    atHead = git("describe", "--tags", "--exact-match", "HEAD");
   } catch {
-    // HEAD is not tagged: the release tag lands after the bump commit, so
-    // there is nothing to compare yet (the heading guard above is the
-    // pre-tag check).
+    console.error("SKIP tagged-HEAD version guard: HEAD is not tagged (the release tag lands after the bump commit)");
+    return;
   }
+  const pkg = JSON.parse(read("package.json")) as { version: string };
+  expect(atHead, "tagged HEAD vs package.json").toBe(`v${pkg.version}`);
 });
 
 // Supply-chain pin: every direct dependency is an exact version (no range, tag
@@ -788,6 +796,8 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/profiles.test.ts", "SKIP listProfiles EACCES: running as root"],
     ["tests/release.test.ts", "SKIP changelog-touch guard:"],
     ["tests/release.test.ts", "SKIP version-tag guard:"],
+    ["tests/release.test.ts", "SKIP tagged-HEAD Unreleased guard:"],
+    ["tests/release.test.ts", "SKIP tagged-HEAD version guard:"],
     ["tests/stats.test.ts", "SKIP collector live-/proc under"],
     ["tests/metrics.test.ts", "SKIP scrape under"],
     ["tests/browser/run.py", "SKIP full-graphics connections scenario:"],
