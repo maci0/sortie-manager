@@ -30,6 +30,9 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   panel.tabIndex = 0;
   const mode = picker.value === "auto" ? auto : picker.value;
   const groups = new Map<string, MachineNode[]>();
+  // Label identity folds to NFC like the group names above: the same repo spelled NFD by one
+  // machine and NFC by another ("cafe\u0301" vs "café") is one visible label, so the duplicate
+  // check must compare the folded form or it strips the disambiguating id from neither tile.
   const labels = new Set<string>();
   const duplicates = new Set<string>();
   graph.machines.forEach((m, index) => {
@@ -38,8 +41,9 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       mode === "repo" ? i.repo || "No repository" : i.profile).normalize("NFC");
     if (!groups.has(name)) groups.set(name, []);
     defined(groups.get(name)).push(m);
-    if (labels.has(m.label)) duplicates.add(m.label);
-    labels.add(m.label);
+    const label = m.label.normalize("NFC");
+    if (labels.has(label)) duplicates.add(label);
+    labels.add(label);
   });
   const rows = [...groups].sort(([a, left], [b, right]) => mode === "state"
     ? order.indexOf(defined(left[0]).lamp) - order.indexOf(defined(right[0]).lamp)
@@ -75,7 +79,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     const preview = 4;
     const extra: HTMLButtonElement[] = [];
     for (const m of machines) {
-      const detail = duplicates.has(m.label) ? m.id : backend ? "" : mode === "profile" ? m.backend : m.detail;
+      const detail = duplicates.has(m.label.normalize("NFC")) ? m.id : backend ? "" : mode === "profile" ? m.backend : m.detail;
       const title = [...new Set([m.label, m.backend, m.detail, states[m.lamp], m.id])].join(" · ");
       const button = el("button", { type: "button", className: "mini", title, "aria-label": title,
         "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",

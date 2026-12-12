@@ -54,10 +54,14 @@ export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e
   }
 }
 
-/** `err` as log fields: the redacted message only (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. No stack: the same rows feed the `/api/logs` ring served to the page, and a stack carries absolute install paths and any value the constructor captured beyond the redactor's shapes. */
+/** `err` as log fields: the redacted message only (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. No stack: the same rows feed the `/api/logs` ring served to the page, and a stack carries absolute install paths and any value the constructor captured beyond the redactor's shapes. Lone surrogates take the same `replaceLoneSurrogates` as the log sink (an Error can be built from parsed JSON text carrying a `"\ud800"` escape, and the ring serves the value without the sink's clean), and a non-Error whose `String()` throws (a throwing `toString`/`Symbol.toPrimitive`) reads as an unnameable error instead of propagating: `logUnhandled`'s catch would otherwise drop the escape line whole. */
 export function errFields(e: unknown): { error: string } {
-  if (e instanceof Error) return { error: redact(e.message) };
-  return { error: redact(String(e)) };
+  if (e instanceof Error) return { error: redact(replaceLoneSurrogates(e.message)) };
+  try {
+    return { error: redact(replaceLoneSurrogates(String(e))) };
+  } catch {
+    return { error: "unnameable error" };
+  }
 }
 
 /**

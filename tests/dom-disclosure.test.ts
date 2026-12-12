@@ -136,4 +136,11 @@ test("disclosure remembers a folded card across rebuilds, by title, until re-ope
   detached.open = false;
   detached.listeners.toggle?.();
   expect((disclosure("DomTest Card") as unknown as FakeEl).open).toBe(true);
+
+  // The folded memory key folds to NFC: the same title spelled NFD on one rebuild and NFC
+  // on the next is one card, so a fold recorded under either spelling carries across.
+  const nfdFolded = disclosure("DomTest Cafe\u0301") as unknown as FakeEl;
+  nfdFolded.open = false;
+  nfdFolded.listeners.toggle?.();
+  expect((disclosure("DomTest Caf\u00e9") as unknown as FakeEl).open).toBe(false);
 });

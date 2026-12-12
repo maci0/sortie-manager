@@ -285,3 +285,13 @@ test("empty results, a busy single-machine action, and the Nomad submit name the
   expect(nomad).toContain('id="nomad-run">Submit job<');
   expect(nomad).not.toContain('id="nomad-run">Submit<');
 });
+
+test("lanes duplicate labels fold to NFC: NFD and NFC spellings of one label both disambiguate", () => {
+  const lanes = readFileSync("web/lanes.ts", "utf8");
+  // The label identity folds like the group names beside it: "cafe\u0301" (NFD) and "caf\u00e9"
+  // (NFC) are one visible label, so both tiles need the id detail. A raw-spelling Set missed
+  // the pair and stripped the id from neither.
+  expect(lanes).toContain('const label = m.label.normalize("NFC");');
+  expect(lanes).toContain('duplicates.has(m.label.normalize("NFC"))');
+  expect(lanes).not.toContain("labels.has(m.label)");
+});

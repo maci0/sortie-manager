@@ -75,6 +75,13 @@ test("errFields keeps only the redacted message for errors, stringifies the rest
   expect(f.error).toBe("boom");
   expect("stack" in f).toBe(false);
   expect(errFields("plain").error).toBe("plain");
+  // A lone surrogate from parsed JSON text ("\\ud800") takes the sink's clean here too: the
+  // same rows feed the /api/logs ring (Response.json), which never passes the logLine clean.
+  expect(errFields(new Error("\ud800 boom")).error).toBe("\ufffd boom");
+  expect(errFields("\ud800x").error).toBe("\ufffdx");
+  // A non-Error whose String() throws reads as an unnameable error instead of propagating
+  // out of errFields (logUnhandled's catch would drop the escape line whole).
+  expect(errFields({ toString() { throw new Error("hostile"); } }).error).toBe("unnameable error");
 });
 
 test("errMessage renders Errors by message and everything else by String()", () => {
