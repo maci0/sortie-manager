@@ -51,8 +51,15 @@ export class Provisioning {
   submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true } | { kind: "full" | "mismatch" | "budget" } {
     for (const [id, j] of this.jobs) {
       if (j.settled !== undefined && this.now() - j.settled >= RETAIN_MS) this.jobs.delete(id);
-      else if (key ? j.key === key : !j.key && j.hash === hash && j.settled === undefined) {
-        return j.hash === hash ? { kind: "ok", id, done: j.done, replay: true } : { kind: "mismatch" };
+      // Key and hash are separate scopes and either can join an overlapping job: a keyed
+      // launch is held by the page across retries, so an unkeyed retry of the same spec
+      // (second tab, curl) must join its in-flight copies, not provision a second fleet;
+      // a keyed retry of an unkeyed in-flight job likewise joins it and adopts the key,
+      // so a later keyed retry still replays the settled job within retention.
+      else if (key ? j.key === key || (j.hash === hash && j.settled === undefined) : j.hash === hash && j.settled === undefined) {
+        if (j.hash !== hash) return { kind: "mismatch" };
+        if (key && !j.key) j.key = key;
+        return { kind: "ok", id, done: j.done, replay: true };
       }
     }
     if (!admitted) return { kind: "budget" };

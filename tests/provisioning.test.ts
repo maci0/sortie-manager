@@ -41,6 +41,55 @@ test("queue shares slots with terminals, deduplicates, and cancels only queued c
   expect(queue.submit("spec", "retry-key", 3, run)).toEqual({ ...job, replay: true });
 });
 
+test("an unkeyed or keyed duplicate joins an overlapping launch regardless of which came first", async () => {
+  // The page holds its key across retries, but a retry without one (second tab, curl)
+  // of the same spec must join the keyed job's in-flight copies instead of provisioning
+  // a second fleet; the reverse order adopts the key so a later keyed retry still
+  // replays the settled job within retention. After settle, an unkeyed repeat is a
+  // new deliberate launch and runs again.
+  const queue = new Provisioning(1);
+  const gate = Promise.withResolvers<void>();
+  let runs = 0;
+  const run = async () => {
+    runs++;
+    await gate.promise;
+    return { ok: true as const, data: { id: "20261212-140000" } };
+  };
+  const keyedFirst = queue.submit("spec", "page-key", 1, run);
+  if (keyedFirst.kind !== "ok") throw new Error(keyedFirst.kind);
+  expect(queue.submit("spec", undefined, 1, run)).toEqual({ ...keyedFirst, replay: true });
+  const different = queue.submit("different", undefined, 1, run);
+  if (different.kind !== "ok") throw new Error(different.kind);
+  expect(different.id).not.toBe(keyedFirst.id);
+  gate.resolve();
+  await keyedFirst.done;
+  expect(runs).toBe(1);
+  queue.stop();
+
+  const reverse = new Provisioning(1);
+  const gate2 = Promise.withResolvers<void>();
+  let runs2 = 0;
+  const run2 = async () => {
+    runs2++;
+    await gate2.promise;
+    return { ok: true as const, data: { id: "20261212-140001" } };
+  };
+  const unkeyedFirst = reverse.submit("spec", undefined, 1, run2);
+  if (unkeyedFirst.kind !== "ok") throw new Error(unkeyedFirst.kind);
+  expect(reverse.submit("spec", "page-key", 1, run2)).toEqual({ ...unkeyedFirst, replay: true });
+  gate2.resolve();
+  await unkeyedFirst.done;
+  expect(runs2).toBe(1);
+  // The adopted key replays inside retention; an unkeyed repeat after settle runs again.
+  expect(reverse.submit("spec", "page-key", 1, run2)).toMatchObject({ kind: "ok", id: unkeyedFirst.id, replay: true });
+  const deliberate = reverse.submit("spec", undefined, 1, run2);
+  if (deliberate.kind !== "ok") throw new Error(deliberate.kind);
+  expect(deliberate.id).not.toBe(unkeyedFirst.id);
+  await deliberate.done;
+  expect(runs2).toBe(2);
+  reverse.stop();
+});
+
 test("a terminal slot release is idempotent, so duplicate frees cannot exceed the parallel cap", () => {
   const queue = new Provisioning(1);
   const slot = defined(queue.terminalSlot());

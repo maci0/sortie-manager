@@ -101,6 +101,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
   page never read it. A request id equal to the session token is likewise
   no longer echoed back as `x-request-id` or stored in the log ring: a
   fresh id is minted instead.
+- Provisioning launches join across keyed and unkeyed retries: an unkeyed duplicate of a keyed in-flight launch (or a keyed retry of an unkeyed one) now replays the same job instead of provisioning a second fleet, and the adopted key replays within retention; a lost response retried without the page's key no longer launches twice.
 - **Breaking: error log rows no longer carry a `stack` field, and a
   `sortie` timeout names only the command.** Before: `errFields` put a
   redacted `stack` (or `null`) on every error row, the `/api/logs` ring
