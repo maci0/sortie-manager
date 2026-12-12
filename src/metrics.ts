@@ -261,7 +261,10 @@ export function render(page: Page): string {
 
 /** Sum of a counter's samples on one machine's page whose labels include every `where` pair; null when it has none.
  *  Page values compare unescaped and NFC-folded, like addPage's label fold: a writer spelling
- *  a value NFD (or escaping it) is the same identity as the NFC `where` spelling. */
+ *  a value NFD (or escaping it) is the same identity as the NFC `where` spelling. Both sides
+ *  also drop lone surrogates (`replaceLoneSurrogates`, addPage's fold): a page decoded from
+ *  UTF-8 carries U+FFFD where invalid bytes stood, so an uncleaned lone-surrogate `where`
+ *  value could never match the page it names. */
 export function counterSum(text: string, name: string, where: Record<string, string>): number | null {
   let sum: number | null = null;
   const pairs = Object.entries(where);
@@ -276,7 +279,7 @@ export function counterSum(text: string, name: string, where: Record<string, str
     const end = end0 > pos && text[end0 - 1] === "\r" ? end0 - 1 : end0;
     if (text.startsWith(name, pos) && (text[pos + n] === "{" || text[pos + n] === " ")) {
       const s = parseSample(text.slice(pos, end));
-      if (s && s.name === name && pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && unescapeLabel(lv).normalize("NFC") === v.normalize("NFC")))) {
+      if (s && s.name === name && pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && replaceLoneSurrogates(unescapeLabel(lv)).normalize("NFC") === replaceLoneSurrogates(v).normalize("NFC")))) {
         const v = Number(s.value);
         // A counter is never negative or infinite: a page saying so has no usable total.
         if (!Number.isFinite(v) || v < 0) return null;

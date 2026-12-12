@@ -316,6 +316,10 @@ test("counterSum folds page label values like addPage: unescaped and NFC, so NFD
   expect(counterSum('m{agent="a\\"b"} 5\n', "m", { agent: 'a"b' })).toBe(5);
   expect(counterSum('m{agent="a\\nb"} 5\n', "m", { agent: "a\nb" })).toBe(5);
   expect(counterSum('m{agent="other"} 5\n', "m", { agent: "caf\u00e9" })).toBeNull();
+  // Both sides drop lone surrogates like addPage's fold: a UTF-8-decoded page carries U+FFFD
+  // for invalid bytes, so a lone-surrogate where value names that same page value.
+  expect(counterSum('m{agent="\uFFFD"} 5\n', "m", { agent: "\ud800" })).toBe(5);
+  expect(counterSum('m{agent="\ud800"} 5\n', "m", { agent: "\uFFFD" })).toBe(5);
 });
 
 test("counterSum matches the full metric name at a line start, not a longer name ending in it", () => {

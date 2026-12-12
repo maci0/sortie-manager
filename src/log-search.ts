@@ -13,8 +13,10 @@ type LogQuery = { q: string; level: string; rid: string };
 /** Case-fold for matching: the page's fleet filter (`web/app.ts` `fold`), kept in step.
  * NFC first (NFD input matches NFC fields), full folding via upper+lower (ß folds to ss),
  * and final sigma to σ. `toLowerCase()` alone misses all three: "Cafe\u0301" never matches
- * "Café", "STRASSE" never matches "Straße", and "ΟΣ" lowers to "ος", not "οσ". */
-const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().replaceAll("ς", "σ");
+ * "Café", "STRASSE" never matches "Straße", and "ΟΣ" lowers to "ος", not "οσ".
+ * The round runs twice: capital ẞ (U+1E9E) lowers to ß, which only a second upper+lower
+ * expands to ss, so a one-round fold leaves ẞ and ß/SS in different buckets. */
+const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
 
 export function logQuery(params: URLSearchParams): LogQuery | null {
   const q = fold(params.get("q")?.trim() ?? "");

@@ -93,6 +93,11 @@ test("history rejects invalid filters and private file violations", () => {
     for (const params of [{ metric: "cpu FROM elsewhere" }, { range: "constructor" }, { ids: "invalid" }, { workload: "worker" }]) {
       expect(parseHistoryQuery(new URLSearchParams({ ids: a, ...params }))).toBeNull();
     }
+    // The lookup term folds like the stored side (`label()`): a lone surrogate becomes the
+    // U+FFFD the row was stored under, never a spelling no row can carry.
+    const loneWorkload = (workload: string) => defined(parseHistoryQuery(new URLSearchParams({ ids: a, metric: "workloadCpu", workload }))).workload;
+    expect(loneWorkload("a\ud800b")).toBe("a\uFFFDb");
+    expect(loneWorkload("a\ud800b")).toBe(loneWorkload("a\uFFFDb"));
     writeFileSync(file, "", { mode: 0o600 });
     symlinkSync(file, `${file}.link`);
     expect(() => new MetricHistory({ ...defined(load({}).history), file: `${file}.link` }, () => {})).toThrow();

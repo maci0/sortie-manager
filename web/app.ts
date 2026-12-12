@@ -515,8 +515,9 @@ const shortName = (i: Item) => i.name || (i.repo ? (i.repo.split("/").filter(Boo
 const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
 const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
 /** Case-fold for matching: NFC (so NFD input matches NFC fields), full folding via upper+lower
- * (ß folds to ss), and final sigma to σ. İ still folds to i̇, so ASCII "i" does not match it. */
-const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().replaceAll("ς", "σ");
+ * (ß folds to ss; the round runs twice so capital ẞ folds to ss too), and final sigma to σ.
+ * İ still folds to i̇, so ASCII "i" does not match it. Kept in step with `src/log-search.ts`. */
+const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
 
 /** Folded search fields per item, keyed by the item object: `items` is replaced wholesale on
  * each poll and never mutated in place, so identity is a sound memo key. Folding is

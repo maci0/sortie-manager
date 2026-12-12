@@ -4,7 +4,7 @@ import { constants, closeSync, fstatSync, openSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
-import { truncateUtf8 } from "./text.ts";
+import { replaceLoneSurrogates, truncateUtf8 } from "./text.ts";
 import type { Metrics } from "./stats.ts";
 
 const DAY_MS = 86400000;
@@ -76,7 +76,10 @@ const percent = (used: number | null, total: number | null) =>
   used !== null && total !== null && total > 0 ? Math.max(0, Math.min(100, (used / total) * 100)) : null;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
 const stripControls = (value: string) => value.replace(/[\x00-\x1f\x7f]/g, "");
-const foldedLabel = (value: string) => redact(stripControls(value).normalize("NFC"));
+// Clean lone surrogates before folding, like the stored side (`label()` cuts via
+// `truncateUtf8`, which replaces them): a lookup term still carrying one must fold to the
+// U+FFFD spelling the row was stored under, not to itself.
+const foldedLabel = (value: string) => redact(replaceLoneSurrogates(stripControls(value)).normalize("NFC"));
 const label = (value: string) => truncateUtf8(foldedLabel(value), 80);
 
 export type HistoryQuery = { ids: string[]; range: number; field: string; workload: string | null; alerts: boolean };

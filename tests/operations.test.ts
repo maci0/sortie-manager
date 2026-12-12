@@ -26,6 +26,13 @@ test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "Cafe\u0301" }))))).toHaveLength(1);
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "STRASSE" }))))).toHaveLength(1);
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "οσ" }))))).toHaveLength(1);
+  // Capital ẞ (U+1E9E) lowers to ß first; only a second upper+lower round expands it to ss,
+  // so every spelling of the sharp s finds the same row.
+  for (const q of ["\u1e9e", "SS", "ß"]) expect(search.search(defined(logQuery(new URLSearchParams({ q }))))).toHaveLength(1);
+  const sharp = new LogSearch();
+  sharp.append({ ts: "", level: "info", msg: "x \u1e9e y" });
+  expect(sharp.search(defined(logQuery(new URLSearchParams({ q: "SS" }))))).toHaveLength(1);
+  expect(sharp.search(defined(logQuery(new URLSearchParams({ q: "ß" }))))).toHaveLength(1);
   // The 256 limit counts the folded form in UTF-8 bytes: 129 ß fold to 258 bytes of "ss".
   expect(logQuery(new URLSearchParams({ q: "ß".repeat(129) }))).toBeNull();
   expect(logQuery(new URLSearchParams({ q: "ß".repeat(128) }))).not.toBeNull();
