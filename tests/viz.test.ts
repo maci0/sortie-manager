@@ -456,6 +456,9 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   // Native disclosure and progress take the cockpit paint, not UA chrome.
   expect(css).toContain('summary::marker { content: "▸ "; color: var(--dim); }');
   expect(css).toContain("progress, .bar-meter, .core { border: 1px solid CanvasText; }");
+  // Inline SVG stays square too: the k0s reference diagram nodes and the trend
+  // bars in profile-views carry no rounded corner, like every CSS corner.
+  expect(readFileSync("web/profile-views.ts", "utf8")).not.toMatch(/\brx:/);
   expect(css).toContain(".js-progress-skin::-webkit-progress-value { background: var(--route); }");
   expect(html).toContain('id="bulk-progress" class="js-progress-skin"');
 });

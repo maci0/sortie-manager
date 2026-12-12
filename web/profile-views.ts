@@ -58,7 +58,7 @@ function network(): HTMLElement {
     diagram.append(node);
   }
   function node(x: number, y: number, name: string, detail: string, color: string) {
-    diagram.append(svg("rect", { x: x - 85, y: y - 23, width: 170, height: 46, rx: 8, fill: "var(--panel)", stroke: color }));
+    diagram.append(svg("rect", { x: x - 85, y: y - 23, width: 170, height: 46, fill: "var(--panel)", stroke: color }));
     label(x, y - 3, name, color, 13);
     label(x, y + 13, detail, "var(--dim)");
   }
@@ -156,7 +156,7 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
     if (value == null) return;
     const height = Math.max(1, 26 * value / peak);
     chart.append(svg("rect", { x: 120 - (values.length - index) * step, y: 27 - height, width: step - 2, height,
-      fill: index === values.length - 1 ? "var(--cyan)" : "var(--route)", rx: 1 }));
+      fill: index === values.length - 1 ? "var(--cyan)" : "var(--route)" }));
   });
   return chart;
 }
