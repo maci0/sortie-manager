@@ -281,7 +281,8 @@ test("a concurrent login burst cannot slip past the throttle between its check a
         return { s, cookie };
       }),
     );
-    expect(statuses.every((x) => x.s === 401 && !x.cookie)).toBe(true);
+    expect(statuses).toHaveLength(41);
+    expect(statuses.map((x) => [x.s, x.cookie])).toEqual(Array(41).fill([401, false]));
   } finally {
     await srv.stop(true);
   }
@@ -681,8 +682,7 @@ test("a failed /api request pivots by rid to its sortie failure line, and counts
     const access = parsed.filter((o) => o.msg === "request" && o.rid === "rid-pivot-http");
     const probeFails = parsed.filter((o) => o.msg === "ssh probe failed" && o.rid === "rid-pivot-http");
     expect(access).toHaveLength(1);
-    expect(probeFails.length).toBeGreaterThanOrEqual(1);
-    expect(probeFails.every((o) => o.kind === "journal" || o.kind === "scrape")).toBe(true);
+    expect(probeFails.map((o) => o.kind).sort()).toEqual(["journal", "scrape"]);
     // The sessions list makes the non-ssh ls call. Count its series before/after a
     // cache-busting rm (which busts the ls cache), so the delta is this request's.
     const lsCount = () => {
@@ -793,16 +793,15 @@ test("streaming spawns are capped: past the cap a desktop socket is closed, not 
       await opened(ws);
     }
     // Refused sockets are closed by the server at once (1011); accepted ones stay open
-    // on the fake's echo pipe. Poll briefly: closes land asynchronously after open.
+    // on the fake's echo pipe. Poll until every socket settled OPEN or CLOSED, then the
+    // cap is exact: 260 offered, 256 live, the other 4 closed. A looser `>=4` also
+    // passed a cap of 250; counting only CONNECTING missed peers still CLOSING.
     const deadline = Date.now() + 10_000;
-    let refused = 0;
-    while (Date.now() < deadline) {
-      refused = socks.filter((w) => w.readyState === WebSocket.CLOSED).length;
-      if (refused >= 4) break;
+    while (Date.now() < deadline && socks.filter((w) => w.readyState === WebSocket.CLOSED).length < 4) {
       await new Promise((r) => setTimeout(r, 50));
     }
-    expect(refused).toBeGreaterThanOrEqual(4);
-    expect(socks.filter((w) => w.readyState === WebSocket.OPEN).length).toBeLessThanOrEqual(256);
+    expect(socks.filter((w) => w.readyState === WebSocket.OPEN)).toHaveLength(256);
+    expect(socks.filter((w) => w.readyState === WebSocket.CLOSED)).toHaveLength(4);
   } finally {
     for (const w of socks) try { w.close(); } catch { /* already closed */ }
   }
@@ -1133,8 +1132,10 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   expect(again.status).toBe(304);
   // Terminal and GPU code stay out of the entry chunk; both load on demand instead.
   const entryText = await chunk.text();
-  const lazy = [...entryText.matchAll(/chunk-[A-Za-z0-9_-]+\.js/g)].map((m) => m[0]).filter((n) => n !== entry);
-  expect(lazy.length).toBeGreaterThan(0);
+  const lazy = [...new Set([...entryText.matchAll(/chunk-[A-Za-z0-9_-]+\.js/g)].map((m) => m[0]))].filter((n) => n !== entry);
+  // The entry must reach lazy code (term/gpu): >0 passed while a single stray
+  // chunk reference served, with the rest of the lazy graph unreachable.
+  expect(lazy.length).toBeGreaterThanOrEqual(2);
   for (const name of lazy) {
     const r = await fetch(`${base}/${name}`, { headers: authed });
     expect(r.status).toBe(200);
@@ -1218,7 +1219,10 @@ test("a JSON null body is a refused request, not an internal error, on every bod
 test("every href and src in the built page serves its file, fonts byte-exact", async () => {
   const html = await (await fetch(`${base}/`, { headers: authed })).text();
   const refs = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => defined(m[1])).filter((u) => !u.startsWith("data:") && !u.startsWith("#"));
-  expect(refs.length).toBeGreaterThan(0);
+  // Entry script + CSS + 3 preloaded fonts minimum: a page whose stylesheet
+  // link dropped out still passed >0 (the font loop below never fetched it).
+  expect(refs.length).toBeGreaterThanOrEqual(5);
+  expect(refs.some((u) => u.endsWith(".css"))).toBe(true);
   expect(refs).toContain("/fonts/b612-latin-400-normal.woff2");
   for (const u of refs) {
     const r = await fetch(`${base}${u}`, { headers: authed });

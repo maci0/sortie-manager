@@ -179,7 +179,7 @@ test("secure managed catalog requires private local credentials and verifies mut
     expect(requests.map((request) => request.url)).toEqual([
       "/v1/jobs", "/v1/job/example/allocations", expect.stringContaining("/v1/client/fs/logs/"), "/v1/job/example",
     ]);
-    expect(requests.every((request) => request.token === token)).toBe(true);
+    expect(requests.map((request) => request.token)).toEqual(Array(requests.length).fill(token));
 
     writeCatalog({ tokenFile: undefined });
     expect(await nomad({ ...readNomad(catalog), port }, job, "run")).toEqual({ evaluation: allocation });
@@ -211,8 +211,8 @@ test("Nomad optional status reads log their failure instead of vanishing silentl
     expect(status).toMatchObject({ allocations: [{ session: null, cpu: null }], scheduling: null });
     const lines = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } }).filter((o) => o.msg === "nomad optional read failed");
     expect(lines.map((l) => l.what).sort()).toEqual([`allocation ${allocation} stats`, "evaluations", `node ${node}`].sort());
-    expect(lines.every((l) => String(l.error).includes("nomad endpoint down"))).toBe(true);
-    expect(lines.every((l) => l.job === "example")).toBe(true);
+    expect(lines.map((l) => String(l.error).includes("nomad endpoint down"))).toEqual(Array(3).fill(true));
+    expect(lines.map((l) => l.job)).toEqual(Array(3).fill("example"));
   } finally {
     get.mockRestore();
     process.stderr.write = orig;

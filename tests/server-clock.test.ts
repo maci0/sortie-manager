@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Registry } from "../src/registry.ts";
 import { startServer } from "../src/server.ts";
@@ -56,10 +56,17 @@ test("a token reading is stamped when its scrape answers, not when the scrape st
   // read no rate at all.
   const slowLog = join(scratch, "slow-calls.log");
   writeFileSync(slowLog, "");
+  // Gate the wrapper's /metrics sleep on this file: the test moves the injected
+  // clock while a scrape is in flight, so it must know the scrape actually
+  // entered the wrapper, not hope a fixed wall sleep covered spawn+queue lag
+  // (clock moved before the probe read it, or after it answered — both silently
+  // changed the stamps the rate divides by).
+  const slowGate = join(scratch, "slow-gate");
+  writeFileSync(slowGate, "held\n");
   const slowWrapper = join(scratch, "fake-sortie-slow");
   writeFileSync(
     slowWrapper,
-    `#!/bin/sh\necho "$@" >> "${slowLog}"\ncase "$*" in *"/metrics"*) sleep 0.5 ;; esac\nexec "${fake}" "$@"\n`,
+    `#!/bin/sh\necho "$@" >> "${slowLog}"\ncase "$*" in *"/metrics"*) while [ -e "${slowGate}" ]; do sleep 0.02; done ;; esac\nexec "${fake}" "$@"\n`,
     { mode: 0o755 },
   );
   let slowNow = Date.parse("2026-12-11T13:40:00Z");
@@ -71,19 +78,32 @@ test("a token reading is stamped when its scrape answers, not when the scrape st
   const slowServer = startServer({ ...slowCfg, port: slowPort }, schema, token);
   try {
     const slowUrl = `http://127.0.0.1:${slowPort}/api/gauntlet?ids=20261211-122115`;
+    const scrapeEntered = async (n: number) => {
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        const count = (existsSync(slowLog) ? readFileSync(slowLog, "utf8").split("\n") : []).filter((l) => l.includes("/metrics")).length;
+        if (count >= n) return;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`scrape ${n} never entered the slow wrapper`);
+    };
     const first = fetch(slowUrl, { headers: authed });
-    await new Promise((r) => setTimeout(r, 150)); // the /metrics probe is sleeping in the wrapper
+    await scrapeEntered(1); // the /metrics probe is gated inside the wrapper
     slowNow += 9_000;
+    rmSync(slowGate, { force: true });
     expect((await first).status).toBe(200);
     slowNow += 10_000; // at the 10 s scrape TTL from the first scrape's completion (T+9 s): it probes again
+    writeFileSync(slowGate, "held\n");
     const second = fetch(slowUrl, { headers: authed });
-    await new Promise((r) => setTimeout(r, 150));
+    await scrapeEntered(2);
     slowNow += 60_000;
+    rmSync(slowGate, { force: true });
     const res2 = await second;
     expect(res2.status).toBe(200);
     const body2 = (await res2.json()) as { machines: Record<string, { live: number | null }> };
     expect(body2.machines["20261211-122115"]?.live).toBe(0);
   } finally {
+    rmSync(slowGate, { force: true });
     await slowServer.stop(true);
   }
 });

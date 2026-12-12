@@ -90,7 +90,7 @@ if (cmd === "-o") {
   try {
     const probe = () => fetch(route(), { headers: auth });
     const results = await Promise.all([probe(), probe(), probe()]);
-    expect(results.every(r => r.ok)).toBe(true);
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
     expect(readFileSync(join(dir, "calls"), "utf8")).toBe("x");
     expect((await fetch(route())).status).toBe(401);
     expect((await fetch(route(), { method: "DELETE", headers: { ...auth, origin: "http://example.invalid" } })).status).toBe(403);

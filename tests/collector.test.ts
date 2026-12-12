@@ -161,7 +161,13 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
   c.subs.add({ send: () => {} });
   try {
     c.start();
-    await new Promise((r) => setTimeout(r, 100));
+    // Poll for the slot claim instead of a fixed 100 ms: on a loaded CI host the
+    // spawn had not claimed yet, so released==0 then stop()==1 passed even if
+    // start() never spawned (stop would still release once).
+    const tick = () => new Promise((r) => setTimeout(r, 10));
+    const deadline = Date.now() + 5_000;
+    while ((c as unknown as { slots: number }).slots < 1 && Date.now() < deadline) await tick();
+    expect((c as unknown as { slots: number }).slots).toBe(1);
     expect(released).toBe(0);
     c.stop();
     expect(released).toBe(1);
@@ -172,7 +178,8 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     // A fresh stream on the same collector re-takes the slot.
     c.subs.add({ send: () => {} });
     c.start();
-    await new Promise((r) => setTimeout(r, 100));
+    while ((c as unknown as { slots: number }).slots < 1 && Date.now() < deadline) await tick();
+    expect((c as unknown as { slots: number }).slots).toBe(1);
     expect(released).toBe(1);
     c.stop();
     expect(released).toBe(2);

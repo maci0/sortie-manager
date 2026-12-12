@@ -90,7 +90,10 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
   }) as typeof process.stderr.write;
   try {
     const bad = await launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
-    expect(bad.every((r) => !r.ok)).toBe(true);
+    expect(bad).toEqual([
+      { ok: false, kind: "error", message: "backend refused", exitCode: 1 },
+      { ok: false, kind: "error", message: "backend refused", exitCode: 1 },
+    ]);
     const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
     expect(lines).toHaveLength(2);
     expect(lines.map((l) => l.copy).sort()).toEqual([0, 1]);
@@ -106,6 +109,7 @@ test("launchCopies logs each failed copy once with its index, kind and stderr, a
     expect(frozenLines[0]?.durationMs).toBe(0);
     seen.length = 0;
     const good = await launchCopies({ port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2);
+    expect(good).toHaveLength(2);
     expect(good.every((r) => r.ok)).toBe(true);
     const quiet = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
     expect(quiet).toHaveLength(0);
@@ -119,8 +123,7 @@ test("a missing sortie binary is a per-call result, not a throw, so every copy s
   const one = await sortieJSON(cfg, ["ls"]);
   expect(one).toEqual({ ok: false, kind: "spawn", message: expect.stringContaining("/nonexistent-sortie-manager"), exitCode: -1 });
   const results = await launchCopies(cfg, ["run", "shell"], ".", 3);
-  expect(results).toHaveLength(3);
-  expect(results.every((r) => !r.ok && r.kind === "spawn" && r.exitCode === -1)).toBe(true);
+  expect(results).toEqual(Array(3).fill({ ok: false, kind: "spawn", message: expect.stringContaining("/nonexistent-sortie-manager"), exitCode: -1 }));
 });
 
 test("bounded waits for running copies and starts no new ones after a failure", async () => {
@@ -190,13 +193,13 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
   }) as typeof process.stderr.write;
   try {
     const results = await runInRequest("rid-copy-1", null, async () => launchCopies({ port: 0, sortie: failing, intervalS: 2, profilesDir: "" }, ["run", "shell"], ".", 2));
-    expect(results.every((r) => !r.ok)).toBe(true);
+    expect(results).toEqual(Array(2).fill({ ok: false, kind: "error", message: "backend refused", exitCode: 1 }));
     const lines = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "launch copy failed");
     expect(lines).toHaveLength(2);
-    expect(lines.every((l) => l.rid === "rid-copy-1")).toBe(true);
+    expect(lines.map((l) => l.rid)).toEqual(["rid-copy-1", "rid-copy-1"]);
     expect(lines.map((l) => l.copy).sort()).toEqual([0, 1]);
-    expect(lines.every((l) => l.kind === "error" && l.exitCode === 1 && l.cmd === "run")).toBe(true);
-    expect(lines.every((l) => String(l.error).includes("backend refused"))).toBe(true);
+    expect(lines.map((l) => [l.kind, l.exitCode, l.cmd])).toEqual(Array(2).fill(["error", 1, "run"]));
+    expect(lines.map((l) => String(l.error).includes("backend refused"))).toEqual([true, true]);
     // Counting comes from the ALS-bound registry, not a passed-in sink.
     const reg = new Registry();
     await runInRequest("rid-count", reg, async () => {

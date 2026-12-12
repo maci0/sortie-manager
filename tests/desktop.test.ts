@@ -177,7 +177,24 @@ test("desktop script connects through python3 where bash is absent, and fails cl
       if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
       await Bun.spawn(["ln", "-s", real, join(dst, tool)]).exited;
     }
-    await new Promise((r) => setTimeout(r, 300)); // let the fake's cmdline land in /proc
+    // Poll /proc for the fake's cmdline instead of a fixed 300 ms: a loaded CI
+    // host could still be starting the fake when the script scanned, and the
+    // script would dial the 5901 default — failing (or worse, passing against
+    // a real VNC server on 5901) for timing, not behaviour.
+    {
+      const deadline = Date.now() + 5_000;
+      let landed = false;
+      while (Date.now() < deadline && !landed) {
+        for (const pid of readdirSync("/proc")) {
+          if (!/^\d+$/.test(pid)) continue;
+          try {
+            if (readFileSync(`/proc/${pid}/cmdline`, "utf8").includes(`-rfbport ${port}`)) { landed = true; break; }
+          } catch { /* raced exit */ }
+        }
+        if (!landed) await new Promise((r) => setTimeout(r, 20));
+      }
+      if (!landed) throw new Error("fake VNC server cmdline never landed in /proc");
+    }
     const run = async (bin: string) => {
       const proc = Bun.spawn([sh, "-c", DESKTOP_SCRIPT], { env: { PATH: bin }, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
       // Register the process if it ever becomes a promise-holding handle, then feed stdin.
