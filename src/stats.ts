@@ -58,7 +58,13 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
   // nothing, so fall back to plain `df -k` (no type column; the parser
   // below detects the missing column from the shifted numeric fields).
   const df = (path: "" | "/") => `echo @@df; df -kPT ${path} 2>/dev/null || df -kP ${path} 2>/dev/null || df -k ${path} 2>/dev/null;`;
-  const nvidia = 'if [ "$gpu" -eq 1 ]; then if gpu_sample=$(timeout -s KILL 1 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "%s\\n" "$gpu_sample"; fi; fi;';
+  // Plain `timeout 1`: coreutils `-s KILL` is absent from BusyBox timeout
+  // (Alpine/BusyBox: first signal is TERM by `-s`, and a wedged nvidia-smi
+  // ignoring TERM would hang the collector sample — but `gpu=1` is only set
+  // when `timeout` exists, and the outer `sortie ssh` probe has its own
+  // timeout, so TERM suffices; the old `-s KILL` silently disabled the nvidia
+  // leg entirely on BusyBox hosts where `timeout` rejects the flag).
+  const nvidia = 'if [ "$gpu" -eq 1 ]; then if gpu_sample=$(timeout 1 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "%s\\n" "$gpu_sample"; fi; fi;';
   // Shell builtins only. Skip suspended devices so a poll cannot wake an idle GPU.
   const gpu = [
     'echo @@gpu;', nvidia,

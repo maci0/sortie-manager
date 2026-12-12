@@ -175,6 +175,13 @@ test("collector script refuses a non-integer interval", () => {
   expect(collectorScript(1)).toContain("sleep 1;");
   // SLOW_EVERY cadence: df/pids refresh on the 1st, 2nd and every SLOW_EVERY-th sample.
   expect(collectorScript(2)).toContain("if [ $n -lt 2 ] || [ $((n % 5)) -eq 0 ]");
+  // Portable timeout: BusyBox timeout rejects `-s`/`-k` on some builds, which
+  // would silently disable the nvidia leg; plain `timeout 1` (TERM) is universal.
+  for (const s of [collectorScript(1), collectorScript(1, true), collectorScript(1, "watch")]) {
+    expect(s).not.toContain("timeout -s");
+    expect(s).not.toContain("timeout -k");
+    expect(s).toContain("timeout 1 nvidia-smi");
+  }
 });
 
 test("new readings: disk busy, packet loss and OOM kills", () => {

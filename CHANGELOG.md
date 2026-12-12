@@ -6,6 +6,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 - Fixed rate and average display math: disk/network rates that round up to a whole next unit now promote (`1023.96 B/s` reads `1.0 KiB/s`, not `1024 B/s`), and overflowing fleet/scan/history averages read as missing instead of `Infinity`; profile meters clamp to 0-100%.
 - Fix Unicode matching leftovers: fleet and log search fold capital ẞ to ss like ß, and Prometheus counter lookups and history workload terms drop lone surrogates to the U+FFFD spelling stored for them.
+- Terminals fall back to pipes when the host cannot open a PTY (headless CI sandboxes, restricted `/dev/ptmx`, minimal musl images), so launch/attach/components sockets still run the validated argv instead of refusing to spawn; the collector's NVIDIA leg uses plain `timeout 1` so BusyBox hosts report GPU data instead of silently dropping it.
 - Surface dropped-error causes instead of swallowing them: a throwing telemetry history write no longer escapes collector startup or skips its retry, a failed provisioning copy names its cause, and failed optional Nomad status reads are logged before degrading.
 - Name what to do next when manager logs, the job timeline, provisioning jobs or a Paseo forward fail, and confirm artifact downloads. Show a loading state in the provisioning queue instead of a blank list.
 - Reconcile the threat model and `SECURITY.md` with HEAD: optional launch budgets, builder-enforced argv invariants, opener/permission headers, and the desktop-stall module now match the code.

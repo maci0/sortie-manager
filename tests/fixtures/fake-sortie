@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # Answers the server tests' sortie -o json calls.
+# `env bash` (not /bin/bash): macOS ships bash 3.2 at /bin/bash but newer
+# Homebrew bash first on PATH; either works, and the hashbang must resolve
+# via PATH on hosts without /bin/bash (NixOS). Keep `set -euo pipefail`
+# (bash-only, hence bash shebang) — nothing here is POSIX-portable to sh.
 set -euo pipefail
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
 case ${1:-} in

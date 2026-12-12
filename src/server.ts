@@ -134,7 +134,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null; pipeTerm?: boolean };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -1547,28 +1547,59 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         let proc: Subprocess;
+        const termSend = (bytes: Uint8Array) => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          try {
+            // Backpressure like the desktop path: sendBinary returns -1 once its
+            // buffer is full (the frame is dropped, not queued). Ignoring that
+            // silently discards PTY output for as long as a slow reader stalls, so
+            // pause the socket and let `drain` resume it once the buffer empties.
+            if (ws.sendBinary(bytes) < 0) ws.pause();
+          } catch (e) {
+            logLine("warn", "terminal send failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+          }
+        };
         try {
-          proc = Bun.spawn([cfg.sortie, ...d.argv], {
-            ...(d.cwd !== undefined ? { cwd: d.cwd } : {}),
-            ...GROUP_SPAWN,
-            env: sessionEnv(process.env),
-            terminal: {
-              cols: d.cols,
-              rows: d.rows,
-              data(_t, bytes) {
-                if (ws.readyState !== WebSocket.OPEN) return;
-                try {
-                  // Backpressure like the desktop path: sendBinary returns -1 once its
-                  // buffer is full (the frame is dropped, not queued). Ignoring that
-                  // silently discards PTY output for as long as a slow reader stalls, so
-                  // pause the socket and let `drain` resume it once the buffer empties.
-                  if (ws.sendBinary(bytes) < 0) ws.pause();
-                } catch (e) {
-                  logLine("warn", "terminal send failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
-                }
+          try {
+            proc = Bun.spawn([cfg.sortie, ...d.argv], {
+              ...(d.cwd !== undefined ? { cwd: d.cwd } : {}),
+              ...GROUP_SPAWN,
+              env: sessionEnv(process.env),
+              terminal: {
+                cols: d.cols,
+                rows: d.rows,
+                data(_t, bytes) { termSend(bytes); },
               },
-            },
-          });
+            });
+          } catch (ptyError) {
+            // No PTY on this host (headless CI sandbox, restricted /dev/ptmx, musl
+            // target without ptys): Bun throws synchronously ("Failed to open PTY")
+            // instead of degrading. Fall back to pipes so the validated argv still
+            // runs; only a real missing binary (ENOENT) stays a spawn failure.
+            if (!/pty/i.test(ptyError instanceof Error ? ptyError.message : String(ptyError))) throw ptyError;
+            logLine("warn", "terminal PTY unavailable, falling back to pipes", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(ptyError) }, undefined, ts);
+            proc = Bun.spawn([cfg.sortie, ...d.argv], {
+              ...(d.cwd !== undefined ? { cwd: d.cwd } : {}),
+              stdin: "pipe", stdout: "pipe", stderr: "pipe",
+              ...GROUP_SPAWN,
+              env: sessionEnv(process.env),
+            });
+            // No pty: stdout/stderr are pumped to the socket and stdin takes the
+            // input frame in `message` (see the `pipeTerm` arm there).
+            d.pipeTerm = true;
+            for (const stream of [proc.stdout, proc.stderr] as ReadableStream<Uint8Array>[]) {
+              void (async () => {
+                const reader = stream.getReader();
+                try {
+                  for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    termSend(value);
+                  }
+                } catch { /* stream torn down with the socket */ } finally { try { reader.releaseLock(); } catch { /* already released */ } }
+              })();
+            }
+          }
         } catch (e) {
           streamDone();
           // Counted like the collector's spawn failure (collector.ts): the attempt is in the
@@ -1640,7 +1671,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           return;
         }
-        if (d.kind !== "term" || !d.proc?.terminal || d.proc.exitCode !== null || typeof msg !== "string") return;
+        if (d.kind !== "term" || !d.proc || (!d.proc.terminal && !d.pipeTerm) || d.proc.exitCode !== null || typeof msg !== "string") return;
+        const termProc = d.proc;
         let m: { t?: unknown; d?: unknown; c?: unknown; r?: unknown };
         try {
           m = JSON.parse(msg) as typeof m;
@@ -1659,8 +1691,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // (Bun logs it uncaught): the exited path owns closing the socket, so a
         // failure here is the same expected-close noise as the desktop write above.
         try {
-          if (m.t === "i" && typeof m.d === "string") d.proc.terminal.write(m.d);
-          else if (m.t === "r") d.proc.terminal.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
+          // Piped fallback has no terminal: input goes to stdin, resize is a
+          // no-op (a pipe carries no window size; the remote client reads its
+          // own defaults). The pty arm is untouched.
+          if (d.pipeTerm) {
+            if (m.t === "i" && typeof m.d === "string" && typeof termProc.stdin === "object") termProc.stdin.write(m.d);
+          } else if (termProc.terminal) {
+            const term = termProc.terminal;
+            if (m.t === "i" && typeof m.d === "string") term.write(m.d);
+            else if (m.t === "r") term.resize(dim(String(m.c), d.cols), dim(String(m.r), d.rows));
+          }
         } catch (e) {
           logLine("warn", "terminal input write failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
         }

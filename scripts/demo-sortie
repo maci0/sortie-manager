@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Synthetic screenshot/demo fleet. Requires bash arrays, supports macOS bash 3.2
-# (no bash-4 constructs). Without bash the shebang fails before sh can run it.
+# (no bash-4 constructs). `env bash` resolves via PATH (Homebrew on macOS,
+# NixOS without /bin/bash); without bash the shebang fails before sh can run it.
 #   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
 # DEMO_FLEET_SIZE=200 mixes backends, profiles and states across 200 machines.
 # Pin DEMO_NOW=<epoch seconds> (all timestamps) and DEMO_SEED=<n> (telemetry
