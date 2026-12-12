@@ -312,6 +312,24 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(eqHelp.code).toBe(2);
   expect(eqHelp.err).toContain("sbom: --help takes no value");
   expect(eqHelp.err).not.toContain("unknown argument: --help");
+  // An empty output is usage (exit 2, named), not a runtime write failure
+  // against an empty path (exit 1), like the server's empty destination.
+  const emptyOut = await run([bun, sbom, ""]);
+  expect(emptyOut.code).toBe(2);
+  expect(emptyOut.out).toBe("");
+  expect(emptyOut.err).toContain("sbom: output path must not be empty");
+  expect(emptyOut.err).not.toContain("cannot write");
+  // Harness `--help=`/`--version=` name the flag handed a value, like the
+  // server and sbom parsers, not "unknown argument".
+  for (const [flag, name] of [["--help=foo", "--help"], ["--version=", "--version"]] as const) {
+    const eq = await run(["python3", harness, flag]);
+    expect(eq.code).toBe(2);
+    expect(eq.err).toContain(`browser-e2e: ${name} takes no value`);
+    expect(eq.err).not.toContain(`unknown argument: ${name}`);
+  }
+  const unknownEq = await run(["python3", harness, "--bogus=1"]);
+  expect(unknownEq.code).toBe(2);
+  expect(unknownEq.err).toContain("browser-e2e: unknown argument: --bogus=1");
   const unwritable = await run([bun, sbom, join(root, "no-such-dir", "out.json")]);
   expect(unwritable.code).toBe(1);
   expect(unwritable.out).toBe("");
@@ -329,7 +347,7 @@ test("demo-sortie and fake-sortie: no-argument commands reject trailing garbage;
   const demo = join(root, "scripts", "demo-sortie");
   const fake = join(root, "tests", "fixtures", "fake-sortie");
   for (const [script, name] of [[demo, "demo-sortie"], [fake, "fake-sortie"]] as const) {
-    for (const args of [["schema", "extra"], ["ls", "extra"], ["ls", "--help"], ["prune", "extra"], ["doctor", "extra"], ["doctor", "--bogus"], ["-o"], ["-o", "text", "ls"], ["-ojson", "ls"]]) {
+    for (const args of [["schema", "extra"], ["ls", "extra"], ["ls", "--help"], ["prune", "extra"], ["doctor", "extra"], ["doctor", "--bogus"], ["doctor", "--backend="], ["doctor", "--profile="], ["--help=foo"], ["--version=1"], ["-o"], ["-o", "text", "ls"], ["-ojson", "ls"]]) {
       const r = await run([script, ...args]);
       expect(r.code, `${name} ${args.join(" ")}`).toBe(2);
       expect(r.out).toBe("");

@@ -93,6 +93,13 @@ if (sbomArgs.length > 1) {
   process.exit(2);
 }
 
+// An empty output names itself as usage exit 2, not a runtime write
+// failure against an empty path (exit 1, `cannot write : ENOENT`): the
+// value was supplied and is invalid, like the server's empty destination.
+if (sbomArgs.length === 1 && sbomArgs[0] === "") {
+  cliWrite(2, `sbom: output path must not be empty\n${SBOM_HELP}`);
+  process.exit(2);
+}
 const pkg = JSON.parse(read("package.json")) as {
   name: string;
   version: string;

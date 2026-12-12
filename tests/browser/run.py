@@ -47,7 +47,9 @@ if _cli_args == ["-V"] or _cli_args == ["--version"]:
 if _cli_args:
     # Name the actual problem: a known flag with trailing garbage is not
     # an "unknown argument" (same wording as the server and sbom parsers).
-    if _cli_args[0] in ("-h", "--help", "-V", "--version"):
+    if _cli_args[0].startswith("--help=") or _cli_args[0].startswith("--version="):
+        _cli_write(f"browser-e2e: {_cli_args[0].split('=', 1)[0]} takes no value\n{USAGE}", err=True)
+    elif _cli_args[0] in ("-h", "--help", "-V", "--version"):
         _cli_write(f"browser-e2e: {_cli_args[0]} takes no other arguments\n{USAGE}", err=True)
     else:
         _cli_write(f"browser-e2e: unknown argument: {_cli_args[0]}\n{USAGE}", err=True)
