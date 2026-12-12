@@ -177,7 +177,10 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     return f;
   };
   for (let pos = 0, nl = text.indexOf("\n"); nl >= 0; pos = nl + 1, nl = text.indexOf("\n", pos)) {
-    const line = text.slice(pos, nl);
+    // A CRLF page (a writer on Windows, or a proxy that rewrites endings) leaves "\r" at the
+    // line end: strip one trailing CR so the TYPE/sample grammars see the same line LF produced.
+    const rawLine = text.slice(pos, nl);
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
     if (line[0] === "#") {
       const meta = META_LINE.exec(line);
       if (meta) {
@@ -263,7 +266,8 @@ export function counterSum(text: string, name: string, where: Record<string, str
   const n = name.length;
   for (let pos = 0; pos < text.length; ) {
     const nl = text.indexOf("\n", pos);
-    const end = nl < 0 ? text.length : nl;
+    const end0 = nl < 0 ? text.length : nl;
+    const end = end0 > pos && text[end0 - 1] === "\r" ? end0 - 1 : end0;
     if (text.startsWith(name, pos) && (text[pos + n] === "{" || text[pos + n] === " ")) {
       const s = parseSample(text.slice(pos, end));
       if (s && s.name === name && pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && unescapeLabel(lv).normalize("NFC") === v.normalize("NFC")))) {

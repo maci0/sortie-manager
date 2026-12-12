@@ -399,10 +399,13 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // apt pin (0.10.0-2) vanished when its pocket rotated, and the Homebrew
   // install floated, so the legs linted different versions and either could
   // break with no commit here. Relaxing to apt/brew again must fail here.
-  // The tarball names are built by the step's OS expression, so pin its two
+  // The tarball names are built by the step's OS/arch expressions, so pin its
   // platform fragments and (load-bearing) both sha256 digests: swapping a
-  // hash or a platform asset fails here, not at download-verify time.
-  expect(ci).toContain("shellcheck-v0.10.0.${{ runner.os == 'Linux' && 'linux.x86_64' || 'darwin.aarch64' }}.tar.xz");
+  // hash or a platform asset fails here, not at download-verify time. The arch
+  // must follow runner.arch (not the OS alone), or an Intel macOS image bump
+  // would silently fetch the arm64 tarball.
+  expect(ci).toContain("shellcheck-v0.10.0.$SHELLCHECK_HOSTOS.$SHELLCHECK_ARCH.tar.xz");
+  expect(ci).toContain("runner.arch == 'ARM64' && 'aarch64'");
   expect(ci).toContain("6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87");
   expect(ci).toContain("bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81");
   expect(ci).toContain("releases/download/v0.10.0/");

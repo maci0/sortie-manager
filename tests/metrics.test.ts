@@ -43,6 +43,12 @@ test("the in-place sample scan decides exactly what the full parse decides", () 
   // A colon is valid inside a sample name (Prometheus allows it): `x:foo` renders on
   // both paths, never as a bare `x` with the `:foo` tail dropped by the fast scan.
   expect(render1('x:foo{a="1"} 5\n', { machine: "m" })).toContain('x:foo{machine="m",a="1"} 5');
+  // A CRLF page (Windows writer or a rewriting proxy) renders exactly as its LF twin:
+  // the trailing CR is line ending, not part of the value or the TYPE word.
+  expect(render1("# TYPE x counter\r\nx{a=\"1\"} 5\r\n", { machine: "m" })).toBe(
+    render1("# TYPE x counter\nx{a=\"1\"} 5\n", { machine: "m" }),
+  );
+  expect(counterSum("# TYPE x counter\r\nx{a=\"1\"} 5\r\n", "x", { a: "1" })).toBe(5);
 });
 
 test("HELP text folds to NFC, so NFD and NFC spellings of one help render identical bytes in any scrape order", () => {

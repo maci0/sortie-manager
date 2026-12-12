@@ -25,6 +25,7 @@ also change this file in the same commit (enforced by
 - [Internal] Minimalism pass: one shared Prometheus label escaper (`src/promlabel.ts`) for the self-metrics and fleet-page writers, and `age()` computes `since()` once.
 - [Internal] Test-quality pass: direct pins for `termArgv` (every kind's exact argv, `show`'s 7-40 lowercase-hex window at both boundaries, `components` check/update verbatim), `redactDeep` (nested values and keys), `escLabel` and `cleanLoneSurrogates`; tightened loose assertions (cached-ls replay `kind`/`exitCode`, ssh failure-line count, byte-exact served fonts, journal/scrape probe deltas) and made the `stopAll` desktop test assert the stream process dies, not only the socket closes.
 - [Internal] Agent-rules pass: `AGENTS.md` Layout now names `src/promlabel.ts`, and its login, streaming-cap, CI/validate and changelog claims match the code and the `make` targets.
+- [Internal] Portability pass on the claimed Linux/macOS hosts and POSIX-sh remotes: the pid-kill starttime guard now counts `/proc/<pid>/stat` field 22 after the parenthesised comm (a comm holding spaces/parens no longer misreads a later field); CRLF Prometheus pages merge identically to their LF twins instead of rendering empty; the demo fleet's seeded jitter uses a portable LCG instead of bash `RANDOM` (whose sequence differs between bash 3.2 and 5), so a pinned demo replays byte-for-byte on either; CI fetches the shellcheck tarball for the runner's actual architecture instead of assuming it from the OS.
 
 ### Fixed
 

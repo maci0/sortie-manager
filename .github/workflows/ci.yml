@@ -53,9 +53,15 @@ jobs:
         # and either could break or drift with no commit here. Bump the
         # version and both hashes together.
         env:
-          SHELLCHECK_TARBALL: shellcheck-v0.10.0.${{ runner.os == 'Linux' && 'linux.x86_64' || 'darwin.aarch64' }}.tar.xz
+          # Architecture follows the runner, not the OS: macos-26 is arm64 today, but a
+          # deliberate bump to an Intel image must not silently fetch the arm64 tarball
+          # (exec format error) — fail the fetch instead. runner.arch is AMD64/ARM64.
+          SHELLCHECK_ARCH: ${{ runner.os == 'Linux' && 'x86_64' || runner.arch == 'ARM64' && 'aarch64' || '' }}
+          SHELLCHECK_HOSTOS: ${{ runner.os == 'Linux' && 'linux' || 'darwin' }}
           SHELLCHECK_SHA256: ${{ runner.os == 'Linux' && '6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87' || 'bbd2f14826328eee7679da7221f2bc3afb011f6a928b848c80c321f6046ddf81' }}
         run: |
+          test -n "$SHELLCHECK_ARCH" || { echo "unsupported shellcheck runner arch: ${{ runner.arch }} on ${{ runner.os }}" >&2; exit 1; }
+          SHELLCHECK_TARBALL="shellcheck-v0.10.0.$SHELLCHECK_HOSTOS.$SHELLCHECK_ARCH.tar.xz"
           curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors "https://github.com/koalaman/shellcheck/releases/download/v0.10.0/$SHELLCHECK_TARBALL" -o "$RUNNER_TEMP/$SHELLCHECK_TARBALL"
           if command -v sha256sum >/dev/null 2>&1; then echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | sha256sum -c -; else echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | shasum -a 256 -c -; fi
           tar -xJf "$RUNNER_TEMP/$SHELLCHECK_TARBALL" -C "$RUNNER_TEMP"

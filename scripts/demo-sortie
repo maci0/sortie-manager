@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Requires bash (arrays, RANDOM seeding): macOS ships bash 3.2, which this
+# Requires bash (arrays): macOS ships bash 3.2, which this
 # script stays compatible with (no bash-4 constructs); on a host without
 # bash it fails at the shebang instead of half-running under sh.
 # Synthetic sortie fleet for screenshots and demos:
 #   SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie" bun src/server.ts
 # DEMO_FLEET_SIZE=200 generates 200 machines with mixed backends, profiles and states.
 # DEMO_NOW=<epoch seconds> pins every timestamp; DEMO_SEED=<n> seeds the telemetry
-# jitter (bash RANDOM), so a pinned demo replays byte-for-byte. Unset, both stay live.
+# jitter, so a pinned demo replays byte-for-byte. Unset, both stay live. The jitter
+# is drawn from a small LCG keyed by DEMO_SEED, not bash RANDOM: RANDOM's sequence
+# differs between bash 3.2 (macOS) and bash 5 (Linux), so a seeded demo would differ
+# per platform the script claims to run on.
 # Names, numbers, commits, telemetry, journals and metrics are synthetic.
 set -euo pipefail
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
@@ -20,12 +23,19 @@ profiles=(gauntlet gauntlet gauntlet gauntlet gauntlet gauntlet)
 hosts=("" "" "" "" build-01.example.net build-01.example.net)
 reviews=40
 # A pinned clock and seed make the whole fleet byte-for-byte; unset stays live.
-# Seed before `now` stamps anything: every `RANDOM` read advances the one
-# sequence in this process, so seeding once up front pins every later draw
-# (each collector/journal frame included) to the seed's sequence.
+# Draws advance rnd_state inline (RND=$((...))): a rand() helper called via
+# $(rand) would run in a subshell and never advance the parent sequence. The LCG
+# (glibc constants, 31-bit) is seeded once up front so every later draw (each
+# collector/journal frame included) follows the seed's sequence identically on
+# bash 3.2 and bash 5. Unseeded, rnd_state starts from the pid and clock so live
+# demos still jitter. bash arithmetic is signed 64-bit on both, and the mask
+# keeps the product in range.
+rnd_state=1
 if [[ -n ${DEMO_SEED:-} ]]; then
   [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_SEED must be a non-negative integer" >&2; exit 2; }
-  RANDOM=$((10#$DEMO_SEED))
+  rnd_state=$(( (10#$DEMO_SEED & 2147483647) | 1 ))
+else
+  rnd_state=$(( (($$ + $(date -u +%s)) & 2147483647) | 1 ))
 fi
 now=${DEMO_NOW:-$(date -u +%s)}
 [[ $now =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_NOW must be epoch seconds" >&2; exit 2; }
@@ -86,25 +96,32 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
   while :; do
     local su=0 si=0 sw=0 stat=""
     for ((c = 0; c < cores; c++)); do
-      local busy=$((110 + RANDOM % 80 + n * 4)) wait=$((RANDOM % 6))
+      rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local busy=$((110 + rnd_state % 80 + n * 4))
+      rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local wait=$((rnd_state % 6))
       user[c]=$((user[c] + busy)) io[c]=$((io[c] + wait)) idle[c]=$((idle[c] + 200 - busy - wait))
       su=$((su + user[c])) si=$((si + idle[c])) sw=$((sw + io[c]))
       stat+="cpu$c ${user[c]} 0 0 ${idle[c]} ${io[c]} 0 0 0"$'\n'
     done
-    rx=$((rx + 400000 + RANDOM * 20)) tx=$((tx + 3000000 + RANDOM * 60))
-    rd=$((rd + 200 + RANDOM % 400)) wr=$((wr + 4000 + RANDOM % 6000))
-    printf '@@uptime\n%s 1000.0\n@@loadavg\n%s.%02d 5.10 4.80 6/412 9999\n' $((5400 + t)) $((4 + n % 3)) $((RANDOM % 100))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); rx=$((rx + 400000 + (rnd_state >> 4) % 32768 * 20))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); tx=$((tx + 3000000 + (rnd_state >> 4) % 32768 * 60))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); rd=$((rd + 200 + rnd_state % 400))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); wr=$((wr + 4000 + rnd_state % 6000))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); printf '@@uptime\n%s 1000.0\n@@loadavg\n%s.%02d 5.10 4.80 6/412 9999\n' $((5400 + t)) $((4 + n % 3)) $((rnd_state % 100))
     printf '@@stat\ncpu %s 0 0 %s %s 0 0 0\n%sctxt %s\n' "$su" "$si" "$sw" "$stat" $((t * 21000))
-    printf '@@meminfo\nMemTotal: 32871424 kB\nMemAvailable: %s kB\nCached: 9123456 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' $((14000000 - n * 900000 - RANDOM % 200000))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); printf '@@meminfo\nMemTotal: 32871424 kB\nMemAvailable: %s kB\nCached: 9123456 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' $((14000000 - n * 900000 - rnd_state % 200000))
     printf '@@vmstat\noom_kill %s\n' $((n % 7 == 3))
     printf '@@netdev\nInter-|   Receive\n face |bytes\n  ens4: %s 0 0 0 0 0 0 0 %s 0 0 0 0 0 0 0\n' "$rx" "$tx"
     printf '@@diskstats\n   8       0 sda 100 0 %s 0 100 0 %s 0 0 %s 0\n' "$rd" "$wr" $((t * 180))
-    printf '@@sockstat\nTCP: inuse %s orphan 0 tw 3 alloc 40 mem 2\n' $((30 + RANDOM % 8))
-    printf '@@psi_cpu\nsome avg10=%s.%02d avg60=9.00 avg300=8.00 total=1\n@@psi_memory\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=1\n@@psi_io\nsome avg10=1.%02d avg60=1.00 avg300=1.00 total=1\n' $((8 + RANDOM % 6)) $((RANDOM % 100)) $((RANDOM % 100))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); printf '@@sockstat\nTCP: inuse %s orphan 0 tw 3 alloc 40 mem 2\n' $((30 + rnd_state % 8))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local psi_a=$((8 + rnd_state % 6))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local psi_b=$((rnd_state % 100))
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local psi_c=$((rnd_state % 100))
+    printf '@@psi_cpu\nsome avg10=%s.%02d avg60=9.00 avg300=8.00 total=1\n@@psi_memory\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=1\n@@psi_io\nsome avg10=1.%02d avg60=1.00 avg300=1.00 total=1\n' "$psi_a" "$psi_b" "$psi_c"
     printf '@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 101430960 %s 0 0%% /\n/dev/sdb ext4 206292664 81234567 0 0%% /workspace\n' $((41000000 + n * 3000000))
     # pid utime stime starttime rss comm: ticks rise by a share of the 2 s window (200 ticks per core)
+    rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local pid_jitter=$((rnd_state % 20))
     printf '@@pids\n31201 %s 0 %s 98000 pytest\n31188 %s 0 %s 74000 cargo\n30770 %s 0 %s 189000 node\n7191 %s 0 0 16000 gauntlet\n30912 %s 0 %s 33000 microagent\n' \
-      $((t * 95 + RANDOM % 20)) $(((5400 + t - 40) * 100)) $((t * 88)) $(((5400 + t - 52) * 100)) $((t * 61)) $(((5400 + t - 95) * 100)) $((t * 3 / 2)) $((t * 4 / 5)) $(((5400 + t - 130) * 100))
+      $((t * 95 + pid_jitter)) $(((5400 + t - 40) * 100)) $((t * 88)) $(((5400 + t - 52) * 100)) $((t * 61)) $(((5400 + t - 95) * 100)) $((t * 3 / 2)) $((t * 4 / 5)) $(((5400 + t - 130) * 100))
     echo @@end
     t=$((t + 2))
     sleep 2

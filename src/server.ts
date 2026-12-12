@@ -760,9 +760,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const killKey = `kill:${id}:${pid}:${started ?? ""}`;
       // Overlapping kills of one pid (double-click) send one SIGTERM, not two. The starttime
       // check and the kill run in one remote shell, so the pid cannot be recycled between
-      // the check and the signal: /proc/<pid>/stat field 22 is that same starttime.
+      // the check and the signal: /proc/<pid>/stat field 22 is that same starttime. Field 22
+      // is counted after the parenthesised comm (which may itself hold spaces and parens), not
+      // by naive whitespace splitting, which would read a later field for such a process and
+      // refuse (or worse, accept) against the wrong starttime — same parse as PID_FILTER.
       const done = await killActions.coalesce(killKey, killKey, async () => {
-        const script = started === undefined ? `kill ${pid}` : `s=$(awk '{print $22}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
+        const script = started === undefined ? `kill ${pid}` : `s=$(awk '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); print f[20]}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
         const { err, code } = await sshProbe(id, script, "kill");
         return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
       });
