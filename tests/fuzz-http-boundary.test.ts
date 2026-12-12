@@ -29,19 +29,13 @@ import {
 	MAX_DIM,
 	parseBody,
 } from "../src/httpbody.ts";
-import { LaunchError } from "../src/launch.ts";
-import { releaseReader as spawnReleaseReader } from "../src/spawn.ts";
-import { releaseReader as httpReleaseReader } from "../src/httpbody.ts";
+import { LaunchError } from "../src/launcherror.ts";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzEnv("FUZZ_ITERS", 600);
 
 const COOKIE = "sortie_manager";
-
-test("releaseReader has one owner (spawn leaf, re-exported by httpbody)", () => {
-	expect(httpReleaseReader).toBe(spawnReleaseReader);
-});
 
 /** One-shot model of `parseBody` over already-split chunks: refuses by class, else the parsed value. */
 function modelBody(

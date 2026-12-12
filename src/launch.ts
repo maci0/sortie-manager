@@ -9,13 +9,13 @@ import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Schema } from "./sortie.ts";
 import { errnoCode } from "./errno.ts";
+import { LaunchError } from "./launcherror.ts";
 import { headGraphemes } from "./text.ts";
 
 const MAX_FIELD = 4096;
 const MAX_ARGS = 64;
 const PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/; // sortie's provider name rule
 const PROVIDER_OPT = /^[A-Za-z0-9_.-]+=.*$/;
-export class LaunchError extends Error {}
 
 function text(name: string, v: unknown, allowEmpty = false): string | undefined {
   if (v === undefined || v === null || (v === "" && !allowEmpty)) return undefined;

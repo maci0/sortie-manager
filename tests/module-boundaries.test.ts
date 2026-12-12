@@ -66,3 +66,19 @@ test("termargv and stopSampling ownership stay direct", () => {
   expect(read("web/insights.ts")).not.toContain("export { stopSampling");
   expect(read("web/app.ts")).toContain("import(\"./profile-views.ts\")");
 });
+
+// `releaseReader` is owned by `src/spawn.ts` and `meanStep` by `web/bytes.ts`;
+// neither is re-exported through a neighbour (`httpbody.ts`/`profile-views.ts`).
+// `LaunchError` is owned by the `src/launcherror.ts` leaf, so the HTTP boundary
+// (`httpbody.ts`) throws it without importing the launch-form builder.
+test("releaseReader/meanStep facades and LaunchError ownership stay direct", () => {
+  const root = join(import.meta.dir, "..");
+  const read2 = (rel: string) => readFileSync(join(root, rel), "utf8");
+  expect(read2("src/httpbody.ts")).not.toContain("export { releaseReader");
+  expect(read2("src/httpbody.ts")).not.toContain("from \"./launch.ts\"");
+  expect(read2("src/httpbody.ts")).toContain("from \"./launcherror.ts\"");
+  expect(read2("src/server.ts")).toContain("releaseReader } from \"./spawn.ts\"");
+  expect(read2("src/launch.ts")).not.toContain("export class LaunchError");
+  expect(read2("web/profile-views.ts")).not.toContain("export { meanStep");
+  expect(read2("tests/dashboard.test.ts")).toContain("from \"../web/bytes.ts\"");
+});

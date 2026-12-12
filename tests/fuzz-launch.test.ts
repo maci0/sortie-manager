@@ -9,7 +9,8 @@
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
-import { launchArgv, LaunchError } from "../src/launch.ts";
+import { launchArgv } from "../src/launch.ts";
+import { LaunchError } from "../src/launcherror.ts";
 import type { Schema } from "../src/sortie.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);

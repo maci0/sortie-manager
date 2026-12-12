@@ -3,7 +3,7 @@
  * Each copy is its own `sortie -o json ... --detach`, so one failure never stops the others.
  */
 import { monoClock, wallClock } from "./clock.ts";
-import { LaunchError } from "./launch.ts";
+import { LaunchError } from "./launcherror.ts";
 import { errFields, logLine } from "./log.ts";
 import type { LogField } from "./logtypes.ts";
 import { ridField } from "./requestctx.ts";
