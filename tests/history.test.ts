@@ -39,7 +39,9 @@ test("history persists downsampled host and workload data across restarts and ex
     store.sample(a, t, { ...m, cpuPct: null, top: [] });
     store.sample(a, t + 2000, m);
     store.sample(a, t + 3000, { ...m, cpuPct: 99 });
-    store.sample(b, t, { ...m, cpuPct: 0 });
+    store.sample(b, t, {
+      ...m, cpuPct: 0, gpuPct: 0, gpuMemoryUsedMiB: null, gpuMemoryTotalMiB: null, gpuTemperatureC: 50,
+    });
     store.sample(a, t + 30_000, { ...m, cpuPct: 60 });
     expect(statSync(file).mode & 0o777).toBe(0o600);
     store.close();
@@ -47,8 +49,9 @@ test("history persists downsampled host and workload data across restarts and ex
     const result = store.read(query(), t + 40_000);
     expect(result.points.map(({ id, value }) => [id, value])).toEqual([[a, 40], [a, 60], [b, 0]]);
     expect(result.points[1]!.bucket).toBe(result.points[0]!.bucket + 1);
-    expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points[0]!.value).toBe(50);
-    expect(store.read(query({ metric: "gpuTemperature" }), t + 40_000).points[0]!.value).toBe(63);
+    expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 50], [a, 50], [b, null]]);
+    expect(store.read(query({ metric: "gpu" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [a, null], [b, 0]]);
+    expect(store.read(query({ metric: "gpuTemperature" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 63], [a, 63], [b, 50]]);
     expect(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]!.value).toBe(120);
     expect(store.read(query({ metric: "workloadMemory", workload: "worker" }), t + 40_000).points[0]!.value).toBe(10);
     expect(store.read(query({ range: "7d", alerts: "1" }), t + 8 * 86400000)).toMatchObject({ sessions: [], events: [], points: [] });

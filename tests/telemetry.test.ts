@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
-import { TelemetryHistory, type TelemetrySample } from "../web/telemetry.ts";
+import { splitFrames } from "../src/frames.ts";
+import { parseSample, toMetrics } from "../src/stats.ts";
+import { gpuReadout, TelemetryHistory, type TelemetrySample } from "../web/telemetry.ts";
 import { HISTORY } from "../web/viz/model.ts";
 
 const sample: TelemetrySample = {
@@ -24,6 +26,21 @@ test("history preserves zero, excludes missing readings and marks observation ga
   expect(history.summary()).toMatchObject({ seconds: 2, samples: 4, means: { gpu: 30, mem: 50, rd: null, wr: 0 } });
   expect(history.charts().find((c) => c.key === "gpu")?.series[0]?.values.slice(-6)).toEqual([null, 0, null, 60, null, null]);
   expect(history.disconnect()).toBe(true);
+});
+
+test("GB10 keeps utilization and temperature when VRAM is unavailable", () => {
+  const [frame] = splitFrames("@@uptime\n10 10\n@@loadavg\n0 0 0 1/1\n@@gpu\n0, [N/A], [N/A], 50\n@@end\n").frames;
+  const metrics = toMetrics(parseSample(frame!, null, null)!, null);
+  expect(metrics).toMatchObject({
+    gpuPct: 0, gpuMemoryUsedMiB: null, gpuMemoryTotalMiB: null, gpuTemperatureC: 50,
+  });
+  expect(gpuReadout(metrics)).toBe("0% busy · VRAM n/a · 50 °C");
+  const history = new TelemetryHistory();
+  history.select("gb10");
+  history.record(metrics, health);
+  expect(history.summary().means).toMatchObject({ gpu: 0, vram: null });
+  const gpu = history.charts().find((chart) => chart.key === "gpu");
+  expect(gpu?.series.map((series) => series.values.at(-1))).toEqual([0, null]);
 });
 
 test("history bounds chart slots and resets duration across a reboot", () => {
