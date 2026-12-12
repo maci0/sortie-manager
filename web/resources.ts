@@ -158,7 +158,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
       label.style.textOverflow = "ellipsis";
       label.title = row.name;
       label.style.font = "inherit";
-      label.style.fontWeight = "600";
+      label.style.fontWeight = "700";
       label.style.textTransform = "none";
       label.style.letterSpacing = "normal";
       label.style.color = "var(--text)";

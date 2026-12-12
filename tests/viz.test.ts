@@ -382,4 +382,18 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter/i);
   expect(css).not.toMatch(/:hover[^{]*\{[^}]*scale\(/i);
   expect(css).not.toMatch(/text-shadow/i);
+  // The shipped faces carry only 400/700 (web/app.ts): intermediate weights synthesize
+  // from those and read as the framework default, so type stays on the pinned pair.
+  expect(css).not.toMatch(/font-weight:\s*(500|600)\b/);
+  expect(css).toContain("font: 700 var(--step-2)/1.2 var(--num);");
+  expect(css).toContain('font: 700 0.8125rem/0.875rem var(--ui);');
+  // Every text size quotes the --step scale; no raw size sits between two steps.
+  for (const raw of ["font-size: 0.75rem;", "font-size: 0.875rem;", "font-size: 1.625rem;"]) {
+    expect(css).not.toContain(raw);
+  }
+  // Native disclosure and progress take the cockpit paint, not UA chrome.
+  expect(css).toContain('summary::marker { content: "▸ "; color: var(--dim); }');
+  expect(css).toContain("progress, .bar-meter, .core { border: 1px solid CanvasText; }");
+  expect(css).toContain(".js-progress-skin::-webkit-progress-value { background: var(--route); }");
+  expect(html).toContain('id="bulk-progress" class="js-progress-skin"');
 });

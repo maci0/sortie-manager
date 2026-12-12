@@ -103,7 +103,7 @@ button[aria-disabled="true"] { cursor: not-allowed; }
   .tab-select[aria-selected="true"], .state-chips button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .fleet-list .row:has([aria-current="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .pane:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
-  .progress, .bar-meter, .core { border: 1px solid CanvasText; }
+  .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }
   .group-head[aria-expanded="false"]::before { content: "Collapsed: "; }
   .group-head[aria-expanded="true"]::before { content: "Expanded: "; }
 }
@@ -131,7 +131,7 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 .mark span { color: var(--dim); font-weight: 400; }
 .fleet-count { margin: 0; color: var(--dim); font-size: var(--step--1); font-variant-numeric: tabular-nums; }
 .bar-actions { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-left: auto; }
-.bar-actions button { min-height: 2.25rem; font-weight: 600; }
+.bar-actions button { min-height: 2.25rem; }
 .bar-actions button:not(.primary) { background: transparent; border-color: transparent; }
 .bar-actions button:not(.primary):hover { background: var(--panel-raised); }
 .bar-actions button:disabled { cursor: progress; }
@@ -165,13 +165,13 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 .state-chips button {
   display: flex; flex-direction: column-reverse; align-items: start; position: relative;
   padding: 0.25rem 1.5rem; background: transparent; border-color: transparent; color: var(--dim);
-  text-align: left; font-weight: 500; text-transform: capitalize;
+  text-align: left; text-transform: capitalize;
 }
 .state-chips button:hover { background: var(--panel-raised); }
 .state-chips .lamp { position: absolute; top: 0.6rem; left: 0.55rem; }
-.state-chips .n { color: var(--text); font-size: 1.625rem; font-variant-numeric: tabular-nums; font-weight: 600; }
+.state-chips .n { color: var(--text); font: 700 var(--step-2)/1.2 var(--num); font-variant-numeric: tabular-nums; }
 .state-chips button[aria-pressed="true"] { border-color: var(--route); background: var(--selection); color: var(--text); }
-.fleet-filter { width: auto; padding: 0.625rem 0.75rem; font-size: 0.875rem; }
+.fleet-filter { width: auto; padding: 0.625rem 0.75rem; font-size: var(--step--1); }
 ::placeholder { color: var(--dim); }
 .fleet-tools { display: flex; gap: 0.75rem; }
 .fleet-tools label { white-space: nowrap; min-width: 0; display: flex; align-items: center; gap: 0.375rem; flex: 1; }
@@ -192,7 +192,7 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
   }
   .fleet input[type="checkbox"]::before {
     content: ""; width: 0.875rem; height: 0.875rem; border: 1px solid var(--rule);
-    border-radius: 0.2rem; text-align: center; font: bold 0.8125rem/0.875rem system-ui; color: var(--night);
+    border-radius: 0.2rem; text-align: center; font: 700 0.8125rem/0.875rem var(--ui); color: var(--night);
   }
   .fleet input[type="checkbox"]:checked::before { content: "✓"; background: var(--route); }
   .fleet input[type="checkbox"]:indeterminate::before { content: "−"; background: var(--amber); }
@@ -215,8 +215,8 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
   background: transparent; border: 0; padding: 0 0.5rem 0 0.625rem; font-size: var(--step--1);
 }
 .fleet-list .lamp { grid-area: lamp; }
-.fleet-list .repo { grid-area: repo; font-weight: 600; font-size: var(--step-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fleet-list .rate { grid-area: rate; font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fleet-list .repo { grid-area: repo; font-weight: 700; font-size: var(--step-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-list .rate { grid-area: rate; font-size: var(--step--2); overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fleet-list .rate.failed { color: var(--red); }
 .fleet-list .rate.caution { color: var(--amber); }
 .fleet-list .profile { grid-area: profile; white-space: nowrap; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
@@ -278,7 +278,7 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
   pointer-events: none; white-space: nowrap;
 }
 .topo-label.selected { color: var(--route); }
-.topo-label.hub { color: var(--cyan); font-size: 0.75rem; }
+.topo-label.hub { color: var(--cyan); font-size: var(--step--2); }
 .topo-label .detail { color: var(--dim); }
 .topo-tip {
   /* hidden attribute alone would suffice for a block box; as the tip is
@@ -434,7 +434,7 @@ dialog label[hidden] { display: none; }
 
 /* Narrow screens stack the panels and let the page scroll. */
 @media (max-width: 75rem) {
-  .state-chips button { padding-right: 0; font-size: 0.75rem; }
+  .state-chips button { padding-right: 0; font-size: var(--step--2); }
   .bar-actions { margin-left: 0; }
 }
 @media (max-width: 60rem), (max-height: 42rem) {
@@ -538,6 +538,14 @@ dialog label, .fleet-tools label, .render-mode label { overflow-wrap: anywhere; 
 
 #log-search { color: var(--dim); padding-top: 0.625rem; font-size: var(--step--1); }
 summary { cursor: pointer; }
+/* Disclosure triangles paint the placard dim, like .group-head, not the UA default. */
+summary::marker { content: "▸ "; color: var(--dim); }
+details[open] > summary::marker { content: "▾ "; }
+/* Native progress takes the cockpit bars (route fill on the grid track), not the OS chrome. */
+.js-progress-skin { width: 16rem; max-width: 100%; height: 0.5rem; appearance: none; border: 0; border-radius: 0; background: var(--grid); }
+.js-progress-skin::-webkit-progress-bar { background: var(--grid); }
+.js-progress-skin::-webkit-progress-value { background: var(--route); }
+.js-progress-skin::-moz-progress-bar { background: var(--route); }
 .dashboard .card { padding: 0.875rem; border-color: transparent; background: var(--night); }
 /* Dashboard cards take the placard label like every other heading: no sentence-case override. */
 .dashboard .card .status-line { color: var(--dim); }

@@ -172,7 +172,7 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
     button.onclick = () => filter(key);
     list.append(button);
   });
-  const value = svg("text", { x: 60, y: 64, "text-anchor": "middle", fill: "var(--text)", "font-size": 26, "font-weight": 600 });
+  const value = svg("text", { x: 60, y: 64, "text-anchor": "middle", fill: "var(--text)", "font-size": 26, "font-weight": 700, "font-family": "var(--num)" });
   value.textContent = String(items.length);
   const unit = svg("text", { x: 60, y: 80, "text-anchor": "middle", fill: "var(--dim)", "font-size": 10 });
   unit.textContent = "sessions";
