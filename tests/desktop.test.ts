@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DESKTOP_SCRIPT, viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
 
@@ -135,14 +135,15 @@ test("desktop script connects through python3 where bash is absent, and fails cl
   // The script discovers the port by scanning /proc cmdlines, last match wins: a host
   // already running a VNC server (a dev box serving its own desktop) would win over the
   // fake below depending on pid order, so that precondition cannot pin anything here.
-  try {
-    for (const pid of readdirSync("/proc")) {
-      if (!/^\d+$/.test(pid)) continue;
-      let cmd = "";
-      try { cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { continue; }
-      if (/vnc[\s\S]*-rfbport/.test(cmd)) return;
-    }
-  } catch { /* no /proc (macOS CI): the scan finds nothing either way */ }
+  // No /proc (macOS CI): discovery cannot see the fake, so the script dials the 5901
+  // default. Remotes are Linux; the leg is pinned on the Linux CI runner.
+  if (!existsSync("/proc/self/cmdline")) return;
+  for (const pid of readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    let cmd = "";
+    try { cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { continue; }
+    if (/vnc[\s\S]*-rfbport/.test(cmd)) return;
+  }
   const srv = Bun.listen({
     hostname: "127.0.0.1",
     port: 0,
