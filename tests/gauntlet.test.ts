@@ -88,6 +88,21 @@ test("a credential-shaped agent name is redacted before it keys byAgent", () => 
   expect(Object.keys(aggregate([s]).byAgent)).toEqual(["Bearer [redacted]"]);
 });
 
+test("an over-long agent name is cut at 128 chars (grapheme-safe) in the run and fleet maps, never riding the wire whole", () => {
+  // The probe tail can carry an 8 MiB `agent` (a model-generated name from a workload the
+  // journal describes); byAgent keys are display identities only, so the cap cuts before
+  // NFC/redact: an over-long credential-shaped name also shrinks unredacted, and a cut
+  // inside an emoji cluster drops the partial cluster whole (`src/text.ts` headChars).
+  const long = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a".repeat(500), attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
+  expect(Object.keys(long.byAgent)).toEqual(["a".repeat(128)]);
+  expect(Object.keys(aggregate([long]).byAgent)).toEqual(["a".repeat(128)]);
+  const emoji = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a".repeat(127) + "\u{1F468}\u200d\u{1F469}\u200d\u{1F467}\u200d\u{1F466}".repeat(4), attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
+  expect(Object.keys(emoji.byAgent)).toEqual(["a".repeat(127)]);
+  const cred = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: `token=${"s".repeat(500)}`, attempt: 1, status: "ok", elapsed_s: 10, tokens: 1 })}\n@@end\n`) as RunStats;
+  expect(JSON.stringify(cred)).not.toContain("ssss");
+  expect(Object.keys(cred.byAgent)).toEqual(["token=[redacted]"]);
+});
+
 test("byAgent wire order is name-sorted, not encounter order: a replay replays byte-for-byte", () => {
   // Concurrent reviews end in varying order; the same totals encountered zeta-first
   // and alpha-first must serialize identically, in parseJournal and in the fleet
