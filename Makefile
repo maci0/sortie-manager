@@ -60,7 +60,7 @@ check-tools:
 help:
 	@printf '%s\n' \
 	  'Usage: make [target]   (no target runs this help; exit 0)' \
-	  'make install     bun install --frozen-lockfile (bun pinned in .bun-version)' \
+	  'make install     bun install --frozen-lockfile, one unfrozen retry naming a lock regen (bun pinned in .bun-version)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
@@ -75,7 +75,7 @@ help:
 	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
 
 install: check-bun
-	bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org
+	@bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed; retrying once without --frozen-lockfile (a lockfile/package.json mismatch, e.g. a hand-edited version, is repaired by regenerating the lock — review the bun.lock diff before committing it)" >&2; bun --no-env-file install --registry=https://registry.npmjs.org; }
 
 run: check-bun check-deps
 	bun start
@@ -134,7 +134,7 @@ shellcheck:
 # `make verify` re-runnable over yesterday's inventory.
 sbom: check-bun check-deps
 	rm -f sbom.cdx.json
-	LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts
+	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts
 
 # Generated artifacts a gate run leaves behind: the untracked SBOM, the
 # browser walkthrough per-run screenshot dirs, and the gate suites'

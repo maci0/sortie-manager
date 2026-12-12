@@ -442,7 +442,7 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   // check-deps: ungated on a bare clone it exits 0 having stamped
   // NOASSERTION on every component instead of naming the missing install.
   expect(read("Makefile")).toContain("sbom: check-bun check-deps");
-  expect(read("Makefile")).toContain("LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts");
+  expect(read("Makefile")).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
   // A lockfile-format change must fail the generator, not emit a partial
   // inventory: it counts every package line before testing the sha512
   // shape and exits 1 naming the mismatch. Ordering is codepoint, not
@@ -1246,7 +1246,22 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // check/validate/sbom scripts, sbom/demo name a bare clone like the rest.
   expect(pkg.scripts?.verify).toBe("bun --no-env-file run check && bun --no-env-file run validate && bun --no-env-file run sbom");
   expect(pkg.scripts?.sbom).toContain("run 'make install' first");
-  expect(pkg.scripts?.sbom).toContain("rm -f sbom.cdx.json; LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts");
+  expect(pkg.scripts?.sbom).toContain("rm -f sbom.cdx.json; LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
+  // The SBOM leg is the one artifact-producing build step the epoch pin missed:
+  // bare `bun run sbom` (and `make sbom` outside the exported default) floated on
+  // the host epoch, so the uploaded inventory differed per runner clock. Both
+  // wrappers now carry the same `${SOURCE_DATE_EPOCH:-0}` base as start/test/check;
+  // the generator itself stamps no wall time, so the pin is belt-and-braces.
+  expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
+  expect(pkg.scripts?.sbom).toContain("SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0}");
+  // `make install` tries the frozen lockfile first and, on failure only, retries
+  // once unfrozen naming the repair: a hand-edited package.json/version bump
+  // otherwise dead-ends at "lockfile had changes, but lockfile is frozen" with
+  // no onward step. The retry names the lock regeneration for review and keeps
+  // the registry pin; a clean tree never reaches the second command.
+  expect(make).toContain("bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org");
+  expect(make).toContain("retrying once without --frozen-lockfile");
+  expect(make).toContain("bun --no-env-file install --registry=https://registry.npmjs.org");
   expect(pkg.scripts?.sbom).toContain("bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.demo).toContain("run 'make install' first");
   expect(pkg.scripts?.demo).toContain('SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie"');

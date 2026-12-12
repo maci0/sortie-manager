@@ -231,8 +231,8 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
 // the 400 face (21160 B, swap, preloaded) is in the built fonts map — the other
 // faces load through the CSS. Budgets sit ~12% above the measured gz figures
 // (zstd ~13–15% above): enough for dependency churn, tight enough that an
-// accidental eager import of a lazy chunk (xterm, GPU) fails here instead of
-// shipping. Lazy chunks stay out of this budget by design; the assertions below
+// accidental eager import of a lazy chunk (xterm ~125 KB gz, GPU ~259 KB gz)
+// fails here instead of shipping. Lazy chunks stay out of this budget by design; the assertions below
 // pin their markup to a lazy chunk instead of counting their bytes.
 test("first-load bytes stay inside the wire budget", async () => {
   const { buildPage } = await import("../src/page.ts");
