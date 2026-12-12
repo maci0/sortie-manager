@@ -112,7 +112,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     row.style.borderBottom = "1px solid var(--grid)";
     fragment.append(row);
   }
-  if (!rows.length) fragment.append(el("p", { className: "hint" }, "No matching machines"));
+  if (!rows.length) fragment.append(el("p", { className: "hint" }, "No machines match the filter or state. Clear the filters above to see the fleet."));
   panel.replaceChildren(fragment);
   focus?.focus({ preventScroll: true });
 }

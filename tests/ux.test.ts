@@ -93,7 +93,10 @@ test("action failures land outside the hidden machine body, so they are visible 
   expect(status).toBeGreaterThan(-1);
   expect(body).toBeGreaterThan(status);
   expect(app).toContain('setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Preflight options did not load. Press Preflight again.", "bad")');
-  expect(app).toContain('setStatus("launch-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad")');
+  expect(app).toContain('setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad")');
+  // The launch dialog never opened, so its own status line inside it would be invisible.
+  const openLaunch = app.slice(app.indexOf("async function openLaunch"), app.indexOf("function launchSpec"));
+  expect(openLaunch).not.toContain('setStatus("launch-status", bootFailed');
 });
 
 test("a closed telemetry socket says how to reopen even after an SSH retry", () => {
@@ -243,4 +246,16 @@ test("profile probe failure and stats-frame parse failure name their cause, not 
   const fixed = idPin.replaceAll("{backtick}", "`");
   expect(pv).toContain(fixed);
   expect(app).toContain('console.warn("sortie-manager: bad telemetry frame", err)');
+});
+
+test("empty results, a busy single-machine action, and the Nomad submit name the next step", () => {
+  const lanes = readFileSync("web/lanes.ts", "utf8");
+  expect(ops).toContain("No matching log entries. Adjust the filters and search again.");
+  expect(lanes).toContain("No machines match the filter or state. Clear the filters above to see the fleet.");
+  expect(prov).toContain("Reopen this dialog to try again.");
+  expect(app).toContain('const ACTION_BUSY = "Another action is already running on this machine; wait for it to finish";');
+  expect(app).toContain('setStatus("action-status", ACTION_BUSY, "bad")');
+  expect(app).not.toContain('"an action is already running');
+  expect(nomad).toContain('id="nomad-run">Submit job<');
+  expect(nomad).not.toContain('id="nomad-run">Submit<');
 });

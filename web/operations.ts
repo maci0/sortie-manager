@@ -48,7 +48,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     try {
       const { items } = await api<{ items: LogEntry[] }>(`logs?${params}`);
       if (version !== searchVersion) return;
-      logStatus.textContent = items.length ? `${items.length} matching log entries` : "No matching log entries";
+      logStatus.textContent = items.length ? `${items.length} matching log entries` : "No matching log entries. Adjust the filters and search again.";
       logResults.replaceChildren(...items.map(({ ts, level, msg, ...fields }) => {
         const li = document.createElement("li");
         const title = document.createElement("strong");

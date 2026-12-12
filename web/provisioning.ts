@@ -82,7 +82,7 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
       }));
       if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? dialog.querySelector("form button"))?.focus();
     } catch (error) {
-      if (dialog.open) status.textContent = `Could not load provisioning jobs — ${errText(error)}.`;
+      if (dialog.open) status.textContent = `Could not load provisioning jobs — ${errText(error)}. Reopen this dialog to try again.`;
     } finally {
       pending = false;
     }

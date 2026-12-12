@@ -1595,7 +1595,7 @@ async function act(what: string) {
       void term("components", { mode: "update" }).then(() => refreshFleet());
       return;
     case "pull": {
-      if (acting) { setStatus("action-status", "an action is already running on this machine; wait for it to finish", "bad"); return; }
+      if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }
       acting = true;
       const pullBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
       pullBtns.forEach((b) => { b.setAttribute("aria-busy", "true"); b.disabled = true; });
@@ -1612,7 +1612,7 @@ async function act(what: string) {
       return;
     }
     case "release": {
-      if (acting) { setStatus("action-status", "an action is already running on this machine; wait for it to finish", "bad"); return; }
+      if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }
       if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) return;
       if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
       acting = true;
@@ -1662,7 +1662,8 @@ async function needMeta(): Promise<boolean> {
 // A failed boot meta is terminal for dialogs (no poll refetches it and the fleet
 // count owns the Retry button), so the click that cannot open names that retry
 // instead of asking the user to try again in a moment forever.
-const META_LOAD_FAILED = "could not load the manager settings — press Retry in the header, or reload the page";
+const META_LOAD_FAILED = "Could not load the manager settings — press Retry in the header, or reload the page";
+const ACTION_BUSY = "Another action is already running on this machine; wait for it to finish";
 
 function setupNomad(jobs: string[]) {
   const button = $<HTMLButtonElement>("open-nomad");
@@ -1748,7 +1749,7 @@ async function openLaunch() {
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
     console.warn("sortie-manager: invalid launch choices", e);
   }
-  if (!(await needMeta()) || !meta) { setStatus("launch-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return; }
+  if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return; }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
   fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
   const form = $<HTMLFormElement>("launch-form");

@@ -2,7 +2,7 @@ const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
   <form method="dialog">
     <h2 id="nomad-title">Nomad jobs</h2>
     <label>Job <select id="nomad-job"></select></label>
-    <button type="button" id="nomad-run">Submit</button>
+    <button type="button" id="nomad-run">Submit job</button>
     <button type="button" id="nomad-stop">Stop job</button>
     <button type="button" id="nomad-refresh">Refresh</button>
     <button>Close</button>
