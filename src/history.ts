@@ -233,6 +233,31 @@ export class MetricHistory {
           memory = CASE WHEN memory IS NULL OR excluded.memory IS NULL THEN NULL WHEN ABS(memory + excluded.memory) < 1e308 THEN memory + excluded.memory ELSE memory END`);
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
+    // Re-running a sample after a crash-restart (or a long drop) must not
+    // re-notify a condition the stored ledger says is already active: prime
+    // each watched session's in-memory incident from its newest stored alert,
+    // so the dedup guard in `sample()`/`disconnect()` sees the condition the
+    // way a never-restarted process would. Seeded `down`/`active` are cleared
+    // by the first fresh sample that shows the condition gone (zero `active`
+    // keys also clear `oom` once a count reads back), so a pre-restart
+    // incident that has genuinely cleared is not suppressed past that sample.
+    // `seen` keeps the alert stamp so the 512-incident eviction and the
+    // orphan prune order this entry by its last real evidence, not startup.
+    for (const row of this.db.query<{ session: string; kind: AlertKind; detail: string; at: number }, []>(
+      "SELECT session, kind, detail, at FROM history_alert WHERE seq IN (SELECT MAX(seq) FROM history_alert GROUP BY session, kind, detail)",
+    ).all()) {
+      const state = this.incident(row.session, row.at);
+      if (row.kind === "disconnect") state.down = true;
+      else if (row.kind === "memory-pressure") state.active.add("memory");
+      else if (row.kind === "disk-full") state.active.add(`disk:${row.detail.split(" is ")[0]}`);
+      // An `oom` detail carries its count ("Kernel OOM kills increased to N"):
+      // seed the baseline so a replayed count reads as unchanged, not an increase.
+      else if (row.kind === "oom") {
+        const count = Number(row.detail.slice("Kernel OOM kills increased to ".length));
+        if (Number.isSafeInteger(count) && count >= 0) state.oom = count;
+      }
+      state.seen = Math.max(state.seen, row.at);
+    }
   }
 
   close(): void { this.db.close(); }

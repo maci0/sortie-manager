@@ -261,6 +261,49 @@ test("alert destinations receive deduplicated incidents and recover on fresh sam
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("history alerts are not re-notified when a sample replays after a restart", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-alerts-replay-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
+  const m = metrics();
+  let logged: string[] = [];
+  let store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
+  try {
+    // One incident of every kind, all still active at the last sample.
+    store.sample(a, t, m);
+    store.sample(a, t + 1000, { ...m, psi: { memory: 20 }, oomKills: 1 });
+    store.disconnect(a, t + 2000);
+    expect(logged).toEqual([
+      "disk-full:/ is 91% full",
+      "memory-pressure:Memory pressure reached 10%",
+      "oom:Kernel OOM kills increased to 1",
+      "disconnect:Telemetry disconnected",
+    ]);
+    // Crash-restart: a fresh store on the same file replays the same active
+    // conditions. The stored ledger primes the incident guards, so nothing
+    // re-notifies and no duplicate alert row lands.
+    store.close();
+    logged = [];
+    store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
+    // A disconnect replayed before any fresh sample finds the primed `down`.
+    store.disconnect(a, t + 3000);
+    expect(logged).toEqual([]);
+    store.sample(a, t + 4000, { ...m, psi: { memory: 20 }, oomKills: 1 });
+    expect(logged).toEqual([]);
+    expect(store.read(query({ alerts: "1" }), t + 5000).events).toHaveLength(4);
+    // A genuinely new incident after the primed one clears still fires: the
+    // clear sample (disk gone, pressure gone) resets the guards.
+    store.sample(a, t + 60_000, { ...m, psi: { memory: 0 }, fs: [] });
+    store.sample(a, t + 61_000, { ...m, psi: { memory: 20 } });
+    expect(logged).toEqual(["disk-full:/ is 91% full", "memory-pressure:Memory pressure reached 10%"]);
+    // Replaying the primed-then-cleared incident frames again (at-least-once
+    // redelivery) re-fires nothing further: the in-process guard holds the
+    // new incident active.
+    store.sample(a, t + 63_000, { ...m, psi: { memory: 20 } });
+    store.sample(a, t + 64_000, { ...m, psi: { memory: 20 } });
+    expect(logged).toEqual(["disk-full:/ is 91% full", "memory-pressure:Memory pressure reached 10%"]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("history rejects invalid filters and private file violations", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-private-"));
   const file = join(dir, "metrics.db");
