@@ -89,3 +89,44 @@ test("artifact probe failures carry the bound rid so the response pivots to the 
   expect(failed?.id).toBe("20261212-120000");
   expect(failed?.exitCode).toBe(255);
 });
+
+test("artifact preview/download resolve the other normalization spelling on a byte-exact filesystem", async () => {
+  // The browser sends the path NFC (or as typed); a Linux remote holding the NFD
+  // spelling answered 404 for a listed file, and vice versa. The reader tries the
+  // given spelling, then NFC, then NFD per component, so either on-disk form opens.
+  const id = "20261212-120000";
+  const home = mkdtempSync(join(tmpdir(), "sortie-artifacts-nfd-"));
+  const root = join(home, ".sortie", id, "artifacts");
+  const sortie = join(home, "sortie");
+  const nfdFile = "cafe\u0301.txt";
+  const dirNfd = "dossier-\u0301";
+  mkdirSync(join(root, dirNfd), { recursive: true });
+  writeFileSync(join(root, dirNfd, nfdFile), "bonjour\n");
+  writeFileSync(join(root, "caf\u00e9.txt"), "nfc-file\n"); // NFC on disk
+  writeFileSync(sortie, `#!/usr/bin/env bun
+const [op, id, sep, script] = process.argv.slice(2);
+if (op !== "ssh" || id !== ${JSON.stringify(id)} || sep !== "--" || !script) process.exit(2);
+const child = Bun.spawn(["sh", "-c", script], {
+  env: { ...process.env, HOME: ${JSON.stringify(home)} }, stdin: "inherit", stdout: "inherit", stderr: "inherit",
+});
+process.exit(await child.exited);
+`, { mode: 0o700 });
+  const server = startServer({ port: 0, sortie, intervalS: 2, profilesDir: home },
+    { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+  const base = `http://127.0.0.1:${server.port}/api/sessions/${id}/artifacts`;
+  const get = (mode: string, path: string) => fetch(`${base}?${new URLSearchParams({ mode, path })}`,
+    { headers: { cookie: "sortie_manager=test-token" } });
+  try {
+    // NFC request for the NFD-on-disk nested file (dir and file spellings both flip).
+    const nestedNfc = `${dirNfd.normalize("NFC")}/${nfdFile.normalize("NFC")}`;
+    expect(await (await get("preview", nestedNfc)).json()).toEqual({ text: "bonjour\n", truncated: false });
+    // NFD request for the NFC-on-disk file.
+    const nfdRequest = "caf\u00e9.txt".normalize("NFD");
+    expect(await (await get("preview", nfdRequest)).json()).toEqual({ text: "nfc-file\n", truncated: false });
+    // A name missing under every spelling is still missing, never invented.
+    expect((await get("preview", "café-absent.txt")).status).toBe(404);
+  } finally {
+    server.stopAll();
+    rmSync(home, { recursive: true, force: true });
+  }
+});

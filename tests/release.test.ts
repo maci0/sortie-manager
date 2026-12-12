@@ -335,6 +335,9 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(read("docs/browser-e2e.md")).toContain(`playwright==${pin}`);
   const sbomGen = read("scripts/sbom.ts");
   expect(sbomGen).toContain("playwright==");
+  // The SBOM generator reads package.json/bun.lock with the fatal BOM-tolerant
+  // decoder every sibling JSON boundary names, never lossy utf8 with the BOM kept.
+  expect(sbomGen).toContain('new TextDecoder("utf-8", { fatal: true })');
   // sbom reads license ids from installed node_modules, so it shares
   // check-deps: ungated on a bare clone it exits 0 having stamped
   // NOASSERTION on every component instead of naming the missing install.

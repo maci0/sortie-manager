@@ -181,9 +181,9 @@ export function drainStderr(
 ): { text(): string; cancel(): void } {
   let stderr = "";
   const reader = stream.getReader();
+  const decoder = new TextDecoder("utf-8"); // explicit like collectOutput above: child stderr is UTF-8, invalid bytes become U+FFFD
   void (async () => {
     try {
-      const decoder = new TextDecoder("utf-8"); // explicit like collectOutput above: child stderr is UTF-8, invalid bytes become U+FFFD
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -192,6 +192,11 @@ export function drainStderr(
     } catch (e) {
       if (isCurrent()) onError(e);
     } finally {
+      // Flush a sequence truncated by EOF (the child died mid-character) as U+FFFD, as
+      // `collectOutput` does: the streaming decode holds those bytes for a next chunk
+      // that never comes, so without this the tail silently misses its last character
+      // instead of naming the torn write.
+      stderr = tailChars(stderr + decoder.decode(), STDERR_KEEP);
       try { reader.releaseLock(); } catch { /* already released */ }
     }
   })();

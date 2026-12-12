@@ -185,8 +185,13 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // must not churn the trash). Best-effort like the trash prune: a preservation
   // failure must not fail a save whose own write is sound.
   try {
-    const prior = await readFile(path, "utf8").catch(() => undefined);
-    if (prior !== undefined && prior !== lf) {
+    // Byte-compare, not a lossy text read: decoding the prior with U+FFFD replacements
+    // could equate distinct bytes (a latin-1 0xE9 prior decodes to the same string as a
+    // re-save carrying a literal U+FFFD) and skip the preservation copy, losing the prior
+    // version unrecoverably. Comparing bytes asks only "same script?", which is all this
+    // check needs; the copy below stays byte-exact either way.
+    const prior = await readFile(path).catch(() => undefined);
+    if (prior !== undefined && !prior.equals(Buffer.from(lf))) {
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
       await copyFile(path, await trashDest(trash, name, trashStamp(now)));

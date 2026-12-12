@@ -13,7 +13,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-const read = (p: string) => readFileSync(join(root, p), "utf8");
+// Explicit UTF-8, fatal and BOM-tolerant like every other JSON boundary here
+// (`src/nomad.ts`, `src/server.ts` version reads): `readFileSync(..., "utf8")` kept a
+// BOM as U+FEFF so `JSON.parse` died on an editor-saved package.json, and silently
+// replaced invalid bytes in the lockfile instead of refusing it. The per-package
+// license read below still falls back to NOASSERTION on a throw.
+const read = (p: string) => new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(root, p)));
 
 // Same CLI map as the server and the sortie stand-ins: help/version to
 // stdout exit 0 before any file is read; anything else is usage exit 2

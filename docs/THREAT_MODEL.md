@@ -74,7 +74,7 @@ optional Nomad catalog uses a separate local HTTP or HTTPS listener (§8).
 | `GET /api/history` | cookie + Host | Read bounded metric history, workloads and alert events when enabled | `src/history.ts`, §8 |
 | `GET /api/logs` | cookie + Host | Search recent redacted manager request logs | `src/log-search.ts` |
 | `GET /api/sessions/:id/timeline` | cookie + Host | Read bounded local lifecycle event results | `src/timeline.ts`, `src/sortie.ts` |
-| `GET /api/sessions/:id/artifacts` | cookie + Host | List, preview or download files from the session artifacts directory | `src/artifacts.ts`, §8 |
+| `GET /api/sessions/:id/artifacts` | cookie + Host | List, preview or download files from the session artifacts directory (either NFC/NFD spelling of a component resolves on a byte-exact remote; spellings only select among names under the artifacts dir, every component still passes `validPath`/`valid()` and the `O_NOFOLLOW` opens) | `src/artifacts.ts`, §8 |
 | `GET /api/sessions/:id/probe?profile=` | cookie + Host | One probe script over `sortie ssh`, cards parsed from output | `src/server.ts`, `src/probes.ts` |
 | `GET /api/gauntlet?ids=` (≤512) | cookie + Host | Journal and scrape per machine (45 s / 10 s caches), recent agent trace counts | `src/server.ts`, `src/gauntlet.ts` |
 | `POST /api/otlp/v1/traces` | ingest bearer + Host | Ingest OTLP/HTTP JSON trace identifiers for agent counts | `src/server.ts`, `src/agent-telemetry.ts`, §8 |

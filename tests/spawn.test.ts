@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { GROUP_SPAWN, collectOutput, killGroup } from "../src/spawn.ts";
+import { GROUP_SPAWN, collectOutput, drainStderr, killGroup } from "../src/spawn.ts";
 import { bounded } from "../src/concurrency.ts";
 
 const sh = (script: string) =>
@@ -136,4 +136,16 @@ test("collectOutput releases its pipe readers when the grace settles without the
   await new Promise((done) => setTimeout(done, 50));
   expect(proc.stdout.locked).toBe(false);
   expect(proc.stderr.locked).toBe(false);
+});
+
+test("drainStderr flushes a sequence truncated at EOF as U+FFFD instead of dropping it", async () => {
+  // The streaming decode holds an incomplete sequence for a next chunk; a child that
+  // dies mid-character never sends one, so the held bytes must flush on EOF like
+  // collectOutput's truncated tail, not vanish from the stderr tail.
+  const proc = sh("printf 'tail \\303' >&2");
+  const drained = drainStderr(proc.stderr, () => true, () => {});
+  await proc.exited;
+  for (let i = 0; i < 200 && !drained.text().includes("tail"); i++) await Bun.sleep(5);
+  expect(drained.text()).toBe("tail �");
+  drained.cancel();
 });

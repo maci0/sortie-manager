@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { getuid } from "node:process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInRequest } from "../src/requestctx.ts";
@@ -384,4 +384,23 @@ test("custom profile skip lines carry the request rid when listed inside a reque
   expect(objs).toHaveLength(1);
   expect(objs[0]?.rid).toBe("rid-profile-1");
   expect(objs[0]?.level).toBe("warn");
+});
+
+test("saveProfile byte-compares the prior script: a latin-1 prior our lossy decode meant is preserved", async () => {
+  // A prior written as latin-1 (0xE9) decodes lossily to the same string as a re-save
+  // carrying a literal U+FFFD, so a text compare would call them identical and skip the
+  // preservation copy, losing the prior bytes. The byte compare must trash the prior.
+  const d = dir();
+  try {
+    writeFileSync(join(d, "demo.sh"), Buffer.from("#!/bin/sh\necho caf", "utf8"));
+    const latin1 = Buffer.concat([Buffer.from("#!/bin/sh\necho caf"), Buffer.from([0xe9, 0x0a])]);
+    writeFileSync(join(d, "demo.sh"), latin1);
+    await saveProfile(d, "demo", "#!/bin/sh\necho caf�\n");
+    const trashed = readdirSync(join(d, ".trash"));
+    expect(trashed).toHaveLength(1);
+    expect(readFileSync(join(d, ".trash", defined(trashed[0])))).toEqual(latin1);
+  } finally {
+    const { rmSync } = await import("node:fs");
+    rmSync(d, { recursive: true, force: true });
+  }
 });

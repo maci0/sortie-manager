@@ -24,16 +24,45 @@ function validPath(path: unknown): path is string {
 }
 
 const reader = `
-import base64, json, os, stat, sys
+import base64, json, os, stat, sys, unicodedata
 from contextlib import ExitStack
 
 def emit(**fields):
     print(json.dumps(fields, ensure_ascii=True))
 
 def valid(path):
-    return len(path.encode("utf-8")) <= 512 and all(
+    # fsencode, not encode("utf-8"): a non-UTF-8 filename byte arrives as a
+    # surrogateescape character, which strict UTF-8 encoding refuses (dropping
+    # the entry or raising uncaught on the request path) while fsencode maps
+    # it back to its original byte, the length the filesystem enforces.
+    return len(os.fsencode(path)) <= 512 and all(
         len(part) and part not in (".", "..") for part in path.split("/")
     ) and all(ord(c) >= 32 and ord(c) != 127 for c in path)
+
+def spellings(name):
+    # The name as given first (APFS and byte-exact matches open it directly),
+    # then its NFC and NFD forms: a byte-exact filesystem holds one spelling,
+    # and the browser may send the other (a typed or NFC-folded path for an
+    # NFD on-disk name). Duplicates collapse, order kept.
+    seen = []
+    for cand in (name, unicodedata.normalize("NFC", name), unicodedata.normalize("NFD", name)):
+        if cand not in seen:
+            seen.append(cand)
+    return seen
+
+def opened_under(fd, name, flags):
+    # Open name under parent fd, trying each normalization spelling: the
+    # first that opens wins, and only a name missing under every spelling
+    # raises. Spellings are per component, so a mixed NFC dir / NFD file (or
+    # the reverse) resolves; a spelling that opens but is the wrong kind is
+    # still the named entry (kind checks downstream decide), never a fallback.
+    last = None
+    for cand in spellings(name):
+        try:
+            return os.open(cand, flags, dir_fd=fd)
+        except FileNotFoundError as err:
+            last = err
+    raise last
 
 directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 fileflags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -94,8 +123,10 @@ def run():
             return
         parts = path.split("/")
         for part in parts[:-1]:
-            fd = opened(part, directory, fd)
-        fd = opened(parts[-1], fileflags, fd)
+            fd = opened_under(fd, part, directory)
+            stack.callback(os.close, fd)
+        fd = opened_under(fd, parts[-1], fileflags)
+        stack.callback(os.close, fd)
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             emit(error="missing")

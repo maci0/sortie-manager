@@ -245,3 +245,13 @@ test("server --backup-history writes a restorable snapshot without serving or sp
     expect(unset.err).toContain("SORTIE_MANAGER_HISTORY is not set");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("sbom reads its inputs as fatal BOM-tolerant UTF-8, not lossy utf8 with the BOM kept", () => {
+  // `readFileSync(..., "utf8")` kept a BOM as U+FEFF, so JSON.parse died on an
+  // editor-saved package.json, and silently replaced invalid bytes in bun.lock.
+  // Every sibling JSON boundary (nomad catalog, server version reads) already
+  // names the fatal BOM-tolerant decoder; the SBOM generator now shares it.
+  const src = readFileSync(join(root, "scripts", "sbom.ts"), "utf8");
+  expect(src).toContain('new TextDecoder("utf-8", { fatal: true })');
+  expect(src).not.toContain('readFileSync(join(root, p), "utf8")');
+});
