@@ -2,12 +2,12 @@ import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
-import { SESSION_ID } from "./session.ts";
+import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./config.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 
 export function paseoProbe(id: string, agents = false): string {
-  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  requireSessionId(id);
   // `readlink` is absent on some BusyBox/musl images and /proc/<pid>/exe may
   // carry a " (deleted)" suffix for a replaced binary; fall back to the
   // `ls -l` target and strip that suffix either way. Capability probe, not

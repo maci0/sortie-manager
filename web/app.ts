@@ -177,9 +177,8 @@ function reportLoadTiming(): void {
 reportLoadTiming();
 
 const na = "n/a";
-const bytes = formatBytes;
 /** KiB starting at the KiB unit, so a huge malformed counter never forms `v * 1024` (Infinity past ~1e308, which read n/a). Zero stays "0 B" as before: 0 KiB is 0 bytes either way. */
-const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : v === 0 ? bytes(0) : bytes(v, "", 1));
+const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : v === 0 ? formatBytes(0) : formatBytes(v, "", 1));
 const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);
 /** Lines changed: each side is its own measurement, so an unmeasured side reads n/a, never 0. */
 const linesChanged = (s: { linesAdded: number | null; linesRemoved: number | null }): string =>
@@ -307,16 +306,21 @@ function hideCanvases(host: HTMLElement) {
   }
 }
 
+/** Publish the mounted views (`topo`/`scope`): wire picking, hide the bitmaps from AT, name the renderer, paint. */
+function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
+  topo?.onPick((id) => select(id));
+  hideCanvases(topoHost);
+  hideCanvases(scopeHost);
+  $("renderer").textContent = topo?.renderer ?? "";
+  drawTopology();
+  drawScope();
+}
+
 /** Paints the topology/scope with the always-available Canvas 2D renderers. */
 function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement) {
   topo ??= new PotatoTopology(topoHost);
   scope ??= new PotatoScope(scopeHost);
-  topo.onPick((id) => select(id));
-  hideCanvases(topoHost);
-  hideCanvases(scopeHost);
-  $("renderer").textContent = topo.renderer;
-  drawTopology();
-  drawScope();
+  publishViews(topoHost, scopeHost);
 }
 
 async function mountGraphics() {
@@ -384,12 +388,7 @@ async function mountGraphics() {
       oldScope?.dispose();
       topo = newTopo;
       scope = newScope;
-      topo.onPick((id) => select(id));
-      hideCanvases(topoHost);
-      hideCanvases(scopeHost);
-      $("renderer").textContent = topo.renderer;
-      drawTopology();
-      drawScope();
+      publishViews(topoHost, scopeHost);
       return;
     } catch (e) {
       console.warn("GPU renderer unavailable, using Canvas 2D", e);
@@ -486,7 +485,7 @@ function drawScope() {
   const { seconds, samples, means } = telemetry.summary();
   const elapsed = seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds);
   telemetryView.history.textContent = samples
-    ? `Average over ${elapsed} (${samples} samples) · CPU ${pct(means.cpu)} · Memory ${pct(means.mem)} · GPU ${pct(means.gpu)} · Network in ${bytes(means.rx, "/s")}, out ${bytes(means.tx, "/s")} · Disk read ${bytes(means.rd, "/s")}, write ${bytes(means.wr, "/s")}`
+    ? `Average over ${elapsed} (${samples} samples) · CPU ${pct(means.cpu)} · Memory ${pct(means.mem)} · GPU ${pct(means.gpu)} · Network in ${formatBytes(means.rx, "/s")}, out ${formatBytes(means.tx, "/s")} · Disk read ${formatBytes(means.rd, "/s")}, write ${formatBytes(means.wr, "/s")}`
     : "";
   scope?.render(charts, charts.map((c: { key: string }) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))));
 }
@@ -1420,8 +1419,8 @@ function renderMetrics(m: Metrics, counted = false) {
   telemetryView.gpu.textContent = telemetryMod.gpuReadout(m);
   $("v-cpu").textContent = `${pct(m.cpuPct)} busy, ${pct(m.iowaitPct)} iowait, ${pct(m.stealPct)} steal`;
   $("v-mem").textContent = `${kib(m.memUsedKiB)} of ${kib(m.memTotalKiB)}, cache ${kib(m.memCachedKiB)}, swap ${kib(m.swapUsedKiB)}`;
-  $("v-net").textContent = `in ${bytes(m.netRxBps, "/s")}, out ${bytes(m.netTxBps, "/s")}, TCP ${m.tcpInUse ?? na}`;
-  $("v-disk").textContent = `read ${bytes(m.diskReadBps, "/s")}, write ${bytes(m.diskWriteBps, "/s")}`;
+  $("v-net").textContent = `in ${formatBytes(m.netRxBps, "/s")}, out ${formatBytes(m.netTxBps, "/s")}, TCP ${m.tcpInUse ?? na}`;
+  $("v-disk").textContent = `read ${formatBytes(m.diskReadBps, "/s")}, write ${formatBytes(m.diskWriteBps, "/s")}`;
   $("cores").replaceChildren(
     ...m.corePct.map((c, i) => {
       const box = el("div", { className: `core${c === null ? " missing" : ""}`, role: "meter", "aria-label": `core ${i}`, "aria-valuemin": "0", "aria-valuemax": "100" });
@@ -1470,7 +1469,7 @@ function renderMetrics(m: Metrics, counted = false) {
     ),
   );
   tbody("ifaces").replaceChildren(
-    ...m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), el("td", { className: "num" }, bytes(f.rxBps, "/s")), el("td", { className: "num" }, bytes(f.txBps, "/s")))),
+    ...m.ifaces.map((f) => el("tr", {}, el("td", {}, f.name), el("td", { className: "num" }, formatBytes(f.rxBps, "/s")), el("td", { className: "num" }, formatBytes(f.txBps, "/s")))),
   );
   refocus(statsFocus, $("machine"));
   drawScope();

@@ -266,6 +266,19 @@ function numField(v: string | undefined, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** In-place digit-run scan of `line[pos..end)`: short pure-digit runs accumulate without a slice; anything else (empty, hex, signed, exponential, or past the safe-integer bound) falls back to the strict-decimal `numField` parse. */
+function digitField(line: string, pos: number, end: number): number {
+  let v = 0;
+  let digits = end > pos;
+  for (let i = pos; i < end; i++) {
+    const c = line.charCodeAt(i);
+    if (c < 48 || c > 57) { digits = false; break; }
+    v = v * 10 + (c - 48);
+    if (v > 9007199254740991) { digits = false; break; }
+  }
+  return digits ? v : numField(line.slice(pos, end));
+}
+
 /** `prev` supplies the filesystems and processes on the samples that skip them; `pageKiB` is `Info.pageKiB`. */
 export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | null): Sample | null {
   const up = s.get("uptime")?.[0];
@@ -420,75 +433,28 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // many-thousand-process machine pays that on every slow sample just to keep eight rows.
     const byPid = new Map<number, Proc>();
     for (const line of pids) {
-      // Fields inlined, not a per-line `field()` closure over `pos`: a closure allocation per
-      // process on every slow sample (measured ~20% of this loop). Digit tokens scan in place
-      // (no `slice`+`Number` per field: measured 1174µs -> 749µs per 5000-proc sample, a sizing
-      // note — the input is not kept in the repo, so no rerunnable verdict is quoted); any token
-      // that is not a short digit run keeps the strict-decimal parse via `numField`, so `0x10`
-      // reads as the malformed fallback 0 (never 16), an empty field (adjacent spaces) reads as
-      // 0 without shifting later fields, and `1e3`, `-5` and over-safe-integer runs parse exactly
-      // as before. A factored helper measured slower (Bun deopts the tuple return), so the scans
-      // stay inline.
+      // Five sequential field reads over [pos, next space): digit tokens scan in place
+      // via `digitField` (no `slice`+`Number` per field); any token that is not a short
+      // digit run keeps the strict-decimal parse, so `0x10` reads as the malformed
+      // fallback 0 (never 16), an empty field (adjacent spaces) reads as 0 without
+      // shifting later fields, and `1e3`, `-5` and over-safe-integer runs parse exactly
+      // as before.
       let pos = 0;
-      // Five sequential field reads, inline (no per-line closure): [pos, next space),
-      // strict-decimal via numField, so empty (adjacent spaces) and hex read as the
-      // malformed fallback 0 and never shift the fields after them.
       let sp = line.indexOf(" ", pos);
       let end = sp < 0 ? line.length : sp;
-      let v = 0;
-      let digits = end > pos;
-      for (let i = pos; i < end; i++) {
-        const c = line.charCodeAt(i);
-        if (c < 48 || c > 57) { digits = false; break; }
-        v = v * 10 + (c - 48);
-        if (v > 9007199254740991) { digits = false; break; }
-      }
-      if (!digits) v = numField(line.slice(pos, end));
-      const pid = v;
+      const pid = digitField(line, pos, end);
       pos = sp < 0 ? line.length : sp + 1;
       sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
-      v = 0; digits = end > pos;
-      for (let i = pos; i < end; i++) {
-        const c = line.charCodeAt(i);
-        if (c < 48 || c > 57) { digits = false; break; }
-        v = v * 10 + (c - 48);
-        if (v > 9007199254740991) { digits = false; break; }
-      }
-      if (!digits) v = numField(line.slice(pos, end));
-      const t1 = v;
+      const t1 = digitField(line, pos, end);
       pos = sp < 0 ? line.length : sp + 1;
       sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
-      v = 0; digits = end > pos;
-      for (let i = pos; i < end; i++) {
-        const c = line.charCodeAt(i);
-        if (c < 48 || c > 57) { digits = false; break; }
-        v = v * 10 + (c - 48);
-        if (v > 9007199254740991) { digits = false; break; }
-      }
-      if (!digits) v = numField(line.slice(pos, end));
-      const ticks = t1 + v;
+      const ticks = t1 + digitField(line, pos, end);
       pos = sp < 0 ? line.length : sp + 1;
       sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
-      v = 0; digits = end > pos;
-      for (let i = pos; i < end; i++) {
-        const c = line.charCodeAt(i);
-        if (c < 48 || c > 57) { digits = false; break; }
-        v = v * 10 + (c - 48);
-        if (v > 9007199254740991) { digits = false; break; }
-      }
-      if (!digits) v = numField(line.slice(pos, end));
-      const start = v;
+      const start = digitField(line, pos, end);
       pos = sp < 0 ? line.length : sp + 1;
       sp = line.indexOf(" ", pos); end = sp < 0 ? line.length : sp;
-      v = 0; digits = end > pos;
-      for (let i = pos; i < end; i++) {
-        const c = line.charCodeAt(i);
-        if (c < 48 || c > 57) { digits = false; break; }
-        v = v * 10 + (c - 48);
-        if (v > 9007199254740991) { digits = false; break; }
-      }
-      if (!digits) v = numField(line.slice(pos, end));
-      const rssPages = v;
+      const rssPages = digitField(line, pos, end);
       // The walk always emits six fields (`pid utime stime starttime rss comm`): a line
       // cut mid-fields has no comm slot to read, and the fields past the cut read as the
       // 0 fallback above — a torn row, dropped like every other malformed one. A line

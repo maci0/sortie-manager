@@ -5,7 +5,7 @@ import { defined } from "../defined.ts";
  * Reviews record outcome and tokens only at completion, so journal rates exclude live token ticks.
  */
 import { splitFrames } from "./frames.ts";
-import { SESSION_ID } from "./session.ts";
+import { requireSessionId } from "./session.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 import { parseInstantMs } from "./time.ts";
 
@@ -24,7 +24,7 @@ const fin = (v: number): number => (Number.isFinite(v) ? Math.min(v, Number.MAX_
  * any env file key that moves gauntlet's state root.
  */
 export function journalScript(id: string): string {
-  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  requireSessionId(id);
   return [
     "echo @@now; date -u +%s;",
     `echo @@moved; awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}' ~/.sortie/${id}/env 2>/dev/null;`,

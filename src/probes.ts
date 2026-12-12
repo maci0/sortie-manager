@@ -6,7 +6,7 @@
  * 127.0.0.1:4646 (profile_nomad.sh).
  */
 import { splitFrames } from "./frames.ts";
-import { SESSION_ID } from "./session.ts";
+import { requireSessionId } from "./session.ts";
 import { headChars, replaceLoneSurrogates } from "./text.ts";
 import { redact } from "./redact.ts";
 
@@ -70,7 +70,7 @@ function scriptRunLog(id: string): string {
 
 /** The remote script for a profile; null when the profile has no panel beyond telemetry. */
 export function probeScript(profile: string, id: string): string | null {
-  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  requireSessionId(id);
   let body: string;
   switch (profile) {
     case "shell":

@@ -209,26 +209,21 @@ function hex4At(text: string, pos: number): number | null {
 }
 
 /**
- * Shared one-walk cleaner for `cleanLoneSurrogates`/`cleanDoctorReport`, delegating to the
- * iterative `mapJsonStrings` (`src/redact.ts`) so a byte-capped but deeply nested answer
- * cannot overflow the stack. `Object.fromEntries` underneath defines each key as an own
- * property: a `__proto__` key stays data instead of mutating the result's prototype and
- * vanishing from the wire (JSON.parse already produced it as an own key; assignment would
- * undo that). Keys take the lone-surrogate clean only; the `redactDeep` composed around the
- * doctor path in the server redacts keys as well.
+ * Replace lone surrogates in every string in a parsed JSON value (keys and values,
+ * recursively), via the iterative `mapJsonStrings` (`src/redact.ts`) so a byte-capped
+ * but deeply nested answer cannot overflow the stack. `Object.fromEntries` underneath
+ * defines each key as an own property: a `__proto__` key stays data instead of
+ * mutating the result's prototype and vanishing from the wire. Keys take the
+ * lone-surrogate clean only; the `redactDeep` composed around the doctor path in the
+ * server redacts keys as well.
  */
-function cleanTree(v: unknown, cleanString: (s: string) => string): unknown {
-  return mapJsonStrings(v, cleanString, replaceLoneSurrogates);
-}
-
-/** Replace lone surrogates in every string in a parsed JSON value (keys and values, recursively). Iterative (`mapJsonStrings` in `src/redact.ts`): a byte-capped but deeply nested answer cannot overflow the stack. */
 export function cleanLoneSurrogates(v: unknown): unknown {
-  return cleanTree(v, replaceLoneSurrogates);
+  return mapJsonStrings(v, replaceLoneSurrogates, replaceLoneSurrogates);
 }
 
 /** `cleanLoneSurrogates` plus credential redaction, for a `sortie doctor` report: its check messages are remote text like every other displayed tail, so a credential-shaped value there is masked the same way (the `r.ok` report included: both take this path). */
 export function cleanDoctorReport(v: unknown): unknown {
-  return cleanTree(v, (s) => redact(replaceLoneSurrogates(s)));
+  return mapJsonStrings(v, (s) => redact(replaceLoneSurrogates(s)), replaceLoneSurrogates);
 }
 
 export function cleanLaunchResult(r: SortieResult): SortieResult {

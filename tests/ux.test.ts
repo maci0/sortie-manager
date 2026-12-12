@@ -14,12 +14,12 @@ const artifacts = readFileSync("web/artifacts.ts", "utf8");
 
 test("byte sizes name PiB past TiB and huge KiB counters never overflow through v * 1024", () => {
   // The formatter lives in web/bytes.ts (shared with resources `formatRate`);
-  // app.ts only aliases it, so the PiB unit and the KiB-start call pin there.
+  // app.ts calls it directly, so the PiB unit and the KiB-start call pin there.
   const bytesSrc = readFileSync("web/bytes.ts", "utf8");
   expect(bytesSrc).toContain('"PiB"');
   expect(app).toContain("formatBytes");
-  expect(app).toContain("bytes(v, \"\", 1)");
-  expect(app).not.toContain("bytes(v * 1024)");
+  expect(app).toContain("formatBytes(v, \"\", 1)");
+  expect(app).not.toContain("formatBytes(v * 1024)");
   expect(bytesSrc).not.toContain("value * 1024");
 });
 
