@@ -108,19 +108,25 @@ moving to a current release. There is no backport promise.
   its own numbers as its `comm`) and pids outside 2..`PID_MAX` (4194304,
   `src/session.ts`, the kill endpoint's bound), and psi `avg10` over 100 as missing, and counters that
   overflow on sum or scaling and over-range meminfo/TCP counts likewise read
-  as missing with percentages saturating (`src/stats.ts`;
+  as missing with percentages saturating (`src/stats.ts`; the browser
+  `/ws/stats` consumer `sampleMachine` likewise requires both VRAM
+  operands finite, so an infinite total reads missing, never a false
+  0% VRAM, `web/resources.ts`;
   meminfo, sockstat and `pageKiB` readings are digit-only by regex, so a
   negative spelling reads as missing there too; a mid-line `@@end` is data,
-  not framing, `src/frames.ts` `splitFrames`; only the `pids` walk still
-  parses negative ticks/RSS via `numField`, clamped or skipped
-  downstream in `busiest` — display integrity only, threat-model T3
-  residual; a row whose `started` is not a non-negative safe integer is
+  not framing, `src/frames.ts` `splitFrames`; the `pids` walk still
+  parses negative ticks/RSS via `numField`, but `busiest` now skips a
+  row whose tick reading on either side is non-finite, negative, or
+  fractional (the row keeps its kill identity for a later well-formed
+  pair), and negative RSS clamps downstream — display integrity only,
+  threat-model T3 residual; a row whose `started` is not a non-negative safe integer is
   dropped, fractional/negative counts, negative `df` sizes and used-past-size
   rows (skipped whole) and torn `top` rows read as missing or are dropped, and per-process CPU is capped at 100% per reported core
   (`src/stats.ts`)), and
   per-call text/log work stops at its cap instead of scaling with input
-  size (capped UTF-8 walks in `src/text.ts`, log-search folds at append in
-  `src/log-search.ts`), and credential flag values plus nameless bare prefixes
+  size (capped UTF-8 walks in `src/text.ts`, log-search folds at append
+  on null-prototype rows in `src/log-search.ts`, so a `__proto__` log
+  field is stored as data), and credential flag values plus nameless bare prefixes
   (`ghp_`/`sk-`/`AKIA`-shaped tokens, `SECRET_BARE` in `src/redact.ts`;
   quoted values, URL passwords and `curl -u` passwords included) are
   redacted from displayed probe/component lines, probe/component/journal/scrape/
