@@ -323,7 +323,7 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect((await post({ t: token })).status).toBe(403);
   const ok = await post({ t: token }, base);
   expect(ok.status).toBe(303);
-  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; Secure; SameSite=Strict; Path=/`);
+  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Path=/`);
   expect(ok.headers.get("location")).toBe("/");
 });
 
@@ -354,6 +354,7 @@ test("a port-0 server admits the Host bearing its bound port", async () => {
     expect(p).not.toBe(0);
     expect((await fetch(`http://127.0.0.1:${p}/api/meta`, { headers: authed })).status).toBe(200);
     expect((await fetch(`http://localhost:${p}/api/meta`, { headers: authed })).status).toBe(200);
+    expect((await fetch(`http://127.0.0.1:${p}/api/meta`, { headers: { ...authed, host: `[::1]:${p}` } })).status).toBe(200);
     expect((await fetch(`http://127.0.0.1:${p}/api/meta`, { headers: { ...authed, host: `127.0.0.1:${port}` } })).status).toBe(421);
   } finally {
     await eph.stop(true);
@@ -430,6 +431,28 @@ test("a terminal websocket needs a known kind and a valid id", async () => {
     expect((await fetch(`${base}/ws/term?kind=show&id=20261211-122115&mode=${encodeURIComponent(mode)}`, { headers: h })).status).toBe(400);
   }
   expect((await fetch(`${base}/ws/term?kind=show&id=20261211-122115`, { headers: h })).status).toBe(400);
+});
+
+test("a non-object terminal frame is logged redacted, never verbatim", async () => {
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  const secret = "Bearer TOPSECRETVALUE99";
+  try {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/term?kind=shell&id=20261211-122115`, { headers: { ...authed, origin: base } } as unknown as string[]);
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("terminal never opened")), 5000);
+      ws.onopen = () => { clearTimeout(timer); resolve(); };
+      ws.onerror = () => { clearTimeout(timer); reject(new Error("terminal failed to open")); };
+    });
+    ws.send(JSON.stringify(secret));
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && !seen.some((l) => l.includes("terminal input frame is not an object"))) await new Promise((r) => setTimeout(r, 25));
+    ws.close();
+  } finally {
+    restoreStderr();
+  }
+  const frame = seen.find((l) => l.includes("terminal input frame is not an object"));
+  expect(frame).toBeDefined();
+  expect(frame).not.toContain("TOPSECRETVALUE99");
 });
 
 test("gauntlet totals cover the machines that answered and name the ones that did not", async () => {

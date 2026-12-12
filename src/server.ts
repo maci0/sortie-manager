@@ -115,7 +115,7 @@ const ORPHAN_MS = 30_000;
  */
 function cspFor(port: number): string {
   const wsHosts = [`ws://127.0.0.1:${port}`, `ws://localhost:${port}`, `ws://[::1]:${port}`].join(" ");
-  return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
+  return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
 /** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. `cross-origin-opener-policy` severs a window.opener link from an opened page; `permissions-policy` denies camera/mic/geolocation/payment features this page never uses. */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
@@ -838,7 +838,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return build;
   }
 
-  let allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`]);
+  let allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`, `[::1]:${cfg.port}`]);
   let allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
   /** Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie. */
@@ -1451,7 +1451,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           logLine("info", "login accepted", { rid }, undefined, ts);
           return new Response(null, {
             status: 303,
-            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; Secure; SameSite=Strict; Path=/`, ...secHeaders },
+            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...secHeaders },
           });
         }
         if (req.method !== "GET") return bad("no such endpoint", 404);
@@ -2056,7 +2056,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // A JSON scalar carries no command; reading .t would throw. Logged like
           // the non-JSON arm above: a page sending scalars is desynced, invisibly
           // otherwise (the same frame in web/term.ts warns).
-          logLine("warn", "terminal input frame is not an object, dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), frame: tailChars(msg, 100) }, undefined, ts);
+          logLine("warn", "terminal input frame is not an object, dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), frame: tailChars(redact(msg), 100) }, undefined, ts);
           return;
         }
         // A write/resize to a just-exited terminal must not throw out of message()
@@ -2158,7 +2158,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const serverPort: number = server.port ?? cfg.port;
   if (serverPort !== cfg.port) {
     secHeaders = securityHeaders(serverPort);
-    allowedHosts = new Set([`${BIND_HOST}:${serverPort}`, `localhost:${serverPort}`]);
+    allowedHosts = new Set([`${BIND_HOST}:${serverPort}`, `localhost:${serverPort}`, `[::1]:${serverPort}`]);
     allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
   }
   if (cfg.history) {
