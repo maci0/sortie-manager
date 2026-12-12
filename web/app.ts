@@ -1327,12 +1327,10 @@ function renderInfo(i: Info) {
   }
 }
 
-/** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
 /** Newest sample received while the tab was hidden; its visible redraw waits for the tab to return. */
 let pendingSample: Metrics | null = null;
 
 /** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
-
 function meter(fraction: number): HTMLElement {
   const f = Number.isFinite(fraction) ? fraction : 0;
   return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");

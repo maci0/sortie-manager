@@ -122,11 +122,7 @@ export async function collectOutput(
       } finally {
         const at = readers.indexOf(reader);
         if (at >= 0) readers.splice(at, 1);
-        try {
-          reader.releaseLock();
-        } catch {
-          // Already released or cancelled: nothing to give back.
-        }
+        try { reader.releaseLock(); } catch { /* already released */ }
       }
       // Flush a genuinely truncated tail (child died mid-sequence) as U+FFFD; at the cap
       // the held bytes are the cut sequence dropped above, so they never flush.

@@ -173,6 +173,16 @@ function digestOf(a: string): Buffer {
   return createHash("sha256").update(a).digest();
 }
 
+/** Bounded route label for a request target, or "other" when it does not parse. */
+function requestRoute(req: Request): string {
+  try { return routeOf(new URL(req.url).pathname); } catch { return "other"; }
+}
+
+/** Release a stream reader's lock, swallowing an already-released lock. */
+function releaseReader(reader: { releaseLock(): void }): void {
+  try { reader.releaseLock(); } catch { /* already released */ }
+}
+
 function cookieOf(req: Request, name: string): string | undefined {
   // Last match wins: another loopback app can plant a same-name cookie (cookies are not
   // port-scoped), and browsers order equal-path cookies by creation time, so a plant made
@@ -228,11 +238,7 @@ async function body(req: Request): Promise<unknown> {
       throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
     }
   } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      // Already released or cancelled: nothing to give back.
-    }
+    releaseReader(reader);
   }
   if (!text) return {};
   if (text.startsWith("\uFEFF")) throw new LaunchError("request body is not JSON");
@@ -321,9 +327,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     } catch (e) {
       // Identity fallback is the correct answer, but a compressor fault must not
       // vanish: name the route and cause so a wedged codec pivots here.
-      let route = "other";
-      try { route = routeOf(new URL(req.url).pathname); } catch { /* unparseable target: route stays "other" */ }
-      logLine("warn", "response compression failed, serving identity", { ...(rid ? { rid } : {}), route, ...errFields(e) }, undefined, ts);
+      logLine("warn", "response compression failed, serving identity", { ...(rid ? { rid } : {}), route: requestRoute(req), ...errFields(e) }, undefined, ts);
       return res;
     }
   };
@@ -847,7 +851,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   /** Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie. */
   function denied(req: Request, acts: boolean): Response | null {
-    const deny = (res: Response, reason: string): Response => { let route = "other"; try { route = routeOf(new URL(req.url).pathname); } catch { /* unparseable target: route stays "other" */ } logLine("warn", "request denied", { ...ridField(), route, reason }, undefined, ts); return res; };
+    const deny = (res: Response, reason: string): Response => { logLine("warn", "request denied", { ...ridField(), route: requestRoute(req), reason }, undefined, ts); return res; };
     if (!allowedHosts.has(req.headers.get("host") ?? "")) return deny(bad("unexpected Host header", 421), "bad host");
     if (acts && !allowedOrigins.has(req.headers.get("origin") ?? "")) return deny(bad("cross-origin request refused", 403), "bad origin");
     const c = cookieOf(req, COOKIE);
@@ -1779,11 +1783,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               // A cancel from the socket's close is the normal end, not a read failure.
               if (ws.readyState === WebSocket.OPEN) logLine("error", "desktop stream read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
             } finally {
-              try {
-                stdoutReader.releaseLock();
-              } catch {
-                // Already released: nothing to give back.
-              }
+              releaseReader(stdoutReader);
             }
           })();
           void (async () => {
@@ -1890,7 +1890,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
                   // socket's read failure is a truncated terminal, named like the
                   // desktop stdout arm above instead of freezing silently.
                   if (ws.readyState === WebSocket.OPEN) logLine("error", "terminal pipe read failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", ...errFields(e) }, undefined, ts);
-                } finally { try { reader.releaseLock(); } catch { /* already released */ } }
+                } finally { releaseReader(reader); }
               })();
             }
           }
