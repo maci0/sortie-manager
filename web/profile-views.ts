@@ -8,8 +8,6 @@ import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
 import { meanStep } from "./bytes.ts";
 
-export { meanStep } from "./bytes.ts";
-
 const metrics = {
   cpu: "CPU", memory: "RAM", gpu: "GPU", vram: "VRAM", temperature: "GPU temp",
   disk: "Root disk", read: "Read", write: "Write", receive: "Net in", send: "Net out",

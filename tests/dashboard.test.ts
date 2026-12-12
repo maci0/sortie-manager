@@ -2,7 +2,8 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { sessionAges } from "../web/insights.ts";
-import { compareReading, meanStep, profileFocus, renderTotals } from "../web/profile-views.ts";
+import { compareReading, profileFocus, renderTotals } from "../web/profile-views.ts";
+import { meanStep } from "../web/bytes.ts";
 import { breakdown, head, compareCreated } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
 

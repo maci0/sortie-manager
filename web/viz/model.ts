@@ -366,8 +366,9 @@ export function warpX(j: number, n: number): number {
 
 /**
  * Warped x for every sample of one series, computed once per draw. Both scope renderers
- * place samples through `warpX`; potato strokes each series twice (wide under thin), so
- * the per-sample call, its log1p, and its guards ran twice per sample per draw.
+ * place samples through `warpRow` (built via `warpX` once per length and memoised below);
+ * potato strokes each series twice (wide under thin), so the per-sample log1p ran twice
+ * per sample per draw before the row memo.
  *
  * Series lengths run from the 30-sample pad to HISTORY (app.ts pad/push). Rows depend only
  * on `n`, so cache frozen arrays for read-only sharing and pay per-sample log1p only on the
@@ -383,18 +384,9 @@ export function warpRow(n: number): readonly number[] {
   const hit = warpRowMemo.get(n);
   if (hit) return hit;
   const row = new Array<number>(n);
-  // `n` is frame-constant for the row: its guards, `n - 1`, and the denominator run once
-  // here instead of per sample. The age expression, clamp, log1p and final subtraction stay
-  // verbatim, so each entry equals `warpX(j, n)` bit for bit (see tests/scope.test.ts).
-  if (n <= 1) {
-    row.fill(1);
-  } else {
-    const nm1 = n - 1;
-    for (let j = 0; j < n; j++) {
-      const age = Math.min(1, Math.max(0, (nm1 - j) / nm1));
-      row[j] = Number.isFinite(age) ? 1 - Math.log1p(SCOPE_TIME_WARP * age) / WARP_DENOMINATOR : 1;
-    }
-  }
+  // Built through `warpX` itself (one source for the warp): the row is memoised per
+  // length, so the per-sample guards run once per distinct `n`, not per draw.
+  for (let j = 0; j < n; j++) row[j] = warpX(j, n);
   if (n > HISTORY) return row;
   const frozen = Object.freeze(row);
   if (warpRowMemo.size >= HISTORY + 1) warpRowMemo.clear();
