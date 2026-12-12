@@ -251,8 +251,7 @@ export function parseSchema(doc: unknown): Schema {
   if (typeof d.version !== "string") throw new Error("sortie schema: no version");
   const has = (name: string) => Array.isArray(d.commands) && d.commands.some((c) => c !== null && typeof c === "object" && c.name === name);
   const run = Array.isArray(d.commands) ? d.commands.find((c) => c?.name === "run") : undefined;
-  const workloadTTL = (process.platform === "linux" || process.platform === "darwin") &&
-    Array.isArray(run?.args) && run.args.some((a) => a?.name === "--ttl");
+  const workloadTTL = Array.isArray(run?.args) && run.args.some((a) => a?.name === "--ttl");
   if (has("run")) return { version: d.version, launch: "run", ...(workloadTTL ? { workloadTTL } : {}), profiles: enumOf(d, "doctor", "--profile"), backends: enumOf(d, "run", "--backend") };
   if (has("up")) return { version: d.version, launch: "up", profiles: enumOf(d, "up", "--profile"), backends: enumOf(d, "up", "--backend") };
   throw new Error("sortie schema: no run or up command");

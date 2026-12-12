@@ -138,6 +138,20 @@ function trashStamp(now: () => number): string {
   return (Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0).toString(36).padStart(11, "0");
 }
 
+/** First free trash destination for `name` at `stamp`: repeats at one instant take a `-2`/`-3` suffix (in arrival order) so no copy overwrites another; `pruneTrash` reads the suffix back as the tiebreak. */
+async function trashDest(trash: string, name: string, stamp: string): Promise<string> {
+  let dest = join(trash, `${name}.${stamp}${EXT}`);
+  for (let n = 2; ; n++) {
+    try {
+      await stat(dest);
+    } catch (e) {
+      if (errnoCode(e) !== "ENOENT") throw e;
+      return dest;
+    }
+    dest = join(trash, `${name}.${stamp}-${n}${EXT}`);
+  }
+}
+
 /** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. When a different script already lives at the path, the prior version is first copied to `<dir>/.trash/` (newest `TRASH_KEEP` kept per name) so an overwrite stays recoverable by renaming it back, like a delete; see `docs/recovery.md`. `now` stamps that copy. */
 export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string, now: () => number = () => Date.now()): Promise<CustomProfile> {
   const path = pathOf(dir, name);
@@ -176,7 +190,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
     if (prior !== undefined && prior !== lf) {
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
-      await copyFile(path, join(trash, `${name}.${trashStamp(now)}${EXT}`));
+      await copyFile(path, await trashDest(trash, name, trashStamp(now)));
       await pruneTrash(trash, name).catch(() => {});
     }
   } catch {

@@ -108,7 +108,7 @@ function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: numbe
     throw new LaunchError(`ttlSeconds must be an integer from 1 to ${maximum}`);
   }
   if (terminal) throw new LaunchError("Workload TTL requires a detached submission through the provisioning queue");
-  if (schema.launch !== "run" || !schema.workloadTTL) throw new LaunchError("Workload TTL requires a Unix sortie build advertising run --ttl");
+  if (schema.launch !== "run" || !schema.workloadTTL) throw new LaunchError("Workload TTL requires a sortie build advertising run --ttl");
   if (spec.profile === "shell") throw new LaunchError("Workload TTL requires a runnable profile; shell has no workload");
   if (spec.keep === true) throw new LaunchError("Workload TTL cannot be combined with keeping the machine");
   return seconds;
