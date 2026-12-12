@@ -314,7 +314,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // not a replayable JSON body, so the two transports keep separate key spaces.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
-  /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
+  /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released in the `exited` handler. A socket close only kills the child (or, for `keepOnClose`, arms the orphan grace); the exit that follows does the release. */
   let streamingLive = 0;
   /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors (see stopAll). */
   const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: unknown; stallTimer?: ReturnType<typeof setTimeout> | null }>();
@@ -1344,9 +1344,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     hostname: BIND_HOST,
     port: cfg.port,
     async fetch(req, srv) {
-      // One handler for the access log and RED metrics: every /api and /metrics reply carries
-      // x-request-id, and its access/error lines carry the same id (log.ts). WebSockets and the
-      // page bundle are not requests in that sense and stay unlogged.
+      // One handler for the access log and RED metrics: every /api, /metrics and /healthz
+      // reply carries x-request-id, and its access/error lines carry the same id (log.ts).
+      // WebSockets and the page bundle are not requests in that sense and stay unlogged.
       const started = now();
       const suppliedId = req.headers.get("x-request-id") ?? "";
       // A credential supplied as the rid would be echoed in x-request-id and stored in the

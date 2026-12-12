@@ -1,10 +1,11 @@
 /**
- * Write one JSON line per event to stderr. Every `/api` and `/metrics` response carries
- * `x-request-id`. Access, error and dependency-failure logs share that ID to correlate
- * metrics and sortie failures. `src/server.ts` binds `enterRequest`/`runInRequest` from
- * `requestctx.ts` across the request, including probes. Skip tracing because spans per
- * `sortie ssh` cost too much for one loopback process. Levels are `debug` (perf samples,
- * repeat telemetry deaths), `info`, `warn` and `error`.
+ * Write one JSON line per event to stderr. Every tracked response (`/api/*`, `/metrics`,
+ * `/healthz`) carries `x-request-id`; the page bundle and WebSocket upgrades do not.
+ * Access, error and dependency-failure logs share that ID to correlate metrics and
+ * sortie failures. `src/server.ts` binds `enterRequest` from `requestctx.ts` across
+ * the request, including probes. Skip tracing: spans per `sortie ssh` cost too much
+ * for one loopback process. Levels are `debug` (perf samples, repeat telemetry
+ * deaths), `info`, `warn` and `error`.
  */
 
 import type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
