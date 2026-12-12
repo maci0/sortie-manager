@@ -15,7 +15,7 @@ make install         # bun install --frozen-lockfile, after the version check
 make run             # bun start, after the same version check
 ```
 
-The server logs one JSON `ready` line on stderr (`sortie_version`, `profiles`, `port`, `sortie`, `intervalS`, `profilesDir`; never the token) and prints the login link on stdout:
+The server logs one JSON `ready` line on stderr (`sortie_version`, `profiles`, `port`, `sortie`, `intervalS`, `profilesDir`, launch limits, history, Nomad and OTLP-ingest state; never any token) and prints the login link on stdout:
 
 ```text
 open http://127.0.0.1:7777/login#<token>
@@ -87,7 +87,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 
 `loadConfig` (`src/config.ts`) validates these variables and the optional Nomad catalog once before binding or spawning. Invalid values and unknown `SORTIE_MANAGER_*` names abort startup and identify the variable. Names are case-sensitive and exact, including whitespace. Misspelled or retired keys (`SORTIE_MANAGER_PROT`/`SORTIE_MANAGER_SESSION_TOKEN`), case variants (`sortie_manager_port`) and padded names (` SORTIE_MANAGER_PORT`) all fail. Values ignore surrounding whitespace and default when unset or empty. Only an unset `SORTIE_MANAGER_PROFILES_DIR` consults `XDG_CONFIG_HOME` (and `HOME` for the `$HOME/.config` fallback).
 
-The `ready` log reports effective port, sortie, interval and profiles dir, never the session token. `SIGTERM`/`SIGINT` log `shutdown signal` and stop telemetry collectors, Paseo forwards and the listener without orphaning process groups. A second signal forces exit. The stall watchdog allows two `SORTIE_MANAGER_INTERVAL` intervals plus 30 s, at least 60 s, so even a 60 s interval cannot trip it alone.
+The `ready` log reports the effective port, sortie, interval, profiles dir, launch limits, history file/watch/routes, Nomad jobs and whether OTLP ingest is on (`null` when an optional is off), never the session token, OTLP token or Nomad token. `SIGTERM`/`SIGINT` log `shutdown signal` and stop telemetry collectors, Paseo forwards and the listener without orphaning process groups. A second signal forces exit. The stall watchdog allows two `SORTIE_MANAGER_INTERVAL` intervals plus 30 s, at least 60 s, so even a 60 s interval cannot trip it alone.
 
 Precedence: the real environment wins, but Bun auto-loads `.env` files (`.env`, `.env.production`, …) from the working directory into `process.env` before the server starts, and `.env` is git-ignored here. A `.env` left beside the checkout therefore sets these variables silently. Check for one when the port, sortie or profiles dir is not what you exported. Copy the commented template in `config.example` into your shell or a `.env` beside the checkout for the defaults. Protect `SORTIE_MANAGER_OTLP_TOKEN` as an ingest secret. The separate browser session token is minted per start. Custom profile scripts and the history database live only on this host; back them up off-host and restore per [recovery](docs/recovery.md).
 

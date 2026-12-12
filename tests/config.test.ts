@@ -219,6 +219,16 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       writeFileSync(path, JSON.stringify(catalog));
       expect(load).toThrow(ConfigError);
     }
+    // The startup error names the cause, not one generic line for every failure:
+    // a relative path, a missing file, bad JSON and a schema-invalid catalog
+    // each failed with the same message, sending the operator to debug JSON
+    // for a typo'd path. No catalog contents (job IDs, token) ride the message.
+    expect(() => loadConfig({ SORTIE_MANAGER_NOMAD: "relative/jobs.json" })).toThrow("must be an absolute path");
+    expect(() => loadConfig({ SORTIE_MANAGER_NOMAD: join(dir, "absent.json") })).toThrow("ENOENT");
+    writeFileSync(path, "{bad json");
+    expect(load).toThrow("invalid JSON");
+    writeFileSync(path, JSON.stringify({ port: 65536, jobs: [job] }));
+    expect(load).toThrow("invalid catalog");
   } finally {
     rmSync(dir, { recursive: true });
   }

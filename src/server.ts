@@ -2009,6 +2009,31 @@ export function parseCliArgs(args: string[]): CliParse {
   return { kind: "run" };
 }
 
+/**
+ * Effective-config fields for the `ready` line (secrets excluded: no session
+ * token, no OTLP token, no Nomad token — only whether ingest is on).
+ * Every optional logs explicitly (`null`/`false`), never by omission, so a
+ * `.env` that silently dropped a setting reads differently from one that set it.
+ */
+export function readyFields(cfg: Config, port: number, schema: Schema): Record<string, string | number | boolean | null> {
+  return {
+    sortie_version: schema.version,
+    profiles: schema.profiles.join(","),
+    port,
+    sortie: cfg.sortie,
+    intervalS: cfg.intervalS,
+    profilesDir: cfg.profilesDir,
+    launchLimitMachines: cfg.launchLimits?.maxMachines ?? null,
+    launchLimitTtlSeconds: cfg.launchLimits?.maxTtlSeconds ?? null,
+    history: cfg.history?.file ?? null,
+    historyWatch: cfg.history ? cfg.history.watch.join(",") : null,
+    alertRoutes: cfg.history ? [...cfg.history.routes].sort().join(",") : null,
+    nomadJobs: cfg.nomad ? cfg.nomad.jobs.map((j) => j.ID).join(",") : null,
+    nomadManaged: cfg.nomad ? cfg.nomad.managed === true : null,
+    otlpIngest: cfg.otlpToken !== undefined,
+  };
+}
+
 async function main() {
   // Help/version/usage are handled before loadConfig and before any sortie
   // spawn: they must work with an invalid env, no sortie on PATH, and no
@@ -2033,6 +2058,9 @@ async function main() {
     delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
   } catch (e) {
     if (e instanceof ConfigError) {
+      // ConfigError messages name the variable and (for paths/ports) the offending
+      // spelling, never a secret value: the OTLP token is validated by shape only
+      // and its error prints no value. errFields redacts like every other field.
       logLine("error", "invalid configuration", { ...errFields(e) });
       process.exit(2);
     }
@@ -2080,9 +2108,13 @@ async function main() {
   process.once("SIGTERM", () => onSignal("SIGTERM"));
   process.once("SIGINT", () => onSignal("SIGINT"));
   // The login link stays a bare stdout line: it is the operator's entry point, not a log record.
-  // The ready line carries the full effective config (token excluded) so a misconfigured
-  // start (wrong sortie, unexpected profiles dir) is visible in the log, not downstream.
-  logLine("info", "ready", { sortie_version: schema.version, profiles: schema.profiles.join(","), port: server.port ?? cfg.port, sortie: cfg.sortie, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir }, undefined, ts);
+  // The ready line carries the full effective config (tokens excluded) so a misconfigured
+  // start (wrong sortie, unexpected profiles dir, a budget/history/Nomad setting the
+  // operator believes is on but a stray .env left off) is visible in the log, not
+  // downstream as inexplicably unlimited launches or a silently disabled feature.
+  // Absent optionals log explicitly (null/false), never by omission: logLine folds a
+  // missing field away, so an absent key would read the same as a field never added.
+  logLine("info", "ready", readyFields(cfg, server.port ?? cfg.port, schema), undefined, ts);
   console.log(`open http://${BIND_HOST}:${server.port}/login#${token}`);
 }
 

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseCliArgs } from "../src/server.ts";
+import { loadConfig } from "../src/config.ts";
+import { parseSchema } from "../src/sortie.ts";
+import { parseCliArgs, readyFields } from "../src/server.ts";
 import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";
 
 const root = join(import.meta.dir, "..");
@@ -34,6 +36,40 @@ test("parseCliArgs: help/version are the only flags; anything else is a named us
   expect(parseCliArgs(["serve"])).toEqual({ kind: "usage", arg: "serve" });
   expect(parseCliArgs(["--port=9999"])).toEqual({ kind: "usage", arg: "--port=9999" });
   expect(parseCliArgs(["--", "--help"])).toEqual({ kind: "usage", arg: "--" });
+});
+
+test("readyFields logs every optional explicitly and never a secret value", () => {
+  const schema = parseSchema({ version: "9.9.9", commands: [
+    { name: "run", args: [{ name: "--backend", enum: ["ssh"] }] },
+    { name: "doctor", args: [{ name: "--profile", enum: ["gauntlet", "shell"] }] },
+  ] });
+  const base = loadConfig({ XDG_CONFIG_HOME: "/xdg" });
+  const off = readyFields(base, 7777, schema);
+  // Off optionals are present-but-null/false, never omitted: a log query or
+  // eyeball must tell "budget unset" from "field never added" apart.
+  expect(off).toMatchObject({
+    port: 7777, sortie: "sortie", intervalS: 2,
+    launchLimitMachines: null, launchLimitTtlSeconds: null,
+    history: null, historyWatch: null, alertRoutes: null,
+    nomadJobs: null, nomadManaged: null, otlpIngest: false,
+  });
+  const secretShape = "a".repeat(43);
+  const on = readyFields(loadConfig({
+    XDG_CONFIG_HOME: "/xdg",
+    SORTIE_MANAGER_MAX_MACHINES: "7",
+    SORTIE_MANAGER_MAX_TTL_SECONDS: "120",
+    SORTIE_MANAGER_HISTORY: "/tmp/metrics.sqlite",
+    SORTIE_MANAGER_HISTORY_WATCH: "20261211-122115",
+    SORTIE_MANAGER_ALERT_ROUTES: "log,history",
+    SORTIE_MANAGER_OTLP_TOKEN: secretShape,
+  }), 8080, schema);
+  expect(on).toMatchObject({
+    port: 8080, launchLimitMachines: 7, launchLimitTtlSeconds: 120,
+    history: "/tmp/metrics.sqlite", historyWatch: "20261211-122115",
+    alertRoutes: "history,log", otlpIngest: true,
+  });
+  // No secret value rides the ready line: not the OTLP token, not a session token shape.
+  expect(JSON.stringify({ off, on })).not.toContain(secretShape);
 });
 
 test("server --help exits 0 on stdout with empty stderr, reading no config", async () => {

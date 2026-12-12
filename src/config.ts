@@ -184,8 +184,17 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const path = trimmed(env.SORTIE_MANAGER_NOMAD);
   let nomad: Nomad | undefined;
   if (path) {
+    if (!isAbsolute(path)) throw new ConfigError(`SORTIE_MANAGER_NOMAD must be an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_NOMAD)}`);
     try { nomad = readNomad(path); }
-    catch { throw new ConfigError("SORTIE_MANAGER_NOMAD must point to a valid absolute Nomad catalog file"); }
+    catch (e) {
+      // Name the cause (missing, unreadable, invalid catalog) without echoing catalog
+      // contents: readNomad throws bare Errors, so the errno / JSON detail here is
+      // structural, never job or token text. A relative path used to report the same
+      // generic line as a corrupt catalog, sending the operator to debug JSON.
+      const code = (e as NodeJS.ErrnoException).code;
+      const cause = code ? `${code}` : e instanceof SyntaxError ? "invalid JSON" : "invalid catalog";
+      throw new ConfigError(`SORTIE_MANAGER_NOMAD must point to a valid absolute Nomad catalog file (${cause})`);
+    }
   }
   const otlpToken = trimmed(env.SORTIE_MANAGER_OTLP_TOKEN);
   if (otlpToken && !/^[A-Za-z0-9_-]{43,128}$/.test(otlpToken)) {
