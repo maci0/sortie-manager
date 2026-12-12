@@ -16,6 +16,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Threat model reconciled to HEAD through `8b914bd`: the OTLP-bearer env claim corrected to per-spawn `childEnv` (folded-spelling strip on every non-terminal spawn; the exact-spelling delete is defence in depth only) with the matching `SECURITY.md` claim, the OTLP per-request walk caps, brotli-preferred/login-page negotiation, single `PID_MAX` in `src/session.ts`, torn telemetry pid-row drop, capped text/log-search/profile-listing bounds, hermetic browser-harness resolve, and the `src/clock.ts` leaf recorded in the risk rows and mitigation map. No behavior change, no new threat rows.
 - Text-identity folds close the last raw-spelling compares: the lanes duplicate-label check folds tile labels to NFC like the group names beside it (an NFD repo label and its NFC twin are one visible label, so both tiles now carry the disambiguating id instead of neither); `disclosure` keys its folded-card memory on the NFC title, so a fold carries across an NFD/NFC respelling; and `errFields` runs the log sink's lone-surrogate clean itself (rows also feed the `/api/logs` ring, which `Response.json` serves without that clean) and reads a non-Error whose `String()` throws as `unnameable error` instead of propagating out of `logUnhandled` and dropping the escape line.
 
+- Keyed Nomad run/stop retries that accepted nothing (no evaluation in the cluster reply) no longer replay that failure for the full dedup window: the key frees on a null outcome, as pull/release/kill/prune already did, so the dialog's held key can retry the submit.
+
 ### Breaking changes
 
 - **Breaking: Nomad actions that read a job answer 200, not 202.** Before:

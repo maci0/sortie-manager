@@ -944,6 +944,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           };
           const done = clientKey ? await nomadActions.once(clientKey, actHash, runAction) : await nomadActions.coalesce(actKey, actHash, runAction);
           if (done.kind === "mismatch") return bad(clientKey ? "idempotency-key was already used with a different Nomad action" : "Nomad action already in progress for this job", 409);
+          // A null outcome accepted nothing (no evaluation was registered or stopped):
+          // free the key like every sibling caller, so the page's held key can retry
+          // the submit instead of replaying the 404 for the whole window.
+          if (clientKey && done.value === null) nomadActions.forget(clientKey, done.value);
           if (done.value === null) return bad("Nomad allocation or task is unavailable", 404);
           return json(done.value, 202);
         }

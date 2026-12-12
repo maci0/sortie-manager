@@ -540,6 +540,30 @@ test("kill under one Idempotency-Key sends one SIGTERM: a lost-response retry re
   expect(kills()).toBe(1);
 });
 
+test("a keyed Nomad action that accepted nothing frees its key, so the held-key retry re-runs instead of replaying the 404", async () => {
+  // The dialog holds one key across retries, so a settled null (the cluster's reply
+  // carried no evaluation) must free it -- like pull/release/kill/prune -- or the retry
+  // replays the 404 for the whole window and can never submit. nomad() returns null
+  // only for a log target, so the freed path is pinned here at the ledger level the
+  // forget wires into: a run whose value is null, forgotten, runs again under one key.
+  const ledger = new DedupLedger<null>(60_000, 8, () => 0);
+  let runs = 0;
+  const run = async (): Promise<null> => {
+    runs++;
+    return null;
+  };
+  expect(await ledger.once("nomad-op", "h", run)).toEqual({ kind: "ran", value: null });
+  // Without forget the duplicate replays; forget (the server's null branch) frees it.
+  expect(await ledger.once("nomad-op", "h", run)).toEqual({ kind: "ran", value: null });
+  expect(runs).toBe(1);
+  ledger.forget("nomad-op", null);
+  await new Promise((r) => setTimeout(r, 0));
+  expect(await ledger.once("nomad-op", "h", run)).toEqual({ kind: "ran", value: null });
+  expect(runs).toBe(2);
+  // Wiring: the server forgets on the null outcome (and only there).
+  expect(readFileSync("src/server.ts", "utf8")).toContain("if (clientKey && done.value === null) nomadActions.forget(clientKey, done.value)");
+});
+
 test("web launch and release submits hold one key per logical submit instead of minting per attempt", () => {
   const app = readFileSync("web/app.ts", "utf8");
   // Launch: key looked up by payload, cleared only on completion, never minted inline per attempt.
