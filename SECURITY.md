@@ -72,7 +72,7 @@ moving to a current release. There is no backport promise.
   `/metrics` and `/healthz` request (`src/log.ts`) logging route/status/duration under
   `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
   failure lines (including failed Nomad actions, `artifact probe failed`,
-  live-socket `terminal pipe read failed`, refusal lines for
+  live-socket `terminal pipe read failed`, compression-fallback lines (`brotli compression failed`, falling back to identity), the history-open `history database adopted` line and profile preservation-copy fsync refusals (all stamped from the server's injected wall clock like the other failure lines, `src/assets.ts`, `src/history.ts`, `src/profiles.ts`), refusal lines for
   fall-through/asset/WebSocket/login/`/metrics`/`/healthz` denials and the
   OTLP route's bad-Host/bad-bearer refusals (`request denied`, reasons
   `bad host`/`bad OTLP bearer`, beside the tracked access line), and the
@@ -109,7 +109,7 @@ moving to a current release. There is no backport promise.
   net/disk/filesystem counters, TCP retransmits), torn netdev lines, torn
   pid rows (a process-walk line cut mid-fields is dropped, never shown with
   its own numbers as its `comm`) and pids outside 2..`PID_MAX` (4194304,
-  `src/pid.ts`, the kill endpoint's shared bound), and psi `avg10` over 100 as missing, and counters that
+  `src/pid.ts`, the kill endpoint's shared bound), normalizes remote epoch readings by unit window (journal `now` in s/ms/µs/ns and fleet-page stamps in s/µs, each window ending at 2100, nanoseconds past the safe-integer guard dropped, so a `%s%6N` remote cannot age every stamp out or pin it fresh, `src/gauntlet.ts` `epochSeconds`, `src/metrics.ts` `promTs`), and psi `avg10` over 100 as missing, and counters that
   overflow on sum or scaling and over-range meminfo/TCP counts likewise read
   as missing with percentages saturating (`src/stats.ts`; the browser
   `/ws/stats` consumer `sampleMachine` likewise requires both VRAM
