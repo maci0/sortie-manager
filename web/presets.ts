@@ -144,7 +144,11 @@ export function parseTrash(raw: string | null): Preset[] {
 export function mergePresets(all: Preset[], raw: string | null): Preset[] | null {
   if (raw === null) return null;
   const incoming = parsePresets(raw);
-  if (incoming.length === 0 && raw.trim() !== "[]") return null;
+  // Any valid JSON empty array ("[]", "[ ]", pretty-printed) is an empty backup;
+  // a raw string that is no JSON array at all (empty, whitespace, "null", an
+  // object) parses/strips to zero presets but is not that backup — refuse it,
+  // so a truncated or wrong-shaped file never reads as a successful no-op.
+  if (incoming.length === 0 && !/^\[\s*\]$/.test(raw.trim())) return null;
   const byName = new Map(all.map((p) => [presetName(p.name), p]));
   for (const p of incoming) byName.set(presetName(p.name), p);
   if (byName.size > MAX_PRESETS) return null;
