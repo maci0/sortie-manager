@@ -81,6 +81,8 @@ Open the printed link. The token changes each start and is a bearer credential f
 | `SORTIE_MANAGER_HISTORY` | disabled | absolute path to a private [SQLite history file](docs/metric-history.md); snapshot/restore in [recovery](docs/recovery.md) |
 | `SORTIE_MANAGER_HISTORY_WATCH` | empty | comma-separated session IDs for background history collection, up to 16 |
 | `SORTIE_MANAGER_ALERT_ROUTES` | `history` with history enabled | comma-separated `history` and `log` destinations |
+| `SORTIE_MANAGER_MAX_MACHINES` | disabled | integer 1 to 10,000; [launch budget](docs/launch-budgets.md) ceiling on saved sessions plus reserved copies |
+| `SORTIE_MANAGER_MAX_TTL_SECONDS` | disabled | integer 1 to 2,592,000; [default workload lifetime](docs/launch-budgets.md) for detached launches |
 | `XDG_CONFIG_HOME` | `$HOME/.config` | only relocates the default profiles dir above |
 
 `loadConfig` (`src/config.ts`) validates these variables and the optional Nomad catalog once before binding or spawning. Invalid values and unknown `SORTIE_MANAGER_*` names abort startup and identify the variable. Names are case-sensitive and exact, including whitespace. Misspelled or retired keys (`SORTIE_MANAGER_PROT`/`SORTIE_MANAGER_SESSION_TOKEN`), case variants (`sortie_manager_port`) and padded names (` SORTIE_MANAGER_PORT`) all fail. Values ignore surrounding whitespace and default when unset or empty. Only an unset `SORTIE_MANAGER_PROFILES_DIR` consults `XDG_CONFIG_HOME` (and `HOME` for the `$HOME/.config` fallback).
