@@ -196,6 +196,9 @@ test("compact counts promote at every rung (k/M/B/T) and read non-finite as miss
   expect(formatCount(999950000000)).toBe("1.0T");
   expect(formatCount(Number.MAX_SAFE_INTEGER)).toBe("9007.2T");
   expect(formatCount(-999999999)).toBe("-1.0B");
+  // Same -0 fold as formatBytes: a tiny negative that rounds to zero never reads "-0".
+  expect(formatCount(-0)).toBe("0");
+  expect(formatCount(-0.4)).toBe("0");
 });
 
 test("rate formatting promotes a rounding overflow and reads non-finite as missing", () => {

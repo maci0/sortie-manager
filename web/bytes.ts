@@ -72,6 +72,7 @@ export function formatCount(n: number): string {
     // 999999 rounds to "1000k"; show it in the next unit instead.
     return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e6).toFixed(1)}M` : `${shown}k`;
   }
-  const shown = n.toFixed(0);
+  // Same -0 fold as formatBytes: "-0" names a negative zero no counter holds.
+  const shown = n.toFixed(0).replace(/^-0$/, "0");
   return Math.abs(Number(shown)) >= 1000 ? `${(n / 1e3).toFixed(1)}k` : shown;
 }
