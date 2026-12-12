@@ -235,7 +235,10 @@ export function cleanLaunchResult(r: SortieResult): SortieResult {
 
 function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
   if (!Array.isArray(doc.commands)) throw new Error(`sortie schema: ${command} has no ${name} enum`);
-  const values = doc.commands.find((c) => c?.name === command)?.args?.find((a) => a?.name === name)?.enum;
+  // Non-array `args` on the matched command reads as no arg list (like the `workloadTTL`
+  // check below), never a TypeError from calling `.find` on a string/object.
+  const found = doc.commands.find((c) => c?.name === command);
+  const values = (Array.isArray(found?.args) ? found.args.find((a) => a?.name === name) : undefined)?.enum;
   // An empty enum, or a blank member launch validation reads as absent, is no enum for launch:
   // the form would offer no (or a silently defaulted) profile/backend.
   if (!Array.isArray(values) || values.length === 0 || !values.every((v) => typeof v === "string" && v !== "")) {

@@ -129,7 +129,12 @@ export function parseInfo(s: Sections): Info | null {
     if (x.startsWith("processor")) cpus++;
   }
   const os = s.get("os-release")?.[0];
-  const page = s.get("smaps")?.[0]?.match(/(\d+) kB/);
+  // Anchored to the smaps line the awk filter emits (`^KernelPageSize`): an unanchored
+  // search would read the digits after a shift (`4.5 kB` -> 5, `0x10 kB` -> 10) as a
+  // page size, and the safe-integer gate below reads an unsafe magnitude as missing
+  // instead of saturating every top-row memory share through this multiplier.
+  const page = s.get("smaps")?.[0]?.match(/^KernelPageSize:\s+(\d+) kB$/);
+  const pageKiB = page?.[1] ? numField(page[1], NaN) : NaN;
   return {
     // Hostname, OS and CPU model are remote text: clean any lone surrogate (a kernel string is
     // bytes decoded by collectOutput, so this is defense for the JSON-ingestion path) before it
@@ -139,7 +144,7 @@ export function parseInfo(s: Sections): Info | null {
     cpus,
     cpuModel: model ? replaceLoneSurrogates(model.replace(/^model name\s*:\s*/, "")).normalize("NFC") : null,
     os: os ? replaceLoneSurrogates(os.slice("PRETTY_NAME=".length).replace(/^"|"$/g, "")).normalize("NFC") : null,
-    pageKiB: page?.[1] ? numField(page[1], NaN) || null : null,
+    pageKiB: Number.isSafeInteger(pageKiB) ? pageKiB || null : null,
   };
 }
 
@@ -461,8 +466,11 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // ending exactly at rss (all five numeric fields whole, comm cut off) keeps its
       // row with an empty comm. `sp` here is the space after rss, or -1 at line end:
       // the comm slot exists only when the line ran past rss, so a cut before rss (the
-      // last space is before it, not after) drops while a cut at rss keeps.
-      if (sp < 0 && end < line.length) continue;
+      // last space is before it, not after) drops while a cut at rss keeps. Both read
+      // `sp < 0`, so the cut-before-rss case is the one where the rss field itself never
+      // started (`pos` at line end when it was read) — the only way the token is empty
+      // at line end; a cut at rss leaves a non-empty token ending at line end.
+      if (pos >= line.length) continue;
       pos = sp < 0 ? line.length : sp + 1;
       const comm = pos >= line.length ? "" : replaceLoneSurrogates(line.slice(pos)).normalize("NFC");
       // The pid is the row's identity (the kill guard trusts it): a negative, fractional, or

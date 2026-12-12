@@ -150,6 +150,15 @@ test("info frame", () => {
   const [f] = splitFrames('@@info\n@@ostype\nLinux\n@@osrelease\n6.12.115+\n@@arch\nx86_64\n@@hostname\nvm-1\n@@cpuinfo\nprocessor\t: 0\nmodel name\t: AMD EPYC 7B13\nprocessor\t: 1\n@@os-release\nPRETTY_NAME="Ubuntu 24.04.1 LTS"\n@@smaps\nKernelPageSize:        4 kB\n@@end\n').frames;
   expect(parseInfo(defined(f))).toEqual({ kernel: "Linux 6.12.115+ x86_64", hostname: "vm-1", cpus: 2, cpuModel: "AMD EPYC 7B13", os: "Ubuntu 24.04.1 LTS", pageKiB: 4 });
   expect(parseInfo(defined(splitFrames(first).frames[0]))).toBeNull();
+  // Only the exact smaps shape (`KernelPageSize: <n> kB`, as the awk filter emits it)
+  // is a page size: a shifted or fractional token reads missing, never the digits
+  // after the shift, and an unsafe magnitude reads missing instead of saturating
+  // every top-row memory share through the multiplier.
+  const smaps = (line: string) => parseInfo(defined(splitFrames(`@@info\n@@smaps\n${line}\n@@end\n`).frames[0]));
+  expect(smaps("KernelPageSize:        4 kB")?.pageKiB).toBe(4);
+  expect(smaps("KernelPageSize: 4.5 kB")?.pageKiB).toBeNull();
+  expect(smaps("KernelPageSize: 0x10 kB")?.pageKiB).toBeNull();
+  expect(smaps("KernelPageSize: 999999999999999999999 kB")?.pageKiB).toBeNull();
 });
 
 test("info and sample text folds NFC and drops lone surrogates", () => {
@@ -379,6 +388,11 @@ test("non-decimal and empty remote fields are malformed, not hex or zero counter
   // A negative or fractional pid is a malformed row, dropped — never a killable `top` row.
   expect([...pidsOf("-5 5 5 1000 10 A\n7 0 0 1000 10 B").entries()]).toEqual([[7, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }]]);
   expect([...pidsOf("1.5 5 5 1000 10 A\n7 0 0 1000 10 B").entries()]).toEqual([[7, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }]]);
+  // A line cut before rss (torn walk) has no rss slot to read: dropped, never a row with
+  // fabricated rss 0 and empty comm. A cut exactly at rss (five numeric fields whole,
+  // comm cut off) keeps its row with an empty comm.
+  expect([...pidsOf("12 5 5 1000\n7 0 0 1000 10 B").entries()]).toEqual([[7, { ticks: 0, start: 1000, rssPages: 10, comm: "B" }]]);
+  expect([...pidsOf("12 5 5 1000 10").entries()]).toEqual([[12, { ticks: 10, start: 1000, rssPages: 10, comm: "" }]]);
 });
 
 test("negative cpu fields, ctxt reads, and pid rows are malformed readings, never fabricated percentages or pids", () => {

@@ -11,6 +11,18 @@ test("parseSchema rejects a malformed document with a schema error, not a TypeEr
   }
   expect(() => parseSchema({ version: "1", commands: "run" })).toThrow("sortie schema: no run or up command");
   expect(() => parseSchema({ version: "1", commands: [{ name: "doctor" }] })).toThrow("sortie schema: no run or up command");
+  // Non-array `args` on the matched command is the same named schema error, never a
+  // TypeError from calling `.find` on a string/object.
+  const doctorOk = { name: "doctor", args: [{ name: "--profile", enum: ["shell"] }] };
+  for (const badArgs of ["--backend", 42, {}, true]) {
+    expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: badArgs }, doctorOk] })).toThrow("sortie schema: run has no --backend enum");
+    expect(() =>
+      parseSchema({
+        version: "1",
+        commands: [{ name: "run", args: [{ name: "--backend", enum: ["ssh"] }] }, { name: "doctor", args: badArgs }],
+      }),
+    ).toThrow("sortie schema: doctor has no --profile enum");
+  }
 });
 
 test("parseSchema reads run (0.17) and up (pre-0.17) forms, run winning when both exist", () => {
