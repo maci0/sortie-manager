@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "../src/idempotency.ts";
+import { bindProcessContext, clearProcessContext } from "../src/requestctx.ts";
 
 test("DedupLedger refuses a non-count retention or capacity at construction", () => {
   // A NaN/Infinity capacity never evicts (`size >= NaN` never holds), so the ledger
@@ -290,6 +291,36 @@ test("a refreshed claim outlives its original TTL, and a stale holder cannot ref
   const server = readFileSync("src/server.ts", "utf8");
   expect(server).toContain("wsLaunches.refresh(d.idempotencyKey, d.claimToken)");
   expect(server).toContain("componentUpdates.refresh(coalesceKey, d.coalesceToken)");
+});
+
+test("a stray replay-seed failure is logged, never swallowed silently", async () => {
+  // The joiner's replay seed under its own key runs with nobody awaiting it: a
+  // failure inside it (here a clock that throws on the seed's read, after the
+  // join itself read fine) must leave an operator line naming both keys, while
+  // the joiner still holds the joined value.
+  const captured: Array<Record<string, unknown>> = [];
+  bindProcessContext(null, (entry) => captured.push({ ...entry }));
+  try {
+    let reads = 0;
+    const ledger = new DedupLedger<string>(60_000, 8, () => {
+      reads++;
+      if (reads === 4) throw new Error("clock boom");
+      return 0;
+    });
+    let release!: (v: string) => void;
+    const slow = new Promise<string>((r) => (release = r));
+    const first = ledger.guarded("client-a", "op", "h", async () => slow);
+    const joiner = ledger.guarded("client-b", "op", "h", async () => "must-not-run");
+    release("done");
+    expect(await first).toEqual({ kind: "ran", value: "done" });
+    expect(await joiner).toEqual({ kind: "ran", value: "done" });
+    await new Promise((r) => setTimeout(r, 0));
+    const line = captured.find((c) => c.msg === "idempotency replay seed failed");
+    expect(line).toMatchObject({ clientKey: "client-b", opKey: "op" });
+    expect(String(line?.error ?? "")).toContain("clock boom");
+  } finally {
+    clearProcessContext();
+  }
 });
 
 test("idempotencyKey accepts only a bounded token", () => {

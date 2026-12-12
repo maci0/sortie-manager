@@ -2492,7 +2492,7 @@ async function main() {
     if (shuttingDown) process.exit(1);
     shuttingDown = true;
     logLine("info", "shutdown signal", { signal: sig }, undefined, ts);
-    try { server.stopAll(); } catch { /* best effort: exit below still ends the listener */ }
+    try { server.stopAll(); } catch (e) { try { logLine("warn", "shutdown cleanup failed", { signal: sig, ...errFields(e) }, undefined, ts); } catch { /* exit below still ends the listener */ } }
     process.exit(0);
   };
   process.once("SIGTERM", () => onSignal("SIGTERM"));

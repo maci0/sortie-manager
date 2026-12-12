@@ -197,7 +197,9 @@ function reportLoadTiming(): void {
         type: nav.transferSize === 0 ? "cache" : nav.nextHopProtocol || "http",
         saveData: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ?? false,
       };
-      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true }).catch((e: unknown) => console.warn("sortie-manager: timing report failed", e));
+      // A stalled perf POST must not pin the keepalive slot past unload: bound it
+      // like the sibling artifact fetch (65 s), well inside the api() timeout.
+      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true, signal: AbortSignal.timeout(65_000) }).catch((e: unknown) => console.warn("sortie-manager: timing report failed", e));
     } catch (e) {
       // No measurement: the page is already usable; reporting must never delay or break it.
       console.warn("sortie-manager: timing unavailable", e);

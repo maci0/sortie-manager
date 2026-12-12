@@ -643,6 +643,20 @@ test("a throwing log sink never masks the operation it reports", () => {
   expect(() => logLine("error", "probe failed", { id: "x" }, () => { throw new Error("sink boom"); })).not.toThrow();
 });
 
+test("a throwing ring capture never drops the stderr line", () => {
+  // The capture and the stderr sink are independent sinks: a full/broken ring
+  // append must not swallow the operator line the handler just reported.
+  const lines: string[] = [];
+  bindProcessContext(null, () => { throw new Error("ring boom"); });
+  try {
+    expect(() => logLine("warn", "capture victim", { id: "x" }, (l) => lines.push(l))).not.toThrow();
+  } finally {
+    clearProcessContext();
+  }
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("capture victim");
+});
+
 test("logLine and errFields redact credential-shaped remote text in fields", () => {
   // Remote stderr tails reach log fields verbatim from probe and collector failures;
   // a credential-shaped value there must not persist into the stderr log.

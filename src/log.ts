@@ -46,7 +46,14 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
       const bound = currentRequestId();
       if (bound !== null && bound !== "") entry.rid = redact(replaceLoneSurrogates(bound));
     }
-    currentLogCapture()?.(entry as LogEntry);
+    // The ring capture is a sink like the stderr sink below: a throwing capture must
+    // not drop this line from stderr (the operator channel) — the line stands even
+    // when the ring does not take it. Guard capture alone, never the whole build.
+    try {
+      currentLogCapture()?.(entry as LogEntry);
+    } catch {
+      // best effort: the stderr line below still stands
+    }
     sink(JSON.stringify(entry));
   } catch {
     // best effort: the failure path's own answer stands

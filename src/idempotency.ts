@@ -6,6 +6,8 @@
  */
 import { defined } from "../defined.ts";
 import { pastMs } from "./clock.ts";
+import { errFields, logLine } from "./log.ts";
+import { ridField } from "./requestctx.ts";
 
 export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 
@@ -103,7 +105,14 @@ export class DedupLedger<T> {
       if (opHit.claim && !opHit.settled && !pastMs(t, opHit.at, this.ttlMs)) {
         if (opHit.hash !== hash || !opHit.promise) return { kind: "mismatch" };
         const value = await defined(opHit.promise);
-        if (clientKey && clientKey !== opKey) void this.once(clientKey, hash, async () => value).catch(() => {});
+        // The replay seed runs with nobody awaiting it: name a failure (a throwing
+        // clock/prune inside `once`) instead of swallowing it — the joiner already
+        // holds `value`, so only the retained replay for its later retries is lost.
+        if (clientKey && clientKey !== opKey) void this.once(clientKey, hash, async () => value).catch((e: unknown) => {
+          // No clock stamp arg: the failure may be the clock itself, and evaluating
+          // `this.now()` here would throw inside this handler and strand the line.
+          logLine("warn", "idempotency replay seed failed", { ...ridField(), clientKey, opKey, ...errFields(e) });
+        });
         return { kind: "ran", value };
       }
       if (opHit.claim && opHit.settled) this.entries.delete(opKey);
