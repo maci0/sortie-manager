@@ -188,7 +188,15 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
   }
 
   const refreshBtn = defined(dialog.querySelector<HTMLButtonElement>("[data-refresh]"));
+  // Captured once at mount, never per scan: a scan that supersedes a still-settling one
+  // would capture the "Sampling…" text the older scan set, and its `done()` would then
+  // restore that as the permanent label.
+  const refreshLabel = refreshBtn.textContent;
+  // Bumped per scan: a superseded scan's `done()` settles after the newer scan started and
+  // must not re-enable the button or repaint the label mid-scan.
+  let scanGen = 0;
   async function scan() {
+    const gen = ++scanGen;
     controller?.abort();
     cancelAnimationFrame(frame);
     frame = 0;
@@ -196,9 +204,8 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     controller = cancel;
     refreshBtn.disabled = true;
     refreshBtn.setAttribute("aria-busy", "true");
-    const refreshLabel = refreshBtn.textContent;
     refreshBtn.textContent = "Sampling…";
-    const done = () => { refreshBtn.disabled = false; refreshBtn.removeAttribute("aria-busy"); refreshBtn.textContent = refreshLabel; };
+    const done = () => { if (gen !== scanGen) return; refreshBtn.disabled = false; refreshBtn.removeAttribute("aria-busy"); refreshBtn.textContent = refreshLabel; };
     // A scan failure above the per-machine catch (render, fleet read) must re-enable
     // the button and name itself in the status line: the bare `void scan()` callers
     // would otherwise strand a disabled "Sampling…" button with no trace.

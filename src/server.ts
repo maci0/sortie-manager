@@ -394,9 +394,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     streamingLive++;
     return true;
   };
-  /** A telemetry collector's slot claim (`Collector.takeSlot`): the increment twin of its `onRelease`'s `streamDone`. */
-  const streamClaim = (): void => {
+  /** A telemetry collector's slot claim (`Collector.takeSlot`): the increment twin of its `onRelease`'s `streamDone`, and the cap's enforcement point. The `streamRoom` check at collector construction cannot own the cap: a retry timer or a revive after `stop()` re-claims long after that check, and an unconditional increment there let live streams overshoot STREAMING_MAX by one per re-claiming collector. Checking and claiming in this one synchronous turn keeps the count exact; a full cap evicts one parked idle collector first (its `stop()` releases synchronously), then refuses if still full. */
+  const streamClaim = (): boolean => {
+    if (streamingLive >= STREAMING_MAX) idle.keys().next().value?.stop();
+    if (streamingLive >= STREAMING_MAX) return false;
     streamingLive++;
+    return true;
   };
   const streamDone = (): void => {
     streamingLive = Math.max(0, streamingLive - 1);

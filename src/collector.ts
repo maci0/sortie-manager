@@ -65,8 +65,8 @@ export class Collector {
   // Reset on the first parsed sample: a stream that ran fine and later died is a new incident, not attempt 9.
   private failures = 0;
   private slots = 0;
-  /** Fired on the 0→1 slot transition (`takeSlot`), the mirror of `onRelease`: a collector revived after `stop()` re-claims its server slot there instead of leaking the count `stop()` released. */
-  private readonly onClaim: (() => void) | null;
+  /** Fired on the 0→1 slot transition (`takeSlot`), the mirror of `onRelease`: a collector revived after `stop()` re-claims its server slot there instead of leaking the count `stop()` released. Returning false refuses the claim (server streaming cap reached since this collector last held a slot): `start()` then defers its spawn to the retry tick instead of overshooting the cap. */
+  private readonly onClaim: (() => boolean) | null;
   private readonly cfg: CollectorConfig;
   private readonly onRelease: ((c: Collector) => void) | null;
   // Declared here, not as a parameter property: parameter properties are not erasable
@@ -81,7 +81,7 @@ export class Collector {
     onRelease?: (c: Collector) => void,
     metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void },
     observe?: (metrics: Metrics | null) => void,
-    onClaim?: () => void,
+    onClaim?: () => boolean,
   ) {
     this.cfg = cfg;
     this.id = id;
@@ -91,12 +91,13 @@ export class Collector {
     this.observe = observe;
   }
 
-  /** Claim one streaming slot at the first spawn; every exit path releases it once. The claim fires `onClaim` so server-side counting stays paired with `onRelease` across a stop→start revive. */
-  private takeSlot(): void {
-    if (this.slots === 0 && this.onRelease) {
-      this.slots = 1;
-      this.onClaim?.();
-    }
+  /** Claim one streaming slot at the first spawn; every exit path releases it once. The claim fires `onClaim` so server-side counting stays paired with `onRelease` across a stop→start revive. False means the server refused the claim at its cap: the slot stays unheld (`dropSlot` stays a no-op, pairing holds) and the caller defers. A bare-test collector has no `onClaim` and always claims. */
+  private takeSlot(): boolean {
+    if (this.slots === 1) return true;
+    if (!this.onRelease) return true;
+    if (this.onClaim && !this.onClaim()) return false;
+    this.slots = 1;
+    return true;
   }
 
   /**
@@ -182,7 +183,16 @@ export class Collector {
     this.stopped = false;
     this.interactive = summary === "watch";
     this.waiting = false;
-    this.takeSlot();
+    if (!this.takeSlot()) {
+      // The room check at construction (`streamRoom` in server.ts) passed when this collector
+      // was created, but the cap has since filled: claiming here anyway overshot STREAMING_MAX
+      // on every retry/revive. Defer to the same retry tick a dead stream uses; the slot frees
+      // as streams exit, and a watcherless collector arms no timer (its next subscribe restarts it).
+      logLine("warn", "telemetry stream deferred: streaming cap reached", { ...ridField(), id: this.id }, undefined, wallClock(this.cfg));
+      this.send({ t: "down", message: "telemetry busy: streaming cap reached", retryMs: STATS_RETRY_MS });
+      if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
+      return;
+    }
     let proc: Subprocess<"ignore" | "pipe", "pipe", "pipe">;
     try {
       proc = Bun.spawn([this.cfg.sortie, "ssh", this.id, collectorScript(this.cfg.intervalS, summary)], {

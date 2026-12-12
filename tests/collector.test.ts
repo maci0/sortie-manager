@@ -159,7 +159,7 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
   const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115", (col) => {
     released++;
     seen.push(col);
-  }, undefined, undefined, () => { claimed++; });
+  }, undefined, undefined, () => { claimed++; return true; });
   c.subs.add({ send: () => {} });
   try {
     c.start();
@@ -190,6 +190,41 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     expect(claimed).toBe(2);
     c.stop();
     expect(released).toBe(2);
+  } finally {
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a refused server slot claim defers the spawn instead of overshooting the streaming cap", async () => {
+  // The server room check runs at collector construction; a retry or revive re-claims long
+  // after it. The claim must therefore be able to refuse, and the collector must not spawn
+  // (or hold a slot) on refusal: an unconditional claim overshot STREAMING_MAX by one per
+  // re-claiming collector.
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-claim-refused");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  let released = 0;
+  let admit = false;
+  const sent: string[] = [];
+  const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115", () => { released++; }, undefined, undefined, () => admit);
+  c.subs.add({ send: (s: string) => sent.push(s) });
+  try {
+    c.start();
+    expect((c as unknown as { slots: number }).slots).toBe(0);
+    expect(sent.some((s) => s.includes("streaming cap reached"))).toBe(true);
+    expect(released).toBe(0);
+    // Admission opens: the deferred retry claims and spawns normally, exactly one release.
+    admit = true;
+    c.start();
+    const deadline = Date.now() + 5_000;
+    while ((c as unknown as { slots: number }).slots < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect((c as unknown as { slots: number }).slots).toBe(1);
+    c.stop();
+    expect(released).toBe(1);
   } finally {
     c.stop();
     rmSync(dir, { recursive: true, force: true });
