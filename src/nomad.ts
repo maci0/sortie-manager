@@ -165,6 +165,12 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
         size += value.length;
         data += decoder.decode(value, { stream: true });
       }
+    } catch (e) {
+      // A read error or the 8 s timeout abort must not leave the body stream
+      // locked with its socket pinned until GC: cancel the unread tail, then
+      // rethrow the original cause (a cancel failure is secondary).
+      await reader.cancel().catch(() => {});
+      throw e;
     } finally {
       try { reader.releaseLock(); } catch { /* already released */ }
     }

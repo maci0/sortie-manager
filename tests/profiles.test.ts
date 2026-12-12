@@ -27,10 +27,11 @@ test("deleteProfile trash stamps pad so name order is chronological, even across
   await saveProfile(d, "demo", "#!/bin/sh\necho vnan\n");
   await deleteProfile(d, "demo", now);
   const trashed = readdirSync(join(d, ".trash")).sort();
-  expect(trashed).toHaveLength(2); // epoch 0 and NaN both stamp 0, so one overwrites the other name
-  expect(trashed[0]).toBe("demo.00000000000.sh");
+  // Epoch 0 and NaN both stamp 0, but the same-instant suffix keeps both copies
+  // recoverable instead of the later rename overwriting the earlier one.
+  expect(trashed).toEqual(["demo.00000000000-2.sh", "demo.00000000000.sh", "demo.000loyw3v28.sh"]);
   // Same padded width, so lexicographic order is chronological: the 2023 stamp sorts last.
-  expect(trashed[1]).toMatch(/^demo\.000loyw3v28\.sh$/);
+  expect(trashed[2]).toMatch(/^demo\.000loyw3v28\.sh$/);
 });
 
 test("errnoCode reads only a string code off an object, never a bare cast", () => {

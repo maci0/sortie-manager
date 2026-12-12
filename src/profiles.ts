@@ -112,16 +112,23 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
   return found.filter((p): p is CustomProfile => p !== null);
 }
 
-/** fsync a directory so a rename inside it survives power loss; filesystems that refuse directory fsync (some network mounts) keep the rename but lose only that guarantee. */
+/** fsync a directory so a rename inside it survives power loss; filesystems that refuse directory fsync (some network mounts) keep the rename but lose only that guarantee. A failed open/sync/close is logged with the dir: the rename stands, durability does not, and the operator (not just a comment) should know. */
 async function fsyncDir(dir: string): Promise<void> {
-  const handle = await open(dir, "r").catch(() => undefined);
-  if (!handle) return;
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(dir, "r");
+  } catch (e) {
+    logLine("warn", "profile directory fsync skipped: cannot open directory", { ...ridField(), dir, ...errFields(e) });
+    return;
+  }
   try {
     await handle.sync();
-  } catch {
-    // Directory fsync unsupported here: the file itself was already synced.
+  } catch (e) {
+    logLine("warn", "profile directory fsync unsupported", { ...ridField(), dir, ...errFields(e) });
   } finally {
-    await handle.close().catch(() => {});
+    await handle.close().catch((e: unknown) => {
+      logLine("warn", "profile directory handle close failed", { ...ridField(), dir, ...errFields(e) });
+    });
   }
 }
 
@@ -187,7 +194,11 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
     await rename(tmp, path);
     await fsyncDir(dir);
   } catch (e) {
-    await rm(tmp, { force: true }).catch(() => {});
+    await rm(tmp, { force: true }).catch((cleanupErr: unknown) => {
+      // The save failure stands; a failed tmp cleanup would leave an orphan
+      // `*.tmp-*` file the next list must skip, so name it instead of hiding it.
+      logLine("warn", "profile tmp cleanup failed after save failure", { ...ridField(), file: name, ...errFields(cleanupErr), cause: errFields(e).error });
+    });
     throw e;
   }
   return { name, path, script: lf };
@@ -239,13 +250,23 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
       dest = join(trash, `${name}.${stamp}-${n}${EXT}`);
     }
     await rename(path, dest);
-  } catch {
+  } catch (e) {
+    // The trash move failed (trash dir unwritable, cross-device rename, ...):
+    // a hard remove is the documented fallback, but it must be named: the
+    // soft-delete guarantee the operator relies on is gone, and the cause
+    // says why. A failing fallback rm propagates instead of reading as a
+    // successful delete while the profile still sits on disk.
+    logLine("warn", "profile trash move failed, hard delete fallback", { ...ridField(), file: `${name}${EXT}`, ...errFields(e) });
     await rm(path, { force: true });
     return;
   }
   await fsyncDir(dir);
   await fsyncDir(trash);
-  await pruneTrash(trash, name).catch(() => {});
+  await pruneTrash(trash, name).catch((e: unknown) => {
+    // Best-effort by design (the file already moved), but a prune failure
+    // leaves the trash over its keep cap: name it instead of swallowing.
+    logLine("warn", "profile trash prune failed", { ...ridField(), file: name, ...errFields(e) });
+  });
 }
 
 /** Keep only the newest `TRASH_KEEP` trashed copies of one profile; best-effort (a prune failure must not fail the delete that already moved the file). */
