@@ -1,7 +1,12 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { componentsScript } from "../src/components.ts";
+import { DESKTOP_SCRIPT } from "../src/desktop.ts";
+import { journalScript } from "../src/gauntlet.ts";
+import { paseoProbe } from "../src/paseo.ts";
 import { parseProbe, probeScript } from "../src/probes.ts";
 import { redact, redactDeep } from "../src/redact.ts";
 import { parseSortieError } from "../src/sortie.ts";
@@ -408,4 +413,57 @@ test("nested JSON lone surrogates cannot reach a card field", () => {
   expect(hasLoneSurrogate(JSON.stringify(ts))).toBe(false);
   // Same result object in any key order replays byte-for-byte.
   expect(parseProbe("x", '@@result\n{"b":1,"a":2}\n@@end\n')).toEqual(parseProbe("x", '@@result\n{"a":2,"b":1}\n@@end\n'));
+});
+
+test("every finite remote script runs under POSIX sh, not only under bash", async () => {
+  // probeScript/journalScript/paseoProbe/componentsScript/DESKTOP_SCRIPT run in the watched
+  // machine's login shell, which may be dash (or BusyBox sh on a musl image): the scripts are
+  // written POSIX, but only scrapeScript was executed under sh and the collector under
+  // bash/zsh, so a bashism in the rest would pass this suite and fail silently on those
+  // machines (empty cards, never an error). Execute each finite script under the sh on PATH
+  // (dash where present; bash in POSIX mode is the macOS /bin/sh) against a stub HOME and
+  // pin the shell-level outcome: no syntax error, framed answers where the script answers.
+  const sh = Bun.which("sh") ?? Bun.which("dash");
+  if (!sh) throw new Error("test prerequisite missing from PATH: sh (POSIX-shell leg)");
+  const id = "20261211-122115";
+  const home = join(tmpdir(), `manager-posix-sh-${Bun.randomUUIDv7()}`);
+  const bin = join(home, ".sortie", id, "bin");
+  mkdirSync(bin, { recursive: true });
+  // componentsScript runs both updaters and propagates the first one's failure: stub
+  // gauntlet to fail and microagent to pass, so the exit code pins `$?` plumbing under sh.
+  writeFileSync(join(bin, "gauntlet"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+  writeFileSync(join(bin, "microagent"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const run = async (script: string) => {
+    const proc = Bun.spawn([sh, "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: join(import.meta.dir, ".."), env: { ...process.env, HOME: home }, timeout: 10_000 });
+    const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    return { code, out, err };
+  };
+  try {
+    for (const profile of ["gauntlet", "k0s", "nomad", "blender", "bench"]) {
+      const r = await run(defined(probeScript(profile, id)));
+      expect({ profile, code: r.code, framed: r.out.includes("@@end") }, profile).toEqual({ profile, code: 0, framed: true });
+      expect(r.err, profile).toBe("");
+    }
+    const journal = await run(journalScript(id));
+    expect(journal.code).toBe(0);
+    expect(journal.out).toContain("@@journal");
+    expect(journal.out).toContain("@@end");
+    expect(journal.err).toBe("");
+    const components = await run(componentsScript(id, true));
+    expect(components.code).toBe(3);
+    // No profile.pid under the stub HOME: the probe refuses at its first read, under sh
+    // exactly as under bash — the pin is that it parses and exits 1, not a syntax error.
+    for (const agents of [false, true]) {
+      const paseo = await run(paseoProbe(id, agents));
+      expect(paseo.code).toBe(1);
+      expect(paseo.err).not.toContain("Syntax error");
+    }
+    // The desktop connector's outer script must at least PARSE and run under sh: the
+    // /dev/tcp pump is an inner bash -c (verified where bash exists), so under sh the
+    // outcome is the connector's own, never a parser error from the outer shell.
+    const desktop = await run(DESKTOP_SCRIPT);
+    expect(desktop.err).not.toContain("Syntax error");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

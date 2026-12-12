@@ -14,5 +14,32 @@ case "$*" in
       *) exit 2 ;;
     esac
     ;;
-  *) exec "${0%/*}/../../scripts/demo-sortie" "$@" ;;
+  *)
+    # Resolve this fixture's own directory, however it was invoked: via the
+    # absolute path tests/browser/server.ts spawns, via PATH lookup (bare
+    # name: $0 has no slash and ${0%/*} would hand back the name itself), via
+    # a symlink, or relative to a foreign cwd. ${0%/*} alone breaks all but
+    # the first, and the demo fleet lives two levels up from this file.
+    src=${BASH_SOURCE[0]}
+    case "$src" in
+      */*) ;;
+      *) src=$(command -v -- "$src") || src=$PWD/$src ;;
+    esac
+    # Follow symlinks with plain readlink (one link at a time; `readlink -f`
+    # is GNU-only and absent on macOS/BusyBox). A missing readlink keeps the
+    # unresolved path, which is exactly the old behaviour for that spelling.
+    while [ -L "$src" ]; do
+      link=$(readlink "$src" 2>/dev/null) || break
+      case "$link" in
+        /*) src=$link ;;
+        *) src=$(dirname -- "$src")/$link ;;
+      esac
+    done
+    self_dir=$(dirname -- "$src")
+    case "$self_dir" in
+      /*) ;;
+      *) self_dir=$PWD/$self_dir ;;
+    esac
+    exec "$self_dir/../../scripts/demo-sortie" "$@" ;;
+
 esac

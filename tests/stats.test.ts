@@ -196,13 +196,16 @@ test("new readings: disk busy, packet loss and OOM kills", () => {
   expect(toMetrics(defined(parseSample(defined(splitFrames(first).frames[0]), null, 4)), null).oomKills).toBeNull(); // no vmstat section
 });
 
-// The real script against this computer's /proc, in both login shells a machine may have.
+// The real script against this computer's /proc, under each login shell a machine may have:
+// bash/zsh where installed, plus POSIX sh (dash on Linux, bash-POSIX-mode on macOS) — the
+// shell the remote scripts are written for, so a bashism in collectorScript cannot hide
+// behind the bash/zsh legs alone.
 // The collector itself is Linux-only by design (it reads /proc on the remote machine);
 // on a macOS server host there is no /proc to run it against, so skip rather than fail.
 const hasProc = existsSync("/proc/stat");
 if (!hasProc) console.error("SKIP collector live-/proc: no /proc on this host (pinned on the Linux CI leg)");
-else if (!["bash", "zsh"].some((s) => Bun.which(s))) console.error("SKIP collector live-/proc: neither bash nor zsh on PATH (pinned where a login shell exists)");
-else for (const shell of ["bash", "zsh"]) {
+else if (!["bash", "zsh", "sh"].some((s) => Bun.which(s))) console.error("SKIP collector live-/proc: none of bash/zsh/sh on PATH (pinned where a login shell exists)");
+else for (const shell of ["bash", "zsh", "sh"]) {
   if (!Bun.which(shell)) {
     console.error(`SKIP collector live-/proc under ${shell}: ${shell} not on PATH (the other login-shell leg still runs)`);
     continue;

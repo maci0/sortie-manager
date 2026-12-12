@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
@@ -300,6 +300,37 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(unwritable.err).toContain("sbom: cannot write");
   expect(unwritable.err).not.toContain("sbom.ts:");
   expect(unwritable.err).not.toContain("Bun v");
+});
+
+test("tests/browser/sortie resolves the demo fleet however it is invoked, never from cwd", async () => {
+  // The browser fixture execs scripts/demo-sortie for every call it does not answer itself.
+  // Its old `${0%/*}` resolution handed back the bare name under PATH lookup (no slash in $0)
+  // and a cwd-relative path otherwise, so the fall-through died with "No such file or
+  // directory" whenever the fixture was not spawned by absolute path from the repo root —
+  // the one spelling tests/browser/server.ts happens to use. Spawn it each other way bun
+  // test can: bare name on PATH from a foreign cwd, and by relative path from this root.
+  const fixture = join(root, "tests", "browser", "sortie");
+  expect(existsSync(fixture)).toBe(true);
+  const dir = mkdtempSync(join(tmpdir(), "manager-browser-sortie-"));
+  try {
+    const byPath = await run([fixture, "-o", "json", "schema"]);
+    expect(byPath.code).toBe(0);
+    expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.16.0");
+    const bare = await run(["sortie", "-o", "json", "ls"], { PATH: `${join(root, "tests", "browser")}:${process.env.PATH ?? ""}` });
+    expect(bare.code).toBe(0);
+    expect((JSON.parse(bare.out) as { items?: unknown[] }).items?.length).toBeGreaterThan(0);
+    const relative = await run(["./tests/browser/sortie", "-o", "json", "history", "20261101-090000"]);
+    expect(relative.code).toBe(0);
+    expect((JSON.parse(relative.out) as { items?: unknown[] }).items?.length).toBe(1);
+    // A symlink to the fixture from a foreign directory must reach the fleet through the
+    // link target, not exec a demo-sortie beside the link (the pre-fix `${0%/*}` did).
+    const link = join(dir, "sortie-link");
+    symlinkSync(fixture, link);
+    const viaLink = await run([link, "-o", "json", "ls"]);
+    expect(viaLink.code).toBe(0);
+    expect(viaLink.err).toBe("");
+    expect((JSON.parse(viaLink.out) as { items?: unknown[] }).items?.length).toBeGreaterThan(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("demo-sortie and fake-sortie keep -o json success on stdout exit 0", async () => {
