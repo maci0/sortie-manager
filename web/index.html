@@ -89,10 +89,11 @@
     <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
     <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
       <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">0</span> running</button>
-      <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished / unknown</button>
-      <button type="button" data-lamp="failed" aria-pressed="false" title="Failed, or the provider refused to start it"><span class="lamp failed" aria-hidden="true"></span><span class="n">0</span> failed</button>
+      <button type="button" data-lamp="caution" aria-pressed="false" aria-describedby="state-chip-hint"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished / unknown</button>
+      <button type="button" data-lamp="failed" aria-pressed="false" aria-describedby="state-chip-hint"><span class="lamp failed" aria-hidden="true"></span><span class="n">0</span> failed</button>
       <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle" aria-hidden="true"></span><span class="n">0</span> stopped</button>
     </div>
+    <p class="visually-hidden" id="state-chip-hint">Finished or unknown: the agent finished its turn, or the machine could not be asked. Failed: the run failed, or the provider refused to start it.</p>
     <div class="map-head">
       <h2 id="map-title">Fleet topology</h2>
       <select id="map-view" aria-label="Topology view">
@@ -105,8 +106,9 @@
       </select>
       <fieldset class="render-mode">
         <legend>Graphics</legend>
-        <label title="3D map and charts; falls back to plain if unavailable"><input type="radio" name="render" value="auto"> Full</label>
-        <label title="Plain 2D map and charts; lighter on this computer"><input type="radio" name="render" value="potato"> Plain</label>
+        <label><input type="radio" name="render" value="auto" aria-describedby="render-mode-hint"> Full</label>
+        <label><input type="radio" name="render" value="potato" aria-describedby="render-mode-hint"> Plain</label>
+        <span class="visually-hidden" id="render-mode-hint">Full: 3D map and charts; falls back to plain if unavailable. Plain: 2D map and charts; lighter on this computer.</span>
         <output id="renderer" class="renderer"></output>
       </fieldset>
     </div>

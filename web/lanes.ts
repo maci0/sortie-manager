@@ -76,7 +76,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       const detail = duplicates.has(m.label) ? m.id : backend ? "" : mode === "profile" ? m.backend : m.detail;
       const title = [...new Set([m.label, m.backend, m.detail, states[m.lamp], m.id])].join(" · ");
       const button = el("button", { type: "button", className: "mini", title, "aria-label": title,
-        "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}` }), " ",
+        "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",
         m.label);
       if (detail) button.append(el("br"), el("span", { className: "hint" }, detail));
       if (m.id === graph.selected) button.style.borderColor = "var(--magenta)";

@@ -72,7 +72,7 @@ test("empty fleet copy names its source, not a bare greeting", () => {
 
 test("toasts stay long enough to read and pause on hover or focus", () => {
   const alerts = readFileSync("web/alerts.ts", "utf8");
-  expect(alerts).toContain("const TOAST_MS = 12_000;");
+  expect(alerts).toContain("const TOAST_MS = 20_000;");
   expect(alerts).toContain('"mouseenter"');
   expect(alerts).toContain('"focusin"');
   // A toast is a real button: keyboard-focusable and Enter/Space-dismissible (WCAG 2.1.1).

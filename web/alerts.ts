@@ -9,7 +9,8 @@ export type FleetEvent =
   | { kind: "disappeared"; id: string; name: string; from: Lamp };
 
 const LOG_MAX = 200;
-const TOAST_MS = 12_000;
+// 20s: time to read and tab to dismiss; focus/hover pauses it (WCAG 2.2.1).
+const TOAST_MS = 20_000;
 const TOASTS_MAX = 3;
 const NOTIFY_KEY = "sortie-manager.notify";
 const TITLE = "sortie manager";

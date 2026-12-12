@@ -306,7 +306,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     button.dataset.focusKey = `session:${i.id}`;
     button.onclick = () => select(i.id, true);
     const identity = el("td", {}, button, el("div", { className: "hint" },
-      el("span", { className: `lamp ${lampOf(i.machine)}` }), ` ${i.machine} · ${i.backend}`));
+      el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), ` ${i.machine} · ${i.backend}`));
     identity.style.minWidth = "10rem";
     if (i.name) identity.append(el("div", { className: "hint" }, i.id));
     const info = el("td");

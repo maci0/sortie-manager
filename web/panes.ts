@@ -63,7 +63,7 @@ export function mountPanes(): void {
       grip.setAttribute("aria-valuemax", String(max()));
       const now = String(clamp(Math.round(target.getBoundingClientRect()[axis])));
       grip.setAttribute("aria-valuenow", now);
-      grip.setAttribute("aria-valuetext", now);
+      grip.setAttribute("aria-valuetext", `${now} pixels`);
     }
     function save() {
       try { localStorage.setItem(key, String(size)); } catch { /* Optional preference. */ }

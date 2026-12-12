@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { LOGIN_PAGE } from "../src/loginpage.ts";
 
 // Guard WCAG 2.2 AA fixes against regressions with static source checks like viz.test.ts /
 // alerts.test.ts. The harness lacks a DOM.
@@ -241,4 +242,27 @@ test("a11y round 4: no native confirm, sort names at creation, nomad poll silent
   expect(insights).toContain("chart.tabIndex = 0");
   expect(insights).toContain('chart.addEventListener("keydown"');
   expect(insights).toContain('detail.setAttribute("role", "status")');
+});
+
+test("a11y round 5: GPU labels hidden, login viewport, no title-only state/render help", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  // The 3D label layer is visual-only: the focusable host names the map and #topo-live
+  // announces the focused machine, so labels must not re-enter the reading order (WCAG 1.1.1).
+  expect(gpu).toContain('labels.domElement.setAttribute("aria-hidden", "true")');
+  // The sign-in page reflows and zooms like the app (WCAG 1.4.4/1.4.10).
+  expect(LOGIN_PAGE).toContain("width=device-width, initial-scale=1");
+  // State-chip and render-mode help is describedby text, not title-only hover (WCAG 1.3.1/4.1.2):
+  // title never reaches keyboard or touch users, and screen readers inconsistently expose it.
+  expect(html).not.toContain('title="The agent finished its turn');
+  expect(html).not.toContain('title="Failed, or the provider refused');
+  expect(html).not.toContain('title="3D map and charts');
+  expect(html).not.toContain('title="Plain 2D map and charts');
+  expect(html).toContain('aria-describedby="state-chip-hint"');
+  expect(html).toContain('id="state-chip-hint"');
+  expect(html).toContain('aria-describedby="render-mode-hint"');
+  expect(html).toContain('id="render-mode-hint"');
+  // Decorative lamps stay out of the tree; separator values carry units (WCAG 4.1.2).
+  expect(readFileSync("web/lanes.ts", "utf8")).toContain('"aria-hidden": "true"');
+  expect(readFileSync("web/profile-views.ts", "utf8")).toContain('"aria-hidden": "true"');
+  expect(readFileSync("web/panes.ts", "utf8")).toContain("pixels");
 });

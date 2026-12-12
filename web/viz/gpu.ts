@@ -150,6 +150,10 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost);
   const labels = new CSS2DRenderer();
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", "pointer-events": "none" })) labels.domElement.style.setProperty(k, v);
+  // Visual-only text layer (WCAG 1.1.1/4.1.2): the focusable host already names the
+  // map and announces the focused machine via #topo-live, so these labels must not
+  // join the reading order in DOM order or repeat the live text.
+  labels.domElement.setAttribute("aria-hidden", "true");
   host.append(labels.domElement);
 
   // Pixel space, y up: world (x, -y) is pixel (x, y).
