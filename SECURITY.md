@@ -28,7 +28,10 @@ moving to a current release. There is no backport promise.
 ## Claims, checked
 
 - "Binds 127.0.0.1 only" — `src/config.ts` `BIND_HOST`, `src/server.ts`
-  `Bun.serve`. No other listener exists in this repo.
+  `Bun.serve`. No other listener exists in this repo, except the
+  operator-configured managed Nomad server (`sortie nomad start`) and the
+  opt-in Paseo loopback forwards, both loopback-only and documented in
+  `docs/THREAT_MODEL.md` §8.
 - "Rejects other Host and Origin headers" — `Host` on every route
   including `/login` and `/metrics`; `Origin` only where a request acts
   (non-GET `/api`, all `/ws`). Read-only GETs under `/api` do not check
@@ -49,12 +52,14 @@ moving to a current release. There is no backport promise.
   `script-src 'self'`, loopback-only `connect-src` at this server's bound port —
   `ws://127.0.0.1:<port>`/`ws://localhost:<port>`/`ws://[::1]:<port>` at this server's
   bound port only (7777 by default), never a wildcard or another port, `nosniff`, `DENY`,
-  `no-referrer`) on documents/API/assets (unknown endpoints and 503s included), and on
+  `no-referrer`, `Cross-Origin-Opener-Policy: same-origin`, denying
+  `Permissions-Policy`) on documents/API/assets (unknown endpoints and 503s included), and on
   the `POST /login` reply and its errors. The bare `GET /login` page alone carries a
   relaxed CSP (`loginHeaders(port)`,
   `script-src 'unsafe-inline'`) for its inline fragment script; it still
   forbids framing and defaults to `'none'`. `/metrics` carries `nosniff`
-  + `DENY` + `referrer-policy` only (no CSP). No HSTS: loopback HTTP. See
+  + `DENY` + `referrer-policy` + denying `Permissions-Policy` only (no CSP,
+  no COOP). No HSTS: loopback HTTP. See
   the threat model, T12.
 - "Requests are logged" — one structured JSON stderr line per `/api/*` and
   `/metrics` request (`src/log.ts`) logging route/status/duration under
@@ -63,17 +68,21 @@ moving to a current release. There is no backport promise.
   logged. No actor identity exists and no shipped rotation: the shared
   token makes actions unattributable. No rate limiting on authenticated
   actions and no per-user authorisation: one token authorises everything
-  (the exception is sign-in itself: refused `POST /login` attempts are
+  (exceptions: sign-in itself — refused `POST /login` attempts are
   throttled to 10 per 60 s window, claimed before the body is read so
   concurrent guesses cannot slip past, `LOGIN_MAX_FAILURES`/
-  `LOGIN_WINDOW_MS` in `src/server.ts`). Named gaps in
+  `LOGIN_WINDOW_MS` in `src/server.ts` — and the optional operator-set
+  launch budgets, which when configured cap saved local sessions
+  (`SORTIE_MANAGER_MAX_MACHINES`) and workload TTL
+  (`SORTIE_MANAGER_MAX_TTL_SECONDS`) but not cumulative spend, see
+  `docs/THREAT_MODEL.md` §8). Named gaps in
   `docs/THREAT_MODEL.md` (T11, T4), not features.
 - "Remote output is bounded before it reaches the page" — probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
   2 KiB (`src/collector.ts`); the desktop pipe pauses on socket
   backpressure and a reader that never drains is torn down after 30 s
-  (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/server.ts`), and a stats
+  (`wsDesktopSend`/`DESKTOP_STALL_MS` in `src/desktopws.ts`), and a stats
   subscriber whose send fails is dropped and closed so it cannot pin its
   collector (`src/collector.ts` `send`); telemetry parser rejects negative
   readings per field (uptime/load/OOM, CPU fields, `ctxt`, counts,

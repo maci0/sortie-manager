@@ -6,6 +6,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 - Surface dropped-error causes instead of swallowing them: a throwing telemetry history write no longer escapes collector startup or skips its retry, a failed provisioning copy names its cause, and failed optional Nomad status reads are logged before degrading.
 - Name what to do next when manager logs, the job timeline, provisioning jobs or a Paseo forward fail, and confirm artifact downloads. Show a loading state in the provisioning queue instead of a blank list.
+- Reconcile the threat model and `SECURITY.md` with HEAD: optional launch budgets, builder-enforced argv invariants, opener/permission headers, and the desktop-stall module now match the code.
 - Check TypeScript, tests and JSON with Biome. Validate required values at runtime and preserve gaps in chart data.
 - Biome now also enforces undeclared-dependency, import-extension, import-cycle, skipped-test, `var`, namespace-import, re-export-all and iframe-sandbox rules the tree passes, pinned in `tests/release.test.ts`.
 - Terminal and launch-copy builders now enforce their own session-id, command and copy-count rules for every caller, not only the HTTP entry points.
