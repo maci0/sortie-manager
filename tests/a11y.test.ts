@@ -360,14 +360,16 @@ test("a11y round 8: dock initial state, coarse targets, text resize, splitter ke
 });
 
 test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, sign-in retry", () => {
-  const desktop = readFileSync(new URL("../web/desktop.ts", import.meta.url), "utf8");
   const insights = readFileSync(new URL("../web/insights.ts", import.meta.url), "utf8");
-  // Stopped-machine live actions carry their reason via the visible hint, not title alone (WCAG 3.3.1).
+  // Stopped-machine live actions carry their reason via the visible hint, not title alone (WCAG 3.3.1),
+  // and name the machine in the accessible name (WCAG 4.1.2), never a title swap via dataset.
   expect(app).toContain('b.setAttribute("aria-describedby", "machine-hint")');
   expect(app).toContain("const hintText = needsLive");
+  expect(app).toContain("ACTION_VERB");
+  expect(app).not.toContain("dataset.liveTitle");
   // Bulk gates name the exact missing step in the hint the aria-disabled buttons describe.
-  expect(app).toContain('"Tick machines first, then Pull, Check, Update or Release."');
-  expect(app).toContain('"Select a gauntlet machine');
+  expect(app).toContain('"Tick machines first, then Pull."');
+  expect(app).toContain('"Pull needs a ticked gauntlet machine."');
   expect(app).toContain('"Select all visible machines"');
   expect(app).toContain("visible selected");
   // Group glyph is visual; the state word is in the button name in every color mode (WCAG 4.1.2).
@@ -388,4 +390,19 @@ test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, si
   expect(LOGIN_PAGE).toContain('id="signin-retry" hidden>Try again');
   expect(LOGIN_PAGE).toContain("retryBtn.hidden = false; retryBtn.focus()");
   expect(LOGIN_PAGE).toContain("#signin-status { margin: 0; color: #a8b3a6; font-size: 0.9375rem; }");
+});
+
+test("a11y round 9: machine action names, tab name, bulk hint, toast hold, desktop alt, remote lang", () => {
+  expect(app).toContain("ACTION_VERB");
+  expect(app).not.toContain("b.dataset.liveTitle");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the tab/pane setAttribute template verbatim
+  expect(term).not.toContain('select.setAttribute("aria-labelledby", `tab-${n}`)');
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the pane setAttribute template verbatim
+  expect(term).toContain('pane.setAttribute("aria-labelledby", `tab-${n}`)');
+  expect(app).toContain('$("bulk-hint").textContent = `Pull, Check and Update need gauntlet machines');
+  expect(alerts).toContain("toastHold()");
+  expect(alerts).toContain("prefers-reduced-motion");
+  expect(desktop).toContain("no text alternative and are not announced");
+  expect(app).toContain('lang: "und", dir: "auto"');
+  expect(html).toContain('id="dock-title" class="dock-title">Terminals');
 });

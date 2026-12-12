@@ -133,7 +133,8 @@ export class Dock {
     select.setAttribute("role", "tab");
     select.id = `tab-${n}`;
     select.setAttribute("aria-controls", pane.id);
-    select.setAttribute("aria-labelledby", `tab-${n}`);
+    // No aria-labelledby on the tab itself: self-reference collapses the name in
+    // some AT (WCAG 4.1.2) — the tab's text is its accessible name.
     select.textContent = title;
     pane.setAttribute("aria-labelledby", `tab-${n}`);
     pane.tabIndex = -1;

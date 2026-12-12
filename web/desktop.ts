@@ -24,6 +24,15 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   // The tile button names the silent thumbnail preview. Its stream has no text alternative.
   // The full pane contains noVNC's keyboard-operable canvas and must be a labeled group,
   // never role=img (WCAG 4.1.2).
+  // The remote desktop is a bitmap with no text alternative (WCAG 1.1.1): a
+  // visually-hidden sentence in the description says so and points at the text
+  // paths. Kept outside `screen` — connect() clears the screen for noVNC.
+  const altNote = thumbnail ? null : document.createElement("p");
+  if (altNote) {
+    altNote.className = "visually-hidden";
+    altNote.id = `desktop-alt-${id}`;
+    altNote.textContent = `The desktop of machine ${id} is shown as an image. Its contents have no text alternative and are not announced. Use Shell or Logs for text access to this machine.`;
+  }
   if (thumbnail) {
     screen.setAttribute("aria-hidden", "true");
     screen.tabIndex = -1;
@@ -32,7 +41,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   } else {
     screen.setAttribute("role", "group");
     screen.setAttribute("aria-label", `Desktop of machine ${id}`);
-    screen.setAttribute("aria-describedby", note.id);
+    screen.setAttribute("aria-describedby", `${note.id} ${altNote?.id}`);
   }
   let rfb: RFB | null = null;
   let disposed = false;
@@ -110,7 +119,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     refused,
   );
   bar.prepend(reconnect);
-  target.replaceChildren(...(thumbnail ? [] : [bar]), screen, note);
+  target.replaceChildren(...(thumbnail ? [] : [bar]), screen, note, ...(altNote ? [altNote] : []));
   connect = () => {
     if (disposed) return;
     const mine = ++attempt;

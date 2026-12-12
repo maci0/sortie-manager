@@ -72,7 +72,9 @@ test("a second bulk click during a run says why nothing happened", () => {
 });
 
 test("bulk button titles track the live disabled reason", () => {
-  expect(app).toContain('bulking ? "Wait for the running bulk action to finish"');
+  // The live reason now rides the aria-describedby hint (AT + touch), not title alone.
+  expect(app).toContain('bulking ? "Wait for the running bulk action to finish." : ""');
+  expect(app).toContain('$("bulk-hint").textContent');
 });
 
 test("dialog-open failures reach the fleet status line, not a closed dialog", () => {
@@ -144,9 +146,11 @@ test("editing a profile names its unsaved state", () => {
 });
 
 test("disabled bulk buttons and stopped-machine actions carry the live reason", () => {
-  expect(app).toContain("Tick machines first, then Pull");
+  expect(app).toContain("Tick machines first, then Pull.");
   expect(app).toContain("this needs a running machine");
-  expect(app).toContain("dataset.liveTitle");
+  // Stopped-machine reason now rides the accessible name, not a title swap.
+  expect(app).toContain("ACTION_VERB");
+  expect(app).not.toContain("dataset.liveTitle");
 });
 
 test("preflight seeds from the launch choice and the selected machine", () => {

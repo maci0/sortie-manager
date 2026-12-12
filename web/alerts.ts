@@ -10,7 +10,10 @@ export type FleetEvent =
 
 const LOG_MAX = 200;
 // 20s: time to read and tab to dismiss; focus/hover pauses it (WCAG 2.2.1).
+// Under reduced motion the toast stays until dismissed: motion-sensitive users
+// are the ones most likely to need the extra reading time (WCAG 2.2.1, 2.3.3).
 const TOAST_MS = 20_000;
+const toastHold = (): number => (typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches ? Number.POSITIVE_INFINITY : TOAST_MS);
 const TOASTS_MAX = 3;
 const NOTIFY_KEY = "sortie-manager.notify";
 const TITLE = "sortie manager";
@@ -196,11 +199,20 @@ export class Activity {
     box.append(t);
     // Hold long enough to read a line that names a machine and a state change; hovering
     // or focusing the toast pauses the clock (desktop-note/toast parity with other feedback).
+    // Reduced motion: toastHold() is Infinity, so setTimeout never fires — the toast
+    // waits for an explicit dismiss (WCAG 2.2.1). setTimeout(Infinity) is clamped by
+    // browsers to a warning + 1ms, so guard the finite case explicitly.
     const dismiss = () => { this.clearToastTimer(t); t.remove(); };
-    let timer = setTimeout(dismiss, TOAST_MS);
-    this.toastTimers.set(t, timer);
-    const pause = () => { clearTimeout(timer); this.toastTimers.delete(t); };
-    const resume = () => { timer = setTimeout(dismiss, TOAST_MS); this.toastTimers.set(t, timer); };
+    const hold = toastHold();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (Number.isFinite(hold)) { timer = setTimeout(dismiss, hold); this.toastTimers.set(t, timer); }
+    const pause = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; this.toastTimers.delete(t); };
+    const resume = () => {
+      const h = toastHold();
+      if (!Number.isFinite(h)) return;
+      timer = setTimeout(dismiss, h);
+      this.toastTimers.set(t, timer);
+    };
     t.title = "Dismiss notification";
     t.addEventListener("click", dismiss);
     t.addEventListener("mouseenter", pause);

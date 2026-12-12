@@ -967,18 +967,23 @@ function syncBulk() {
   const retry = $<HTMLButtonElement>("bulk-retry");
   retry.hidden = !bulkRetry;
   retry.disabled = bulking || !bulkRetry || bulkTargets(bulkRetry.verb, bulkRetry.targets).length === 0;
-  // Gate reasons live in #bulk-status when a button is activated while gated (bulkOnce names
-  // the missing selection there); title alone never reaches keyboard/touch/AT (WCAG 3.3.1).
-  // Keep title synced for hover parity, but the describedby hint (#bulk-hint) is the AT path.
-  const wait = bulking ? "Wait for the running bulk action to finish" : "";
-  const needsRunning = runningGauntlet.length ? "" : "Select a running gauntlet machine";
-  pull.title = wait || (gauntlet.length ? "Pull selected work" : ticked.length ? "Select a gauntlet machine" : "Tick machines first, then Pull");
-  check.title = wait || needsRunning || "Check gauntlet and microagent for updates";
-  update.title = wait || needsRunning || "Update gauntlet and microagent";
+  // Only selected machines expose the bulk buttons. The dynamic gate reason goes
+  // in the aria-describedby hint (read by AT + touch), not `title` alone (WCAG 3.3.1);
+  // the title stays in step for hover parity. Gate reasons also live in
+  // #bulk-status when a button is activated while gated (bulkOnce names the
+  // missing selection there).
+  const wait = bulking ? "Wait for the running bulk action to finish." : "";
+  const needsRunning = runningGauntlet.length ? "" : "Check and Update need a ticked, running gauntlet machine.";
+  const pullReason = wait || (gauntlet.length ? "" : ticked.length ? "Pull needs a ticked gauntlet machine." : "Tick machines first, then Pull.");
+  const releaseReason = wait || (ticked.length ? "" : "Tick machines first, then Release.");
+  pull.title = wait || (gauntlet.length ? "Pull selected work" : pullReason);
+  check.title = wait || (runningGauntlet.length ? "Check gauntlet and microagent for updates" : needsRunning);
+  update.title = wait || (runningGauntlet.length ? "Update gauntlet and microagent" : needsRunning);
   release.title = wait || "Release selected machines";
   // Name the exact missing step in the hint itself while gated, so a screen-reader
   // user who lands on an aria-disabled button hears its reason without activating it.
-  $("bulk-hint").textContent = wait || (ticked.length === 0 ? "Tick machines first, then Pull, Check, Update or Release." : gauntlet.length === 0 ? "Select a gauntlet machine for Pull, Check and Update; Release works on any ticked machine." : runningGauntlet.length === 0 ? "Select a running gauntlet machine for Check and Update." : "Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.");
+  const dynamic = [wait, needsRunning, pullReason, releaseReason].filter(Boolean).join(" ");
+  $("bulk-hint").textContent = `Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.${dynamic ? ` ${dynamic}` : ""}`;
 }
 
 /** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
@@ -1193,25 +1198,45 @@ function stoppedReason(i: Item, what: string): string {
   return `${shortName(i)} is ${i.machine}, not running; ${what ? `${what === "desktop" ? "open " : ""}${what} needs` : "this needs a running machine"}. Pull its work or release it instead.`;
 }
 
+/** Verb + object for each template action, so the accessible name names the page's subject (WCAG 4.1.2). */
+const ACTION_VERB: Record<string, string> = {
+  attach: "Attach a terminal to the run on",
+  logs: "Open logs for",
+  shell: "Open a shell on",
+  "session-shell": "Open a shell in the session directory of",
+  artifacts: "Open artifacts for",
+  desktop: "Open the desktop of",
+  pull: "Pull work from",
+  check: "Check gauntlet and microagent updates on",
+  update: "Update gauntlet and microagent on",
+  clone: "Clone the launch settings of",
+  release: "Release",
+  dmesg: "Follow the kernel log of",
+};
+
 function syncGauntletActions(i: Item) {
   const live = i.profile === "gauntlet" && i.machine === "running";
   for (const a of ["check", "update"]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${a}"]`);
     if (b) b.hidden = !live;
   }
-  // Attach/Logs/Shell/Desktop stay visible but say why they refuse on a stopped machine (act() blocks them).
-  // The reason rides aria-describedby (#machine-hint, the visible status line), not title alone:
-  // title never reaches keyboard, touch, or most AT users (WCAG 3.3.1, 4.1.2). syncGauntletActions
-  // rewrites #machine-hint to the stopped reason so sighted and AT users read the same words.
+  // Name each action for this machine (WCAG 4.1.2): the visible label stays short,
+  // but a screen reader listing terse verbs (Shell, Clone) cannot tell which machine
+  // they act on. A stopped machine says why the action refuses — in the name itself,
+  // and via aria-describedby (#machine-hint, the visible status line), not only in
+  // `title`, which touch and keyboard users never reach (WCAG 3.3.1/4.1.2).
+  // syncGauntletActions rewrites #machine-hint to the stopped reason so sighted and
+  // AT users read the same words.
   const needsLive = i.machine === "running" ? null : stoppedReason(i, "");
   const hintText = needsLive ?? [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
-  for (const actName of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"]) {
+  for (const actName of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "pull", "check", "update", "clone", "release", "dmesg"]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
     if (!b) continue;
-    if (b.dataset.liveTitle === undefined) b.dataset.liveTitle = b.title;
-    b.title = needsLive ?? b.dataset.liveTitle;
-    if (needsLive) b.setAttribute("aria-describedby", "machine-hint");
+    const verb = ACTION_VERB[actName] ?? b.textContent?.trim() ?? actName;
+    const subject = actName === "release" ? `${shortName(i)} (${i.id})` : shortName(i);
+    b.setAttribute("aria-label", `${verb} ${subject}${needsLive && ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"].includes(actName) ? `. ${needsLive}` : ""}`);
+    if (needsLive && ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"].includes(actName)) b.setAttribute("aria-describedby", "machine-hint");
     else b.removeAttribute("aria-describedby");
   }
 }
@@ -1572,7 +1597,8 @@ function linesBody(lines: string[]): HTMLElement {
       }),
     );
   // Scrollable card text is keyboard-reachable (WCAG 2.1.1), like the peer-table region.
-  return el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output" }, lines.join("\n") || "nothing");
+  // Remote lines carry no known language (WCAG 3.1.2): undetermined + auto direction.
+  return el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output", lang: "und", dir: "auto" }, lines.join("\n") || "nothing");
 }
 
 /** Bumped per probe ask: the 30 s interval can overlap a slow probe, and only the newest may paint. */
@@ -1608,7 +1634,12 @@ async function probe(id: string, profile: string) {
       ...(cards.length
         ? cards.map((c) => {
             const card = el("section", { className: "card" }, el("h3", {}, c.title));
-            if (c.kind === "kv") card.append(el("dl", { className: "facts" }, ...c.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+            // Remote profile text is data, not markup; its language is unknown and
+            // may differ from the page (`lang="en"`), so it must not inherit the
+            // page voice (WCAG 3.1.2 — passages in another language need `lang`).
+            // `dir="auto"` lets the browser pick direction per passage; `lang="und"`
+            // marks the language undetermined rather than falsely English.
+            if (c.kind === "kv") card.append(el("dl", { className: "facts" }, ...c.rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", { lang: "und", dir: "auto" }, v)])));
             if (c.kind === "lines") card.append(linesBody(c.lines));
             if (c.kind === "progress") {
               const bar = el("div", { className: "progress", role: "progressbar" });
@@ -1620,7 +1651,7 @@ async function probe(id: string, profile: string) {
               // Clamp the fill to the bar: done past total (or a negative read) would overflow/hide it.
               fill.style.width = `${Math.min(100, Math.max(0, (c.done / Math.max(c.total, 1)) * 100)).toFixed(1)}%`;
               bar.append(fill);
-              card.append(bar, el("p", { className: "hint" }, c.label));
+              card.append(bar, el("p", { className: "hint", lang: "und", dir: "auto" }, c.label));
             }
             return card;
           })
@@ -1818,7 +1849,9 @@ function setupNomad(jobs: string[]) {
 }
 
 function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?: string) {
-  sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen }, label)));
+  // Option labels from sortie/preset names are remote text of unknown language
+  // (WCAG 3.1.2): mark undetermined + auto direction, as profile output does.
+  sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen, lang: "und", dir: "auto" }, label)));
 }
 
 /** The schema value to pre-select: the saved choice when sortie still offers it, else the preferred one, else the first offered. A remembered choice from an older sortie (a removed backend) must not leave the spec naming a value the select does not hold. */
