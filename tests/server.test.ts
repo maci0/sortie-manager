@@ -474,7 +474,9 @@ test("GET /healthz is a cookie-free liveness probe (Host check only, no fan-out)
   const ok = await fetch(`${base}/healthz`);
   expect(ok.status).toBe(200);
   expect(await ok.text()).toBe("ok\n");
-  expect(ok.headers.get("x-request-id")).toBeTruthy();
+  // Minted server-side (no inbound id sent): must be a fresh UUID, not any
+  // truthy string — a broken mint echoing "" padded or a constant would pass truthy.
+  expect(ok.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   const head = await fetch(`${base}/healthz`, { method: "HEAD" });
   expect(head.status).toBe(200);
   expect(await head.text()).toBe("");
@@ -1462,10 +1464,27 @@ test("a terminal socket closed mid-stream does not wedge the server: the close s
     // Terminal: type into the shell, then vanish while output may still arrive.
     const term = await open("/ws/term?kind=shell&id=20261211-122115");
     term.send(JSON.stringify({ t: "i", d: "echo hi\n" }));
-    await new Promise((r) => setTimeout(r, 150));
+    // Wait for the terminal's output (echo reply) rather than a fixed 150 ms:
+    // on a loaded host the spawn may not have produced output yet, so closing
+    // then exercised only the idle path, not mid-stream delivery.
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("terminal echo never arrived")), 5000);
+      term.onmessage = () => { clearTimeout(timer); resolve(); };
+    });
     term.close();
-    // Let the server-side close handlers run.
-    await new Promise((r) => setTimeout(r, 300));
+    // Poll until both server-side close handlers have released their streaming
+    // slots (streams_live back to 0) instead of a fixed 300 ms guess: a slow
+    // host could still be in the handler when the uncaught check below ran,
+    // letting a late sendBinary/terminal.write throw escape unseen.
+    const deadline = Date.now() + 5_000;
+    let live = -1;
+    while (Date.now() < deadline) {
+      const body = await (await fetch(`${base}/metrics`, { headers: authed })).text();
+      live = Number(body.match(/^sortie_manager_streams_live ([0-9]+)$/m)?.[1] ?? -1);
+      if (live === 0) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(live, "both closed sockets released their streaming slots").toBe(0);
     const res = await fetch(`${base}/api/meta`, { headers: authed });
     expect(res.status).toBe(200);
     await res.text();

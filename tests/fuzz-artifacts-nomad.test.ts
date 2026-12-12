@@ -403,9 +403,12 @@ test("fuzz: Nomad catalog accepts only documented shapes and never trusts fuzz c
 				expect(new Set(ids).size, `${where} jobs unique`).toBe(cfg.jobs.length);
 				for (const j of cfg.jobs) {
 					expect(JOB_ID_RE.test(j.ID), `${where} job id`).toBe(true);
-					if (j.Namespace) expect(j.Namespace, `${where} namespace`).toBe("default");
-					if (j.Region) expect(j.Region, `${where} region`).toBe("global");
-					expect(j.Stop, `${where} stopped job`).toBeFalsy();
+					// Mirror catalogOk's !== undefined guards (src/nomad.ts comment):
+					// a truthy guard here let Namespace:"" through unasserted, the
+					// exact empty-string slip readNomad rejects downstream.
+					expect(j.Namespace === undefined || j.Namespace === "default", `${where} namespace`).toBe(true);
+					expect(j.Region === undefined || j.Region === "global", `${where} region`).toBe(true);
+					expect(j.Stop === undefined || j.Stop === false, `${where} stopped job`).toBe(true);
 				}
 				if (cfg.managed) {
 					expect(cfg.port, `${where} managed port`).toBe(4646);

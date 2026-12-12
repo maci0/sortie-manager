@@ -88,10 +88,12 @@ test("errMessage renders Errors by message and everything else by String()", () 
 
 test("requestId accepts a bounded inbound id and mints otherwise", () => {
   expect(requestId(new Headers({ "x-request-id": "abc-123" }))).toBe("abc-123");
-  const minted = requestId(new Headers({ "x-request-id": "has spaces and/slashes" }));
-  expect(minted).not.toContain(" ");
-  expect(minted.length).toBeGreaterThan(8);
-  expect(requestId(new Headers()).length).toBeGreaterThan(8);
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  // The default mint is crypto.randomUUID: a bare length>8 check passed for
+  // any string (e.g. "x" padded, a timestamp, the echoed invalid inbound),
+  // letting a broken mint that echoes header bytes through unnoticed.
+  expect(requestId(new Headers({ "x-request-id": "has spaces and/slashes" }))).toMatch(uuidRe);
+  expect(requestId(new Headers())).toMatch(uuidRe);
 });
 
 test("requestId mints from the injected source when given one, else crypto", () => {
