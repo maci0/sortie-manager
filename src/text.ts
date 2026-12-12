@@ -175,28 +175,65 @@ export function lastLines(s: string, lines: number): string {
   return t.slice(cut + 1);
 }
 
+/**
+ * UTF-8 byte length of `s`, counted code point by code point (a lone surrogate counts as
+ * the 3-byte U+FFFD a UTF-8 encoder emits for it) and stopping as soon as the count passes
+ * `cap`: returns some value `> cap` exactly when the true length exceeds it. Scans at most
+ * `cap` bytes' worth of code points (plus the first over-cap one), however long `s` is, and
+ * allocates nothing — the encode-the-whole-string check it replaces copied `s` in full on
+ * every call, including from the per-log-line ring in `src/log-search.ts`.
+ */
+export function utf8ByteLengthCapped(s: string, cap: number): number {
+  let bytes = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    let need = 1;
+    if (c >= 0x80) {
+      if (c < 0x800) need = 2;
+      else if (c >= 0xd800 && c <= 0xdbff && s.charCodeAt(i + 1) >= 0xdc00 && s.charCodeAt(i + 1) <= 0xdfff) { need = 4; i++; }
+      else need = 3;
+    }
+    bytes += need;
+    if (bytes > cap) return bytes;
+  }
+  return bytes;
+}
+
 /** `s` cut to at most `maxBytes` of UTF-8, dropping an incomplete trailing sequence and any lone surrogates. */
 export function truncateUtf8(s: string, maxBytes: number): string {
   maxBytes = clampMax(maxBytes);
-  const bytes = new TextEncoder().encode(s);
-  if (bytes.length <= maxBytes) return replaceLoneSurrogates(s);
-  let cut = bytes.slice(0, maxBytes);
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let out = "";
-  for (;;) {
-    try {
-      out = decoder.decode(cut);
-      break;
-    } catch {
-      cut = cut.slice(0, -1); // an astral character is at most 4 bytes, so this ends within 3 steps
+  // Count code points until the byte budget runs out instead of encoding the whole string:
+  // the scan stops at the first code point past `maxBytes`, so the work is O(maxBytes) however
+  // long `s` is (a stray 8 MB tail no longer pays an 8 MB encode to keep 2048 bytes of it),
+  // and a fitting string (at most `maxBytes` UTF-16 units, since every unit costs >= 1 byte)
+  // allocates nothing. A lone surrogate costs the 3 bytes its U+FFFD replacement encodes to,
+  // and `clean` below keeps the same UTF-16 length, so the counted prefix length indexes it.
+  let bytes = 0;
+  let units = 0;
+  let lone = false;
+  while (units < s.length) {
+    const c = s.charCodeAt(units);
+    let need = 1;
+    let step = 1;
+    if (c >= 0x80) {
+      if (c < 0x800) need = 2;
+      else if (c >= 0xd800 && c <= 0xdbff) {
+        const n = s.charCodeAt(units + 1);
+        if (n >= 0xdc00 && n <= 0xdfff) { need = 4; step = 2; }
+        else { need = 3; lone = true; }
+      } else { need = 3; if (c >= 0xdc00) lone = true; }
     }
+    if (bytes + need > maxBytes) break;
+    bytes += need;
+    units += step;
   }
+  if (units === s.length) return lone ? replaceLoneSurrogates(s) : s;
   // A byte cut can still land inside a grapheme (ZWJ sequence, combining marks, flag pair):
   // drop the partial trailing cluster whole instead of showing a mangled person or a bare
-  // base letter for a different character. `out` is a prefix of the lone-surrogate-cleaned
-  // input (same UTF-16 length), so its length either is a grapheme boundary there or sits
-  // inside the trailing cluster headBound drops.
-  const clean = replaceLoneSurrogates(s);
-  const bound = headBound(clean, out.length);
-  return bound === out.length ? out : clean.slice(0, bound);
+  // base letter for a different character. The counted prefix is a prefix of the
+  // lone-surrogate-cleaned input (same UTF-16 length), so its length either is a grapheme
+  // boundary there or sits inside the trailing cluster headBound drops.
+  const clean = lone ? replaceLoneSurrogates(s) : s;
+  const bound = headBound(clean, units);
+  return bound === units ? clean.slice(0, units) : clean.slice(0, bound);
 }

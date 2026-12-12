@@ -1,9 +1,11 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
+import { defined } from "../defined.ts";
 import { copyFile, mkdir, open, readFile, readdir, rm, stat, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { errnoCode } from "./errno.ts";
+import { bounded } from "./concurrency.ts";
 import { hasLoneSurrogate } from "./text.ts";
 
 /** Re-export for existing profiles.ts importers; definition in leaf errno.ts. */
@@ -14,6 +16,8 @@ export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** Windows reserves these device names (with any extension) as files on every directory. */
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MAX_SCRIPT_BYTES = 256 * 1024;
+/** Profile files stat+read at once by `listProfiles`: an unbounded `Promise.all` over a hostile directory opened a descriptor per entry (EMFILE), so the reads now run through `bounded` like the Nomad fan-out. */
+const LIST_PARALLEL = 16;
 const EXT = ".sh";
 /** Deleted profiles move here (inside `dir`) instead of vanishing, for manual recovery; see `docs/recovery.md`. */
 const TRASH_DIR = ".trash";
@@ -54,11 +58,12 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
     if (errnoCode(e) === "ENOENT") return [];
     throw e;
   }
-  // Reads run together: one slow file no longer holds up the rest, and sorted names keep the result order.
-  // A file deleted after readdir (a concurrent DELETE) is skipped, not an error for the whole list.
+  // Reads share a bounded pool: one slow file no longer holds up the rest, and sorted names
+  // keep the result order. A file deleted after readdir (a concurrent DELETE) is skipped,
+  // not an error for the whole list.
   const files = names.sort().filter((f) => f.endsWith(EXT) && PROFILE_NAME.test(f.slice(0, -EXT.length)) && !RESERVED_NAME.test(f.slice(0, -EXT.length)));
-  const found = await Promise.all(
-    files.map(async (f) => {
+  const found = await bounded(files.length, LIST_PARALLEL, async (i) => {
+      const f = defined(files[i]);
       try {
         // Only a regular file is a profile: a directory, FIFO or device named *.sh must be
         // skipped, never read (a FIFO read blocks forever; a directory read throws). `stat`
@@ -106,8 +111,7 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
         logLine("warn", "custom profile skipped: unreadable", { ...ridField(), file: f, ...errFields(e) }, undefined, now);
         return null;
       }
-    }),
-  );
+    });
   return found.filter((p): p is CustomProfile => p !== null);
 }
 

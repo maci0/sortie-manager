@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
+import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8, utf8ByteLengthCapped } from "../src/text.ts";
 
 const SMILE = "\u{1f600}"; // one code point, two UTF-16 units, four UTF-8 bytes
 
@@ -106,6 +106,35 @@ test("a grapheme cluster longer than the head window still drops whole instead o
   const many = `${"a".repeat(5000)}e\u0301${"z".repeat(100)}`;
   expect(headChars(many, 5001)).toBe("a".repeat(5000));
   expect(headChars(many, 5002)).toBe(`${"a".repeat(5000)}e\u0301`);
+});
+
+test("utf8ByteLengthCapped matches the encoded length at the cap boundary, lone surrogates included", () => {
+  // The count stops at the first code point past the cap, so only the over/under verdict at
+  // every cap is pinned (plus exact counts below it): a lone surrogate counts as the 3-byte
+  // U+FFFD an encoder emits for it, a pair as its 4-byte sequence.
+  const cases = ["", "a", "hello", "\u00e9\u00e9", `${SMILE}x`, "\ud800x", "x\udc00", "\ud800\udc00", "e\u0301", "\u00df".repeat(200), "a".repeat(5000)];
+  const enc = new TextEncoder();
+  for (const s of cases) {
+    const want = enc.encode(s).length;
+    for (const cap of [0, 1, 2, 3, 4, 5, 7, 10, 256, 2048]) {
+      expect(utf8ByteLengthCapped(s, cap) > cap).toBe(want > cap);
+      if (want <= cap) expect(utf8ByteLengthCapped(s, cap)).toBe(want);
+    }
+    expect(utf8ByteLengthCapped(s, want)).toBe(want);
+  }
+  expect(utf8ByteLengthCapped(SMILE, 3)).toBeGreaterThan(3);
+  expect(utf8ByteLengthCapped("\ud800", 2)).toBe(3);
+});
+
+test("utf8 truncation stays within the byte cap at every cap, over multi-byte and lone-surrogate text", () => {
+  const enc = new TextEncoder();
+  const cases = ["", "ab", "\u00e9\u00e9\u00e9", `${SMILE}tail`, "\ud800x", "x\udc00y", "e\u0301x", `${"x".repeat(122)}${SMILE}tail`];
+  for (const s of cases) for (const cap of [0, 1, 2, 3, 4, 5, 7, 10, 123]) {
+    const out = truncateUtf8(s, cap);
+    expect(enc.encode(out).length).toBeLessThanOrEqual(cap);
+    expect(hasLoneSurrogate(out)).toBe(false);
+  }
+  expect(truncateUtf8("y".repeat(100_000), 2048)).toBe("y".repeat(2048));
 });
 
 test("utf8 truncation never leaves a partial grapheme at the byte cut", () => {

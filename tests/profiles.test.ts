@@ -97,6 +97,18 @@ test("concurrent saves of one profile all land intact with no tmp leftovers", as
   expect(bodies).toContain(defined(listed[0]).script);
 });
 
+test("listProfiles returns every profile in name order past the read-pool width", async () => {
+  // Reads run through a 16-wide bounded pool (a hostile directory cannot open a descriptor
+  // per entry): the result must still be every valid profile, in sorted name order.
+  const d = dir();
+  const names = Array.from({ length: 40 }, (_, i) => `p${String(i).padStart(2, "0")}`);
+  for (const name of names) await saveProfile(d, name, `#!/bin/sh\necho ${name}\n`);
+  writeFileSync(join(d, "broken.sh"), "not a script\n");
+  const listed = await listProfiles(d);
+  expect(listed.map((p) => p.name)).toEqual([...names].sort());
+  expect(listed.map((p) => p.script)).toEqual(names.map((n) => `#!/bin/sh\necho ${n}\n`));
+});
+
 test("listProfiles tolerates a profile deleted after the directory read", async () => {
   const d = dir();
   await saveProfile(d, "gone", "#!/bin/sh\necho hi\n");

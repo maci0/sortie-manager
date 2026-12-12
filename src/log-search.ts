@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import type { LogEntry } from "./logtypes.ts";
-import { truncateUtf8 } from "./text.ts";
+import { truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 
 export type { LogEntry } from "./logtypes.ts";
 
@@ -25,12 +25,18 @@ export function logQuery(params: URLSearchParams): LogQuery | null {
   // The limit counts the folded form, in UTF-8 bytes like the other text caps
   // (`truncateUtf8`): fold expands (ß -> ss) and NFC shrinks (NFD -> NFC), so a
   // UTF-16 length on the raw input both over- and under-counts what is matched.
-  if (new TextEncoder().encode(q).length > 256 || (level && !LEVELS.has(level)) || (rid && !/^[A-Za-z0-9._-]{1,64}$/.test(rid))) return null;
+  if (utf8ByteLengthCapped(q, 256) > 256 || (level && !LEVELS.has(level)) || (rid && !/^[A-Za-z0-9._-]{1,64}$/.test(rid))) return null;
   return { q, level, rid };
 }
 
 export class LogSearch {
   private readonly rows: LogEntry[] = [];
+  // The folded fields of each row (parallel to `rows`): `search` folded every field of every
+  // scanned row on every query as written, so a no-hit `q` re-folded all 1024 rows (normalize
+  // + 2x upper/lower per field) per search; folding once at append makes a search a substring
+  // scan. Kept per field, not joined, so a query containing "\n" cannot match across a field
+  // boundary the per-field form never allowed.
+  private readonly folded: string[][] = [];
   private next = 0;
 
   append = (entry: LogEntry): void => {
@@ -49,16 +55,18 @@ export class LogSearch {
       row[key] = typeof value === "string" ? truncateUtf8(value, 2048) : value;
     }
     this.rows[this.next] = row;
+    this.folded[this.next] = Object.values(row).map((value) => fold(String(value)));
     this.next = (this.next + 1) % CAPACITY;
   };
 
   search(query: LogQuery): LogEntry[] {
     const items: LogEntry[] = [];
     for (let offset = 1; offset <= this.rows.length && items.length < RESULT_LIMIT; offset++) {
-      const row = defined(this.rows[(this.next + CAPACITY - offset) % CAPACITY]);
+      const slot = (this.next + CAPACITY - offset) % CAPACITY;
+      const row = defined(this.rows[slot]);
       if (query.level && row.level !== query.level) continue;
       if (query.rid && row.rid !== query.rid) continue;
-      if (query.q && !Object.values(row).some((value) => fold(String(value)).includes(query.q))) continue;
+      if (query.q && !defined(this.folded[slot]).some((field) => field.includes(query.q))) continue;
       items.push(row);
     }
     return items;

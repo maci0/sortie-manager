@@ -28,6 +28,22 @@ test("structured log search caps storage and results and combines case-insensiti
   expect(logQuery(new URLSearchParams("level=info"))).toEqual({ q: "", level: "info", rid: "" });
 });
 
+test("log search folds each entry once at append: a later search matches its pre-folded fields, ring wrap included", () => {
+  // Fold-at-append is only sound if every slot's folded fields travel with its row across
+  // ring wraps: appending past capacity overwrites the oldest slot's row and folded fields
+  // together, so a stale fold can never answer for a successor row.
+  const search = new LogSearch();
+  for (let i = 0; i < 1025; i++) search.append({ ts: "", level: "info", msg: i === 0 ? "needle-first" : "hay", rid: String(i) });
+  // Row 0 was overwritten by row 1024 at slot 0: its needle is gone with it.
+  expect(search.search(defined(logQuery(new URLSearchParams("q=needle-first"))))).toEqual([]);
+  expect(search.search(defined(logQuery(new URLSearchParams("q=hay&rid=1024"))))).toMatchObject([{ rid: "1024" }]);
+  // A query spanning two fields must not match: folds stay per field.
+  const span = new LogSearch();
+  span.append({ ts: "", level: "info", msg: "alpha", route: "beta" });
+  expect(span.search(defined(logQuery(new URLSearchParams({ q: "alpha\nbeta" }))))).toEqual([]);
+  expect(span.search(defined(logQuery(new URLSearchParams("q=alpha"))))).toHaveLength(1);
+});
+
 test("the log ring never serves a stack field to the page", () => {
   const search = new LogSearch();
   search.append({ ts: "", level: "error", msg: "x", error: "boom", stack: "at f (/home/op/.sortie/internal.ts:1:1)" });
