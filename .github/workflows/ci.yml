@@ -85,7 +85,9 @@ jobs:
           # major-only pin to whatever 21.x patch is newest at run time, so the
           # VNU gate's JVM drifts between runs (and from the local JRE) with no
           # commit here. Bump deliberately, like the runner labels above.
-          java-version: "21.0.5+11"
+          # Adoptium semver spelling: a pin with build metadata must equal the
+          # release exactly (setup-java compareBuild), so "21.0.5+11" never matches.
+          java-version: "21.0.5+11.0.LTS"
       # Bun's global install cache, keyed on the lockfile: a cold
       # `bun install` re-downloads every tarball on every run; the frozen
       # lockfile is the exact input, so a lockfile change misses once and

@@ -424,7 +424,7 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // resolves to whatever 21.x patch setup-java finds newest at run time, so
   // the checker drifts between runs and from the local JRE with no commit
   // here. Require the full patch pin the workflow names.
-  expect(ci).toContain('java-version: "21.0.5+11"');
+  expect(ci).toContain('java-version: "21.0.5+11.0.LTS"');
   expect(ci).not.toMatch(/java-version:\s*"21"\s*$/m);
   // Local validate must run the same JVM major: check-vnu refuses any other
   // `java -version` major, or a host JRE 17/25 validates under a different
