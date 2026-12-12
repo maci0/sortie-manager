@@ -189,6 +189,39 @@ test("DedupLedger.coalesce joins only overlapping duplicates and runs again afte
   expect(await pending).toEqual({ kind: "ran", value: "done" });
 });
 
+test("DedupLedger.guarded runs once per operation across keys: an unkeyed or other-keyed duplicate joins the in-flight run, a settled claim never blocks a later deliberate run", async () => {
+  let runs = 0;
+  let release!: (v: string) => void;
+  const slow = new Promise<string>((r) => (release = r));
+  const ledger = new DedupLedger<string>(60_000, 8, () => 0);
+  const run = async () => {
+    runs++;
+    return slow;
+  };
+  const first = ledger.guarded("client-a", "op", "h", run);
+  // Unkeyed and other-keyed duplicates arriving while the run is in flight join it:
+  // one side-effect execution, one shared outcome.
+  const unkeyed = ledger.guarded(null, "op", "h", run);
+  const otherKeyed = ledger.guarded("client-b", "op", "h", run);
+  expect(await ledger.guarded("client-c", "op", "h2", run)).toEqual({ kind: "mismatch" });
+  release("done");
+  expect(await first).toEqual({ kind: "ran", value: "done" });
+  expect(await unkeyed).toEqual({ kind: "ran", value: "done" });
+  expect(await otherKeyed).toEqual({ kind: "ran", value: "done" });
+  expect(runs).toBe(1);
+  // The joiner's own key now replays the joined outcome instead of re-running.
+  expect(await ledger.guarded("client-b", "op", "h", run)).toEqual({ kind: "ran", value: "done" });
+  expect(runs).toBe(1);
+  // A settled op claim is spent: a later deliberate call under a fresh key runs again,
+  // and a terminal-style claim() takes over instead of reading a stale hit.
+  expect(await ledger.guarded("client-d", "op", "h", async () => {
+    runs++;
+    return "again";
+  })).toEqual({ kind: "ran", value: "again" });
+  expect(runs).toBe(2);
+  expect(ledger.claim("op", "h").verdict).toBe("claimed");
+});
+
 test("DedupLedger claim holds until release or TTL, mismatches on a different payload", () => {
   let t = 0;
   const ledger = new DedupLedger<string>(100, 8, () => t);
@@ -267,7 +300,7 @@ const gateFile = join(import.meta.dir, "..", ".scratch", "test-components-gate")
 const launchGateFile = join(import.meta.dir, "..", ".scratch", "test-launch-gate");
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
-await Bun.write(wrapper, `#!/usr/bin/env bash\nset -euo pipefail\nif [[ \${1:-} == -o && \${2:-} == json ]]; then shift 2; fi\ncase \${1:-} in\n  run|up) echo launch >> "${countFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  rm) echo rm >> "${rmFile}" ;;\n  pull) echo pull >> "${pullFile}" ;;\n  prune) echo prune >> "${pruneFile}" ;;\n  ssh) for a in "$@"; do [[ $a == *"gauntlet update"* ]] && { echo update >> "${updateFile}"; while [[ -e "${gateFile}" ]]; do sleep 0.05; done; break; }; done; for a in "$@"; do case "$a" in *"kill 4242"*) echo kill >> "${killFile}";; esac; done ;;\nesac\nexec "${fake}" -o json "$@"\n`);
+await Bun.write(wrapper, `#!/usr/bin/env bash\nset -euo pipefail\nif [[ \${1:-} == -o && \${2:-} == json ]]; then shift 2; fi\ncase \${1:-} in\n  run|up) echo launch >> "${countFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  rm) echo rm >> "${rmFile}" ;;\n  pull) echo pull >> "${pullFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  prune) echo prune >> "${pruneFile}" ;;\n  ssh) for a in "$@"; do [[ $a == *"gauntlet update"* ]] && { echo update >> "${updateFile}"; while [[ -e "${gateFile}" ]]; do sleep 0.05; done; break; }; done; for a in "$@"; do case "$a" in *"kill 4242"*) echo kill >> "${killFile}";; esac; done ;;\nesac\nexec "${fake}" -o json "$@"\n`);
 chmodSync(wrapper, 0o755);
 const cfg: ServerConfig = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-idem-profiles") };
 const schemaDoc = await sortieJSON(cfg, ["schema"]);
@@ -524,6 +557,87 @@ test("pull under one Idempotency-Key runs once: a lost-response retry replays, a
   expect(pulls()).toBe(1);
   expect((await keyed("pull-op-1", "20261211-122116")).status).toBe(409);
   expect(pulls()).toBe(1);
+});
+
+test("pull keyed and unkeyed duplicates arriving together run once: only the first execution pulls", async () => {
+  rmSync(pullFile, { force: true });
+  writeFileSync(launchGateFile, "held\n");
+  try {
+    const keyed = fetch(`${idemBase}/api/sessions/20261211-122115/pull`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "pull-cross-1" }, body: "{}" });
+    const deadline = Date.now() + 5_000;
+    while (pulls() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(pulls()).toBe(1);
+    const unkeyed = fetch(`${idemBase}/api/sessions/20261211-122115/pull`, { method: "POST", headers: idemAuthed, body: "{}" });
+    const otherKeyed = fetch(`${idemBase}/api/sessions/20261211-122115/pull`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "pull-cross-2" }, body: "{}" });
+    rmSync(launchGateFile, { force: true });
+    const [a, b, c] = await Promise.all([keyed, unkeyed, otherKeyed]);
+    expect([a.status, b.status, c.status]).toEqual([200, 200, 200]);
+    expect(pulls()).toBe(1);
+  } finally {
+    rmSync(launchGateFile, { force: true });
+  }
+});
+
+test("a keyed HTTP components update during a terminal update is refused: the terminal claim guards both transports", async () => {
+  rmSync(updateFile, { force: true });
+  writeFileSync(gateFile, "held\n");
+  const ws = await new Promise<{ ws: WebSocket; ok: boolean }>((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+    s.onopen = () => resolve({ ws: s, ok: true });
+    s.onerror = () => resolve({ ws: s, ok: false });
+  });
+  expect(ws.ok).toBe(true);
+  try {
+    const deadline = Date.now() + 5_000;
+    while (updates() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(updates()).toBe(1);
+    const during = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-cross-1" }, body: JSON.stringify({ mode: "update" }) });
+    expect(during.status).toBe(409);
+    expect(updates()).toBe(1);
+  } finally {
+    rmSync(gateFile, { force: true });
+    ws.ws.close();
+    // Draining wait: the gated wrapper of the terminal above polls the gate file
+    // every 50 ms and exits once it is gone; its exit handler then releases the
+    // claim. Poll a guarded keyed update until it runs (200, not 409) — bounded,
+    // and each probe that runs finishes instantly now that the gate is open.
+    const exitDeadline = Date.now() + 5_000;
+    let freed = false;
+    while (!freed && Date.now() < exitDeadline) {
+      const probe = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": `comp-probe-${Date.now()}` }, body: JSON.stringify({ mode: "update" }) });
+      freed = probe.status === 200;
+      if (!freed) await new Promise((r) => setTimeout(r, 25));
+    }
+    expect(freed).toBe(true);
+    // The probe's own guarded claim is settled and spent, so the next test's
+    // terminal claim takes over immediately (see DedupLedger.claim).
+  }
+});
+
+test("a terminal components update during a keyed HTTP update is refused: the keyed run claims the terminal key", async () => {
+  rmSync(updateFile, { force: true });
+  writeFileSync(gateFile, "held\n");
+  try {
+    const httpP = fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-cross-2" }, body: JSON.stringify({ mode: "update" }) });
+    const deadline = Date.now() + 5_000;
+    while (updates() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(updates()).toBe(1);
+    const opened = await new Promise<boolean>((resolve) => {
+      const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+      s.onopen = () => {
+        s.close();
+        resolve(true);
+      };
+      s.onerror = () => resolve(false);
+    });
+    expect(opened).toBe(false);
+    expect(updates()).toBe(1);
+    rmSync(gateFile, { force: true });
+    expect((await httpP).status).toBe(200);
+    expect(updates()).toBe(1);
+  } finally {
+    rmSync(gateFile, { force: true });
+  }
 });
 
 const prunes = () => {

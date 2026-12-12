@@ -32,8 +32,11 @@ export class DedupLedger<T> {
   private prune(t: number): void {
     // An in-flight entry joins concurrent duplicates, so it outlives the retention TTL until
     // it settles; pruning it would let a duplicate run the side effect again under the same key.
+    // A `guarded` op claim whose runner settled but whose caller held it for a forget-gated
+    // release (a settled failure the page retries) prunes like any settled entry.
     for (const [k, e] of this.entries) {
       if (!e.claim && !e.settled) continue;
+      if (e.claim && !e.settled && e.promise) continue;
       if (t - e.at >= this.ttlMs) this.entries.delete(k);
     }
   }
@@ -66,6 +69,83 @@ export class DedupLedger<T> {
    */
   async coalesce(key: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     return this.every(key, hash, run, true);
+  }
+
+  /**
+   * Runs `run` once per logical operation named by `opKey`, shared by a keyed replay
+   * (`clientKey`, retained for the window) and unkeyed or other-keyed duplicates: the
+   * first caller claims `opKey` (hash-keyed) before `run` starts, so a concurrent
+   * duplicate joins that run instead of registering under its own separate key and
+   * executing a second copy of the side effect. A joiner bearing its own `clientKey`
+   * replays the joined outcome under it once settled, so its later retries replay
+   * rather than re-run. The claim frees when the run settles (failure included);
+   * `forget` on `clientKey` still frees the retained replay entry, and the claim's
+   * own `settled` value is released by the caller's `forget`-gated cleanup, not here.
+   */
+  async guarded(clientKey: string | null, opKey: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
+    const t = this.now();
+    this.prune(t);
+    const opHit = this.entries.get(opKey);
+    if (opHit) {
+      // An in-flight op claim (the runner has not settled): join it, whatever key the
+      // duplicate bears. A settled op claim is spent: a later deliberate call runs
+      // again (only the runner's own clientKey replays, checked below).
+      if (opHit.claim && !opHit.settled && t - opHit.at < this.ttlMs) {
+        if (opHit.hash !== hash || !opHit.promise) return { kind: "mismatch" };
+        const value = await defined(opHit.promise);
+        if (clientKey && clientKey !== opKey) void this.once(clientKey, hash, async () => value).catch(() => {});
+        return { kind: "ran", value };
+      }
+      if (opHit.claim && opHit.settled) this.entries.delete(opKey);
+      else if (opHit.hash !== hash) return { kind: "mismatch" };
+      // Expired claim, same payload: take over below.
+      else if (opHit.claim) this.entries.delete(opKey);
+      else return { kind: "mismatch" };
+    }
+    if (clientKey) {
+      const hit = this.entries.get(clientKey);
+      if (hit) {
+        if (hit.claim && t - hit.at < this.ttlMs) return { kind: "mismatch" };
+        if (hit.hash !== hash) return { kind: "mismatch" };
+        if (hit.claim) this.entries.delete(clientKey);
+        else return { kind: "ran", value: await defined(hit.promise) };
+      }
+    }
+    this.cap();
+    const token = {};
+    let settleEntry!: (v: T) => void;
+    let failEntry!: (e: unknown) => void;
+    const entryPromise = new Promise<T>((resolve, reject) => {
+      settleEntry = resolve;
+      failEntry = reject;
+    });
+    void entryPromise.catch(() => {});
+    const opEntry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise, claim: true, token };
+    this.entries.set(opKey, opEntry);
+    const key = clientKey ?? opKey;
+    const clientEntry: Entry<T> = clientKey ? { hash, at: opEntry.at, promise: entryPromise } : opEntry;
+    if (clientKey) this.entries.set(clientKey, clientEntry);
+    let promise: Promise<T>;
+    try {
+      promise = run();
+    } catch (e) {
+      promise = Promise.reject(e);
+    }
+    opEntry.promise = promise;
+    void promise.then(settleEntry, failEntry);
+    void promise.then(
+      () => {
+        opEntry.settled = true;
+        clientEntry.settled = true;
+      },
+      () => {
+        opEntry.settled = true;
+        clientEntry.settled = true;
+        if (this.entries.get(opKey) === opEntry) this.entries.delete(opKey);
+        if (this.entries.get(key) === clientEntry) this.entries.delete(key);
+      },
+    );
+    return { kind: "ran", value: await promise };
   }
 
   private async every(key: string, hash: string, run: () => Promise<T>, evictOnSettle: boolean): Promise<DedupResult<T>> {
@@ -144,7 +224,10 @@ export class DedupLedger<T> {
     const t = this.now();
     this.prune(t);
     const hit = this.entries.get(key);
-    if (hit) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
+    // A settled claim whose promise exists is a finished `guarded` run, not a holder:
+    // take over so a later deliberate terminal runs again. A placeholder claim (no
+    // promise) still stands, and a settled non-claim entry still reads as a hit.
+    if (hit && !(hit.claim && hit.settled && hit.promise)) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
     this.cap();
     const token = {};
     this.entries.set(key, { hash, at: t, claim: true, token });
@@ -184,7 +267,8 @@ export class DedupLedger<T> {
    */
   forget(key: string, value: T): void {
     const e = this.entries.get(key);
-    if (!e || e.claim || !e.settled) return;
+    if (!e?.settled) return;
+    if (e.claim && !e.promise) return;
     void defined(e.promise).then(
       (v) => {
         if (v === value && this.entries.get(key) === e) this.entries.delete(key);

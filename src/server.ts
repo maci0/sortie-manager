@@ -998,7 +998,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             }
             return nomad(defined(cfg.nomad), job, action, new Set<string>(), ts);
           };
-          const done = clientKey ? await nomadActions.once(clientKey, actHash, runAction) : await nomadActions.coalesce(actKey, actHash, runAction);
+          const done = await nomadActions.guarded(clientKey, actKey, actHash, runAction);
           if (done.kind === "mismatch") return bad(clientKey ? "idempotency-key was already used with a different Nomad action" : "Nomad action already in progress for this job", 409);
           // A null outcome accepted nothing (no evaluation was registered or stopped):
           // free the key like every sibling caller, so the page's held key can retry
@@ -1122,9 +1122,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // re-running would fetch again into the same checkout; a failed pull frees its key.
       const pullKey = idempotencyKey(req.headers);
       const pullHash = `pull:${id}`;
-      const pullRes = pullKey
-        ? await fleetActions.once(pullKey, pullHash, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }))
-        : await fleetActions.coalesce(pullHash, pullHash, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
+      const pullRes = await fleetActions.guarded(pullKey, pullHash, pullHash, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
       if (pullRes.kind === "mismatch") return bad(pullKey ? "idempotency-key was already used with a different pull" : "pull already in progress for this machine", 409);
       if (pullKey && !pullRes.value.ok) fleetActions.forget(pullKey, pullRes.value);
       lsBust();
@@ -1160,7 +1158,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       };
       const key = idempotencyKey(req.headers);
       const hash = createHash("sha256").update(JSON.stringify({ op: "release", id, force: b.force === true })).digest("hex");
-      const done = key ? await fleetActions.once(key, hash, runRelease) : await fleetActions.coalesce(`release:${id}:${hash}`, hash, runRelease);
+      const done = await fleetActions.guarded(key, `release:${id}:${hash}`, hash, runRelease);
       if (done.kind === "mismatch") return bad("idempotency-key was already used with a different release", 409);
       // A failed rm may have done nothing (machine unreachable, refused): replaying that
       // failure for the whole window would strand the release, and the page holds this
@@ -1186,7 +1184,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // so a burst of identical asks costs one remote run.
       const key = mode === "update" ? idempotencyKey(req.headers) : null;
       const hash = `components:${id}:${mode}`;
-      const done = key ? await componentUpdates.once(key, hash, run) : await componentUpdates.coalesce(hash, hash, run);
+      const done = await componentUpdates.guarded(key, hash, hash, run);
       if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different component update" : "conflicting component request already in flight", 409);
       if (key && mode === "update") {
         const ok = (JSON.parse(done.value) as { ok?: unknown }).ok === true;
@@ -1221,7 +1219,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
       };
       const clientKillKey = idempotencyKey(req.headers);
-      const done = clientKillKey ? await killActions.once(clientKillKey, killKey, killRun) : await killActions.coalesce(killKey, killKey, killRun);
+      const done = await killActions.guarded(clientKillKey, killKey, killKey, killRun);
       if (done.kind === "mismatch") return bad(clientKillKey ? "idempotency-key was already used with a different kill" : "kill already in progress for this process", 409);
       if (clientKillKey && !done.value.ok) killActions.forget(clientKillKey, done.value);
       return done.value.ok ? json({ ok: true }) : bad(done.value.message, 502);
@@ -1231,9 +1229,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // replays the settled outcome (a second `sortie prune` can only forget sessions
       // archived between the two runs); a failed prune frees its key.
       const pruneKey = idempotencyKey(req.headers);
-      const done = pruneKey
-        ? await fleetActions.once(pruneKey, "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }))
-        : await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
+      const done = await fleetActions.guarded(pruneKey, "prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
       if (done.kind === "mismatch") return bad(pruneKey ? "idempotency-key was already used with a different prune" : "prune already in progress", 409);
       if (pruneKey && !done.value.ok) fleetActions.forget(pruneKey, done.value);
       lsBust();
