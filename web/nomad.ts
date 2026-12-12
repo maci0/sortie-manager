@@ -139,16 +139,29 @@ export function mountNomad(
       logs.hidden = true;
     } finally { busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false; polling = false; }
   }
+  // Poll state lives at mount scope, armed in open() and disarmed on close: a
+  // `{once:true}` close listener consumed itself on the first close, so every
+  // reopen armed a fresh interval and visibility listener the consumed handler
+  // could never clear — a permanent 5 s tick (skipped while hidden) per reopen.
+  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  const stopPoll = () => {
+    if (pollTimer !== undefined) { clearInterval(pollTimer); pollTimer = undefined; }
+    document.removeEventListener("visibilitychange", onVisible);
+    resetLog();
+    logs.hidden = true;
+    pendingText = "";
+    pendingChoices = null;
+  };
+  const poll = () => { polling = true; void update(); };
+  const onVisible = () => { if (!document.hidden && dialog.open) poll(); };
+  dialog.addEventListener("close", stopPoll);
   const open = () => {
     dialog.showModal();
     void update();
     // A hidden tab's dialog cannot be read: the tick skips the fetch (update() already
     // refuses a closed dialog), and returning visible refreshes at once.
-    const poll = () => { polling = true; void update(); };
-    const timer = setInterval(() => { if (!document.hidden) poll(); }, 5000);
-    const onVisible = () => { if (!document.hidden && dialog.open) poll(); };
+    if (pollTimer === undefined) pollTimer = setInterval(() => { if (!document.hidden) poll(); }, 5000);
     document.addEventListener("visibilitychange", onVisible);
-    dialog.addEventListener("close", () => { clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); resetLog(); logs.hidden = true; pendingText = ""; pendingChoices = null; }, { once: true });
   };
   // Apply a snapshot deferred while the task select held focus, so the rows never
   // lag a whole dialog session behind what the server last reported.

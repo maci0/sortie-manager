@@ -317,6 +317,8 @@ function catalogOk(doc: unknown): boolean {
 		if (j === null || typeof j !== "object") return false;
 		const job = j as Record<string, unknown>;
 		if (typeof job.ID !== "string" || !JOB_ID_RE.test(job.ID)) return false;
+		// readNomad rejects empty strings like absent ones (see src/nomad.ts): a
+		// truthy guard would model `Namespace: ""` as accepted.
 		if (job.Namespace !== undefined && job.Namespace !== "default") return false;
 		if (job.Region !== undefined && job.Region !== "global") return false;
 		if (job.Stop) return false;

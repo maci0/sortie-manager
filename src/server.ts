@@ -421,6 +421,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (!v.settled) continue;
       if (t - v.at >= ttlMs) cache.delete(k);
     }
+    // Settled entries above all land within the TTL today, but a clock past every
+    // entry's age (injected clocks, a long-idle server) keeps them all if no ask
+    // ever arrives; the fleet bound caps the survivor set regardless.
+    if (cache.size > MAX_FLEET_IDS) {
+      let excess = cache.size - MAX_FLEET_IDS;
+      for (const [k, v] of cache) {
+        if (excess <= 0) break;
+        if (v.settled) { cache.delete(k); excess--; }
+      }
+    }
   }
 
   /**
@@ -501,10 +511,22 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   function scrape(id: string): Promise<Scrape> {
     return ttlCached(scrapes, id, SCRAPE_TTL_MS, async (current) => {
       const at = now();
-      // Sweep expired readings only when the map outgrows the fleet bound: a full scan on every
-      // cache miss made each scrape O(fleet). Per-machine lists stay bounded by addReading's
-      // keepMs filter, and release deletes a gone machine's entry, so the cap is a backstop.
-      if (readings.size > MAX_FLEET_IDS) for (const [rid, r] of readings) if (!r.length || at - defined(r.at(-1)).at >= RATE_KEEP_MS) readings.delete(rid);
+      // The fleet bound is a hard cap, not only a sweep trigger: past it, the oldest
+      // stale reading goes first (the map is insertion-ordered, and a refresh
+      // re-inserts its id), and any survivor past the keep window goes with it, so a
+      // stream of one-shot machines cannot push the map past the bound for the
+      // server's life. A full expired-scan stays behind the bound: O(fleet) per miss
+      // was the cost this guard exists to avoid.
+      if (readings.size > MAX_FLEET_IDS) {
+        for (const [rid, r] of readings) {
+          if (readings.size <= MAX_FLEET_IDS) break;
+          if (!r.length || at - defined(r.at(-1)).at >= RATE_KEEP_MS) readings.delete(rid);
+        }
+        for (const rid of readings.keys()) {
+          if (readings.size <= MAX_FLEET_IDS) break;
+          readings.delete(rid);
+        }
+      }
       const { out, err, code, spawn } = await sshProbe(id, scrapeScript(id), "scrape");
       // Record only if this scrape is still the cached one: a superseded scrape must not write stale readings.
       // The reading is stamped when the probe answered, not when its make() started: the counter was
