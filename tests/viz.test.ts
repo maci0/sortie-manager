@@ -170,6 +170,18 @@ test("GPU shader and backend errors drop to the potato fallback instead of prese
   expect(gpu).toContain("if (disposed || lostFired) return;"); // the fallback still fires exactly once
 });
 
+test("the GPU scope trace rises from the bottom edge, matching potato", () => {
+  // Potato (canvas y-down) plots y = (y0 + ch) - ch * frac: zero on the bottom edge,
+  // max on the top. GPU scope is GL y-up over the same box (y0..y0+ch), so the trace
+  // must be y0 + ch * frac. A top-edge start (yBase + ...) put zero at the top and the
+  // max a full chart height above the box: GPU charts read inverted and clipped.
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("y0 + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
+  expect(gpu).not.toContain("yBase + ch *");
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  expect(potato).toContain("yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
+});
+
 test("the GPU scope lone-sample dot sits on its sample and draws at full brightness", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   // Scope points keep potato's canvas y-down; the ribbon already lands right at p.y, so the disc must too:

@@ -457,9 +457,6 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
       for (const s of chart.series) {
         const n = s.values.length;
         const chartMax = chart.max;
-        // y0 + ch hoisted per series: the per-sample form already evaluated left-to-right
-        // as (y0 + ch) - term, so the precomputed base is the same add, done once.
-        const yBase = y0 + ch;
         const ageDenom = Math.max(n - 1, 1);
         const xs = warpRow(n);
         let run: TracePoint[] = [];
@@ -487,7 +484,9 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
           }
           const u = j / ageDenom; // true age for the shader's old-to-new fade
           // Share first: ch * clamped overflows to Infinity for a chartMax past ~1e307.
-          run.push({ x: x0 + cw * defined(xs[j]), y: yBase + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax), u });
+          // GL y grows upward from y0, so a value rises from the bottom edge, not the top (yBase): the
+          // mirrored form put zero at the top and max above the chart, the inverse of potato's trace.
+          run.push({ x: x0 + cw * defined(xs[j]), y: y0 + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax), u });
         }
         flush();
       }

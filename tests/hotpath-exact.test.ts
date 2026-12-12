@@ -160,11 +160,14 @@ test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
   // itself stays verbatim (a reciprocal multiply is not bit-exact).
   const potato = readFileSync("web/viz/potato.ts", "utf8");
   expect(potato).toContain("const yBase = y0 + ch;");
-  expect(gpu).toContain("const yBase = y0 + ch;");
+  expect(gpu).not.toContain("const yBase = y0 + ch;");
   // Share first (`ch * (clamped / max)`): the old `ch * clamped / max` overflowed to Infinity
   // for a chart max past ~1e307, putting the trace point off-canvas despite a finite sample.
   expect(potato).toContain("yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
-  expect(gpu).toContain("yBase + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
+  // GPU y grows upward from the bottom edge y0 (the grid's base), so a value rises with it;
+  // a `yBase +` form put zero at the top and max above the chart, inverting potato's trace.
+  expect(gpu).toContain("y0 + ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
+  expect(gpu).not.toContain("yBase + ch *");
   expect(potato).not.toContain("invChartMax");
   expect(gpu).not.toContain("invChartMax");
   // arc end angle is the module TAU constant, same value as the verbatim 2 * Math.PI.
