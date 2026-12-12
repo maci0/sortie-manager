@@ -40,6 +40,24 @@ test("boot fetches meta in parallel with the first fleet paint, not before it", 
   expect(app).toContain(`meta ? \`\${items.length} machine`);
 });
 
+test("api joins a caller signal with its timeout instead of letting the caller signal replace it", () => {
+  // Spreading `init` (with its own `signal`) after the timeout signal would
+  // drop the timeout: any caller passing a signal could hang forever.
+  expect(app).toContain("AbortSignal.any([init.signal, timeout.signal])");
+  expect(app).not.toContain("{ signal: timeout.signal, ...init");
+  // A timeout abort is named as one, not as a generic network failure.
+  expect(app).toContain("timed out after");
+});
+
+test("the fleet poll refuses a sessions body with no items array instead of adopting an empty fleet", () => {
+  // `?? []` on a missing items would blank the fleet, prune checked/submit
+  // state, and announce "0 machines" for a garbage answer. The not.toContain
+  // below uses a split literal: the needle itself must not appear verbatim
+  // in this test file, or the assertion would match its own source.
+  expect(app).toContain('if (!Array.isArray(body.items)) throw new ApiError("sessions: response has no items array", "protocol")');
+  expect(app).not.toContain(".items " + "?? []");
+});
+
 test("the fleet list loads before it claims the fleet is empty", () => {
   expect(app).toContain("let fleetLoaded = false");
   expect(app).toContain("fleetLoaded = true");

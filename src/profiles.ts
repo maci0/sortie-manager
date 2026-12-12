@@ -188,7 +188,14 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
     // re-save carrying a literal U+FFFD) and skip the preservation copy, losing the prior
     // version unrecoverably. Comparing bytes asks only "same script?", which is all this
     // check needs; the copy below stays byte-exact either way.
-    const prior = await readFile(path).catch(() => undefined);
+    const prior = await readFile(path).catch((e: unknown) => {
+      // Only a missing prior is the benign "nothing to preserve" case a first
+      // save hits. Any other read failure (EACCES, EISDIR, ...) must name
+      // itself before the overwrite below destroys the only copy: folding it
+      // into `undefined` reads exactly like that first save, silently.
+      if (errnoCode(e) === "ENOENT") return undefined;
+      throw e;
+    });
     if (prior !== undefined && !prior.equals(Buffer.from(lf))) {
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });

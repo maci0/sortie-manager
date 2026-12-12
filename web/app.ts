@@ -76,11 +76,15 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
 
 const serverClock = new ServerClock();
 
-/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. Bound from the server's own probe bound (SSH_PROBE_TIMEOUT_MS 60 s): an api() call never legitimately outlives two probes. Callers passing their own signal keep theirs (spread last below wins). */
+/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. Bound from the server's own probe bound (SSH_PROBE_TIMEOUT_MS 60 s): an api() call never legitimately outlives two probes. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
 const API_TIMEOUT_MS = 120_000;
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
+  // Join caller and timeout signals: spreading `init` after an own `signal`
+  // key would silently drop the timeout for any caller passing a signal,
+  // letting that call hang forever.
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeout.signal]) : timeout.signal;
   let res: Response;
   try {
     // A bodyless GET carries no headers at all: the head preloads /api/meta with no custom
@@ -89,7 +93,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // a caller's own headers still replace the default, as before.
     const method = init?.method?.toUpperCase();
     const headers = init?.headers ?? (init?.body || method === "POST" || method === "PUT" || method === "DELETE" ? { "content-type": "application/json" } : undefined);
-    res = await fetch(`/api/${path}`, { signal: timeout.signal, ...init, ...(headers ? { headers } : {}) });
+    res = await fetch(`/api/${path}`, { ...init, signal, ...(headers ? { headers } : {}) });
     // Anchor elapsed ages (`since`) to the server's own clock: the stamps they
     // age were minted remotely, so the browser wall clock is the wrong clock
     // whenever this device is skewed or stepped (see ServerClock in time.ts).
@@ -98,7 +102,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     serverClock.observe(Number.isNaN(httpDateMs) ? null : httpDateMs, performance.now());
   } catch (e) {
     clearTimeout(timer);
-    throw new ApiError(`${path}: ${errMessage(e)}`, "network");
+    // Name a timeout distinctly: an aborted fetch otherwise reads as a
+    // generic network failure, indistinguishable from a dead server.
+    const timedOut = timeout.signal.aborted && init?.signal?.aborted !== true;
+    throw new ApiError(timedOut ? `${path}: timed out after ${API_TIMEOUT_MS / 1000}s` : `${path}: ${errMessage(e)}`, "network");
   }
   let body: T & { error?: { kind: string; message: string } };
   try {
@@ -592,7 +599,12 @@ async function refreshFleet() {
   const gen = ++fleetGen;
   const goneName = selected ? shortName(items.find((i) => i.id === selected) ?? { repo: null, id: selected } as Item) : null;
   try {
-    const fresh = (await api<{ items: Item[] }>("sessions")).items ?? [];
+    const body = await api<{ items: Item[] }>("sessions");
+    // A missing/non-array `items` is a protocol failure, not an empty fleet:
+    // `?? []` here would blank `items`, prune checked/submits/collapsed state
+    // below, and announce "0 machines" for a server that answered garbage.
+    if (!Array.isArray(body.items)) throw new ApiError("sessions: response has no items array", "protocol");
+    const fresh = body.items;
     if (gen !== fleetGen) return;
     items = fresh;
     const active = view.value;

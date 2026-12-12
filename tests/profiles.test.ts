@@ -166,6 +166,30 @@ test("saveProfile overwrite preservation failure is logged, not silent", async (
   expect(seen.join("")).toContain("profile overwrite preservation failed");
 });
 
+test("saveProfile overwrite with an unreadable prior names the lost restore point instead of treating it as a first save", async () => {
+  if (getuid?.() === 0) {
+    console.error("SKIP saveProfile unreadable-prior: running as root (uid 0), mode 0o000 stays readable so the premise cannot be constructed");
+    return;
+  }
+  const d = dir();
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
+  const { chmodSync: cf } = await import("node:fs");
+  cf(join(d, "demo.sh"), 0o000);
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    await saveProfile(d, "demo", "#!/bin/sh\necho v2\n");
+  } finally {
+    restoreStderr();
+    cf(join(d, "demo.sh"), 0o600);
+  }
+  // The save still lands (the write side is sound), but the unreadable
+  // prior fails preservation loudly: folding EACCES into the ENOENT case
+  // would destroy v1 with no signal that no restore point survived.
+  expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho v2\n");
+  expect(seen.join("")).toContain("profile overwrite preservation failed; prior version not recoverable from trash");
+  expect(readdirSync(d)).not.toContain(".trash");
+});
+
 test("deleteProfile refuses when the trash move fails, leaving the live profile recoverable in place", async () => {
   const d = dir();
   await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
