@@ -22,7 +22,7 @@ demo_usage() {
     'Usage: demo-sortie [-o json] <command> [args]' \
     '       demo-sortie --help | --version' \
     '' \
-    'Commands: schema ls status <id> pull <id> up|run rm <id> prune doctor ssh <id> <script>' \
+    'Commands: schema ls status <id> pull <id> history <id> up|run rm <id> prune doctor ssh <id> <script>' \
     'Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed)' \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
@@ -205,6 +205,19 @@ bench_probe() {
   printf '@@exit\n0\n@@result\n%s\n@@runlog\nbench: cpu\nbench: memory\nbench: disk\nbench: done\n@@end\n' '{"cpu_events_per_s":4812.5,"mem_mib_s":9120,"disk_write_mib_s":412}'
 }
 
+nomad_probe() { # client health + agent self the nomad panel parses
+  printf '@@health\nok\n@@agent\n%s\n' '{"member":{"Name":"demo-client-1","Status":"alive"},"config":{"Datacenter":"dc1","Client":{"NodeClass":"demo"}},"stats":{"client":{"known_servers":"3","num_allocations":"2","last_heartbeat":"5s ago"}}}'
+  printf '@@exit\n@@result\n@@runlog\nnomad client running\n@@end\n'
+}
+
+blender_probe() { # one blender process mid-render: progress card + run log
+  printf '@@processes\n  4210   5300 blender -b scene.blend -f "1..250"\n@@exit\n@@result\n@@runlog\nFra:1\nFra:42\nFra:97\n@@end\n'
+}
+
+artifacts_probe() { # the python reader's one JSON line: two listed files under the session dir
+  printf '{"entries":[{"path":"demo-notes.txt","size":42},{"path":"logs/demo.log","size":128}],"truncated":false}\n'
+}
+
 case ${1:-} in
   schema)
     printf '%s\n' '{"version":"0.16.0","commands":[{"name":"up","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
@@ -232,6 +245,10 @@ case ${1:-} in
     n=$(index_of "${2:-}")
     printf '{"refs":[{"ref":"sortie/%s/review-1","subject":"review: fix retry backoff"},{"ref":"sortie/%s/review-2","subject":"review: pin rounding"}]}\n' "${ids[n]}" "${ids[n]}"
     ;;
+  history)
+    n=$(index_of "${2:-}")
+    printf '{"items":[{"id":"%s","time":"%s","action":"started","exit_code":null}]}\n' "${ids[n]}" "$(iso $((now - 7200)))"
+    ;;
   up | run)
     detached=false
     for a in "$@"; do
@@ -258,15 +275,20 @@ case ${1:-} in
   ssh)
     [[ -n ${2:-} && -n ${3:-} ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id and a remote command (try --help)"}}' >&2; exit 2; }
     n=$(index_of "${2:-}")
-    case ${3:-} in
+    script=${3:-}; [[ $script == -- ]] && script=${4:-} # sshProbe passes `--` before the script for session checks
+    case $script in
       */dev/tcp/*) echo "no VNC server on port 5901" >&2; exit 1 ;; # the demo has no desktops
       *@@info*) collector "$n" ;;
+      *@@moved*) journal "$n" ;;
       *@@journal*) journal "$n" ;;
+      *"-I -c"*) artifacts_probe ;; # artifact reader: answer its JSON line, never the generic bench frame
       */metrics*) metrics "$n" ;;
       *@@commits*) probe ;;
       *@@kubelet*) k0s_probe ;;
+      *@@health*) nomad_probe ;;
+      *"[b]lender "*) blender_probe ;;
       *@@runlog*) bench_probe ;;
-      *"gauntlet update"*) components "$n" "$3" ;;
+      *"gauntlet update"*) components "$n" "$script" ;;
       *) printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: unsupported remote command"}}' >&2; exit 1 ;;
     esac
     ;;
