@@ -78,6 +78,10 @@ export class PaseoTunnels {
   // `ts` stamps tunnel-failure log lines with the server's injected wall clock (ALS-bound
   // per-request clock still wins inside a request via logLine); default is the real clock.
   constructor(sortie: string, timeout = 20_000, ts: () => number = () => Date.now()) {
+    // The readiness bound is this aggregate's own invariant: a NaN/negative timeout arms a
+    // 1 ms timer that stops every tunnel before it can ready, and an unsafe one names a
+    // deadline no caller chose. Refuse at construction like `bounded()` refuses its parallel.
+    if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error("paseo tunnel timeout must be a positive integer");
     this.sortie = sortie;
     this.timeout = timeout;
     this.ts = ts;

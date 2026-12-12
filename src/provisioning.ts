@@ -45,6 +45,12 @@ export class Provisioning {
   // clock and must never stamp a log line (see clock.ts); it defaults to the real wall clock
   // (ALS-bound per-request `ts` still wins inside a request via logLine's bound clock).
   constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID(), ts: () => number = () => Date.now()) {
+    // The slot cap and the queue-wait bound are this aggregate's own invariants, guarded here
+    // like `bounded()` guards its parallel: a NaN parallel admits unlimited terminal slots
+    // (`active >= NaN` never holds), a fractional one admits its ceiling, and a non-positive
+    // or NaN wait cancels every queued copy on the first timer tick instead of after the wait.
+    if (!Number.isSafeInteger(parallel) || parallel < 1) throw new Error("provisioning parallel must be a positive integer");
+    if (!Number.isSafeInteger(waitMs) || waitMs < 1) throw new Error("provisioning wait must be a positive integer");
     this.parallel = parallel;
     this.waitMs = waitMs;
     this.now = now;

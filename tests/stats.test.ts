@@ -185,7 +185,7 @@ test("collector script refuses a non-integer interval", () => {
   // The exact message matters: any throw (e.g. a typo'd reference) would pass a
   // bare toThrow(), and a fractional/NaN interval spliced into `sleep N` would
   // change the remote loop's cadence silently.
-  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => collectorScript(bad), String(bad)).toThrow("interval must be a positive integer");
   }
   expect(collectorScript(2)).toContain("sleep 2");

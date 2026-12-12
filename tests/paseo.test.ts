@@ -29,6 +29,14 @@ test("Paseo probe accepts only the native release and a valid loopback port", ()
   expect(paseoProbe(id)).toContain('tr "\\000" "\\n" 2>/dev/null < "/proc/$pid/environ"');
 });
 
+test("Paseo tunnels refuse a non-integer readiness bound at construction", () => {
+  // A NaN/negative timeout arms a 1 ms timer that stops every tunnel before it can ready.
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => new PaseoTunnels("/no/such/sortie", bad), String(bad)).toThrow("paseo tunnel timeout must be a positive integer");
+  }
+  expect(new PaseoTunnels("/no/such/sortie", 1)).toBeInstanceOf(PaseoTunnels);
+});
+
 test("duplicate Paseo starts join one forward; stopping a pending forward prevents a late probe from starting it", async () => {
   const tunnels = new PaseoTunnels("/no/such/sortie");
   const probe = Promise.withResolvers<number>();

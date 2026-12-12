@@ -53,7 +53,10 @@ const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 
 /** Remote loop; `sortie ssh` runs it in the machine user's login shell, so it stays POSIX. */
 export function collectorScript(intervalS: number, summary: boolean | "watch" = false): string {
-  if (!Number.isInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
+  // Safe-integer, like every sibling splice/numeric guard (`workloadTTL`, pid): `2**53` is an
+  // integer whose decimal spelling no longer names the value the caller passed, and splicing
+  // it into `sleep N` would pace the remote loop on a number the caller never chose.
+  if (!Number.isSafeInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
   const sample = `awk '${PROC_FILTER}' "$@" 2>/dev/null;`;
   // df stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
   // `-T` (print the type) is GNU-only: BSD/BusyBox df reject it and print

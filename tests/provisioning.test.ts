@@ -9,6 +9,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 
+test("provisioning refuses a non-integer slot cap or queue wait at construction", () => {
+  // A NaN parallel would admit unlimited terminal slots (`active >= NaN` never holds) and a
+  // fractional one its ceiling; a NaN/zero wait would cancel queued copies on the first tick.
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => new Provisioning(bad), String(bad)).toThrow("provisioning parallel must be a positive integer");
+  }
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => new Provisioning(1, bad), String(bad)).toThrow("provisioning wait must be a positive integer");
+  }
+  // The production shape (server wires 4 and the default wait) still constructs and caps.
+  const queue = new Provisioning(4);
+  const slots = [queue.terminalSlot(), queue.terminalSlot(), queue.terminalSlot(), queue.terminalSlot()];
+  expect(slots.every((s) => s !== null)).toBe(true);
+  expect(queue.terminalSlot()).toBeNull();
+  for (const s of slots) s?.();
+});
+
 test("queue shares slots with terminals, deduplicates, and cancels only queued copies", async () => {
   const queue = new Provisioning(2);
   const terminal = defined(queue.terminalSlot());
