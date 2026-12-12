@@ -95,7 +95,10 @@ export class Provisioning {
   terminalSlot(): (() => void) | null {
     if (this.active >= this.parallel || this.controller.signal.aborted) return null;
     this.active++;
+    let released = false;
     return () => {
+      if (released) return;
+      released = true;
       this.active--;
       this.pump();
     };

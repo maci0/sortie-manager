@@ -26,6 +26,13 @@ test("queue shares slots with terminals, deduplicates, and cancels only queued c
   expect(queue.list()[0]?.copies.map((c) => c.state)).toEqual(["running", "queued", "queued"]);
   queue.cancel(job.id);
   terminal();
+  // Releasing a terminal slot twice (close + exit paths can both fire) must
+  // not drive `active` negative and admit past the cap.
+  terminal();
+  const again = queue.terminalSlot();
+  expect(again).not.toBeNull();
+  expect(queue.terminalSlot()).toBeNull();
+  again?.();
   gate.resolve();
   expect((await job.done).map((copy) => copy.ok)).toEqual([true, false, false]);
   expect(ran).toEqual([0]);

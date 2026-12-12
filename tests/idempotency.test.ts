@@ -451,11 +451,9 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Nomad run/stop: one key per submit in the lazy module, held across a failed
   // submit, cleared on success; never minted inline per attempt.
   const nomad = readFileSync("web/nomad.ts", "utf8");
-  // Nomad run/stop: one key per submit in the lazy module and one key per
-  // job+action in the dialog, held across a failed submit, cleared on success;
-  // never minted inline per attempt.
-  expect(nomad).toContain('"idempotency-key": nomadSubmit.key');
-  expect(nomad).toContain("nomadSubmit.key = crypto.randomUUID()");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the dialog's template-literal call verbatim
+  expect(nomad).toContain('"idempotency-key": submitKey(`nomad:${job}:${action}`, payload)');
+  expect(nomad).not.toMatch(/nomadSubmit\.key = crypto\.randomUUID\(\)/);
   expect(nomad).not.toMatch(/"idempotency-key": crypto\.randomUUID\(\)/);
   // Prune: the button disables itself for the submit, so a double-click cannot
   // confirm-and-run a second prune while the first is in flight.
