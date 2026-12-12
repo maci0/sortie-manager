@@ -72,13 +72,13 @@ moving to a current release. There is no backport promise.
   `/metrics` and `/healthz` request (`src/log.ts`) logging route/status/duration under
   `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
   failure lines (including failed Nomad actions, `artifact probe failed`,
-  live-socket `terminal pipe read failed`, and refusal lines for
+  live-socket `terminal pipe read failed`, refusal lines for
   fall-through/asset/WebSocket/login/`/metrics`/`/healthz` denials and the
   OTLP route's bad-Host/bad-bearer refusals (`request denied`, reasons
-  `bad host`/`bad OTLP bearer`, beside the tracked access line)); WebSocket opens
-  and the *intent* of acting routes are not logged. One refusal logs no
-  `request denied` line: a malformed request target answered with the bare
-  421. No actor identity exists and no shipped rotation: the shared
+  `bad host`/`bad OTLP bearer`, beside the tracked access line), and the
+  malformed-request-target 421 `new URL` rejects (`request denied`
+  `route=other`, method only, never the raw target)); WebSocket opens
+  and the *intent* of acting routes are not logged. No actor identity exists and no shipped rotation: the shared
   token makes actions unattributable. No rate limiting on authenticated
   actions and no per-user authorisation: one token authorises everything
   (exceptions: sign-in itself — refused `POST /login` attempts are
