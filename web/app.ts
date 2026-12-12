@@ -630,9 +630,11 @@ async function refreshFleet() {
   const present = new Set(items.map((i) => i.id));
   for (const id of checked) if (!present.has(id)) checked.delete(id);
   // A failed release keeps its submit key for the retry; once the machine leaves
-  // the fleet there is nothing left to retry, so its entry goes with it.
+  // the fleet there is nothing left to retry, so its entry goes with it. Pull
+  // scopes are bare ids and kill scopes are `kill:<id>` (see `submitKey` calls).
   for (const id of releaseSubmits.keys()) if (!present.has(id)) releaseSubmits.delete(id);
   for (const id of updateSubmits.keys()) if (!present.has(id)) updateSubmits.delete(id);
+  for (const scope of pullSubmits.keys()) if (!present.has(scope.startsWith("kill:") ? scope.slice(5) : scope)) pullSubmits.delete(scope);
   // Collapsed groups are panel state, not fleet state: drop names no current group produces,
   // or the set only grows across groupBy switches and repo renames for the page life.
   if (collapsed.size) {
