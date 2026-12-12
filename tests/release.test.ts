@@ -375,7 +375,7 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   // check-deps: ungated on a bare clone it exits 0 having stamped
   // NOASSERTION on every component instead of naming the missing install.
   expect(read("Makefile")).toContain("sbom: check-bun check-deps");
-  expect(read("Makefile")).toContain("LC_ALL=C TZ=UTC bun scripts/sbom.ts");
+  expect(read("Makefile")).toContain("LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts");
   // A lockfile-format change must fail the generator, not emit a partial
   // inventory: it counts every package line before testing the sha512
   // shape and exits 1 naming the mismatch. Ordering is codepoint, not
@@ -486,12 +486,25 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   // still overrides bunfig.toml, so the frozen-lockfile gate honors the
   // in-tree pin only when the recipe passes it explicitly.
   expect(read("Makefile")).toContain("--registry=https://registry.npmjs.org");
-  expect(pkg.scripts?.check).toContain("bun audit");
+  expect(pkg.scripts?.check).toContain("bun --no-env-file audit");
   // The browser harness is Python: `bun run check` must parse it in the
   // blocking gate (ast.parse needs no playwright install and writes no
   // __pycache__), or a syntax error merges green and fails only test-browser.
   expect(pkg.scripts?.check).toContain("python3 -c \"import ast; ast.parse(open('tests/browser/run.py').read())\"");
   expect(read(".github/workflows/ci.yml")).toContain("make check");
+  // No gate entry point may auto-load a stray operator `.env*` beside the
+  // checkout (Bun loads it before any script runs): it could set
+  // NODE_ENV/BUN_ENV/BUN_CONFIG_REGISTRY/TZ/LC_ALL for the gate itself, so
+  // `make install`/`bun run check` on one machine differed from the same
+  // tree on another. Every build/test `bun` invocation carries
+  // `--no-env-file`; only the runtime `bun start` keeps auto-load.
+  expect(read("Makefile")).toContain("bun --no-env-file install");
+  expect(read("Makefile")).toContain("bun --no-env-file test");
+  expect(read("Makefile")).toContain("bun --no-env-file scripts/sbom.ts");
+  for (const [name, script] of Object.entries((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts ?? {})) {
+    if (name === "start") continue;
+    expect(script, `package.json ${name} seals env files`).toContain("--no-env-file");
+  }
 });
 
 test("validation uses the locked Biome binary with full HTML parsing", () => {
@@ -502,7 +515,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // `#!/usr/bin/env node` launcher, and Node is undeclared (engines pins bun
   // only), so a bun-only clone must not die at the validate gate on a missing
   // Node while every other gate runs bun-only.
-  expect(pkg.scripts.validate).toContain("bun node_modules/@biomejs/biome/bin/biome lint --error-on-warnings .");
+  expect(pkg.scripts.validate).toContain("bun --no-env-file node_modules/@biomejs/biome/bin/biome lint --error-on-warnings .");
   expect(JSON.parse(read("biome.json")).html.experimentalFullSupportEnabled).toBe(true);
   // The declared runtime global is not in Biome browser/Node globals: without it, noUndeclaredVariables false-fires on every runtime-global use and the rule cannot be enabled.
   expect((JSON.parse(read("biome.json")) as { javascript?: { globals?: unknown } }).javascript?.globals).toEqual(["Bun"]);
@@ -818,7 +831,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   expect(read("Makefile")).toContain('test "$$(uv --version)" = "uv 0.13.15"');
   expect(read("Makefile")).toContain("need uv 0.13.15");
   expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain(
-    "bun audit --registry=https://registry.npmjs.org",
+    "bun --no-env-file audit --registry=https://registry.npmjs.org",
   );
 });
 
@@ -830,7 +843,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // an export would force `make run`/`make demo` onto .env.test* (test env leak).
   expect(make).not.toContain("export NODE_ENV");
   expect(make).not.toContain("export BUN_ENV");
-  expect(make).toContain("NODE_ENV=test BUN_ENV=test bun test");
+  expect(make).toContain("NODE_ENV=test BUN_ENV=test bun --no-env-file test");
   // The browser-harness resolve carries the same locale/TZ/epoch base (its
   // screenshots and fixture timestamps must not depend on the host clock).
   expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run");
@@ -861,8 +874,8 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
   // Node is undeclared in README/engines, so a bun-only clean clone must not
   // die on a missing Node while the pinned toolchain is present.
-  expect(pkg.scripts?.typecheck).toContain("bun node_modules/typescript/bin/tsc --noEmit");
-  expect(pkg.scripts?.check).toContain("bun node_modules/typescript/bin/tsc --noEmit");
+  expect(pkg.scripts?.typecheck).toContain("bun --no-env-file node_modules/typescript/bin/tsc --noEmit");
+  expect(pkg.scripts?.check).toContain("bun --no-env-file node_modules/typescript/bin/tsc --noEmit");
   for (const name of ["start", "typecheck", "test", "check"] as const) {
     const script = pkg.scripts?.[name] ?? "";
     expect(script).toContain("LC_ALL=C TZ=UTC");
@@ -881,7 +894,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.test).toContain("run 'make install' first");
   // test-one forwards TEST_ARGS into its single file, so the fastest loop
   // (one file, one test name) is one command instead of loading all 66 files.
-  expect(make).toContain("bun test $(FILE) $(TEST_ARGS)");
+  expect(make).toContain("bun --no-env-file test $(FILE) $(TEST_ARGS)");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but

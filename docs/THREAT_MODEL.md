@@ -198,7 +198,7 @@ alerts when enabled.
    runs install lifecycle scripts implicitly, and `make check`
    (via `bun run check`) runs
    `bun audit --registry=https://registry.npmjs.org` (explicit registry, `58a9f99`) plus
-   `python3 -c "import ast; ast.parse(open('tests/browser/run.py').read())"` so a syntax error in the Python harness fails the blocking gate instead of only `test-browser` (`f7c0dd0`, `package.json` `check`, pinned in `tests/release.test.ts`; `ast.parse` needs no playwright install and writes no `__pycache__`), and the page build pins `sourcemap: "none"` so an emitted map
+   `python3 -c "import ast; ast.parse(open('tests/browser/run.py').read())"` so a syntax error in the Python harness fails the blocking gate instead of only `test-browser` (`f7c0dd0`, `package.json` `check`, pinned in `tests/release.test.ts`; `ast.parse` needs no playwright install and writes no `__pycache__`); every build/test entry point (`install`, tsc, `test`, `audit`, `validate`, `sbom` in `Makefile`/`package.json`) runs `bun --no-env-file`, so a stray operator `.env*` beside the checkout cannot set `NODE_ENV`/`BUN_ENV`/`BUN_CONFIG_REGISTRY`/`TZ`/`LC_ALL` for the gate itself (`bun start` keeps the documented operator `.env` auto-load), and the page build pins `sourcemap: "none"` so an emitted map
    cannot embed absolute source paths and ship as a chunk (`src/page.ts`)),
    and CI (`.github/workflows/ci.yml`, `contents: read` only, Ubuntu + macOS)
    runs the same `make check`, `validate`, and `sbom` steps before merge

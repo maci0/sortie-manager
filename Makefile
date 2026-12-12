@@ -1,4 +1,9 @@
 # Pin locale, timezone and timestamp base so builds and tests do not depend on host env.
+# Build/test entry points also pass `bun --no-env-file` (install, tsc, test, audit,
+# validate, sbom): Bun auto-loads `.env*` from the cwd, so a stray operator file beside
+# the checkout could set `NODE_ENV`/`BUN_ENV`/`BUN_CONFIG_REGISTRY`/`TZ`/`LC_ALL` for the
+# gate itself and make one checkout build differently from the same tree elsewhere.
+# Real environment still wins; `bun start` keeps the documented operator `.env` auto-load.
 export LC_ALL := C
 export TZ := UTC
 # Keep NODE_ENV/BUN_ENV out of global exports. They select Bun’s env files. Test recipes set
@@ -66,7 +71,7 @@ help:
 	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
 
 install: check-bun
-	bun install --frozen-lockfile --registry=https://registry.npmjs.org
+	bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org
 
 run: check-bun check-deps
 	bun start
@@ -80,7 +85,7 @@ verify: check-bun check-deps check-tools
 	$(MAKE) check && $(MAKE) validate && $(MAKE) sbom
 
 test: check-bun check-deps check-tools
-	NODE_ENV=test BUN_ENV=test bun test $(TEST_ARGS)
+	NODE_ENV=test BUN_ENV=test bun --no-env-file test $(TEST_ARGS)
 
 test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text / FILE=text.test.ts)' >&2; exit 2; }
@@ -89,7 +94,7 @@ test-one: check-bun
 	@case "$(FILE)" in tests/browser/*|*run.py) echo "test-one: FILE=$(FILE) launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
 	@case "$(FILE)" in */*) ;; *) test -f "tests/$(FILE)" || ls tests/*"$(FILE)"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$(FILE); a name pattern must match a tests/*.test.ts basename (e.g. FILE=text)" >&2; exit 2; } ;; esac
 	@if test ! -d node_modules/typescript; then case "$(FILE)" in tests/text.test.ts|tests/*[Tt]ext*|text|text.test.ts) ;; *) echo "test-one: warning: node_modules missing; page-building suites fail with resolve errors until 'make install' (pure suites like tests/text.test.ts run before install)" >&2 ;; esac; fi
-	NODE_ENV=test BUN_ENV=test bun test $(FILE) $(TEST_ARGS)
+	NODE_ENV=test BUN_ENV=test bun --no-env-file test $(FILE) $(TEST_ARGS)
 
 test-browser: check-bun check-deps
 	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv 0.13.15 (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
@@ -120,7 +125,7 @@ shellcheck:
 # (exit 0, plausible-looking file) instead of naming the missing install.
 # Output is gitignored: regenerating is the point, committing it would drift.
 sbom: check-bun check-deps
-	LC_ALL=C TZ=UTC bun scripts/sbom.ts
+	LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts
 
 # Generated artifacts a gate run leaves behind: the untracked SBOM and the
 # browser walkthrough per-run screenshot dirs.
