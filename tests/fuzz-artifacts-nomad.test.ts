@@ -44,7 +44,7 @@ function pathOk(p: unknown): p is string {
 
 const b64 = (bytes: Uint8Array): string => Buffer.from(bytes).toString("base64");
 
-// ---------------------------------------------------------------- artifacts
+// artifacts
 
 const ART_PATHS = [
 	"good.txt",
@@ -300,7 +300,7 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 	}
 });
 
-// ------------------------------------------------------------------ nomad catalog
+// nomad catalog
 
 const UUID_RE = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const JOB_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;

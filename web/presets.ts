@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { hasInvisible } from "../invisible.ts";
 /**
  * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
  * builds and hand edits as untrusted. Invalid JSON or shape yields no presets here; the
@@ -31,32 +32,6 @@ function isPreset(v: unknown): v is Preset {
     (f.ttlSeconds === undefined || validTtl(f.ttlSeconds));
 }
 
-/** Invisible format characters and lone surrogates cannot be part of a preset identity: they
- * render as nothing, so two visibly identical names would stay distinct stored values.
- * ZWJ/ZWNJ stay allowed for scripts that need them inside a word. */
-function hasInvisibleOrLone(name: string): boolean {
-  for (const ch of name) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (cp >= 0xd800 && cp <= 0xdfff) return true;
-    if (
-      (cp >= 0x200b && cp <= 0x200f && cp !== 0x200c && cp !== 0x200d) ||
-      (cp >= 0x202a && cp <= 0x202e) ||
-      (cp >= 0x2060 && cp <= 0x206f) ||
-      cp === 0xfeff ||
-      cp === 0x00ad ||
-      cp === 0x061c ||
-      cp === 0x180e ||
-      (cp >= 0xfff9 && cp <= 0xfffb) ||
-      (cp >= 0xfe00 && cp <= 0xfe0f) ||
-      (cp >= 0xe0100 && cp <= 0xe01ef) ||
-      (cp >= 0xe0000 && cp <= 0xe0fff)
-    )
-      return true;
-    if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return true;
-  }
-  return false;
-}
-
 export function validName(name: string): boolean {
   // Length counts code points, not UTF-16 units: an astral character is one character.
   const n = [...name.normalize("NFC")].length;
@@ -64,7 +39,7 @@ export function validName(name: string): boolean {
   // join nothing, render as nothing, and make visibly identical names distinct stored values:
   // `"\u200Dabc"` and `"abc"` would coexist. Trimming cannot catch them (not whitespace).
   if (name.startsWith("\u200C") || name.startsWith("\u200D") || name.endsWith("\u200C") || name.endsWith("\u200D")) return false;
-  return name.trim() === name && n > 0 && n <= MAX_PRESET_NAME && !hasInvisibleOrLone(name);
+  return name.trim() === name && n > 0 && n <= MAX_PRESET_NAME && !hasInvisible(name);
 }
 
 /** The stored form of a name: NFC, so lookups by any spelling of the same word agree. */
