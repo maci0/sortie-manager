@@ -137,6 +137,11 @@ test("history rejects invalid filters and private file violations", () => {
     expect(() => load({ SORTIE_MANAGER_HISTORY: "relative.db" })).toThrow(/absolute/);
     expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "not-an-id" })).toThrow(/session IDs/);
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "remote" })).toThrow(/history and log/);
+    // A directory path or a missing parent directory fails at loadConfig naming
+    // the variable, not later as raw EISDIR/ENOENT when the DB opens after bind.
+    expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: dir })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file/);
+    expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "nope", "metrics.db") })).toThrow(/SORTIE_MANAGER_HISTORY parent directory does not exist/);
+    expect(loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "ok.db") }).history?.file).toBe(join(dir, "ok.db"));
     for (const params of [{ metric: "cpu FROM elsewhere" }, { range: "constructor" }, { ids: "invalid" }, { workload: "worker" }]) {
       expect(parseHistoryQuery(new URLSearchParams({ ids: a, ...params }))).toBeNull();
     }

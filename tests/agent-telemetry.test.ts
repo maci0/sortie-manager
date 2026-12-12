@@ -41,6 +41,23 @@ test("OTLP config validates and strips the ingest-only secret from terminal envi
   expect(sessionEnv({ SORTIE_MANAGER_OTLP_TOKEN: token })).not.toHaveProperty("SORTIE_MANAGER_OTLP_TOKEN");
 });
 
+test("startServer drops the ingest token from the process env so inherited-env spawns cannot leak it", async () => {
+  const saved = process.env.SORTIE_MANAGER_OTLP_TOKEN;
+  process.env.SORTIE_MANAGER_OTLP_TOKEN = "c".repeat(43);
+  try {
+    const cfg = { otlpToken: "b".repeat(43), port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
+    const schema = await sortieJSON(cfg, ["schema"]);
+    if (!schema.ok) throw new Error(schema.message);
+    const server = startServer(cfg, parseSchema(schema.data), "fixture");
+    try {
+      expect(process.env.SORTIE_MANAGER_OTLP_TOKEN).toBeUndefined();
+    } finally { await server.stop(true); }
+  } finally {
+    if (saved === undefined) delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
+    else process.env.SORTIE_MANAGER_OTLP_TOKEN = saved;
+  }
+});
+
 test("scoped native OTLP exports augment the fixture's existing Gauntlet response", async () => {
   const cfg = { otlpToken: "b".repeat(43), port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
   const schema = await sortieJSON(cfg, ["schema"]);

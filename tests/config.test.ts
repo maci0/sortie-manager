@@ -215,6 +215,12 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       { port: 65536, jobs: [job] },
       { port: 4645, managed: true, jobs: [job] },
       { port: 4646, managed: true, token: "external", jobs: [job] },
+      // Empty strings are not absent: an empty token would ride as an
+      // `X-Nomad-Token: ` header, and empty Namespace/Region slipped the
+      // truthy guards to fail only at Nomad submission time.
+      { port: 4646, token: "", jobs: [job] },
+      { port: 4646, jobs: [{ ID: "demo", Namespace: "" }] },
+      { port: 4646, jobs: [{ ID: "demo", Region: "" }] },
     ]) {
       writeFileSync(path, JSON.stringify(catalog));
       expect(load).toThrow(ConfigError);

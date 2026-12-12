@@ -235,6 +235,12 @@ async function body(req: Request): Promise<unknown> {
 export type ManagerServer = Server<WSData> & { stopAll(): void };
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
+  // The ingest bearer lives in cfg, never in a child env: drop it from this process's
+  // environment on every serving start (main did this alone, after loadConfig), because
+  // spawns that pass the inherited env (Bun.spawn defaults in sortieJSON/sshProbe/
+  // collector/paseo/desktop, and sessionEnv only for terminals) would otherwise hand
+  // SORTIE_MANAGER_OTLP_TOKEN to every sortie/ssh child. Deleting is idempotent.
+  delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
   // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.

@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { Database } from "bun:sqlite";
-import { constants, closeSync, fsyncSync, fstatSync, openSync, writeFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { constants, closeSync, fsyncSync, fstatSync, openSync, statSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute } from "node:path";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
 import { replaceLoneSurrogates, truncateUtf8 } from "./text.ts";
@@ -27,6 +27,23 @@ export function historyConfig(file: string | undefined, watch: string | undefine
     return undefined;
   }
   if (!isAbsolute(file) || file.includes("\0")) throw new Error("SORTIE_MANAGER_HISTORY must be an absolute database path");
+  // Fail here, at loadConfig, naming the variable: a path naming a directory or
+  // whose parent does not exist otherwise passes validation, binds, and fails
+  // only when MetricHistory opens it — raw EISDIR/ENOENT with no variable named,
+  // after the listener is already up. An existing regular file is left to the
+  // 0600/owner/nlink gate in privateDatabase (it runs at first open either way).
+  let st: ReturnType<typeof statSync> | undefined;
+  try {
+    st = statSync(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`SORTIE_MANAGER_HISTORY is not a usable database path (${(e as NodeJS.ErrnoException).code ?? "error"})`);
+    try {
+      if (!statSync(dirname(file)).isDirectory()) throw new Error("SORTIE_MANAGER_HISTORY parent is not a directory");
+    } catch {
+      throw new Error("SORTIE_MANAGER_HISTORY parent directory does not exist");
+    }
+  }
+  if (st !== undefined && !st.isFile()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a directory");
   const ids = watch?.split(",").map((id) => id.trim()) ?? [];
   if (ids.length > 16 || ids.some((id) => !SESSION_ID.test(id))) throw new Error("SORTIE_MANAGER_HISTORY_WATCH must list up to 16 valid session IDs");
   const destinations = new Set<"history" | "log">();

@@ -43,13 +43,18 @@ export function readNomad(path: string): Nomad {
   // default) and throws on invalid UTF-8; either way `readNomad` still throws, as before.
   const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } =
     JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)));
+  // Empty strings fail like absent ones here: `token: ""` would otherwise be stored and
+  // sent as an `X-Nomad-Token: ` header (an unauthenticated request wearing a token's
+  // shape), and `Namespace`/`Region: ""` slipped past `j.Namespace && !== "default"`
+  // while Nomad rejects a submission naming an empty namespace/region downstream.
+  // Loaded only via loadConfig's cause naming, so no catalog content rides the error.
   if (!Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535 ||
       (cfg.managed !== undefined && typeof cfg.managed !== "boolean") ||
       (cfg.managed && (cfg.port !== 4646 || cfg.token !== undefined)) ||
-      (cfg.token !== undefined && typeof cfg.token !== "string") ||
+      (cfg.token !== undefined && (typeof cfg.token !== "string" || cfg.token === "")) ||
       !Array.isArray(cfg.jobs) || !cfg.jobs.length || cfg.jobs.some(j =>
         typeof j.ID !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(j.ID) ||
-        (j.Namespace && j.Namespace !== "default") || (j.Region && j.Region !== "global") || j.Stop) ||
+        (j.Namespace !== undefined && j.Namespace !== "default") || (j.Region !== undefined && j.Region !== "global") || j.Stop) ||
       new Set(cfg.jobs.map(j => j.ID)).size !== cfg.jobs.length) throw Error();
   const { tlsDir, tokenFile } = cfg;
   const result: Nomad = { port: cfg.port, jobs: cfg.jobs, ...(cfg.managed !== undefined ? { managed: cfg.managed } : {}),
