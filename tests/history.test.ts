@@ -162,6 +162,22 @@ test("history schema pin: a wrong-version file refuses to open, and a fresh file
     db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION + 1}`);
     db.close();
     expect(() => new MetricHistory(cfg, () => {})).toThrow(new RegExp(`schema version ${HISTORY_SCHEMA_VERSION + 1} does not match expected ${HISTORY_SCHEMA_VERSION}`));
+    // Compat window: a pre-pin 0.10.0 file (user_version 0, this build's
+    // exact tables) is adopted and restamped instead of refused, so a
+    // routine upgrade needs no manual migration; restamping to 0 with an
+    // extra table is not a 0.10.0 shape and still refuses.
+    const db2 = new Database(file);
+    db2.exec(`PRAGMA user_version = 0; CREATE TABLE stray (x TEXT)`);
+    db2.close();
+    expect(() => new MetricHistory(cfg, () => {})).toThrow(/schema version 0 does not match/);
+    const db3 = new Database(file);
+    db3.exec(`DROP TABLE stray; PRAGMA user_version = 0`);
+    db3.close();
+    new MetricHistory(cfg, () => {}).close();
+    const db4 = new Database(file);
+    expect(db4.query("PRAGMA user_version").get()).toEqual({ user_version: HISTORY_SCHEMA_VERSION });
+    db4.close();
+    new MetricHistory(cfg, () => {}).close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

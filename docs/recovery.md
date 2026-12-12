@@ -103,7 +103,12 @@ it loses the profiles used to launch new ones and the local history record.
    written bytes fail the version check unlinks its partial destination
    instead of landing as a copy this build could not restore from. Bump
    the version only with a schema change, and roll back only to a
-   snapshot written by the matching build. There is no point-in-time recovery: the restore point is the
+   snapshot written by the matching build. One compat window: a pre-pin
+   file (`user_version` 0, from 0.10.0 or earlier) carrying exactly the
+   current tables is adopted and restamped on first open (one
+   `history database adopted: pre-pin schema restamped` warn line), so a
+   routine upgrade needs no manual migration; any other version-0 shape
+   refuses like any wrong version. There is no point-in-time recovery: the restore point is the
    snapshot instant, and samples after it are gone (bounded by the 7-day
    retention above).
 3. **Config/catalog:** restore the file and restart; invalid values abort

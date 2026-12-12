@@ -85,6 +85,26 @@ test("staged stack-field and timeout-message breaks are labelled Breaking", () =
   expect(read("src/sortie.ts")).not.toContain(joined);
 });
 
+// Third staged break set (same promise): the history schema pin refuses
+// a mismatched file at startup, the Paseo DELETE gained a fleet gate
+// (409 where 0.10.0 stopped any named forward), and a failed profile
+// preservation copy now refuses a save 0.10.0 reported as success, beside
+// a relative SORTIE_MANAGER_NOMAD 0.10.0 loaded. Each sat in prose (Fixed)
+// while the header promises every break is labelled Breaking with
+// before/after; the pin compat window is pinned on both sides.
+test("staged history-pin, Paseo-stop and profile-save breaks are labelled Breaking", () => {
+  const md = read("CHANGELOG.md");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  expect(unreleased).toContain("history databases are schema-pinned, with a one-release compat window");
+  expect(unreleased).toContain("is adopted and restamped on first open");
+  expect(unreleased).toContain("now requires a paseo session in the fleet");
+  expect(unreleased).toContain("answers 409 before any tunnel lookup");
+  expect(unreleased).toContain("preservation copy fails now refuses (400)");
+  expect(unreleased).toContain("must be absolute");
+  expect(read("src/history.ts")).toContain("PRE_PIN_TABLES");
+  expect(read("src/profiles.ts")).toContain("profile overwrite preservation failed, save refused");
+});
+
 // [Unreleased] is grouped by impact (Keep a Changelog): everything staged
 // must sit under one breaking group — a primary `### Breaking changes` and,
 // because the long Fixed block already sits between the two staged groups,

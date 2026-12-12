@@ -12,8 +12,10 @@ import type { Metrics } from "./stats.ts";
 
 const DAY_MS = 86400000;
 const RETENTION_MS = 7 * DAY_MS;
-/** SQLite schema pin (`PRAGMA user_version`): bumped only with a schema change below. Existing files with any other version refuse to open, so a future incompatible schema (or a snapshot from a different build) fails loudly at startup instead of being silently migrated, truncated, or misread; a fresh 0-byte file adopts the current version. See `docs/recovery.md`. */
+/** SQLite schema pin (`PRAGMA user_version`): bumped only with a schema change below. Existing files with any other version refuse to open, so a future incompatible schema (or a snapshot from a different build) fails loudly at startup instead of being silently migrated, truncated, or misread; a fresh 0-byte file adopts the current version. One compat window: a version-0 file whose tables match this schema exactly (a 0.10.0-and-earlier live file or snapshot, which predate the pin) is adopted and restamped instead of refused, so an upgrade needs no manual migration; any other version-0 shape still refuses. See `docs/recovery.md`. */
 export const HISTORY_SCHEMA_VERSION = 1;
+/** Tables a pre-pin (version-0) file must already have, exactly, to be adopted: the 0.10.0 schema, which this build creates unchanged below (`CREATE TABLE IF NOT EXISTS`). A version-0 file missing one, or carrying any other table, is not a 0.10.0 database and refuses like any wrong version. */
+const PRE_PIN_TABLES = ["history_alert", "history_host", "history_workload"] as const;
 const SAMPLE_MS = 15000;
 const ORPHAN_WINDOW_MS = 600000;
 const RANGE_MS = { "1h": 3600000, "24h": DAY_MS, "7d": RETENTION_MS };
@@ -98,12 +100,21 @@ function privateDatabase(path: string): Database {
         // Schema-version pin: a file from another build (or a future
         // incompatible schema) must not be silently adopted by the
         // `CREATE TABLE IF NOT EXISTS` below and read as this build's
-        // shape. A version-0 file with pages is one written before the
-        // pin existed (or by another tool) — refuse it too rather than
-        // guess; the operator restores a pinned snapshot instead.
+        // shape. One compat window: 0.10.0-and-earlier files predate the
+        // pin (`user_version` 0) but carry this build's exact tables, so
+        // adopt and restamp them rather than stranding a routine upgrade
+        // at startup; a version-0 file with any other table set is not a
+        // 0.10.0 database (another tool, a partial restore) and refuses.
         const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
         if (version !== HISTORY_SCHEMA_VERSION) {
-          throw new Error(`SORTIE_MANAGER_HISTORY schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
+          const prePin = version === 0
+            && db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
+              .map((row) => row.name).join(",") === PRE_PIN_TABLES.join(",");
+          if (!prePin) {
+            throw new Error(`SORTIE_MANAGER_HISTORY schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
+          }
+          db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
+          logLine("warn", "history database adopted: pre-pin schema restamped", { file: path, fromVersion: 0, toVersion: HISTORY_SCHEMA_VERSION });
         }
       } else {
         db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
