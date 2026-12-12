@@ -18,6 +18,7 @@ import { wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE } from "./loginpage.ts";
 import { launchArgv, LaunchError } from "./launch.ts";
 import { termArgv } from "./termargv.ts";
+import { cookieOf, dim, parseBody as body, releaseReader } from "./httpbody.ts";
 import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
@@ -51,8 +52,6 @@ const SSH_PROBE_TIMEOUT_MS = 60_000;
 const SSH_STDOUT_KEEP_BYTES = 8 * 1024 * 1024;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
-const MAX_DIM = 1000;
-const MAX_BODY_BYTES = 512 * 1024;
 /** Journal cache lifetime. Open pages share one SSH call per machine. */
 const JOURNAL_TTL_MS = 45_000;
 const MAX_FLEET_IDS = 512;
@@ -181,78 +180,6 @@ function requestRoute(req: Request): string {
   try { return routeOf(new URL(req.url).pathname); } catch { return "other"; }
 }
 
-/** Release a stream reader's lock, swallowing an already-released lock. */
-function releaseReader(reader: { releaseLock(): void }): void {
-  try { reader.releaseLock(); } catch { /* already released */ }
-}
-
-function cookieOf(req: Request, name: string): string | undefined {
-  // Last match wins: another loopback app can plant a same-name cookie (cookies are not
-  // port-scoped), and browsers order equal-path cookies by creation time, so a plant made
-  // before login precedes the login cookie forever. The login set is the later writer, so
-  // the last value is ours; a wrong last value still fails the digest compare (fail-closed).
-  let found: string | undefined;
-  for (const part of (req.headers.get("cookie") ?? "").split(";")) {
-    const [k, ...v] = part.trim().split("=");
-    if (k === name) found = v.join("=");
-  }
-  return found;
-}
-
-function dim(v: string | null, fallback: number): number {
-  // Decimal digits only: Number() also reads hex (`0x10` → 16), binary and exponent forms the
-  // page never sends, so a crafted value would size the terminal instead of falling back.
-  if (v === null || !/^\d+$/.test(v)) return fallback;
-  const n = Number(v);
-  return n > 0 && n <= MAX_DIM ? n : fallback;
-}
-
-
-async function body(req: Request): Promise<unknown> {
-  // Count bytes as they arrive: `req.text()` would buffer an unbounded body before any size check.
-  // Bytes, not UTF-16 units: "é" × 300k is 300k units but 600k bytes of body.
-  const reader = req.body?.getReader();
-  if (!reader) return {};
-  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  let text = "";
-  let bytes = 0;
-  // The lock is released on every exit, success included: a reader left locked pins
-  // the request body stream (and the connection behind it) past this handler.
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > MAX_BODY_BYTES) {
-        await reader.cancel().catch(() => {});
-        throw new LaunchError("request body too large");
-      }
-      try {
-        text += decoder.decode(value, { stream: true });
-      } catch (e) {
-        await reader.cancel().catch(() => {});
-        throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
-      }
-    }
-    try {
-      text += decoder.decode();
-    } catch (e) {
-      await reader.cancel().catch(() => {});
-      throw new LaunchError(`request body is not valid UTF-8: ${errMessage(e)}`);
-    }
-  } finally {
-    releaseReader(reader);
-  }
-  if (!text) return {};
-  if (text.startsWith("\uFEFF")) throw new LaunchError("request body is not JSON");
-  try {
-    // A literal `null` body names no fields: hand back the empty object every
-    // route's missing-field guard already answers, never a null to dereference.
-    return (JSON.parse(text) as unknown) ?? {};
-  } catch (e) {
-    throw new LaunchError(`request body is not JSON: ${errMessage(e)}`);
-  }
-}
 export type ManagerServer = Server<WSData> & { stopAll(): void };
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
@@ -739,7 +666,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   /** True only for a valid session cookie (Host is checked separately by the caller). */
   function hasSession(req: Request): boolean {
-    const c = cookieOf(req, COOKIE);
+    const c = cookieOf(req.headers.get("cookie"), COOKIE);
     return !!c && timingSafeEqual(digestOf(c), tokenDigest);
   }
 
@@ -915,7 +842,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const deny = (res: Response, reason: string): Response => { logLine("warn", "request denied", { ...ridField(), route: requestRoute(req), reason }, undefined, ts); return res; };
     if (!allowedHosts.has(req.headers.get("host") ?? "")) return deny(bad("unexpected Host header", 421), "bad host");
     if (acts && !allowedOrigins.has(req.headers.get("origin") ?? "")) return deny(bad("cross-origin request refused", 403), "bad origin");
-    const c = cookieOf(req, COOKIE);
+    const c = cookieOf(req.headers.get("cookie"), COOKIE);
     if (!c || !timingSafeEqual(digestOf(c), tokenDigest)) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
     return null;
   }
