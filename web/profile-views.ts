@@ -369,7 +369,9 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
         const selected = sort === h.key;
         if (selected) h.cell.setAttribute("aria-sort", ascending ? "ascending" : "descending");
         else h.cell.removeAttribute("aria-sort");
-        h.button.textContent = h.label + (selected ? ascending ? " ↑" : " ↓" : " ↕");
+        // Glyph is decorative: keep it aria-hidden so it never leaks into the name when
+        // a rebuilt button loses aria-label between renders (WCAG 4.1.2).
+        h.button.replaceChildren(`${h.label} `, el("span", { "aria-hidden": "true" }, selected ? ascending ? "↑" : "↓" : "↕"));
         h.button.setAttribute("aria-label", `Sort by ${h.label}${selected ? ascending ? ", ascending" : ", descending" : ""}`);
       }
       reorder(fleetOrder);

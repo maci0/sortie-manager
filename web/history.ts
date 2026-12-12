@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { showDialogRestoringFocus } from "./dom.ts";
 import { COLORS } from "./viz/model.ts";
 import { SERIES } from "./series.ts";
 type Result = {
@@ -69,7 +70,7 @@ function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: num
   }
 }
 
-export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
+export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HTMLElement | null) => void {
   const dialog = make("dialog");
   const heading = make("h2", "Telemetry history");
   heading.id = "history-title";
@@ -185,8 +186,8 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
     void load();
   });
   refresh.onclick = () => void load();
-  return () => {
-    dialog.showModal();
+  return (opener?: HTMLElement | null) => {
+    showDialogRestoringFocus(dialog, opener);
     observer.observe(graph);
     void load(true);
   };

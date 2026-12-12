@@ -25,7 +25,8 @@ test("every id the page script dereferences exists in index.html (launch dialog 
   // syncLaunchCount throws when the hint is absent; openLaunch calls it before showModal.
   const open = app.slice(app.indexOf("async function openLaunch"), app.indexOf("function launchSpec"));
   expect(open).toContain("syncLaunchCount()");
-  expect(open.indexOf("syncLaunchCount()")).toBeLessThan(open.indexOf("showModal()"));
+  // showDialogRestoringFocus is the guarded showModal; the count sync must still precede it.
+  expect(open.indexOf("syncLaunchCount()")).toBeLessThan(open.indexOf("showDialogRestoringFocus(dialog)"));
 });
 
 test("attach checkbox is described by its hint only when several machines disable it", () => {
@@ -265,4 +266,26 @@ test("a11y round 5: GPU labels hidden, login viewport, no title-only state/rende
   expect(readFileSync("web/lanes.ts", "utf8")).toContain('"aria-hidden": "true"');
   expect(readFileSync("web/profile-views.ts", "utf8")).toContain('"aria-hidden": "true"');
   expect(readFileSync("web/panes.ts", "utf8")).toContain("pixels");
+});
+
+test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension, login focus, slow blink", () => {
+  const dom = readFileSync("web/dom.ts", "utf8");
+  // Every dialog opens through the guarded helpers, never a bare showModal after an await (WCAG 2.4.3).
+  expect(dom).toContain("showDialogRestoringFocus");
+  expect(dom).toContain("withRestoredFocus");
+  for (const f of ["web/artifacts.ts", "web/history.ts", "web/resources.ts", "web/provisioning.ts", "web/nomad.ts"]) {
+    expect(readFileSync(f, "utf8")).toContain("showDialogRestoringFocus");
+    expect(readFileSync(f, "utf8")).not.toContain(".showModal()");
+  }
+  expect(app).toContain("withRestoredFocus(d, () =>");
+  // Sort direction glyphs stay aria-hidden through rebuilds; they never join the name (WCAG 4.1.2).
+  expect(profileViews).toContain('el("span", { "aria-hidden": "true" }, selected ? ascending ? "↑" : "↓" : "↕")');
+  // Separator value text names its dimension, not a bare pixel count (WCAG 4.1.2).
+  expect(panes).toContain('side ? "wide" : "tall"');
+  // Sign-in Retry/link focus is visible, including forced colors (WCAG 2.4.7).
+  expect(LOGIN_PAGE).toContain("a:focus-visible, button:focus-visible");
+  expect(LOGIN_PAGE).toContain("forced-colors: active");
+  // Caution blink is slow and stops under reduced motion (WCAG 2.3.3, 2.2.2).
+  expect(css).toContain("animation: blink 3.2s");
+  expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 });

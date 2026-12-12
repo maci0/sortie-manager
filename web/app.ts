@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { el } from "./dom.ts";
+import { el, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { natural, compareCreated, dashCard, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
@@ -215,10 +215,13 @@ function ask(title: string, text: string, okLabel: string, danger = false): Prom
   ok.textContent = okLabel;
   ok.className = danger ? "danger" : "primary";
   d.returnValue = "";
-  d.showModal();
-  // Safe default first: Enter/Space must not confirm a destructive action by accident (WCAG 3.2.1).
-  (danger ? $("confirm-cancel") : ok).focus();
-  return new Promise((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
+  // Return focus after close: confirm usually opens after an await (WCAG 2.4.3).
+  return withRestoredFocus(d, () => {
+    d.showModal();
+    // Safe default first: Enter/Space must not confirm a destructive action by accident (WCAG 3.2.1).
+    (danger ? $("confirm-cancel") : ok).focus();
+    return new Promise<boolean>((resolve) => d.addEventListener("close", () => resolve(d.returnValue === "ok"), { once: true }));
+  });
 }
 
 /** One figure with its name, and a line of detail under it. */
@@ -1556,7 +1559,7 @@ function term(kind: string, extra: Record<string, string> = {}) {
   );
 }
 
-async function act(what: string) {
+async function act(what: string, opener?: HTMLElement | null) {
   const i = current();
   if (!i) return;
   // Terminals, desktops and telemetry need a live machine; shelling into a stopped one
@@ -1579,7 +1582,7 @@ async function act(what: string) {
     case "artifacts":
       try {
         const { openArtifacts } = await import("./artifacts.ts");
-        if (current()?.id === i.id) openArtifacts(i.id);
+        if (current()?.id === i.id) openArtifacts(i.id, opener);
       } catch (e) {
         if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts — ${errMessage(e)}. Press Artifacts to try again.`, "bad");
       }
@@ -1685,8 +1688,8 @@ function setupNomad(jobs: string[]) {
     try {
       const { mountNomad } = await import("./nomad.ts");
       const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(releaseSubmits, s, p), (s) => clearSubmitKey(releaseSubmits, s));
-      button.onclick = open;
-      open();
+      button.onclick = () => open(button);
+      open(button);
     } catch (e) {
       activity.toast(`Could not open Nomad — ${errMessage(e)}. Press Nomad to try again.`, "failed");
     } finally {
@@ -1790,7 +1793,7 @@ async function openLaunch() {
   syncLaunchCount();
   setStatus("launch-status", "");
   const dialog = $<HTMLDialogElement>("launch");
-  dialog.showModal();
+  showDialogRestoringFocus(dialog);
   (form.elements.namedItem("dir") as HTMLInputElement).focus();
 }
 
@@ -1908,11 +1911,11 @@ async function launchOnce(f: HTMLFormElement) {
   }
 }
 
-let showProvisioning: (() => void) | undefined;
-async function openProvisioning() {
+let showProvisioning: ((opener?: HTMLElement | null) => void) | undefined;
+async function openProvisioning(opener?: HTMLElement | null) {
   const { provisioningPanel } = await import("./provisioning.ts");
   showProvisioning ??= provisioningPanel(api, () => void refreshFleet());
-  showProvisioning();
+  showProvisioning(opener);
 }
 
 async function queueLaunch(spec: Record<string, unknown>, count: number) {
@@ -1965,13 +1968,19 @@ function applyPreset(name: string) {
 
 function savePresetAs() {
   const { parsePresets, savePreset } = launchPresets;
-  const name = $<HTMLInputElement>("preset-name").value.trim();
+  const nameEl = $<HTMLInputElement>("preset-name");
+  const name = nameEl.value.trim();
   try {
     if (!storeSet(PRESETS_KEY, JSON.stringify(savePreset(parsePresets(storeGet(PRESETS_KEY)), name, presetForm())))) throw new Error("could not save the preset: browser storage is unavailable");
   } catch (e) {
     setStatus("launch-status", `Could not save the preset — ${errMessage(e)}. Press Save preset to try again.`, "bad");
+    nameEl.setAttribute("aria-invalid", "true");
+    nameEl.setAttribute("aria-describedby", "launch-status");
+    nameEl.focus();
     return;
   }
+  nameEl.removeAttribute("aria-invalid");
+  nameEl.removeAttribute("aria-describedby");
   fillPresets(name);
   setStatus("launch-status", `Saved preset ${name}`, "good");
 }
@@ -2061,7 +2070,9 @@ async function openProfiles(keepEdit = false) {
       : [el("li", { className: "hint" }, "No scripts yet. Type a name and script, then Save.")]),
   );
   const dialog = $<HTMLDialogElement>("profiles");
-  if (!dialog.open) dialog.showModal();
+  if (!dialog.open) {
+    showDialogRestoringFocus(dialog);
+  }
   (form.elements.namedItem("name") as HTMLInputElement).focus();
 }
 
@@ -2072,11 +2083,18 @@ async function saveProfile(remove: boolean) {
   saveBtn.disabled = delBtn.disabled = true;
   $("profile-unsaved-row").hidden = true;
   const form = $<HTMLFormElement>("profiles-form");
-  const name = (form.elements.namedItem("name") as HTMLInputElement).value.trim();
+  const nameEl = form.elements.namedItem("name") as HTMLInputElement;
+  const name = nameEl.value.trim();
   const script = (form.elements.namedItem("script") as HTMLTextAreaElement).value;
   try {
     if (remove) {
-      if (!name) throw new Error("pick a saved profile on the left first");
+      if (!name) {
+        setStatus("profile-status", "pick a saved profile on the left first", "bad");
+        nameEl.setAttribute("aria-invalid", "true");
+        nameEl.setAttribute("aria-describedby", "profile-status");
+        nameEl.focus();
+        return;
+      }
       if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { saveBtn.disabled = false; delBtn.disabled = !name; return; }
       await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
       setStatus("profile-status", `Deleted ${name}`, "good");
@@ -2085,7 +2103,6 @@ async function saveProfile(remove: boolean) {
       const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ script }) });
       setStatus("profile-status", `Saved ${p.path}`, "good");
       profileLoaded = { name: p.name, script: p.script };
-      const nameEl = form.elements.namedItem("name") as HTMLInputElement;
       nameEl.removeAttribute("aria-invalid");
       nameEl.removeAttribute("aria-describedby");
     }
@@ -2145,8 +2162,8 @@ async function boot() {
           button.disabled = true;
           try {
             const open = (await import("./history.ts")).mountHistory(api);
-            button.onclick = open;
-            open();
+            button.onclick = () => open(button);
+            open(button);
           } catch (error) {
             activity.toast(`Could not open History — ${errMessage(error)}. Press History to try again.`, "failed");
           } finally { button.disabled = false; }
@@ -2177,7 +2194,7 @@ async function boot() {
   // renderFleet also draws the topology against whatever renderer is mounted.
   const graphics = mountGraphics();
   void graphics;
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act ?? ""), "action-status"));
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act ?? "", b), "action-status"));
   const filter = $<HTMLInputElement>("fleet-filter");
   filter.addEventListener("input", () => {
     fleetQuery = filter.value;
@@ -2292,14 +2309,15 @@ async function boot() {
       next.focus();
     }
   });
-  $("open-provisioning").addEventListener("click", () => void guard(openProvisioning(), "fleet-action-status"));
-  let showResources: (() => void) | undefined;
-  $("open-resources").addEventListener("click", () => void guard(import("./resources.ts").then(({ resourceOverview }) => {
+  $("open-provisioning").addEventListener("click", (e) => void guard(openProvisioning(e.currentTarget as HTMLElement), "fleet-action-status"));
+  let showResources: ((opener?: HTMLElement | null) => void) | undefined;
+  const resourcesBtn = $<HTMLButtonElement>("open-resources");
+  resourcesBtn.addEventListener("click", () => void guard(import("./resources.ts").then(({ resourceOverview }) => {
     showResources ??= resourceOverview(
       () => visibleItems().map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
       () => meta?.intervalS ?? 2,
     );
-    showResources();
+    showResources(resourcesBtn);
   }), "fleet-action-status"));
   $("open-launch").addEventListener("click", () => void guard(openLaunch(), "action-status"));
   $("launch-count").addEventListener("input", syncLaunchCount);
@@ -2374,7 +2392,7 @@ async function boot() {
     const dirEl = $<HTMLInputElement>("doctor-dir");
     if (picked?.dir && !dirEl.value) dirEl.value = picked.dir;
     const dialog = $<HTMLDialogElement>("doctor");
-    dialog.showModal();
+    showDialogRestoringFocus(dialog);
     $(
       "doctor-dir",
     ).focus();

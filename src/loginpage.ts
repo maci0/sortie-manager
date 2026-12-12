@@ -27,6 +27,9 @@ h1 { margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.04em; color: #f
 h1 span { color: #a8b3a6; font-weight: 400; }
 #signin-status { margin: 0; color: #a8b3a6; font-size: 0.8125rem; }
 ::selection { background: #333d33; color: #e8ece7; }
+/* Visible focus on the only stop a failed sign-in offers: Retry (WCAG 2.4.7). */
+a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 2px; }
+@media (forced-colors: active) { a:focus-visible, button:focus-visible { outline: 2px solid Highlight; } }
 </style>
 </head>
 <body>

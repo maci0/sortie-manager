@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { showDialogRestoringFocus } from "./dom.ts";
 const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
   <div class="map-head">
     <h2 id="provisioning-title">Provisioning queue</h2>
@@ -13,7 +14,7 @@ type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; 
 type Job = { id: string; copies: Copy[] };
 type API = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-export function provisioningPanel(api: API, changed: () => void): () => void {
+export function provisioningPanel(api: API, changed: () => void): (opener?: HTMLElement | null) => void {
   document.body.insertAdjacentHTML("beforeend", markup);
   const dialog = defined(document.querySelector<HTMLDialogElement>("#provisioning"));
   const list = defined(dialog.querySelector("ol"));
@@ -107,8 +108,8 @@ export function provisioningPanel(api: API, changed: () => void): () => void {
   });
   const onVisible = () => { if (!document.hidden && dialog.open) void refresh(); };
   document.addEventListener("visibilitychange", onVisible);
-  return () => {
-    if (!dialog.open) dialog.showModal();
+  return (opener?: HTMLElement | null) => {
+    showDialogRestoringFocus(dialog, opener);
     if (timer === undefined) timer = setInterval(() => void refresh(), 1_000);
     void refresh();
   };

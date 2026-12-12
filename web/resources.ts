@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { showDialogRestoringFocus } from "./dom.ts";
 import { formatBytes } from "./bytes.ts";
 import { natural } from "./dashboard.ts";
 
@@ -105,7 +106,7 @@ export function formatRate(value: number | null): string {
   return formatBytes(value, "/s");
 }
 
-export function resourceOverview(fleet: () => Machine[], interval: () => number): () => void {
+export function resourceOverview(fleet: () => Machine[], interval: () => number): (opener?: HTMLElement | null) => void {
   // Mounted once: a second mount would stack a duplicate dialog (and close/click
   // listeners) per call; the opener in app.ts already memoises, this guards it.
   if (!document.getElementById("resources")) document.body.insertAdjacentHTML("beforeend", markup);
@@ -206,8 +207,8 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
   defined(dialog.querySelector("[data-refresh]")).addEventListener("click", () => void scan());
   sort.addEventListener("change", render);
   ascending.addEventListener("change", render);
-  return () => {
-    dialog.showModal();
+  return (opener?: HTMLElement | null) => {
+    showDialogRestoringFocus(dialog, opener);
     void scan();
   };
 }

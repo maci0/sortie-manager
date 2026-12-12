@@ -237,7 +237,9 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
   background: var(--dim); margin-right: 0.375rem;
 }
 .lamp.running { background: var(--green); }
-.lamp.caution { background: var(--amber); animation: blink 1.6s ease-in-out infinite; }
+/* Slow blink: caution stays distinguishable without motion sensitivity (WCAG 2.3.3, 2.2.2).
+   Stopped entirely under prefers-reduced-motion, forced-colors, and potato mode. */
+.lamp.caution { background: var(--amber); animation: blink 3.2s ease-in-out infinite; }
 .lamp.failed { background: var(--red); }
 .lamp.idle { background: var(--idle); }
 @keyframes blink { 50% { opacity: 0.35; } }

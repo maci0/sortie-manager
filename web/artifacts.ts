@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { showDialogRestoringFocus } from "./dom.ts";
 const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
   <form method="dialog">
     <div class="map-head"><h2 id="artifact-title">Session artifacts</h2><button>Close</button></div>
@@ -17,7 +18,7 @@ type Artifact = { path: string; size: number };
 type List = { entries: Artifact[]; truncated: boolean };
 type Preview = { text: string; truncated: boolean };
 
-export function openArtifacts(id: string): void {
+export function openArtifacts(id: string, opener?: HTMLElement | null): void {
   if (!document.getElementById("artifacts")) document.body.insertAdjacentHTML("beforeend", markup);
   const dialog = defined(document.querySelector<HTMLDialogElement>("#artifacts"));
   if (dialog.open) return;
@@ -90,6 +91,6 @@ export function openArtifacts(id: string): void {
   show.onclick = () => { preview.textContent = ""; void load("preview"); };
   download.onclick = () => void load("download");
   dialog.addEventListener("close", () => closed.abort(), { once: true });
-  dialog.showModal();
+  showDialogRestoringFocus(dialog, opener);
   void load("list");
 }

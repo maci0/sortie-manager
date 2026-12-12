@@ -1,3 +1,5 @@
+import { showDialogRestoringFocus } from "./dom.ts";
+
 const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
   <form method="dialog">
     <h2 id="nomad-title">Nomad jobs</h2>
@@ -32,7 +34,7 @@ export function mountNomad(
   // registering or stopping the job twice. Cleared only on completion.
   submitKey: (scope: string, payload: string) => string,
   clearSubmitKey: (scope: string) => void,
-): () => void {
+): (opener?: HTMLElement | null) => void {
   document.body.insertAdjacentHTML("beforeend", markup);
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const dialog = $<HTMLDialogElement>("nomad");
@@ -156,8 +158,8 @@ export function mountNomad(
   const poll = () => { polling = true; void update(); };
   const onVisible = () => { if (!document.hidden && dialog.open) poll(); };
   dialog.addEventListener("close", stopPoll);
-  const open = () => {
-    dialog.showModal();
+  const open = (opener?: HTMLElement | null) => {
+    showDialogRestoringFocus(dialog, opener);
     void update();
     // A hidden tab's dialog cannot be read: the tick skips the fetch (update() already
     // refuses a closed dialog), and returning visible refreshes at once.
