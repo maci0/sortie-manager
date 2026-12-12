@@ -6,7 +6,6 @@ import { defined } from "../../defined.ts";
 import {
   AdditiveBlending,
   BufferGeometry,
-  CircleGeometry,
   Color,
   DoubleSide,
   Float32BufferAttribute,
@@ -16,6 +15,7 @@ import {
   MeshBasicNodeMaterial,
   NoToneMapping,
   OrthographicCamera,
+  PlaneGeometry,
   SRGBColorSpace,
   Scene,
   Vector2,
@@ -191,7 +191,10 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     }
     return m;
   };
-  const discGeometry = new CircleGeometry(1, 24);
+  // Square plates, not discs: every CSS corner in the cockpit is square (tests/viz.test.ts),
+  // so a machine dot is a plate too. PlaneGeometry(2, 2) spans uv 0..1 with (0.5, 0.5) at
+  // the centre.
+  const discGeometry = new PlaneGeometry(2, 2);
   const at = (p: Point, z = 0): [number, number, number] => [p.x, -p.y, z];
   const label = (text: string, cls: string, p: Point, cx: number, cy: number, detail = "") => {
     const el = document.createElement("div");
@@ -209,9 +212,10 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     scene.add(o);
   };
   const disc = (p: Point, radius: number, hex: string, z: number) => {
-    // DoubleSide: the y-flip camera mirrors these discs, and one-sided culling would eat them on a backend that flips winding.
+    // DoubleSide: the y-flip camera mirrors these plates, and one-sided culling would eat them on a backend that flips winding.
     const m = new Mesh(discGeometry, once(`disc ${hex}`, () => new MeshBasicNodeMaterial({ color: new Color(hex), side: DoubleSide, forceSinglePass: true })));
-    m.scale.set(radius, radius, 1);
+    // PlaneGeometry spans -1..1, so scale by radius/2 keeps this call's `radius` meaning the plate half-extent.
+    m.scale.set(radius / 2, radius / 2, 1);
     m.position.set(...at(p, z));
     scene.add(m);
   };
@@ -446,7 +450,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
   const scene = new Scene();
   const camera = new OrthographicCamera(0, 1, 1, 0, -1, 1);
   const materials = new Map<string, MeshBasicNodeMaterial>();
-  // A lone-sample disc has uv.x 0.5 across its centre, so it needs its own variant pinned to the newest-sample
+  // A lone-sample plate has uv.x 0.5 across its centre, so it needs its own variant pinned to the newest-sample
   // brightness; sharing the ribbon material would paint it half-faded.
   const traceMaterial = (hex: string, dot = false) => {
     const key = dot ? `${hex} dot` : hex;
@@ -509,12 +513,13 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
         let run: TracePoint[] = [];
         const flush = () => {
           if (run.length === 1) {
-            // One finite sample is a dot, not a vanished point: a zero-length disc at the sample reads through the trace material.
-            // Scope points keep canvas y-down like potato's; only this disc is placed in GL y-up space, so it takes p.y
-            // unnegated. Its uv.x is 0.5 at the centre (CircleGeometry), which the trace material reads as sample age:
-            // keep the dot at full brightness like potato's lone dot, instead of the half-faded older-sample end.
+            // One finite sample is a plate, not a vanished point: a zero-length ribbon at the sample reads through the trace material.
+            // Scope points keep canvas y-down like potato's; only this plate is placed in GL y-up space, so it takes p.y
+            // unnegated. Its uv.x is 0.5 at the centre (PlaneGeometry), which the trace material reads as sample age:
+            // keep the plate at full brightness like potato's lone plate, instead of the half-faded older-sample end.
             const p = defined(run[0]);
-            const g = new CircleGeometry(TRACE_WIDTH_PX / 2, 12);
+            // TRACE_WIDTH_PX wide: the ribbon's cross-width, so the lone sample reads at trace width.
+            const g = new PlaneGeometry(TRACE_WIDTH_PX, TRACE_WIDTH_PX);
             const m = new Mesh(g, traceMaterial(s.color, true));
             m.position.set(p.x, p.y, 0);
             scene.add(m);

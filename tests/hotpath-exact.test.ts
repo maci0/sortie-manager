@@ -170,10 +170,11 @@ test("ribbon and scope hot loops keep their exact forms (source pins)", () => {
   expect(gpu).not.toContain("yBase + ch *");
   expect(potato).not.toContain("invChartMax");
   expect(gpu).not.toContain("invChartMax");
-  // arc end angle is the module TAU constant, same value as the verbatim 2 * Math.PI.
-  expect(potato).toContain("const TAU = 2 * Math.PI;");
-  expect(potato.match(/0, TAU\)/g)?.length).toBe(5);
-  expect(2 * Math.PI).toBe(6.283185307179586);
+  // Square plates replaced the five ctx.arc dots: the rect half-extent form stays exact,
+  // and no arc end angle (TAU) survives in the hot path.
+  expect(potato).toContain("ctx.rect(x - half, y - half, half * 2, half * 2);");
+  expect(potato.match(/plate\(ctx,/g)?.length).toBe(5);
+  expect(potato).not.toContain("TAU");
   // wire() samples link() points with a plain loop: same `-p.y` and `i / LINK_STEPS`
   // values ribbon() received from the map form, no per-point closure call.
   expect(gpu).not.toContain(".map((p, i) => ({ x: p.x, y: -p.y, u: i / LINK_STEPS }))");

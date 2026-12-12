@@ -102,9 +102,9 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   let path = "M0 92";
   for (const [j, age] of ages.entries()) path += `H${Math.round(592 * (1 - (age - latest) / span))}V${(92 - 84 * (j + 1) / count).toFixed(2)}`;
   path += "H592";
-  // Flat plate: the step line and end dot only, no gradient fill under the curve.
-  chart.append(svg("path", { d: path, stroke: defined(SERIES[0]), "stroke-width": 2, fill: "none", "stroke-linejoin": "round" }),
-    svg("circle", { cx: 592, cy: 8, r: 5, fill: defined(SERIES[0]) }));
+  // Flat plate: the step line and end plate only, no gradient fill under the curve.
+  chart.append(svg("path", { d: path, stroke: defined(SERIES[0]), "stroke-width": 2, fill: "none", "stroke-linejoin": "miter" }),
+    svg("rect", { x: 587, y: 3, width: 10, height: 10, fill: defined(SERIES[0]) }));
   const axis = caption(label(latest + span));
   axis.style.display = "flex";
   axis.style.justifyContent = "space-between";

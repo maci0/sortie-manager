@@ -2,8 +2,12 @@ import { defined } from "../../defined.ts";
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
 import { COLORS, LAMP_COLOR, chartScale, dotRadius, routeCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
-/** Full-circle end angle for ctx.arc, hoisted out of the per-dot calls. */
-const TAU = 2 * Math.PI;
+/** Square plate path centred on (x, y) with the given half-extent: every cockpit
+ *  corner is square, so canvas marks are plates, not circles. Callers fill or stroke. */
+function plate(ctx: CanvasRenderingContext2D, x: number, y: number, half: number): void {
+  ctx.beginPath();
+  ctx.rect(x - half, y - half, half * 2, half * 2);
+}
 
 /** Capped, finite canvas scale: a non-finite or non-positive `devicePixelRatio` reads as 1, never as a bitmap size. */
 export function canvasScale(): number {
@@ -137,23 +141,20 @@ export class PotatoTopology implements TopologyView {
           ctx.globalAlpha = 1;
         }
         ctx.fillStyle = LAMP_COLOR[m.lamp];
-        ctx.beginPath();
-        ctx.arc(mp.x, mp.y, sel ? dot * 1.3 : dot, 0, TAU);
+        plate(ctx, mp.x, mp.y, sel ? dot * 1.3 : dot);
         ctx.fill();
         if (m.id === this.focused) {
           ctx.strokeStyle = COLORS.amber;
           ctx.lineWidth = 2;
           ctx.setLineDash([4, 3]);
-          ctx.beginPath();
-          ctx.arc(mp.x, mp.y, dot * 2.2 + 4, 0, TAU);
+          plate(ctx, mp.x, mp.y, dot * 2.2 + 4);
           ctx.stroke();
           ctx.setLineDash([]);
         }
         if (sel) {
           ctx.strokeStyle = COLORS.route;
           ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.arc(mp.x, mp.y, dot * 2.2, 0, TAU);
+          plate(ctx, mp.x, mp.y, dot * 2.2);
           ctx.stroke();
         }
         if (dense) continue; // Show names on hover to save grid space.
@@ -168,8 +169,7 @@ export class PotatoTopology implements TopologyView {
       ctx.lineWidth = 1.5;
       ctx.fillStyle = COLORS.night;
       ctx.strokeStyle = COLORS.cyan;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, 9, 0, TAU);
+      plate(ctx, b.x, b.y, 9);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = COLORS.cyan;
@@ -238,10 +238,10 @@ export class PotatoScope implements ScopeView {
         // y0 + ch hoisted per series: the per-sample form already evaluated left-to-right
         // as (y0 + ch) - term, so the precomputed base is the same add, done once.
         const yBase = y0 + ch;
-        const xs = warpRow(n); // one warp per sample per draw; dots and the stroke below share it
-        // A run of one finite sample draws nothing as a stroke; it still gets its dot, as the
-        // GPU scope flushes a lone run to a disc. Per run, not per array: pad() front-pads a
-        // fresh stream with nulls, so judging by the whole array length lost the first dot.
+        const xs = warpRow(n); // one warp per sample per draw; plates and the stroke below share it
+        // A run of one finite sample draws nothing as a stroke; it still gets its plate, as the
+        // GPU scope flushes a lone run to a plate. Per run, not per array: pad() front-pads a
+        // fresh stream with nulls, so judging by the whole array length lost the first plate.
         for (let j = 0; j < n; j++) {
           const v = s.values[j];
           if (v == null || !Number.isFinite(v)) continue;
@@ -250,8 +250,7 @@ export class PotatoScope implements ScopeView {
           if ((prev === null || prev === undefined || !Number.isFinite(prev)) && (next === null || next === undefined || !Number.isFinite(next))) {
             ctx.fillStyle = s.color;
             ctx.globalAlpha = 1;
-            ctx.beginPath();
-            ctx.arc(x0 + cw * defined(xs[j]), yBase - ch * (Math.min(Math.max(v, 0), scale) / scale), 2.5, 0, TAU);
+            plate(ctx, x0 + cw * defined(xs[j]), yBase - ch * (Math.min(Math.max(v, 0), scale) / scale), 2.5);
             ctx.fill();
           }
         }
@@ -259,7 +258,7 @@ export class PotatoScope implements ScopeView {
         ctx.strokeStyle = s.color;
         ctx.globalAlpha = 1;
         ctx.lineWidth = 1.5;
-        ctx.lineJoin = "round";
+        ctx.lineJoin = "miter";
         ctx.beginPath();
         let pen = false;
         // Plain index loop, not forEach: no per-sample closure call in the scope's per-sample loop.

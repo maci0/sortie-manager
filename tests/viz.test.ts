@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { SERIES } from "../web/series.ts";
 import { advancePhase, chartScale, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
 import { canvasScale } from "../web/viz/potato.ts";
 
@@ -133,6 +134,9 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   expect(css).not.toMatch(/#fff\b/);
   expect(COLORS.trace).toBe(COLORS.cyan);
   expect(COLORS.trace2).toBe(COLORS.text);
+  // trace3 is the midpoint of the trace-to-trace2 ramp (cyan #80cdff to text #e8ece7),
+  // so a third categorical series stays on the ramp instead of borrowing route orange.
+  expect(COLORS.trace3).toBe("#b4dcf3");
   expect(vars.get("--selection")).toBe(COLORS.selection.toLowerCase());
   expect(vars.get("--grid")).toBe(COLORS.grid.toLowerCase());
 });
@@ -152,6 +156,19 @@ test("cockpit corners stay square: meters take no radius, cards stay flat on the
   expect(css).toContain("padding: 0.5rem 0.75rem; background: transparent; min-width: 0;");
   expect(css).toContain("border-left: 0.25rem solid var(--route);");
   expect(css).toContain("border-left: 2px solid var(--rule);");
+  // Canvas plates are square too: no ctx.arc dot, no CircleGeometry disc, no round
+  // join softens a trace corner in either renderer or the starts trend.
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  const insights = readFileSync("web/insights.ts", "utf8");
+  expect(potato).not.toContain("ctx.arc(");
+  expect(potato).toContain("ctx.rect(x - half, y - half, half * 2, half * 2);");
+  expect(gpu).not.toContain("CircleGeometry");
+  expect(gpu).toContain("new PlaneGeometry(2, 2)");
+  expect(gpu).toContain("new PlaneGeometry(TRACE_WIDTH_PX, TRACE_WIDTH_PX)");
+  expect(potato).not.toMatch(/lineJoin = "round"/);
+  expect(insights).not.toContain('"stroke-linejoin": "round"');
+  expect(insights).toContain('svg("rect", { x: 587, y: 3, width: 10, height: 10');
 });
 
 test("scope series use the trace colours, never the state or selection colours", () => {
@@ -226,12 +243,12 @@ test("hit testing picks in CSS pixels, the unit layout() runs in, in both topolo
 test("both scope paths dot a lone finite run, not only a lone-sample series", () => {
   const potato = readFileSync("web/viz/potato.ts", "utf8");
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // GPU flushes a one-sample run to a disc wherever the gap falls.
+  // GPU flushes a one-sample run to a plate wherever the gap falls.
   expect(gpu).toContain("if (run.length === 1) {");
-  // Potato dots the same run: a fresh stream is null-padded to 30 samples, so a whole-array
-  // length check lost the first real sample's dot (and placed a sole dot at the right edge
+  // Potato plates the same run: a fresh stream is null-padded to 30 samples, so a whole-array
+  // length check lost the first real sample's plate (and placed a sole plate at the right edge
   // instead of its warped x).
-  expect(potato).toContain("ctx.arc(x0 + cw * defined(xs[j])");
+  expect(potato).toContain("plate(ctx, x0 + cw * defined(xs[j])");
   expect(potato).not.toContain("n === 1 ? s.values[0]");
 });
 
@@ -282,13 +299,13 @@ test("the GPU scope trace rises from the bottom edge, matching potato", () => {
   expect(potato).toContain("yBase - ch * (Math.min(Math.max(v, 0), chartMax) / chartMax)");
 });
 
-test("the GPU scope lone-sample dot sits on its sample and draws at full brightness", () => {
+test("the GPU scope lone-sample plate sits on its sample and draws at full brightness", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  // Scope points keep potato's canvas y-down; the ribbon already lands right at p.y, so the disc must too:
-  // negating it would mirror the dot to the opposite edge of the chart.
+  // Scope points keep potato's canvas y-down; the ribbon already lands right at p.y, so the plate must too:
+  // negating it would mirror the plate to the opposite edge of the chart.
   expect(gpu).toContain("m.position.set(p.x, p.y, 0)");
   expect(gpu).not.toContain("m.position.set(p.x, -p.y, 0)");
-  // A circle's centre uv.x is 0.5, which the ribbon material reads as half-age: the dot variant pins age to newest.
+  // A plate's centre uv.x is 0.5, which the ribbon material reads as half-age: the dot variant pins age to newest.
   expect(gpu).toContain("traceMaterial(s.color, true)");
   expect(gpu).toContain(`dot ? \`\${hex} dot\` : hex`);
   expect(gpu).toContain("const age = dot ? float(1) : uv().x;");
@@ -376,7 +393,11 @@ test("one palette carries every view: login, dashboard series and history quote 
   expect(css).toContain("background: var(--route-hover)");
   // Categorical series are derived from COLORS in one lazy-only module; no orphan hex palettes ship.
   expect(series).toContain("COLORS.trace");
-  expect(series).toContain("COLORS.route");
+  // Route orange is reserved to the selected machine and the primary key: a categorical
+  // series (history session, profile-mix slice) painted with it would read as selected.
+  expect(series).not.toContain("COLORS.route");
+  expect(SERIES).not.toContain(COLORS.route);
+  expect(SERIES.slice(0, 3)).toEqual([COLORS.trace, COLORS.trace3, COLORS.trace2]);
   expect(insights).not.toMatch(/#[0-9a-fA-F]{6}/);
   expect(history).not.toMatch(/#[0-9a-fA-F]{6}/);
   expect(insights).not.toContain("linearGradient");
