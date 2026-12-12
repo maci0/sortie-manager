@@ -51,11 +51,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ### Breaking changes
 
-- **Breaking: Nomad actions that read a job answer 200, not 202.** Before:
-  `GET /api/nomad?action=status` answered 200 but `POST /api/nomad` with
-  `status`/`allocs`/`logs` answered 202. After: every read action answers
-  200; `run` (submit) and `stop` still answer 202. Callers that required
-  exactly 202 for a read must accept 200.
+- Nomad read actions answer 200 (status and log reads); `run`/`stop` still
+  answer 202. `POST /api/nomad` never accepted a read action: `status` was
+  GET-only and `allocs`/`logs` were never actions — the only POST branch was
+  `run`/`stop` at 202 in 0.10.0, unchanged; a read sent to POST still answers
+  the 400 invalid-action refusal.
 - **Breaking: a restored history snapshot that fails its integrity check
   now refuses to start, and `--backup-history` is the supported restore
   path.** Before: opening a damaged `SORTIE_MANAGER_HISTORY` file (for
@@ -74,21 +74,32 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
   `sortie_manager_otlp_spans_total{outcome="dropped"}`. Senders must batch
   to the caps instead of relying on one oversized request being accepted
   whole.
-- **Breaking: bad history/Nomad config now stops startup, and the OTLP
-  bearer no longer reaches child environments.** Before: a malformed
-  `SORTIE_MANAGER_NOMAD` catalog or a non-absolute
-  `SORTIE_MANAGER_HISTORY` path was logged and the server served degraded;
-  `SORTIE_MANAGER_OTLP_TOKEN` stayed in the environment of spawned
-  children. After: startup aborts naming the variable; the token is
-  deleted from every `startServer` environment. Fix the named variable
-  and restart; do not expect the degraded serve.
-- **Breaking: `--help`/`--version` with trailing arguments, and a second
-  sbom positional, are usage errors.** Before: the server answered
-  help/version exit 0 ignoring trailing arguments, and `scripts/sbom.ts`
-  treated `--help` as its output path. After: exactly one flag and
-  nothing after it exits 0 on stdout; anything else is usage exit 2 on
-  stderr naming the problem. Scripts probing with trailing garbage now
-  fail loudly instead of reading as help.
+- **Breaking: a narrowly-spelled `SORTIE_MANAGER_*` variable no longer reaches
+  spawned children, and every non-terminal spawn now strips the manager
+  variables outright.** Before: 0.10.0 deleted only the exact-spelled
+  `SORTIE_MANAGER_OTLP_TOKEN` from the server process environment, so a
+  folded spelling (`sortie_manager_otlp_token`) survived in `process.env` and
+  every child inherited the bearer; non-terminal spawns ran with the whole
+  `SORTIE_MANAGER_*` set. After: `startServer` still deletes the exact
+  spelling, and every non-terminal spawn passes `childEnv` (folded spellings
+  included) so no `SORTIE_MANAGER_*` variable reaches a child; terminals pass
+  `sessionEnv` (same strip plus pinned `TERM`). This is an environment
+  contract, not a served response: nothing a page or API client reads changes,
+  but a `sortie` shim or other child that read `SORTIE_MANAGER_*` from its
+  environment now reads nothing. Fix the consumer to use argv or explicit
+  config, not the inherited environment.
+- **Breaking: `--help`/`--version` with trailing arguments are usage errors,
+  and the server now has a one-flag CLI at all.** Before: 0.10.0's server
+  parsed no CLI arguments — any argument, `--help` included, started the
+  server — and `scripts/sbom.ts` did not exist. After: exactly one flag and
+  nothing after it exits 0 on stdout (`-h`/`--help`, `-V`/`--version`);
+  trailing garbage is usage exit 2 on stderr naming the problem, and a second
+  sbom positional likewise. Scripts probing with trailing garbage now fail
+  loudly instead of starting the server.
+- Nomad catalog validation now names the offending key and refuses wrongly
+  spelled top-level keys at startup (see Fixed below for the accepted key
+  set); a catalog that loaded in 0.10.0 with an unknown key now aborts
+  startup instead of loading silently.
 
 ### Fixed
 
@@ -223,7 +234,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Log the cause behind Nomad HTTP and oversized-reply failures, invalid artifact probe replies, and a live terminal pipe read, and keep a failed Paseo status refresh and failed resource samples visible instead of falling back silently.
 
 - First-paint wire trimmed: GET API 200 replies revalidate (private/no-cache plus strong ETag, 304 on match; non-GET and errors keep no-store) so the head meta/sessions fetch preloads are reusable by the first fetch instead of discarded; the B612 700 and B612 Mono preloads (32,292 B) drop, only the 400 face preloads and the rest ride the CSS at paint with font-display swap; the telemetry chunk (3,756 B) modulepreloads low beside the entry instead of waterfalling behind entry parse and first pick; and a failed distro-mark chunk now names the missing mark beside the OS text instead of losing it silently.
-### Breaking changes
+- Provisioning launches join across keyed and unkeyed retries: an unkeyed duplicate of a keyed in-flight launch (or a keyed retry of an unkeyed one) now replays the same job instead of provisioning a second fleet, and the adopted key replays within retention; a lost response retried without the page's key no longer launches twice.
+
+### Breaking changes (continued)
 
 - **Breaking: spawn errors no longer name the configured sortie path, and
   `/api/meta` no longer carries `profilesDir`.** Before: a missing-binary
@@ -235,7 +248,6 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
   page never read it. A request id equal to the session token is likewise
   no longer echoed back as `x-request-id` or stored in the log ring: a
   fresh id is minted instead.
-- Provisioning launches join across keyed and unkeyed retries: an unkeyed duplicate of a keyed in-flight launch (or a keyed retry of an unkeyed one) now replays the same job instead of provisioning a second fleet, and the adopted key replays within retention; a lost response retried without the page's key no longer launches twice.
 - **Breaking: error log rows no longer carry a `stack` field, and a
   `sortie` timeout names only the command.** Before: `errFields` put a
   redacted `stack` (or `null`) on every error row, the `/api/logs` ring

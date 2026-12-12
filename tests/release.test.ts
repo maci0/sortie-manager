@@ -85,6 +85,31 @@ test("staged stack-field and timeout-message breaks are labelled Breaking", () =
   expect(read("src/sortie.ts")).not.toContain(joined);
 });
 
+// [Unreleased] is grouped by impact (Keep a Changelog): everything staged
+// must sit under one breaking group — a primary `### Breaking changes` and,
+// because the long Fixed block already sits between the two staged groups,
+// an explicitly continued second group — never two identically named
+// sections a scanning reader would take for one. Pin the corrected
+// Nomad/CLI claims too: POST never accepted a read action and the 0.10.0
+// server parsed no CLI arguments, so neither may read as a released-version
+// break that never happened.
+test("Unreleased groups breaks under one continued heading and Nomad/CLI claims match the code", () => {
+  const md = read("CHANGELOG.md");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  const breakingHeads = [...unreleased.matchAll(/^### Breaking changes.*$/gm)].map((m) => m[0]);
+  expect(breakingHeads).toEqual(["### Breaking changes", "### Breaking changes (continued)"]);
+  expect(unreleased).not.toContain("allocs`/`logs` answered 202");
+  expect(unreleased).not.toContain("answered help/version exit 0 ignoring trailing arguments");
+  expect(unreleased).toContain("POST /api/nomad` never accepted a read action");
+  expect(unreleased).toContain("parsed no CLI arguments");
+  // Code side: POST still accepts only run/stop, reads stay GET-only, and the
+  // log branch answers 200 while the write branch alone answers 202.
+  const server = read("src/server.ts");
+  expect(server).toContain('!(action === "status" && m === "GET"');
+  expect(server).toContain("json(done.value, 202)");
+  expect(server).toContain("json(result, 200");
+});
+
 // Redaction scope is a consumer-visible security claim restated in SECURITY.md
 // and the threat model; both drifted once (naming doctor reports, launch-copy
 // results and fromSortie successes unredacted after cleanDoctorReport/
