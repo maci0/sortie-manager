@@ -1,6 +1,11 @@
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["playwright==1.61.0"]
+# dependencies = [
+#     "playwright==1.61.0",
+#     "pyee==13.0.1",
+#     "greenlet==3.5.6",
+#     "typing-extensions==4.16.0",
+# ]
 # ///
 """Run the manager against local fixtures in headless Chromium."""
 

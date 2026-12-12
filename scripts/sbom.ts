@@ -5,10 +5,16 @@
  * so it cannot drift from the lockfile it was generated from. A
  * package reached only through devDependencies carries the
  * `development` scope (its transitives included, so scanners do not
- * treat dev-only platform binaries as required); the PEP 723
- * Playwright pin in `tests/browser/run.py` (never in `bun.lock`)
- * carries `excluded`. Aliased `@types/three` transitives record
- * their `@types/stats.js` target as a property.
+ * treat dev-only platform binaries as required); the PEP 723 pins in
+ * `tests/browser/run.py` (never in `bun.lock`) carry `excluded`. Aliased `@types/three` transitives record
+ * their `@types/stats.js` target as a property and carry the
+ * target's purl: the lock key names the aliased-away package
+ * (e.g. `fflate`), so a `pkg:npm/fflate@0.17.4` purl would invent a
+ * real tarball that was never resolved (0.17.4 is `@types/stats.js`'s
+ * version, and scanners would flag the real fflate's CVEs against a
+ * types-only download). `bomRef` stays keyed by the lock key: it is
+ * the per-component unique id, and the five aliased keys plus the
+ * real `@types/stats.js` entry must not collide on one bomRef.
  */
 import { readFileSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -159,12 +165,16 @@ for (const line of read("bun.lock").split(/\r?\n/)) {
   const at = resolved.lastIndexOf("@");
   const rName = resolved.slice(0, at);
   const lic = licenseFor(key);
+  // Aliased lock keys (`fflate` → `@types/stats.js@0.17.4`) carry the
+  // resolved target's identity in purl, never the key's: see the header
+  // note. bomRef stays keyed (unique per lock entry); sorting below is
+  // by bomRef, so aliased entries keep their key order.
   const c: Component = {
     type: "library",
     name: key,
     version: resolved.slice(at + 1),
     licenses: lic.includes(" OR ") ? [{ expression: lic }] : [{ license: { id: lic } }],
-    purl: purl(key, resolved.slice(at + 1)),
+    purl: purl(rName, resolved.slice(at + 1)),
     bomRef: purl(key, resolved.slice(at + 1)),
     hashes: [{ alg: "SHA-512", content: integrity.slice(7) }],
   };
@@ -172,22 +182,39 @@ for (const line of read("bun.lock").split(/\r?\n/)) {
   if (rName !== key) c.properties = [{ name: "aliased-to", value: rName }];
   components.push(c);
 }
-const pw = /playwright==([0-9][^"'\s\]]*)/.exec(read("tests/browser/run.py"))?.[1];
-if (pw) {
+// PEP 723 harness pins: read every `name==version` pin from the inline
+// metadata instead of hardcoding playwright, so the inventory cannot
+// silently omit a pinned transitive (pyee/greenlet/typing-extensions)
+// the day it is added. Licenses are the SPDX ids those pins ship
+// (playwright Apache-2.0; pyee MIT; greenlet MIT AND PSF-2.0 as an
+// expression; typing-extensions PSF-2.0) — a pin added here without a
+// map entry still emits (NOASSERTION) rather than vanishing, and the
+// count guard below fails if the regex stops matching the metadata.
+const pwPins = [...read("tests/browser/run.py").matchAll(/"([A-Za-z0-9._-]+)==([0-9][^"'\s\]]*)"/g)].map(
+  (m) => ({ name: m[1] ?? "", version: m[2] ?? "" }),
+);
+const pwLicenses: Record<string, string> = {
+  playwright: "Apache-2.0",
+  pyee: "MIT",
+  greenlet: "MIT AND PSF-2.0",
+  "typing-extensions": "PSF-2.0",
+};
+for (const pin of pwPins) {
+  const lic = pwLicenses[pin.name] ?? "NOASSERTION";
   components.push({
     type: "library",
-    name: "playwright",
-    version: pw,
-    licenses: [{ license: { id: "Apache-2.0" } }],
-    purl: `pkg:pypi/playwright@${pw}`,
-    bomRef: `pkg:pypi/playwright@${pw}`,
+    name: pin.name,
+    version: pin.version,
+    licenses: lic.includes(" AND ") || lic.includes(" OR ") ? [{ expression: lic }] : [{ license: { id: lic } }],
+    purl: `pkg:pypi/${pin.name}@${pin.version}`,
+    bomRef: `pkg:pypi/${pin.name}@${pin.version}`,
     scope: "excluded",
     properties: [{ name: "test-harness", value: "tests/browser/run.py (PEP 723)" }],
   });
 }
-if (components.length !== pkgLines + (pw ? 1 : 0)) {
+if (components.length !== pkgLines + pwPins.length) {
   cliWrite(2,
-    `sbom: parsed ${components.length - (pw ? 1 : 0)} of ${pkgLines} bun.lock packages (expected ${pkgLines + (pw ? 1 : 0)} with playwright); lockfile shape changed, refusing to emit a partial inventory\n`,
+    `sbom: parsed ${components.length - pwPins.length} of ${pkgLines} bun.lock packages (expected ${pkgLines + pwPins.length} with PEP 723 pins); lockfile shape changed, refusing to emit a partial inventory\n`,
   );
   process.exit(1);
 }

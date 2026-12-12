@@ -355,19 +355,38 @@ test("font license texts travel with the redistributed font copies", () => {
   expect(read("NOTICE")).toContain("OFL-B612.txt");
 });
 
-// The browser harness pin is the one dependency outside bun.lock:
-// its version must agree in run.py, NOTICE and the SBOM generator's
-// scope, or a bump in one place silently desyncs the inventory
-// consumers scan. Dependabot proposes bumps; these pins keep a
-// merged bump honest.
+// The browser harness pins are the one dependency tree outside
+// bun.lock: every version must agree in run.py, NOTICE and the SBOM
+// generator's inventory, or a bump in one place silently desyncs
+// what consumers scan. Playwright's own transitives are pinned
+// exactly too: its ranges (`pyee<14,>=13`, `greenlet<4,>=3.1.1`,
+// pyee's unbounded typing-extensions) would otherwise float to
+// unreviewed releases on each fresh resolve (pyee 16 even needs
+// Python >=3.12 against the harness's >=3.10 floor). Dependabot
+// proposes bumps; these pins keep a merged bump honest.
 test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem", () => {
   const run = read("tests/browser/run.py");
   const pin = /playwright==([^"']+)/.exec(run)?.[1] ?? "";
   expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
   expect(read("NOTICE")).toContain(`playwright ${pin}`);
   expect(read("docs/browser-e2e.md")).toContain(`playwright==${pin}`);
+  for (const spec of ["pyee==13.0.1", "greenlet==3.5.6", "typing-extensions==4.16.0"]) {
+    expect(run, spec).toContain(`"${spec}"`);
+    const [name, version] = spec.split("==") as [string, string];
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(read("NOTICE"), name).toContain(`${name} ${version}`);
+    expect(read("docs/browser-e2e.md"), spec).toContain(spec);
+  }
   const sbomGen = read("scripts/sbom.ts");
-  expect(sbomGen).toContain("playwright==");
+  // The generator reads the PEP 723 pins generically (every
+  // `name==version`), never a hardcoded playwright slice, and maps
+  // each pin's license — a pinned transitive must not vanish from
+  // the inventory scanners read.
+  expect(sbomGen).toContain("pwPins");
+  expect(sbomGen).toContain("([A-Za-z0-9._-]+)==([0-9]");
+  for (const name of ["playwright", "pyee", "greenlet", "typing-extensions"]) {
+    expect(sbomGen, name).toContain(name);
+  }
   // The SBOM generator reads package.json/bun.lock with the fatal BOM-tolerant
   // decoder every sibling JSON boundary names, never lossy utf8 with the BOM kept.
   expect(sbomGen).toContain('new TextDecoder("utf-8", { fatal: true })');
@@ -411,7 +430,7 @@ test("sbom scopes dev-reached transitives as development, production unscoped", 
   try {
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), out], { cwd: root, encoding: "utf8", timeout: 60_000 });
     const sbom = JSON.parse(readFileSync(out, "utf8")) as {
-      components: { name: string; scope?: string }[];
+      components: { name: string; scope?: string; purl: string; bomRef: string }[];
     };
     const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
     const byName = new Map(sbom.components.map((c) => [c.name, c.scope]));
@@ -426,6 +445,18 @@ test("sbom scopes dev-reached transitives as development, production unscoped", 
       expect(byName.get(name), `${name} transitive dev scope`).toBe("development");
     }
     expect(byName.get("playwright"), "playwright scope").toBe("excluded");
+    // Every PEP 723 pin is inventoried, not playwright alone: a
+    // pinned transitive missing here floats unreviewed and unscanned.
+    for (const name of ["pyee", "greenlet", "typing-extensions"]) {
+      expect(byName.get(name), `${name} scope`).toBe("excluded");
+    }
+    // Aliased lock keys carry the resolved target's purl, never the
+    // key's: `pkg:npm/fflate@0.17.4` would invent a real fflate
+    // tarball that was never downloaded (0.17.4 is stats.js's).
+    const byBomRef = new Map(sbom.components.map((c) => [c.bomRef, c.purl]));
+    for (const name of ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"]) {
+      expect(byBomRef.get(`pkg:npm/${name.replace("@", "%40")}@0.17.4`), `${name} aliased purl`).toBe("pkg:npm/%40types/stats.js@0.17.4");
+    }
   } finally {
     rmSync(out, { force: true });
   }

@@ -89,6 +89,10 @@ Development-only dependencies (never bundled or served):
 
 Browser test harness (never bundled or served):
 
-- playwright 1.61.0 — Apache-2.0. Pinned exactly in the PEP 723 inline
-  metadata at the top of `tests/browser/run.py`; `uv` resolves it into
-  its cache on first run (see `docs/browser-e2e.md`).
+- playwright 1.61.0 — Apache-2.0; pyee 13.0.1 — MIT; greenlet 3.5.6 —
+  MIT AND PSF-2.0; typing-extensions 4.16.0 — PSF-2.0. All four pinned
+  exactly in the PEP 723 inline metadata at the top of
+  `tests/browser/run.py` (playwright's own ranges would otherwise
+  float pyee/greenlet/typing-extensions to unreviewed releases);
+  `uv` resolves them into its cache on first run (see
+  `docs/browser-e2e.md`).
