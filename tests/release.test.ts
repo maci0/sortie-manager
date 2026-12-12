@@ -637,6 +637,10 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // and warns before install that page-building suites need node_modules.
   expect(make).toContain("test-one: no test file matches FILE=");
   expect(make).toContain("node_modules missing; page-building suites fail");
+  // Bare-basename FILE resolves under tests/ instead of a no-match refusal;
+  // make clean removes only generated gate artifacts, never node_modules.
+  expect(make).toContain('test -f "tests/$(FILE)"');
+  expect(make).toContain("rm -f sbom.cdx.json");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
   // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
   // Node is undeclared in README/engines, so a bun-only clean clone must not
@@ -651,6 +655,10 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC");
+  // Bare-clone bun run scripts name make install instead of Script not found.
+  expect(pkg.scripts?.typecheck).toContain("run 'make install' first");
+  expect(pkg.scripts?.check).toContain("run 'make install' first");
+  expect(pkg.scripts?.validate).toContain("run 'make install' first");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but

@@ -33,7 +33,7 @@ define check_bun_recipe
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; install bun $(PINNED_BUN) (https://bun.sh, or mise/asdf via .tool-versions)" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun check-deps check-tools install run check verify test test-one test-browser typecheck validate demo shellcheck sbom
+.PHONY: help check-bun check-deps check-tools install run check verify test test-one test-browser typecheck validate demo shellcheck sbom clean
 
 check-bun:
 	$(check_bun_recipe)
@@ -51,14 +51,15 @@ help:
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
-	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text)' \
+	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text or FILE=text.test.ts)' \
 	  'make test-browser  Chromium E2E against local fixtures (see docs/browser-e2e.md)' \
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
 	  'make verify      make check + make validate + make sbom (full pre-commit gate; mirrors CI)' \
 	  'make validate    Biome lint on TypeScript, HTML, CSS and JSON' \
 	  'make shellcheck  bash -n plus shellcheck when installed' \
-	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked)'
+	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked)' \
+	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
 
 install: check-bun
 	bun install --frozen-lockfile --registry=https://registry.npmjs.org
@@ -78,11 +79,12 @@ test: check-bun check-deps check-tools
 	NODE_ENV=test BUN_ENV=test bun test $(TEST_ARGS)
 
 test-one: check-bun
-	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text)' >&2; exit 2; }
+	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=text / FILE=text.test.ts)' >&2; exit 2; }
 	@case "$(FILE)" in */*) test -f "$(FILE)" || { echo "test-one: no such test file: $(FILE) (patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac
+	@case "$(FILE)" in *.test.ts) case "$(FILE)" in */*) ;; *) test -f "tests/$(FILE)" || { echo "test-one: no such test file: tests/$(FILE) (patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac ;; esac
 	@case "$(FILE)" in tests/browser/*|*run.py) echo "test-one: FILE=$(FILE) launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
-	@case "$(FILE)" in */*) ;; *) ls tests/*"$(FILE)"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$(FILE); a name pattern must match a tests/*.test.ts basename (e.g. FILE=text)" >&2; exit 2; } ;; esac
-	@if test ! -d node_modules/typescript; then case "$(FILE)" in tests/text.test.ts|tests/*[Tt]ext*|text) ;; *) echo "test-one: warning: node_modules missing; page-building suites fail with resolve errors until 'make install' (pure suites like tests/text.test.ts run before install)" >&2 ;; esac; fi
+	@case "$(FILE)" in */*) ;; *) test -f "tests/$(FILE)" || ls tests/*"$(FILE)"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$(FILE); a name pattern must match a tests/*.test.ts basename (e.g. FILE=text)" >&2; exit 2; } ;; esac
+	@if test ! -d node_modules/typescript; then case "$(FILE)" in tests/text.test.ts|tests/*[Tt]ext*|text|text.test.ts) ;; *) echo "test-one: warning: node_modules missing; page-building suites fail with resolve errors until 'make install' (pure suites like tests/text.test.ts run before install)" >&2 ;; esac; fi
 	NODE_ENV=test BUN_ENV=test bun test $(FILE)
 
 test-browser: check-bun check-deps
@@ -114,3 +116,12 @@ shellcheck:
 # Output is gitignored: regenerating is the point, committing it would drift.
 sbom: check-bun check-deps
 	LC_ALL=C TZ=UTC bun scripts/sbom.ts
+
+# Generated artifacts a gate run leaves behind: the untracked SBOM and the
+# browser walkthrough per-run screenshot dirs.
+# node_modules stays: removing it is a full reset (rm -rf node_modules),
+# after which make install is required - the other gates name that.
+clean:
+	rm -f sbom.cdx.json
+	@rm -rf .scratch/browser-e2e-*/
+	@echo "clean: removed sbom.cdx.json and browser-e2e dirs (node_modules stays; rm -rf node_modules for a full reset)"

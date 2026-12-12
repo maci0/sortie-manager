@@ -103,11 +103,12 @@ Install make and Bun 1.4.5, then `make install`. Tests also need `python3` and `
 make install       # bun install --frozen-lockfile
 make check         # tsc --noEmit, bun test, bun audit, bash -n and shellcheck (when installed) on the shell scripts; CI runs pinned shellcheck 0.10.0 blocking
 make verify        # make check + make validate + make sbom (everything CI runs)
-make test-one FILE=tests/text.test.ts   # one test file; FILE=text also matches by name (works before make install for pure suites; a no-match pattern names itself)
+make test-one FILE=tests/text.test.ts   # one test file; FILE=text or FILE=text.test.ts also matches by name (works before make install for pure suites; a no-match pattern names itself)
 make test          # all tests (needs make install first)
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states
 make validate      # lint application code, tests and configuration with Biome
+make clean         # remove generated sbom.cdx.json (node_modules stays)
 make help          # list every target
 ```
 
