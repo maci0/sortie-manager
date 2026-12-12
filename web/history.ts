@@ -93,6 +93,11 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
   const graph = make("canvas");
   graph.className = "history-graph";
   graph.setAttribute("aria-hidden", "true");
+  // Reserve the chart's height before the first answer lands: `.history-graph`
+  // sizes only a drawn canvas, so the summary and alerts below jumped down
+  // once points arrived. 230 px matches draw()'s fixed height.
+  graph.height = 230;
+  graph.hidden = true;
   const summary = make("ul");
   summary.setAttribute("aria-label", "Series summary in selected units");
   const events = make("ul");

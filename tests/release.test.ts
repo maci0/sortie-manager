@@ -918,13 +918,21 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
   // starts embedding the wall clock fails instead of passing on identity.
   for (const [name, byEnc] of Object.entries(pinned.assets)) {
     const identity = Buffer.from(defined(byEnc.identity).split("|")[1] ?? "", "base64");
-    expect(identity.length, name).toBeGreaterThan(1024); // above COMPRESS_MIN_BYTES, so variants must exist
-    for (const enc of ["gzip", "zstd", "br"]) {
-      const [ce, b64] = (byEnc[enc] ?? "").split("|");
-      expect(ce, `${name} ${enc}`).toBe(enc);
-      const body = Buffer.from(b64 ?? "", "base64");
-      expect(body.length, `${name} ${enc}`).toBeLessThan(identity.length);
-      if (enc === "gzip") expect([...body.subarray(4, 8)], `${name} gzip mtime`).toEqual([0, 0, 0, 0]);
+    // Above COMPRESS_MIN_BYTES (1024, src/assets.ts) variants must exist and
+    // shrink the body; at or below it assetResponse serves identity bytes for
+    // every encoding, and the byte-identical comparison above still pins them.
+    // (The document now also refs sub-1 KB shared chunks via the insights deps
+    // modulepreloads, so size alone no longer implies compressible.)
+    if (identity.length > 1024) {
+      for (const enc of ["gzip", "zstd", "br"]) {
+        const [ce, b64] = (byEnc[enc] ?? "").split("|");
+        expect(ce, `${name} ${enc}`).toBe(enc);
+        const body = Buffer.from(b64 ?? "", "base64");
+        expect(body.length, `${name} ${enc}`).toBeLessThan(identity.length);
+        if (enc === "gzip") expect([...body.subarray(4, 8)], `${name} gzip mtime`).toEqual([0, 0, 0, 0]);
+      }
+    } else {
+      for (const enc of ["gzip", "zstd", "br"]) expect(defined(byEnc[enc]).split("|")[0], `${name} ${enc}`).toBe("");
     }
     expect(defined(byEnc.identity).split("|")[0]).toBe("");
   }
@@ -958,22 +966,34 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       .replaceAll('href="./fonts/', 'href="/fonts/')
       .replaceAll('href="./b612-', 'href="/b612-');
     const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(altServed)?.[1];
-    // Mirror pageHtml's insertions: entry at high priority, the lanes chunk (the lazy
-    // import whose bytes carry the #map-view panel) beside it at low priority.
-    let lanesTag = "";
+    // Mirror pageHtml's insertions: entry at high priority; the lanes chunk (the lazy
+    // import whose bytes carry the #map-view panel) and the insights chunk (whose bytes
+    // carry the "Needs attention" card, plus every static dependency it imports from)
+    // beside it at low priority.
+    let hints = "";
     if (entryChunk) {
-      const entryB64 = altBuilt.assets[entryChunk];
-      const entryText = entryB64 ? Buffer.from(entryB64, "base64").toString("utf8") : "";
+      const textOf = (name: string): string => {
+        const b64 = altBuilt.assets[name];
+        return b64 ? Buffer.from(b64, "base64").toString("utf8") : "";
+      };
+      const entryText = textOf(entryChunk);
+      const lazyTexts = new Map<string, string>();
       for (const lazy of new Set([...entryText.matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))) {
-        const lazyB64 = altBuilt.assets[lazy];
-        if (lazyB64 && Buffer.from(lazyB64, "base64").toString("utf8").includes("#map-view")) {
-          lanesTag = `<link rel="modulepreload" href="/${lazy}" fetchpriority="low">`;
-          break;
+        if (altBuilt.assets[lazy]) lazyTexts.set(lazy, textOf(lazy));
+      }
+      const preloadLow = (name: string): string => `<link rel="modulepreload" href="/${name}" fetchpriority="low">`;
+      for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hints += preloadLow(lazy);
+      for (const [lazy, text] of lazyTexts) {
+        if (!text.includes("Needs attention")) continue;
+        hints += preloadLow(lazy);
+        for (const dep of new Set([...text.matchAll(/from"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
+          if (dep !== entryChunk && altBuilt.assets[dep] && !hints.includes(`href="/${dep}"`)) hints += preloadLow(dep);
         }
+        break;
       }
     }
     const altNormalized = entryChunk
-      ? altServed.replace(/<script type="module"[^>]*>/, `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${lanesTag}$&`)
+      ? altServed.replace(/<script type="module"[^>]*>/, `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${hints}$&`)
       : altServed;
     expect(altNormalized).toBe(pinned.html);
     // pinned.assets holds only chunks the served HTML references; buildPage

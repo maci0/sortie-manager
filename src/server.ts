@@ -742,28 +742,41 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // priority for the same fetch. Without it, discovery waits for the HTML parse to
       // reach the script tag (after CSS + font preloads). The hashed name comes from the
       // rewritten document itself, so it cannot drift from the served chunk.
-      // The lanes chunk (web/lanes.ts) modulepreloads at low priority beside it: drawTopology
-      // imports it on the first fleet paint, so without this the chunk is discovered only
-      // after the entry parses and the fleet answer lands, waterfalling the grouped-machines
-      // panel behind both (the topology canvas paints from the entry meanwhile). Low priority
-      // keeps its ~3 KB (zstd) off the entry/CSS critical path; the name is read from the
-      // built entry bytes, so it cannot drift from the served chunk.
+      // The lanes chunk (web/lanes.ts) and the insights chunk (web/insights.ts, the
+      // dashboard) modulepreload at low priority beside it: both are lazy-imported on
+      // the first fleet paint (drawTopology, renderDashboard), so without these hints
+      // each is discovered only after the entry parses and the fleet answer lands,
+      // waterfalling the grouped-machines panel and the dashboard behind both (the
+      // fleet list and topology canvas paint from the entry meanwhile). Low priority
+      // keeps them off the entry/CSS critical path; the names are read from the built
+      // entry bytes, so they cannot drift from the served chunks. The insights hint
+      // covers its static dependencies too: importing the chunk executes them, so
+      // leaving them out would reintroduce the waterfall one hop deeper.
       const entryChunk = /src="\/(chunk-[A-Za-z0-9_-]+\.js)"/.exec(pageHtmlCache)?.[1];
       if (entryChunk) {
-        // The entry lazy-imports lanes (`import("./chunk-….js")`) among many chunks, so pick
-        // it out of the built graph by the lanes panel markup it renders; a missing or
-        // renamed chunk simply skips the hint.
-        const entryText = new TextDecoder("utf-8").decode(defined(built.assets.get(entryChunk)));
-        let lanesTag = "";
+        // The entry lazy-imports both chunks (`import("./chunk-….js")`) among many, so
+        // pick them out of the built graph by the markup they render ("#map-view" for
+        // lanes, the "Needs attention" dashboard card for insights); a missing or
+        // renamed chunk simply skips its hint.
+        const decoder = new TextDecoder("utf-8");
+        const entryText = decoder.decode(defined(built.assets.get(entryChunk)));
+        const lazyTexts = new Map<string, string>();
         for (const lazy of new Set([...entryText.matchAll(/import\("\.\/(chunk-[A-Za-z0-9_-]+\.js)"\)/g)].map((m) => defined(m[1])))) {
-          if (!built.assets.has(lazy)) continue;
-          const bytes = defined(built.assets.get(lazy));
-          if (new TextDecoder("utf-8").decode(bytes).includes("#map-view")) {
-            lanesTag = `<link rel="modulepreload" href="/${lazy}" fetchpriority="low">`;
-            break;
-          }
+          const bytes = built.assets.get(lazy);
+          if (bytes) lazyTexts.set(lazy, decoder.decode(bytes));
         }
-        const tag = `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${lanesTag}`;
+        const preloadLow = (name: string): string => `<link rel="modulepreload" href="/${name}" fetchpriority="low">`;
+        let hints = "";
+        for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hints += preloadLow(lazy);
+        for (const [lazy, text] of lazyTexts) {
+          if (!text.includes("Needs attention")) continue;
+          hints += preloadLow(lazy);
+          for (const dep of new Set([...text.matchAll(/from"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
+            if (dep !== entryChunk && built.assets.has(dep) && !hints.includes(`href="/${dep}"`)) hints += preloadLow(dep);
+          }
+          break;
+        }
+        const tag = `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${hints}`;
         pageHtmlCache = pageHtmlCache.replace(/<script type="module"[^>]*>/, `${tag}$&`);
       }
       pageHtmlBytes = new TextEncoder().encode(pageHtmlCache);

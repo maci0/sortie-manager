@@ -924,7 +924,15 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
   }
   if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) return;
   if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) return;
-  const { runBulk } = await import("./bulk.ts");
+  // Import before asking would fail atomically; after the confirm, a failed chunk
+  // must still name itself, or the generic catch below reads as a fleet failure.
+  let runBulk: typeof import("./bulk.ts")["runBulk"];
+  try {
+    ({ runBulk } = await import("./bulk.ts"));
+  } catch (e) {
+    setStatus("bulk-status", `The bulk actions failed to load — ${errMessage(e)}. Reload the page and try again.`, "bad");
+    return;
+  }
   const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];
   let done = 0;
   let behind = 0;

@@ -1112,6 +1112,25 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!lanesChunk) throw new Error("document entry references no lanes chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${lanesChunk}" fetchpriority="low">`);
+  // The insights chunk (dashboard) rides beside the entry at low priority too:
+  // renderDashboard lazy-imports it on the first fleet paint, so preloading it (and
+  // its static dependencies, which importing it executes) removes that waterfall
+  // without competing with the entry/CSS critical path.
+  let insightsChunk: string | undefined;
+  for (const lazy of lazyNames) {
+    const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
+    if (body.includes("Needs attention")) {
+      insightsChunk = lazy;
+      break;
+    }
+  }
+  if (!insightsChunk) throw new Error("document entry references no insights chunk");
+  expect(html).toContain(`<link rel="modulepreload" href="/${insightsChunk}" fetchpriority="low">`);
+  const insightsBytes = new Uint8Array(await (await fetch(`${base}/${insightsChunk}`, { headers: authed })).arrayBuffer());
+  for (const dep of new Set([...dec.decode(insightsBytes).matchAll(/from"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
+    if (dep === entry) continue;
+    expect(html).toContain(`<link rel="modulepreload" href="/${dep}" fetchpriority="low">`);
+  }
   expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="low">');
   // The first fleet poll preloads beside meta, so the list need not wait for the entry
   // chunk to parse before its request starts; boot reuses it as a bodyless GET.
@@ -1119,10 +1138,11 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
   const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => defined(m[1]));
   expect(preloadFonts.length).toBe(3);
-  // Only the above-fold 400 face preloads at default (high) priority: the 700 and mono
+  // Only the above-fold 400 face preloads at high priority (stated explicitly, so
+  // the split survives UA changes to the font-preload default): the 700 and mono
   // faces are headings/numbers, so they preload low and cannot crowd out the entry on a
   // slow link. Pins the fetchpriority split in web/index.html.
-  expect(html).toContain('<link rel="preload" href="/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>');
+  expect(html).toContain('<link rel="preload" href="/fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">');
   expect(html).toContain('<link rel="preload" href="/fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">');
   expect(html).toContain('<link rel="preload" href="/fonts/b612-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">');
   for (const f of preloadFonts) {
