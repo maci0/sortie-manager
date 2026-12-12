@@ -313,3 +313,23 @@ test("lanes duplicate labels fold to NFC: NFD and NFC spellings of one label bot
   expect(lanes).toContain('duplicates.has(m.label.normalize("NFC"))');
   expect(lanes).not.toContain("labels.has(m.label)");
 });
+
+test("an attach launch whose terminal chunk fails to load says so on the fleet page, not inside the closed dialog", () => {
+  const start = app.indexOf(": terminal import failed");
+  expect(start).toBeGreaterThan(0);
+  const block = app.slice(start, app.indexOf("const payload", start));
+  // Submit closes the launch dialog before the terminal chunk loads, so writing
+  // `launch-status` (inside that dialog) read as silence: name it on the fleet page.
+  expect(block).toContain('activity.toast("Could not launch — the terminal failed to load, so nothing was started. Reload the page, then Launch again."');
+  expect(block).toContain('setStatus("fleet-action-status", "Could not launch — the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");');
+  expect(block).not.toContain('setStatus("launch-status"');
+});
+
+test("preset import/delete and the failed status probe name the recovery, not a bare cause", () => {
+  expect(app).toContain('setStatus("launch-status", "Could not import presets — that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");');
+  expect(app).toContain('setStatus("launch-status", "Could not import presets — browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
+  expect(app).toContain('"Could not delete the preset — browser storage is unavailable. The preset is still listed; allow this site to store data, then press Delete preset again."');
+  expect(app).not.toContain('"could not import presets:');
+  expect(app).not.toContain('"could not delete the preset:');
+  expect(app).toContain(["status check failed: $", "{status.machine_error}", ". The fleet state above is still listed; reload the page to re-check."].join(""));
+});

@@ -814,7 +814,7 @@ function wallCard(): HTMLElement {
         stop = loaded;
       });
     }
-    if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list."));
+    if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list. Start a machine, then press Show desktops again."));
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; select or filter machines`));
     toggle.textContent = "Hide desktops";
     toggle.disabled = false;
@@ -1152,7 +1152,7 @@ function renderFacts(status?: Status) {
     ["Session ID", i.id],
     ["Labels", i.labels?.join(", ") || na],
     ["Checkout", i.dir ?? na],
-    ["Machine", status?.machine_error ? `${i.machine}: ${status.machine_error}` : i.machine],
+    ["Machine", status?.machine_error ? `${i.machine} — status check failed: ${status.machine_error}. The fleet state above is still listed; reload the page to re-check.` : i.machine],
     ["Run", status?.run ?? "asking"],
     ["Started", `${localTime(i.created)} (${age(i.created)})`],
     ["Versions", `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`],
@@ -1578,7 +1578,7 @@ async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boole
     return showDesktop(target, id, thumbnail);
   } catch (e) {
     console.warn("sortie-manager: desktop import failed", e);
-    target.replaceChildren(el("p", { className: "hint" }, "The desktop import failed. Reload the page to try again."));
+    target.replaceChildren(el("p", { className: "hint" }, "Could not load the desktop view — nothing connected. Reload the page, then press Desktop again."));
     return () => {};
   }
 }
@@ -1591,7 +1591,7 @@ function term(kind: string, extra: Record<string, string> = {}) {
   return dock().then(
     (d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra }),
     () => {
-      setStatus("action-status", "The terminal import failed. Reload the page to try again.", "bad");
+      setStatus("action-status", "Could not open the terminal — it failed to load, so nothing ran. Reload the page, then press the terminal button again.", "bad");
       return null;
     },
   );
@@ -1926,7 +1926,10 @@ async function launchOnce(f: HTMLFormElement) {
     return null;
   });
   if (!termDock) {
-    setStatus("launch-status", "The terminal import failed. Reload the page to try again.", "bad");
+    // The launch dialog is closed by submit, so `launch-status` inside it reads as
+    // silence: the fleet-page line (and its toast) is the one the user is looking at.
+    activity.toast("Could not launch — the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "failed");
+    setStatus("fleet-action-status", "Could not launch — the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");
     return;
   }
   // One key per submit, held across retries (see `submitKey`): a reconnected or
@@ -2036,7 +2039,7 @@ async function deleteChosenPreset() {
   const name = $<HTMLSelectElement>("launch-preset").value;
   if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes.", "Delete", true))) return;
   if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(parsePresets(storeGet(PRESETS_KEY)), name)))) {
-    setStatus("launch-status", "could not delete the preset: browser storage is unavailable", "bad");
+    setStatus("launch-status", "Could not delete the preset — browser storage is unavailable. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
     return;
   }
   fillPresets("");
@@ -2067,8 +2070,12 @@ async function importPresets(file: File) {
   } catch {
     merged = null;
   }
-  if (!merged || !storeSet(PRESETS_KEY, JSON.stringify(merged))) {
-    setStatus("launch-status", "could not import presets: invalid backup file or browser storage is unavailable", "bad");
+  if (!merged) {
+    setStatus("launch-status", "Could not import presets — that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");
+    return;
+  }
+  if (!storeSet(PRESETS_KEY, JSON.stringify(merged))) {
+    setStatus("launch-status", "Could not import presets — browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");
     return;
   }
   fillPresets("");
@@ -2580,7 +2587,7 @@ async function guard(p: Promise<unknown>, statusId?: string) {
       announceDoctor.textContent = errMessage(e);
       $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, errMessage(e)));
     }
-    else if (statusId) setStatus(statusId, `Could not complete the action — ${errMessage(e)}. Try again.`, "bad");
+    else if (statusId) setStatus(statusId, `Could not complete the action — ${errMessage(e)}. Check the connection, then try again.`, "bad");
   }
 }
 
