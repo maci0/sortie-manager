@@ -66,7 +66,7 @@ export function mountNomad(
     const request = ++logRequest;
     const [allocation, name] = task.value.split("/");
     if (!allocation || !name) return;
-    logText.textContent = "Loading…";
+    logText.textContent = "Reading allocation log…";
     const query = new URLSearchParams({ job: select.value, allocation, task: name, stream: stream.value });
     try {
       const r = await api<{ text: string; truncated: boolean }>(`nomad?${query}`);
@@ -83,7 +83,7 @@ export function mountNomad(
     // read as silence, and a second submit stacked a second confirm over the first.
     busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
     // Only a user-initiated load announces progress: this also runs on the 5s poll, and
-    // writing "Loading…"/"" into the role=status region twice per poll would flood a
+    // writing "Loading Nomad jobs…"/"" into the role=status region twice per poll would flood a
     // screen reader reading allocations (WCAG 4.1.3). Polls stay silent; real changes
     // are written below only when the snapshot actually differs.
     if (!action && !polling) status.textContent = "Loading Nomad jobs…";

@@ -69,7 +69,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     if (!id) return;
     const version = ++timelineVersion;
     const current = () => timeline.open && selected() === id && version === timelineVersion;
-    timelineStatus.textContent = "Loading…";
+    timelineStatus.textContent = "Reading job timeline…";
     timelineResults.replaceChildren();
     try {
       const { items } = await api<{ items: TimelineEvent[] }>(`sessions/${id}/timeline`);

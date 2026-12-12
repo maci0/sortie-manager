@@ -361,6 +361,13 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   expect(login).toContain('content="#0c100d"');
   expect(term).toContain("background: COLORS.night");
   expect(term).toContain("cursor: COLORS.route");
+  // Sign-in carries the wordmark favicon too, not the browser default: one mark everywhere.
+  expect(login).toContain("%23ff8a3d");
+  // Every ANSI slot is a plate paint: no xterm stock colour leaks into remote output.
+  for (const slot of ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"]) {
+    expect(term).toContain(`${slot}: COLORS.`);
+  }
+  expect(term).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   // No generated-look cluster crept back in: no gradient/glass/shadow/hover shell.
   expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter/i);
   expect(css).not.toMatch(/:hover[^{]*\{[^}]*scale\(/i);

@@ -33,16 +33,30 @@ export function openTerminalLink(uri: string): boolean {
   return true;
 }
 
+// Every ANSI slot is a cockpit-plate paint: xterm's stock VOODOO defaults would
+// leak a second (framework) palette into remote output. Bright slots reuse
+// their normal slots; brightBlack takes the idle step.
 const THEME = {
   background: COLORS.night,
   foreground: COLORS.text,
   cursor: COLORS.route,
   selectionBackground: COLORS.selection,
-  cyan: COLORS.cyan,
-  magenta: COLORS.route, // terminal ANSI 13 slot; the paint is the signal-orange route
-  yellow: COLORS.amber,
+  black: COLORS.night,
   red: COLORS.red,
   green: COLORS.green,
+  yellow: COLORS.amber,
+  blue: COLORS.cyan,
+  magenta: COLORS.route, // terminal ANSI 13 slot; the paint is the signal-orange route
+  cyan: COLORS.cyan,
+  white: COLORS.text,
+  brightBlack: COLORS.idle,
+  brightRed: COLORS.red,
+  brightGreen: COLORS.green,
+  brightYellow: COLORS.amber,
+  brightBlue: COLORS.cyan,
+  brightMagenta: COLORS.route,
+  brightCyan: COLORS.cyan,
+  brightWhite: COLORS.text,
 };
 
 /** `shown` runs when the tab comes to the front; `dispose` ends its connection. */

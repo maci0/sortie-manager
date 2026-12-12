@@ -52,7 +52,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
     if (mode !== "list" && !path) return;
     busy = true;
     controls();
-    status.textContent = "Loading…";
+    status.textContent = "Reading artifacts…";
     try {
       const res = await request(mode, mode === "list" ? undefined : path);
       if (mode === "list") {

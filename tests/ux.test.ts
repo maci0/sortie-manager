@@ -159,6 +159,8 @@ test("provisioning names its loading state and never shows a bare Error:", () =>
   expect(prov).toContain("Could not cancel queued copies —");
   expect(prov).not.toContain("status.textContent = String(error)");
   expect(prov).toContain("No provisioning jobs. Launch machines to fill the queue.");
+  // No bare stock "Loading…" left in any status region: each names what it reads.
+  for (const src of [artifacts, ops, nomad]) expect(src).not.toContain('"Loading…"');
 });
 
 test("a stopped Paseo machine names why the forward is unavailable", () => {
