@@ -1,4 +1,6 @@
 import { defined } from "../defined.ts";
+import { COLORS } from "./viz/model.ts";
+import { SERIES } from "./series.ts";
 type Result = {
   sessions: { id: string }[];
   workloads: { name: string }[];
@@ -15,8 +17,7 @@ const hostMetrics = {
   gpuMemory: "GPU memory used %", gpuTemperature: "Hottest GPU °C",
 };
 const workloadMetrics = { workloadCpu: "Process-group CPU % of one core", workloadMemory: "Process-group RSS % of RAM" };
-// Series hues from the cockpit palette (web/viz/model.ts COLORS) plus their neighbours, not a second rainbow.
-const colors = ["#80cdff", "#b8a6ff", "#55deb1", "#f8c46a", "#e8ece7", "#ff898d", "#d1c5ff", "#faaa74"];
+// Series colours come from web/series.ts (SERIES, derived from COLORS).
 
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -44,10 +45,10 @@ function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: num
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   ctx.scale(scale, scale);
-  ctx.strokeStyle = "#7d9cc0";
+  ctx.strokeStyle = COLORS.rule;
   ctx.strokeRect(1, 1, width - 2, height - 2);
   for (const [index, id] of ids.entries()) {
-    ctx.fillStyle = ctx.strokeStyle = defined(colors[index]);
+    ctx.fillStyle = ctx.strokeStyle = defined(SERIES[index]);
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     let last = -2;
@@ -150,7 +151,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
       paint();
       for (const [index, row] of [...summary.children].entries()) {
         const key = make("span", "■ ");
-        key.style.color = defined(colors[index]);
+        key.style.color = defined(SERIES[index]);
         key.setAttribute("aria-hidden", "true");
         row.prepend(key);
       }

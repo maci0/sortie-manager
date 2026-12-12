@@ -26,6 +26,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Never echo the session token as a request id, expose the profiles directory in `/api/meta`, or name the configured sortie path in page-visible spawn errors.
 - Complete the bare spawn-error rule for `sshProbe`: probe and gauntlet per-machine tails no longer name the configured sortie path or spawn exception (detail stays in operator logs); reconcile the threat model with capability-probed remote tools and hashed font variants.
 - Probe remote tools by capability so BusyBox/musl images without `readlink`, `timeout` or a `python3` name still serve Paseo status, artifact browsing and desktop fallback.
+- One palette everywhere: the sign-in page now quotes the app's cockpit tokens (night plate, panel, magenta route, selection) instead of its own pink/blue set, and the dashboard ring, session timeline and telemetry-history series derive from the shared `COLORS` palette in `web/series.ts` instead of two orphan hex lists; the timeline drops its gradient fill for a flat trace, and B612 leads the UI font stack with `system-ui` only as the pre-webfont fallback.
 
 ### Breaking changes
 

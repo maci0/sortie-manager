@@ -14,6 +14,7 @@
   --red: #ff898d;
   --green: #55deb1;
   --idle: #9db0a0;
+  /* B612 first: the pinned cockpit face, system-ui only where the webfont has not landed. */
   --ui: "B612", system-ui, sans-serif;
   --num: "B612 Mono", ui-monospace, monospace;
   --step--2: 0.6875rem;

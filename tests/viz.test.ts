@@ -244,3 +244,25 @@ test("terminal WebGL context loss is logged, not a silent freeze", () => {
   expect(term).toContain("terminal WebGL context lost, using the DOM renderer");
   expect(term).toContain("webgl.dispose()");
 });
+
+test("one palette carries every view: login, dashboard series and history quote the cockpit tokens, no second palette or gradient fill", () => {
+  const login = readFileSync("src/loginpage.ts", "utf8");
+  const insights = readFileSync("web/insights.ts", "utf8");
+  const history = readFileSync("web/history.ts", "utf8");
+  const series = readFileSync("web/series.ts", "utf8");
+  const css = readFileSync("web/style.css", "utf8");
+  // Login carries the app tokens verbatim (night plate, panel, hair rule, magenta route, selection).
+  for (const hex of [COLORS.night, "#141e2c", "#2c394b", COLORS.magenta, COLORS.selection, COLORS.text, COLORS.dim]) {
+    expect(login.toLowerCase()).toContain(hex.toLowerCase());
+  }
+  expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf/i);
+  // Categorical series are derived from COLORS in one lazy-only module; no orphan hex palettes ship.
+  expect(series).toContain("COLORS.trace");
+  expect(series).toContain("COLORS.magenta");
+  expect(insights).not.toMatch(/#[0-9a-fA-F]{6}/);
+  expect(history).not.toMatch(/#[0-9a-fA-F]{6}/);
+  expect(insights).not.toContain("linearGradient");
+  expect(insights).not.toContain("starts-fill");
+  // B612 is the primary UI face; system-ui is only the pre-webfont fallback.
+  expect(css).toContain('--ui: "B612", system-ui, sans-serif;');
+});

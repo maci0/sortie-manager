@@ -4,12 +4,12 @@ export { stopSampling } from "./profile-views.ts";
 import { profilePanel, type Sampling } from "./profile-views.ts";
 import type { Item, Run } from "./app.ts";
 import { lampOf, LAMP_COLOR } from "./viz/model.ts";
+import { SERIES } from "./series.ts";
 import { el, svg } from "./dom.ts";
 import { breakdown, head, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
 import { parseInstantMs } from "./time.ts";
 
 type Session = { machine: string; created: string; profile: string };
-const colors = ["#ae9aff", "#61d6fa", "#57dfb2", "#f8c46a", "#ff898d", "#9cabc1"] as const;
 
 export function sessionAges(items: Session[], now: number): number[] {
   const ages: number[] = [];
@@ -68,17 +68,14 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   const detail = caption(`Median age ${duration(median)} · ${count} starts${count === items.length ? "" : ` · ${items.length - count} undated`}`);
   const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img",
     "aria-label": `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}.` });
-  const gradient = svg("linearGradient", { id: "starts-fill", x2: 0, y2: 1 });
-  gradient.append(svg("stop", { "stop-color": colors[0], "stop-opacity": 0.5 }), svg("stop", { offset: 1, "stop-color": colors[0], "stop-opacity": 0.02 }));
-  chart.append(gradient);
   for (const y of [8, 36, 64, 92]) chart.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-dasharray": "4 4" }));
   // Cumulative starts for sessions still listed, never a reconstruction of historical fleet size.
   let path = "M0 92";
   for (const [j, age] of ages.entries()) path += `H${Math.round(592 * (1 - (age - latest) / span))}V${(92 - 84 * (j + 1) / count).toFixed(2)}`;
   path += "H592";
-  chart.append(svg("path", { d: `${path}V92H0Z`, fill: "url(#starts-fill)" }),
-    svg("path", { d: path, stroke: colors[0], "stroke-width": 2, fill: "none", "stroke-linejoin": "round" }),
-    svg("circle", { cx: 592, cy: 8, r: 5, fill: colors[0] }));
+  // Flat plate: the step line and end dot only, no gradient fill under the curve.
+  chart.append(svg("path", { d: path, stroke: defined(SERIES[0]), "stroke-width": 2, fill: "none", "stroke-linejoin": "round" }),
+    svg("circle", { cx: 592, cy: 8, r: 5, fill: defined(SERIES[0]) }));
   const axis = caption(label(latest + span));
   axis.style.display = "flex";
   axis.style.justifyContent = "space-between";
@@ -119,7 +116,7 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
   let start = 0;
   segments.forEach((total, index) => {
     const share = 100 * total / items.length;
-    const color = view && index < 5 ? LAMP_COLOR[lampOf(defined(groups[index]).key)] : defined(colors[index]);
+    const color = view && index < 5 ? LAMP_COLOR[lampOf(defined(groups[index]).key)] : defined(SERIES[index]);
     const arc = svg("circle", { cx: 60, cy: 60, r: 49, fill: "none", stroke: color, "stroke-width": 13,
       pathLength: 100, "stroke-dasharray": `${share - Math.min(share / 8, segments.length > 1 ? 1 : 0)} 100`,
       "stroke-dashoffset": -start, transform: "rotate(-90 60 60)" });
@@ -127,7 +124,7 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
     ring.append(arc);
   });
   groups.forEach(({ key, total }, index) => {
-    const color = view && index < 5 ? LAMP_COLOR[lampOf(key)] : defined(colors[Math.min(5, index)]);
+    const color = view && index < 5 ? LAMP_COLOR[lampOf(key)] : defined(SERIES[Math.min(5, index)]);
     const button = document.createElement("button");
     button.className = "dash-row";
     const name = document.createElement("span");
