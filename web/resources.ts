@@ -106,7 +106,9 @@ export function formatRate(value: number | null): string {
 }
 
 export function resourceOverview(fleet: () => Machine[], interval: () => number): () => void {
-  document.body.insertAdjacentHTML("beforeend", markup);
+  // Mounted once: a second mount would stack a duplicate dialog (and close/click
+  // listeners) per call; the opener in app.ts already memoises, this guards it.
+  if (!document.getElementById("resources")) document.body.insertAdjacentHTML("beforeend", markup);
   const dialog = defined(document.querySelector<HTMLDialogElement>("#resources"));
   dialog.style.width = "min(86rem, 96vw)";
   const region = defined(dialog.querySelector<HTMLElement>("[role=region]"));

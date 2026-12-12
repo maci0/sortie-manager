@@ -24,6 +24,11 @@ type TimelineEvent = { time: string; action: string; exit_code: number | null };
 export function mountOperations(api: Api, selected: () => string | null, localTime: (iso: string) => string): void {
   const logs = defined(document.querySelector<HTMLDetailsElement>("#log-search"));
   const timeline = defined(document.querySelector<HTMLDetailsElement>("#job-timeline"));
+  // Mounted once: re-opening a panel must not stack duplicate forms and listeners
+  // (the app removes its own toggle listener before calling here; a retry after
+  // a failed dynamic import re-calls this mount, and a second mount into live
+  // markup would leave duplicate forms plus listeners per reopen).
+  if (document.getElementById("log-search-form")) return;
   logs.insertAdjacentHTML("beforeend", logMarkup);
   timeline.insertAdjacentHTML("beforeend", timelineMarkup);
   const form = defined(document.querySelector<HTMLFormElement>("#log-search-form"));
