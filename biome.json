@@ -134,6 +134,7 @@
         "useUnifiedTypeSignatures": "warn",
         "useVarsOnTop": "warn",
         "noNonNullAssertion": "warn",
+        "useTestHooksInOrder": "warn",
         "useArrayLiterals": "warn",
         "useConst": "warn",
         "useExponentiationOperator": "warn",
@@ -163,6 +164,9 @@
         "useGuardForIn": "warn",
         "useStaticResponseMethods": "warn",
         "useStrictMode": "warn",
+        "noNestedPromises": "warn",
+        "noParametersOnlyUsedInRecursion": "warn",
+        "noIdenticalTestTitle": "warn",
         "noAssignInExpressions": "error",
         "noAsyncPromiseExecutor": "error",
         "noDebugger": "error",
@@ -216,7 +220,21 @@
         "noBiomeFirstException": "error",
         "noMisrefactoredShorthandAssign": "error",
         "noShorthandPropertyOverrides": "error",
-        "noUnsafeDeclarationMerging": "error"
+        "noUnsafeDeclarationMerging": "error",
+        "noDuplicateTestHooks": "error",
+        "noExportsInTest": "error"
+      },
+      "nursery": {
+        "noBufferConstructor": "warn",
+        "noDuplicateIfBranches": "warn",
+        "noDynamicRequire": "warn",
+        "noExtendNative": "warn",
+        "noMissingThrow": "warn",
+        "noNewRequire": "warn",
+        "noSelfImport": "error",
+        "noUnsafeSqliteInterpolation": "error",
+        "noUselessAwait": "warn",
+        "noUselessBind": "warn"
       },
       "a11y": {
         "noNoninteractiveElementInteractions": "warn"

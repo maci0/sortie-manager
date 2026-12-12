@@ -661,6 +661,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useSelfClosingElements: "warn",
       useSpreadOverApply: "warn",
       useSymbolDescription: "warn",
+      useTestHooksInOrder: "warn",
       useArrayLiterals: "warn",
       useConst: "warn",
       useExponentiationOperator: "warn",
@@ -697,12 +698,15 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noGlobalIsFinite: "error",
       noGlobalIsNan: "error",
       noImplicitAnyLet: "error",
+      noIdenticalTestTitle: "warn",
       noIrregularWhitespace: "error",
       noLabelVar: "error",
       noMisleadingCharacterClass: "error",
       noMisrefactoredShorthandAssign: "error",
+      noNestedPromises: "warn",
       noNonNullAssertedOptionalChain: "error",
       noOctalEscape: "error",
+      noParametersOnlyUsedInRecursion: "warn",
       noPrototypeBuiltins: "error",
       noRedeclare: "error",
       noShorthandPropertyOverrides: "error",
@@ -720,7 +724,9 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noDuplicateDependencies: "warn",
       noDuplicateObjectKeys: "error",
       noDuplicateSelectors: "warn",
+      noDuplicateTestHooks: "error",
       noEmptyBlock: "warn",
+      noExportsInTest: "error",
       noEmptyObjectKeys: "warn",
       noEmptySource: "warn",
       noExplicitAny: "error",
@@ -748,6 +754,18 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useNumberToFixedDigitsArgument: "error",
       useStaticResponseMethods: "warn",
       useStrictMode: "warn",
+    },
+    nursery: {
+      noBufferConstructor: "warn",
+      noDuplicateIfBranches: "warn",
+      noDynamicRequire: "warn",
+      noExtendNative: "warn",
+      noMissingThrow: "warn",
+      noNewRequire: "warn",
+      noSelfImport: "error",
+      noUnsafeSqliteInterpolation: "error",
+      noUselessAwait: "warn",
+      noUselessBind: "warn",
     },
     a11y: {
       noNoninteractiveElementInteractions: "warn",
@@ -1393,7 +1411,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
 // useDefineForClassFields to prevent silent regressions like non-strict JS emit or catch
 // variables widening to any. Pin isolatedDeclarations with declaration and noErrorTruncation
 // to catch implicit export types and truncated errors. Exclude
-// noPropertyAccessFromIndexSignature (254 errors, mostly index-signature env/fixture reads).
+// noPropertyAccessFromIndexSignature (451 errors, mostly index-signature env/fixture reads).
 // Check only skipLibCheck presence here. It must stay on because lib.dom and @webgpu/types
 // duplicate GPU declarations (AGENTS.md). Leave emit-only and non-strict flags unpinned
 // (declarationMap, emitBOM, preserveConstEnums, …).
@@ -1428,6 +1446,9 @@ test("tsconfig holds the strict flags the tree passes", () => {
   expect(opts.allowUnusedLabels, "compilerOptions.allowUnusedLabels").toBe(false);
   expect(opts.skipLibCheck, "compilerOptions.skipLibCheck stays present (GPU lib conflict)").toBe(true);
   expect(opts.noPropertyAccessFromIndexSignature).not.toBe(true);
+  // `scripts/sbom.ts` is a shipped entry point (`make sbom`): typecheck it
+  // under the same strict flags instead of leaving it unchecked.
+  expect((tsconfig as { include?: unknown }).include, "tsconfig include covers scripts").toEqual(["src", "web", "tests", "scripts"]);
 });
 
 test("git attributes pin LF everywhere", () => { const g = read(".git" + "attributes"); expect(g).toContain("text=auto eol=lf"); });
