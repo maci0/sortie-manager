@@ -14,6 +14,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Cancel a truncated Nomad reply's unread tail and stop desktop/telemetry stderr readers with their streams, so neither pins a socket or pipe past its owner.
 - Check TypeScript, tests and JSON with Biome. Validate required values at runtime and preserve gaps in chart data.
 - Biome now also enforces undeclared-dependency, import-extension, import-cycle, skipped-test, `var`, namespace-import, re-export-all and iframe-sandbox rules the tree passes, pinned in `tests/release.test.ts`.
+- Bound `sortie -o json` nesting at parse time and fuzz the JSON tree cleaners plus OTLP, Paseo, timeline and query parsers, so a deeply nested backend answer cannot fail the request path.
 - Terminal and launch-copy builders now enforce their own session-id, command and copy-count rules for every caller, not only the HTTP entry points.
 - [Internal] Harden the CI gate wiring: full-history checkout so the changelog/tag tests run in CI instead of silently skipping, per-ref concurrency that never cancels a release-tag run, fail-closed shellcheck platform pairing (OS+arch) instead of an arch-blind chained expression, arch-scoped Bun cache keys, and a `make test-browser` uv check plus a named-path `CHROMIUM` failure.
 - Name page-build chunks from content independent of Bun output order.

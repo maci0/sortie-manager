@@ -26,7 +26,7 @@ import { timelineItems } from "./timeline.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
-import { cleanDoctorReport, cleanLaunchResult, parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
+import { cleanDoctorReport, cleanLaunchResult, jsonDepth, MAX_JSON_DEPTH, parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { PaseoTunnels, parsePaseoAgents, parsePaseoProbe, paseoProbe, validPort } from "./paseo.ts";
@@ -1027,7 +1027,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (r.ok) return json(redactDeep(cleanDoctorReport(r.data)));
       if (r.exitCode === 1 && r.kind === "error" && r.stdout) {
         try {
-          return json(redactDeep(cleanDoctorReport(JSON.parse(r.stdout) as unknown)));
+          const report: unknown = JSON.parse(r.stdout);
+          // Same stringification ceiling `sortieJSON` refuses on the success path:
+          // a report nested past it would only fail `Response.json` as a 500.
+          if (jsonDepth(report) > MAX_JSON_DEPTH) throw new Error(`doctor report nested past ${MAX_JSON_DEPTH} levels`);
+          return json(redactDeep(cleanDoctorReport(report)));
         } catch (e) {
           // No report on stdout: fall through to the error envelope, naming why
           // the printed report was unusable instead of discarding it silently.

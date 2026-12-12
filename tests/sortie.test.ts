@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanDoctorReport, cleanLoneSurrogates, parseSortieError, sortieJSON } from "../src/sortie.ts";
+import { cleanDoctorReport, cleanLoneSurrogates, MAX_JSON_DEPTH, parseSortieError, sortieJSON } from "../src/sortie.ts";
 import { Registry } from "../src/registry.ts";
 import { enterRequest, runInRequest } from "../src/requestctx.ts";
 import { SESSION_ID } from "../src/session.ts";
@@ -112,6 +112,13 @@ test("the JSON tree walks keep a __proto__ key as data instead of setting the pr
   expect(Object.keys(doctor)).toEqual(["__proto__"]);
   expect(doctor[protoKey]).toBe("--token [redacted]");
   expect(JSON.stringify(doctor)).toBe('{"__proto__":"--token [redacted]"}');
+});
+
+test("sortieJSON refuses a document nested past MAX_JSON_DEPTH as a protocol error, at the ceiling it serves", async () => {
+  const at = fakeSortie("deep-at", `python3 -c "import sys; d=${MAX_JSON_DEPTH}; sys.stdout.write(chr(91)*d + chr(34)+'x'+chr(34) + chr(93)*d)"`);
+  const past = fakeSortie("deep-past", `python3 -c "import sys; d=${MAX_JSON_DEPTH + 1}; sys.stdout.write(chr(91)*d + chr(34)+'x'+chr(34) + chr(93)*d)"`);
+  expect((await sortieJSON(cfgFor(at), ["ls"])).ok).toBe(true);
+  expect(await sortieJSON(cfgFor(past), ["ls"])).toMatchObject({ ok: false, kind: "protocol" });
 });
 
 test("SESSION_ID accepts the legacy MMDD form and rejects near-miss ids", () => {

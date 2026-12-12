@@ -7,9 +7,14 @@
  * arrays and nested objects; non-string scalars pass through). It is the shared walk for
  * sortie-shaped reports (doctor, launch copies) whose string fields are displayed
  * remote/log text, so a credential printed by a failed check or a launch cannot ride to
- * the browser inside a JSON string. Depth is bounded by the parsed input, which the caller
- * already bounded (one `sortieJSON` collect / one doctor stdout parse).
+ * the browser inside a JSON string. The walk (`mapJsonStrings` below, shared with the
+ * lone-surrogate cleaners in `src/sortie.ts`) is iterative, so nesting depth from a
+ * byte-capped parse (`sortieJSON` collect / doctor stdout) cannot overflow the call
+ * stack; total size stays bounded by that byte cap, and `sortieJSON` also refuses
+ * documents nested past `MAX_JSON_DEPTH` (`src/sortie.ts`), far below what its walk
+ * now survives but above anything a real report contains.
  */
+import { defined } from "../defined.ts";
 
 /**
  * Credential shapes in a command text, identified by name: a secret-bearing flag
@@ -52,13 +57,62 @@ const SECRET_BARE = /(?:\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,255
  */
 const REDACT_HINT = /token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA|PRIVATE KEY|(?<!\S)-u/i;
 
+type JsonFrame =
+  | { kind: "array"; source: unknown[]; out: unknown[]; index: number }
+  | { kind: "object"; entries: [string, unknown][]; out: [string, unknown][]; index: number };
+
+/**
+ * Rebuild a parsed JSON value applying `clean` to every key and string, scalars passing
+ * through — iteratively, on an explicit stack, so hostile nesting (a sortie answer nested
+ * 100k deep inside the byte-capped collect) cannot overflow the call stack the way a
+ * recursive walk did. `Object.fromEntries` defines each key as an own property, so a
+ * `__proto__` key stays data instead of mutating the result's prototype. Keys take
+ * `keyClean` when given, else `clean`. Cyclic or shared (DAG) in-process values are not
+ * JSON documents and are outside this contract: they never arrive here, because every
+ * caller parses fresh JSON text first.
+ */
+export function mapJsonStrings(v: unknown, clean: (s: string) => string, keyClean?: (s: string) => string): unknown {
+  const cleanKey: (s: string) => string = keyClean ?? clean;
+  if (typeof v === "string") return clean(v);
+  if (v === null || typeof v !== "object") return v;
+  let result: unknown;
+  const stack: JsonFrame[] = [];
+  const open = (value: unknown): void => {
+    if (Array.isArray(value)) stack.push({ kind: "array", source: value, out: [], index: 0 });
+    else stack.push({ kind: "object", entries: Object.entries(value as Record<string, unknown>), out: [], index: 0 });
+  };
+  open(v);
+  while (stack.length > 0) {
+    const frame = defined(stack[stack.length - 1]);
+    const length = frame.kind === "array" ? frame.source.length : frame.entries.length;
+    if (frame.index >= length) {
+      stack.pop();
+      const done: unknown = frame.kind === "array" ? frame.out : Object.fromEntries(frame.out);
+      const parent = stack[stack.length - 1];
+      if (parent === undefined) result = done;
+      else if (parent.kind === "array") parent.out.push(done);
+      else parent.out.push([cleanKey(defined(parent.entries[parent.index - 1])[0]), done]);
+      continue;
+    }
+    const child: unknown = frame.kind === "array" ? frame.source[frame.index] : defined(frame.entries[frame.index])[1];
+    frame.index += 1;
+    if (typeof child === "string") {
+      if (frame.kind === "array") frame.out.push(clean(child));
+      else frame.out.push([cleanKey(defined(frame.entries[frame.index - 1])[0]), clean(child)]);
+    } else if (child !== null && typeof child === "object") {
+      if (frame.kind === "object") frame.out.push([cleanKey(defined(frame.entries[frame.index - 1])[0]), undefined]);
+      open(child);
+    } else if (frame.kind === "array") frame.out.push(child);
+    else frame.out.push([cleanKey(defined(frame.entries[frame.index - 1])[0]), child]);
+  }
+  return result;
+}
+
 /** `redact` over every string (keys and values) in a parsed JSON value; scalars pass through. */
 export function redactDeep(v: unknown): unknown {
-  if (typeof v === "string") return redact(v);
-  if (Array.isArray(v)) return v.map(redactDeep);
-  if (v !== null && typeof v === "object") return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, val]) => [redact(k), redactDeep(val)]));
-  return v;
+  return mapJsonStrings(v, redact);
 }
+
 
 /** Redact credential values in one displayed remote/log line. */
 export function redact(line: string): string {

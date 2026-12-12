@@ -2,7 +2,7 @@ import { monoClock, wallClock, type Config } from "./config.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { logLine, type LogField } from "./log.ts";
 import { currentRegistry, currentRequestId } from "./requestctx.ts";
-import { redact } from "./redact.ts";
+import { mapJsonStrings, redact } from "./redact.ts";
 import { headChars, replaceLoneSurrogates, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
@@ -12,6 +12,33 @@ const STDERR_TAIL_CHARS = 4096;
 const PROTOCOL_PREVIEW_CHARS = 200;
 /** Kept stdout per call. `ls`/`schema` answers are a few KB; a larger answer is not a document this server can use. */
 const STDOUT_KEEP_BYTES = 16 * 1024 * 1024;
+/**
+ * Nesting ceiling for one `sortie -o json` document. `JSON.parse` itself accepts a
+ * document nested 1M deep, but `JSON.stringify` (every `Response.json` here) goes
+ * recursive past roughly 30k and throws `RangeError` on the request path, so a
+ * hostile or broken backend could nest a valid answer past stringification and
+ * fail every request that echoes it. Real answers nest a handful of levels; 1000
+ * is far above them and far below the stringify ceiling. Refused as a protocol
+ * error, like a non-JSON document: one dead backend must not poison the fleet.
+ */
+export const MAX_JSON_DEPTH = 1000;
+
+/** Nesting depth of a parsed JSON value, iterative (explicit stack): the ceiling `sortieJSON` refuses past. Scalars are 0. */
+export function jsonDepth(v: unknown): number {
+  let deepest = 0;
+  const stack: [unknown, number][] = [[v, 0]];
+  while (stack.length > 0) {
+    const [value, depth] = stack.pop() as [unknown, number];
+    if (depth > deepest) deepest = depth;
+    // Early exit: this node already sits at the ceiling, so the true depth is
+    // at least MAX_JSON_DEPTH + 1 (its container chain plus this level) -- the
+    // only fact callers need. Exact depth below the ceiling is measured whole.
+    if (depth >= MAX_JSON_DEPTH && value !== null && typeof value === "object") return MAX_JSON_DEPTH + 1;
+    if (Array.isArray(value)) for (const item of value) stack.push([item, depth + 1]);
+    else if (value !== null && typeof value === "object") for (const item of Object.values(value as Record<string, unknown>)) stack.push([item, depth + 1]);
+  }
+  return deepest;
+}
 
 type SortieOk = { ok: true; data: unknown };
 type SortieErr = { ok: false; kind: string; message: string; exitCode: number; stdout?: string };
@@ -112,6 +139,9 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
     // (`mayHoldLoneEscape`) keeps the clean path at parse cost alone (~4x on a 512-item
     // `ls` document); a hit still rebuilds the parsed tree.
     const data = JSON.parse(stdout) as unknown;
+    if (jsonDepth(data) > MAX_JSON_DEPTH) {
+      return done({ ok: false, kind: "protocol", message: `sortie printed a document nested past ${MAX_JSON_DEPTH} levels`, exitCode });
+    }
     return done({ ok: true, data: mayHoldLoneEscape(stdout) ? cleanLoneSurrogates(data) : data });
   } catch {
     return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document: ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode });
@@ -166,17 +196,20 @@ function hex4At(text: string, pos: number): number | null {
   return cp;
 }
 
+/**
+ * Shared one-walk cleaner for `cleanLoneSurrogates`/`cleanDoctorReport`, delegating to the
+ * iterative `mapJsonStrings` (`src/redact.ts`) so a byte-capped but deeply nested answer
+ * cannot overflow the stack. `Object.fromEntries` underneath defines each key as an own
+ * property: a `__proto__` key stays data instead of mutating the result's prototype and
+ * vanishing from the wire (JSON.parse already produced it as an own key; assignment would
+ * undo that). Keys take the lone-surrogate clean only; the `redactDeep` composed around the
+ * doctor path in the server redacts keys as well.
+ */
 function cleanTree(v: unknown, cleanString: (s: string) => string): unknown {
-  if (typeof v === "string") return cleanString(v);
-  if (Array.isArray(v)) return v.map((item) => cleanTree(item, cleanString));
-  // Object.fromEntries defines each key as an own property: a `__proto__` key stays data
-  // instead of mutating the result's prototype and vanishing from the wire (JSON.parse
-  // already produced it as an own key; assignment would undo that).
-  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, val]) => [replaceLoneSurrogates(k), cleanTree(val, cleanString)]));
-  return v;
+  return mapJsonStrings(v, cleanString, replaceLoneSurrogates);
 }
 
-/** Replace lone surrogates in every string in a parsed JSON value (keys and values, recursively). */
+/** Replace lone surrogates in every string in a parsed JSON value (keys and values, recursively). Iterative (`mapJsonStrings` in `src/redact.ts`): a byte-capped but deeply nested answer cannot overflow the stack. */
 export function cleanLoneSurrogates(v: unknown): unknown {
   return cleanTree(v, replaceLoneSurrogates);
 }
@@ -186,7 +219,6 @@ export function cleanDoctorReport(v: unknown): unknown {
   return cleanTree(v, (s) => redact(replaceLoneSurrogates(s)));
 }
 
-/** One launch-copy result as served: a failure's `message` is sortie/remote stderr, masked like the `fromSortie` envelope; a success's `data` keeps its shape (ids/cwd only, not error text). */
 export function cleanLaunchResult(r: SortieResult): SortieResult {
   return r.ok ? r : { ...r, message: redact(r.message) };
 }
