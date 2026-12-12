@@ -73,9 +73,9 @@ test("the cockpit can pivot from a fixture timeline read to its request log", as
   const cfg = { port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
   const schema = await sortieJSON(cfg, ["schema"]);
   if (!schema.ok) throw new Error(schema.message);
-  const server = startServer(cfg, parseSchema(schema.data), "fixture");
+  const server = startServer(cfg, parseSchema(schema.data), "fixture-token");
   const base = `http://127.0.0.1:${server.port}`;
-  const cookie = "sortie_manager=fixture";
+  const cookie = "sortie_manager=fixture-token";
   try {
     expect((await fetch(`${base}/api/sessions/${id}/timeline`)).status).toBe(401);
     const timeline = await fetch(`${base}/api/sessions/${id}/timeline`, {

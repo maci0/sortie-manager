@@ -86,6 +86,17 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
     expect((await fetch(`${base}/api/gauntlet?ids=${session}`, { headers: ingest })).status).toBe(401);
     expect((await fetch(`${base}/api/logs`, { headers: ingest })).status).toBe(401);
     expect((await fetch(`${base}/api/sessions/${session}/timeline`, { headers: ingest })).status).toBe(401);
+    // The two credentials are not interchangeable in either direction: the OTLP
+    // bearer is trace-submission only (cookied as a session it authorises nothing,
+    // and /metrics with it serves only self series, never the fleet page), and the
+    // session token ("fixture" here) does not mint trace submission.
+    expect((await fetch(`${base}/api/sessions`, { headers: { cookie: `sortie_manager=${cfg.otlpToken}` } })).status).toBe(401);
+    expect((await post(exportTrace(session, "gauntlet", review), { ...headers, authorization: "Bearer fixture" })).status).toBe(401);
+    const otlpMetrics = await (await fetch(`${base}/metrics`, { headers: { cookie: `sortie_manager=${cfg.otlpToken}` } })).text();
+    expect(otlpMetrics).not.toContain("sortie_manager_machine_info");
+    // A padded session token as the rid is scrubbed like the exact token.
+    const paddedRid = await fetch(`${base}/api/meta`, { headers: { cookie, "x-request-id": "xfixturex" } });
+    expect(paddedRid.headers.get("x-request-id") ?? "").not.toContain("fixture");
     const metrics = await (await fetch(`${base}/metrics`)).text();
     expect(metrics).toContain('sortie_manager_http_requests_total{route="/api/otlp/v1/traces",status="2xx"} 2');
     const res = await fetch(`${base}/api/gauntlet?ids=${session}`, { headers: { cookie } });

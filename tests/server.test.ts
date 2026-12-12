@@ -640,6 +640,11 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
   const leak = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": token } });
   expect(leak.headers.get("x-request-id")).not.toBe(token);
   expect(leak.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  // Padding the token does not smuggle it past that scrub (exact-match bypass):
+  // `x<token>` would be echoed verbatim and stored raw in the log ring.
+  const padded = await fetch(`${base}/api/meta`, { headers: { ...authed, "x-request-id": `x${token}` } });
+  expect(padded.headers.get("x-request-id") ?? "").not.toContain(token);
+  expect(padded.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   const logs = (await (await fetch(`${base}/api/logs?q=${token}`, { headers: authed })).json()) as { items: { rid: string }[] };
   expect(logs.items.some((i) => i.rid === token)).toBe(false);
 });

@@ -1243,8 +1243,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const started = now();
       const suppliedId = req.headers.get("x-request-id") ?? "";
       // A credential supplied as the rid would be echoed in x-request-id and stored in the
-      // log ring (served at /api/logs): mint a fresh id instead, as for the OTLP token.
-      const rid = (cfg.otlpToken && suppliedId.includes(cfg.otlpToken)) || suppliedId.trim() === token
+      // log ring (served at /api/logs): mint a fresh id instead, for either credential.
+      // Substring, not exact match, for both: an exact check is bypassed by padding the
+      // credential (`x<token>`), which the bounded rid charset would still echo and store.
+      const rid = suppliedId.includes(token) || (cfg.otlpToken !== undefined && cfg.otlpToken !== "" && suppliedId.includes(cfg.otlpToken))
         ? requestId(new Headers(), cfg.requestId)
         : requestId(req.headers, cfg.requestId);
       // Bind rid + this server's registry for the whole handling (requestctx.ts `enterRequest`): the
