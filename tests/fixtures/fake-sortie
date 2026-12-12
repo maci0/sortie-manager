@@ -20,14 +20,15 @@ fake_usage() {
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
-case ${1:-} in
-  -h | --help) fake_usage; exit 0 ;;
-  -V | --version) printf '%s\n' 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; exit 0 ;;
-esac
+# Help/version take no further arguments (same map as the server): extra
+# argv after them is usage exit 2, never silent help exit 0.
+if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then fake_usage; exit 0; fi
+if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then printf '%s\n' 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; exit 0; fi
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
+if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then fake_usage; exit 0; fi
+if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then printf '%s\n' 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; exit 0; fi
 case ${1:-} in
-  -h | --help) fake_usage; exit 0 ;;
-  -V | --version) printf '%s\n' 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; exit 0 ;;
+  -h | --help | -V | --version) printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: --help/--version take no other arguments (try --help)"}}' >&2; exit 2 ;;
   '') printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: missing command (try --help)"}}' >&2; exit 2 ;;
 esac
 case ${1:-} in

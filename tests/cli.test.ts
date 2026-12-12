@@ -43,6 +43,10 @@ test("parseCliArgs: help/version and --backup-history are the only flags; anythi
   expect(parseCliArgs(["--backup-history"])).toEqual({ kind: "usage", arg: "--backup-history" });
   expect(parseCliArgs(["--backup-history", "relative.db"])).toEqual({ kind: "usage", arg: "--backup-history" });
   expect(parseCliArgs(["--backup-history", "/tmp/a.db", "extra"])).toEqual({ kind: "usage", arg: "--backup-history" });
+  // Trailing garbage after help/version is usage exit 2, never silent help/version exit 0.
+  expect(parseCliArgs(["--help", "extra"])).toEqual({ kind: "usage", arg: "--help" });
+  expect(parseCliArgs(["--version", "extra"])).toEqual({ kind: "usage", arg: "--version" });
+  expect(parseCliArgs(["-h", "--version"])).toEqual({ kind: "usage", arg: "-h" });
 });
 
 test("readyFields logs every optional explicitly and never a secret value", () => {
@@ -143,7 +147,7 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
       expect(r.err).toBe("");
       expect(r.out.trim()).not.toBe("");
     }
-    for (const args of [["bogus"], ["-o", "json", "bogus"], []]) {
+    for (const args of [["bogus"], ["-o", "json", "bogus"], [], ["--help", "extra"], ["--version", "extra"], ["-o", "json", "--help", "extra"]]) {
       const r = await run([script, ...args]);
       expect(r.code).toBe(2);
       expect(r.out).toBe("");
@@ -153,6 +157,48 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
       expect(typeof obj.error?.message).toBe("string");
     }
   }
+  // Demo env/session failures keep the one structured stderr object (remote exit 1, usage exit 2).
+  const badEnv = await run([demo, "-o", "json", "schema"], { DEMO_FLEET_SIZE: "9999" });
+  expect(badEnv.code).toBe(2);
+  expect(badEnv.out).toBe("");
+  expect((JSON.parse(badEnv.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("usage");
+  const badId = await run([demo, "-o", "json", "status", "nosuch"]);
+  expect(badId.code).toBe(1);
+  expect(badId.out).toBe("");
+  expect((JSON.parse(badId.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("remote");
+});
+
+test("sbom and browser harness: help/version exit 0 on stdout before reading files; unknown args exit 2 on stderr", async () => {
+  const sbom = join(root, "scripts", "sbom.ts");
+  for (const flag of ["--help", "-h"]) {
+    const r = await run([bun, sbom, flag]);
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out).toContain("Usage:");
+    expect(r.out).toContain("--version");
+  }
+  for (const flag of ["--version", "-V"]) {
+    const r = await run([bun, sbom, flag]);
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("");
+    expect(r.out.trim()).not.toBe("");
+  }
+  for (const args of [["--bogus"], ["--help", "extra"], ["a.json", "b.json"]]) {
+    const r = await run([bun, sbom, ...args]);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("Usage:");
+  }
+  // The harness parses argv before importing playwright, so help works with no driver installed.
+  const harness = join(root, "tests", "browser", "run.py");
+  const py = await run(["python3", harness, "--help"]);
+  expect(py.code).toBe(0);
+  expect(py.err).toBe("");
+  expect(py.out).toContain("Usage:");
+  const badPy = await run(["python3", harness, "--bogus"]);
+  expect(badPy.code).toBe(2);
+  expect(badPy.out).toBe("");
+  expect(badPy.err).toContain("unknown argument: --bogus");
 });
 
 test("demo-sortie and fake-sortie keep -o json success on stdout exit 0", async () => {

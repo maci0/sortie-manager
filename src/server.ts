@@ -2064,8 +2064,10 @@ export type CliParse =
 export function parseCliArgs(args: string[]): CliParse {
   const arg = args[0];
   if (arg === undefined) return { kind: "run" };
-  if (arg === "-h" || arg === "--help") return { kind: "help" };
-  if (arg === "-V" || arg === "--version") return { kind: "version" };
+  // Exactly one flag, nothing after it: `--help extra` is a usage error
+  // (exit 2), not help exit 0, so scripts probing garbage fail loudly.
+  if ((arg === "-h" || arg === "--help") && args.length === 1) return { kind: "help" };
+  if ((arg === "-V" || arg === "--version") && args.length === 1) return { kind: "version" };
   if (arg === "--backup-history") {
     // Offline operator snapshot of the configured history database (see
     // docs/recovery.md): the only non-serving mode besides help/version,

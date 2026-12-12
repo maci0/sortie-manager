@@ -4,6 +4,34 @@
 # ///
 """Run the manager against local fixtures in headless Chromium."""
 
+import sys
+
+USAGE = """browser-e2e — run the manager against local fixtures in headless Chromium
+
+Usage: uv run --no-project tests/browser/run.py [OPTIONS]
+       make test-browser           (same entry point; needs uv)
+
+Options:
+  -h, --help       Print this help to stdout and exit 0
+  -V, --version    Print the version to stdout and exit 0
+
+Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error.
+Status goes to stdout; errors go to stderr.
+"""
+
+# Help/version/usage before the playwright import: they must work with no
+# browser driver installed (same map as the server CLI).
+_cli_args = sys.argv[1:]
+if _cli_args == ["-h"] or _cli_args == ["--help"]:
+    sys.stdout.write(USAGE)
+    raise SystemExit(0)
+if _cli_args == ["-V"] or _cli_args == ["--version"]:
+    sys.stdout.write("browser-e2e 1\n")
+    raise SystemExit(0)
+if _cli_args:
+    sys.stderr.write(f"browser-e2e: unknown argument: {_cli_args[0]}\n{USAGE}")
+    raise SystemExit(2)
+
 from contextlib import suppress
 import json
 import os

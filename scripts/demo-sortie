@@ -27,14 +27,15 @@ demo_usage() {
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
-case ${1:-} in
-  -h | --help) demo_usage; exit 0 ;;
-  -V | --version) printf '%s\n' 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; exit 0 ;;
-esac
+# Help/version take no further arguments (same map as the server): extra
+# argv after them is usage exit 2, never silent help exit 0.
+if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then demo_usage; exit 0; fi
+if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then printf '%s\n' 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; exit 0; fi
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
+if [[ $# == 1 && ( ${1:-} == -h || ${1:-} == --help ) ]]; then demo_usage; exit 0; fi
+if [[ $# == 1 && ( ${1:-} == -V || ${1:-} == --version ) ]]; then printf '%s\n' 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; exit 0; fi
 case ${1:-} in
-  -h | --help) demo_usage; exit 0 ;;
-  -V | --version) printf '%s\n' 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; exit 0 ;;
+  -h | --help | -V | --version) printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: --help/--version take no other arguments (try --help)"}}' >&2; exit 2 ;;
   '') printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: missing command (try --help)"}}' >&2; exit 2 ;;
 esac
 
@@ -56,21 +57,21 @@ reviews=40
 # keeps the product in range.
 rnd_state=1
 if [[ -n ${DEMO_SEED:-} ]]; then
-  [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_SEED must be a non-negative integer" >&2; exit 2; }
+  [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}' >&2; exit 2; }
   rnd_state=$(( (10#$DEMO_SEED & 2147483647) | 1 ))
 else
   rnd_state=$(( (($$ + $(date -u +%s)) & 2147483647) | 1 ))
 fi
 now=${DEMO_NOW:-$(date -u +%s)}
-[[ $now =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_NOW must be epoch seconds" >&2; exit 2; }
+[[ $now =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2; exit 2; }
 now=$((10#$now))
 # Reject values date cannot stamp instead of emitting empty timestamps downstream.
-((now >= 0 && now <= 253402300799)) || { echo "demo-sortie: DEMO_NOW must be epoch seconds" >&2; exit 2; }
+((now >= 0 && now <= 253402300799)) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2; exit 2; }
 
 size=${DEMO_FLEET_SIZE:-6}
-[[ $size =~ ^[0-9]+$ ]] || { echo "demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000" >&2; exit 2; }
+[[ $size =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2; exit 2; }
 size=$((10#$size))
-((size >= 1 && size <= 1000)) || { echo "demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000" >&2; exit 2; }
+((size >= 1 && size <= 1000)) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2; exit 2; }
 if ((size != 6)); then
   names=(ledger storefront search mobile-api infra docs billing auth gateway catalog checkout inventory notify reports pricing risk identity media sync edge)
   ids=() repos=() backends=() rates=() states=() profiles=() hosts=()
@@ -106,7 +107,7 @@ iso() {
 index_of() {
   local i
   for i in "${!ids[@]}"; do [[ ${ids[i]} == "$1" ]] && { echo "$i"; return; }; done
-  echo "demo-sortie: no session $1" >&2
+  printf '{"error":{"kind":"remote","message":"demo-sortie: no session %s"}}\n' "$1" >&2
   exit 1
 }
 
@@ -257,7 +258,7 @@ case ${1:-} in
       *@@kubelet*) k0s_probe ;;
       *@@runlog*) bench_probe ;;
       *"gauntlet update"*) components "$n" "$3" ;;
-      *) echo "demo-sortie: unsupported remote command" >&2; exit 1 ;;
+      *) printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: unsupported remote command"}}' >&2; exit 1 ;;
     esac
     ;;
   *)

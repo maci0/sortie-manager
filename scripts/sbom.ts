@@ -15,6 +15,38 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p: string) => readFileSync(join(root, p), "utf8");
 
+// Same CLI map as the server and the sortie stand-ins: help/version to
+// stdout exit 0 before any file is read; anything else is usage exit 2
+// with help on stderr. The one optional argument is the output path.
+const SBOM_HELP = `sbom — CycloneDX 1.6 inventory from bun.lock (no network)
+
+Usage: bun scripts/sbom.ts [OPTIONS] [output]
+       make sbom                  (same entry point, writes sbom.cdx.json)
+
+Options:
+  -h, --help       Print this help to stdout and exit 0
+  -V, --version    Print the version to stdout and exit 0
+
+Arguments:
+  output           Output path (default sbom.cdx.json in the repo root)
+
+Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error.
+The status line goes to stdout; errors go to stderr.
+`;
+const sbomArgs = process.argv.slice(2);
+if (sbomArgs.length === 1 && (sbomArgs[0] === "-h" || sbomArgs[0] === "--help")) {
+  process.stdout.write(SBOM_HELP);
+  process.exit(0);
+}
+if (sbomArgs.length === 1 && (sbomArgs[0] === "-V" || sbomArgs[0] === "--version")) {
+  process.stdout.write("sbom 1\n");
+  process.exit(0);
+}
+if (sbomArgs.length > 1 || sbomArgs[0]?.startsWith("-")) {
+  process.stderr.write(`sbom: unknown argument: ${sbomArgs[0] ?? ""}\n${SBOM_HELP}`);
+  process.exit(2);
+}
+
 const pkg = JSON.parse(read("package.json")) as {
   name: string;
   version: string;
@@ -109,6 +141,6 @@ const sbom = {
   },
   components,
 };
-const out = process.argv[2] ?? join(root, "sbom.cdx.json");
+const out = sbomArgs[0] ?? join(root, "sbom.cdx.json");
 writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`);
 process.stdout.write(`sbom: ${components.length} components -> ${out}\n`);
