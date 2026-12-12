@@ -16,6 +16,10 @@ release commit (a test fails when they drift). Every commit that changes
 `src/` or `web/` must also change this file in the same commit (enforced by
 `tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
 
+### Fixed
+
+- Desktop connect no longer forks `tr` once per remote process to find the VNC port (`src/desktop.ts` `DESKTOP_SCRIPT`): a single `grep -l -e -rfbport` picks the candidate `/proc/*/cmdline` files first, cutting discovery from ~2 s to ~0.03 s on a host with ~1,450 processes. Remote machines now need `grep` for port discovery (without it the port falls back to 5901, as before when `tr` was missing).
+
 ## [0.5.0] - 2026-12-12
 
 - [Internal] Module-boundary pass: request context leaves the log sink (`src/requestctx.ts`, structural `SortieCounter`, so `log.ts` no longer imports `registry.ts`), capped concurrency leaves process spawning (`src/concurrency.ts` `bounded()`), and desktop socket delivery plus login-page bytes leave the entry file (`src/desktopws.ts` `wsDesktopSend`, `src/loginpage.ts` `LOGIN_PAGE`); `src/server.ts` keeps auth, routing and wiring only. No behavior change.

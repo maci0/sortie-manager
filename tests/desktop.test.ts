@@ -163,8 +163,8 @@ test("desktop script connects through python3 where bash is absent, and fails cl
   mkdirSync(binOnlyPy, { recursive: true });
   mkdirSync(binNeither, { recursive: true });
   try {
-    // PATH with tr/python3 (python leg + discovery) but no bash.
-    for (const [tool, dst] of [["tr", binOnlyPy], ["cat", binOnlyPy], ["python3", binOnlyPy], ["tr", binNeither], ["cat", binNeither]] as const) {
+    // PATH with grep/tr/python3 (python leg + discovery) but no bash.
+    for (const [tool, dst] of [["grep", binOnlyPy], ["tr", binOnlyPy], ["cat", binOnlyPy], ["python3", binOnlyPy], ["grep", binNeither], ["tr", binNeither], ["cat", binNeither]] as const) {
       const real = Bun.which(tool);
       if (!real) throw new Error("test prerequisite missing from PATH: " + tool);
       await Bun.spawn(["ln", "-s", real, join(dst, tool)]).exited;
