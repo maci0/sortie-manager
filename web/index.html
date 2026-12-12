@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0a1424">
 <title>sortie manager</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%2016%2016%22%3E%3Crect%20width=%2216%22%20height=%2216%22%20fill=%22%230a1424%22/%3E%3Ccircle%20cx=%223%22%20cy=%228%22%20r=%221.8%22%20fill=%22%23e26ad4%22/%3E%3Cpath%20d=%22M5%208h4m0%200%203-4m-3%204%203%204%22%20stroke=%22%234fd8e8%22%20stroke-width=%221.4%22%20fill=%22none%22/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2030'%3E%3Cpath%20fill='%23b8a6ff'%20d='M2%2014%2028%203%2017%2029l-3-11%208-9-10%208z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./style.css">
 <link rel="preload" href="./fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./fonts/b612-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="low">
@@ -18,37 +18,26 @@
 <a class="skip-link" href="#fleet-filter">Skip to fleet filter</a>
 <a class="skip-link" href="#machine-title">Skip to machine detail</a>
 <header class="bar">
-  <h1 class="mark">sortie <span>manager</span></h1>
+  <h1 class="mark"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M2 14 28 3 17 29l-3-11 8-9-10 8z"/></svg>sortie <span>manager</span></h1>
   <p class="fleet-count" id="fleet-count">reading the fleet</p>
   <div class="bar-actions" role="group" aria-label="Fleet actions">
-    <button type="button" class="primary" id="open-launch">Launch</button>
     <button type="button" id="open-resources">Resources</button>
     <button type="button" id="open-provisioning">Provisioning queue</button>
     <button type="button" id="open-profiles">Profiles</button>
     <button type="button" hidden id="open-nomad">Nomad</button>
     <button type="button" id="open-doctor" title="Check a backend and profile can launch from a checkout">Preflight</button>
     <button type="button" id="prune" title="Forget archived or cancelled sessions">Prune old sessions</button>
+    <button type="button" class="primary" id="open-launch"><span aria-hidden="true">＋</span> Launch</button>
   </div>
-  <fieldset class="render-mode">
-    <legend>Graphics</legend>
-    <label title="3D map and charts; falls back to plain if unavailable"><input type="radio" name="render" value="auto"> Full</label>
-    <label title="Plain 2D map and charts; lighter on this computer"><input type="radio" name="render" value="potato"> Plain</label>
-    <output id="renderer" class="renderer"></output>
-  </fieldset>
 </header>
 
 <main class="deck">
   <section class="fleet" aria-labelledby="fleet-title">
-    <h2 id="fleet-title" class="visually-hidden">Fleet</h2>
-    <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
-      <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">0</span> running</button>
-      <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished / unknown</button>
-      <button type="button" data-lamp="failed" aria-pressed="false" title="Failed, or the provider refused to start it"><span class="lamp failed" aria-hidden="true"></span><span class="n">0</span> failed</button>
-      <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle" aria-hidden="true"></span><span class="n">0</span> stopped</button>
-    </div>
+    <h2 id="fleet-title">Machines</h2>
+    <select id="fleet-view" class="fleet-filter" aria-label="Profile view"></select>
     <label class="visually-hidden" for="fleet-filter">Filter the fleet</label>
     <span class="visually-hidden" id="fleet-filter-hint">Matching is case-insensitive over repo, profile, backend, branch, gauntlet version, host and id. Press slash to jump here, Escape to clear.</span>
-    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" placeholder="Filter: repo, profile, backend, branch, host, id   ( / )">
+    <input id="fleet-filter" class="fleet-filter" type="search" autocomplete="off" aria-describedby="fleet-filter-hint" placeholder="Search machines, repos, branches…   /">
     <p class="visually-hidden" id="fleet-live" role="status"></p>
     <div class="fleet-tools">
       <label>Group <select id="fleet-group">
@@ -59,20 +48,21 @@
         <option value="state">state</option>
       </select></label>
       <label>Sort <select id="fleet-sort">
-        <option value="created">newest</option>
-        <option value="name">name</option>
-        <option value="state">state</option>
-        <option value="rate">tok/s</option>
+        <option value="state">Priority</option>
+        <option value="created">Newest</option>
+        <option value="oldest">Oldest</option>
+        <option value="name">Name</option>
+        <option value="rate">Top rate</option>
       </select></label>
     </div>
-    <div class="bulk">
-      <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">None selected</span></label>
-      <button type="button" id="bulk-pull" disabled title="Tick a gauntlet machine first">Pull work</button>
-      <button type="button" id="bulk-check" disabled title="Tick a running gauntlet machine first">Check updates</button>
-      <button type="button" id="bulk-update" disabled title="Tick a running gauntlet machine first">Update</button>
+    <div class="bulk" id="bulk">
+      <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">Select visible</span></label>
+      <button type="button" id="bulk-pull" disabled>Pull work</button>
+      <button type="button" id="bulk-check" disabled>Check updates</button>
+      <button type="button" id="bulk-update" disabled>Update</button>
       <button type="button" id="bulk-release" class="danger" disabled title="Tick machines first">Release</button>
     </div>
-    <p class="hint" id="bulk-hint">Tick machines, then act on the ticked ones. Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.</p>
+    <p class="hint" id="bulk-hint">Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.</p>
     <div class="row">
       <progress id="bulk-progress" aria-label="Bulk action progress" value="0" hidden></progress>
       <button type="button" id="bulk-cancel" disabled>Cancel queued targets</button>
@@ -95,7 +85,21 @@
   </section>
 
   <section class="map" aria-labelledby="map-title">
-    <h2 id="map-title" class="visually-hidden">Fleet overview</h2>
+    <div class="state-chips" id="state-chips" role="group" aria-label="Filter fleet by machine state">
+      <button type="button" data-lamp="running" aria-pressed="false"><span class="lamp running" aria-hidden="true"></span><span class="n">0</span> running</button>
+      <button type="button" data-lamp="caution" aria-pressed="false" title="The agent finished its turn, or the machine could not be asked"><span class="lamp caution" aria-hidden="true"></span><span class="n">0</span> finished / unknown</button>
+      <button type="button" data-lamp="failed" aria-pressed="false" title="Failed, or the provider refused to start it"><span class="lamp failed" aria-hidden="true"></span><span class="n">0</span> failed</button>
+      <button type="button" data-lamp="idle" aria-pressed="false"><span class="lamp idle" aria-hidden="true"></span><span class="n">0</span> stopped</button>
+    </div>
+    <div class="map-head">
+      <h2 id="map-title">Fleet topology</h2>
+      <fieldset class="render-mode">
+        <legend>Graphics</legend>
+        <label title="3D map and charts; falls back to plain if unavailable"><input type="radio" name="render" value="auto"> Full</label>
+        <label title="Plain 2D map and charts; lighter on this computer"><input type="radio" name="render" value="potato"> Plain</label>
+        <output id="renderer" class="renderer"></output>
+      </fieldset>
+    </div>
     <div class="kpis" id="totals" hidden>
       <div class="kpi lead"><span class="kpi-value" id="totals-rate">n/a</span><span class="kpi-name">gauntlet tok/s</span></div>
       <div class="kpi-tiles" id="totals-list"></div>
@@ -111,7 +115,7 @@
     <header class="machine-head">
       <div class="machine-name">
         <h2 id="machine-title" tabindex="-1">Fleet summary</h2>
-        <p class="hint" id="machine-hint">Pick a machine in the fleet or on the map for its detail, or launch one.</p>
+        <p class="hint" id="machine-hint">Select a machine for details.</p>
         <button type="button" class="mini" id="back-to-summary" hidden>Back to summary</button>
       </div>
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
@@ -128,10 +132,10 @@
         <button type="button" data-act="release" class="danger" title="Stop the run, release the machine and delete its deploy key">Release</button>
       </div>
     </header>
+    <div class="dashboard" id="dashboard"></div>
     <details id="log-search">
       <summary>Manager logs</summary>
     </details>
-    <div class="dashboard" id="dashboard"></div>
     <p class="status-line" id="action-status" role="status"></p>
     <div id="machine-body" hidden>
       <dl class="facts wide" id="facts"></dl>

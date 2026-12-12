@@ -24,20 +24,20 @@ export function lampOf(machine: string): Lamp {
  *  or amber trace cannot be mistaken for the selected route or a caution. */
 export const COLORS = {
   night: "#0a1424",
-  panel: "#12203a",
-  selection: "#3a1f4a",
-  grid: "#1d3350",
-  rule: "#7d9cc0",
-  text: "#d7e2f0",
-  dim: "#8fa4bf",
-  cyan: "#4fd8e8",
-  magenta: "#e26ad4",
-  amber: "#f0b43c",
-  red: "#ff6b6b",
-  green: "#5ad98f",
-  idle: "#93a9c4",
-  trace: "#4fd8e8",
-  trace2: "#d7e2f0",
+  panel: "#141e2c",
+  selection: "#302d57",
+  grid: "#29394c",
+  rule: "#8396ae",
+  text: "#f1f5fc",
+  dim: "#a9b8cb",
+  cyan: "#80cdff",
+  magenta: "#b8a6ff",
+  amber: "#f8c46a",
+  red: "#ff898d",
+  green: "#55deb1",
+  idle: "#9cabc1",
+  trace: "#80cdff",
+  trace2: "#f1f5fc",
 } as const;
 
 /** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */
@@ -135,12 +135,12 @@ export function layout(g: Graph, w: number, h: number): Layout {
   const ordered = names.map((n) => byBackend.get(n) ?? []);
   const groups = new Map<string, MachineNode[]>(names.map((n, i) => [n, ordered[i]!]));
   const count = g.machines.length;
-  const x0 = PAD_LEFT_PX;
+  const x0 = w < 560 ? 24 : PAD_LEFT_PX;
   const local = { x: x0, y: h / 2 };
   const machines = new Map<string, Point>();
   const backends = new Map<string, Point>();
   const room = h - 2 * PAD_Y_PX;
-  if (count * MIN_ROW_PX <= room) {
+  if (w >= 560 && count * MIN_ROW_PX <= room) {
     const row = Math.min(MAX_ROW_PX, room / Math.max(count, 1));
     const top = h / 2 - (row * (count - 1)) / 2;
     const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX);
@@ -162,10 +162,8 @@ export function layout(g: Graph, w: number, h: number): Layout {
     }
     return { local, backends, machines, cell: null, groups };
   }
-  // A panel narrower than the label room pulls the grid left until one minimum cell fits inside it:
-  // at the fixed gx every dot sat past the right edge (x=473 in a 200px panel) and nothing drew.
-  // Panels at least gx+PAD_GRID_RIGHT_PX+MIN_CELL_PX wide keep the unclamped gx and gw verbatim.
-  const gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, w - PAD_GRID_RIGHT_PX - MIN_CELL_PX));
+  // Reserve roughly half of narrow panels for dots so the grid still has multiple columns.
+  const gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, Math.round(w * 0.53)));
   const gw = Math.max(MIN_CELL_PX, w - PAD_GRID_RIGHT_PX - gx);
   const gaps = (ordered.length - 1) * GROUP_GAP_PX;
   const minBlock = Math.min(MIN_BLOCK_PX, (room - gaps) / ordered.length); // many hubs in a short panel share what there is

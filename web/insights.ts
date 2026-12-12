@@ -1,0 +1,214 @@
+import { profilePanel } from "./profile-views.ts";
+import type { Item, Run } from "./app.ts";
+import { lampOf, LAMP_COLOR } from "./viz/model.ts";
+import { el, svg } from "./dom.ts";
+import { breakdown, head, dashCard, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
+import { parseInstantMs } from "./time.ts";
+
+type Session = { machine: string; created: string; profile: string };
+const colors = ["#ae9aff", "#61d6fa", "#57dfb2", "#f8c46a", "#ff898d", "#9cabc1"];
+
+export function sessionAges(items: Session[], now: number): number[] {
+  const ages: number[] = [];
+  for (const i of items) {
+    const at = parseInstantMs(i.created);
+    if (at !== null) ages.push(Math.max(0, now - at) / 1000);
+  }
+  return ages.sort((a, b) => b - a);
+}
+
+function caption(text: string): HTMLElement {
+  const label = document.createElement("span");
+  label.textContent = text;
+  label.style.color = "var(--dim)";
+  label.style.fontSize = "0.8125rem";
+  return label;
+}
+
+/** Group name, bar split by state and count. Click to filter the fleet by group. */
+function breakdownRow(r: Breakdown, filterText: string, max: number, setFilter: (key: string) => void): HTMLElement {
+  const bar = el("span", { className: "stack" });
+  for (const lamp of LAMP_ORDER) {
+    if (!r.lamps[lamp]) continue;
+    const part = el("span", { className: lamp, "aria-hidden": "true" });
+    part.style.flexGrow = String(r.lamps[lamp]);
+    bar.append(part);
+  }
+  bar.style.width = `${100 * r.total / max}%`;
+  bar.setAttribute("role", "img");
+  bar.setAttribute("aria-label", LAMP_ORDER.filter((l) => r.lamps[l]).map((l) => `${LAMP_NAME[l]} ${r.lamps[l]}`).join(", "));
+  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "name" }, r.key), el("span", { className: "track" }, bar), el("span", { className: "num" }, String(r.total)));
+  b.setAttribute("aria-label", `${r.key}, ${r.total} machines, filter the fleet to ${filterText}`);
+  b.dataset.focusKey = `dash:${filterText}`;
+  b.addEventListener("click", () => setFilter(filterText));
+  return el("li", {}, b);
+}
+
+function breakdownCard(setFilter: (key: string) => void, title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k, empty = "sortie ls returned no machines."): HTMLElement {
+  const h = head(rows, DASH_ROWS);
+  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key), rows[0]!.total, setFilter)), ...(h.restGroups ? [el("li", { className: "hint" }, `and ${h.restGroups} more with ${h.restMachines} machines`)]: [])) : el("p", { className: "status-line good" }, empty));
+}
+
+function timeline(items: Session[], now: number, duration: (seconds: number) => string) {
+  const card = dashCard("Current sessions by creation time");
+  const ages = sessionAges(items, now);
+  const count = ages.length;
+  if (!count) {
+    card.append(caption("Creation times unavailable"));
+    return card;
+  }
+  const mid = Math.floor(count / 2);
+  const median = (ages[mid]! + ages[count - 1 - mid]!) / 2;
+  const latest = ages[count - 1]!;
+  const span = Math.max(60, ages[0]! - latest);
+  const label = (age: number) => new Date(now - age * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const detail = caption(`Median age ${duration(median)} · ${count} starts${count === items.length ? "" : ` · ${items.length - count} undated`}`);
+  const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img",
+    "aria-label": `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}.` });
+  const gradient = svg("linearGradient", { id: "starts-fill", x2: 0, y2: 1 });
+  gradient.append(svg("stop", { "stop-color": colors[0]!, "stop-opacity": 0.5 }), svg("stop", { offset: 1, "stop-color": colors[0]!, "stop-opacity": 0.02 }));
+  chart.append(gradient);
+  for (const y of [8, 36, 64, 92]) chart.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-dasharray": "4 4" }));
+  // Cumulative starts for sessions still listed, never a reconstruction of historical fleet size.
+  let path = "M0 92";
+  for (const [j, age] of ages.entries()) path += `H${Math.round(592 * (1 - (age - latest) / span))}V${(92 - 84 * (j + 1) / count).toFixed(2)}`;
+  path += "H592";
+  chart.append(svg("path", { d: path + "V92H0Z", fill: "url(#starts-fill)" }),
+    svg("path", { d: path, stroke: colors[0]!, "stroke-width": 2, fill: "none", "stroke-linejoin": "round" }),
+    svg("circle", { cx: 592, cy: 8, r: 5, fill: colors[0]! }));
+  const axis = caption(label(latest + span));
+  axis.style.display = "flex";
+  axis.style.justifyContent = "space-between";
+  axis.append(caption(label(latest)));
+  const cursor = svg("line", { y1: 0, y2: 92, stroke: "var(--text)", visibility: "hidden" });
+  chart.append(cursor);
+  const summary = detail.textContent;
+  chart.onpointermove = (e) => {
+    const rect = chart.getBoundingClientRect();
+    const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width * 600 / 592));
+    const age = latest + (1 - fraction) * span;
+    const index = ages.findIndex((a) => a < age);
+    cursor.setAttribute("visibility", "visible");
+    cursor.setAttribute("x1", String(fraction * 592));
+    cursor.setAttribute("x2", String(fraction * 592));
+    detail.textContent = `${label(age)} · ${index < 0 ? count : index} of ${count} already created`;
+  };
+  chart.onpointerleave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
+  card.append(detail, chart, axis);
+  return card;
+}
+
+function profiles(items: Session[], filter: (key: string) => void, view: string) {
+  const card = dashCard(view ? "Machine states" : "Profile mix");
+  const row = document.createElement("div");
+  row.style.display = "flex";
+  row.style.alignItems = "center";
+  row.style.gap = "1rem";
+  const ring = svg("svg", { viewBox: "0 0 120 120", width: "44%", height: 130, "aria-hidden": "true" });
+  const list = document.createElement("div");
+  list.style.maxHeight = "9rem";
+  list.style.overflow = "auto";
+  list.style.flex = "1";
+  list.style.minWidth = "0";
+  const groups = breakdown(items, (i) => view ? i.machine : i.profile);
+  const segments = groups.slice(0, 5).map((g) => g.total);
+  if (groups.length > 5) segments.push(groups.slice(5).reduce((a, b) => a + b.total, 0));
+  let start = 0;
+  segments.forEach((total, index) => {
+    const share = 100 * total / items.length;
+    const color = view && index < 5 ? LAMP_COLOR[lampOf(groups[index]!.key)] : colors[index]!;
+    const arc = svg("circle", { cx: 60, cy: 60, r: 49, fill: "none", stroke: color, "stroke-width": 13,
+      pathLength: 100, "stroke-dasharray": `${share - Math.min(share / 8, segments.length > 1 ? 1 : 0)} 100`,
+      "stroke-dashoffset": -start, transform: "rotate(-90 60 60)" });
+    start += share;
+    ring.append(arc);
+  });
+  groups.forEach(({ key, total }, index) => {
+    const color = view && index < 5 ? LAMP_COLOR[lampOf(key)] : colors[Math.min(5, index)]!;
+    const button = document.createElement("button");
+    button.className = "dash-row";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = key;
+    name.style.color = color;
+    button.append(name, String(total));
+    button.title = `${key} · ${(100 * total / items.length).toFixed(1)}%`;
+    button.dataset.focusKey = "profile:" + key;
+    button.onclick = () => filter(key);
+    list.append(button);
+  });
+  const value = svg("text", { x: 60, y: 64, "text-anchor": "middle", fill: "var(--text)", "font-size": 26, "font-weight": 600 });
+  value.textContent = String(items.length);
+  const unit = svg("text", { x: 60, y: 80, "text-anchor": "middle", fill: "var(--dim)", "font-size": 10 });
+  unit.textContent = "sessions";
+  ring.append(value, unit);
+  row.append(ring, list);
+  card.append(row);
+  return card;
+}
+
+function insights(view: string, items: Session[], now: number, duration: (seconds: number) => string, filter: (key: string) => void): HTMLElement {
+  const host = el("div", { className: "wide" });
+  host.style.display = "grid";
+  host.style.gridTemplateColumns = "repeat(auto-fit, minmax(min(19rem, 100%), 1fr))";
+  host.style.gap = "var(--gap)";
+  host.append(timeline(items, now, duration), profiles(items, filter, view));
+  return host;
+}
+
+type Context = {
+  view: string;
+  now: number;
+  duration: (s: number) => string;
+  since: (stamp: string) => string;
+  setFilter: (key: string) => void;
+  changeView: (profile: string) => void;
+  select: (id: string, focus: boolean) => void;
+  shortName: (item: Item) => string;
+  hubOf: (item: Item) => string;
+  runs: Record<string, Run | { error: string }>;
+  tokRate: (id: string) => number | null;
+  tok: (rate: number) => string;
+  sorters: Record<"state" | "rate" | "oldest", (a: Item, b: Item) => number>;
+};
+
+export function overview(items: Item[], ctx: Context): HTMLElement[] {
+  const { view, now, duration, since, setFilter, changeView, select, shortName, hubOf, runs, tokRate, tok, sorters } = ctx;
+  /** Start-page machine row with lamp, name, figure and location. Click to open. */
+  function machineRow(i: Item, figure: string): HTMLElement {
+    const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
+    b.dataset.focusKey = `machine:${i.id}`;
+    b.addEventListener("click", (e) => select(i.id, e.detail === 0));
+    return el("li", {}, b);
+  }
+
+  function machineCard(title: string, list: Item[], figure: (i: Item) => string, empty: string): HTMLElement {
+    const more = list.length - DASH_ROWS;
+    return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(i, figure(i))), ...(more > 0 ? [el("li", { className: "hint" }, `and ${more} more`)] : [])) : el("p", { className: "status-line good" }, empty));
+  }
+
+  const attention = items.filter((i) => ["failed", "caution"].includes(lampOf(i.machine))).sort(sorters.state);
+  const fastest = items.filter((i) => tokRate(i.id) !== null).sort(sorters.rate);
+  const oldest = [...items].sort(sorters.oldest);
+  return [
+    ...(view ? profilePanel(view, items, runs, select) : []),
+    insights(view, items, now, duration, view ? setFilter : changeView),
+    ...(attention.length ? [machineCard("Needs attention", attention, (i) => i.machine, "")] : []),
+    breakdownCard(setFilter, "Backends", breakdown(items, hubOf), (k) => k.split(" ").pop() ?? k),
+    breakdownCard(setFilter, "Repositories", breakdown(items, (i) => i.repo ?? "no repo")),
+    ...(items.some((i) => i.profile === "gauntlet") || fastest.length ? [
+      machineCard("Top throughput", fastest, (i) => `${tok(tokRate(i.id) ?? 0)} tok/s`, "No gauntlet rates yet."),
+      breakdownCard(setFilter, "gauntlet versions", breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? "n/a"), undefined, "No gauntlet versions reported."),
+      machineCard(
+        "Idle gauntlet machines",
+        items.filter((i) => {
+          const r = runs[i.id];
+          return i.machine === "running" && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
+        }),
+        (i) => since(i.created),
+        "No idle gauntlet machines detected.",
+      ),
+    ] : []),
+    machineCard("Oldest sessions", oldest, (i) => since(i.created), "sortie ls returned no machines."),
+  ];
+}

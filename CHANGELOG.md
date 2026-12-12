@@ -7,6 +7,9 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
+- Add profile views, a session creation chart, median session age, profile and state breakdowns, and a k0s reference diagram distinguishing the external peer relay from the control path.
+- Show machine identity and session details on separate lines, reveal bulk actions on selection and prioritize failed machines by default. Saved sort choices still apply.
+
 ## [0.7.0] - 2026-12-12
 
 - Inspect disk and network rates, set optional machine and lifetime limits, and configure managed Nomad catalogs with mutual TLS and ACL credentials.

@@ -1,7 +1,8 @@
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { breakdown, head, type Breakdown } from "./dashboard.ts";
+import { el } from "./dom.ts";
+import { natural, compareCreated, dashCard, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
 import { gpuReadout, mountTelemetry, TelemetryHistory, type TelemetrySample } from "./telemetry.ts";
@@ -26,11 +27,8 @@ const BULK_PARALLEL = 4;
 const BULK_FAILURES_SHOWN = 3;
 const TIP_OFFSET_PX = 14;
 const NO_PICK_TITLE = "Fleet summary";
-const PICK_HINT = "Pick a machine in the fleet or on the map for its detail, or launch one.";
-/** Rows per start-page card before "and N more". */
-const DASH_ROWS = 6;
-
-type Item = {
+const PICK_HINT = "Select a machine for details.";
+export type Item = {
   name?: string | null;
   labels?: string[];
   id: string;
@@ -232,16 +230,6 @@ function since(iso: string): string {
   return duration(Math.max(0, (serverClock.now(Date.now(), performance.now()) - at) / 1000));
 }
 
-/** Chronological order of two stamps by instant; unparseable stamps sort last, ties by string. */
-function compareCreated(a: string, b: string): number {
-  const x = parseInstantMs(a);
-  const y = parseInstantMs(b);
-  if (x !== null && y !== null) return x - y || a.localeCompare(b);
-  if (x !== null) return -1;
-  if (y !== null) return 1;
-  return a.localeCompare(b);
-}
-
 /** Local rendering of a stamp's instant, or n/a when the stamp names no instant. The zone
  * abbreviation keeps the fall-back repeated hour readable: 1:30 AM occurs twice that night
  * (EDT then EST) and without it two different instants render identically. */
@@ -250,18 +238,6 @@ function localTime(iso: string): string {
   return at === null ? na : new Date(at).toLocaleString(undefined, { timeZoneName: "short" });
 }
 const age = (iso: string): string => { const s = since(iso); return s === na ? na : `${s} ago`; };
-
-type ElProps<K extends keyof HTMLElementTagNameMap> = Partial<HTMLElementTagNameMap[K]> & Record<`aria-${string}`, string>;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps<K> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e: HTMLElementTagNameMap[K] = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith("aria-")) e.setAttribute(k, String(v));
-    else Object.assign(e, { [k]: v });
-  }
-  e.append(...kids);
-  return e;
-}
 
 /** Styled yes/no replacement for browser confirm. */
 function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
@@ -308,7 +284,7 @@ const telemetry = new TelemetryHistory();
 const telemetryView = mountTelemetry($("scope"));
 /** Last gauntlet journal answer per running gauntlet machine. */
 /** `live`: tokens per second from gauntlet's Prometheus counter, null until two scrapes a minute apart (or a gauntlet without the endpoint). */
-type Run = RunStats & { live: number | null };
+export type Run = RunStats & { live: number | null };
 let runs: Record<string, Run | { error: string }> = {};
 let agentTraces: Record<string, AgentTelemetry> = {};
 let topo: TopologyView | null = null;
@@ -497,10 +473,28 @@ function drawScope() {
 }
 
 const GROUPINGS = ["none", "repo", "backend", "profile", "state"] as const;
-const SORTS = ["created", "name", "state", "rate"] as const;
+const SORTS = ["state", "created", "oldest", "name", "rate"] as const;
 type GroupBy = (typeof GROUPINGS)[number];
 type SortBy = (typeof SORTS)[number];
 const stored = <T extends string>(key: string, allowed: readonly T[]): T => (allowed.find((a) => a === storeGet(key)) ?? allowed[0]) as T;
+
+const view = $<HTMLSelectElement>("fleet-view");
+
+function changeView(profile: string) {
+  if (bulking) return;
+  view.value = profile;
+  visibleMemo = null;
+  stateFilter = null;
+  collapsed.clear();
+  checked.clear();
+  lastTicked = null;
+  bulkRetry = undefined;
+  hideWall();
+  if (selected) deselect();
+  $("machine").scrollTop = 0;
+  $("dashboard").replaceChildren();
+  setFilter("");
+}
 
 let fleetQuery = "";
 let stateFilter: Lamp | null = null;
@@ -514,13 +508,7 @@ let activity: Activity;
 // Trailing slashes name no segment: "org/repo/" shows "repo", never the empty pop "".
 const shortName = (i: Item) => i.name || (i.repo ? (i.repo.split("/").filter(Boolean).pop() ?? i.repo) : i.id);
 const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
-/** Worst first, so sorting or grouping by state opens on what needs attention. */
-const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
-const LAMP_NAME: Record<Lamp, string> = { failed: "failed", caution: "finished or unknown", running: "running", idle: "stopped" };
 const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
-/** `indexOf("running")` inlined once: the dashboard filter tested it per machine per poll. */
-const lampRankOfRunning = LAMP_ORDER.indexOf("running");
-
 /** Case-fold for matching: NFC (so NFD input matches NFC fields), full folding via upper+lower
  * (ß folds to ss), and final sigma to σ. İ still folds to i̇, so ASCII "i" does not match it. */
 const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().replaceAll("ς", "σ");
@@ -542,17 +530,18 @@ function foldFields(i: Item): (string | null)[] {
 /** The text filter alone: a case-insensitive substring over the fields a row shows. */
 function queried(): Item[] {
   const q = fold(fleetQuery.trim());
-  if (!q) return items;
-  return items.filter((i) => foldFields(i).some((f) => f !== null && f.includes(q)));
+  const scope = view.value ? items.filter((i) => i.profile === view.value) : items;
+  return q ? scope.filter((i) => foldFields(i).some((f) => f !== null && f.includes(q))) : scope;
 }
 
 const SORTERS: Record<SortBy, (a: Item, b: Item) => number> = {
   // By instant, not by string: offsets and fractional seconds make lexicographic order differ
   // from chronological order (for example, `12:21:15.500Z` sorts before `12:21:15Z` as text).
-  created: (a, b) => compareCreated(b.created, a.created),
-  name: (a, b) => shortName(a).localeCompare(shortName(b)) || a.id.localeCompare(b.id),
-  state: (a, b) => lampRank(a) - lampRank(b) || compareCreated(b.created, a.created),
-  rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || compareCreated(b.created, a.created),
+  created: (a, b) => compareCreated(a.created, b.created, true),
+  oldest: (a, b) => compareCreated(a.created, b.created),
+  name: (a, b) => natural(shortName(a), shortName(b)),
+  state: (a, b) => lampRank(a) - lampRank(b) || SORTERS.created(a, b),
+  rate: (a, b) => (tokRate(b.id) ?? -1) - (tokRate(a.id) ?? -1) || SORTERS.created(a, b),
 };
 
 /** The filtered and sorted fleet, memoized on its inputs: one render asks several times
@@ -566,7 +555,7 @@ function visibleItems(): Item[] {
   if (visibleMemo && visibleMemo.items === items && visibleMemo.q === fleetQuery && visibleMemo.state === stateFilter && visibleMemo.sort === sortBy && (sortBy !== "rate" || visibleMemo.runs === keyRuns)) return visibleMemo.out;
   const out = queried()
     .filter((i) => !stateFilter || lampOf(i.machine) === stateFilter)
-    .sort(SORTERS[sortBy]);
+    .sort((a, b) => SORTERS[sortBy](a, b) || natural(a.id, b.id));
   visibleMemo = { items, runs: keyRuns as typeof runs, q: fleetQuery, state: stateFilter, sort: sortBy, out };
   return out;
 }
@@ -601,6 +590,11 @@ async function refreshFleet() {
     const fresh = (await api<{ items: Item[] }>("sessions")).items ?? [];
     if (gen !== fleetGen) return;
     items = fresh;
+    const active = view.value;
+    const profiles = new Set(items.map((i) => i.profile));
+    if (active) profiles.add(active);
+    view.replaceChildren(new Option("All profiles", ""), ...[...profiles].sort(natural).map((name) => new Option(name, name)));
+    view.value = active;
     fleetLoaded = true;
   } catch (e) {
     if (gen !== fleetGen) return;
@@ -641,7 +635,7 @@ function fleetRow(i: Item): HTMLLIElement {
   box.setAttribute("aria-label", `Select ${shortName(i)} ${i.id}`);
   // Shift-click ticks or unticks every row from the last clicked one to this one.
   box.addEventListener("click", (e) => {
-    const shown = visibleItems().map((x) => x.id);
+    const shown = Array.from($("fleet").querySelectorAll<HTMLElement>(".pick"), (x) => x.dataset.id!);
     const from = shown.indexOf(lastTicked ?? "");
     const to = shown.indexOf(i.id);
     const range = e.shiftKey && from >= 0 ? shown.slice(Math.min(from, to), Math.max(from, to) + 1) : [i.id];
@@ -654,7 +648,7 @@ function fleetRow(i: Item): HTMLLIElement {
     else syncBulk();
   });
   const b = el("button", { type: "button", className: "pick" });
-  b.setAttribute("aria-label", `${shortName(i)}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}`);
+  b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}`);
   b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
   b.dataset.id = i.id;
   if (i.id === selected) b.setAttribute("aria-current", "true");
@@ -662,9 +656,9 @@ function fleetRow(i: Item): HTMLLIElement {
   b.append(state,
     el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }),
     el("span", { className: "repo" }, shortName(i)),
-    // Show state in place of rate unless running.
-    el("span", { className: lamp === "running" ? "rate" : `rate ${lamp}` }, lamp === "running" ? (rate === null ? "awaiting first rate" : `${tok(rate)} tok/s`) : i.machine),
-    el("span", { className: "profile" }, i.profile),
+    el("span", { className: `rate ${lamp}` }, lamp !== "running" ? i.machine :
+      rate !== null ? `${tok(rate)} tok/s` : i.profile === "gauntlet" ? na : i.id),
+    el("span", { className: "profile" }, `${i.profile} · ${hubOf(i)}${i.branch ? ` · ${i.branch}` : ""}`),
     el("span", { className: "age" }, since(i.created)),
   );
   b.addEventListener("click", () => select(i.id));
@@ -691,7 +685,7 @@ function renderFleet() {
       if (ms) ms.push(i);
       else byGroup.set(name, [i]);
     }
-    const names = [...byGroup.keys()].sort((a, b) => (groupBy === "state" ? LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === a) - LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === b) : a.localeCompare(b)));
+    const names = [...byGroup.keys()].sort((a, b) => (groupBy === "state" ? LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === a) - LAMP_ORDER.findIndex((l) => LAMP_NAME[l] === b) : natural(a, b)));
     for (const name of names) {
       const ms = byGroup.get(name) ?? [];
       const failed = ms.filter((i) => lampOf(i.machine) === "failed").length;
@@ -740,46 +734,6 @@ function setFilter(text: string) {
   const filter = $<HTMLInputElement>("fleet-filter");
   filter.value = fleetQuery = text;
   renderFleet();
-}
-
-/** Group name, bar split by state and count. Click to filter the fleet by group. */
-function breakdownRow(r: Breakdown, filterText: string): HTMLElement {
-  const bar = el("span", { className: "stack" });
-  for (const lamp of LAMP_ORDER) {
-    if (!r.lamps[lamp]) continue;
-    const part = el("span", { className: lamp, "aria-hidden": "true" });
-    part.style.flexGrow = String(r.lamps[lamp]);
-    bar.append(part);
-  }
-  bar.setAttribute("role", "img");
-  bar.setAttribute("aria-label", LAMP_ORDER.filter((l) => r.lamps[l]).map((l) => `${LAMP_NAME[l]} ${r.lamps[l]}`).join(", "));
-  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "name" }, r.key), bar, el("span", { className: "num" }, String(r.total)));
-  b.setAttribute("aria-label", `${r.key}, ${r.total} machines, filter the fleet to ${filterText}`);
-  b.dataset.focusKey = `dash:${filterText}`;
-  b.addEventListener("click", () => setFilter(filterText));
-  return el("li", {}, b);
-}
-
-function dashCard(title: string, ...body: HTMLElement[]): HTMLElement {
-  return el("section", { className: "card" }, el("h3", {}, title), ...body);
-}
-
-function breakdownCard(title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k, empty = "sortie ls returned no machines."): HTMLElement {
-  const h = head(rows, DASH_ROWS);
-  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key))), ...(h.restGroups ? [el("li", { className: "hint" }, `and ${h.restGroups} more with ${h.restMachines} machines`)]: [])) : el("p", { className: "status-line good" }, empty));
-}
-
-/** Start-page machine row with lamp, name, figure and location. Click to open. */
-function machineRow(i: Item, figure: string): HTMLElement {
-  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
-  b.dataset.focusKey = `machine:${i.id}`;
-  b.addEventListener("click", (e) => select(i.id, e.detail === 0));
-  return el("li", {}, b);
-}
-
-function machineCard(title: string, list: Item[], figure: (i: Item) => string, empty: string): HTMLElement {
-  const more = list.length - DASH_ROWS;
-  return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(i, figure(i))), ...(more > 0 ? [el("li", { className: "hint" }, `and ${more} more`)] : [])) : el("p", { className: "status-line good" }, empty));
 }
 
 /** Desktops shown at once on the start page: each is its own `sortie ssh` stream and a full-size framebuffer. */
@@ -846,32 +800,28 @@ function wallCard(): HTMLElement {
 }
 
 function renderDashboard() {
-  const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const box = $("dashboard");
+  const scoped = (view.value && view.value !== "gauntlet") || fleetQuery.trim() || stateFilter;
+  $("totals").style.display = scoped ? "none" : "";
+  $("totals-note").hidden = !!scoped;
+  if (!selected) $("machine-title").textContent = view.value ? view.value + " overview" : NO_PICK_TITLE;
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden) return hideWall();
-  const attention = items.filter((i) => lampRank(i) < lampRankOfRunning).sort(SORTERS.state);
-  const fastest = items.filter((i) => tokRate(i.id) !== null).sort(SORTERS.rate);
-  const oldest = [...items].sort((a, b) => compareCreated(a.created, b.created));
-  box.replaceChildren(
-    machineCard("Needs attention", attention, (i) => i.machine, "Every machine is running or stopped."),
-    breakdownCard("By backend", breakdown(items, hubOf), (k) => k.split(" ").pop() ?? k),
-    breakdownCard("By profile", breakdown(items, (i) => i.profile)),
-    breakdownCard("By repo", breakdown(items, (i) => i.repo ?? "no repo")),
-    machineCard("Top throughput", fastest, (i) => `${tok(tokRate(i.id) ?? 0)} tok/s`, "No gauntlet rates yet."),
-    breakdownCard("gauntlet versions", breakdown(items.filter((i) => i.gauntlet_version), (i) => i.gauntlet_version ?? na), undefined, "No gauntlet versions reported."),
-    machineCard(
-      "Idle gauntlet machines",
-      items.filter((i) => {
-        const r = runs[i.id];
-        return i.machine === "running" && r !== undefined && !("error" in r) && r.started !== null && r.inFlight === 0 && tokRate(i.id) === 0;
-      }),
-      (i) => since(i.created),
-      "Every running gauntlet machine has a review in flight or recent tokens.",
-    ),
-    machineCard("Longest running", oldest, (i) => since(i.created), "sortie ls returned no machines."),
-    wallCard(),
-  );
+  void guard(import("./insights.ts").then(paintDashboard), "action-status");
+}
+
+function paintDashboard({ overview }: typeof import("./insights.ts")) {
+  const box = $("dashboard");
+  if (box.hidden) return;
+  const offset = box.querySelector("tbody")?.closest("div")?.scrollTop ?? 0;
+  const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const shown = visibleItems();
+  box.replaceChildren(...(shown.length ? overview(shown, {
+    view: view.value, now: serverClock.now(Date.now(), performance.now()), duration, since,
+    setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView,
+  }) : [el("p", { className: "hint" }, "No matching sessions.")]), wallCard());
+  const table = box.querySelector("tbody")?.closest("div");
+  if (table) table.scrollTop = offset;
   refocus(dashFocus, box);
 }
 
@@ -888,11 +838,13 @@ function bulkTargets(verb: BulkVerb, retry?: Item[]) {
 }
 
 function syncBulk() {
+  view.disabled = bulking;
   const shown = visibleItems();
   const all = $<HTMLInputElement>("check-all");
   all.checked = shown.length > 0 && shown.every((i) => checked.has(i.id));
   all.indeterminate = shown.some((i) => checked.has(i.id)) && !all.checked;
-  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "None selected";
+  $("bulk").classList.toggle("has-selection", checked.size > 0);
+  $("bulk-count").textContent = checked.size ? `${checked.size} selected` : "Select visible";
   const ticked = items.filter((i) => checked.has(i.id));
   const gauntlet = ticked.filter((i) => i.profile === "gauntlet");
   const runningGauntlet = gauntlet.filter((i) => i.machine === "running");
@@ -908,11 +860,13 @@ function syncBulk() {
   const retry = $<HTMLButtonElement>("bulk-retry");
   retry.hidden = !bulkRetry;
   retry.disabled = bulking || !bulkRetry || bulkTargets(bulkRetry.verb, bulkRetry.targets).length === 0;
-  // Titles track the live reason a button is disabled, not only the static hint.
-  pull.title = bulking ? "Wait for the running bulk action to finish" : gauntlet.length ? "Pull work from the ticked gauntlet machine(s)" : ticked.length ? "Tick a gauntlet machine" : "Tick machines first, then Pull";
-  check.title = bulking ? "Wait for the running bulk action to finish" : runningGauntlet.length ? "Check gauntlet and microagent for updates on the ticked running machine(s)" : ticked.length ? "Tick a running gauntlet machine" : "Tick machines first, then Check";
-  update.title = bulking ? "Wait for the running bulk action to finish" : runningGauntlet.length ? "Update gauntlet and microagent on the ticked running machine(s)" : ticked.length ? "Tick a running gauntlet machine" : "Tick machines first, then Update";
-  release.title = bulking ? "Wait for the running bulk action to finish" : ticked.length ? "Release the ticked machine(s)" : "Tick machines first";
+  // Only selected machines expose the bulk buttons.
+  const wait = bulking ? "Wait for the running bulk action to finish" : "";
+  const needsRunning = runningGauntlet.length ? "" : "Select a running gauntlet machine";
+  pull.title = wait || (gauntlet.length ? "Pull selected work" : ticked.length ? "Select a gauntlet machine" : "Tick machines first, then Pull");
+  check.title = wait || needsRunning || "Check gauntlet and microagent for updates";
+  update.title = wait || needsRunning || "Update gauntlet and microagent";
+  release.title = wait || "Release selected machines";
 }
 
 /** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
@@ -1160,7 +1114,7 @@ function select(id: string, focusDetail = false) {
   // that changes nothing visible reads as a missed tap. Bring it into view; on
   // desktop the panels are side by side and the page never scrolls, so stay put.
   // prefers-reduced-motion: an instant jump, never the smooth scroll (WCAG 2.3.3).
-  if (window.matchMedia("(max-width: 60rem)").matches) $("machine").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
+  if (window.matchMedia("(max-width: 60rem), (max-height: 42rem)").matches) $("machine").scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "start" });
   $<HTMLButtonElement>("back-to-summary").hidden = false;
   $("dashboard").hidden = true;
   history.replaceState(null, "", `#${id}`);
@@ -2149,6 +2103,7 @@ async function boot() {
       renderFleet();
     });
   }
+  view.onchange = () => changeView(view.value);
   const group = $<HTMLSelectElement>("fleet-group");
   const sort = $<HTMLSelectElement>("fleet-sort");
   group.value = groupBy;

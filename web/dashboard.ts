@@ -1,5 +1,18 @@
+import { el } from "./dom.ts";
 /** Pure fleet summaries for the start page to render. */
 import { lampOf, type Lamp } from "./viz/model.ts";
+import { parseInstantMs } from "./time.ts";
+
+export const natural: (a: string, b: string) => number = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+
+/** Missing dates sort last in either direction. */
+export function compareCreated(a: string, b: string, newest = false): number {
+  const x = parseInstantMs(a);
+  const y = parseInstantMs(b);
+  if (x === null) return y === null ? 0 : 1;
+  if (y === null) return -1;
+  return newest ? y - x : x - y;
+}
 
 export type Breakdown = { key: string; total: number; lamps: Record<Lamp, number> };
 
@@ -14,7 +27,7 @@ export function breakdown<T extends { machine: string }>(items: T[], keyOf: (i: 
     row.lamps[lampOf(i.machine)]++;
     rows.set(key, row);
   }
-  return [...rows.values()].sort((a, b) => b.total - a.total || a.key.localeCompare(b.key));
+  return [...rows.values()].sort((a, b) => b.total - a.total || natural(a.key, b.key));
 }
 
 /** The first `keep` rows, and how many machines the rest hold. A negative keep shows none (slice would count from the end). */
@@ -22,4 +35,14 @@ export function head(rows: Breakdown[], keep: number): { shown: Breakdown[]; res
   const shown = rows.slice(0, Math.max(0, keep));
   const rest = rows.slice(shown.length);
   return { shown, restGroups: rest.length, restMachines: rest.reduce((n, r) => n + r.total, 0) };
+}
+
+/** Rows per start-page card before "and N more". */
+export const DASH_ROWS = 6;
+
+/** Worst first, so sorting or grouping by state opens on what needs attention. */
+export const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
+export const LAMP_NAME: Record<Lamp, string> = { failed: "failed", caution: "finished or unknown", running: "running", idle: "stopped" };
+export function dashCard(title: string, ...body: HTMLElement[]): HTMLElement {
+  return el("section", { className: "card" }, el("h3", {}, title), ...body);
 }

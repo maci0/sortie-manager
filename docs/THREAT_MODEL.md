@@ -319,7 +319,10 @@ bound impact, not intent.
   per request—or no key—provisions every time; keys only stop one logical
   operation running twice, not a deliberate repeat.
 - **Fleet destruction**: `release` (with `force`), `prune`, and `kill` on
-  arbitrary pids, at fleet scale from the bulk bar. Confirm dialogs are
+  arbitrary pids. Bulk release appears when machines are selected. Changing
+  profile views clears the selection. The k0s diagram is a static lab reference.
+  Observed peer paths come from the selected worker’s existing read-only probe.
+  Confirm dialogs are
   client-side (`web/app.ts` `ask()`); direct API calls skip them because the
   server has no confirm step.
 - **Resource exhaustion**: open `/ws/stats` for hundreds of ids (one SSH

@@ -77,7 +77,7 @@ function refGridded(g: Graph, w: number, h: number) {
   const machines = new Map<string, { x: number; y: number }>();
   const backends = new Map<string, { x: number; y: number }>();
   const room = h - 2 * 24;
-  const gx = 70 + 400;
+  const gx = Math.min(470, Math.max(70, Math.round(w * 0.53)));
   const gw = Math.max(6, w - 20 - gx);
   const gaps = (groups.length - 1) * 8;
   const minBlock = Math.min(22, (room - gaps) / groups.length);

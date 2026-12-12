@@ -92,6 +92,8 @@ export class PotatoTopology implements TopologyView {
       ctx.lineWidth = onRoute ? 2 : 1.25;
       curve(L.local, b);
       ctx.globalAlpha = 1;
+      // In packed grids only the first dot in each row needs a connector.
+      const firstX = ms.length ? L.machines.get(ms[0]!.id)?.x : undefined;
       for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
@@ -99,7 +101,7 @@ export class PotatoTopology implements TopologyView {
           ctx.strokeStyle = sel ? COLORS.magenta : COLORS.rule;
           ctx.lineWidth = sel ? 2 : 1.25;
           curve(b, mp);
-        } else {
+        } else if (mp.x === firstX) {
           ctx.strokeStyle = COLORS.rule;
           ctx.globalAlpha = 0.5;
           ctx.lineWidth = 1;
@@ -145,7 +147,10 @@ export class PotatoTopology implements TopologyView {
       ctx.fillStyle = COLORS.cyan;
       if (dense) {
         ctx.textAlign = "right";
-        ctx.fillText(`${name} · ${ms.length}`, b.x - 16, b.y);
+        const caption = `${name} · ${ms.length}`;
+        const width = Math.min(ctx.measureText(caption).width, Math.max(1, b.x - 24));
+        ctx.clearRect(b.x - width - 20, b.y - 8, width + 8, 16);
+        ctx.fillText(caption, b.x - 16, b.y, width);
         continue;
       }
       ctx.textAlign = "center";
@@ -159,7 +164,7 @@ export class PotatoTopology implements TopologyView {
     ctx.fill();
     ctx.fillStyle = COLORS.text;
     ctx.textAlign = "center";
-    ctx.fillText("this computer", L.local.x, L.local.y + 22);
+    ctx.fillText(L.local.x < 70 ? "local" : "this computer", L.local.x, L.local.y + 22);
   }
 
   dispose(): void {

@@ -1,38 +1,30 @@
-/* Glass-cockpit palette: magenta marks the selected machine (the active route), cyan is live
-   data, amber is caution, red is failure, green is normal. Type is B612, drawn for cockpit
-   displays. Each panel scrolls on its own; the page itself never does. Decoration is flat:
-   no glow, no shadow, no wash -- colour and position carry the meaning alone. Surfaces are
-   solid tokens; translucency remains only in the --hair rules, the graph-paper background
-   and the dialog scrim. Magenta fills nothing except --selection surfaces (the selected
-   machine, a pressed state chip, the primary key): it is the active route, nothing else. */
 :root {
   --night: #0a1424;
-  --panel: #12203a;
-  --panel-raised: #172a46;
-  --selection: #3a1f4a;
-  --grid: #1d3350;
-  --rule: #7d9cc0;
-  --hair: rgba(79, 216, 232, 0.16);
-  --text: #d7e2f0;
-  --dim: #8fa4bf;
-  --cyan: #4fd8e8;
-  --magenta: #e26ad4;
-  --amber: #f0b43c;
-  --red: #ff6b6b;
-  --green: #5ad98f;
-  --idle: #93a9c4;
-  --ui: "B612", system-ui, sans-serif;
+  --panel: #141e2c;
+  --panel-raised: #202e40;
+  --selection: #302d57;
+  --grid: #29394c;
+  --rule: #8396ae;
+  --hair: #2c394b;
+  --text: #f1f5fc;
+  --dim: #a9b8cb;
+  --cyan: #80cdff;
+  --magenta: #b8a6ff;
+  --amber: #f8c46a;
+  --red: #ff898d;
+  --green: #55deb1;
+  --idle: #9cabc1;
+  --ui: system-ui, "B612", sans-serif;
   --num: "B612 Mono", ui-monospace, monospace;
   --step--2: 0.6875rem;
   --step--1: 0.8125rem;
   --step-0: 0.9375rem;
   --step-1: 1.125rem;
   --step-2: 1.75rem;
-  --gap: 0.625rem;
-  /* Near-square corners throughout: bars and meters square, readout cards flat separations on the panel plate. */
-  --radius-control: 0.125rem;
-  --radius-panel: 0.25rem;
-  --row: 1.875rem;
+  --gap: 1rem;
+  --radius-control: 0.4rem;
+  --radius-panel: 0.75rem;
+  --row: 3.625rem;
   color-scheme: dark;
 }
 
@@ -45,10 +37,7 @@ body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
-  background:
-    linear-gradient(rgba(79, 216, 232, 0.035) 1px, transparent 1px) 0 0 / 100% 2rem,
-    linear-gradient(90deg, rgba(79, 216, 232, 0.035) 1px, transparent 1px) 0 0 / 2rem 100%,
-    var(--night);
+  background: var(--night);
   color: var(--text);
   font: var(--step-0)/1.4 var(--ui);
 }
@@ -67,7 +56,7 @@ code { font-family: var(--num); color: var(--cyan); }
 ::selection { background: var(--selection); color: var(--text); }
 
 .visually-hidden {
-  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  position: absolute; top: 0; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap;
 }
 
@@ -82,7 +71,7 @@ textarea { font: inherit; color: inherit; }
 
 button {
   background: var(--panel-raised);
-  border: 1px solid var(--rule);
+  border: 1px solid #536378;
   border-radius: var(--radius-control);
   /* WCAG 2.5.8 target floor: every button at least 24x24 CSS px (padding alone does not guarantee it). */
   min-height: 1.5rem; min-width: 1.5rem;
@@ -92,11 +81,10 @@ button {
   transition: border-color 120ms, background 120ms;
 }
 button:hover:not(:disabled) { border-color: var(--cyan); }
-button.primary { border-color: var(--magenta); color: var(--text); background: var(--selection); }
-button.primary:hover:not(:disabled) { border-color: var(--magenta); }
+button.primary { color: var(--night); background: var(--magenta); border-color: transparent; font-weight: 700; }
+button.primary:hover:not(:disabled) { background: #d1c5ff; border-color: transparent; }
 button.danger { border-color: var(--red); color: var(--red); background: transparent; }
 button.danger:hover:not(:disabled) { border-color: var(--red); }
-/* Opacity is a 4.5:1 floor, not a dimmer: 0.55 blends #d7e2f0 to 4.70:1 on --panel but --dim text to 2.90:1 (WCAG 1.4.3). Reaching 4.5:1 for --dim needs ~0.8, so no opacity survives (3.3.1 holds for disabled controls whose reason is visible text). */
 button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: not-allowed; }
 /* Forced colors keep disabled labels at full system contrast (WCAG 1.4.3). */
 :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
@@ -118,7 +106,7 @@ button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: no
 input, select, textarea {
   width: 100%;
   background: var(--night);
-  border: 1px solid var(--rule);
+  border: 1px solid #536378;
   border-radius: var(--radius-control);
   padding: 0.3125rem 0.5rem;
 }
@@ -130,78 +118,102 @@ input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--m
 input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 
 .bar {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.5rem;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid var(--hair);
-  background: var(--night);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem;
+  padding: 0.875rem 1.375rem; border-bottom: 1px solid var(--hair); background: var(--panel);
 }
-.mark {
-  font-size: var(--step-1); color: var(--magenta); letter-spacing: 0.04em;
-  padding: 0.125rem 0.5rem 0.125rem 0.625rem;
-  border: 1px solid var(--hair); border-left: 0.25rem solid var(--magenta);
-  border-radius: var(--radius-control);
-}
+.mark { display: flex; align-items: center; gap: 0.3rem; font-size: 1.375rem; letter-spacing: -0.035em; }
+.mark svg { color: var(--magenta); margin-right: 0.25rem; }
 .mark span { color: var(--dim); font-weight: 400; }
 .fleet-count { margin: 0; color: var(--dim); font-size: var(--step--1); font-variant-numeric: tabular-nums; }
-.bar-actions { display: flex; gap: 0.375rem; margin-left: auto; }
+.bar-actions { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-left: auto; }
+.bar-actions button { min-height: 2.25rem; font-weight: 600; }
+.bar-actions button:not(.primary) { background: transparent; border-color: transparent; }
+.bar-actions button:not(.primary):hover { background: var(--panel-raised); }
+.map-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; padding-block: 0.875rem; }
 .render-mode { display: flex; align-items: center; gap: 0.625rem; border: 0; margin: 0; padding: 0; font-size: var(--step--1); }
-.render-mode legend { float: left; margin-right: 0.25rem; }
-.render-mode label { display: flex; align-items: center; gap: 0.3125rem; }
+.render-mode legend { float: left; }
 .renderer { font-family: var(--num); color: var(--cyan); min-width: 6ch; }
 
 .deck {
   display: grid;
-  grid-template-columns: 25rem minmax(0, 1fr);
-  grid-template-rows: minmax(13rem, 38%) minmax(0, 1fr);
-  gap: var(--gap);
-  padding: var(--gap);
-  min-height: 0;
+  grid-template-columns: clamp(21rem, 28vw, 28rem) minmax(0, 1fr);
+  grid-template-rows: min(18rem, 46%) minmax(0, 1fr);
+  gap: var(--gap); padding: var(--gap); min-height: 0;
 }
-/* With no machine picked, the map takes the room the detail panel would use. */
-.deck:has(#machine-body[hidden]) { grid-template-rows: minmax(13rem, 1fr) minmax(0, auto); }
-.deck:has(#machine-body[hidden]) .machine { max-height: 46vh; }
+.deck:has(#machine-body[hidden]) { grid-template-rows: min(40%, 26rem) minmax(0, 1fr); }
 .fleet, .map, .machine {
   background: var(--panel);
   border: 1px solid var(--hair);
   border-radius: var(--radius-panel);
   min-width: 0; min-height: 0;
 }
-.fleet { grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 0 0; }
+.fleet { grid-row: 1 / span 2; display: flex; flex-direction: column; gap: 0.75rem; padding: 1rem 0 0; overflow: auto; }
 .fleet > :not(.fleet-list) { margin-inline: 0.75rem; }
-.map { position: relative; display: flex; flex-direction: column; padding: 0.625rem 0.875rem; }
+.map { position: relative; display: flex; flex-direction: column; padding: 0 1rem 1rem; overflow: auto; }
 .machine { overflow: auto; padding: 0 0.875rem 0.875rem; }
 
-.state-chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
-.state-chips button { padding: 0.3125rem 0.5rem; min-height: 1.5rem; font-size: var(--step--2); color: var(--dim); display: flex; align-items: center; }
-.state-chips .n { font-family: var(--num); font-size: var(--step--1); color: var(--text); margin-right: 0.3125rem; }
+.state-chips {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-bottom: 1px solid var(--hair); padding-block: 0.625rem;
+}
+.state-chips button {
+  display: flex; flex-direction: column-reverse; align-items: start; position: relative;
+  padding: 0.25rem 1.5rem; background: transparent; border-color: transparent; color: var(--dim);
+  text-align: left; font-weight: 500; text-transform: capitalize;
+}
+.state-chips button:hover { background: var(--panel-raised); }
+.state-chips .lamp { position: absolute; top: 0.6rem; left: 0.55rem; }
+.state-chips .n { color: var(--text); font-size: 1.625rem; font-variant-numeric: tabular-nums; font-weight: 600; }
 .state-chips button[aria-pressed="true"] { border-color: var(--magenta); background: var(--selection); color: var(--text); }
-.fleet-filter { width: auto; }
+.fleet-filter { width: auto; padding: 0.625rem 0.75rem; font-size: 0.875rem; }
+::placeholder { color: var(--dim); }
 .fleet-tools { display: flex; gap: 0.75rem; }
-.fleet-tools label { display: flex; align-items: center; gap: 0.375rem; flex: 1; }
-.fleet-tools select { padding: 0.1875rem 0.375rem; font-size: var(--step--1); letter-spacing: 0; text-transform: none; color: var(--text); }
-.bulk { display: flex; align-items: center; gap: 0.375rem; font-size: var(--step--1); color: var(--dim); }
-.bulk label { display: flex; align-items: center; gap: 0.5rem; margin-right: auto; padding-left: 0.375rem; }
+.fleet-tools label { white-space: nowrap; min-width: 0; display: flex; align-items: center; gap: 0.375rem; flex: 1; }
+.fleet-tools select { min-width: 0; padding: 0.1875rem 0.375rem; font-size: var(--step--1); letter-spacing: 0; text-transform: none; color: var(--text); }
+.bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; font-size: var(--step--1); color: var(--dim); }
+.bulk label { flex-basis: 100%; display: flex; align-items: center; gap: 0.5rem; margin-right: auto; padding-left: 0.375rem; }
 .bulk button, .bulk label { white-space: nowrap; }
 .bulk button { padding: 0.25rem 0.5rem; min-height: 1.5rem; }
-#bulk-status:empty { display: none; }
+#bulk-hint { margin-block: 0; font-size: var(--step--1); }
+.bulk:not(.has-selection) button, .bulk:not(.has-selection) + #bulk-hint,
+#bulk-cancel:disabled, .fleet > .row:has(#bulk-progress[hidden] + #bulk-cancel:disabled + #bulk-retry[hidden]),
+#fleet-action-status:empty, #bulk-status:empty { display: none; }
+.bulk button:disabled { background: transparent; color: var(--dim); border-color: var(--hair); }
+@media (forced-colors: none) {
+  .fleet input[type="checkbox"] {
+    appearance: none; display: grid; place-items: center; padding: 0; border: none; background: transparent; cursor: pointer;
+  }
+  .fleet input[type="checkbox"]::before {
+    content: ""; width: 0.875rem; height: 0.875rem; border: 1px solid var(--rule);
+    border-radius: 0.2rem; text-align: center; font: bold 0.8125rem/0.875rem system-ui; color: var(--night);
+  }
+  .fleet input[type="checkbox"]:checked::before { content: "✓"; background: var(--magenta); }
+  .fleet input[type="checkbox"]:indeterminate::before { content: "−"; background: var(--amber); }
+  .render-mode label { position: relative; padding: 0.25rem 0.5rem; cursor: pointer; border-radius: var(--radius-control); }
+  .render-mode label:has(:checked) { background: var(--selection); color: var(--magenta); }
+  .render-mode label:has(:focus-visible) { outline: 2px solid var(--amber); }
+  .render-mode input[type="radio"] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
+}
+
 #bulk-status { margin-block: 0; }
 
-.fleet-list { list-style: none; margin: 0; padding: 0 0.375rem 0.5rem; flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--hair); }
-.fleet-list .row { display: flex; align-items: center; height: var(--row); padding-left: 0.75rem; border-radius: var(--radius-control); }
+.fleet-list { list-style: none; margin: 0; padding: 0 0.375rem 0.5rem; flex: 1; min-height: 8rem; overflow: auto; border-top: 1px solid var(--hair); }
+.fleet-list .row { display: flex; align-items: center; height: var(--row); gap: 0.25rem; flex-wrap: nowrap; border-bottom: 1px solid var(--hair); padding-left: 0.75rem; border-radius: var(--radius-control); }
 .fleet-list .row:hover { background: var(--panel-raised); }
 .fleet-list .row:has([aria-current="true"]) { background: var(--selection); box-shadow: inset 2px 0 0 var(--magenta); }
 .fleet-list .pick {
-  flex: 1; min-width: 0; height: 100%; text-align: left;
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto 4.5rem 3.25rem; gap: 0.5rem; align-items: center;
+  position: relative; flex: 1; min-width: 0; height: 100%; text-align: left;
+  display: grid; grid-template-columns: auto minmax(5rem, 1fr) minmax(0, max-content);
+  grid-template-areas: "lamp repo age" "lamp profile rate"; gap: 0 0.375rem; align-content: center; align-items: center;
   background: transparent; border: 0; padding: 0 0.5rem 0 0.625rem; font-size: var(--step--1);
 }
-.fleet-list .repo { font-weight: 700; font-size: var(--step-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fleet-list .rate { font-family: var(--num); color: var(--cyan); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fleet-list .lamp { grid-area: lamp; }
+.fleet-list .repo { grid-area: repo; font-weight: 600; font-size: var(--step-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fleet-list .rate { grid-area: rate; font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .fleet-list .rate.failed { color: var(--red); }
 .fleet-list .rate.caution { color: var(--amber); }
-.fleet-list .rate.idle { color: var(--dim); }
-.fleet-list .profile { font-family: var(--num); color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
-.fleet-list .age { font-family: var(--num); color: var(--dim); text-align: right; white-space: nowrap; }
+.fleet-list .profile { grid-area: profile; white-space: nowrap; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+.fleet-list .age { grid-area: age; font-variant-numeric: tabular-nums; color: var(--dim); text-align: right; white-space: nowrap; }
 .fleet-list .group { position: sticky; top: 0; z-index: 1; background: var(--panel); }
 .group-head {
   width: 100%; display: flex; align-items: center; gap: 0.5rem; text-align: left;
@@ -226,8 +238,9 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 .lamp.idle { background: var(--idle); }
 @keyframes blink { 50% { opacity: 0.35; } }
 
-.kpis { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0.5rem; }
+.kpis { display: flex; overflow: auto; flex: none; padding-bottom: 0.625rem; align-items: stretch; gap: 0.5rem; }
 .kpis[hidden] { display: none; }
+.kpi.lead { border-left: 0.25rem solid var(--magenta); }
 .kpi-tiles { display: contents; }
 .kpi {
   display: grid; align-content: start; gap: 0.0625rem; min-width: 6.5rem; max-width: 18rem;
@@ -235,7 +248,7 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 }
 .kpi-value { font: 700 var(--step-1)/1.2 var(--num); font-variant-numeric: tabular-nums; }
 .kpi-sub { font-size: var(--step--2); color: var(--dim); overflow-wrap: anywhere; }
-.kpi.lead { border-left-color: var(--cyan); }
+
 .kpi.lead .kpi-value { font-size: var(--step-2); color: var(--cyan); }
 .agent-tokens { list-style: none; margin: 0 0 0 auto; padding: 0; display: grid; align-content: center; gap: 0.125rem; font-size: var(--step--2); min-width: 14rem; max-height: 4.25rem; overflow: auto; }
 .agent-tokens li { display: grid; grid-template-columns: 6rem 1fr 3.5rem; align-items: center; gap: 0.375rem; }
@@ -247,7 +260,7 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 
 .topology {
   position: relative; flex: 1; min-height: 9rem; overflow: hidden; border-radius: var(--radius-control);
-  background: radial-gradient(circle, rgba(79, 216, 232, 0.1) 1px, transparent 1.5px) 0 0 / 1.5rem 1.5rem;
+  background: var(--night);
 }
 .topology canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .topo-label {
@@ -282,8 +295,9 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
   margin-inline: -0.875rem; padding: 0.625rem 0.875rem;
   background: var(--panel); border-bottom: 1px solid var(--hair);
 }
+.machine-name { min-width: 0; overflow-wrap: anywhere; }
 .machine-name h2 { display: flex; align-items: center; }
-.machine-name .hint { margin: 0; font-family: var(--num); font-size: var(--step--1); }
+.machine-name .hint { margin: 0.1875rem 0 0; font-size: var(--step--1); }
 .machine-name button.mini { margin-left: 0; margin-top: 0.25rem; }
 .actions { display: flex; flex-wrap: wrap; gap: 0.375rem; }
 .actions[hidden] { display: none; }
@@ -385,7 +399,7 @@ dialog label[hidden] { display: none; }
 .checks-list .message { grid-column: 2; color: var(--dim); font-family: var(--num); font-size: var(--step--1); overflow-wrap: anywhere; }
 
 /* Start page: fleet summary cards in the detail panel while no machine is picked. */
-.dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap: var(--gap); padding-top: 0.75rem; }
+.dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(max(15rem, 30%), 100%), 1fr)); gap: var(--gap); padding-top: 0.75rem; }
 .dashboard[hidden] { display: none; }
 .dash-list { list-style: none; margin: 0; padding: 0; font-size: var(--step--1); }
 .dash-list .hint { margin: 0.25rem 0 0; font-size: var(--step--2); }
@@ -399,35 +413,47 @@ dialog label[hidden] { display: none; }
 .dash-row .name:has(+ .where) { flex: 0 1 auto; }
 .dash-row .where { flex: 1 1 0; min-width: 3rem; text-align: right; color: var(--dim); font-family: var(--num); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dash-row .num { flex: none; min-width: 2.5rem; text-align: right; font-family: var(--num); color: var(--cyan); white-space: nowrap; }
-.stack { flex: 0 0 5rem; display: flex; height: 0.375rem; border-radius: 0; overflow: hidden; background: var(--grid); }
+.track { flex: 0 0 30%; background: var(--grid); }
+.stack { display: flex; height: 0.375rem; border-radius: 0; overflow: hidden; background: var(--grid); }
 .stack .running { background: var(--green); }
 .stack .caution { background: var(--amber); }
 .stack .failed { background: var(--red); }
 .stack .idle { background: var(--idle); }
 
 /* Narrow screens stack the panels and let the page scroll. */
-@media (max-width: 60rem) {
-  body { overflow: auto; }
-  .deck, .deck:has(#machine-body[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
-  .fleet { grid-row: auto; max-height: 60vh; }
-  .fleet-list .row { min-height: 2.75rem; }
+@media (max-width: 75rem) {
+  .state-chips button { padding-right: 0; }
+  .bar-actions { margin-left: 0; }
+}
+@media (max-width: 60rem), (max-height: 42rem) {
+  body { display: block; overflow: auto; }
+  .deck { --gap: 0.625rem; }
+  .bar { padding: 0.875rem; }
+  .bar-actions button { padding-inline: 0.5rem; }
+
+  .deck, .deck:has(#machine-body[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto; }
+  .fleet { grid-row: auto; height: max(28rem, 60vh); }
   .bulk button { min-height: 2.75rem; }
   .panes { height: 60vh; }
   .toasts { top: auto; bottom: 1rem; }
-  .map { min-height: 20rem; }
+  .machine-head { position: static; }
+  .topology { flex: none; height: 15rem; }
   .machine { overflow: visible; }
   .profiles-split { grid-template-columns: 1fr; }
-  .bar-actions { margin-left: 0; }
   .grid td { white-space: normal; overflow-wrap: anywhere; }
   .readouts > section { overflow-x: visible; }
-  .dash-row, .fleet-list .row { min-height: 2.75rem; }
+  .dash-row { min-height: 2.75rem; }
   .state-chips button, .tab-select, .tab .close { min-height: 2.75rem; }
   .toast { min-height: 2.75rem; }
 }
 @media (max-width: 30rem) {
-  .deck { grid-template-columns: minmax(0, 1fr); }
-  .fleet-list .repo, .fleet-list .profile { white-space: normal; overflow-wrap: anywhere; }
-  .topology { min-height: 12rem; }
+  .state-chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .state-chips button { flex-direction: row; align-items: center; gap: 0.375rem; padding-left: 0.375rem; }
+  .state-chips .lamp { position: static; margin: 0; }
+  .state-chips .n { font-size: 1rem; }
+  .render-mode legend { position: absolute; clip-path: inset(50%); }
+  .fleet-tools label { flex-direction: column; align-items: start; }
+  .bar-actions button { flex-grow: 1; }
 }
 
 /* Potato mode keeps the palette and layout and drops what costs frames. */
@@ -478,8 +504,8 @@ dialog label[hidden] { display: none; }
 .desktop-screen { width: 100%; height: 100%; }
 .desktop-note { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 0.5rem; color: var(--dim); font-size: var(--step--1); text-align: center; pointer-events: none; }
 .desktop-note[hidden] { display: none; }
-.card.wide { grid-column: 1 / -1; }
-.card.wide h4 { display: inline-block; margin-right: 0.75rem; }
+.dashboard > .wide { grid-column: 1 / -1; }
+.card.wide h3, .card.wide h4 { display: inline-block; margin-right: 0.75rem; }
 .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--gap); margin-top: 0.5rem; }
 .wall:empty { display: none; }
 .wall-tile { display: flex; flex-direction: column; gap: 0.25rem; }
@@ -501,7 +527,12 @@ dialog label, .fleet-tools label, .render-mode label { overflow-wrap: anywhere; 
 .attach-group .hint { margin: 0; }
 .commits .sha:hover { text-decoration: underline; }
 
-.dashboard .card h3 { font-size: var(--step--2); }
+#log-search { color: var(--dim); padding-top: 0.625rem; font-size: var(--step--1); }
+summary { cursor: pointer; }
+.dashboard .card { padding: 0.875rem; border-color: transparent; background: var(--night); }
+.dashboard .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--text); }
+.dashboard .card .status-line { color: var(--dim); }
+
 .xterm-accessibility { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .history-graph { width: 100%; height: 230px; }

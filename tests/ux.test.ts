@@ -93,7 +93,7 @@ test("a closed telemetry socket says how to reopen even after an SSH retry", () 
 });
 
 test("selecting a machine scrolls its detail into view only on the stacked small-viewport layout", () => {
-  expect(app).toContain('matchMedia("(max-width: 60rem)")');
+  expect(app).toContain('matchMedia("(max-width: 60rem), (max-height: 42rem)")');
   // Reduced motion gets an instant jump, never the smooth scroll (WCAG 2.3.3).
   expect(app).toContain('behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"');
 });

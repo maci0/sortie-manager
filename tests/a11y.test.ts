@@ -8,6 +8,8 @@ import { readFileSync } from "node:fs";
 const html = readFileSync("web/index.html", "utf8");
 const css = readFileSync("web/style.css", "utf8");
 const app = readFileSync("web/app.ts", "utf8");
+const insights = readFileSync("web/insights.ts", "utf8");
+const dashboard = readFileSync("web/dashboard.ts", "utf8");
 const alerts = readFileSync("web/alerts.ts", "utf8");
 const term = readFileSync("web/term.ts", "utf8");
 const desktop = readFileSync("web/desktop.ts", "utf8");
@@ -53,8 +55,8 @@ test("topology keyboard: arrows, Home/End, Enter and Space select", () => {
 });
 
 test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit", () => {
-  expect(app).toContain('el("h3", {}, title)');
-  expect(app).not.toContain('el("h4", {}, title)');
+  expect(dashboard).toContain('el("h3", {}, title)');
+  expect(dashboard).not.toContain('el("h4", {}, title)');
   expect(app).toContain("hideCanvases");
   expect(app).toContain('setAttribute("aria-hidden", "true")');
   expect(app).toContain('aria-busy');
@@ -86,8 +88,8 @@ test("filesystem bar has a text percent beside the decorative bar", () => {
 });
 
 test("dashboard state stack is one labelled image, not colour alone", () => {
-  expect(app).toContain('bar.setAttribute("role", "img")');
-  expect(app).toContain("LAMP_NAME[l]");
+  expect(insights).toContain('bar.setAttribute("role", "img")');
+  expect(insights).toContain("LAMP_NAME[l]");
 });
 
 test("commit buttons name the commit they show", () => {
