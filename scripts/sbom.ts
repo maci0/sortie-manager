@@ -115,7 +115,9 @@ let pkgLines = 0;
 const devOnly = new Set<string>();
 {
   const graph = new Map<string, string[]>();
-  for (const line of read("bun.lock").split("\n")) {
+  // `\r?\n`: a CRLF checkout (editor on Windows before eol=lf lands) would
+  // glue `\r` onto every lock entry and refuse a well-formed lockfile.
+  for (const line of read("bun.lock").split(/\r?\n/)) {
     const gm = /^ {4}"([^"]+)": \[/.exec(line);
     if (!gm) continue;
     const depNames = [...line.matchAll(/"(?:optionalD|d)ependencies": \{([^}]*)\}/g)].flatMap((dm) =>
@@ -136,7 +138,7 @@ const devOnly = new Set<string>();
   }
   for (const name of seen) if (!Object.hasOwn(pkg.dependencies ?? {}, name)) devOnly.add(name);
 }
-for (const line of read("bun.lock").split("\n")) {
+for (const line of read("bun.lock").split(/\r?\n/)) {
   // Count every package entry before the integrity shape is tested, so a
   // lockfile-format change that drops the sha512 shape fails here (naming
   // the mismatch) instead of emitting a plausible SBOM with silently

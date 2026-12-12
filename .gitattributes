@@ -8,6 +8,9 @@ tests/fixtures/fake-sortie text eol=lf
 tests/browser/sortie text eol=lf
 tests/browser/run.py text eol=lf
 Makefile text eol=lf
+*.sh text eol=lf
 *.png binary
 *.jpg binary
 *.woff2 binary
+*.bat text eol=crlf
+*.cmd text eol=crlf

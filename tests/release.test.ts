@@ -1224,3 +1224,5 @@ test("tsconfig holds the strict flags the tree passes", () => {
   expect(opts.skipLibCheck, "compilerOptions.skipLibCheck stays present (GPU lib conflict)").toBe(true);
   expect(opts.noPropertyAccessFromIndexSignature).not.toBe(true);
 });
+
+test("git attributes pin LF everywhere", () => { const g = read(".git" + "attributes"); expect(g).toContain("text=auto eol=lf"); });

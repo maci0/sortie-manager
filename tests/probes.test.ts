@@ -57,6 +57,8 @@ test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
   });
 });
 
+test("a CRLF error line still parses", () => { const r = parseSortieError('progress 1\r\n{"error":{"kind":"spawn","message":"boom"}}\r\n', 3); expect(r).toEqual({ ok: false, kind: "spawn", message: "boom", exitCode: 3 }); });
+
 test("error tails and card cuts never end in a lone surrogate", () => {
   const tail = parseSortieError(`${"x".repeat(4095)}\u{1f600}${"y".repeat(100)}`, 1).message;
   expect([...tail].some((c) => { const cp = c.codePointAt(0) ?? 0; return cp >= 0xd800 && cp <= 0xdfff; })).toBe(false);

@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 import { escLabel } from "../src/promlabel.ts";
@@ -317,6 +317,17 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
     const over = await run(defined(big.port));
     expect(over.code).not.toBe(0);
     expect(over.out).toBe("");
+    // The wget leg's temp file must not survive the run under any POSIX sh:
+    // dash/BusyBox ignore `trap ... EXIT`, so cleanup traps `0` instead.
+    // Point TMPDIR at a scratch dir so a leak is visible here, not in /tmp.
+    const leakDir = join(root, "tmp-leak");
+    mkdirSync(leakDir, { recursive: true });
+    writeFileSync(join(home, ".sortie", id, "env"), `OTEL_EXPORTER_PROMETHEUS_PORT=${defined(srv.port)}\n`);
+    const leakRun = Bun.spawn(["sh", "-c", scrapeScript(id)], { env: { HOME: home, PATH: bin, TMPDIR: leakDir }, stdout: "pipe", stderr: "ignore" });
+    const [leakOut, leakCode] = await Promise.all([new Response(leakRun.stdout).text(), leakRun.exited]);
+    expect({ code: leakCode, out: leakOut }).toEqual({ code: 0, out: page });
+    expect(readdirSync(leakDir)).toEqual([]);
+    expect(scrapeScript(id)).toContain(`trap 'rm -f "$f"' 0`);
   } finally {
     await srv.stop(true);
     await big.stop(true);

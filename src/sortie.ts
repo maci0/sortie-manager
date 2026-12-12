@@ -50,7 +50,9 @@ export type SortieConfig = { sortie: string; now?: (() => number) | undefined };
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {
-  const lines = stderr.trim().split("\n");
+  // `\r?\n`: a CRLF-writing host (or a sortie shim under a Windows-style
+  // wrapper) must not glue `\r` onto the JSON line this scan keys on.
+  const lines = stderr.trim().split(/\r?\n/);
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]?.trim() ?? "";
     if (!line.startsWith("{")) continue;
