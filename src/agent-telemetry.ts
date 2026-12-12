@@ -87,7 +87,8 @@ export class AgentTraces {
   }
 
   summary(ids: readonly string[], now: number): Record<string, AgentTelemetry> {
-    const result = Object.fromEntries(ids.map((id) => [id, { reviews: null, microagentRuns: null, linkedRuns: null }])) as Record<string, AgentTelemetry>;
+    const result: Record<string, AgentTelemetry> = {};
+    for (const id of ids) result[id] = { reviews: null, microagentRuns: null, linkedRuns: null };
     for (const [key, span] of this.spans) {
       if (now - span.seenAt >= RETENTION_MS) {
         this.spans.delete(key);

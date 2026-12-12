@@ -174,7 +174,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
       const entries: Entry[] = [];
       for (const raw of payload.entries.slice(0, 250)) {
         if (typeof raw !== "object" || raw === null) continue;
-        const candidate = raw as Record<string, unknown>;
+        const candidate: Record<string, unknown> = raw; // typeof-narrowed above; the annotation only adds the index signature
         const entryPath = candidate.path;
         const size = candidate.size;
         if (typeof entryPath === "string" && validPath(entryPath) && typeof size === "number" && Number.isSafeInteger(size) && size >= 0) entries.push({ path: entryPath, size });

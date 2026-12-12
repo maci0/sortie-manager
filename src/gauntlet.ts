@@ -39,20 +39,21 @@ export function journalScript(id: string): string {
   ].join(" ");
 }
 
+// Journal lines are untrusted remote JSON: every field stays `unknown` and is rechecked at its use below.
 type Event = {
-  ev?: string;
-  ts?: string;
-  dir?: string;
-  review?: string;
-  agent?: string;
-  loop?: number;
-  attempt?: number;
-  status?: string;
-  elapsed_s?: number;
-  tokens?: number;
-  thinking?: number;
-  ins?: number;
-  del?: number;
+  ev?: unknown;
+  ts?: unknown;
+  dir?: unknown;
+  review?: unknown;
+  agent?: unknown;
+  loop?: unknown;
+  attempt?: unknown;
+  status?: unknown;
+  elapsed_s?: unknown;
+  tokens?: unknown;
+  thinking?: unknown;
+  ins?: unknown;
+  del?: unknown;
 };
 
 export type RunStats = {
@@ -122,7 +123,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     linesAdded: null,
     linesRemoved: null,
     // Null prototype: an agent named __proto__ or constructor is data, not a prototype to mutate.
-    byAgent: Object.create(null) as RunStats["byAgent"],
+    byAgent: Object.create(null) as Record<string, AgentCounts>,
     // The script tails MAX_EVENTS + 1 review events (journalScript), so a length past
     // MAX_EVENTS is exactly the overflow sentinel's signal; no second count exists.
     truncated: reviews.length > MAX_EVENTS,
@@ -207,7 +208,7 @@ type AgentCounts = RunStats["byAgent"][string];
 
 /** Name-sorted agents on a null-prototype record: an agent named `__proto__` or `constructor` is data, not a prototype, and wire order must not depend on encounter/scrape order (a replay replays byte-for-byte). */
 function sortedByAgent(byAgent: Record<string, AgentCounts>): RunStats["byAgent"] {
-  const sorted: Record<string, AgentCounts> = Object.create(null) as RunStats["byAgent"];
+  const sorted: Record<string, AgentCounts> = Object.create(null) as Record<string, AgentCounts>;
   for (const agent of Object.keys(byAgent).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) sorted[agent] = defined(byAgent[agent]);
   return sorted;
 }
@@ -228,7 +229,7 @@ export function aggregate(runs: RunStats[]): FleetStats {
     tokPerS: 0,
     linesAdded: null,
     linesRemoved: null,
-    byAgent: Object.create(null) as FleetStats["byAgent"],
+    byAgent: Object.create(null) as Record<string, AgentCounts>,
     truncated: false,
   };
   for (const r of runs) {

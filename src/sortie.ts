@@ -52,7 +52,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
     const line = lines[i]?.trim() ?? "";
     if (!line.startsWith("{")) continue;
     try {
-      const e = (JSON.parse(line) as { error?: { kind?: unknown; message?: unknown } }).error;
+      const e = (JSON.parse(line) as { error?: { kind?: unknown; message?: unknown } | null }).error;
       if (e && typeof e.message === "string") {
         return { ok: false, kind: typeof e.kind === "string" ? replaceLoneSurrogates(e.kind) : "error", message: replaceLoneSurrogates(e.message), exitCode };
       }

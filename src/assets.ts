@@ -67,6 +67,14 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
   return bytes;
 }
 
+/** Brotli via CompressionStream: web types have no brotli, Bun does. The write is fire-and-forget on purpose: awaiting it before draining the readable deadlocks under Bun.serve backpressure, and the catch aborts the readable so the await fails into the caller instead of hanging. */
+async function brotliCompress(bytes: Uint8Array): Promise<Uint8Array> {
+  const cs = new CompressionStream("brotli" as CompressionFormat);
+  const w = cs.writable.getWriter();
+  void w.write(bytes as BufferSource).then(() => w.close()).catch(() => void cs.readable.cancel().catch(() => {}));
+  return new Uint8Array(await new Response(cs.readable).arrayBuffer());
+}
+
 /** One asset's precompressed variants, built lazily per asked encoding and then cached; brotli is async. */
 async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level: number, enc: string): Promise<Uint8Array | undefined> {
   // The entry is content-keyed, not URL-keyed: `key` names the URL (e.g. /fonts/<file>,
@@ -94,15 +102,7 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
     let made: Uint8Array;
     if (enc === "br") {
       try {
-        const cs = new CompressionStream("brotli" as CompressionFormat); // @types/web has no brotli, Bun does
-        const w = cs.writable.getWriter();
-        // Fire-and-forget is load-bearing here: awaiting the write before draining the
-        // readable deadlocks under Bun.serve backpressure (the writer waits for a reader
-        // the response has not attached yet). The catch handles rejection so it cannot
-        // surface as an unhandled rejection, and aborts the readable so the await below
-        // fails into the outer catch (fallback to gzip/zstd) instead of hanging.
-        void w.write(bytes as BufferSource).then(() => w.close()).catch(() => void cs.readable.cancel().catch(() => {}));
-        made = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+        made = await brotliCompress(bytes);
       } catch {
         return undefined; // No brotli here: another accepted encoding or identity still covers the client.
       }
@@ -194,10 +194,7 @@ export async function negotiateJson(req: Request, bytes: Uint8Array): Promise<{ 
   for (const enc of acceptedEncodings(req)) {
     try {
       if (enc === "br") {
-        const cs = new CompressionStream("brotli" as CompressionFormat);
-        const w = cs.writable.getWriter();
-        void w.write(bytes as BufferSource).then(() => w.close()).catch(() => void cs.readable.cancel().catch(() => {}));
-        const made = new Uint8Array(await new Response(cs.readable).arrayBuffer());
+        const made = await brotliCompress(bytes);
         if (made.byteLength > 0 && made.byteLength < bytes.byteLength) return { body: made, encoding: enc };
         continue;
       }

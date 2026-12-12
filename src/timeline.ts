@@ -7,11 +7,12 @@ const LIMIT = 100;
 type TimelineEvent = { time: string; action: string; exit_code: number | null };
 
 export function timelineItems(data: unknown, id: string): TimelineEvent[] | null {
-  const items = (data as { items?: unknown } | null)?.items;
+  const items = typeof data === "object" && data !== null ? (data as { items?: unknown }).items : undefined;
   if (!Array.isArray(items)) return null;
   return items.slice(-LIMIT).flatMap((item: unknown) => {
-    const event = item as Record<string, unknown> | null;
-    if (event?.id !== id || typeof event.time !== "string" || typeof event.action !== "string"
+    if (typeof item !== "object" || item === null) return [];
+    const event = item as Record<string, unknown>;
+    if (event.id !== id || typeof event.time !== "string" || typeof event.action !== "string"
       || (event.exit_code !== null && (typeof event.exit_code !== "number" || !Number.isSafeInteger(event.exit_code)))) return [];
     const at = parseInstantMs(event.time);
     if (at === null) return [];

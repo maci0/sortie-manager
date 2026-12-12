@@ -226,7 +226,9 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
 function resultCard(line: string | undefined): Card | null {
   if (!line) return null;
   try {
-    const r = JSON.parse(line) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(line);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
+    const r = parsed as Record<string, unknown>;
     // Parsed keys/values can carry a lone surrogate from a "\ud800" escape in the JSON text,
     // which the line-level clean in parseProbe cannot see (six ASCII chars there): clean here too.
     // Name order, not JSON key order: the same result object spelled in any key

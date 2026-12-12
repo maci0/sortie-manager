@@ -2,6 +2,7 @@ import { defined } from "../defined.ts";
 import { Database, type Statement } from "bun:sqlite";
 import { constants, closeSync, fsyncSync, fstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
+import { errnoCode } from "./errno.ts";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
 import { replaceLoneSurrogates, truncateUtf8 } from "./text.ts";
@@ -36,7 +37,7 @@ export function historyConfig(file: string | undefined, watch: string | undefine
   try {
     st = statSync(file);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`SORTIE_MANAGER_HISTORY is not a usable database path (${(e as NodeJS.ErrnoException).code ?? "error"})`);
+    if (errnoCode(e) !== "ENOENT") throw new Error(`SORTIE_MANAGER_HISTORY is not a usable database path (${errnoCode(e) ?? "error"})`);
     try {
       if (!statSync(dirname(file)).isDirectory()) throw new Error("SORTIE_MANAGER_HISTORY parent is not a directory");
     } catch (e) {

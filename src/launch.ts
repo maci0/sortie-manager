@@ -123,8 +123,8 @@ function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: numbe
 
 /** Returns argv after `sortie` and its working directory. */
 export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: number | undefined; terminal?: boolean }): { argv: string[]; cwd: string } {
-  if (typeof raw !== "object" || raw === null) throw new LaunchError("launch request must be a JSON object");
-  const r = raw as Record<string, unknown>;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new LaunchError("launch request must be a JSON object");
+  const r = raw as Record<string, unknown>; // narrowed object above; the cast only adds the index signature
   const ttlSeconds = workloadTTL(r, schema, opts?.ttlLimit, opts?.terminal === true);
   const cwd = existing("dir", text("dir", r.dir), "dir");
   if (!cwd) throw new LaunchError("dir is required: the local checkout to launch from");

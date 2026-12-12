@@ -1,6 +1,7 @@
 import { MAX_TTL_SECONDS, type LaunchLimits } from "./launch-budget.ts";
 import { historyConfig, type HistoryConfig } from "./history.ts";
 import { errnoCode } from "./errno.ts";
+import { errMessage } from "./log.ts";
 import { readNomad, type Nomad } from "./nomad.ts";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -131,7 +132,7 @@ function ensureUsableDir(name: string, dir: string): string {
       st = statSync(candidate);
     } catch (e) {
       if (errnoCode(e) === "ENOENT") continue;
-      throw new ConfigError(`${name} is not a usable directory, got ${JSON.stringify(dir)}: ${(e as Error).message}`);
+      throw new ConfigError(`${name} is not a usable directory, got ${JSON.stringify(dir)}: ${errMessage(e)}`);
     }
     if (!st.isDirectory()) throw new ConfigError(`${name} is not a directory, got ${JSON.stringify(dir)}`);
     return candidate;

@@ -309,7 +309,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     gpuTemperatureC: null,
     cores: [],
     ctxt: null,
-    mem: Object.create(null),
+    mem: Object.create(null) as Record<string, number>,
     oomKills: null,
     net: new Map(),
     disk: new Map(),
