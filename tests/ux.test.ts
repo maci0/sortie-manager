@@ -198,7 +198,9 @@ test("loading, closing or failing in Doctor and Resources names the next step", 
 });
 
 test("discarding profile edits asks first, on switch and on close", () => {
-  expect(app).toContain('confirm("Discard unsaved profile edits and load this profile?")');
-  expect(app).toContain('confirm("Discard unsaved profile edits?")');
+  // Styled ask(), never a native confirm prompt: those cannot run inside the modal
+  // Profiles dialog without trapping focus behind it (WCAG 2.1.1, 2.4.3).
+  expect(app).not.toMatch(/\bconfirm\(/);
+  expect(app).toContain('ask("Discard unsaved profile edits?"');
   expect(app).toContain("return dirty;");
 });

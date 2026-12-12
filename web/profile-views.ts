@@ -353,7 +353,10 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const headers = sortable.map((key, n) => {
     const cell = defined(heading.cells[columns.length - sortable.length + n]);
     const label = key === "progress" ? "Frame progress" : metrics[key];
-    const button = el("button", { type: "button", className: "mini", title: `Sort by ${label}` }, `${label} ↕`);
+    // Name from creation, not only after the first click: a screen reader listing the
+    // sort controls before any click must hear each one's purpose (WCAG 4.1.2). The
+    // glyph stays visual only; the label below replaces it once sorted.
+    const button = el("button", { type: "button", className: "mini", title: `Sort by ${label}`, "aria-label": `Sort by ${label}` }, `${label} `, el("span", { "aria-hidden": "true" }, "↕"));
     button.dataset.focusKey = `metric:${key}`;
     button.style.whiteSpace = "nowrap";
     cell.replaceChildren(button);

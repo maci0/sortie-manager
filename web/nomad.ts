@@ -49,6 +49,10 @@ export function mountNomad(
   const refreshBtn = $<HTMLButtonElement>("nomad-refresh");
   fillSelect(select, jobs.map(j => [j, j]));
   let busy = false;
+  let polling = false;
+  // Latest snapshot deferred while the task select holds focus (see update()).
+  let pendingText = "";
+  let pendingChoices: [string, string][] | null = null;
   let logRequest = 0;
   function resetLog() {
     logRequest++;
@@ -76,7 +80,11 @@ export function mountNomad(
     // Busy disables the other actions too: a queued refresh/submit during a slow round-trip
     // read as silence, and a second submit stacked a second confirm over the first.
     busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
-    if (!action) status.textContent = "Loading Nomad jobs…";
+    // Only a user-initiated load announces progress: this also runs on the 5s poll, and
+    // writing "Loading…"/"" into the role=status region twice per poll would flood a
+    // screen reader reading allocations (WCAG 4.1.3). Polls stay silent; real changes
+    // are written below only when the snapshot actually differs.
+    if (!action && !polling) status.textContent = "Loading Nomad jobs…";
     const job = select.value;
     try {
       if (action) {
@@ -91,8 +99,8 @@ export function mountNomad(
       type Scheduling = { reason: string; failures: { group: string; exhausted: number | null; constraints: Count[]; resources: Count[] }[] };
       const r = await api<{ allocations: Row[]; total: number; scheduling: Scheduling | null }>(`nomad?job=${encodeURIComponent(job)}`);
       if (!dialog.open) return;
-      if (!action) status.textContent = "";
-      rows.textContent = [
+      if (!action && !polling) status.textContent = "";
+      const text = [
         r.scheduling?.reason || (r.scheduling ? "" : "Scheduling details unavailable"),
         ...(r.scheduling?.failures ?? []).map(f => [
           f.group || "Task group",
@@ -106,24 +114,53 @@ export function mountNomad(
           a.rss === null ? "" : `${(a.rss / 1048576).toFixed(1)} MiB RSS`, a.reason,
         ].filter(Boolean).join(" · ")),
       ].filter(Boolean).join("\n");
-      const choices: [string, string][] = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${a.id.slice(0, 8)} · ${t}`]));
-      const previous = task.value;
-      fillSelect(task, choices, previous);
-      if (previous && previous !== task.value) { logRequest++; logText.textContent = ""; }
-      readLog.disabled = logs.hidden = !choices.length;
+      // Rewriting identical rows/select options on every poll moves a screen reader's
+      // virtual cursor and destroys focus in the task select (WCAG 4.1.3, 2.4.3); a
+      // poll writes only when the snapshot changed, and never while the task select
+      // (or the log it would reset) holds focus.
+      const taskFocused = dialog.contains(task) && task.contains(document.activeElement);
+      if (taskFocused) {
+        // Defer: remember the fresh snapshot and apply it when focus leaves the select.
+        pendingText = text;
+        pendingChoices = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${a.id.slice(0, 8)} · ${t}`] as [string, string]));
+      } else {
+        if (rows.textContent !== text) rows.textContent = text;
+        const choices: [string, string][] = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${a.id.slice(0, 8)} · ${t}`]));
+        const previous = task.value;
+        fillSelect(task, choices, previous);
+        if (previous && previous !== task.value) { logRequest++; logText.textContent = ""; }
+        readLog.disabled = logs.hidden = !choices.length;
+      }
     } catch (e) {
-      if (dialog.open) status.textContent = `Could not load Nomad jobs — ${errMessage(e)}. Press Refresh to try again.`;
+      // A polling failure announces once, not every 5s; a user-initiated failure always names the retry.
+      if (dialog.open && (!polling || status.textContent === "")) status.textContent = `Could not load Nomad jobs — ${errMessage(e)}. Press Refresh to try again.`;
       rows.textContent = "";
       resetLog();
       logs.hidden = true;
-    } finally { busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false; }
+    } finally { busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false; polling = false; }
   }
   const open = () => {
     dialog.showModal();
     void update();
-    const timer = setInterval(() => void update(), 5000);
-    dialog.addEventListener("close", () => { clearInterval(timer); resetLog(); logs.hidden = true; }, { once: true });
+    const poll = () => { polling = true; void update(); };
+    const timer = setInterval(poll, 5000);
+    dialog.addEventListener("close", () => { clearInterval(timer); resetLog(); logs.hidden = true; pendingText = ""; pendingChoices = null; }, { once: true });
   };
+  // Apply a snapshot deferred while the task select held focus, so the rows never
+  // lag a whole dialog session behind what the server last reported.
+  task.addEventListener("focusout", () => {
+    if (!dialog.open) { pendingText = ""; pendingChoices = null; return; }
+    if (pendingText && rows.textContent !== pendingText) rows.textContent = pendingText;
+    pendingText = "";
+    if (pendingChoices) {
+      const choices = pendingChoices;
+      pendingChoices = null;
+      const previous = task.value;
+      fillSelect(task, choices, previous);
+      if (previous && previous !== task.value) { logRequest++; logText.textContent = ""; }
+      readLog.disabled = logs.hidden = !choices.length;
+    }
+  });
   select.onchange = () => { status.textContent = ""; resetLog(); logs.hidden = true; void update(); };
   $("nomad-run").onclick = () => void update("run");
   $("nomad-stop").onclick = () => void update("stop");

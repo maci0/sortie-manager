@@ -1967,9 +1967,12 @@ async function openProfiles(keepEdit = false) {
       ? customs.map((c) => {
           const b = el("button", { type: "button" }, c.name);
           if (keepEdit && nameEl.value.normalize("NFC") === c.name.normalize("NFC")) b.setAttribute("aria-current", "true");
-          b.addEventListener("click", () => {
+          b.addEventListener("click", async () => {
             // Loading another profile replaces the editor; unsaved edits are lost silently otherwise.
-            if (syncProfileUnsaved() && !confirm("Discard unsaved profile edits and load this profile?")) return;
+            // A native confirm prompt cannot run inside the modal Profiles dialog (focus is trapped
+            // behind it and the return path is inconsistent), so use the styled ask() dialog,
+            // which stacks above it and returns focus to this button (WCAG 2.1.1, 2.4.3).
+            if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits?", "Loading another profile replaces the editor. Unsaved edits will be lost.", "Discard edits", true))) return;
             profileLoaded = { name: c.name, script: c.script };
             nameEl.value = c.name;
             scriptEl.value = c.script;
@@ -2301,15 +2304,19 @@ async function boot() {
   $("launch-close").addEventListener("click", () => { storeLaunchDraft(); $<HTMLDialogElement>("launch").close(); });
   // Escape closes a native dialog without the click handler: keep the same draft either way out.
   $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
-  $("profiles-close").addEventListener("click", () => {
-    if (syncProfileUnsaved() && !confirm("Discard unsaved profile edits?")) return;
+  $("profiles-close").addEventListener("click", async () => {
+    if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true))) return;
     $<HTMLDialogElement>("profiles").close();
   });
   // Escape is the same door out: cancel the close while edits are unsaved.
+  // The cancel event itself must be stopped synchronously, then the styled ask() (stacked
+  // above Profiles) decides; a native confirm prompt here is unreachable behind the modal.
   $<HTMLDialogElement>("profiles").addEventListener("cancel", (e) => {
     if (!syncProfileUnsaved()) return;
-    if (confirm("Discard unsaved profile edits?")) $<HTMLDialogElement>("profiles").close();
-    else e.preventDefault();
+    e.preventDefault();
+    void ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true).then((discard) => {
+      if (discard) $<HTMLDialogElement>("profiles").close();
+    });
   });
   $("doctor-close-top").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
   bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");

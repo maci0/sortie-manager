@@ -16,6 +16,7 @@ const desktop = readFileSync("web/desktop.ts", "utf8");
 const panes = readFileSync("web/panes.ts", "utf8");
 const doctor = readFileSync("web/doctor.ts", "utf8");
 const profileViews = readFileSync("web/profile-views.ts", "utf8");
+const nomad = readFileSync("web/nomad.ts", "utf8");
 
 test("every id the page script dereferences exists in index.html (launch dialog opened)", () => {
   expect(html).toContain('id="launch-attach-hint"');
@@ -223,4 +224,21 @@ test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, cha
   expect(insights).toContain("list.tabIndex = 0");
   expect(css).not.toContain("#536378");
   expect(html).toContain('aria-describedby="bulk-hint">Release');
+});
+
+test("a11y round 4: no native confirm, sort names at creation, nomad poll silent, chart keyboard cursor", () => {
+  // Native prompts cannot run inside a modal dialog without trapping focus behind it.
+  expect(app).not.toMatch(/\bconfirm\(/);
+  expect(app).toContain('ask("Discard unsaved profile edits?"');
+  // Sort buttons carry their accessible name before any click, not only after (WCAG 4.1.2).
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the sort button's template-literal aria-label verbatim
+  expect(profileViews).toContain('"aria-label": `Sort by ${label}`');
+  // The 5s Nomad poll never writes the status region or identical rows (WCAG 4.1.3, 2.4.3).
+  expect(nomad).toContain("if (!action && !polling) status.textContent");
+  expect(nomad).toContain("rows.textContent !== text");
+  expect(nomad).toContain("taskFocused");
+  // Timeline chart: keyboard cursor with a focus-scoped live detail (WCAG 2.1.1).
+  expect(insights).toContain("chart.tabIndex = 0");
+  expect(insights).toContain('chart.addEventListener("keydown"');
+  expect(insights).toContain('detail.setAttribute("role", "status")');
 });
