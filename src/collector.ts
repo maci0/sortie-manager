@@ -51,6 +51,8 @@ export class Collector {
   private stall: Timer | null = null;
   /** Which stream's watchdog `this.stall` is: a superseded stream's exit path must not clear (or fire through) its successor's timer. */
   private stallProc: Subprocess<"ignore" | "pipe", "pipe", "pipe"> | null = null;
+  /** Cancels this stream's stderr reader; set on spawn, run by stop() and by the exit path. */
+  private stderrStop: (() => void) | null = null;
   private stopped = false;
   private interactive = false;
   waiting = false;
@@ -219,12 +221,24 @@ export class Collector {
     };
     armStall();
     let stderr = "";
+    // Explicit reader cancelled on stop()/exit below: a `for await` here would
+    // stay pending on a grandchild holding the stderr pipe after this stream
+    // was stopped and its group killed, pinning the stream and closure.
+    const stderrReader = proc.stderr.getReader();
+    this.stderrStop = () => { void stderrReader.cancel().catch(() => {}); };
     void (async () => {
       try {
-        for await (const chunk of proc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
+        const decoder = new TextDecoder();
+        for (;;) {
+          const { done, value } = await stderrReader.read();
+          if (done) break;
+          stderr = tailChars(stderr + decoder.decode(value, { stream: true }), STDERR_KEEP);
+        }
       } catch (e) {
         // A stream torn down by stop() (or superseded) is expected; only a live stream's failure is news.
         if (this.proc === proc) logLine("error", "telemetry stderr read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
+      } finally {
+        try { stderrReader.releaseLock(); } catch { /* already released */ }
       }
     })();
     void (async () => {
@@ -264,6 +278,9 @@ export class Collector {
         if (this.proc === proc) logLine("error", "telemetry stream read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
       }
       const code = await proc.exited;
+      // The child is gone but a grandchild can hold its stderr pipe: cancel
+      // this stream's reader (a successor keeps its own `stderrStop`).
+      if (this.proc === proc) { this.stderrStop?.(); this.stderrStop = null; }
       // Only this stream's own watchdog is cleared here: a successor's (stop()+start()
       // while this proc exited) must keep its stall bound.
       if (this.stallProc === proc) {
@@ -322,6 +339,8 @@ export class Collector {
     if (this.stall) clearTimeout(this.stall);
     this.stall = null;
     this.stallProc = null;
+    this.stderrStop?.();
+    this.stderrStop = null;
     if (this.proc) killGroup(this.proc);
     this.proc = null;
   }

@@ -55,6 +55,7 @@ describe("Nomad job inspection", () => {
   });
 
   test("scopes logs to the job and task and caps redacted output", async () => {
+    let cancelled = false;
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
       const url = new URL(String(input));
       if (url.pathname.endsWith("/allocations")) return Response.json(list);
@@ -62,7 +63,13 @@ describe("Nomad job inspection", () => {
       expect(url.searchParams.get("follow")).toBe("false");
       expect(url.searchParams.get("task")).toBe(task);
       expect(url.searchParams.get("type")).toBe("stderr");
-      return new Response(`TOKEN=hidden\n${cfg.token}\n${"unfinished".repeat(4096)}`);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`TOKEN=hidden\n${cfg.token}\n${"unfinished".repeat(4096)}`));
+        },
+        cancel() { cancelled = true; },
+      });
+      return new Response(stream);
     }, { preconnect: fetch.preconnect }));
     try {
       expect(nomadLog(new URLSearchParams({ allocation, task, stream: "other" }))).toBeNull();
@@ -70,6 +77,8 @@ describe("Nomad job inspection", () => {
       expect(get).toHaveBeenCalledTimes(1);
       expect(await nomad(cfg, job, { allocation, task, stream: "stderr" }))
         .toEqual({ text: "TOKEN=[redacted]\n[redacted]\n", truncated: true });
+      // The oversized reply's unread tail is cancelled, not left to pin its socket.
+      expect(cancelled).toBe(true);
       expect(get).toHaveBeenCalledTimes(3);
     } finally { get.mockRestore(); }
   });

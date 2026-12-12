@@ -149,13 +149,24 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     }
     const decoder = new TextDecoder("utf-8"); // Nomad API text is UTF-8 by contract; explicit like `spawn.ts`
     let data = "", size = 0;
-    for await (const chunk of res.body) {
-      if (chunk.length > limit - size) {
-        data += decoder.decode(chunk.subarray(0, limit - size), { stream: true });
-        return { data: data.slice(0, data.lastIndexOf("\n") + 1), truncated: true };
+    // Reader (not for-await) so the oversized-reply bail can cancel the unread
+    // tail: abandoning an async iterator alone leaves the stream locked and
+    // its connection pinned until the fetch timeout, one socket per reply.
+    const reader = res.body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value.length > limit - size) {
+          data += decoder.decode(value.subarray(0, limit - size), { stream: true });
+          await reader.cancel();
+          return { data: data.slice(0, data.lastIndexOf("\n") + 1), truncated: true };
+        }
+        size += value.length;
+        data += decoder.decode(value, { stream: true });
       }
-      size += chunk.length;
-      data += decoder.decode(chunk, { stream: true });
+    } finally {
+      try { reader.releaseLock(); } catch { /* already released */ }
     }
     return { data: data + decoder.decode(), truncated: false };
   }

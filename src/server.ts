@@ -1471,15 +1471,32 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           streamProcs.add(d);
           reg.streamStart();
           let stderr = "";
+          // Explicit reader, cancelled with stdout on socket close / child exit:
+          // a `for await` here would stay pending on a grandchild holding the
+          // stderr pipe for its whole life after the page left.
+          const stderrReader = vnc.stderr.getReader();
+          const stopStderr = () => void stderrReader.cancel().catch(() => {});
           void (async () => {
-            for await (const chunk of vnc.stderr.pipeThrough(new TextDecoderStream("utf-8"))) stderr = tailChars(stderr + chunk, STDERR_KEEP);
-          })().catch((e) => logLine("error", "desktop stderr read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts));
+            try {
+              const decoder = new TextDecoder();
+              for (;;) {
+                const { done, value } = await stderrReader.read();
+                if (done) break;
+                stderr = tailChars(stderr + decoder.decode(value, { stream: true }), STDERR_KEEP);
+              }
+            } catch (e) {
+              // A cancel from socket close / child exit is the normal end.
+              if (ws.readyState === WebSocket.OPEN) logLine("error", "desktop stderr read failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
+            } finally {
+              try { stderrReader.releaseLock(); } catch { /* already released */ }
+            }
+          })();
           // The pipe is read through an explicit reader so the socket's close can cancel
           // it: `for await` with the readyState guard alone kept draining (and buffering
           // nowhere, but pinning the stream and the `sortie ssh` child) for the child's
           // life after the page left, since only the kill in `close` half-ended it.
           const stdoutReader = vnc.stdout.getReader();
-          const stopStdout = () => void stdoutReader.cancel().catch(() => {});
+          const stopStdout = () => { void stdoutReader.cancel().catch(() => {}); stopStderr(); };
           d.stopStdout = stopStdout;
           // Desktop delivery is backpressured (`wsDesktopSend`): a frame the socket
           // buffer refuses (-1) parks this read until `drain` (or the stall teardown),
