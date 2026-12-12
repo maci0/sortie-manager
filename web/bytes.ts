@@ -3,10 +3,13 @@
  * negative-capable: a signed delta may format) and the resources panel
  * (`formatRate` in `resources.ts`, `/s` suffix, negative reads missing).
  * One promotion rule owns both: a value that rounds to 1024 in its unit is
- * promoted to `1.0` of the next unit, never printed as `1024 <unit>`.
+ * promoted to `1.0` of the next unit, never printed as `1024 <unit>`
+ * (the last unit EiB excepted: no next unit exists there).
  */
 
-const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] as const;
+// Ceiling: the last unit (EiB) has no promotion target, so a value rounding to
+// 1024 EiB (~2^70 bytes, past any real counter) prints in full; add ZiB/YiB to extend.
+const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
 
 /**
  * Format `value` bytes with `suffix` appended after the unit. `startUnit`
@@ -26,7 +29,10 @@ export function formatBytes(value: number | null, suffix = "", startUnit = 0): s
   // 1023.9 B would round to "1024 B"; promote so the displayed unit matches the number.
   if (index === 0 && Math.abs(v) >= 999.5) return `${(v / 1024).toFixed(1)} KiB${suffix}`;
   const shown = v.toFixed(Math.abs(v) < 10 && index > 0 ? 1 : 0);
-  // Rounding at the top unit (1048575 B = "1024 KiB") or here (last unit) still names the next unit's number.
+  // Rounding at the top unit (1048575 B = "1024 KiB") still names the next unit's number.
   if (index < BYTE_UNITS.length - 1 && Math.abs(Number(shown)) >= 1024) return `${(v / 1024).toFixed(1)} ${BYTE_UNITS[index + 1]}${suffix}`;
+  // At the last unit there is no next unit to promote to: a value that rounds to
+  // 1024 there is printed in full EiB (1023.9 EiB reads "1024 EiB", never a
+  // one-decimal "1024.0 EiB" that overshoots the same boundary from above).
   return `${shown} ${BYTE_UNITS[index]}${suffix}`;
 }

@@ -39,8 +39,11 @@ export function resourceSample(value: unknown): Measure {
   const rate = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
   const m = value as { diskReadBps?: unknown; diskWriteBps?: unknown; netRxBps?: unknown; netTxBps?: unknown; cpuPct?: unknown; gpuPct?: unknown; memUsedKiB?: number; memTotalKiB?: number; fs?: { mount: string; sizeKiB: number; usedKiB: number }[] };
   const root = Array.isArray(m.fs) ? m.fs.find((f) => f?.mount === "/") : undefined;
-  const disk = root && root.sizeKiB > 0 ? percent(100 * (root.usedKiB / root.sizeKiB)) : null;
-  const memory = typeof m.memUsedKiB === "number" && typeof m.memTotalKiB === "number" && m.memTotalKiB > 0
+  // Both operands must be finite, like the telemetry/history shares: an infinite
+  // total divides to a finite 0, which percent() would read as a real "0% used"
+  // instead of missing. Missing telemetry is null end to end, never a false zero.
+  const disk = root && Number.isFinite(root.sizeKiB) && root.sizeKiB > 0 && Number.isFinite(root.usedKiB) ? percent(100 * (root.usedKiB / root.sizeKiB)) : null;
+  const memory = typeof m.memUsedKiB === "number" && typeof m.memTotalKiB === "number" && Number.isFinite(m.memUsedKiB) && Number.isFinite(m.memTotalKiB) && m.memTotalKiB > 0
     ? percent(100 * (m.memUsedKiB / m.memTotalKiB)) : null;
   return {
     cpu: percent(m.cpuPct), gpu: percent(m.gpuPct), memory, disk,

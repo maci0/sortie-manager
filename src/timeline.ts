@@ -9,7 +9,10 @@ type TimelineEvent = { time: string; action: string; exit_code: number | null };
 export function timelineItems(data: unknown, id: string): TimelineEvent[] | null {
   const items = typeof data === "object" && data !== null ? (data as { items?: unknown }).items : undefined;
   if (!Array.isArray(items)) return null;
-  return items.slice(-LIMIT).flatMap((item: unknown) => {
+  // Filter to this session's valid events first, then keep the newest LIMIT: slicing the raw
+  // page first lets other sessions' tail events evict this machine's own latest events, so the
+  // panel showed an older window than the documented "latest lifecycle events" (docs).
+  return items.flatMap((item: unknown) => {
     if (typeof item !== "object" || item === null) return [];
     const event = item as Record<string, unknown>;
     if (event.id !== id || typeof event.time !== "string" || typeof event.action !== "string"
@@ -22,5 +25,5 @@ export function timelineItems(data: unknown, id: string): TimelineEvent[] | null
     // (years 0000-9999 with a large offset stay finite) — still within Date's
     // ±8.64e15 ms for 4-digit years — so `toISOString` cannot throw here.
     return [{ time: new Date(at).toISOString(), action: truncateUtf8(redact(event.action), 120), exit_code: event.exit_code }];
-  });
+  }).slice(-LIMIT);
 }

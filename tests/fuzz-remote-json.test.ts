@@ -353,7 +353,10 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 		expect(got, `${where} present`).not.toBeNull();
 		if (!got) continue;
 		expect(got.length, `${where} cap`).toBeLessThanOrEqual(100);
-		const keptModel = items.slice(-100).filter((raw) => {
+		// The documented window is this session's latest events: keep every valid
+		// event for the session, then slice — the raw page is not sliced first, or
+		// other sessions' tail events evict this machine's own latest events.
+		const keptModel = items.filter((raw) => {
 			const e = raw as Record<string, unknown>;
 			return (
 				e.id === id &&
@@ -364,7 +367,7 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 					(typeof e.exit_code === "number" &&
 						Number.isSafeInteger(e.exit_code)))
 			);
-		});
+		}).slice(-100);
 		expect(got.length, `${where} model count`).toBe(keptModel.length);
 		got.forEach((e, k) => {
 			// Timeline stamps canonicalize to UTC (see src/timeline.ts): the kept
