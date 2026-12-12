@@ -6,6 +6,10 @@
 import type { Sections } from "./frames.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
+/** Highest per-core index kept: `cores[]` is index-sized, so a remote `cpu100000000` line
+ * must not size a sparse array `toMetrics` then walks (and JSON-serializes) hole by hole.
+ * 1024 is past every deployed core count; an index past it is a malformed line, dropped. */
+const MAX_CORE_INDEX = 1024;
 /** Processes kept per sample, busiest first. */
 const TOP_PROCESSES = 8;
 /** `df` and the /proc/<pid>/stat walk run on the first two samples (process CPU needs two readings), then every Nth. */
@@ -267,7 +271,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // a malformed core must hold its slot as null, not shift every later core one slot down
       // and attribute its delta to the wrong core.
       const coreIndex = Number(f[0]!.slice(3));
-      if (Number.isSafeInteger(coreIndex)) sample.cores[coreIndex] = cpuTimes(f.slice(1));
+      if (Number.isSafeInteger(coreIndex) && coreIndex <= MAX_CORE_INDEX) sample.cores[coreIndex] = cpuTimes(f.slice(1));
     } else if (f[0] === "ctxt") {
       const v = numField(f[1], NaN);
       // A context-switch count is a whole number: a fractional read is malformed, never a fraction of a switch.

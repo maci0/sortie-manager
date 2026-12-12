@@ -327,6 +327,18 @@ test("a malformed per-core line holds its core slot instead of shifting later co
   expect(toMetrics(b, a).corePct).toEqual([null, 100]);
 });
 
+test("a remote per-core index past the cap is a malformed line, not a sparse-array size", () => {
+  const fr = (cores: string) =>
+    `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@stat\ncpu 2000 0 0 2000 0 0 0 0 0 0\n${cores}@@meminfo\n@@end\n`;
+  const wild = parseSample(splitFrames(fr("cpu100000000 1 0 0 1000 0 0 0 0 0 0\n")).frames[0]!, null, null)!;
+  expect(wild.cores).toHaveLength(0);
+  expect(toMetrics(wild, null).corePct).toEqual([]);
+  // A legitimate high core still lands at its true index.
+  const hi = parseSample(splitFrames(fr("cpu1024 1 0 0 1000 0 0 0 0 0 0\n")).frames[0]!, null, null)!;
+  expect(hi.cores).toHaveLength(1025);
+  expect(hi.cores[1024]).not.toBeNull();
+});
+
 test("non-decimal and empty remote fields are malformed, not hex or zero counters", () => {
   const fr = (snmp: string) => `@@uptime\n100 0\n@@loadavg\n0 0 0 1/1 1\n@@snmp\n${snmp}\n@@end\n`;
   const head = "Tcp: RtoAlgorithm RetransSegs InErrs";
