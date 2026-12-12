@@ -25,6 +25,13 @@ export class DedupLedger<T> {
     maxEntries: number,
     now: () => number = () => performance.now(),
   ) {
+    // Retention and the size cap are this ledger's own invariants, guarded here like
+    // `bounded()` guards its parallel: a NaN/Infinity cap never evicts (`size >= NaN`
+    // never holds), so the ledger grows without bound, and a negative or fractional
+    // ttl expires entries the caller never asked to expire. Zero ttl (expire at once,
+    // the fuzz model's case) and a cap of one are admitted.
+    if (!Number.isSafeInteger(ttlMs) || ttlMs < 0) throw new Error("dedup ttl must be a non-negative integer");
+    if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw new Error("dedup capacity must be a positive integer");
     this.ttlMs = ttlMs;
     this.maxEntries = maxEntries;
     this.now = now;

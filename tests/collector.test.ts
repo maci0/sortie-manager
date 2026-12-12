@@ -238,6 +238,21 @@ test("production stall bound exceeds the sample period at every config interval"
   expect(stallMsFor(60)).toBe(150_000);
 });
 
+test("Collector and its stall bound refuse a non-count interval or stall at construction", () => {
+  // A NaN interval armed the watchdog on a 1 ms timer killing every healthy stream;
+  // the remote script already refused the same values at spawn, so the stream's own
+  // invariants name them at construction instead. Production shapes still construct.
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => stallMsFor(bad), String(bad)).toThrow("interval must be a positive integer");
+    expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: bad }, "20261211-122115"), String(bad)).toThrow("interval must be a positive integer");
+  }
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: 1, stallMs: bad }, "20261211-122115"), String(bad)).toThrow("stall must be a positive integer");
+  }
+  expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1 }, "20261211-122115")).toBeInstanceOf(Collector);
+  expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1, stallMs: 250 }, "20261211-122115")).toBeInstanceOf(Collector);
+});
+
 test("Collector kills a stream that stalls without samples and reports down", async () => {
   // A fake sortie that accepts the channel, prints a banner, then hangs: the
   // stall watchdog must kill it (proc exits, `down` sent naming the stall)

@@ -30,6 +30,10 @@ const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
  * hanging on "opening…".
  */
 export function stallMsFor(intervalS: number): number {
+  // Refuse a non-count interval here too, not only in `collectorScript`: `NaN` armed the
+  // watchdog on a 1 ms timer that killed every healthy stream, and an unsafe one named a
+  // deadline no caller chose (`2 * intervalS * 1000` past the safe range).
+  if (!Number.isSafeInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
   return Math.max(60_000, 2 * intervalS * 1000 + 30_000);
 }
 
@@ -81,6 +85,13 @@ export class Collector {
     observe?: (metrics: Metrics | null) => void,
     onClaim?: () => boolean,
   ) {
+    // The sample interval and stall bound are this stream's own invariants, guarded at
+    // construction like `collectorScript` guards its splice: an interval the remote
+    // script would refuse must not construct a collector whose watchdog then derives
+    // from it, and a NaN stall arms the watchdog on a 1 ms timer. Production values
+    // (config's 1..60 interval, tests' short stall) pass unchanged.
+    if (!Number.isSafeInteger(cfg.intervalS) || cfg.intervalS < 1) throw new Error("interval must be a positive integer");
+    if (cfg.stallMs !== undefined && (!Number.isSafeInteger(cfg.stallMs) || cfg.stallMs < 1)) throw new Error("stall must be a positive integer");
     this.cfg = cfg;
     this.id = id;
     this.onRelease = onRelease ?? null;

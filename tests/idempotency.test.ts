@@ -1,6 +1,19 @@
 import { expect, test } from "bun:test";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "../src/idempotency.ts";
 
+test("DedupLedger refuses a non-count retention or capacity at construction", () => {
+  // A NaN/Infinity capacity never evicts (`size >= NaN` never holds), so the ledger
+  // grows without bound; a negative or fractional ttl expires entries unasked.
+  // Zero ttl (expire at once, the fuzz model's case) and a capacity of one pass.
+  for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => new DedupLedger<string>(bad, 8), String(bad)).toThrow("dedup ttl must be a non-negative integer");
+  }
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    expect(() => new DedupLedger<string>(60_000, bad), String(bad)).toThrow("dedup capacity must be a positive integer");
+  }
+  expect(new DedupLedger<string>(0, 1)).toBeInstanceOf(DedupLedger);
+});
+
 test("DedupLedger: a stepped-back clock does not expire a settled entry early or keep it fresh forever", async () => {
   // Injected wall clock steps back 90 s after the entry lands (production is
   // monotonic, but replays drive `cfg.now`): the entry must neither expire at
