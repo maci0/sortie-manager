@@ -2113,31 +2113,39 @@ const CLI_HELP = (version: string): string =>
     "",
   ].join("\n");
 
-/** Result of parsing the server's argv, before any config is loaded. `usage` names the offending argument so the caller can print help to stderr and exit 2. `backup` carries the validated snapshot destination of `--backup-history <dest>`. */
+/** Result of parsing the server's argv, before any config is loaded. `usage` carries the full stderr line naming the offending argument (or the missing value), so the caller prints it plus help to stderr and exits 2. `backup` carries the validated snapshot destination of `--backup-history <dest>`. */
 export type CliParse =
   | { kind: "run" }
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "backup-history"; dest: string }
-  | { kind: "usage"; arg: string };
+  | { kind: "usage"; message: string };
 
 export function parseCliArgs(args: string[]): CliParse {
   const arg = args[0];
   if (arg === undefined) return { kind: "run" };
   // Exactly one flag, nothing after it: `--help extra` is a usage error
   // (exit 2), not help exit 0, so scripts probing garbage fail loudly.
+  // The usage line names the actual problem (unknown flag, trailing
+  // garbage after a known flag, or a missing/invalid backup destination),
+  // never the known flag itself as if it were unknown.
   if ((arg === "-h" || arg === "--help") && args.length === 1) return { kind: "help" };
   if ((arg === "-V" || arg === "--version") && args.length === 1) return { kind: "version" };
+  if (arg === "-h" || arg === "--help" || arg === "-V" || arg === "--version") return { kind: "usage", message: `sortie-manager: ${arg} takes no other arguments` };
   if (arg === "--backup-history") {
     // Offline operator snapshot of the configured history database (see
     // docs/recovery.md): the only non-serving mode besides help/version,
     // so a cron backup can run in a separate process without a live
     // server. Exactly one absolute destination, nothing after it.
     const dest = args[1];
-    if (dest === undefined || !isAbsolute(dest) || dest.includes("\u0000") || args.length !== 2) return { kind: "usage", arg };
+    if (dest === undefined || !isAbsolute(dest) || dest.includes("\u0000")) return { kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" };
+    if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --backup-history takes exactly one destination path" };
     return { kind: "backup-history", dest };
   }
-  return { kind: "usage", arg };
+  // `--` alone is not a separator here: the server takes no positional
+  // arguments, so it is an unknown argument like any other, never a
+  // silent serve.
+  return { kind: "usage", message: `sortie-manager: unknown argument: ${arg}` };
 }
 
 /**
@@ -2179,7 +2187,7 @@ async function main() {
     return;
   }
   if (cli.kind === "usage") {
-    process.stderr.write(`sortie-manager: unknown argument: ${cli.arg}\n`);
+    process.stderr.write(`${cli.message}\n`);
     process.stderr.write(CLI_HELP(packageVersion()));
     process.exit(2);
   }

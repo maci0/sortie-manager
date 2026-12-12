@@ -29,7 +29,12 @@ if _cli_args == ["-V"] or _cli_args == ["--version"]:
     sys.stdout.write("browser-e2e 1\n")
     raise SystemExit(0)
 if _cli_args:
-    sys.stderr.write(f"browser-e2e: unknown argument: {_cli_args[0]}\n{USAGE}")
+    # Name the actual problem: a known flag with trailing garbage is not
+    # an "unknown argument" (same wording as the server and sbom parsers).
+    if _cli_args[0] in ("-h", "--help", "-V", "--version"):
+        sys.stderr.write(f"browser-e2e: {_cli_args[0]} takes no other arguments\n{USAGE}")
+    else:
+        sys.stderr.write(f"browser-e2e: unknown argument: {_cli_args[0]}\n{USAGE}")
     raise SystemExit(2)
 
 from contextlib import suppress

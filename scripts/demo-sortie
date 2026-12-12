@@ -221,10 +221,14 @@ case ${1:-} in
     printf '%s]}\n' "$out"
     ;;
   status)
+    # A missing id is usage (exit 2), not a remote miss on an empty session:
+    # scripts can tell "you typed it wrong" from "no such session" (exit 1).
+    [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: status requires exactly one session id (try --help)"}}' >&2; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"run":"%s","machine":"%s","machine_error":null}\n' "${states[n]}" "${states[n]}"
     ;;
   pull)
+    [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: pull requires exactly one session id (try --help)"}}' >&2; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"refs":[{"ref":"sortie/%s/review-1","subject":"review: fix retry backoff"},{"ref":"sortie/%s/review-2","subject":"review: pin rounding"}]}\n' "${ids[n]}" "${ids[n]}"
     ;;
@@ -240,7 +244,11 @@ case ${1:-} in
     ;;
   rm)
     # Last arg without bash 4.2 negative offsets: macOS ships bash 3.2.
+    # Flags (--force) precede the id, so the id is still the last argument;
+    # a bare `rm` has no id at all and is usage, not a miss on "rm" itself.
+    [[ $# -ge 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires a session id (try --help)"}}' >&2; exit 2; }
     for a in "$@"; do last=$a; done
+    [[ $last != rm && $last != -* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires a session id (try --help)"}}' >&2; exit 2; }
     n=$(index_of "$last")
     printf '{"run":"released","machine":"%s","machine_error":null}\n' "${states[n]}"
     ;;
@@ -248,6 +256,7 @@ case ${1:-} in
     printf '{"removed":[]}\n'
     ;;
   ssh)
+    [[ -n ${2:-} && -n ${3:-} ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id and a remote command (try --help)"}}' >&2; exit 2; }
     n=$(index_of "${2:-}")
     case ${3:-} in
       */dev/tcp/*) echo "no VNC server on port 5901" >&2; exit 1 ;; # the demo has no desktops
@@ -262,7 +271,7 @@ case ${1:-} in
     esac
     ;;
   *)
-    printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie does not support this command"}}' >&2
+    printf '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s (try --help)"}}\n' "${1:-}" >&2
     exit 2
     ;;
 esac

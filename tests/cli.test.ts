@@ -35,18 +35,22 @@ test("parseCliArgs: help/version and --backup-history are the only flags; anythi
   expect(parseCliArgs(["-h"])).toEqual({ kind: "help" });
   expect(parseCliArgs(["--version"])).toEqual({ kind: "version" });
   expect(parseCliArgs(["-V"])).toEqual({ kind: "version" });
-  expect(parseCliArgs(["serve"])).toEqual({ kind: "usage", arg: "serve" });
-  expect(parseCliArgs(["--port=9999"])).toEqual({ kind: "usage", arg: "--port=9999" });
-  expect(parseCliArgs(["--", "--help"])).toEqual({ kind: "usage", arg: "--" });
+  // The usage line names the actual problem: the unknown flag itself, the
+  // known flag carrying trailing garbage, or the missing/invalid backup
+  // destination — never a known flag mislabelled as unknown.
+  expect(parseCliArgs(["serve"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: serve" });
+  expect(parseCliArgs(["--port=9999"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --port=9999" });
+  expect(parseCliArgs(["--", "--help"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --" });
   expect(parseCliArgs(["--backup-history", "/tmp/snapshot.db"])).toEqual({ kind: "backup-history", dest: "/tmp/snapshot.db" });
   // Missing, relative, NUL-bearing, or followed-by-garbage destinations are usage errors, never a vague serve.
-  expect(parseCliArgs(["--backup-history"])).toEqual({ kind: "usage", arg: "--backup-history" });
-  expect(parseCliArgs(["--backup-history", "relative.db"])).toEqual({ kind: "usage", arg: "--backup-history" });
-  expect(parseCliArgs(["--backup-history", "/tmp/a.db", "extra"])).toEqual({ kind: "usage", arg: "--backup-history" });
+  expect(parseCliArgs(["--backup-history"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
+  expect(parseCliArgs(["--backup-history", "relative.db"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
+  expect(parseCliArgs(["--backup-history", "/tmp/a.db\u0000x"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
+  expect(parseCliArgs(["--backup-history", "/tmp/a.db", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history takes exactly one destination path" });
   // Trailing garbage after help/version is usage exit 2, never silent help/version exit 0.
-  expect(parseCliArgs(["--help", "extra"])).toEqual({ kind: "usage", arg: "--help" });
-  expect(parseCliArgs(["--version", "extra"])).toEqual({ kind: "usage", arg: "--version" });
-  expect(parseCliArgs(["-h", "--version"])).toEqual({ kind: "usage", arg: "-h" });
+  expect(parseCliArgs(["--help", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --help takes no other arguments" });
+  expect(parseCliArgs(["--version", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --version takes no other arguments" });
+  expect(parseCliArgs(["-h", "--version"])).toEqual({ kind: "usage", message: "sortie-manager: -h takes no other arguments" });
 });
 
 test("readyFields logs every optional explicitly and never a secret value", () => {
@@ -108,6 +112,24 @@ test("server --version prints the package.json version on stdout, exit 0", async
   }
 });
 
+test("server usage errors name the actual problem, exit 2 on stderr with help, nothing on stdout", async () => {
+  // A known flag with trailing garbage and a backup flag missing/invalid
+  // its destination each name themselves; neither is mislabelled
+  // "unknown argument: --help" / "unknown argument: --backup-history".
+  for (const [args, line] of [
+    [[serverTs, "--help", "extra"], "sortie-manager: --help takes no other arguments"],
+    [[serverTs, "--backup-history"], "sortie-manager: --backup-history requires an absolute destination path"],
+    [[serverTs, "--backup-history", "relative.db"], "sortie-manager: --backup-history requires an absolute destination path"],
+  ] as const) {
+    const r = await run([bun, ...args]);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe("");
+    expect(r.err).toContain(line);
+    expect(r.err).toContain("Usage: bun src/server.ts");
+    expect(r.err).not.toContain("unknown argument: --help");
+  }
+});
+
 test("server unknown argument exits 2, help on stderr, nothing on stdout", async () => {
   const r = await run([bun, serverTs, "bogus-arg"]);
   expect(r.code).toBe(2);
@@ -157,6 +179,27 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
       expect(typeof obj.error?.message).toBe("string");
     }
   }
+  // Missing subcommand arguments are usage (exit 2, named in the one
+  // structured stderr object), never a remote miss on an empty/false id:
+  // scripts must tell "typed it wrong" from "no such session" (exit 1).
+  for (const args of [["status"], ["pull"], ["rm"], ["rm", "--force"], ["ssh", "20261101-090000"]]) {
+    const r = await run([demo, ...args]);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe("");
+    const obj = JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string; message?: string } };
+    expect(obj.error?.kind).toBe("usage");
+    expect(obj.error?.message).toContain(args[0] ?? "");
+  }
+  const bogus = await run([demo, "bogus"]);
+  expect(bogus.code).toBe(2);
+  expect((JSON.parse(bogus.err.trim().split("\n").pop() ?? "{}") as { error?: { message?: string } }).error?.message).toContain("unexpected command: bogus");
+  // Fake history/status usage is the same structured object, never a silent exit 2.
+  for (const args of [["history", "wrong"], ["status"]]) {
+    const r = await run([fake, ...args]);
+    expect(r.code).toBe(2);
+    expect(r.out).toBe("");
+    expect((JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("usage");
+  }
   // Demo env/session failures keep the one structured stderr object (remote exit 1, usage exit 2).
   const badEnv = await run([demo, "-o", "json", "schema"], { DEMO_FLEET_SIZE: "9999" });
   expect(badEnv.code).toBe(2);
@@ -199,6 +242,23 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(badPy.code).toBe(2);
   expect(badPy.out).toBe("");
   expect(badPy.err).toContain("unknown argument: --bogus");
+  const knownPy = await run(["python3", harness, "--version", "extra"]);
+  expect(knownPy.code).toBe(2);
+  expect(knownPy.err).toContain("browser-e2e: --version takes no other arguments");
+  expect(knownPy.err).not.toContain("unknown argument: --version");
+  // SBOM usage names the actual problem, and an unwritable output is a
+  // clean one-line exit 1, never a stack trace naming host paths/source.
+  const knownFlag = await run([bun, sbom, "--help", "extra"]);
+  expect(knownFlag.err).toContain("sbom: --help takes no other arguments");
+  expect(knownFlag.err).not.toContain("unknown argument: --help");
+  const secondPos = await run([bun, sbom, "a.json", "b.json"]);
+  expect(secondPos.err).toContain("sbom: unexpected argument: b.json");
+  const unwritable = await run([bun, sbom, join(root, "no-such-dir", "out.json")]);
+  expect(unwritable.code).toBe(1);
+  expect(unwritable.out).toBe("");
+  expect(unwritable.err).toContain("sbom: cannot write");
+  expect(unwritable.err).not.toContain("sbom.ts:");
+  expect(unwritable.err).not.toContain("Bun v");
 });
 
 test("demo-sortie and fake-sortie keep -o json success on stdout exit 0", async () => {

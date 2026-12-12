@@ -47,8 +47,16 @@ if (sbomArgs.length === 1 && (sbomArgs[0] === "-V" || sbomArgs[0] === "--version
   process.stdout.write("sbom 1\n");
   process.exit(0);
 }
-if (sbomArgs.length > 1 || sbomArgs[0]?.startsWith("-")) {
-  process.stderr.write(`sbom: unknown argument: ${sbomArgs[0] ?? ""}\n${SBOM_HELP}`);
+// Usage lines name the actual problem (like the server parser): a known
+// flag with trailing garbage is not an "unknown argument", and a second
+// positional names itself rather than the valid first one.
+if (sbomArgs.length > 1) {
+  const known = sbomArgs[0] === "-h" || sbomArgs[0] === "--help" || sbomArgs[0] === "-V" || sbomArgs[0] === "--version";
+  process.stderr.write(known ? `sbom: ${sbomArgs[0]} takes no other arguments\n${SBOM_HELP}` : `sbom: unexpected argument: ${sbomArgs[1]}\n${SBOM_HELP}`);
+  process.exit(2);
+}
+if (sbomArgs[0]?.startsWith("-")) {
+  process.stderr.write(`sbom: unknown argument: ${sbomArgs[0]}\n${SBOM_HELP}`);
   process.exit(2);
 }
 
@@ -164,5 +172,14 @@ const sbom = {
   components,
 };
 const out = sbomArgs[0] ?? join(root, "sbom.cdx.json");
-writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`);
+// A runtime failure (unwritable path, missing input) is a clean one-line
+// stderr message plus exit 1, never a Bun stack trace: scripts key on the
+// declared 0/1/2 map, and the trace leaks host paths and source layout.
+try {
+  writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`);
+} catch (e) {
+  const detail = e instanceof Error ? e.message : String(e);
+  process.stderr.write(`sbom: cannot write ${out}: ${detail}\n`);
+  process.exit(1);
+}
 process.stdout.write(`sbom: ${components.length} components -> ${out}\n`);
