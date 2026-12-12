@@ -20,7 +20,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // BOM as U+FEFF so `JSON.parse` died on an editor-saved package.json, and silently
 // replaced invalid bytes in the lockfile instead of refusing it. The per-package
 // license read below still falls back to NOASSERTION on a throw.
-const read = (p: string) => new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(root, p)));
+const read = (...parts: string[]) => new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(root, ...parts)));
 
 // Same CLI map as the server and the sortie stand-ins: help/version to
 // stdout exit 0 before any file is read; anything else is usage exit 2
@@ -81,7 +81,7 @@ function licenseFor(name: string): string {
         ? "@types/stats.js"
         : name;
   try {
-    const j = JSON.parse(read(`node_modules/${base}/package.json`)) as { license?: unknown };
+    const j = JSON.parse(read("node_modules", base, "package.json")) as { license?: unknown };
     if (typeof j.license === "string" && j.license) return j.license;
   } catch {
     // No install yet: NOASSERTION beats inventing a license id.

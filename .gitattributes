@@ -6,6 +6,7 @@
 scripts/demo-sortie text eol=lf
 tests/fixtures/fake-sortie text eol=lf
 tests/browser/sortie text eol=lf
+tests/browser/run.py text eol=lf
 Makefile text eol=lf
 *.png binary
 *.jpg binary

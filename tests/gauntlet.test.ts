@@ -119,6 +119,17 @@ test("journalScript splices only a valid session id: injection shapes are refuse
   expect(journalScript("20261211-122115")).toContain("~/.sortie/20261211-122115/env");
 });
 
+test("journalScript reverses the run pick with sort -r, not ls -r (BusyBox ls rejects -r)", () => {
+  // Common BusyBox `ls` builds (musl/Alpine remotes) have no `-r`: the pick
+  // would come up empty and the whole journal leg fail instead of degrading.
+  // POSIX `sort -r` (GNU/BSD/BusyBox alike) under the same LC_ALL=C byte order
+  // gives the same newest-first pick; `ls` alone still guards the
+  // unexpanded-glob case, so no literal pattern reaches `sort` as a filename.
+  const script = journalScript("20261211-122115");
+  expect(script).not.toContain("ls -r");
+  expect(script).toContain("LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n 1");
+});
+
 test("journalScript caps the run_start pick with head, not grep -m (BusyBox grep rejects -m)", () => {
   // BusyBox grep on musl/Alpine remotes rejects `-m` on common builds: the whole
   // journal leg would fail (no run_start, no reviews) instead of degrading. The
