@@ -1174,7 +1174,13 @@ async function refreshGauntlet() {
   const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens || codepoint(a[0], b[0]));
   const top = agents[0]?.[1].tokens || 1;
   $("agent-tokens").replaceChildren(
-    ...agents.map(([name, a]) => el("li", {}, el("span", { className: "agent" }, name), share(a.tokens / top), el("span", { className: "num" }, tok(a.tokens)))),
+    ...agents.map(([name, a]) => {
+      const row = el("li", {}, el("span", { className: "agent" }, name), share(a.tokens / top), el("span", { className: "num" }, tok(a.tokens)));
+      // The bar is decorative (aria-hidden in share()); the token count is the
+      // text alternative, named per agent so AT need not rely on layout (WCAG 1.1.1/1.4.1).
+      row.setAttribute("aria-label", `${name}: ${tok(a.tokens)} tokens`);
+      return row;
+    }),
   );
   renderFleet();
   if (selected) renderRunCard();
@@ -1230,7 +1236,9 @@ function stoppedReason(i: Item, what: string): string {
   return `${shortName(i)} is ${i.machine}, not running; ${what ? `${what === "desktop" ? "open " : ""}${what} needs` : "this needs a running machine"}. Pull its work or release it instead.`;
 }
 
-/** Verb + object for each template action, so the accessible name names the page's subject (WCAG 4.1.2). */
+/** Verb + object for each template action, so the accessible name names the page's subject (WCAG 4.1.2).
+ * The full help (what Attach vs Shell vs Clone does, Release stops the run)
+ * rides aria-describedby=#machine-action-hint, not title-only hover (WCAG 1.3.1/4.1.2). */
 const ACTION_VERB: Record<string, string> = {
   attach: "Attach a terminal to the run on",
   logs: "Open logs for",
@@ -1268,8 +1276,8 @@ function syncGauntletActions(i: Item) {
     const verb = ACTION_VERB[actName] ?? b.textContent?.trim() ?? actName;
     const subject = actName === "release" ? `${shortName(i)} (${i.id})` : shortName(i);
     b.setAttribute("aria-label", `${verb} ${subject}${needsLive && ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"].includes(actName) ? `. ${needsLive}` : ""}`);
-    if (needsLive && ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"].includes(actName)) b.setAttribute("aria-describedby", "machine-hint");
-    else b.removeAttribute("aria-describedby");
+    if (needsLive && ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"].includes(actName)) b.setAttribute("aria-describedby", "machine-hint machine-action-hint");
+    else b.setAttribute("aria-describedby", "machine-action-hint");
   }
 }
 

@@ -24,8 +24,10 @@
     <button type="button" id="open-provisioning">Provisioning queue</button>
     <button type="button" id="open-profiles">Profiles</button>
     <button type="button" hidden id="open-nomad">Nomad</button>
-    <button type="button" id="open-doctor" title="Check a backend and profile can launch from a checkout">Preflight</button>
-    <button type="button" id="prune" title="Forget archived or cancelled sessions">Prune old sessions</button>
+    <button type="button" id="open-doctor" aria-describedby="open-doctor-hint">Preflight</button>
+    <button type="button" id="prune" aria-describedby="prune-hint">Prune old sessions</button>
+    <p class="visually-hidden" id="open-doctor-hint">Check a backend and profile can launch from a checkout.</p>
+    <p class="visually-hidden" id="prune-hint">Forget archived or cancelled sessions.</p>
     <button type="button" class="primary" id="open-launch">Launch</button>
   </div>
 </header>
@@ -55,7 +57,8 @@
       </select></label>
     </div>
     <div class="bulk" id="bulk">
-      <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">Select all visible machines</span></label>
+      <label><input type="checkbox" id="check-all" aria-describedby="bulk-selection-hint"> <span id="bulk-count">Select all visible machines</span></label>
+      <p class="hint" id="bulk-selection-hint">Tick machines first, then use the bulk actions below.</p>
       <!-- Not disabled: a disabled button drops out of the tab order and its describedby reason is unreachable (WCAG 2.1.1/3.3.1); aria-disabled keeps it inert but discoverable. app.ts syncs aria-disabled with the gate. -->
       <button type="button" id="bulk-pull" aria-disabled="true" aria-describedby="bulk-hint">Pull work</button>
       <button type="button" id="bulk-check" aria-disabled="true" aria-describedby="bulk-hint">Check updates</button>
@@ -129,18 +132,19 @@
       </div>
       <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="actions" id="machine-actions" role="group" aria-label="Machine actions" hidden>
-        <button type="button" data-act="attach" class="primary" title="Open a terminal attached to the run">Attach</button>
+        <button type="button" data-act="attach" class="primary">Attach</button>
         <button type="button" data-act="logs">Logs</button>
-        <button type="button" data-act="shell" title="Open a shell on the machine">Shell</button>
-        <button type="button" data-act="session-shell" title="Open a shell in this session’s directory">Session shell</button>
+        <button type="button" data-act="shell">Shell</button>
+        <button type="button" data-act="session-shell">Session shell</button>
         <button type="button" data-act="artifacts">Artifacts</button>
-        <button type="button" data-act="desktop" title="The machine's graphical desktop, over its VNC server">Desktop</button>
-        <button type="button" data-act="pull" data-profile="gauntlet" title="Pull this machine's commits into your checkout">Pull work</button>
-        <button type="button" data-act="check" data-profile="gauntlet" title="Check gauntlet and microagent for updates on this running machine">Check updates</button>
-        <button type="button" data-act="update" data-profile="gauntlet" title="Update gauntlet and microagent on this machine">Update</button>
-        <button type="button" data-act="clone" title="Open the launch form with this machine's checkout, backend, host and profile">Clone</button>
-        <button type="button" data-act="release" class="danger" title="Stop the run, release the machine and delete its deploy key">Release</button>
+        <button type="button" data-act="desktop">Desktop</button>
+        <button type="button" data-act="pull" data-profile="gauntlet">Pull work</button>
+        <button type="button" data-act="check" data-profile="gauntlet">Check updates</button>
+        <button type="button" data-act="update" data-profile="gauntlet">Update</button>
+        <button type="button" data-act="clone">Clone</button>
+        <button type="button" data-act="release" class="danger">Release</button>
       </div>
+      <p class="visually-hidden" id="machine-action-hint">Attach opens a terminal attached to the run. Shell opens a shell on the machine; Session shell opens one in this session's directory. Desktop shows the machine's graphical desktop over its VNC server. Pull work pulls this machine's commits into your checkout. Clone opens the launch form with this machine's checkout, backend, host and profile. Release stops the run, releases the machine and deletes its deploy key. Kernel log follows the machine's kernel log in a terminal tab.</p>
     </header>
     <div id="fleet-stats">
       <div class="kpis" id="totals" hidden>
@@ -168,7 +172,7 @@
       <div id="paseo-controls" hidden>
       </div>
 
-      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
+      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg">Kernel log</button></div>
       <!-- biome-ignore lint/a11y/useSemanticElements: named layout group, not a form fieldset -->
       <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart">
         <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
@@ -208,7 +212,8 @@
     <div class="tabs" role="tablist" id="tabs" aria-label="Terminals"></div>
     <button type="button" id="dock-toggle" aria-expanded="false" aria-controls="panes">Show terminals</button>
   </div>
-  <div class="panes" id="panes"></div>
+  <div class="panes" id="panes" aria-describedby="terminal-hint"></div>
+  <p class="visually-hidden" id="terminal-hint">Terminal output. Press Shift plus Tab in a terminal to leave it and reach the tab strip. Close a tab with its close button; the terminal does not announce exit reliably, so check the tab list for the close button.</p>
 </section>
 
 <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
@@ -279,7 +284,8 @@
     <div class="profiles-split">
       <ul id="custom-profiles" class="profile-list"></ul>
       <div class="profile-edit">
-        <label>Name (lowercase letters, digits and hyphens, up to 40 characters) <input name="name" id="profile-name" pattern="[a-z0-9][a-z0-9\-]{0,39}" title="Lowercase letters, digits and hyphens, up to 40 characters" autocomplete="off" placeholder="my-profile"></label>
+        <label>Name (lowercase letters, digits and hyphens, up to 40 characters) <input name="name" id="profile-name" pattern="[a-z0-9][a-z0-9\-]{0,39}" aria-describedby="profile-name-hint" autocomplete="off" placeholder="my-profile"></label>
+        <p class="visually-hidden" id="profile-name-hint">Lowercase letters, digits and hyphens, up to 40 characters.</p>
         <label>Script <textarea name="script" rows="16" spellcheck="false" placeholder="#!/usr/bin/env bash">#!/usr/bin/env bash
 set -euo pipefail
 </textarea></label>

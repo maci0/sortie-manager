@@ -363,7 +363,7 @@ test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, si
   const insights = readFileSync(new URL("../web/insights.ts", import.meta.url), "utf8");
   // Stopped-machine live actions carry their reason via the visible hint, not title alone (WCAG 3.3.1),
   // and name the machine in the accessible name (WCAG 4.1.2), never a title swap via dataset.
-  expect(app).toContain('b.setAttribute("aria-describedby", "machine-hint")');
+  expect(app).toContain('b.setAttribute("aria-describedby", "machine-hint machine-action-hint")');
   expect(app).toContain("const hintText = needsLive");
   expect(app).toContain("ACTION_VERB");
   expect(app).not.toContain("dataset.liveTitle");
@@ -419,4 +419,18 @@ test("a11y round 10: bulk meter valuetext, history reflow, topology focus inside
   // Toasts pause on keyboard focus as well as hover (WCAG 2.1.1, 2.2.1).
   expect(alerts).toContain('t.addEventListener("focusin", pause)');
   expect(alerts).toContain('t.addEventListener("focusout", resume)');
+});
+
+test("a11y round 10: title help to describedby, select-all step, scroll rings, terminal exit", () => {
+  expect(html).toContain('id="machine-action-hint"');
+  expect(app).toContain('"machine-hint machine-action-hint"');
+  expect(html).not.toContain('title="Open a terminal attached to the run"');
+  expect(html).not.toContain('title="Stop the run, release the machine');
+  expect(html).toContain('id="check-all" aria-describedby="bulk-selection-hint"');
+  expect(html).toContain("Tick machines first, then use the bulk actions below.");
+  expect(html).toContain('aria-describedby="profile-name-hint"');
+  expect(css).toContain('pre[role="region"]:focus-visible');
+  expect(css).toContain(".agent-tokens:focus-visible");
+  expect(html).toContain('id="terminal-hint"');
+  expect(html).toContain("Shift plus Tab in a terminal to leave it");
 });
