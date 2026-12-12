@@ -25,7 +25,12 @@ Production dependencies (bundled or served as-is):
   Served unbundled from `/novnc/` (`src/desktop.ts`, `src/server.ts`);
   `web/desktop.ts` loads `/novnc/core/rfb.js` at runtime. The MPL-2.0
   covers the individual noVNC files as delivered; sortie-manager's own
-  code is separate work that uses noVNC files unmodified.
+  code is separate work that uses noVNC files unmodified. Within the
+  MPL-2.0 core, `core/crypto/des.js` keeps its original notices
+  (AT&T Laboratories Cambridge / Widget Workshop / Jef Poskanzer —
+  BSD-style redistribution terms in the file header), and
+  `vendor/pako/` is MIT (Copyright (C) 2014-2016 Vitaly Puzrin); both
+  ship inside the @novnc/novnc package.
 
 - @fontsource/b612 5.3.1 and @fontsource/b612-mono 5.3.1 — SIL Open
   Font License 1.1. Copyright 2012 The B612 Project Authors
@@ -50,6 +55,10 @@ Production dependencies (bundled or served as-is):
 Development-only dependencies (never bundled or served):
 
 - typescript 7.0.2 — Apache-2.0.
+- @biomejs/biome 2.6.11 — MIT OR Apache-2.0. Copyright (c) 2023 Biome
+  Developers and Contributors. Lint/format tooling only; its per-platform
+  `@biomejs/cli-*` 2.6.11 binaries are optional dependencies, one of which
+  installs per platform.
 - @types/bun 1.4.5 — MIT. @webgpu/types 0.1.74 — BSD-3-Clause. Type
   declarations only; they also pull type-only transitive packages that
   no runtime code loads. @types/three 0.187.0 — MIT. Type declarations
@@ -59,3 +68,17 @@ Development-only dependencies (never bundled or served):
   `overrides` in `package.json` to the types-only `@types/stats.js`
   0.17.4, so they are not downloaded at all (pinned by
   `tests/release.test.ts`).
+- Type-only transitive packages (declarations only, pinned exactly by
+  `overrides` in `package.json` so a lockfile regeneration cannot float
+  them): bun-types 1.4.5 — MIT (via @types/bun; ships its MIT terms in
+  `package.json`, with no separate license file); @types/node 26.6.12 —
+  MIT (via bun-types); undici-types 8.9.0 — MIT (via bun-types and
+  @types/node); @types/webxr 0.5.24 — MIT (via @types/three);
+  @types/stats.js 0.17.4 — MIT (via @types/three, and the alias target
+  above). None is loaded by runtime code.
+
+Browser test harness (never bundled or served):
+
+- playwright 1.61.0 — Apache-2.0. Pinned exactly in the PEP 723 inline
+  metadata at the top of `tests/browser/run.py`; `uv` resolves it into
+  its cache on first run (see `docs/browser-e2e.md`).

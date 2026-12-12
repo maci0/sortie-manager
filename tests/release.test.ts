@@ -234,6 +234,44 @@ test("types-only transitives of @types/three are overridden to declaration files
   }
 });
 
+// Every transitive range in the locked tree is overridden to an exact
+// version, so a lockfile regeneration cannot float a type-only package
+// (`*`/`>=`/`~` upstream) to an unreviewed release. Direct deps are
+// exact-pinned above; these overrides close the remaining ranges
+// (@types/three's stats/webxr types, bun-types' node/undici types,
+// @types/node's undici types) at the versions already in bun.lock. The
+// lockfile packages[*].dependencies still echoes the upstream ranges;
+// the overrides block plus the sha512 integrity hashes pin resolution.
+// Dropping an override must fail here instead of reopening the float.
+test("floating transitive ranges are overridden to exact versions", () => {
+  const pkg = JSON.parse(read("package.json")) as { license?: string; overrides?: Record<string, Record<string, string>> };
+  expect(pkg.license, "package.json license").toBe("UNLICENSED");
+  const expected: Record<string, Record<string, string>> = {
+    "@types/three": { "@types/stats.js": "0.17.4", "@types/webxr": "0.5.24" },
+    "bun-types": { "@types/node": "26.6.12", "undici-types": "8.9.0" },
+    "@types/node": { "undici-types": "8.9.0" },
+  };
+  for (const [parent, pins] of Object.entries(expected)) {
+    for (const [name, version] of Object.entries(pins)) {
+      expect(pkg.overrides?.[parent]?.[name], `${parent} override for ${name}`).toBe(version);
+      expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    }
+  }
+  const lock = read("bun.lock");
+  for (const [name, version] of [["@types/node", "26.6.12"], ["undici-types", "8.9.0"], ["@types/webxr", "0.5.24"]] as const) {
+    expect(lock, `${name}@${version} in bun.lock`).toContain(`"${name}": ["${name}@${version}"`);
+  }
+  const notice = read("NOTICE");
+  const lockPkgs = [...lock.matchAll(/^ {4}"([^"]+)": \[/gm)].flatMap((m) => (m[1] === undefined ? [] : [m[1]]));
+  expect(lockPkgs.length).toBeGreaterThan(0);
+  for (const name of lockPkgs) {
+    const aliased = ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"];
+    const base = name.startsWith("@biomejs/cli-") ? "@biomejs/biome" : name.startsWith("@typescript/typescript-") ? "typescript" : aliased.includes(name) ? "@types/stats.js" : name;
+    expect(notice, `${name} in NOTICE`).toContain(base);
+  }
+  expect(notice).toContain("playwright 1.61.0");
+});
+
 test("changelog dependency claims match package.json", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const md = read("CHANGELOG.md");
