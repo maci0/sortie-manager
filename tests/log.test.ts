@@ -65,10 +65,13 @@ test("logLine stamps an injected instant verbatim, so a fixed clock replays byte
   expect((JSON.parse(odd[1] ?? "{}") as Record<string, unknown>).ts).toBeNull();
 });
 
-test("errFields keeps message and stack for errors, stringifies the rest", () => {
+test("errFields keeps only the redacted message for errors, stringifies the rest", () => {
+  // No stack field: the log rows also feed the /api/logs ring served to the page, and a
+  // stack carries absolute install paths (and any value the Error captured) past the
+  // redactor's credential shapes.
   const f = errFields(new Error("boom"));
   expect(f.error).toBe("boom");
-  expect(String(f.stack)).toContain("boom");
+  expect("stack" in f).toBe(false);
   expect(errFields("plain").error).toBe("plain");
 });
 
@@ -553,7 +556,7 @@ test("logLine and errFields redact credential-shaped remote text in fields", () 
   expect(lines[0]).toContain("[redacted]");
   const f = errFields(new Error(`cannot run sortie --api-key=${secret}: boom`));
   expect(f.error).not.toContain(secret);
-  expect(String(f.stack)).not.toContain(secret);
+  expect("stack" in f).toBe(false);
   expect(errFields(`Bearer ${secret}`).error).not.toContain(secret);
 });
 

@@ -54,9 +54,9 @@ export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e
   }
 }
 
-/** `err` as log fields: message always, stack only for errors (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. */
-export function errFields(e: unknown): { error: string; stack?: string | null } {
-  if (e instanceof Error) return { error: redact(e.message), stack: e.stack ? redact(e.stack) : null };
+/** `err` as log fields: the redacted message only (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. No stack: the same rows feed the `/api/logs` ring served to the page, and a stack carries absolute install paths and any value the constructor captured beyond the redactor's shapes. */
+export function errFields(e: unknown): { error: string } {
+  if (e instanceof Error) return { error: redact(e.message) };
   return { error: redact(String(e)) };
 }
 

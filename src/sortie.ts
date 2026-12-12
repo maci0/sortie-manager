@@ -128,7 +128,9 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
   if (timedOut) {
     // A deadline kill, named for the counter: kind "error" would fold to the generic outcome
     // and a timeout storm would read as ordinary failures.
-    return observe({ ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${timeoutMs} ms`, exitCode: -1 }, "timeout");
+    // Command name only, never the joined argv: a launch argv carries operator-supplied
+    // values (message, env, paths) that this message rides to the page and the log tail.
+    return observe({ ok: false, kind: "error", message: `sortie ${args[0] ?? ""} timed out after ${timeoutMs} ms`, exitCode: -1 }, "timeout");
   }
   if (exitCode !== 0) {
     const err = parseSortieError(stderr, exitCode);

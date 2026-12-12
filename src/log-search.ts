@@ -43,7 +43,9 @@ export class LogSearch {
       msg: truncateUtf8(entry.msg, 2048),
     };
     for (const [key, value] of Object.entries(entry)) {
-      if (key === "ts" || key === "level" || key === "msg") continue;
+      // A stack is an operator-log diagnostic (absolute install paths, captured values), never
+      // a page field: the ring is served at /api/logs, so drop it here however it was logged.
+      if (key === "ts" || key === "level" || key === "msg" || key === "stack") continue;
       row[key] = typeof value === "string" ? truncateUtf8(value, 2048) : value;
     }
     this.rows[this.next] = row;

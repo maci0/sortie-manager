@@ -19,6 +19,14 @@ test("structured log search caps storage and results and combines case-insensiti
   expect(logQuery(new URLSearchParams("level=WRONG"))).toBeNull();
 });
 
+test("the log ring never serves a stack field to the page", () => {
+  const search = new LogSearch();
+  search.append({ ts: "", level: "error", msg: "x", error: "boom", stack: "at f (/home/op/.sortie/internal.ts:1:1)" });
+  const [row] = search.search(defined(logQuery(new URLSearchParams())));
+  expect(row?.error).toBe("boom");
+  expect(row && "stack" in row).toBe(false);
+});
+
 test("log search folds NFC, full case folding and sigma: NFD, ß and final-sigma spellings match", () => {
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "Café Straße ΟΣ" });

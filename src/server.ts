@@ -2046,7 +2046,7 @@ async function main() {
   installGlobalErrorCapture(ts);
   const r = await sortieJSON(cfg, ["schema"]);
   if (!r.ok) {
-    logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)`, stack: null }, undefined, ts);
+    logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)` }, undefined, ts);
     process.exit(1);
   }
   let schema: Schema;
