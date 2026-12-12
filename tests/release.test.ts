@@ -105,6 +105,29 @@ test("staged history-pin, Paseo-stop and profile-save breaks are labelled Breaki
   expect(read("src/profiles.ts")).toContain("profile overwrite preservation failed, save refused");
 });
 
+// Fourth staged break set (same promise): three more consumer-visible
+// narrowings sat unlabelled while the header promises every break is
+// labelled Breaking with before/after — the OTLP per-minute accepted-span
+// budget drops excess spans 0.10.0 admitted (evicting stored ones), a
+// Nomad catalog with an unknown top-level key or a group/other-readable
+// inline token loaded in 0.10.0 and now refuses at startup, and inexact
+// XDG_CONFIG_HOME/HOME spellings (plus invisible-INFESTED config values)
+// loaded or silently defaulted in 0.10.0 and now abort startup. Pin the
+// labels and the code sides so none can drift back to prose.
+test("staged OTLP-minute, Nomad-catalog and inexact-config breaks are labelled Breaking", () => {
+  const md = read("CHANGELOG.md");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  expect(unreleased).toContain(
+    "**Breaking: OTLP ingest past the per-minute accepted-span budget now drops spans instead of evicting stored spans to admit them.** Before: 0.10.0 capped one request's walk but put no bound on accepted spans across requests",
+  );
+  expect(unreleased).toContain("**Breaking: a Nomad catalog with an unknown top-level key, or an inline");
+  expect(unreleased).toContain("**Breaking: inexact `XDG_CONFIG_HOME`/`HOME` spellings with a value now abort startup.** Before: 0.10.0 read only the exact");
+  expect(unreleased).toContain("**Breaking: config keys and free-text values carrying invisible/control characters now refuse at startup.** Before: 0.10.0 silently ran on defaults");
+  expect(read("src/agent-telemetry.ts")).toContain("MAX_MINUTE_SCOPED_SPANS");
+  expect(read("src/nomad.ts")).toContain("CATALOG_KEYS");
+  expect(read("src/config.ts")).toContain("contains control or invisible characters");
+});
+
 // [Unreleased] is grouped by impact (Keep a Changelog): everything staged
 // must sit under one breaking group — a primary `### Breaking changes` and,
 // because the long Fixed block already sits between the two staged groups,
