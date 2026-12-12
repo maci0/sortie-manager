@@ -1,0 +1,51 @@
+version: 2
+updates:
+  # Exact pins + bun.lock integrity hashes stay the gate: Dependabot
+  # PRs are reviewed like any dependency bump (release tests pin
+  # every version and NOTICE entry). Weekly, production deps only
+  # in their own group so a bump cannot hide inside tooling noise.
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      production:
+        patterns: ["*"]
+        exclude-patterns: ["@biomejs/*", "@types/*", "@webgpu/*", "typescript"]
+    commit-message:
+      prefix: "build(deps)"
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    groups:
+      tooling:
+        patterns: ["@biomejs/*", "@types/*", "@webgpu/*", "typescript"]
+    commit-message:
+      prefix: "build(deps)"
+  # Browser harness: PEP 723 pin in tests/browser/run.py (playwright==).
+  # Dependabot's pip updater reads inline script metadata; a bump
+  # there must also move NOTICE and docs/browser-e2e.md (release
+  # tests fail otherwise).
+  - package-ecosystem: pip
+    directory: "/tests/browser"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: "test(deps)"
+  # Actions are SHA-pinned in ci.yml; these PRs keep the SHA + the
+  # version comment beside it current instead of floating on a tag.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "ci"

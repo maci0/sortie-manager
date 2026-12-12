@@ -42,6 +42,15 @@ Production dependencies (bundled or served as-is):
   reach the page at runtime. They are production dependencies regardless:
   the page is built by the running server, so a production-only install
   must still resolve them (and `fontFile()` reads their `files/`).
+  Their full OFL-1.1 texts travel with the redistributed font copies
+  in `web/fonts/OFL-B612.txt` and `web/fonts/OFL-B612-Mono.txt`
+  (byte-identical to the packages' `LICENSE` files, enforced by
+  `tests/release.test.ts`), so a checkout without `node_modules`
+  still carries the grant. A CycloneDX inventory of every locked
+  package (purl, license, sha512 integrity) is generated offline
+  with `make sbom` (`scripts/sbom.ts` -> `sbom.cdx.json`, untracked);
+  Dependabot (`.github/dependabot.yml`) proposes bumps for npm, the
+  PEP 723 Playwright pin, and SHA-pinned GitHub Actions.
 
 - Distro marks in `web/distro.ts`: 14 SVG paths copied
   from Simple Icons 16.40.0 (Ubuntu, Debian, Fedora, Arch Linux, Alpine

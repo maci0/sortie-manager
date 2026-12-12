@@ -33,7 +33,7 @@ define check_bun_recipe
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; install bun $(PINNED_BUN) (https://bun.sh, or mise/asdf via .tool-versions)" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun check-deps check-tools install run check verify test test-one test-browser typecheck validate demo shellcheck
+.PHONY: help check-bun check-deps check-tools install run check verify test test-one test-browser typecheck validate demo shellcheck sbom
 
 check-bun:
 	$(check_bun_recipe)
@@ -57,7 +57,8 @@ help:
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
 	  'make verify      make check + make validate (full pre-commit gate)' \
 	  'make validate    Biome lint on TypeScript, HTML, CSS and JSON' \
-	  'make shellcheck  bash -n plus shellcheck when installed'
+	  'make shellcheck  bash -n plus shellcheck when installed' \
+	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked)'
 
 install: check-bun
 	bun install --frozen-lockfile
@@ -102,3 +103,8 @@ SHELL_SCRIPTS := scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/so
 
 shellcheck:
 	@for f in $(SHELL_SCRIPTS); do bash -n "$$f" || exit 1; done && { if command -v shellcheck >/dev/null 2>&1; then shellcheck $(SHELL_SCRIPTS); else echo "make shellcheck: shellcheck not installed, skipping shell lint (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }
+
+# CycloneDX inventory from the frozen lockfile (scripts/sbom.ts, no network).
+# Output is gitignored: regenerating is the point, committing it would drift.
+sbom: check-bun
+	bun scripts/sbom.ts

@@ -283,6 +283,40 @@ test("floating transitive ranges are overridden to exact versions", () => {
   expect(notice).toContain("playwright 1.61.0");
 });
 
+// A checkout redistributes the B612 woff2 bytes (web/fonts/) without
+// node_modules, so the OFL grant must travel with them: the two
+// checked-in texts are byte-identical to the pinned packages'
+// LICENSE files, or a fontsource bump that changes the grant text
+// ships fonts whose license no consumer in the tree can read.
+test("font license texts travel with the redistributed font copies", () => {
+  const same = (a: string, b: string) => readFileSync(join(root, a)).equals(readFileSync(join(root, b)));
+  expect(same("web/fonts/OFL-B612.txt", "node_modules/@fontsource/b612/LICENSE")).toBe(true);
+  expect(same("web/fonts/OFL-B612-Mono.txt", "node_modules/@fontsource/b612-mono/LICENSE")).toBe(true);
+  expect(read("NOTICE")).toContain("OFL-B612.txt");
+});
+
+// The browser harness pin is the one dependency outside bun.lock:
+// its version must agree in run.py, NOTICE and the SBOM generator's
+// scope, or a bump in one place silently desyncs the inventory
+// consumers scan. Dependabot proposes bumps; these pins keep a
+// merged bump honest.
+test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem", () => {
+  const run = read("tests/browser/run.py");
+  const pin = /playwright==([^"']+)/.exec(run)?.[1] ?? "";
+  expect(pin).toMatch(/^\d+\.\d+\.\d+$/);
+  expect(read("NOTICE")).toContain(`playwright ${pin}`);
+  expect(read("docs/browser-e2e.md")).toContain(`playwright==${pin}`);
+  const sbomGen = read("scripts/sbom.ts");
+  expect(sbomGen).toContain("playwright==");
+  expect(read("Makefile")).toContain("sbom: check-bun");
+  expect(read("Makefile")).toContain("bun scripts/sbom.ts");
+  expect(read(".gitignore")).toContain("sbom.cdx.json");
+  const dep = read(".github/dependabot.yml");
+  for (const eco of ["package-ecosystem: npm", "package-ecosystem: pip", "package-ecosystem: github-actions"]) {
+    expect(dep, eco).toContain(eco);
+  }
+});
+
 test("changelog dependency claims match package.json", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const md = read("CHANGELOG.md");

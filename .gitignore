@@ -20,6 +20,9 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .env*
 !config.example
 
+# generated SBOM (make sbom; from bun.lock, never committed)
+sbom.cdx.json
+
 # caches
 .eslintcache
 .cache
