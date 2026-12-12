@@ -55,7 +55,7 @@ help:
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
-	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text or FILE=text.test.ts)' \
+	  'make test-one FILE=tests/text.test.ts   one test file (patterns pass through: make test-one FILE=text or FILE=text.test.ts; TEST_ARGS=-t <regex> filters within it)' \
 	  'make test-browser  Chromium E2E against local fixtures (see docs/browser-e2e.md)' \
 	  'make typecheck   tsc --noEmit' \
 	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
@@ -89,7 +89,7 @@ test-one: check-bun
 	@case "$(FILE)" in tests/browser/*|*run.py) echo "test-one: FILE=$(FILE) launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
 	@case "$(FILE)" in */*) ;; *) test -f "tests/$(FILE)" || ls tests/*"$(FILE)"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$(FILE); a name pattern must match a tests/*.test.ts basename (e.g. FILE=text)" >&2; exit 2; } ;; esac
 	@if test ! -d node_modules/typescript; then case "$(FILE)" in tests/text.test.ts|tests/*[Tt]ext*|text|text.test.ts) ;; *) echo "test-one: warning: node_modules missing; page-building suites fail with resolve errors until 'make install' (pure suites like tests/text.test.ts run before install)" >&2 ;; esac; fi
-	NODE_ENV=test BUN_ENV=test bun test $(FILE)
+	NODE_ENV=test BUN_ENV=test bun test $(FILE) $(TEST_ARGS)
 
 test-browser: check-bun check-deps
 	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv 0.13.15 (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }

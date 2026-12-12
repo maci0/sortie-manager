@@ -875,6 +875,13 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.typecheck).toContain("run 'make install' first");
   expect(pkg.scripts?.check).toContain("run 'make install' first");
   expect(pkg.scripts?.validate).toContain("run 'make install' first");
+  // `bun run test` is the same bare-clone trap: without the guard it ran the
+  // suites anyway and failed 23 page-build/vendored suites with resolve noise
+  // instead of naming the missing install like check/typecheck/validate do.
+  expect(pkg.scripts?.test).toContain("run 'make install' first");
+  // test-one forwards TEST_ARGS into its single file, so the fastest loop
+  // (one file, one test name) is one command instead of loading all 66 files.
+  expect(make).toContain("bun test $(FILE) $(TEST_ARGS)");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but

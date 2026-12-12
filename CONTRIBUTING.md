@@ -13,7 +13,7 @@ make install     # bun install --frozen-lockfile, after the bun version check
 ## Edit–test loop
 
 ```sh
-make test-one FILE=tests/text.test.ts   # one file; FILE=text or FILE=text.test.ts also matches by name (works before make install for pure suites; a no-match pattern names itself)
+make test-one FILE=tests/text.test.ts   # one file; FILE=text or FILE=text.test.ts also matches by name (works before make install for pure suites; a no-match pattern names itself; TEST_ARGS="-t <regex>" filters within the file)
 make test                                # all tests (needs make install first)
 make test TEST_ARGS="-t <name-regex>"   # only tests whose name matches (for example, -t tails)
 make typecheck                           # tsc --noEmit
@@ -32,7 +32,7 @@ Run the full gate before committing.
 make verify   # tests, Biome validation and SBOM (everything CI runs)
 ```
 
-At minimum, run `make check` (tsc, all tests, `bun audit`, `bash -n` on the three shell scripts and `shellcheck` when installed; CI installs pinned shellcheck 0.10.0 and runs it blocking). Without `node_modules`, `make check`/`test`/`typecheck`/`validate`/`run`/`demo`/`test-browser`/`sbom` point to `make install` and stop; `bun run check`/`typecheck`/`validate` name `make install` too; `make test-one` still runs pure suites before install. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Every `src/`/`web/` commit also touches `CHANGELOG.md` `[Unreleased]` in the same commit, and route/control changes update `docs/THREAT_MODEL.md` (see `AGENTS.md`); a release also appends one row to `docs/provenance.md`. Never silently skip a gate or weaken it to pass. CI runs `make check`, `make validate` and `make sbom` on pushes to `main` and release tags and on pull requests. Failures block merge. `make clean` removes the generated `sbom.cdx.json` (and browser-e2e screenshot dirs) without touching `node_modules`.
+At minimum, run `make check` (tsc, all tests, `bun audit`, `bash -n` on the three shell scripts and `shellcheck` when installed; CI installs pinned shellcheck 0.10.0 and runs it blocking). Without `node_modules`, `make check`/`test`/`typecheck`/`validate`/`run`/`demo`/`test-browser`/`sbom` point to `make install` and stop; `bun run check`/`typecheck`/`validate`/`test` name `make install` too; `make test-one` still runs pure suites before install. For a nonexistent path-like `FILE=`, `make test-one` names the path instead of Bun’s “no tests found”. Every `src/`/`web/` commit also touches `CHANGELOG.md` `[Unreleased]` in the same commit, and route/control changes update `docs/THREAT_MODEL.md` (see `AGENTS.md`); a release also appends one row to `docs/provenance.md`. Never silently skip a gate or weaken it to pass. CI runs `make check`, `make validate` and `make sbom` on pushes to `main` and release tags and on pull requests. Failures block merge. `make clean` removes the generated `sbom.cdx.json` (and browser-e2e screenshot dirs) without touching `node_modules`.
 
 ## Releasing
 
