@@ -44,6 +44,16 @@ test("log search folds each entry once at append: a later search matches its pre
   expect(span.search(defined(logQuery(new URLSearchParams("q=alpha"))))).toHaveLength(1);
 });
 
+test("log search folds a lone-surrogate query to the U+FFFD its stored row carries", () => {
+  // Stored rows clean lone surrogates at append (`truncateUtf8`); the query fold cleans
+  // first too, so the two spellings of the same broken byte pair instead of stranding.
+  const search = new LogSearch();
+  search.append({ ts: "", level: "info", msg: "bad \ud800 byte" });
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "\ud800" }))))).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "�" }))))).toHaveLength(1);
+  expect(defined(logQuery(new URLSearchParams({ q: "a\ud800b" }))).q).toBe("a�b");
+});
+
 test("the log ring never serves a stack field to the page", () => {
   const search = new LogSearch();
   search.append({ ts: "", level: "error", msg: "x", error: "boom", stack: "at f (/home/op/.sortie/internal.ts:1:1)" });
