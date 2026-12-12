@@ -894,13 +894,14 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // in the script metadata above): an unpinned `uvx playwright` floats to the
   // latest release and installs a Chromium the pinned driver cannot launch.
   // Same hermeticity as the `uv run` resolve below (no-config, pinned index,
-  // declared system interpreter only) plus the pinned uv version named:
-  // without them this one-time install floats the interpreter/config the
-  // pinned driver runs under, even though the driver pin itself is exact.
-  expect(browser).toContain("PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  // declared system interpreter only, checkout-local uv/playwright caches,
+  // PYTHONHASHSEED=0) plus the pinned uv version named: without them this
+  // one-time install floats the interpreter/config/cache the pinned driver
+  // runs under, even though the driver pin itself is exact.
+  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   expect(browser).toContain("uv 0.13.15");
   expect(browser).not.toContain("uvx playwright install chromium");
-  expect(read("docs/browser-e2e.md")).toContain("PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
   // the floor instead of dying mid-run on a newer syntax/stdlib use.
@@ -1022,7 +1023,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.sbom).toContain("run 'make install' first");
   expect(pkg.scripts?.sbom).toContain("bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.demo).toContain("run 'make install' first");
-  expect(pkg.scripts?.demo).toContain("SORTIE_MANAGER_SORTIE=$PWD/scripts/demo-sortie");
+  expect(pkg.scripts?.demo).toContain('SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie"');
   // check/test name the check-tools hosts like `make check` does, instead of
   // python3/curl/openssl surfacing as a parse 127 or a bare premise failure.
   for (const name of ["check", "test"] as const) {
