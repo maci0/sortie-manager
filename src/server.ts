@@ -6,7 +6,7 @@ import { nomad, nomadLog } from "./nomad.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
@@ -2337,17 +2337,26 @@ async function main() {
   // spawn: they must work with an invalid env, no sortie on PATH, and no
   // network. Only a bare invocation serves.
   const cli = parseCliArgs(process.argv.slice(2));
+  // A closed pipe (`--help | head`) surfaces EPIPE: through process.stdout/
+  // stderr Bun reports it asynchronously as an uncaught stack trace with
+  // exit 1, reading as a runtime failure for a successful help/version the
+  // reader simply stopped reading. Write the CLI text with synchronous
+  // writeSync instead, swallowing EPIPE only (exit codes below still
+  // stand); any other write error propagates.
+  const cliWrite = (fd: number, text: string): void => {
+    try { writeSync(fd, text); } catch (e) { if (errnoCode(e) !== "EPIPE") throw e; }
+  };
   if (cli.kind === "help") {
-    process.stdout.write(CLI_HELP(packageVersion()));
+    cliWrite(1, CLI_HELP(packageVersion()));
     return;
   }
   if (cli.kind === "version") {
-    process.stdout.write(`sortie-manager ${packageVersion()}\n`);
+    cliWrite(1, `sortie-manager ${packageVersion()}\n`);
     return;
   }
   if (cli.kind === "usage") {
-    process.stderr.write(`${cli.message}\n`);
-    process.stderr.write(CLI_HELP(packageVersion()));
+    cliWrite(2, `${cli.message}\n`);
+    cliWrite(2, CLI_HELP(packageVersion()));
     process.exit(2);
   }
   let cfg: Config;

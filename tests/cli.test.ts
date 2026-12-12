@@ -222,7 +222,7 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
   // Missing subcommand arguments are usage (exit 2, named in the one
   // structured stderr object), never a remote miss on an empty/false id:
   // scripts must tell "typed it wrong" from "no such session" (exit 1).
-  for (const args of [["status"], ["pull"], ["rm"], ["rm", "--force"], ["ssh", "20261101-090000"]]) {
+  for (const args of [["status"], ["pull"], ["history"], ["history", "20261101-090000", "extra"], ["rm"], ["rm", "--force"], ["ssh", "20261101-090000"]]) {
     const r = await run([demo, ...args]);
     expect(r.code).toBe(2);
     expect(r.out).toBe("");
@@ -302,6 +302,47 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(unwritable.err).toContain("sbom: cannot write");
   expect(unwritable.err).not.toContain("sbom.ts:");
   expect(unwritable.err).not.toContain("Bun v");
+});
+
+test("server and sbom CLI writes survive a closed pipe: declared exit codes, no EPIPE stack trace", async () => {
+  // `--help | head -c0` (reader already gone): Bun reported EPIPE from
+  // process.stdout.write asynchronously as an uncaught stack trace with
+  // exit 1, so a successful help/version read as a runtime failure. The
+  // CLI writes now go through synchronous writeSync swallowing EPIPE only.
+  // Spawn through a python3 helper that closes the pipe read end and execs
+  // the target with the write end as stdout (python3 is already a named
+  // prerequisite above); stderr stays a pipe this test reads.
+  if (!Bun.which("python3")) throw new Error("test prerequisite missing from PATH: python3 (install python3; see README)");
+  const helper = "import os,sys\nr,w=os.pipe();os.close(r)\nos.dup2(w,1);os.close(w)\nos.execvp(sys.argv[1],sys.argv[1:])\n";
+  const closedStdout = async (argv: string[]): Promise<Run> => {
+    const proc = Bun.spawn(["python3", "-c", helper, ...argv], {
+      stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: root,
+      env: { ...process.env }, ...GROUP_SPAWN,
+    });
+    const { out, err, code } = await collectOutput(proc, { timeoutMs: 15_000, maxBytes: 1 << 20 });
+    return { code: code ?? -1, out, err };
+  };
+  for (const [argv, code] of [
+    [[bun, serverTs, "--help"], 0],
+    [[bun, serverTs, "--version"], 0],
+    [[bun, join(root, "scripts", "sbom.ts"), "--help"], 0],
+    [[bun, join(root, "scripts", "sbom.ts"), "--version"], 0],
+  ] as const) {
+    const r = await closedStdout([...argv]);
+    expect(r.code, argv.join(" ")).toBe(code);
+    expect(r.err).not.toContain("EPIPE");
+    expect(r.err).not.toContain("Bun v");
+  }
+  // The sbom success line is the same write: a closed pipe still exits 0
+  // and still writes the inventory file.
+  const dir = mkdtempSync(join(tmpdir(), "manager-sbom-epipe-"));
+  try {
+    const out = join(dir, "out.json");
+    const r = await closedStdout([bun, join(root, "scripts", "sbom.ts"), out]);
+    expect(r.code).toBe(0);
+    expect(r.err).not.toContain("EPIPE");
+    expect(existsSync(out)).toBe(true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("tests/browser/sortie resolves the demo fleet however it is invoked, never from cwd", async () => {

@@ -271,6 +271,9 @@ case ${1:-} in
     printf '{"refs":[{"ref":"sortie/%s/review-1","subject":"review: fix retry backoff"},{"ref":"sortie/%s/review-2","subject":"review: pin rounding"}]}\n' "${ids[n]}" "${ids[n]}"
     ;;
   history)
+    # Same usage rule as status/pull above: a missing or extra id is exit 2,
+    # never a remote miss on an empty/false session (exit 1).
+    [[ -n ${2:-} && $# == 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: history requires exactly one session id (try --help)"}}' >&2; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"items":[{"id":"%s","time":"%s","action":"started","exit_code":null}]}\n' "${ids[n]}" "$(iso_or_die $((now - 7200)))"
     ;;

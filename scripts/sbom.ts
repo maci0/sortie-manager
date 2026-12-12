@@ -10,7 +10,7 @@
  * carries `excluded`. Aliased `@types/three` transitives record
  * their `@types/stats.js` target as a property.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,12 +41,21 @@ Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error.
 The status line goes to stdout; errors go to stderr.
 `;
 const sbomArgs = process.argv.slice(2);
+// A closed pipe surfaces EPIPE: through process.stdout/stderr Bun reports
+// it asynchronously as an uncaught stack trace with exit 1. Write the CLI
+// text with synchronous writeSync instead, swallowing EPIPE only (exit
+// codes stand); any other write error propagates.
+function cliWrite(fd: number, text: string): void {
+  try { writeSync(fd, text); } catch (e) {
+    if (!(typeof e === "object" && e !== null && "code" in e && (e as { code: unknown }).code === "EPIPE")) throw e;
+  }
+}
 if (sbomArgs.length === 1 && (sbomArgs[0] === "-h" || sbomArgs[0] === "--help")) {
-  process.stdout.write(SBOM_HELP);
+  cliWrite(1, SBOM_HELP);
   process.exit(0);
 }
 if (sbomArgs.length === 1 && (sbomArgs[0] === "-V" || sbomArgs[0] === "--version")) {
-  process.stdout.write("sbom 1\n");
+  cliWrite(1, "sbom 1\n");
   process.exit(0);
 }
 // Usage lines name the actual problem (like the server parser): a known
@@ -54,11 +63,11 @@ if (sbomArgs.length === 1 && (sbomArgs[0] === "-V" || sbomArgs[0] === "--version
 // positional names itself rather than the valid first one.
 if (sbomArgs.length > 1) {
   const known = sbomArgs[0] === "-h" || sbomArgs[0] === "--help" || sbomArgs[0] === "-V" || sbomArgs[0] === "--version";
-  process.stderr.write(known ? `sbom: ${sbomArgs[0]} takes no other arguments\n${SBOM_HELP}` : `sbom: unexpected argument: ${sbomArgs[1]}\n${SBOM_HELP}`);
+  cliWrite(2, known ? `sbom: ${sbomArgs[0]} takes no other arguments\n${SBOM_HELP}` : `sbom: unexpected argument: ${sbomArgs[1]}\n${SBOM_HELP}`);
   process.exit(2);
 }
 if (sbomArgs[0]?.startsWith("-")) {
-  process.stderr.write(`sbom: unknown argument: ${sbomArgs[0]}\n${SBOM_HELP}`);
+  cliWrite(2, `sbom: unknown argument: ${sbomArgs[0]}\n${SBOM_HELP}`);
   process.exit(2);
 }
 
@@ -177,7 +186,7 @@ if (pw) {
   });
 }
 if (components.length !== pkgLines + (pw ? 1 : 0)) {
-  process.stderr.write(
+  cliWrite(2,
     `sbom: parsed ${components.length - (pw ? 1 : 0)} of ${pkgLines} bun.lock packages (expected ${pkgLines + (pw ? 1 : 0)} with playwright); lockfile shape changed, refusing to emit a partial inventory\n`,
   );
   process.exit(1);
@@ -214,7 +223,7 @@ try {
   writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`);
 } catch (e) {
   const detail = e instanceof Error ? e.message : String(e);
-  process.stderr.write(`sbom: cannot write ${out}: ${detail}\n`);
+  cliWrite(2, `sbom: cannot write ${out}: ${detail}\n`);
   process.exit(1);
 }
-process.stdout.write(`sbom: ${components.length} components -> ${out}\n`);
+cliWrite(1, `sbom: ${components.length} components -> ${out}\n`);

@@ -16,7 +16,7 @@ fake_usage() {
     'Usage: fake-sortie [-o json] <command> [args]' \
     '       fake-sortie --help | --version' \
     '' \
-    'Commands: schema ls run|up rm doctor history <id> status ssh <id> <script>' \
+    'Commands: schema ls run|up rm pull prune doctor nomad history <id> status <id> ssh <id> <script>' \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
