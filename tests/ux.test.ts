@@ -132,7 +132,6 @@ test("selecting a machine scrolls its detail into view only on the stacked small
   expect(app).toContain('behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"');
 });
 
-
 test("a typed value in a now-hidden launch field warns at typing time", () => {
   expect(app).toContain("const syncLaunchStale");
   expect(app).toContain('addEventListener("input", syncLaunchStale)');
@@ -230,7 +229,7 @@ test("loading, closing or failing in Doctor and Resources names the next step", 
   expect(doctor).toContain("Could not run preflight checks —");
   expect(doctor).toContain("Press Run checks to try again");
   expect(resources).toContain("No running machines to sample. Start a machine, then Refresh samples.");
-  expect(artifacts).toContain("Close and reopen to try again");
+  expect(artifacts).toContain("Press Retry listing to try again");
 });
 
 test("discarding profile edits asks first, on switch and on close, on the shared confirm dialog", () => {
@@ -468,4 +467,30 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   expect(prov).toContain("Press Cancel queued copies to try again");
   expect(artifacts).toContain("Download it for the full text");
   expect(artifacts).toContain("check your downloads if the save prompt does not appear");
+});
+
+test("provisioning cancel, Nomad submit and a failed artifact listing name their outcome and the way onward", () => {
+  // Provisioning polls every second and rewrites its status line each tick: a cancel
+  // whose outcome lived only in that line was confirmed by silence, and its failure
+  // vanished before the retry could be read. The outcome is remembered (`notice`)
+  // and the pressed button itself shows Cancelling…
+  expect(prov).toContain('let notice = "";');
+  expect(prov).toContain("status.textContent = notice || (jobs.length");
+  expect(prov).toContain('button.textContent = "Cancelling…"');
+  expect(prov).toContain('notice = "Cancelled queued copies.');
+  expect(prov).toContain("Press Cancel queued copies to try again");
+  // Nomad follow-up reload used to clear "Accepted" (and a failed reload replaced
+  // it with a load failure, reading as if the submit had failed): the outcome names
+  // the job and the evaluation, survives the reload and the manual Refresh.
+  expect(nomad).toContain('let notice = "";');
+  expect(nomad).toContain("`Submitted " + "${" + "job} to Nomad");
+  expect(nomad).toContain("`Stopped " + "${" + "job} in Nomad");
+  expect(nomad).toContain("The allocation list could not be reloaded —");
+  expect(nomad).not.toContain("`Accepted ·");
+  // A failed artifact listing left every control disabled with Close-and-reopen as
+  // the only way onward: the dialog now offers Retry listing in place.
+  expect(artifacts).toContain('id="artifact-retry" class="mini" hidden>Retry listing</button>');
+  expect(artifacts).toContain("retry.hidden = !listFailed;");
+  expect(artifacts).toContain('retry.onclick = () => void load("list");');
+  expect(artifacts).not.toContain("Close and reopen to try again.");
 });

@@ -23,6 +23,10 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
   let pending = false;
   let rendered = "";
   let started: number | null = null;
+  // The last cancel outcome: the 1 s poll rewrites `status` on every tick, so without
+  // this remembered line a successful cancel read as silence (and a failure vanished
+  // at the next tick before the user could read the retry).
+  let notice = "";
   const errText = (e: unknown) => e instanceof Error && e.message ? e.message : String(e);
 
   async function refresh() {
@@ -42,7 +46,7 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
         changed();
       }
       const snapshot = JSON.stringify(jobs);
-      status.textContent = jobs.length ? "" : "No provisioning jobs. Launch machines to fill the queue.";
+      status.textContent = notice || (jobs.length ? "" : "No provisioning jobs. Launch machines to fill the queue.");
       if (snapshot === rendered) return;
       rendered = snapshot;
       const focused = (document.activeElement as HTMLElement | null)?.dataset.cancel;
@@ -92,13 +96,27 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
   list.addEventListener("click", async (event) => {
     const button = event.target;
     if (!(button instanceof HTMLButtonElement) || !button.dataset.cancel) return;
+    const job = button.dataset.cancel;
     button.disabled = true;
+    button.textContent = "Cancelling…";
+    // Like every other submit (Prune, Launch): name the in-flight state on the button
+    // itself, not only in the status line the next 1 s poll rewrites.
+    button.setAttribute("aria-busy", "true");
+    notice = "Cancelling queued copies…";
+    status.textContent = notice;
     try {
-      await api(`provisioning/${encodeURIComponent(button.dataset.cancel)}`, { method: "DELETE" });
+      await api(`provisioning/${encodeURIComponent(job)}`, { method: "DELETE" });
+      // Confirm here, not only via the refreshed list (whose counts still read
+      // "0 queued" either way): the user who pressed cancel hears that it landed.
+      notice = "Cancelled queued copies. Any copy already running can still provision a machine.";
+      status.textContent = notice;
       await refresh();
     } catch (error) {
-      status.textContent = `Could not cancel queued copies — ${errText(error)}. Press Cancel queued copies to try again.`;
+      notice = `Could not cancel queued copies — ${errText(error)}. Press Cancel queued copies to try again.`;
+      status.textContent = notice;
       button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.textContent = "Cancel queued copies";
     }
   });
   dialog.addEventListener("close", () => {

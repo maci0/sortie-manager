@@ -9,6 +9,9 @@ const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
       <button type="button" id="artifact-download" disabled>Download</button>
       <button type="button" class="primary" id="artifact-read" disabled>Preview text</button>
     </div>
+    <div class="row end">
+      <button type="button" id="artifact-retry" class="mini" hidden>Retry listing</button>
+    </div>
     <p class="status-line" id="artifact-status" role="status"></p>
     <div class="card" hidden><pre id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview"></pre></div>
   </form>
@@ -27,13 +30,19 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
   const status = defined(dialog.querySelector<HTMLElement>("#artifact-status"));
   const show = defined(dialog.querySelector<HTMLButtonElement>("#artifact-read"));
   const download = defined(dialog.querySelector<HTMLButtonElement>("#artifact-download"));
+  const retry = defined(dialog.querySelector<HTMLButtonElement>("#artifact-retry"));
   const closed = new AbortController();
   let busy = false;
+  let listFailed = false;
 
   const controls = () => {
     defined(preview.parentElement).hidden = !preview.textContent;
     files.disabled = busy || files.length === 0;
     show.disabled = download.disabled = files.disabled;
+    // The retry is the only way onward after a failed listing (every other control
+    // stays disabled with no entries): visible only then, and never while reading.
+    retry.hidden = !listFailed;
+    retry.disabled = busy;
   };
   async function request(mode: string, path?: string) {
     const query = new URLSearchParams({ mode, ...(path !== undefined ? { path } : {}) });
@@ -51,8 +60,9 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
     const path = files.value;
     if (mode !== "list" && !path) return;
     busy = true;
+    if (mode === "list") listFailed = false;
     controls();
-    status.textContent = "Reading artifacts…";
+    status.textContent = mode === "list" ? "Reading artifacts…" : mode === "preview" ? `Reading ${path}…` : `Downloading ${path.split("/").at(-1) ?? "artifact"}…`;
     try {
       const res = await request(mode, mode === "list" ? undefined : path);
       if (mode === "list") {
@@ -78,7 +88,8 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
         status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"} — check your downloads if the save prompt does not appear.`;
       }
     } catch (e) {
-      if (!closed.signal.aborted) status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts — ${e instanceof Error ? e.message : "Artifact request failed."} Close and reopen to try again.`;
+      if (mode === "list") listFailed = true;
+      if (!closed.signal.aborted) status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts — ${e instanceof Error ? e.message : "Artifact request failed."} ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
     } finally {
       busy = false;
       if (!closed.signal.aborted) controls();
@@ -87,9 +98,12 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
   defined(dialog.querySelector<HTMLElement>("#artifact-session")).textContent = id;
   files.replaceChildren();
   preview.textContent = "";
+  listFailed = false;
+  retry.hidden = true;
   files.onchange = () => { preview.textContent = ""; status.textContent = ""; controls(); };
   show.onclick = () => { preview.textContent = ""; void load("preview"); };
   download.onclick = () => void load("download");
+  retry.onclick = () => void load("list");
   dialog.addEventListener("close", () => closed.abort(), { once: true });
   showDialogRestoringFocus(dialog, opener);
   void load("list");

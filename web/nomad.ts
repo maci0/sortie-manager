@@ -76,6 +76,11 @@ export function mountNomad(
   fillSelect(select, jobs.map(j => [j, j]));
   let busy = false;
   let polling = false;
+  // The last submit/stop outcome: without this remembered line "Accepted" was
+  // clobbered by the next manual Refresh's "Reading Nomad jobs…" and, after a
+  // failed follow-up load, by "Could not load Nomad jobs" — reading as if the
+  // submit itself had failed. Polls and the action's own reload keep it visible.
+  let notice = "";
   // Latest snapshot deferred while the task select holds focus (see update()).
   let pendingText = "";
   let pendingChoices: [string, string][] | null = null;
@@ -110,15 +115,16 @@ export function mountNomad(
     // writing "Reading Nomad jobs…"/"" into the role=status region twice per poll would flood a
     // screen reader reading allocations (WCAG 4.1.3). Polls stay silent; real changes
     // are written below only when the snapshot actually differs.
-    if (!action && !polling) status.textContent = "Reading Nomad jobs…";
+    if (!action && !polling) status.textContent = notice || "Reading Nomad jobs…";
     const job = select.value;
     try {
       if (action) {
         status.textContent = action === "run" ? `Submitting ${job} to Nomad…` : `Stopping ${job} in Nomad…`;
-        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { status.textContent = action === "run" ? `Submit cancelled — nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled — the job keeps running. Press Stop job to stop ${job}.`; return; }
+        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { notice = action === "run" ? `Submit cancelled — nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled — the job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
         const payload = JSON.stringify({ job, action });
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}:${action}`, payload) }, body: payload });
-        status.textContent = `Accepted · ${r.evaluation ?? job}`;
+        notice = action === "run" ? `Submitted ${job} to Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.` : `Stopped ${job} in Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.`;
+        status.textContent = notice;
         clearSubmitKey(`nomad:${job}:${action}`);
       }
       type Row = { id: string; node: string | null; session: string | null; tasks: string[]; state: string; reason: string; cpu: number | null; rss: number | null };
@@ -126,7 +132,7 @@ export function mountNomad(
       type Scheduling = { reason: string; failures: { group: string; exhausted: number | null; constraints: Count[]; resources: Count[] }[] };
       const r = await api<{ allocations: Row[]; total: number; scheduling: Scheduling | null }>(`nomad?job=${encodeURIComponent(job)}`);
       if (!dialog.open) return;
-      if (!action && !polling) status.textContent = "";
+      if (!action && !polling) status.textContent = notice;
       const text = [
         r.scheduling?.reason || (r.scheduling ? "" : "Scheduling details unavailable"),
         ...(r.scheduling?.failures ?? []).map(f => [
@@ -160,7 +166,9 @@ export function mountNomad(
       }
     } catch (e) {
       // A polling failure announces once, not every 5s; a user-initiated failure always names the retry.
-      if (dialog.open && (!polling || status.textContent === "")) status.textContent = `Could not load Nomad jobs — ${errMessage(e)}. Press Refresh to try again.`;
+      // A submit/stop that already landed keeps its outcome beside the load failure:
+      // naming only the load read as if the job had never been sent.
+      if (dialog.open && (!polling || status.textContent === "")) status.textContent = notice ? `${notice} The allocation list could not be reloaded — ${errMessage(e)}. Press Refresh to try again.` : `Could not load Nomad jobs — ${errMessage(e)}. Press Refresh to try again.`;
       rows.textContent = "";
       resetLog();
       logs.hidden = true;
@@ -205,7 +213,7 @@ export function mountNomad(
       readLog.disabled = logs.hidden = !choices.length;
     }
   });
-  select.onchange = () => { status.textContent = ""; resetLog(); logs.hidden = true; void update(); };
+  select.onchange = () => { notice = ""; status.textContent = ""; resetLog(); logs.hidden = true; void update(); };
   $("nomad-run").onclick = () => void update("run");
   $("nomad-stop").onclick = () => void update("stop");
   $("nomad-refresh").onclick = () => void update();
