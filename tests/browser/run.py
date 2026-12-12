@@ -71,6 +71,11 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         expect(page.locator("#lanes strong").filter(has_text=heading).first).to_be_visible()
     topology.select_option("links")
     expect(page.locator("#topology canvas").first).to_be_visible()
+    if os.environ.get("TEST_FULL_GRAPHICS") != "1":
+        # Name the skipped full-graphics leg in the run output: a run that
+        # omits it must not read as one that passed it (the Bun suites print
+        # SKIP premises on stderr; this harness branches on env before asserts).
+        print("SKIP full-graphics connections scenario: TEST_FULL_GRAPHICS is not 1 (set it to require WebGPU/WebGL2; see docs/browser-e2e.md)", flush=True)
     if os.environ.get("TEST_FULL_GRAPHICS") == "1":
         page.get_by_role("radio", name="Full").check()
         expect(page.locator("#renderer")).to_have_text(re.compile(r"^(WebGL2|WebGPU)$"), timeout=15000)

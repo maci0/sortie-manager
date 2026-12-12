@@ -631,6 +631,9 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/profiles.test.ts", "SKIP listProfiles EACCES: running as root"],
     ["tests/release.test.ts", "SKIP changelog-touch guard:"],
     ["tests/release.test.ts", "SKIP version-tag guard:"],
+    ["tests/stats.test.ts", "SKIP collector live-/proc under"],
+    ["tests/metrics.test.ts", "SKIP scrape under"],
+    ["tests/browser/run.py", "SKIP full-graphics connections scenario:"],
   ] as const;
   for (const [file, needle] of named) expect(read(file), `${file} names its skip/prerequisite`).toContain(needle);
 });

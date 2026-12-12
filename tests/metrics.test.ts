@@ -259,7 +259,13 @@ test("the scrape runs under POSIX sh too (pipefail is bash, named explicitly)", 
   mkdirSync(join(home, ".sortie", id), { recursive: true });
   writeFileSync(join(home, ".sortie", id, "env"), "OTEL_EXPORTER_PROMETHEUS_PORT=1\n");
   try {
-    const shells = ["sh", "dash"].filter((s) => Bun.which(s));
+    const shells = ["sh", "dash"].filter((s) => {
+      if (!Bun.which(s)) {
+        console.error(`SKIP scrape under ${s}: ${s} not on PATH (the other POSIX-shell leg still runs)`);
+        return false;
+      }
+      return true;
+    });
     // A PATH with neither sh nor dash must fail, not pass vacuously over zero shells.
     expect(shells, "posix scrape loop ran over no shell (need sh or dash on PATH)").not.toEqual([]);
     for (const sh of shells) {

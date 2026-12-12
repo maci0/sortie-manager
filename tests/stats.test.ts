@@ -202,7 +202,11 @@ test("new readings: disk busy, packet loss and OOM kills", () => {
 const hasProc = existsSync("/proc/stat");
 if (!hasProc) console.error("SKIP collector live-/proc: no /proc on this host (pinned on the Linux CI leg)");
 else if (!["bash", "zsh"].some((s) => Bun.which(s))) console.error("SKIP collector live-/proc: neither bash nor zsh on PATH (pinned where a login shell exists)");
-for (const shell of hasProc ? ["bash", "zsh"].filter((s) => Bun.which(s)) : []) {
+else for (const shell of ["bash", "zsh"]) {
+  if (!Bun.which(shell)) {
+    console.error(`SKIP collector live-/proc under ${shell}: ${shell} not on PATH (the other login-shell leg still runs)`);
+    continue;
+  }
   test(`collector under ${shell}: /proc reads only, df and the process walk on the first two samples`, async () => {
     const proc = Bun.spawn([shell, "-c", collectorScript(1)], { stdout: "pipe", stderr: "pipe" });
     let buf = "";
