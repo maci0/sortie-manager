@@ -141,6 +141,8 @@ test("sortieJSON stamps the caller's rid on its failure line and counts the call
     await runInRequest("", reg, async () => { await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true }); });
     const bare = seen.map((l) => JSON.parse(l.trim().split("\n").pop() ?? "{}") as Record<string, unknown>).filter((o) => o.msg === "sortie command failed");
     expect(bare).toHaveLength(1);
+    // An empty bound rid (re-entered test lane) is unbound too: no `rid:""` pivot leaks in.
+    expect(bare[0]?.rid).toBeUndefined();
     // Both calls counted once under ls/error; a success counts ok; a missing binary counts spawn.
     const good = fakeSortie("goodrid", "printf '{\"items\":[]}\n'");
     await runInRequest("", reg, async () => {

@@ -39,7 +39,7 @@ export async function launchCopy(cfg: Config, argv: string[], cwd: string, i: nu
   const ts = wallClock(cfg);
   const started = now();
   const rid = currentRequestId();
-  const ridField: Record<string, LogField> = rid !== null ? { rid } : {};
+  const ridField: Record<string, LogField> = rid !== null && rid !== "" ? { rid } : {};
   const failLog = (kind: string, exitCode: number, extra: Record<string, LogField>): void =>
     logLine("warn", "launch copy failed", { ...ridField, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: Math.round(now() - started), ...extra }, undefined, ts);
   try {

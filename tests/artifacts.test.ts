@@ -71,3 +71,21 @@ test("artifact listings drop lone-surrogate paths instead of echoing them to the
   if (!("entries" in result)) throw new Error("expected a listing");
   expect(result.entries).toEqual([{ path: "good.txt", size: 3 }]);
 });
+
+test("artifact probe failures carry the bound rid so the response pivots to the log line", async () => {
+  const { captureStderr } = await import("./fixtures/capture-stderr.ts");
+  const { runInRequest } = await import("../src/requestctx.ts");
+  const probe = async () => ({ out: "", err: "ssh died", code: 255 });
+  const { lines: seen, restore } = captureStderr();
+  try {
+    await runInRequest("rid-artifacts-1", null, async () => {
+      const result = await readArtifacts("20261212-120000", new URLSearchParams("mode=list"), probe);
+      expect(result).toMatchObject({ status: 502 });
+    });
+  } finally { restore(); }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const failed = objs.find((o) => o.msg === "artifact probe failed");
+  expect(failed?.rid).toBe("rid-artifacts-1");
+  expect(failed?.id).toBe("20261212-120000");
+  expect(failed?.exitCode).toBe(255);
+});

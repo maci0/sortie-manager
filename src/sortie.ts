@@ -80,7 +80,7 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
   if (r.ok || r.kind === "usage" || r.kind === "cancelled") return;
   const bound = currentRequestId();
   const fields: Record<string, LogField> = {
-    ...(bound !== null ? { rid: bound } : {}),
+    ...(bound !== null && bound !== "" ? { rid: bound } : {}),
     cmd: args[0] ?? null,
     kind: r.kind,
     exitCode: r.exitCode,

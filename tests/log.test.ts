@@ -193,13 +193,13 @@ test("Registry ssh outcomes stay a bounded label set: an unlisted outcome folds 
   expect(text).not.toContain("20261211-122115");
   // Every allowlisted kind keeps its own label; anything else folds to other.
   const kinds = new Registry();
-  for (const k of ["journal", "scrape", "probe", "components", "kill", "machine-20261211-122115", ""]) {
+  for (const k of ["journal", "scrape", "probe", "components", "kill", "artifacts", "machine-20261211-122115", ""]) {
     kinds.sshEnd("ok", 0.1, k);
   }
   const kindLines: string[] = [];
   kinds.renderInto(kindLines);
   const kindText = kindLines.join("\n");
-  for (const k of ["journal", "scrape", "probe", "components", "kill"]) {
+  for (const k of ["journal", "scrape", "probe", "components", "kill", "artifacts"]) {
     expect(kindText).toContain(`sortie_manager_ssh_probes_total{kind="${k}",outcome="ok"} 1`);
   }
   expect(kindText).toContain('sortie_manager_ssh_probes_total{kind="other",outcome="ok"} 2');

@@ -150,8 +150,12 @@ export class Collector {
     try {
       defined(proc.stdin).write(detail ? "detail\n" : "next\n");
       const flushed = defined(proc.stdin).flush();
-      if (typeof flushed !== "number") void flushed.catch(() => { if (this.proc === proc) killGroup(proc); });
-    } catch {
+      if (typeof flushed !== "number") void flushed.catch((e: unknown) => {
+        logLine("warn", "telemetry stream resume failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
+        if (this.proc === proc) killGroup(proc);
+      });
+    } catch (e) {
+      logLine("warn", "telemetry stream resume failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
       killGroup(proc);
     }
   }

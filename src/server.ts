@@ -332,7 +332,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
     return launchBudget.reserve(count, cfg.launchLimits.maxMachines, async () => {
       const r = await sortieJSON(cfg, ["info"], undefined, { timeoutMs: 5_000, maxBytes: 8192 });
-      if (!r.ok) return null;
+      if (!r.ok) {
+        logLine("warn", "sortie command failed", { ...ridField(), cmd: "info", kind: r.kind, exitCode: r.exitCode, error: tailChars(r.message, 1000) || null }, undefined, ts);
+        return null;
+      }
       const sessions = (r.data as { sessions?: unknown } | null)?.sessions;
       return typeof sessions === "number" && Number.isSafeInteger(sessions) && sessions >= 0 ? sessions : null;
     });
@@ -376,7 +379,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // The bound request id (log.ts): the failure line pivots on the response's `x-request-id`.
     // Null outside a request (a WebSocket-driven probe, a test), where the id is the pivot.
     const effRid = currentRequestId();
-    const ridField = effRid !== null ? { rid: effRid } : {};
+    const ridField = effRid !== null && effRid !== "" ? { rid: effRid } : {};
     if (sshFree > 0 && sshWaitingCount() === 0) sshFree--;
     else if (sshWaitingCount() >= SSH_MAX_WAITING) {
       // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
