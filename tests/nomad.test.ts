@@ -149,6 +149,10 @@ describe("Nomad job inspection", () => {
 });
 
 function tlsFixture(dir: string) {
+  // openssl is a gate prerequisite (`check-tools` in the Makefile), not an optional
+  // extra: name it here too so a bare `bun test` (test-one, no make gate) fails
+  // naming the tool instead of a bare "Could not generate local Nomad TLS fixture".
+  if (!Bun.which("openssl")) throw new Error("test prerequisite missing from PATH: openssl (install openssl; see README)");
   const openssl = (args: string[]) => {
     const result = Bun.spawnSync(["openssl", ...args], { cwd: dir, timeout: 10_000, ...GROUP_SPAWN });
     if (!result.success) throw Error("Could not generate local Nomad TLS fixture");

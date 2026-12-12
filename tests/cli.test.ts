@@ -271,6 +271,9 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
     expect(r.err).toContain("Usage:");
   }
   // The harness parses argv before importing playwright, so help works with no driver installed.
+  // python3 is a gate prerequisite (`check-tools`), not optional: name it here so a
+  // bare `bun test` without the make gate fails naming the tool, not a raw spawn throw.
+  if (!Bun.which("python3")) throw new Error("test prerequisite missing from PATH: python3 (install python3; see README)");
   const harness = join(root, "tests", "browser", "run.py");
   const py = await run(["python3", harness, "--help"]);
   expect(py.code).toBe(0);

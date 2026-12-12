@@ -569,10 +569,12 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   expect(make).toContain("test: check-bun check-deps check-tools");
   expect(make).toContain("check: check-bun check-deps check-tools");
   // check-tools names the undeclared host tools the full suites spawn, so a
-  // missing python3/curl fails with an install hint instead of a bare expect
-  // mismatch (depth fixture), a silent skip (desktop leg) or a child crash.
+  // missing python3/curl/openssl fails with an install hint instead of a bare
+  // expect mismatch (depth fixture), a silent skip (desktop leg), a child
+  // crash (wire fetch), or a bare fixture error (Nomad mTLS openssl).
   expect(make).toContain("check-tools: python3 not found on PATH");
   expect(make).toContain("check-tools: curl not found on PATH");
+  expect(make).toContain("check-tools: openssl not found on PATH");
   // The CI shellcheck install lands under RUNNER_TEMP, never the home dir,
   // so a stale home-bin binary cannot shadow the pinned one (or vice versa).
   expect(read(".github/workflows/ci.yml")).toContain('install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$RUNNER_TEMP/bin/shellcheck"');
@@ -782,7 +784,7 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
 
 // No gate test may pass by silently doing nothing: every early return that
 // skips a premise names the skip on stderr, and every prerequisite the suite
-// needs (python3/sh/curl) fails naming the tool. Dropping a SKIP line or
+// needs (python3/sh/curl/openssl) fails naming the tool. Dropping a SKIP line or
 // turning a prerequisite throw back into a bare return fails here.
 test("gate skips name themselves; missing prerequisites fail instead of passing silently", () => {
   const named = [
@@ -790,6 +792,8 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/desktop.test.ts", "test prerequisite missing from PATH:"],
     ["tests/probes.test.ts", "test prerequisite missing from PATH:"],
     ["tests/metrics.test.ts", "test prerequisite missing from PATH: curl"],
+    ["tests/nomad.test.ts", "test prerequisite missing from PATH: openssl"],
+    ["tests/cli.test.ts", "test prerequisite missing from PATH: python3"],
     ["tests/metrics.test.ts", "posix scrape loop ran over no shell"],
     ["tests/stats.test.ts", "SKIP collector live-/proc: no /proc"],
     ["tests/spawn.test.ts", "SKIP collectOutput grandchild: neither setsid nor perl"],

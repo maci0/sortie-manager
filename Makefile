@@ -21,9 +21,12 @@ endif
 # stays exempt for the fast single-file loop on pure suites (e.g. tests/text.test.ts);
 # a page-building single file without node_modules still fails with Bun's resolve error.
 # check-tools names the undeclared host tools the full suites spawn: python3 (sortie JSON-
-# depth fixture; desktop-fallback suite) and curl (release reproducibility wire fetch).
+# depth fixture; desktop-fallback suite; browser-harness CLI checks), curl (release
+# reproducibility wire fetch) and openssl (Nomad mTLS TLS fixture in tests/nomad.test.ts).
 # Without the gate a missing python3 fails the depth test with a bare expect mismatch and
-# silently skips the desktop leg; a missing curl crashes the wire child with no tool named.
+# silently skips the desktop leg; a missing curl crashes the wire child with no tool named;
+# a missing openssl fails the mTLS suite as a bare "Could not generate local Nomad TLS
+# fixture" with no tool named.
 .DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
@@ -44,6 +47,7 @@ check-deps:
 check-tools:
 	@command -v python3 >/dev/null 2>&1 || { echo "check-tools: python3 not found on PATH; install python3 (tests spawn it: JSON-depth fixture, desktop fallback)" >&2; exit 2; }
 	@command -v curl >/dev/null 2>&1 || { echo "check-tools: curl not found on PATH; install curl (tests/release.test.ts wire fetch spawns it)" >&2; exit 2; }
+	@command -v openssl >/dev/null 2>&1 || { echo "check-tools: openssl not found on PATH; install openssl (tests/nomad.test.ts mTLS fixture spawns it)" >&2; exit 2; }
 
 help:
 	@printf '%s\n' \
