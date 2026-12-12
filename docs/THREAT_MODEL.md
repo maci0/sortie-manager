@@ -1,6 +1,6 @@
 # Threat model: sortie-manager
 
-Last reviewed: 2026-12-12 (sync pass against the code at release 0.5.0: redaction in T9/§4/§5 now includes doctor reports, launch-copy results and `fromSortie` successes (`cleanDoctorReport`/`cleanLaunchResult`/`redactDeep`); prior sync 2026-12-11: fragment-only
+Last reviewed: 2026-12-12 (sync pass against the code at release 0.6.0: redaction in T9/§4/§5 now includes doctor reports, launch-copy results and `fromSortie` successes (`cleanDoctorReport`/`cleanLaunchResult`/`redactDeep`); prior sync 2026-12-11: fragment-only
 login and its relaxed page CSP, the CI build boundary, the loopback-scoped
 `connect-src` at the bound port only, credential redaction on error/log/label paths, and bounded
 telemetry/journal counters — corrections after the query-token login was refused;
@@ -19,7 +19,7 @@ and percent saturation (T3, §5) — no new threat row;
 and outside-`/api` refusal logging (T1, T11, boundary 1, §5, §6), terminal-send pause
 (T5, §5), custom-profile skip logging (§5), and pinned no-sourcemap page build
 (boundary 5, §5) — no new threat row).
-Release state: `package.json` version 0.5.0, tagged `v0.5.0`. Version 0.4.0
+Release state: `package.json` version 0.6.0, tagged `v0.6.0`. Version 0.4.0
 was never tagged; its changelog heading names the manifest at that time.
 Owner and review cadence: none named in this repository; assign both before
 relying on this document. `SECURITY.md` makes no claim beyond this document.

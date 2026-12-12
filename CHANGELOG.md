@@ -16,6 +16,8 @@ release commit (a test fails when they drift). Every commit that changes
 `src/` or `web/` must also change this file in the same commit (enforced by
 `tests/release.test.ts`); test-, docs- and CI-only commits are exempt.
 
+## [0.6.0] - 2026-12-12
+
 - [Internal] macOS CI coverage: the launch-dir normalization tests now expect the input spelling on normalization-insensitive filesystems (APFS) and the stored spelling on byte-exact ones (Linux); the `src/launch.ts` comment no longer calls APFS NFD-storing. No behavior change.
 
 ### Fixed
