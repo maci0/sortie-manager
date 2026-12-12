@@ -356,11 +356,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
-  const streamSlot = (): boolean => {
+  // Room check only (no increment): telemetry collectors claim their slot in
+  // `takeSlot` (`onClaim` below) at first spawn and re-claim it on a revive
+  // after `stop()`, so the increment lives with the acquire, not construction.
+  const streamRoom = (): boolean => {
     if (streamingLive >= STREAMING_MAX) idle.keys().next().value?.stop();
-    if (streamingLive >= STREAMING_MAX) return false;
+    return streamingLive < STREAMING_MAX;
+  };
+  const streamSlot = (): boolean => {
+    if (!streamRoom()) return false;
     streamingLive++;
     return true;
+  };
+  /** A telemetry collector's slot claim (`Collector.takeSlot`): the increment twin of its `onRelease`'s `streamDone`. */
+  const streamClaim = (): void => {
+    streamingLive++;
   };
   const streamDone = (): void => {
     streamingLive = Math.max(0, streamingLive - 1);
@@ -805,7 +815,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   function statsCollector(id: string): Collector | null {
     const existing = collectors.get(id);
     if (existing) return existing;
-    if (!streamSlot()) return null;
+    if (!streamRoom()) return null;
     const collector = new Collector(cfg, id, (released) => {
       streamDone();
       unpark(released);
@@ -819,7 +829,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         nextHistoryError = now() + 60000;
         logLine("warn", "telemetry history write failed", { id, ...errFields(error) }, undefined, ts);
       }
-    } : undefined);
+    } : undefined, streamClaim);
     collectors.set(id, collector);
     return collector;
   }

@@ -61,6 +61,8 @@ export class Collector {
   // Reset on the first parsed sample: a stream that ran fine and later died is a new incident, not attempt 9.
   private failures = 0;
   private slots = 0;
+  /** Fired on the 0→1 slot transition (`takeSlot`), the mirror of `onRelease`: a collector revived after `stop()` re-claims its server slot there instead of leaking the count `stop()` released. */
+  private readonly onClaim: (() => void) | null;
   private readonly cfg: Config;
   private readonly onRelease: ((c: Collector) => void) | null;
   // Declared here, not as a parameter property: parameter properties are not erasable
@@ -75,17 +77,22 @@ export class Collector {
     onRelease?: (c: Collector) => void,
     metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void },
     observe?: (metrics: Metrics | null) => void,
+    onClaim?: () => void,
   ) {
     this.cfg = cfg;
     this.id = id;
     this.onRelease = onRelease ?? null;
+    this.onClaim = onClaim ?? null;
     this.metrics = metrics;
     this.observe = observe;
   }
 
-  /** Claim one streaming slot at the first spawn; every exit path releases it once. */
+  /** Claim one streaming slot at the first spawn; every exit path releases it once. The claim fires `onClaim` so server-side counting stays paired with `onRelease` across a stop→start revive. */
   private takeSlot(): void {
-    if (this.slots === 0 && this.onRelease) this.slots = 1;
+    if (this.slots === 0 && this.onRelease) {
+      this.slots = 1;
+      this.onClaim?.();
+    }
   }
 
   /**

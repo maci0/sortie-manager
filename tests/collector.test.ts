@@ -154,11 +154,12 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
   writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
   chmodSync(fake, 0o755);
   let released = 0;
+  let claimed = 0;
   const seen: unknown[] = [];
   const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", (col) => {
     released++;
     seen.push(col);
-  });
+  }, undefined, undefined, () => { claimed++; });
   c.subs.add({ send: () => {} });
   try {
     c.start();
@@ -170,6 +171,8 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     while ((c as unknown as { slots: number }).slots < 1 && Date.now() < deadline) await tick();
     expect((c as unknown as { slots: number }).slots).toBe(1);
     expect(released).toBe(0);
+    // The server-side claim fires with the local slot, once per acquire.
+    expect(claimed).toBe(1);
     c.stop();
     expect(released).toBe(1);
     expect(seen).toEqual([c]);
@@ -182,6 +185,9 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     while ((c as unknown as { slots: number }).slots < 1 && Date.now() < deadline) await tick();
     expect((c as unknown as { slots: number }).slots).toBe(1);
     expect(released).toBe(1);
+    // Revive re-claims server-side too: without the mirror claim the server's
+    // live-stream count stays short by one per revive (cap under-count).
+    expect(claimed).toBe(2);
     c.stop();
     expect(released).toBe(2);
   } finally {
