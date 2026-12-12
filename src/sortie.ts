@@ -224,7 +224,10 @@ export function cleanDoctorReport(v: unknown): unknown {
 }
 
 export function cleanLaunchResult(r: SortieResult): SortieResult {
-  return r.ok ? r : { ...r, message: redact(r.message) };
+  if (r.ok) return r;
+  // Spawn failures name the configured binary path (`cannot run <path>: …`): collapse to the bare form like `fromSortie` (`src/server.ts`) and the `launchCopy` catch (`src/copies.ts`), so `/api/launch` and provisioning views never carry the local install path.
+  const message = r.kind === "spawn" && r.message.startsWith("cannot run ") ? "cannot run sortie" : r.message;
+  return { ...r, message: redact(message) };
 }
 
 function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
