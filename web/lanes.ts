@@ -1,12 +1,15 @@
 import { defined } from "../defined.ts";
 import { mountPanes } from "./panes.ts";
 import type { Item } from "./types.ts";
-import { natural } from "./dashboard.ts";
+import { LAMP_NAME, LAMP_ORDER, natural } from "./dashboard.ts";
 import { el } from "./dom.ts";
-import type { Graph, Lamp, MachineNode } from "./viz/model.ts";
+import type { Graph, MachineNode } from "./viz/model.ts";
 
-const states: Record<Lamp, string> = { failed: "Failed", caution: "Finished or unknown", running: "Running", idle: "Stopped" };
-const order = Object.keys(states) as Lamp[];
+/** State lane titles: `LAMP_NAME` capitalized, in worst-first `LAMP_ORDER`. */
+const titleOf = (lamp: (typeof LAMP_ORDER)[number]): string => {
+  const name = LAMP_NAME[lamp];
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
 
 export function lanes(graph: Graph, items: Item[], select: (id: string, focus: boolean) => void, redraw: () => void): void {
   const picker = defined(document.querySelector<HTMLSelectElement>("#map-view"));
@@ -37,7 +40,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const duplicates = new Set<string>();
   graph.machines.forEach((m, index) => {
     const i = defined(items[index]);
-    const name = (mode === "state" ? states[m.lamp] : mode === "backend" ? m.backend :
+    const name = (mode === "state" ? titleOf(m.lamp) : mode === "backend" ? m.backend :
       mode === "repo" ? i.repo || "No repository" : i.profile).normalize("NFC");
     if (!groups.has(name)) groups.set(name, []);
     defined(groups.get(name)).push(m);
@@ -46,7 +49,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     labels.add(label);
   });
   const rows = [...groups].sort(([a, left], [b, right]) => mode === "state"
-    ? order.indexOf(defined(left[0]).lamp) - order.indexOf(defined(right[0]).lamp)
+    ? LAMP_ORDER.indexOf(defined(left[0]).lamp) - LAMP_ORDER.indexOf(defined(right[0]).lamp)
     : right.length - left.length || natural(a, b));
   const active = document.activeElement;
   const fragment = document.createDocumentFragment();
@@ -56,12 +59,12 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     for (const m of machines) counts[m.lamp]++;
     const bar = el("div", { className: "stack", "aria-hidden": "true" });
     const summary: string[] = [];
-    for (const lamp of order) {
+    for (const lamp of LAMP_ORDER) {
       if (!counts[lamp]) continue;
       const segment = el("span", { className: lamp });
       segment.style.width = `${100 * counts[lamp] / graph.machines.length}%`;
       bar.append(segment);
-      summary.push(`${counts[lamp]} ${states[lamp].toLowerCase()}`);
+      summary.push(`${counts[lamp]} ${LAMP_NAME[lamp]}`);
     }
     const first = defined(machines[0]);
     const backend = mode === "profile" && machines.every(m => m.backend === first.backend) ? first.backend : "";
@@ -80,7 +83,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     const extra: HTMLButtonElement[] = [];
     for (const m of machines) {
       const detail = duplicates.has(m.label.normalize("NFC")) ? m.id : backend ? "" : mode === "profile" ? m.backend : m.detail;
-      const title = [...new Set([m.label, m.backend, m.detail, states[m.lamp], m.id])].join(" · ");
+      const title = [...new Set([m.label, m.backend, m.detail, titleOf(m.lamp), m.id])].join(" · ");
       const button = el("button", { type: "button", className: "mini", title, "aria-label": title,
         "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",
         m.label);

@@ -301,8 +301,10 @@ test("a11y round 6: selection announced, scroll regions focusable, bulk gates re
   expect(app).toContain('btn.setAttribute("aria-disabled", String(off))');
   expect(css).not.toContain("opacity: 0.55");
   expect(app).not.toContain('el("h4"');
-  expect(readFileSync("web/lanes.ts", "utf8")).toContain("Finished or unknown");
-  expect(readFileSync("web/lanes.ts", "utf8")).not.toContain("Finished / unknown");
+  // The lanes panel reads the one lamp-name table (capitalized there): "Finished or unknown", not "Finished / unknown".
+  expect(dashboard).toContain("Finished or unknown".toLowerCase());
+  expect(dashboard).not.toContain("Finished / unknown");
+  expect(readFileSync("web/lanes.ts", "utf8")).toContain("LAMP_NAME");
   expect(css).toContain("summary:focus-visible");
 });
 
