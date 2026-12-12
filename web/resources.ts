@@ -105,7 +105,9 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
         const m = frame.m as { gpuMemoryUsedMiB?: number; gpuMemoryTotalMiB?: number; gpuTemperatureC?: number } | undefined;
         sample = { ...resourceSample(m) };
         const used = m?.gpuMemoryUsedMiB, total = m?.gpuMemoryTotalMiB;
-        if (typeof used === "number" && typeof total === "number" && total > 0 && used >= 0 && used <= total) sample.vram = 100 * used / total;
+        // Both operands finite, like resourceSample/telemetry: 8/Infinity is a
+        // finite 0 here and would read as a real "0% VRAM" instead of missing.
+        if (typeof used === "number" && typeof total === "number" && Number.isFinite(used) && Number.isFinite(total) && total > 0 && used >= 0 && used <= total) sample.vram = 100 * used / total;
         if (typeof m?.gpuTemperatureC === "number" && Number.isFinite(m.gpuTemperatureC)) sample.temperature = m.gpuTemperatureC;
         if (++count >= 2 || (sample.cpu !== null && sample.read !== null && sample.write !== null && sample.receive !== null && sample.send !== null)) finish();
       } catch {

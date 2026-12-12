@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
-import { formatRate, resourceSample, sortResources } from "../web/resources.ts";
+import { afterAll, expect, test } from "bun:test";
+import { formatRate, resourceSample, sampleMachine, sortResources } from "../web/resources.ts";
+import { formatBytes } from "../web/bytes.ts";
 import { parsePresets, PRESET_TEXT_FIELDS, savePreset, type PresetForm } from "../web/presets.ts";
 
 test("resource measurements distinguish zero from missing and use the root filesystem", () => {
@@ -33,6 +34,134 @@ test("named fleet presets persist count and attach and read old stored forms", (
   expect(parsePresets(JSON.stringify(presets))).toEqual([{ name: "fleet", form: current }, { name: "old", form: old }]);
   expect(() => savePreset([], "bad", { ...old, count: 21 })).toThrow("Machine count");
 });
+
+// sampleMachine is the /ws/stats consumer behind the resources dialog and the
+// profile panels: it had no direct test, so its VRAM/temperature derivations
+// (and the whole-frame early finish) could change behind resourceSample's
+// tests. Run the real export with only WebSocket/location faked (the
+// distro.test.ts pattern): emit real wire frames, assert the settled snapshot.
+type Listener = (event: { data?: unknown }) => void;
+class FakeSocket {
+  static last: FakeSocket | undefined;
+  readonly url: string;
+  closed = false;
+  private readonly listeners = new Map<string, Set<Listener>>();
+  constructor(url: string) {
+    this.url = url;
+    FakeSocket.last = this;
+  }
+  addEventListener(type: string, fn: Listener): void {
+    const set = this.listeners.get(type) ?? new Set<Listener>();
+    set.add(fn);
+    this.listeners.set(type, set);
+  }
+  removeEventListener(type: string, fn: Listener): void {
+    this.listeners.get(type)?.delete(fn);
+  }
+  close(): void {
+    this.closed = true;
+  }
+  emit(type: string, data?: unknown): void {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn({ data });
+  }
+}
+const fakeGlobals = globalThis as { WebSocket?: unknown; location?: unknown };
+const prevSocket = fakeGlobals.WebSocket;
+const prevLocation = fakeGlobals.location;
+fakeGlobals.WebSocket = FakeSocket;
+fakeGlobals.location = { origin: "http://127.0.0.1:7777" };
+afterAll(() => {
+  if (prevSocket === undefined) delete fakeGlobals.WebSocket;
+  else fakeGlobals.WebSocket = prevSocket;
+  if (prevLocation === undefined) delete fakeGlobals.location;
+  else fakeGlobals.location = prevLocation;
+});
+const frame = (m: unknown) => JSON.stringify({ t: "m", m });
+const noAbort = () => new AbortController().signal;
+
+test("sampleMachine settles on a complete first frame, names the watch mode, and derives VRAM/temperature", async () => {
+  const done = sampleMachine("20261211-122115", 5_000, noAbort(), true);
+  const sock = FakeSocket.last;
+  if (!sock) throw new Error("sampleMachine opened no socket");
+  expect(sock.url).toBe("ws://127.0.0.1:7777/ws/stats?id=20261211-122115&summary=watch");
+  sock.emit("message", frame({ cpuPct: 40, diskReadBps: 1, diskWriteBps: 2, netRxBps: 3, netTxBps: 4, gpuMemoryUsedMiB: 8, gpuMemoryTotalMiB: 16, gpuTemperatureC: 55 }));
+  expect(await done).toEqual({ cpu: 40, gpu: null, memory: null, disk: null, read: 1, write: 2, receive: 3, send: 4, vram: 50, temperature: 55 });
+  expect(sock.closed).toBe(true);
+});
+
+test("sampleMachine reads non-finite or out-of-range VRAM as missing, never a false 0% or over-100% share", async () => {
+  // Non-finite wire numbers arrive as JSON text `1e999`, which JSON.parse reads
+  // as Infinity (JSON.stringify would emit null and test nothing). Regression
+  // pin: `used=8, total=Infinity` satisfies `used <= total` and 100*8/Infinity
+  // is a finite 0 — before the finite guard it settled as vram 0 ("0% VRAM")
+  // instead of missing, unlike every sibling share; Infinity/Infinity settled
+  // as NaN, which profile-views then sums into every fleet average.
+  const raw = (cpu: number, used: string, total: string) =>
+    `{"t":"m","m":{"cpuPct":${cpu},"gpuMemoryUsedMiB":${used},"gpuMemoryTotalMiB":${total},"gpuTemperatureC":1e999}}`;
+  for (const [label, used, total] of [
+    ["8/Infinity", "8", "1e999"],
+    ["Infinity/Infinity", "1e999", "1e999"],
+    ["used>total", "24", "16"],
+    ["negative used", "-8", "16"],
+    ["zero total", "8", "0"],
+  ] as const) {
+    const done = sampleMachine("m", 5_000, noAbort());
+    FakeSocket.last?.emit("message", raw(1, used, total));
+    FakeSocket.last?.emit("message", raw(2, used, total));
+    const settled = await done;
+    expect(settled.vram, label).toBeUndefined();
+    expect(settled.cpu, label).toBe(2);
+    expect(settled.temperature, label).toBeUndefined();
+  }
+});
+
+test("sampleMachine ignores malformed frames until the window, and down/abort settle with the last good sample", async () => {
+  const down = sampleMachine("m", 5_000, noAbort());
+  FakeSocket.last?.emit("message", "not json");
+  FakeSocket.last?.emit("message", frame(null));
+  FakeSocket.last?.emit("message", JSON.stringify({ t: "down" }));
+  expect(await down).toEqual(resourceSample(null));
+
+  const ctl = new AbortController();
+  const aborted = sampleMachine("m", 5_000, ctl.signal);
+  FakeSocket.last?.emit("message", frame({ cpuPct: 7 }));
+  ctl.abort();
+  expect((await aborted).cpu).toBe(7);
+  expect(FakeSocket.last?.closed).toBe(true);
+
+  // Already-aborted: no socket, empty (all-missing) sample.
+  FakeSocket.last = undefined;
+  expect(await sampleMachine("m", 5_000, ctl.signal)).toEqual(resourceSample(null));
+  expect(FakeSocket.last).toBeUndefined();
+});
+
+test("formatBytes promotes at every unit, ceilings at EiB, keeps negative deltas signed, and starts at KiB on request", () => {
+  // ux.test.ts only string-pins `"PiB"` in this file; no test called the one
+  // shared formatter, so its promotion/ceiling branches could break behind
+  // green source checks. `formatRate` below covers only the `/s` spelling.
+  expect(formatBytes(null)).toBe("n/a");
+  expect(formatBytes(Number.NaN)).toBe("n/a");
+  expect(formatBytes(Number.POSITIVE_INFINITY)).toBe("n/a");
+  expect(formatBytes(0)).toBe("0 B");
+  expect(formatBytes(999.4)).toBe("999 B");
+  expect(formatBytes(999.5)).toBe("1.0 KiB"); // rounds to 1000+ in B: promote, never "1000 B"
+  expect(formatBytes(1048575)).toBe("1.0 MiB"); // 1024 KiB by rounding: promote at KiB too
+  expect(formatBytes(1023.9 * 1024 ** 4)).toBe("1.0 PiB");
+  expect(formatBytes(1023.9 * 1024 ** 5)).toBe("1.0 EiB");
+  // Ceiling: EiB has no next unit, so a rounding overflow there prints in
+  // full EiB (never "1024.0 EiB", which overshoots the boundary from above).
+  expect(formatBytes(1023.9 * 1024 ** 6)).toBe("1024 EiB");
+  expect(formatBytes(-5)).toBe("-5 B"); // signed deltas keep their sign (formatRate rejects them earlier)
+  expect(formatBytes(-1536)).toBe("-1.5 KiB");
+  expect(formatBytes(-1023.9)).toBe("-1.0 KiB");
+  expect(formatBytes(1536, "/s")).toBe("1.5 KiB/s");
+  // KiB start (app.ts `kib`): the count is already KiB, so 1 reads "1.0 KiB",
+  // 1023.9 promotes to MiB, and a huge counter never forms `v * 1024`.
+  expect(formatBytes(1, "", 1)).toBe("1.0 KiB");
+  expect(formatBytes(1023.9, "", 1)).toBe("1.0 MiB");
+  expect(formatBytes(1048575, "", 1)).toBe("1.0 GiB");
+});
+
 test("rate formatting promotes a rounding overflow and reads non-finite as missing", () => {
   expect(formatRate(0)).toBe("0 B/s");
   // One promotion rule (web/bytes.ts, shared with app `bytes`): a B value that
