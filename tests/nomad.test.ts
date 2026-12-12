@@ -38,8 +38,15 @@ test("a BOM-led catalog parses, an unknown key or a world-readable inline token 
       writeFileSync(catalog, JSON.stringify({ ...cfg, ...typo }), { mode: 0o600 });
       expect(() => readNomad(catalog)).toThrow();
     }
+    // The typo rejections above are the key check, not the file: the same path,
+    // path bytes and 0600 mode parse again once the catalog is well-formed.
+    writeFileSync(catalog, JSON.stringify(cfg), { mode: 0o600 });
+    expect(readNomad(catalog)).toMatchObject(cfg);
     writeFileSync(catalog, Buffer.from([0x7b, 0xff, 0x7d]));
     expect(() => readNomad(catalog)).toThrow();
+    // And the invalid-UTF-8 rejection is the bytes, not a poisoned path.
+    writeFileSync(catalog, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(cfg))]), { mode: 0o600 });
+    expect(readNomad(catalog)).toMatchObject(cfg);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -197,7 +204,7 @@ test("secure managed catalog requires private local credentials and verifies mut
   const catalog = join(dir, "jobs.json");
   const token = "aaaabbbb-cccc-dddd-eeee-ffffffffffff";
   const writeCatalog = (options: Record<string, unknown> = {}) =>
-    writeFileSync(catalog, JSON.stringify({ port: 4646, managed: true, jobs: [job], tlsDir: dir, tokenFile, ...options }));
+    writeFileSync(catalog, JSON.stringify({ port: 4646, managed: true, jobs: [job], tlsDir: dir, tokenFile, ...options }), { mode: 0o644 });
   const servers: ReturnType<typeof createServer>[] = [];
   const requests: { url: string | undefined; token: string | string[] | undefined }[] = [];
   let redirected = 0;
@@ -233,6 +240,11 @@ test("secure managed catalog requires private local credentials and verifies mut
       writeCatalog(invalid);
       expect(() => readNomad(catalog)).toThrow();
     }
+    // Each refusal above names its own field: restoring the documented shape
+    // parses again on the same path, so a blanket refusal (every managed
+    // catalog failing) cannot pass the throws above.
+    writeCatalog();
+    expect(readNomad(catalog)).toMatchObject({ port: 4646, managed: true, jobs: [job], token });
     const linked = join(dir, "linked-token");
     symlinkSync(tokenFile, linked);
     writeCatalog({ tokenFile: linked });

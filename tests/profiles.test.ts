@@ -256,8 +256,10 @@ test("deleteProfile trash keeps only the newest copies and a rename restores the
     await deleteProfile(d, "demo", now);
   }
   const trashed = readdirSync(join(d, ".trash")).sort();
-  expect(trashed.length).toBeLessThanOrEqual(32);
-  expect(trashed.length).toBeGreaterThan(0);
+  // 40 deletes at the 32-copy cap: exactly the cap survives (v8..v39), not merely
+  // "some". A cap of 1 (or a listAll that forgot the trim) passes a bare >0 check.
+  expect(trashed.length).toBe(32);
+  expect(new Set(trashed).size).toBe(32);
   // Restore path documented in docs/recovery.md: rename the newest trashed copy back.
   const newest = defined(trashed[trashed.length - 1]);
   const { renameSync } = await import("node:fs");

@@ -349,7 +349,9 @@ test("lanes duplicate labels fold to NFC: NFD and NFC spellings of one label bot
 
 test("an attach launch whose terminal chunk fails to load says so on the fleet page, not inside the closed dialog", () => {
   const start = app.indexOf(": terminal import failed");
-  expect(start).toBeGreaterThan(0);
+  // The anchor itself is the finding: absent, slice() would read from a
+  // corrupted offset and every assertion below would be about the wrong block.
+  expect(start, "terminal-import-failed catch present").not.toBe(-1);
   const block = app.slice(start, app.indexOf("const payload", start));
   // Submit closes the launch dialog before the terminal chunk loads, so writing
   // `launch-status` (inside that dialog) read as silence: name it on the fleet page.

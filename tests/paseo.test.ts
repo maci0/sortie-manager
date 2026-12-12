@@ -205,10 +205,17 @@ if (cmd === "-o") {
     expect((await start(local, second)).status).toBe(502);
     expect(await (await fetch(route(), { method: "DELETE", headers: auth })).json()).toEqual({ localPort: null });
     await waitClosed(local);
-    expect((await start(local)).status).toBe(200);
+    // Restart after DELETE rebinds and actually forwards, not a bare 200 on a
+    // dead listener: a start that answered 200 without rebinding would pass the
+    // status alone and leave the operator with a broken forward.
+    expect(await (await start(local)).json()).toEqual({ localPort: local });
+    expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
     expect((await fetch(`${base}/api/sessions/${id}/release`, { method: "POST", headers: auth, body: "{}" })).status).toBe(200);
     await waitClosed(local);
-    expect((await start(local)).status).toBe(200);
+    // Restart after session release likewise rebinds and forwards (the release
+    // stops the forward with the session, so the next start must own a fresh one).
+    expect(await (await start(local)).json()).toEqual({ localPort: local });
+    expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
   } finally {
     server.stopAll();
     await waitClosed(local);

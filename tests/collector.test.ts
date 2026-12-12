@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Collector, stallMsFor } from "../src/collector.ts";
 import { Registry } from "../src/registry.ts";
@@ -134,6 +134,8 @@ test("Collector stops a stream whose only subscriber died on send", async () => 
     while (c.subs.size > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(c.subs.size).toBe(0);
     await new Promise((r) => setTimeout(r, 100));
+    // A stop detaches the stream (no live proc a restart could race); the
+    // observable half is c.info/c.last cleared below.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
     // The send()-stop must also drop replayable state: this collector stays parked in the
     // server's map, and a later watcher must not be replayed the dead stream's info (its
@@ -151,7 +153,8 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const fake = join(dir, "fake-sortie");
-  writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
+  const calls = join(dir, "calls");
+  writeFileSync(fake, `#!/bin/sh\necho spawn >> "${calls}"\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n`, { mode: 0o755 });
   chmodSync(fake, 0o755);
   let released = 0;
   let claimed = 0;
@@ -161,17 +164,19 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     seen.push(col);
   }, undefined, undefined, () => { claimed++; return true; });
   c.subs.add({ send: () => {} });
+  const spawns = () => { try { return readFileSync(calls, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
   try {
     c.start();
-    // Poll for the slot claim instead of a fixed 100 ms: on a loaded CI host the
-    // spawn had not claimed yet, so released==0 then stop()==1 passed even if
+    // Poll for the observable spawn (the fake's own record) instead of a fixed
+    // 100 ms or the private slot count: on a loaded CI host the spawn had not
+    // happened yet at 100 ms, so released==0 then stop()==1 passed even if
     // start() never spawned (stop would still release once).
     const tick = () => new Promise((r) => setTimeout(r, 10));
     const deadline = Date.now() + 5_000;
-    while ((c as unknown as { slots: number }).slots < 1 && Date.now() < deadline) await tick();
-    expect((c as unknown as { slots: number }).slots).toBe(1);
+    while (spawns() < 1 && Date.now() < deadline) await tick();
+    expect(spawns()).toBe(1);
     expect(released).toBe(0);
-    // The server-side claim fires with the local slot, once per acquire.
+    // The server-side claim fires with the spawn, once per acquire.
     expect(claimed).toBe(1);
     c.stop();
     expect(released).toBe(1);
@@ -179,11 +184,11 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     // A second stop (close handler, then release) must not double-release.
     c.stop();
     expect(released).toBe(1);
-    // A fresh stream on the same collector re-takes the slot.
+    // A fresh stream on the same collector re-takes the slot and spawns again.
     c.subs.add({ send: () => {} });
     c.start();
-    while ((c as unknown as { slots: number }).slots < 1 && Date.now() < deadline) await tick();
-    expect((c as unknown as { slots: number }).slots).toBe(1);
+    while (spawns() < 2 && Date.now() < deadline) await tick();
+    expect(spawns()).toBe(2);
     expect(released).toBe(1);
     // Revive re-claims server-side too: without the mirror claim the server's
     // live-stream count stays short by one per revive (cap under-count).
@@ -200,29 +205,31 @@ test("a refused server slot claim defers the spawn instead of overshooting the s
   // The server room check runs at collector construction; a retry or revive re-claims long
   // after it. The claim must therefore be able to refuse, and the collector must not spawn
   // (or hold a slot) on refusal: an unconditional claim overshot STREAMING_MAX by one per
-  // re-claiming collector.
+  // re-claiming collector. "No spawn" is the fake's own record, not the private slot count.
   const dir = join(import.meta.dir, "..", ".scratch", "collector-claim-refused");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const fake = join(dir, "fake-sortie");
-  writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n", { mode: 0o755 });
+  const calls = join(dir, "calls");
+  writeFileSync(fake, `#!/bin/sh\necho spawn >> "${calls}"\nprintf '%s\\n' '@@info' '@@end'\nsleep 60\n`, { mode: 0o755 });
   chmodSync(fake, 0o755);
   let released = 0;
   let admit = false;
   const sent: string[] = [];
   const c = new Collector({ sortie: fake, intervalS: 1 }, "20261211-122115", () => { released++; }, undefined, undefined, () => admit);
   c.subs.add({ send: (s: string) => sent.push(s) });
+  const spawns = () => { try { return readFileSync(calls, "utf8").split("\n").filter(Boolean).length; } catch { return 0; } };
   try {
     c.start();
-    expect((c as unknown as { slots: number }).slots).toBe(0);
+    expect(spawns()).toBe(0);
     expect(sent.some((s) => s.includes("streaming cap reached"))).toBe(true);
     expect(released).toBe(0);
     // Admission opens: the deferred retry claims and spawns normally, exactly one release.
     admit = true;
     c.start();
     const deadline = Date.now() + 5_000;
-    while ((c as unknown as { slots: number }).slots < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
-    expect((c as unknown as { slots: number }).slots).toBe(1);
+    while (spawns() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(spawns()).toBe(1);
     c.stop();
     expect(released).toBe(1);
   } finally {
@@ -275,8 +282,11 @@ test("Collector kills a stream that stalls without samples and reports down", as
     const down = JSON.parse(defined(sent.find((s) => s.includes("stalled")))) as { t: string; message: string };
     expect(down.t).toBe("down");
     expect(down.message).toContain("stalled");
-    // The watchdog kill settles the exited path, which detaches the dead proc.
+    // The watchdog kill settles the exit path, which detaches the dead proc
+    // and drops its replay state with it.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
+    expect(c.info).toBeNull();
+    expect(c.last).toBeNull();
   } finally {
     c.stop();
     rmSync(dir, { recursive: true, force: true });
@@ -337,6 +347,8 @@ test("Collector does not resurrect state from the next frame of a chunk whose se
     // close event that may never arrive for a half-dead peer.
     expect(closes).toBeGreaterThanOrEqual(1);
     await new Promise((r) => setTimeout(r, 200));
+    // No live stream remains to resurrect state; detached is the mechanism,
+    // cleared info/last (below) the observable.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
     expect(c.info).toBeNull();
     expect(c.last).toBeNull();
@@ -541,7 +553,10 @@ test("a stream whose exited promise rejects still runs the exit path: down, slot
     const deadline = Date.now() + 5_000;
     while (!sent.some((s) => s.includes('"t":"down"')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(sent.some((s) => s.includes('"t":"down"'))).toBe(true);
+    // The exit path detached the dead proc (below) and cleared replay state.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
+    expect(c.info).toBeNull();
+    expect(c.last).toBeNull();
     expect(seen.some((l) => l.includes("telemetry stream exited promise rejected") && l.includes("exit-wait-boom"))).toBe(true);
     c.stop();
     expect(released).toBe(1);

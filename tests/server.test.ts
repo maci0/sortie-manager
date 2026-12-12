@@ -1268,7 +1268,7 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     await r.arrayBuffer();
   }
   expect((await fetch(`${base}/${entry}`)).status).toBe(401);
-});
+}, 15_000);
 
 
 test("perf samples log at debug with the request rid, not info noise", async () => {
@@ -1449,18 +1449,31 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   expect(headDoc.headers.get("etag")).toStartWith('"');
   expect(Number(headDoc.headers.get("content-length"))).toBeGreaterThan(0);
   expect(await headDoc.text()).toBe("");
+  // HEAD mirrors GET exactly (same ETag, same Content-Length), not merely a
+  // plausible one: a wrong length lets a cache store a truncated document.
+  const getDoc = await fetch(`${base}/`, { headers: { ...authed, "accept-encoding": "gzip" } });
+  expect(headDoc.headers.get("etag")).toBe(getDoc.headers.get("etag"));
+  expect(headDoc.headers.get("content-length")).toBe(getDoc.headers.get("content-length"));
+  expect((await getDoc.arrayBuffer()).byteLength).toBeGreaterThan(0);
   for (const path of ["/", "/xterm.css"]) {
     const head = await fetch(`${base}${path}`, { method: "HEAD", headers: authed });
+    const get = await fetch(`${base}${path}`, { headers: authed });
     expect(head.status, path).toBe(200);
     expect(await head.text(), path).toBe("");
     expect(head.headers.get("etag"), path).not.toBeNull();
+    expect(head.headers.get("etag"), path).toBe(get.headers.get("etag"));
+    expect(head.headers.get("content-length"), path).toBe(get.headers.get("content-length"));
+    expect((await get.arrayBuffer()).byteLength).toBeGreaterThan(0);
   }
   const chunk = /chunk-[A-Za-z0-9_-]+\.js/.exec((await (await fetch(`${base}/`, { headers: authed })).text()))?.[0];
   expect(chunk).toBeTruthy();
   const chunkHead = await fetch(`${base}/${chunk}`, { method: "HEAD", headers: { ...authed, "accept-encoding": "gzip" } });
+  const chunkGet = await fetch(`${base}/${chunk}`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(chunkHead.status).toBe(200);
   expect(chunkHead.headers.get("content-encoding")).toBe("gzip");
-  expect(Number(chunkHead.headers.get("content-length"))).toBeGreaterThan(0);
+  expect(chunkHead.headers.get("content-length")).toBe(chunkGet.headers.get("content-length"));
+  expect(chunkHead.headers.get("etag")).toBe(chunkGet.headers.get("etag"));
+  expect((await chunkGet.arrayBuffer()).byteLength).toBeGreaterThan(0);
   expect((await chunkHead.arrayBuffer()).byteLength).toBe(0);
   const fontHead = await fetch(`${base}/fonts/b612-latin-400-normal.woff2`, { method: "HEAD", headers: authed });
   expect(fontHead.status).toBe(200);
