@@ -1,6 +1,6 @@
 # Threat model: sortie-manager
 
-Last reviewed: 2026-12-12. Checked against the code at release 0.10.0 plus the post-0.10.0 commits on HEAD (CI gate hardening, builder-enforced launch invariants, dropped-error surfacing; §7). The optional launch budgets in §8 (`SORTIE_MANAGER_MAX_MACHINES`/`SORTIE_MANAGER_MAX_TTL_SECONDS`, `src/config.ts`/`src/launch.ts`/`src/launch-budget.ts`) and the builder invariants in T7/§5 are part of that HEAD check. T9/§4/§5 redaction covers doctor reports, launch-copy results and `fromSortie` successes (`cleanDoctorReport`/`cleanLaunchResult`/`redactDeep`).
+Last reviewed: 2026-12-12 (manager integration in §8). Checked against the code at release 0.10.0 plus the post-0.10.0 commits on HEAD (CI gate hardening, builder-enforced launch invariants, dropped-error surfacing; §7). The optional launch budgets in §8 (`SORTIE_MANAGER_MAX_MACHINES`/`SORTIE_MANAGER_MAX_TTL_SECONDS`, `src/config.ts`/`src/launch.ts`/`src/launch-budget.ts`) and the builder invariants in T7/§5 are part of that HEAD check. T9/§4/§5 redaction covers doctor reports, launch-copy results and `fromSortie` successes (`cleanDoctorReport`/`cleanLaunchResult`/`redactDeep`). The staged [Unreleased] changes in `CHANGELOG.md` (including the `/api/meta` `profilesDir` removal below) are covered as they land.
 
 2026-12-11 review history, in order:
 
@@ -64,7 +64,7 @@ optional Nomad catalog uses a separate local HTTP or HTTPS listener (§8).
 | `GET /`, `GET /chunk-*.js|css`, `GET /fonts/*.woff2`, `GET /xterm.css` | cookie + Host | App shell and its split bundle, precompressed with ETag/`Vary`; hashed chunks immutable, unhashed font/xterm URLs max-age=0 + must-revalidate (ETag 304) | `src/page.ts` `buildPage`, `src/assets.ts` `assetResponse`, `src/server.ts` serving |
 | `GET /login` (+ `POST /login` `{t}`) | Host check; `POST` also Origin check; no cookie required | Fragment page: reads the token from `#<token>` (never sent to the server), clears it from the address bar (a failed clear names the risk in the status line and stops, rather than leaving the token in the URL silently), and posts it back under a 15 s abort bound (a network failure is named unreachable, distinct from an expired-link refusal); `POST` sets the session cookie and redirects to `/`. A query `?t=` token is refused (401) even when correct; refused sign-ins are throttled (10 per 60 s sliding window, claimed before the body await) and logged with rid and reason only, never the presented value (`throttled`/`malformed body`/`bad token`/`query token`); a success logs `login accepted` | `src/server.ts` (`LOGIN_PAGE`, `/login` handler) |
 | `GET /novnc/(core\|vendor)/**/*.js` | cookie + Host | noVNC modules from the pinned package | `src/server.ts`, `src/desktop.ts` |
-| `GET /api/meta` | cookie + Host | Sortie schema, interval, **profiles directory path**, optional Nomad job IDs and history availability | `src/server.ts` |
+| `GET /api/meta` | cookie + Host | Sortie schema, interval, optional Nomad job IDs and history availability (no profiles directory path) | `src/server.ts` |
 | `GET /api/sessions`, `/api/sessions/:id` | cookie + Host | `sortie ls` / `status` passthrough | `src/server.ts`, `src/sortie.ts` |
 | `GET /api/history` | cookie + Host | Read bounded metric history, workloads and alert events when enabled | `src/history.ts`, §8 |
 | `GET /api/logs` | cookie + Host | Search recent redacted manager request logs | `src/log-search.ts` |
@@ -224,8 +224,7 @@ reaches the server with forged Host/Origin headers and no cookie against
 `/metrics` only (T1, T6). Tampering: cross-site writes are refused by the
 Origin check and `SameSite=Strict`; a token holder needs no bypass. Repudiation:
 shared token; HTTP requests are logged with `x-request-id` but the log has
-no actor and acting intent is not attributable (T11). Information disclosure: `/api/meta` reveals
-the profiles path; error messages carry sortie's and ssh's stderr tails —
+no actor and acting intent is not attributable (T11). Information disclosure: error messages carry sortie's and ssh's stderr tails —
 redacted where they pass the shared `redact()`/`redactDeep()` (the error envelope, probe
 tails, launch-copy results, doctor report and `fromSortie` successes; T9;
 `src/server.ts`, `src/sortie.ts`, `src/copies.ts`). Elevation of privilege: the
@@ -323,9 +322,8 @@ bound impact, not intent.
 - **Resource exhaustion**: open `/ws/stats` for hundreds of ids (one SSH
   process each), many `/ws/term` shells, or repeated `/api/gauntlet?ids=`
   just inside the 45 s cache window (`src/server.ts`).
-- **Data scraping**: `GET /api/profiles` returns all script bodies;
-  `GET /api/meta` reveals the profiles directory; session passthrough reveals
-  every machine's repo, host, and checkout (`src/server.ts`).
+- **Data scraping**: `GET /api/profiles` returns all script bodies; session
+  passthrough reveals every machine's repo, host, and checkout (`src/server.ts`).
 - **Input to "view-only" desktops**: a full `/ws/desktop` socket (no `viewOnly=1`)
   passes RFB input by design; a `viewOnly=1` preview socket drops it server-side (T8).
 - **Unauthenticated local scrape**: `GET /metrics` without the cookie needs

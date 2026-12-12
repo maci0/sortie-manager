@@ -35,6 +35,29 @@ test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });
 
+// Wire breaks staged in [Unreleased] must be labelled Breaking with
+// before/after (the CHANGELOG header promises it), and the threat
+// model's entry-point table must not re-publish a removed field as
+// served. The staged break: spawn errors collapse to the bare
+// `cannot run sortie` and /api/meta drops `profilesDir` (edbf006),
+// which the prose entry alone hid from a consumer matching on the
+// message text or the meta field.
+test("staged wire breaks are labelled Breaking and the threat model stops serving the removed field", () => {
+  const md = read("CHANGELOG.md");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  expect(unreleased).toContain("### Breaking changes");
+  expect(unreleased).toContain("**Breaking:");
+  expect(unreleased).toMatch(/cannot run sortie/);
+  expect(unreleased).toContain("profilesDir");
+  const threat = read("docs/THREAT_MODEL.md");
+  expect(threat).not.toContain("**profiles directory path**");
+  expect(threat).not.toContain("`/api/meta` reveals\nthe profiles path");
+  expect(threat).not.toContain("`GET /api/meta` reveals the profiles directory");
+  // Code side: the field really is gone from /api/meta, or the prose lies.
+  const metaRoute = read("src/server.ts").match(/if \(m === "GET" && route === "meta"\) \{[^}]*\}/)?.[0] ?? "";
+  expect(metaRoute).not.toContain("profilesDir");
+});
+
 // Redaction scope is a consumer-visible security claim restated in SECURITY.md
 // and the threat model; both drifted once (naming doctor reports, launch-copy
 // results and fromSortie successes unredacted after cleanDoctorReport/
