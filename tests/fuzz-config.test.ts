@@ -60,7 +60,7 @@ function modelLoadConfig(env: Record<string, string>): ModelLoad {
     throw new Error("generation invariant violated: no profiles-dir source");
   }
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
-  if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.includes("\u0000")) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
+  if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
   if ((sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
   let profilesDir: string;
   if (profilesDirRaw !== undefined) {

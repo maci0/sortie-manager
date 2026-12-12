@@ -26,6 +26,10 @@ XDG_CONFIG_HOME=/home/you/.config
 
 # Optional features, off unless set. Uncomment and fill in to enable:
 #SORTIE_MANAGER_NOMAD=/absolute/path/to/jobs.json
+# Ingest secret (never commit a real value): 43 to 128 base64url characters,
+# for example `openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`.
+# Protect it as an ingest secret; rotate by replacing it here and restarting
+# the manager and every exporter that sends it (no hot-reload). See docs/agents.md.
 #SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>
 #SORTIE_MANAGER_HISTORY=/home/you/.local/state/sortie-manager/metrics.sqlite
 #SORTIE_MANAGER_HISTORY_WATCH=20261211-122115

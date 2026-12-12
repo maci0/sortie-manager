@@ -49,14 +49,23 @@ export function historyConfig(file: string | undefined, watch: string | undefine
     }
   }
   if (st !== undefined && !st.isFile()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a directory");
-  const ids = watch?.split(",").map((id) => id.trim()) ?? [];
+  // Drop empty segments before validating and capping, like the trimmed
+  // whole value above: a trailing comma or a blank segment is not a session
+  // id, and a duplicated id must not spend a slot of the 16-id cap (the cap
+  // is on distinct sessions collected, the deduped watch list is what runs).
+  // A list of only empty segments reads as unset (no watch), matching the
+  // empty-value rule loadConfig applies to every other variable.
+  const ids = [...new Set((watch?.split(",").map((id) => id.trim()).filter((id) => id !== "") ?? []))];
   if (ids.length > 16 || ids.some((id) => !SESSION_ID.test(id))) throw new Error("SORTIE_MANAGER_HISTORY_WATCH must list up to 16 valid session IDs");
   const destinations = new Set<"history" | "log">();
-  for (const route of (routes ?? "history").split(",").map((part) => part.trim())) {
+  for (const route of (routes ?? "history").split(",").map((part) => part.trim()).filter((part) => part !== "")) {
     if (route !== "history" && route !== "log") throw new Error("SORTIE_MANAGER_ALERT_ROUTES accepts history and log");
     destinations.add(route);
   }
-  return { file, watch: [...new Set(ids)], routes: destinations };
+  // A routes value of only separators/spaces selects nothing, not the
+  // default: name it instead of silently recording alerts nowhere.
+  if (destinations.size === 0) throw new Error("SORTIE_MANAGER_ALERT_ROUTES accepts history and log");
+  return { file, watch: ids, routes: destinations };
 }
 
 function privateDatabase(path: string): Database {

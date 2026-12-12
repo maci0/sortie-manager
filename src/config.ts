@@ -144,7 +144,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // `.` and `..` are separators without a separator: left through, they name
   // the cwd (or its parent) and every spawn fails obscurely downstream.
   // A NUL would truncate or throw at spawn. Both fail here, naming the variable.
-  if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.includes("\u0000")) {
+  // A leading `-` is a flag, not a PATH name: `Bun.spawn(["-rf", ...])` looks
+  // up an option of the spawner, never an executable, so `-rf`/`--help` would
+  // pass every shape check and fail only at the first spawn with a message
+  // blaming the missing binary. An absolute path starts with `/`, never `-`.
+  if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
   // Both separators, not the host's `sep`: a relative path written with the

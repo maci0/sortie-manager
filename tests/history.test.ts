@@ -179,6 +179,17 @@ test("history rejects invalid filters and private file violations", () => {
   try {
     const load = (overrides: Record<string, string>) => loadConfig({ SORTIE_MANAGER_HISTORY: file, ...overrides });
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: `${a}, ${a}` }).history?.watch).toEqual([a]);
+    // Empty segments (trailing/doubled commas, blank entries) are unset
+    // segments, not invalid ids, and duplicates are deduped before the
+    // 16-id cap: 16 distinct ids plus one repeat of the first still loads,
+    // while a routes list of only separators selects no destination and
+    // fails instead of silently recording alerts nowhere.
+    expect(load({ SORTIE_MANAGER_HISTORY_WATCH: `${a},,${b},` }).history?.watch).toEqual([a, b]);
+    expect(load({ SORTIE_MANAGER_HISTORY_WATCH: "," }).history?.watch).toEqual([]);
+    const sixteen = Array.from({ length: 16 }, (_, i) => `20261211-1221${String(i).padStart(2, "0")}`);
+    expect(load({ SORTIE_MANAGER_HISTORY_WATCH: [...sixteen, sixteen[0] as string].join(",") }).history?.watch).toEqual(sixteen);
+    expect(load({ SORTIE_MANAGER_ALERT_ROUTES: "log,,history," }).history?.routes).toEqual(new Set(["history", "log"]));
+    expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "," })).toThrow(/history and log/);
     expect(() => load({ SORTIE_MANAGER_HISTORY: "relative.db" })).toThrow(/absolute/);
     expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "not-an-id" })).toThrow(/session IDs/);
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "remote" })).toThrow(/history and log/);

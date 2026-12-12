@@ -217,6 +217,16 @@ test("loadConfig rejects sortie '.' and '..' and NUL-bearing paths", () => {
   expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: "/tmp/\u0000x" })).toThrow("SORTIE_MANAGER_PROFILES_DIR");
 });
 
+test("loadConfig rejects a flag-like sortie name instead of failing obscurely at first spawn", () => {
+  // `-rf`/`--help` are option spellings, not a PATH name or absolute path:
+  // they passed every shape check and then named a missing binary at the
+  // first spawn, days after the typo. An absolute path never starts with `-`.
+  for (const bad of ["-", "-rf", "--help", "-o"]) {
+    expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: bad })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
+  }
+  expect(loadConfig({ SORTIE_MANAGER_SORTIE: "my-sortie" }).sortie).toBe("my-sortie");
+});
+
 test("wallClock and monoClock return the injected clock verbatim, else wall and monotonic defaults", () => {
   const base = { port: 7777, sortie: "sortie", intervalS: 2, profilesDir: "/tmp/profiles", now: undefined };
   const injected = () => 1_234_567;

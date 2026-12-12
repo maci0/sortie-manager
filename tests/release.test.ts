@@ -1123,6 +1123,20 @@ test("config.example matches the documented defaults and loads", async () => {
   ]);
 });
 
+// The OTLP ingest secret is the one runtime secret with no stated source:
+// docs/agents.md must name how to generate and rotate it (plus config.example),
+// and must never carry a real-looking value. A secret whose generation is
+// undocumented gets set from memory (short, reused across environments).
+test("OTLP token docs name generation and rotation, template names the placeholder only", () => {
+  const agents = read("docs/agents.md");
+  expect(agents).toContain("SORTIE_MANAGER_OTLP_TOKEN");
+  expect(agents).toContain("openssl rand -base64 32");
+  expect(agents).toMatch(/restart/i);
+  const template = read("config.example");
+  expect(template).toContain("openssl rand -base64 32");
+  expect(template).toContain("SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>");
+});
+
 // Reproducibility: Bun's chunk hash is path-dependent (same source from a
 // different checkout gets different chunk names and a different bare-hash
 // preload table), so buildPage renames every chunk to a content hash over
