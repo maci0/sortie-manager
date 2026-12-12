@@ -1,0 +1,11 @@
+# Agent telemetry
+
+The Gauntlet machine panel uses the existing journal and Prometheus collectors for reviews, tokens, and throughput. It also shows Gauntlet review spans, microagent root spans, and the number of microagent roots linked to a Gauntlet review. These are recent OTLP counts per Sortie session. A link requires the same `sortie.session.id` and trace ID, with the microagent root's parent span ID pointing to the review. Gauntlet passes that parent context to the review agent via `TRACEPARENT`.
+
+Set `SORTIE_MANAGER_OTLP_TOKEN` to a dedicated random base64url secret of 43–128 characters before starting the manager. Without it, ingestion is disabled. The token only authorizes trace submission. Keep the manager bound to loopback. Remote exporters need a private connection to that listener, such as an existing SSH tunnel. Any holder of the ingest token can submit trace counts for any session.
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to the manager's `/api/otlp` base URL, for example `http://127.0.0.1:7777/api/otlp` for a local exporter, and set `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`. Set `OTEL_EXPORTER_OTLP_HEADERS` to `authorization=Bearer%20<ingest-token>` in the launch environment. Use the ingest token here and keep the browser session cookie on the manager host. Sortie appends `sortie.session.id`, `sortie.backend`, and `sortie.profile` when the run sets the OTLP endpoint.
+
+Exporters send traces to `POST /api/otlp/v1/traces`. The route checks the manager Host allowlist and accepts JSON bodies up to 512 KiB. It supports traces only. Disable OTLP metrics on exporters pointed directly at this endpoint using `OTEL_METRICS_EXPORTER=none`, or use an existing collector to route traces and metrics separately. Gauntlet's Prometheus scrape is available when its Prometheus exporter is enabled.
+
+`GET /api/gauntlet?ids=...` includes a `traces` map keyed by session ID, with `reviews`, `microagentRuns`, and `linkedRuns` fields. Missing counts appear as `null` in JSON and `n/a` in the panel. A microagent root whose review has yet to arrive counts toward microagent runs and links when its parent arrives. Counts cover spans received during the last 30 minutes, up to 8,192 spans across all sessions. The manager keeps them in memory until expiry or restart.

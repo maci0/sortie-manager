@@ -174,6 +174,16 @@ test("first-load bytes stay inside the wire budget", async () => {
   if (!entry) throw new Error(`missing entry chunk ${entryName}`);
   expect(gzLen(entry)).toBeLessThan(28_000);
   expect(Bun.zstdCompressSync(Buffer.from(entry), { level: 19 }).byteLength).toBeLessThan(27_000);
+  const decoder = new TextDecoder();
+  const entryText = decoder.decode(entry);
+  const lazy = [...built.assets].filter(([name]) => name.endsWith(".js") && name !== entryName)
+    .map(([, bytes]) => decoder.decode(bytes));
+  for (const id of ["artifacts", "resources", "provisioning", "log-search-form", "paseo-port"]) {
+    const markup = `id="${id}"`;
+    expect(built.html).not.toContain(markup);
+    expect(entryText).not.toContain(markup);
+    expect(lazy.some((chunk) => chunk.includes(markup)), `lazy markup for #${id}`).toBe(true);
+  }
   // Three latin woff2 faces, font-display:swap (from @fontsource), so none gates paint.
   let fontBytes = 0;
   for (const f of built.fonts.values()) fontBytes += f.byteLength;

@@ -1,0 +1,128 @@
+import { expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { historyConfig, MetricHistory, parseHistoryQuery, type HistoryResult } from "../src/history.ts";
+import { loadConfig } from "../src/config.ts";
+import { splitFrames } from "../src/frames.ts";
+import { parseSample, toMetrics, type Metrics } from "../src/stats.ts";
+import { startServer } from "../src/server.ts";
+import { parseSchema, sortieJSON } from "../src/sortie.ts";
+
+const a = "20261211-122115";
+const b = "20261211-130000";
+const t = 1800000000000;
+
+function metrics(): Metrics {
+  const frame = splitFrames("@@uptime\n30 30\n@@loadavg\n0 0 0 1/1\n@@end\n").frames[0]!;
+  return {
+    ...toMetrics(parseSample(frame, null, null)!, null),
+    cpuPct: 40, gpuMemoryUsedMiB: 8, gpuMemoryTotalMiB: 16, gpuTemperatureC: 63, oomKills: 0,
+    fs: [{ mount: "/", type: "ext4", usedKiB: 91, sizeKiB: 100 }],
+    top: [
+      { pid: 2, started: 1, comm: "worker", cpu: 80, mem: 5, elapsedS: 10 },
+      { pid: 3, started: 1, comm: "worker", cpu: 40, mem: 5, elapsedS: 10 },
+    ],
+  };
+}
+
+const query = (params: Record<string, string> = {}) =>
+  parseHistoryQuery(new URLSearchParams({ ids: `${a},${b}`, ...params }))!;
+
+test("history persists downsampled host and workload data across restarts and expires old rows", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-"));
+  const file = join(dir, "metrics.db");
+  const cfg = historyConfig(file, undefined, undefined)!;
+  let store = new MetricHistory(cfg, () => {});
+  try {
+    const m = metrics();
+    store.sample(a, t, { ...m, cpuPct: null, top: [] });
+    store.sample(a, t + 2000, m);
+    store.sample(a, t + 3000, { ...m, cpuPct: 99 });
+    store.sample(b, t, { ...m, cpuPct: 0 });
+    store.sample(a, t + 30_000, { ...m, cpuPct: 60 });
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    store.close();
+    store = new MetricHistory(cfg, () => {});
+    const result = store.read(query(), t + 40_000);
+    expect(result.points.map(({ id, value }) => [id, value])).toEqual([[a, 40], [a, 60], [b, 0]]);
+    expect(result.points[1]!.bucket).toBe(result.points[0]!.bucket + 1);
+    expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points[0]!.value).toBe(50);
+    expect(store.read(query({ metric: "gpuTemperature" }), t + 40_000).points[0]!.value).toBe(63);
+    expect(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]!.value).toBe(120);
+    expect(store.read(query({ metric: "workloadMemory", workload: "worker" }), t + 40_000).points[0]!.value).toBe(10);
+    expect(store.read(query({ range: "7d", alerts: "1" }), t + 8 * 86400000)).toMatchObject({ sessions: [], events: [], points: [] });
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("alert destinations receive deduplicated incidents and recover on fresh samples", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-alerts-"));
+  const logged: HistoryResult["events"][number]["kind"][] = [];
+  const cfg = historyConfig(join(dir, "metrics.db"), undefined, "log,history")!;
+  const store = new MetricHistory(cfg, (_id, kind) => logged.push(kind));
+  try {
+    const m = metrics();
+    store.sample(a, t, m);
+    store.sample(a, t + 1000, { ...m, psi: { memory: 20 }, oomKills: 1 });
+    store.sample(a, t + 2000, { ...m, psi: { memory: 20 }, oomKills: 1 });
+    store.disconnect(a, t + 3000);
+    store.disconnect(a, t + 4000);
+    store.sample(a, t + 5000, { ...m, uptimeS: 1, fs: [] });
+    store.disconnect(a, t + 6000);
+    expect(logged).toEqual(["disk-full", "memory-pressure", "oom", "disconnect", "disconnect"]);
+    expect(store.read(query({ alerts: "1" }), t + 7000).events.map((e) => e.kind)).toEqual([...logged].reverse());
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("history rejects invalid filters and private file violations", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-private-"));
+  const file = join(dir, "metrics.db");
+  try {
+    const load = (overrides: Record<string, string>) => loadConfig({ SORTIE_MANAGER_HISTORY: file, ...overrides });
+    expect(load({ SORTIE_MANAGER_HISTORY_WATCH: `${a}, ${a}` }).history?.watch).toEqual([a]);
+    expect(() => load({ SORTIE_MANAGER_HISTORY: "relative.db" })).toThrow(/absolute/);
+    expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "not-an-id" })).toThrow(/session IDs/);
+    expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "remote" })).toThrow(/history and log/);
+    for (const params of [{ metric: "cpu FROM elsewhere" }, { range: "constructor" }, { ids: "invalid" }, { workload: "worker" }]) {
+      expect(query(params)).toBeNull();
+    }
+    writeFileSync(file, "", { mode: 0o600 });
+    symlinkSync(file, file + ".link");
+    expect(() => new MetricHistory({ ...load({}).history!, file: file + ".link" }, () => {})).toThrow();
+    chmodSync(file, 0o644);
+    expect(() => new MetricHistory(load({}).history!, () => {})).toThrow(/private/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("history API requires the cockpit cookie and records configured sessions without subscribers", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-api-"));
+  const cfg = { port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: dir };
+  const schema = await sortieJSON(cfg, ["schema"]);
+  if (!schema.ok) throw new Error(schema.message);
+  const fake = join(dir, "sortie");
+  writeFileSync(fake, `#!/bin/sh
+printf '%s\n' '@@uptime' '30 30' '@@loadavg' '0 0 0 1/1' '@@gpu' '18, 100, 200, 60' '@@end'
+exit 1
+`, { mode: 0o700 });
+  const server = startServer({ ...cfg, sortie: fake, history: historyConfig(join(dir, "metrics.db"), a, "history")! }, parseSchema(schema.data), "fixture");
+  try {
+    const url = `http://127.0.0.1:${server.port}/api/history`;
+    expect((await fetch(url)).status).toBe(401);
+    const headers = { cookie: "sortie_manager=fixture" };
+    expect((await fetch(url + "?metric=unknown", { headers })).status).toBe(400);
+    const meta = await (await fetch(url.replace("/history", "/meta"), { headers })).json();
+    expect(meta).toMatchObject({ metricHistory: true });
+    for (let i = 0; i < 50; i++) {
+      const response = await fetch(url + "?alerts=1&metric=gpuMemory&ids=" + a, { headers });
+      expect(response.status).toBe(200);
+      const data = await response.json() as HistoryResult;
+      if (data.events.length) {
+        expect(data.events[0]?.kind).toBe("disconnect");
+        expect(data.points).toMatchObject([{ id: a, value: 50 }]);
+        return;
+      }
+      await Bun.sleep(20);
+    }
+    throw new Error("background collector did not report a disconnect");
+  } finally { server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
+});

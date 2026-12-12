@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig, monoClock, sessionEnv, wallClock } from "../src/config.ts";
@@ -198,4 +198,28 @@ test("wallClock and monoClock return the injected clock verbatim, else wall and 
   expect(Number.isFinite(first)).toBe(true);
   expect(mono()).toBeGreaterThanOrEqual(first);
   expect(wallClock(base)).not.toBe(monoClock(base));
+});
+
+test("Nomad catalog is optional and rejects ambiguous IDs, path segments and invalid ports", () => {
+  const dir = mkdtempSync(join(tmpdir(), "nomad-catalog-"));
+  const path = join(dir, "jobs.json");
+  const load = () => loadConfig({ SORTIE_MANAGER_NOMAD: path });
+  try {
+    expect(loadConfig({}).nomad).toBeUndefined();
+    const job = { ID: "demo" };
+    writeFileSync(path, JSON.stringify({ port: 4646, jobs: [job] }));
+    expect(load().nomad?.jobs).toEqual([job]);
+    for (const catalog of [
+      { port: 4646, jobs: [job, job] },
+      { port: 4646, jobs: [{ ID: "../nodes" }] },
+      { port: 65536, jobs: [job] },
+      { port: 4645, managed: true, jobs: [job] },
+      { port: 4646, managed: true, token: "external", jobs: [job] },
+    ]) {
+      writeFileSync(path, JSON.stringify(catalog));
+      expect(load).toThrow(ConfigError);
+    }
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });

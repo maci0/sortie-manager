@@ -7,6 +7,17 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
+- Add an optional Nomad catalog for job submission, stop, scheduling status, allocation CPU and RSS, worker session mapping, and bounded task logs. Managed catalogs can wake Sortie's local Nomad server on writes.
+- Show Sortie session names and searchable labels. Authenticated Prometheus scrapes include `sortie_manager_machine_info`, keyed by the session ID used in `sortie.session.id`.
+- Correlate Gauntlet reviews with microagent runs from authenticated OTLP/HTTP JSON traces. The ingestion route has its own request metrics and access-log label.
+- Add NVIDIA GPU utilization, per-session chart history and observed duration, and disconnect alerts to machine telemetry.
+- Show progress for bulk pull, component checks and updates, and release. Cancel queued targets or retry failed ones.
+- Show the Paseo daemon version and running and total agent counts where supported. Start and stop loopback SSH forwards from the machine panel.
+- Open a terminal in the session directory and browse session artifacts with bounded text previews and downloads.
+- Search recent redacted manager logs and inspect Sortie lifecycle events in a machine's job timeline.
+- Compare fleet CPU, GPU, memory and filesystem snapshots. Save copy count and attachment in named presets, queue detached launches, and track or cancel queued copies.
+- Persist opt-in SQLite metric history for session and workload comparisons. Route alerts to history and local logs. Show NVIDIA VRAM and temperature alongside utilization.
+
 Add entries here in the same change that ships them; move the section under
 a new version heading at release time, and bump `package.json` in the same
 commit so the manifest, the tag, and this file cannot drift.

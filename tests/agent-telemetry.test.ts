@@ -1,0 +1,82 @@
+import { expect, test } from "bun:test";
+import { join } from "node:path";
+import { AgentTraces } from "../src/agent-telemetry.ts";
+import { loadConfig, sessionEnv } from "../src/config.ts";
+import { startServer } from "../src/server.ts";
+import { parseSchema, sortieJSON } from "../src/sortie.ts";
+
+const session = "20261211-122115";
+const other = "20261211-130000";
+const trace = "a".repeat(32);
+const parent = "b".repeat(16);
+const review = { name: "invoke_agent microagent", traceId: trace, spanId: parent };
+const root = { name: "invoke_agent microagent", traceId: trace, spanId: "c".repeat(16), parentSpanId: parent };
+
+function exportTrace(session: string, source: string, ...spans: unknown[]) {
+  return {
+    resourceSpans: [{
+      resource: { attributes: [{ key: "sortie.session.id", value: { stringValue: session } }] },
+      scopeSpans: [{ scope: { name: source }, spans }],
+    }],
+  };
+}
+
+test("OTLP roots link only to a review in the same session and trace, regardless of arrival order", () => {
+  const traces = new AgentTraces();
+  expect(traces.ingest({}, 0)).toBe(false);
+  traces.ingest(exportTrace(session, "microagent", root, root, { ...root, spanId: "0".repeat(16) }), 0);
+  traces.ingest(exportTrace(other, "gauntlet", review), 1);
+  traces.ingest(exportTrace(session, "gauntlet", { ...review, traceId: "d".repeat(32) }), 2);
+  expect(traces.summary([session], 2)[session]).toEqual({ reviews: 1, microagentRuns: 1, linkedRuns: 0 });
+  traces.ingest(exportTrace(session, "gauntlet", review), 3);
+  expect(traces.summary([session], 3)[session]).toEqual({ reviews: 2, microagentRuns: 1, linkedRuns: 1 });
+  expect(traces.summary([session], 30 * 60 * 1000 + 3)[session]).toEqual({ reviews: null, microagentRuns: null, linkedRuns: null });
+});
+
+test("OTLP config validates and strips the ingest-only secret from terminal environments", () => {
+  const token = "a".repeat(43);
+  expect(loadConfig({ SORTIE_MANAGER_OTLP_TOKEN: token }).otlpToken).toBe(token);
+  expect(() => loadConfig({ SORTIE_MANAGER_OTLP_TOKEN: "too-short" })).toThrow(/43 to 128/);
+  expect(sessionEnv({ SORTIE_MANAGER_OTLP_TOKEN: token })).not.toHaveProperty("SORTIE_MANAGER_OTLP_TOKEN");
+});
+
+test("scoped native OTLP exports augment the fixture's existing Gauntlet response", async () => {
+  const cfg = { otlpToken: "b".repeat(43), port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
+  const schema = await sortieJSON(cfg, ["schema"]);
+  if (!schema.ok) throw new Error(schema.message);
+  const parsed = parseSchema(schema.data);
+  const reservation = startServer(cfg, parsed, "fixture");
+  const port = reservation.port!;
+  await reservation.stop(true);
+  const server = startServer({ ...cfg, port }, parsed, "fixture");
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const headers = { "content-type": "application/json" };
+    const ingest = { ...headers, authorization: "Bearer " + cfg.otlpToken };
+    const cookie = "sortie_manager=fixture";
+    const post = (payload: unknown, headers: Record<string, string>) => fetch(base + "/api/otlp/v1/traces", {
+      method: "POST", headers, body: JSON.stringify(payload),
+    });
+    expect((await post(exportTrace(session, "gauntlet", review), headers)).status).toBe(401);
+    expect((await post(exportTrace(session, "gauntlet", review), { ...headers, cookie, origin: base })).status).toBe(401);
+    expect((await post(exportTrace(session, "gauntlet", review), { ...ingest, host: "example.invalid" })).status).toBe(421);
+    expect((await post(exportTrace(session, "gauntlet", review), { ...ingest, "content-type": "application/x-protobuf" })).status).toBe(415);
+    const accepted = await post(exportTrace(session, "gauntlet", review), { ...ingest, "x-request-id": cfg.otlpToken });
+    expect(accepted.status).toBe(200);
+    expect(accepted.headers.get("x-request-id")).not.toContain(cfg.otlpToken);
+    expect((await post(exportTrace(session, "microagent", root), ingest)).status).toBe(200);
+    expect((await fetch(base + "/api/gauntlet?ids=" + session, { headers: ingest })).status).toBe(401);
+    expect((await fetch(base + "/api/logs", { headers: ingest })).status).toBe(401);
+    expect((await fetch(base + "/api/sessions/" + session + "/timeline", { headers: ingest })).status).toBe(401);
+    const metrics = await (await fetch(base + "/metrics")).text();
+    expect(metrics).toContain('sortie_manager_http_requests_total{route="/api/otlp/v1/traces",status="2xx"} 2');
+    const res = await fetch(base + "/api/gauntlet?ids=" + session, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      machines: { [session]: { reviews: expect.any(Number) } },
+      traces: { [session]: { reviews: 1, microagentRuns: 1, linkedRuns: 1 } },
+    });
+  } finally {
+    await server.stop(true);
+  }
+});

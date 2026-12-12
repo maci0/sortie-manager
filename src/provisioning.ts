@@ -1,0 +1,126 @@
+import { SESSION_ID } from "./session.ts";
+import type { SortieResult } from "./sortie.ts";
+
+export const PROVISION_RUNTIME_MS: number = 10 * 60_000;
+const WAIT_MS = 10 * 60_000;
+const RETAIN_MS = 30 * 60_000;
+const MAX_JOBS = 64;
+
+type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; result?: SortieResult };
+type Job = {
+  id: string;
+  key?: string;
+  hash: string;
+  copies: Copy[];
+  run?: (index: number, signal: AbortSignal) => Promise<SortieResult>;
+  settled?: number;
+  timer?: ReturnType<typeof setTimeout>;
+  done: Promise<SortieResult[]>;
+  resolve: (results: SortieResult[]) => void;
+};
+export type ProvisionView = { id: string; copies: { state: Copy["state"]; message?: string; session?: string }[] };
+
+function failure(kind: string, message: string): SortieResult {
+  return { ok: false, kind, message, exitCode: -1 };
+}
+
+export class Provisioning {
+  private readonly jobs = new Map<string, Job>();
+  private readonly controller = new AbortController();
+  private readonly parallel: number;
+  private readonly waitMs: number;
+  private active = 0;
+
+  constructor(parallel = 4, waitMs: number = WAIT_MS) {
+    this.parallel = parallel;
+    this.waitMs = waitMs;
+  }
+
+  submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true } | { kind: "full" | "mismatch" | "budget" } {
+    for (const [id, j] of this.jobs) {
+      if (j.settled !== undefined && performance.now() - j.settled >= RETAIN_MS) this.jobs.delete(id);
+      else if (key ? j.key === key : !j.key && j.hash === hash && j.settled === undefined) {
+        return j.hash === hash ? { kind: "ok", id, done: j.done, replay: true } : { kind: "mismatch" };
+      }
+    }
+    if (!admitted) return { kind: "budget" };
+    if (!Number.isInteger(count) || count < 1 || count > 20 || this.controller.signal.aborted || this.jobs.size >= MAX_JOBS ||
+      this.list().reduce((total, j) => total + j.copies.filter((c) => c.state === "queued").length, 0) + count > 80) return { kind: "full" };
+    const id = crypto.randomUUID();
+    const { promise: done, resolve } = Promise.withResolvers<SortieResult[]>();
+    const job: Job = { id, ...(key ? { key } : {}), hash, copies: Array.from({ length: count }, () => ({ state: "queued" })), run, done, resolve };
+    this.jobs.set(id, job);
+    job.timer = setTimeout(() => this.cancel(id, "Provisioning queue wait limit reached"), this.waitMs);
+    this.pump();
+    return { kind: "ok", id, done };
+  }
+
+  list(): ProvisionView[] {
+    return [...this.jobs.values()].reverse().map((job) => ({
+      id: job.id,
+      copies: job.copies.map(({ state, result }) => {
+        if (!result) return { state };
+        if (!result.ok) return { state, message: result.message };
+        const id = (result.data as { id?: unknown } | null)?.id;
+        return typeof id === "string" && SESSION_ID.test(id) ? { state, session: id } : { state };
+      }),
+    }));
+  }
+
+  cancel(id: string, message = "Cancelled before provisioning started"): boolean {
+    const job = this.jobs.get(id);
+    if (!job) return false;
+    for (const copy of job.copies) {
+      if (copy.state !== "queued") continue;
+      copy.state = "cancelled";
+      copy.result = failure("cancelled", message);
+    }
+    this.settle(job);
+    this.pump();
+    return true;
+  }
+
+  terminalSlot(): (() => void) | null {
+    if (this.active >= this.parallel || this.controller.signal.aborted) return null;
+    this.active++;
+    return () => {
+      this.active--;
+      this.pump();
+    };
+  }
+
+  stop(): void {
+    this.controller.abort();
+    for (const id of this.jobs.keys()) this.cancel(id, "Manager shut down before provisioning started");
+  }
+
+  private settle(job: Job): void {
+    if (!job.copies.some((copy) => copy.state === "queued")) clearTimeout(job.timer);
+    if (job.settled !== undefined || job.copies.some((copy) => !copy.result)) return;
+    job.settled = performance.now();
+    delete job.run;
+    job.resolve(job.copies.map((copy) => copy.result!));
+  }
+
+  private pump(): void {
+    if (this.controller.signal.aborted) return;
+    for (const job of this.jobs.values()) {
+      for (const [index, copy] of job.copies.entries()) {
+        if (this.active >= this.parallel) return;
+        if (copy.state !== "queued") continue;
+        copy.state = "running";
+        this.active++;
+        void Promise.resolve().then(() => job.run!(index, this.controller.signal)).catch(() =>
+          failure("internal", "Provisioning worker failed")
+        ).then((result) => {
+          copy.result = result;
+          copy.state = result.ok ? "started" : "failed";
+          this.active--;
+          this.settle(job);
+          this.pump();
+        });
+      }
+      this.settle(job);
+    }
+  }
+}

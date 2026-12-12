@@ -450,12 +450,14 @@ test("/metrics without the cookie serves only this process's series; with it, th
   expect(anonBody).not.toContain("20261211-122115");
   expect(anonBody).not.toContain("gauntlet_tokens_total");
   expect(anonBody).not.toContain("sortie_manager_scrape_up");
+  expect(anonBody).not.toContain("sortie_manager_machine_info");
   expect(anonBody).toContain("sortie_manager_ssh_probes_in_flight");
   expect(anonBody).toContain("sortie_manager_process_uptime_seconds ");
   const r = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
   expect(r.status).toBe(200);
   expect(r.headers.get("content-type")).toStartWith("text/plain; version=0.0.4");
   const body = await r.text();
+  expect(body).toMatch(/sortie_manager_machine_info\{[^}]*machine="20261211-122115"[^}]*\} 1/);
   expect(body).toContain('sortie_manager_scrape_up{machine="20261211-122115",repo="o/r"} 1');
   expect(body).toContain('gauntlet_tokens_total{machine="20261211-122115",repo="o/r",gen_ai_agent_name="microagent",gauntlet_review="r",gauntlet_token_type="output"} 1200');
   // The server's own RED and SSH series ride the same page, unlabelled by machine.
@@ -1457,3 +1459,60 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
+
+test("Nomad limits submissions and log reads to the authenticated catalog", async () => {
+  const id = crypto.randomUUID();
+  const job = { ID: "batch", Meta: { private: "hidden" } };
+  const calls: string[] = [];
+  let submitted: unknown;
+  const agent = Bun.serve({
+    hostname: "127.0.0.1", port: 0,
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      calls.push(req.method + " " + path);
+      if (req.method === "POST") submitted = await req.json();
+      if (path.endsWith("/allocations")) return Response.json([{ ID: id, ClientStatus: "running", NodeID: id, TaskStates: { worker: {} } }]);
+      if (path.endsWith("/evaluations")) return Response.json([]);
+      if (path.includes("/fs/logs/")) return new Response("TOKEN=hidden\n");
+      if (path.endsWith("/stats")) return Response.json({ ResourceUsage: { CpuStats: { Percent: 5 }, MemoryStats: { RSS: 99 } }, other: "hidden" });
+      return Response.json({ EvalID: id });
+    },
+  });
+  const options = { ...cfg, nomad: { port: agent.port!, jobs: [job] } };
+  const probe = startServer(options, parseSchema(schemaDoc.data), token);
+  const port = probe.port!;
+  await probe.stop(true);
+  const app = startServer({ ...options, port }, parseSchema(schemaDoc.data), token);
+  try {
+    const origin = "http://127.0.0.1:" + port;
+    const url = origin + "/api/nomad";
+    const post = (action: string, name: string, from = origin) => fetch(url, {
+      method: "POST", headers: { ...authed, origin: from, "content-type": "application/json" },
+      body: JSON.stringify({ action, job: name, Job: { ID: "injected" } }),
+    });
+    expect((await fetch(url + "?job=batch")).ok).toBe(false);
+    expect((await post("run", "batch", "https://example.org")).ok).toBe(false);
+    expect((await post("run", "unknown")).status).toBe(400);
+    expect(calls).toEqual([]);
+    expect(await (await post("run", "batch")).json()).toEqual({ evaluation: id });
+    expect(submitted).toEqual({ Job: job });
+    const response = await fetch(url + "?job=batch", { headers: authed });
+    expect(await response.json()).toEqual({
+      total: 1, allocations: [{ id, node: id, session: null, state: "running", reason: "", tasks: ["worker"], cpu: 5, rss: 99 }],
+      scheduling: { reason: "", failures: [] },
+    });
+    const log = url + "?job=batch&allocation=" + id + "&stream=stdout&task=";
+    expect((await fetch(log + "worker")).ok).toBe(false);
+    expect((await fetch(log + "foreign", { headers: authed })).status).toBe(404);
+    expect(await (await fetch(log + "worker", { headers: authed })).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: false });
+    expect((await post("stop", "batch")).status).toBe(202);
+    expect(calls.sort()).toEqual([
+      "POST /v1/jobs", "GET /v1/job/batch/allocations", "GET /v1/job/batch/evaluations",
+      "GET /v1/client/allocation/" + id + "/stats", "GET /v1/job/batch/allocations",
+      "GET /v1/job/batch/allocations", "GET /v1/client/fs/logs/" + id, "DELETE /v1/job/batch",
+    ].sort());
+  } finally {
+    await app.stop(true);
+    await agent.stop(true);
+  }
+});

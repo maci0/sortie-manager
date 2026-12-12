@@ -1,0 +1,95 @@
+import { expect, test } from "bun:test";
+import { launchCopy } from "../src/copies.ts";
+import { Provisioning } from "../src/provisioning.ts";
+import { loadConfig } from "../src/config.ts";
+import { startServer } from "../src/server.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("queue shares slots with terminals, deduplicates, and cancels only queued copies", async () => {
+  const queue = new Provisioning(2);
+  const terminal = queue.terminalSlot()!;
+  const gate = Promise.withResolvers<void>();
+  const ran: number[] = [];
+  const run = async (i: number) => {
+    ran.push(i);
+    await gate.promise;
+    return { ok: true as const, data: { id: "20261212-140000" } };
+  };
+  const job = queue.submit("spec", "retry-key", 3, run);
+  if (job.kind !== "ok") throw new Error(job.kind);
+  expect(queue.submit("spec", "retry-key", 3, run)).toEqual({ ...job, replay: true });
+  expect(queue.submit("different", "retry-key", 3, run)).toEqual({ kind: "mismatch" });
+  expect(queue.terminalSlot()).toBeNull();
+  expect(queue.list()[0]?.copies.map((c) => c.state)).toEqual(["running", "queued", "queued"]);
+  queue.cancel(job.id);
+  terminal();
+  gate.resolve();
+  expect((await job.done).map((copy) => copy.ok)).toEqual([true, false, false]);
+  expect(ran).toEqual([0]);
+  expect(queue.list()[0]?.copies[0]).toEqual({ state: "started", session: "20261212-140000" });
+  expect(queue.submit("spec", "retry-key", 3, run)).toEqual({ ...job, replay: true });
+});
+
+test("pending copies expire, the queue has a hard cap, and shutdown signals the running copy", async () => {
+  const queue = new Provisioning(1, 15);
+  const gate = Promise.withResolvers<void>();
+  const active = queue.submit("active", undefined, 1, async (_, signal) => {
+    await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+    gate.resolve();
+    return { ok: false, kind: "cancelled", message: "stopped", exitCode: -1 };
+  });
+  const queued = Array.from({ length: 4 }, (_, i) => queue.submit(String(i), undefined, 20, async () => {
+    throw new Error("queued copy should never run");
+  }));
+  expect(queue.submit("overflow", undefined, 1, async () => ({ ok: true, data: {} }))).toEqual({ kind: "full" });
+  for (const job of queued) {
+    if (job.kind !== "ok") throw new Error(job.kind);
+    expect((await job.done)[0]).toMatchObject({ ok: false, kind: "cancelled", message: "Provisioning queue wait limit reached" });
+  }
+  queue.stop();
+  await gate.promise;
+  if (active.kind !== "ok") throw new Error(active.kind);
+  expect((await active.done)[0]).toMatchObject({ ok: false, kind: "cancelled" });
+});
+
+test("an expired provisioning process returns a timeout", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-provision-timeout-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, '#!/bin/sh\nexec sleep 45\n', { mode: 0o700 });
+  try {
+    const result = await launchCopy({ port: 0, sortie, intervalS: 2, profilesDir: dir }, ["run", "shell"], dir, 0, {
+      signal: new AbortController().signal, timeoutMs: 25,
+    });
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("timed out after 25 ms") });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("provisioning HTTP routes authenticate, replay submissions and cancel a batch", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-provision-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, '#!/bin/sh\nexec sleep 45\n', { mode: 0o700 });
+  const cfg = { ...loadConfig({}), port: 0, profilesDir: dir, sortie };
+  const server = startServer(cfg, { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+  const origin = `http://127.0.0.1:${server.port}`;
+  const url = origin + "/api/provisioning";
+  const headers = { origin, cookie: "sortie_manager=test-token", "idempotency-key": "provisioning-test" };
+  const post = () => fetch(url, { method: "POST", headers, body: JSON.stringify({ spec: { dir, profile: "shell" }, count: 5 }) });
+  try {
+    expect((await fetch(url)).status).toBe(401);
+    const response = await post();
+    expect(response.status).toBe(202);
+    const { id } = await response.json() as { id: string };
+    expect(await (await post()).json()).toEqual({ id });
+    expect((await fetch(url + "/" + id, { method: "DELETE", headers: { ...headers, origin: "http://example.invalid" } })).status).toBe(403);
+    expect((await fetch(url + "/" + id, { method: "DELETE", headers })).status).toBe(200);
+    const { jobs } = await (await fetch(url, { headers })).json() as { jobs: { copies: { state: string }[] }[] };
+    expect(jobs[0]?.copies.map((copy) => copy.state)).toEqual(["running", "running", "running", "running", "cancelled"]);
+  } finally {
+    server.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

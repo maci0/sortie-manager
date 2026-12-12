@@ -1,3 +1,8 @@
+import { LocalLaunchBudget } from "./launch-budget.ts";
+import { MetricHistory, parseHistoryQuery } from "./history.ts";
+import { readArtifacts } from "./artifacts.ts";
+import { nomad, nomadLog } from "./nomad.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { Server, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
@@ -9,16 +14,21 @@ import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desk
 import { wsDesktopSend, type DesktopWs } from "./desktopws.ts";
 import { LOGIN_PAGE } from "./loginpage.ts";
 import { launchArgv, LaunchError, termArgv } from "./launch.ts";
-import { copyCount, detachedArgv, launchCopies } from "./copies.ts";
+import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
+import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { redact, redactDeep } from "./redact.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
+import { AgentTraces } from "./agent-telemetry.ts";
+import { logQuery, LogSearch } from "./log-search.ts";
+import { timelineItems } from "./timeline.ts";
 import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntlet.ts";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { cleanDoctorReport, cleanLaunchResult, parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { SESSION_ID } from "./session.ts";
 import { Collector, type StatsData } from "./collector.ts";
+import { PaseoTunnels, parsePaseoAgents, parsePaseoProbe, paseoProbe, validPort } from "./paseo.ts";
 import { componentsScript } from "./components.ts";
 import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "./log.ts";
@@ -132,7 +142,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -259,18 +269,33 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // re-hashing the token on every authed request (denied/hasSession/login all compare
   // against it). The candidate still hashes per request, so the compare stays constant-time.
   const tokenDigest = digestOf(token);
+  const otlpDigest = cfg.otlpToken && cfg.otlpToken !== token ? digestOf(cfg.otlpToken) : null;
+  const logSearch = new LogSearch();
   const reg = regIn ?? new Registry(now);
   // A caller-supplied registry with no clock of its own reads this server's clock too:
   // uptime must not run on a second real clock a test's injected `cfg.now` cannot advance.
   reg.bindClock(now);
   const assetCache: AssetCache = new Map();
   const collectors = new Map<string, Collector>();
-  const launches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
+  let history: MetricHistory | undefined;
+  let nextHistoryError = 0;
+  const historySubscriber = { send() {} };
+  const provisioning = new Provisioning();
+  const launchBudget = new LocalLaunchBudget();
+  const reserveLaunch = async (count: number) => {
+    if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
+    return launchBudget.reserve(count, cfg.launchLimits.maxMachines, async () => {
+      const r = await sortieJSON(cfg, ["info"], undefined, { timeoutMs: 5_000, maxBytes: 8192 });
+      if (!r.ok) return null;
+      const sessions = (r.data as { sessions?: unknown } | null)?.sessions;
+      return typeof sessions === "number" && Number.isSafeInteger(sessions) && sessions >= 0 ? sessions : null;
+    });
+  };
   const componentUpdates = new DedupLedger<string>(COMPONENTS_DEDUP_TTL_MS, COMPONENTS_DEDUP_MAX, now);
   // Keyed retries replay (release); unkeyed duplicates coalesce while in flight (release, pull, prune, kill).
   const fleetActions = new DedupLedger<SortieResult>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   const killActions = new DedupLedger<{ ok: true } | { ok: false; message: string }>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
-  // Terminal launches claim here instead of `launches`: a terminal result is a live stream,
+  // Terminal launches claim here instead of the provisioning queue: a terminal result is a live stream,
   // not a replayable JSON body, so the two transports keep separate key spaces.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
@@ -299,7 +324,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let sshHead = 0;
   const sshWaitingCount = (): number => sshWaiting.length - sshHead;
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
-  async function sshProbe(id: string, script: string, kind = "probe"): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
+  async function sshProbe(id: string, script: string, kind = "probe", requireSession = false, input?: string): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
     // The bound request id (log.ts): the failure line pivots on the response's `x-request-id`.
     // Null outside a request (a WebSocket-driven probe, a test), where the id is the pivot.
     const effRid = currentRequestId();
@@ -321,9 +346,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const started = now();
     reg.sshStart(kind);
     try {
-      let proc: Subprocess<"ignore", "pipe", "pipe">;
+      let proc: Subprocess<"ignore" | Blob, "pipe", "pipe">;
       try {
-        proc = Bun.spawn([cfg.sortie, "ssh", id, script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
+        proc = Bun.spawn([cfg.sortie, "ssh", id, ...(requireSession ? ["--"] : []), script], { stdin: input === undefined ? "ignore" : new Blob([input]), stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
       } catch (e) {
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
@@ -431,6 +456,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }, (r) => "error" in r);
   }
   type Scrape = { ok: true; text: string } | { ok: false; error: string; spawn?: boolean };
+  const agentTraces = new AgentTraces();
   const scrapes = new Map<string, { at: number; answer: Promise<Scrape> }>();
   /** Output tokens per machine at each scrape, oldest first. */
   const readings = new Map<string, Reading[]>();
@@ -464,6 +490,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   const liveRate = (id: string) => ratePerS(readings.get(id) ?? [], RATE_SPAN_MS);
 
+  const paseoTunnels = new PaseoTunnels(cfg.sortie);
+  const readPaseo = async (id: string) => {
+    const r = await sshProbe(id, paseoProbe(id), "probe", true);
+    return r.code === 0 ? parsePaseoProbe(r.out) : null;
+  };
+
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
   function lsCached(): Promise<SortieResult> {
     // Was this ask served from an already-settled cache entry? Captured synchronously, before ttlCached can settle a fresh probe under this same call.
@@ -492,8 +524,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   async function fleetMetrics(): Promise<string> {
     const ls = await lsCached();
     if (!ls.ok) throw new Error(`sortie ls: ${ls.message}`);
-    type LsItem = { id: string; profile: string; machine: string; repo: string | null };
-    const items = ((ls.data as { items?: LsItem[] }).items ?? []).filter((i) => i.profile === "gauntlet" && i.machine === "running");
+    type LsItem = { id: string; backend?: string; profile: string; machine: string; repo: string | null };
+    const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
+    const items = fleet.filter((i) => i.profile === "gauntlet" && i.machine === "running");
     const pages = await Promise.all(items.map((i) => scrape(i.id)));
     const texts = pages.map((p) => (p?.ok ? p.text : ""));
     const up = pages.map((p) => (p?.ok ? 1 : 0));
@@ -522,7 +555,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     const self: string[] = [];
     reg.renderInto(self);
-    return body + self.join("\n") + (self.length ? "\n" : "");
+    const inventory: Page = new Map();
+    for (const i of fleet) {
+      addPage(inventory, "# TYPE sortie_manager_machine_info gauge\nsortie_manager_machine_info 1\n", {
+        machine: i.id, backend: i.backend ?? "unknown", profile: i.profile, state: i.machine,
+      });
+    }
+    return render(inventory) + body + self.join("\n") + (self.length ? "\n" : "");
   }
 
   /** This process's own series only (RED and SSH outcomes, log.ts). No fleet data and no SSH fan-out, so the cookie-free Prometheus scrape can read it. */
@@ -640,6 +679,36 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return null;
   }
 
+  function statsCollector(id: string): Collector | null {
+    const existing = collectors.get(id);
+    if (existing) return existing;
+    if (!streamSlot()) return null;
+    const collector = new Collector(cfg, id, (released) => {
+      streamDone();
+      if (collectors.get(id) === released) collectors.delete(id);
+    }, reg, history ? (metrics) => {
+      try {
+        if (metrics) history?.sample(id, ts(), metrics);
+        else history?.disconnect(id, ts());
+      } catch (error) {
+        if (now() < nextHistoryError) return;
+        nextHistoryError = now() + 60000;
+        logLine("warn", "telemetry history write failed", { id, ...errFields(error) }, undefined, ts);
+      }
+    } : undefined);
+    collectors.set(id, collector);
+    return collector;
+  }
+
+  function watchHistory(id: string): void {
+    if (!history) return;
+    const collector = statsCollector(id);
+    if (!collector) return;
+    const first = collector.subs.size === 0;
+    collector.subs.add(historySubscriber);
+    if (first) collector.start();
+  }
+
   async function api(req: Request, url: URL, rid: string): Promise<Response> {
     const p = url.pathname.split("/").filter(Boolean).slice(1); // after "api"
     // Joined once per request: the route chain below compares it against six literals.
@@ -647,8 +716,55 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const m = req.method;
     const id = p[1] ?? "";
     if (p[0] === "sessions" && p.length >= 2 && !SESSION_ID.test(id)) return bad("invalid session id");
+    if (m === "GET" && route === "logs") {
+      const query = logQuery(url.searchParams);
+      return query ? json({ items: logSearch.search(query) }) : bad("invalid log search filters");
+    }
+    if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "timeline") {
+      const result = await sortieJSON(cfg, ["history", id], undefined, { logFailure: true });
+      if (!result.ok) return fromSortie(result);
+      const items = timelineItems(result.data, id);
+      return items ? json({ items }) : bad("invalid sortie history response", 502);
+    }
+    if (m === "GET" && route === "history" && history) {
+      const query = parseHistoryQuery(url.searchParams);
+      if (!query) return bad("invalid history filters");
+      try { return json(history.read(query, ts())); }
+      catch (error) {
+        logLine("warn", "telemetry history read failed", { rid, ...errFields(error) }, undefined, ts);
+        return json({ error: { kind: "history", message: "Telemetry history is unavailable" } }, 503);
+      }
+    }
     if (m === "GET" && route === "meta") {
-      return json({ ...schema, intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
+      return json({ ...schema, ...(cfg.launchLimits ? { launchLimits: cfg.launchLimits } : {}), ...(history ? { metricHistory: true } : {}), ...(cfg.nomad ? { nomadJobs: cfg.nomad.jobs.map(j => j.ID) } : {}), intervalS: cfg.intervalS, profilesDir: cfg.profilesDir });
+    }
+    if (route === "nomad" && cfg.nomad && (m === "POST" || m === "GET")) {
+      const input = m === "POST" ? await body(req) as { job?: unknown; action?: unknown } | null : null;
+      const action = m === "GET" ? "status" : input?.action;
+      const job = cfg.nomad.jobs.find(j => j.ID === (m === "GET" ? url.searchParams.get("job") : input?.job));
+      if (!job || (action !== "run" && action !== "stop" && !(action === "status" && m === "GET"))) return bad("invalid Nomad job or action");
+      const log = m === "GET" && ["allocation", "task", "stream"].some(key => url.searchParams.has(key));
+      const target = log ? nomadLog(url.searchParams) : null;
+      if (log && !target) return bad("invalid Nomad log selection");
+      try {
+        if (cfg.nomad.managed && action !== "status") {
+          const start = await sortieJSON(cfg, ["nomad", "start"]);
+          if (!start.ok) return bad("Cannot start managed Nomad. Check sortie nomad start and SORTIE_NOMAD_IP.", 502);
+        }
+        const sessions = new Set<string>();
+        if (action === "status" && !target) {
+          const ls = await lsCached();
+          if (ls.ok) {
+            const items = (ls.data as { items?: { id: string; profile: string }[] }).items ?? [];
+            for (const item of items) if (item.profile === "nomad" && SESSION_ID.test(item.id)) sessions.add(item.id);
+          }
+        }
+        const result = await nomad(cfg.nomad, job, target ?? action, sessions);
+        return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, m === "GET" ? 200 : 202);
+      } catch (e) {
+        if (cfg.nomad.managed && action === "status" && errnoCode(e) === "ECONNREFUSED") return bad("Nomad is offline. Submit a job or launch a worker to start it.", 503);
+        return bad("Nomad request failed. Check cluster access and job status before retrying.", 502);
+      }
     }
     // Field load sample (web/app.ts reportLoadTiming): log-only, no retention, no fan-out.
     // A malformed sample is a 400 the page ignores; nothing here reaches a client identifier.
@@ -676,6 +792,42 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached());
     if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", id], undefined, { logFailure: true }));
+    if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
+      const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", true, input));
+      if ("error" in result) return bad(result.error, result.status);
+      if ("bytes" in result) {
+        return new Response(result.bytes, { headers: {
+          ...secHeaders, "cache-control": "no-store", "content-type": "application/octet-stream", "content-disposition": "attachment",
+        } });
+      }
+      return json(result);
+    }
+    if (p.length === 3 && p[0] === "sessions" && p[2] === "paseo") {
+      if (m === "DELETE") {
+        paseoTunnels.stop(id);
+        return json({ localPort: null });
+      }
+      if (m === "GET" || m === "POST") {
+        const fleet = await lsCached();
+        if (!fleet.ok) return fromSortie(fleet);
+        const rows = (fleet.data as { items?: { id: string; profile: string; machine: string }[] } | null)?.items;
+        const session = Array.isArray(rows) ? rows.find((row) => row?.id === id) : undefined;
+        if (session?.profile !== "paseo") return bad("A Paseo session is required", 409);
+        if (m === "GET") {
+          const info = session.machine === "running" ? await readPaseo(id) : null;
+          const counts = info && await sshProbe(id, paseoProbe(id, true), "paseo", true);
+          return json({ version: info?.version ?? null, localPort: paseoTunnels.port(id),
+            agents: counts?.code === 0 ? parsePaseoAgents(counts.out) : null });
+        }
+        if (session.machine !== "running") return bad("A running Paseo session is required", 409);
+        const local = (await body(req) as { localPort?: unknown } | null)?.localPort;
+        if (!validPort(local)) return bad("localPort must be an integer from 1 to 65535");
+        if (!(await paseoTunnels.start(id, local, async () => (await readPaseo(id))?.port ?? null))) {
+          return bad("Could not start the Paseo forward. Check the selected port, running daemon and sortie port support.", 502);
+        }
+        return json({ localPort: local });
+      }
+    }
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "probe") {
       const profile = url.searchParams.get("profile") ?? "";
       const script = probeScript(profile, id);
@@ -709,6 +861,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         };
         dropProbeCaches();
         const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), id], undefined, { logFailure: true });
+        if (r.ok) paseoTunnels.stop(id);
+        else if (cfg.history?.watch.includes(id)) watchHistory(id);
         // `rm` awaited above: a poll during that window (the cached `ls` still lists the
         // machine until the bust below) can have started a fresh probe and cached its
         // answer and readings. Drop again so nothing probe-shaped outlives the release:
@@ -806,7 +960,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const liveSum = ids.length && rates.every((r) => r !== null && Number.isFinite(r)) ? rates.reduce<number>((a, r) => a + (r ?? 0), 0) : null;
       // A sum of finite rates can still overflow to Infinity, which JSON renders as null (no rate); clamp like gauntlet.ts.
       const live = liveSum !== null && Number.isFinite(liveSum) ? liveSum : liveSum !== null ? Number.MAX_SAFE_INTEGER : null;
-      return json({ machines, fleet: { ...aggregate(runs.filter((r): r is RunStats => !("error" in r))), live } });
+      const traces = agentTraces.summary(ids, now());
+      return json({ machines, traces, fleet: { ...aggregate(runs.filter((r): r is RunStats => !("error" in r))), live } });
     }
     if (m === "GET" && route === "doctor") {
       const args = ["doctor"];
@@ -864,24 +1019,32 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       return fromSortie(r);
     }
-    if (m === "POST" && route === "launch") {
-      // N copies of one spec without terminals; a single launch keeps its terminal on /ws/launch.
+    if (route === "provisioning" && m === "GET") return json({ jobs: provisioning.list() });
+    if (p[0] === "provisioning" && p.length === 2 && m === "DELETE") {
+      return provisioning.cancel(id) ? json({ id }) : bad("provisioning job not found", 404);
+    }
+    if (m === "POST" && (route === "launch" || route === "provisioning")) {
       const b = ((await body(req)) ?? {}) as { spec?: unknown; count?: unknown };
       const count = copyCount(b.count);
-      const { argv, cwd } = launchArgv(b.spec, schema);
-      // A launch provisions a billable machine per copy and cannot be undone by a retry:
-      // the same Idempotency-Key + payload replays the first result (joining it while
-      // in flight) instead of launching a second fleet. Without a key there is no token
-      // to join across a lost response, but an identical launch still in flight
-      // coalesces (double submit, two tabs) to that one run; a later identical call
-      // after it settles is a deliberate new launch and runs again.
-      const key = idempotencyKey(req.headers);
+      const { argv, cwd } = launchArgv(b.spec, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds });
       const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
-      const runCopies = async () => JSON.stringify({ results: (await launchCopies(cfg, argv, cwd, count)).map(cleanLaunchResult) });
-      const done = key ? await launches.once(key, hash, runCopies) : await launches.coalesce(`launch:${hash}`, hash, runCopies);
-      if (done.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
-      lsBust();
-      return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
+      const admission = await reserveLaunch(count);
+      const inRequest = AsyncLocalStorage.snapshot();
+      const job = provisioning.submit(hash, idempotencyKey(req.headers) ?? undefined, count, (index, signal) => inRequest(async (): Promise<SortieResult> => {
+        const result = cleanLaunchResult(await launchCopy(cfg, argv, cwd, index, { signal, timeoutMs: PROVISION_RUNTIME_MS }));
+        lsBust();
+        if (result.ok) return result;
+        return { ok: false, kind: result.kind, exitCode: result.exitCode, message: tailChars(result.message, 2048) };
+      }), "release" in admission);
+      if ("release" in admission) {
+        if (job.kind === "ok" && !job.replay) void job.done.then(admission.release);
+        else admission.release();
+      } else if (job.kind === "budget") return bad(admission.message, admission.status);
+      if (job.kind !== "ok") return job.kind === "mismatch"
+        ? bad("idempotency-key was already used with a different launch", 409)
+        : bad("Provisioning queue is full. Try again after queued work finishes or job history expires.", 429);
+      if (route === "provisioning") return json({ id: job.id }, 202);
+      return json({ results: await job.done });
     }
     if (p[0] === "profiles") {
       if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir, ts) });
@@ -922,11 +1085,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // x-request-id, and its access/error lines carry the same id (log.ts). WebSockets and the
       // page bundle are not requests in that sense and stay unlogged.
       const started = now();
-      const rid = requestId(req.headers, cfg.requestId);
+      const suppliedId = req.headers.get("x-request-id") ?? "";
+      const rid = cfg.otlpToken && suppliedId.includes(cfg.otlpToken)
+        ? requestId(new Headers(), cfg.requestId)
+        : requestId(req.headers, cfg.requestId);
       // Bind rid + this server's registry for the whole handling (requestctx.ts `enterRequest`): the
       // dependency log lines (`sshProbe`, `sortieJSON`, launch copies) and its counters then
       // pivot on this request and land on this registry without threading either through.
-      enterRequest(rid, reg);
       let url: URL;
       try {
         url = new URL(req.url);
@@ -937,6 +1102,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return bad("unexpected Host header", 421);
       }
       const route = routeOf(url.pathname);
+      enterRequest(rid, reg, route === "/api/logs" ? undefined : logSearch.append);
       const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics";
       const finish = (res: Response): Response => {
         if (!tracked) return res;
@@ -1114,13 +1280,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // WebSocket upgrades have no body, so the query carries the spec.
           let spec: { argv: string[]; cwd: string };
           try {
-            spec = launchArgv(JSON.parse(url.searchParams.get("spec") ?? "null") as unknown, schema);
+            spec = launchArgv(JSON.parse(url.searchParams.get("spec") ?? "null") as unknown, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds, terminal: true });
           } catch (e) {
             return bad(e instanceof LaunchError ? e.message : "launch spec is not JSON");
           }
           // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
           // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
           const argv = detachedArgv(spec.argv);
+          const admission = await reserveLaunch(1);
+          if (!("release" in admission)) return bad(admission.message, admission.status);
+          const slot = provisioning.terminalSlot();
+          if (!slot) {
+            admission.release();
+            return bad("Provisioning is at capacity. Submit a detached launch to the queue.", 429);
+          }
+          const provisionSlot = () => { admission.release(); slot(); };
           const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
           if (wsKey) {
             // One logical launch, retried under one key (double submit, reconnect after a
@@ -1128,10 +1302,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // provision again, hashed on the spec so a key reused for a different launch conflicts.
             const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
             const c = wsLaunches.claim(wsKey, hash);
-            if (c.verdict !== "claimed") return bad(c.verdict === "mismatch" ? "idempotency-key was already used with a different launch" : "launch already in progress or completed under this idempotency-key", 409);
-            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true, idempotencyKey: wsKey, claimToken: c.token };
+            if (c.verdict !== "claimed") {
+              provisionSlot();
+              return bad(c.verdict === "mismatch" ? "idempotency-key was already used with a different launch" : "launch already in progress or completed under this idempotency-key", 409);
+            }
+            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, provisionSlot, keepOnClose: true, idempotencyKey: wsKey, claimToken: c.token };
           } else {
-            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, keepOnClose: true };
+            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, provisionSlot, keepOnClose: true };
           }
         } else if (url.pathname === "/ws/term") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
@@ -1152,6 +1329,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // The upgrade failed, so `open` never runs to release below: free the claims this
         // request took, or the key/machine stays blocked for the whole dedup TTL.
         if (data.kind === "term") {
+          data.provisionSlot?.();
           if (data.idempotencyKey) wsLaunches.release(data.idempotencyKey, data.claimToken);
           if (data.coalesceKey) componentUpdates.release(data.coalesceKey, data.coalesceToken);
         }
@@ -1173,6 +1351,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return finish(new Response(await fleetMetrics(), { headers: metricsHeaders }));
         } catch (e) {
           return fail500("fleet metrics failed", e, "fleet_metrics");
+        }
+      }
+      if (url.pathname === "/api/otlp/v1/traces" && req.method === "POST") {
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) return finish(bad("unexpected Host header", 421));
+        if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
+        const bearer = /^Bearer ([A-Za-z0-9_-]{43,128})$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+        if (!bearer || !timingSafeEqual(digestOf(bearer), otlpDigest)) return finish(bad("invalid OTLP bearer", 401));
+        if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+          return finish(bad("OTLP requires application/json", 415));
+        }
+        try {
+          return finish(agentTraces.ingest(await body(req), now()) ? json({}) : bad("invalid OTLP trace export"));
+        } catch (e) {
+          if (e instanceof LaunchError) return finish(bad("invalid or oversized OTLP JSON"));
+          return failApi500("OTLP ingestion failed", e);
         }
       }
       if (url.pathname.startsWith("/api/")) {
@@ -1201,22 +1394,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       open(ws) {
         const d = ws.data;
         if (d.kind === "stats") {
-          let c = collectors.get(d.id);
+          const c = statsCollector(d.id);
           if (!c) {
-            if (!streamSlot()) {
-              reg.streamRefused("telemetry");
-              logLine("warn", "telemetry stream refused: streaming cap reached", { ...ridField(), id: d.id, live: streamingLive }, undefined, ts);
-              if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
-              return;
-            }
-            c = new Collector(cfg, d.id, (col) => {
-              // Slot released means the stream is gone for good (stop, or a dead proc with
-              // no retry pending): evict the parked collector too, or the map would hold it
-              // forever and a re-watch would re-take a slot the server never re-charged.
-              streamDone();
-              if (collectors.get(d.id) === col) collectors.delete(d.id);
-            }, reg);
-            collectors.set(d.id, c);
+            reg.streamRefused("telemetry");
+            logLine("warn", "telemetry stream refused: streaming cap reached", { ...ridField(), id: d.id, live: streamingLive }, undefined, ts);
+            if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
+            return;
           }
           // Subscribe before start(): a spawn failure broadcasts `down` and schedules
           // its retry only to current subscribers, so the first watcher must already be in.
@@ -1328,6 +1511,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
         if (!streamSlot()) {
           reg.streamRefused("terminal");
+          d.provisionSlot?.();
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
@@ -1365,6 +1549,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Counted like the collector's spawn failure (collector.ts): the attempt is in the
           // total, but no live gauge was claimed (streamStart below never ran), so no end.
           reg.streamEnd("terminal", "spawn");
+          d.provisionSlot?.();
           // The launch never started, so its key is free for the caller's retry.
           if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
@@ -1378,7 +1563,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         d.proc = proc;
         streamProcs.add(d);
         reg.streamStart();
+        const provisionTimer = d.provisionSlot && setTimeout(() => { if (proc.exitCode === null) killGroup(proc); }, PROVISION_RUNTIME_MS);
         void proc.exited.then((code) => {
+          clearTimeout(provisionTimer);
+          d.provisionSlot?.();
           if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
           streamProcs.delete(d);
           reg.streamEnd("terminal", code === 0 ? "ok" : "error");
@@ -1517,6 +1705,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     allowedHosts = new Set([`${BIND_HOST}:${serverPort}`, `localhost:${serverPort}`]);
     allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
   }
+  if (cfg.history) {
+    try {
+      history = new MetricHistory(cfg.history, (id, kind, detail) =>
+        logLine("warn", "telemetry alert", { id, kind, detail }, undefined, ts));
+    } catch (error) {
+      server.stop(true);
+      throw error;
+    }
+    for (const id of cfg.history.watch) watchHistory(id);
+  }
   const managerServer = server as ManagerServer;
   // Graceful shutdown seam: stop every telemetry collector and every live
   // terminal/desktop process group, then close the listener. Without the
@@ -1527,8 +1725,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // to this; tests call `server.stop(true)` directly and never install
   // signal handlers.
   managerServer.stopAll = () => {
+    provisioning.stop();
+    paseoTunnels.stopAll();
     for (const c of collectors.values()) c.stop();
     collectors.clear();
+    history?.close();
+    history = undefined;
     // Snapshot: killGroup/exited callbacks mutate the set as procs die.
     for (const d of [...streamProcs]) {
       d.stopStdout?.();
@@ -1559,6 +1761,7 @@ async function main() {
   let cfg: Config;
   try {
     cfg = loadConfig(process.env);
+    delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
   } catch (e) {
     if (e instanceof ConfigError) {
       logLine("error", "invalid configuration", { ...errFields(e) });

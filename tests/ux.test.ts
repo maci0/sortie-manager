@@ -85,9 +85,10 @@ test("action failures land outside the hidden machine body, so they are visible 
   expect(app).toContain('setStatus("action-status", "still loading; try again in a moment", "bad")');
 });
 
-test("a bare telemetry close says how to reopen, and never overwrites a retrying down frame", () => {
+test("a closed telemetry socket says how to reopen even after an SSH retry", () => {
   const close = app.slice(app.indexOf('ws.addEventListener("close"'));
-  expect(close).toContain('startsWith("Stream lost")');
+  expect(close).toContain("if (ws !== statsWS) return;");
+  expect(close).not.toContain('startsWith("Stream lost")');
   expect(close).toContain("Telemetry stream closed; pick the machine again to reopen it");
 });
 

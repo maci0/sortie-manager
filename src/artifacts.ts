@@ -1,0 +1,154 @@
+import { SESSION_ID } from "./session.ts";
+import { redact } from "./redact.ts";
+import { truncateUtf8 } from "./text.ts";
+
+const downloadLimit = 4 * 1024 * 1024;
+const previewLimit = 32 * 1024;
+type Entry = { path: string; size: number };
+type ArtifactResult =
+  | { entries: Entry[]; truncated: boolean }
+  | { text: string; truncated: boolean }
+  | { bytes: Uint8Array<ArrayBuffer> }
+  | { error: string; status: number };
+type Probe = (script: string, input: string) => Promise<{ out: string; code: number }>;
+
+function validPath(path: unknown): path is string {
+  return typeof path === "string" && new TextEncoder().encode(path).length <= 512 && !/[\u0000-\u001f\u007f\ufffd]/.test(path) &&
+    path.split("/").every(part => part && part !== "." && part !== "..");
+}
+
+const reader = String.raw`
+import base64, json, os, stat, sys
+from contextlib import ExitStack
+
+def emit(**fields):
+    print(json.dumps(fields, ensure_ascii=True))
+
+def valid(path):
+    return len(path.encode("utf-8")) <= 512 and all(
+        len(part) and part not in (".", "..") for part in path.split("/")
+    ) and all(ord(c) >= 32 and ord(c) != 127 for c in path)
+
+directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+fileflags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+entries = []
+visited = 0
+truncated = False
+
+def scan(fd, prefix, depth):
+    global visited, truncated
+    with os.scandir(fd) as it:
+        for item in it:
+            visited += 1
+            if len(entries) >= 250 or visited > 20000:
+                truncated = True
+                return
+            path = prefix + item.name
+            try:
+                if not valid(path):
+                    continue
+                info = item.stat(follow_symlinks=False)
+                if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                    entries.append(dict(path=path, size=info.st_size))
+                if stat.S_ISDIR(info.st_mode):
+                    if depth == 16:
+                        truncated = True
+                        continue
+                    sub = os.open(item.name, directory, dir_fd=fd)
+                    try:
+                        scan(sub, path + "/", depth + 1)
+                    finally:
+                        os.close(sub)
+            except (OSError, UnicodeError):
+                continue
+
+def run():
+    mode, path = json.loads(sys.stdin.readline(4096))
+    with ExitStack() as stack:
+        def opened(name, flags, parent=None):
+            fd = os.open(name, flags, dir_fd=parent)
+            stack.callback(os.close, fd)
+            return fd
+        fd = opened(os.path.expanduser("~"), os.O_RDONLY | os.O_DIRECTORY)
+        for part in (".sortie", sys.argv[1]):
+            fd = opened(part, directory, fd)
+        try:
+            fd = opened("artifacts", directory, fd)
+        except FileNotFoundError:
+            if mode != "list":
+                raise
+            emit(entries=[], truncated=False)
+            return
+        if mode == "list":
+            scan(fd, "", 1)
+            emit(entries=sorted(entries, key=lambda row: row["path"]), truncated=truncated)
+            return
+        if not valid(path) or len(path.split("/")) > 16:
+            emit(error="missing")
+            return
+        parts = path.split("/")
+        for part in parts[:-1]:
+            fd = opened(part, directory, fd)
+        fd = opened(parts[-1], fileflags, fd)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            emit(error="missing")
+            return
+        limit = ${previewLimit} if mode == "preview" else ${downloadLimit}
+        if mode == "download" and info.st_size > limit:
+            emit(error="large")
+            return
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            data = stream.read(limit + 1)
+        if mode == "download" and len(data) > limit:
+            emit(error="large")
+            return
+        emit(data=base64.b64encode(data[:limit]).decode("ascii"), truncated=len(data) > limit)
+
+try:
+    run()
+except OSError:
+    emit(error="missing")
+`;
+
+export async function readArtifacts(id: string, query: URLSearchParams, probe: Probe): Promise<ArtifactResult> {
+  const mode = query.get("mode") ?? "list";
+  const path = query.get("path");
+  if (!SESSION_ID.test(id) || !(mode === "list" ? path === null : (mode === "preview" || mode === "download") && validPath(path))) {
+    return { error: "Invalid artifact selection", status: 400 };
+  }
+  const script = "python3 -I -c '" + reader.replaceAll("'", "'\\''") + "' " + id;
+  const { out, code } = await probe(script, JSON.stringify([mode, path]) + "\n");
+  if (code !== 0) return { error: "Could not read session artifacts. Check SSH and remote Python 3.", status: 502 };
+  try {
+    const payload = JSON.parse(out);
+    if (payload.error === "missing") return { error: "Artifact unavailable", status: 404 };
+    if (payload.error === "large") return { error: "Artifact exceeds 4 MiB. Use sortie artifacts pull for larger files.", status: 413 };
+    if (mode === "list") {
+      const entries: Entry[] = (payload.entries as Entry[]).slice(0, 250)
+        .filter(entry => validPath(entry.path) && Number.isSafeInteger(entry.size) && entry.size >= 0);
+      return { entries, truncated: payload.truncated === true };
+    }
+    const limit = mode === "preview" ? previewLimit : downloadLimit;
+    if (typeof payload.data !== "string" || payload.data.length > 4 * Math.ceil(limit / 3)) throw Error();
+    const bytes = Uint8Array.fromBase64(payload.data, { lastChunkHandling: "strict" });
+    if (bytes.length > limit) throw Error();
+    if (mode === "download") {
+      if (payload.truncated !== false) throw Error();
+      return { bytes };
+    }
+    let text: string;
+    try {
+      const end = payload.truncated === true ? bytes.lastIndexOf(10) + 1 : bytes.length;
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end));
+      if (text.includes("\0")) throw Error();
+    } catch {
+      return { error: "Preview requires a UTF-8 text file", status: 415 };
+    }
+    const clean = redact(text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/g, ""));
+    const preview = truncateUtf8(clean, previewLimit);
+    return { text: preview, truncated: payload.truncated === true || preview !== clean };
+  } catch {
+    return { error: "Invalid artifact response", status: 502 };
+  }
+}

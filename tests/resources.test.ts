@@ -1,0 +1,27 @@
+import { expect, test } from "bun:test";
+import { resourceSample, sortResources } from "../web/resources.ts";
+import { parsePresets, PRESET_TEXT_FIELDS, savePreset, type PresetForm } from "../web/presets.ts";
+
+test("resource measurements distinguish zero from missing and use the root filesystem", () => {
+  expect(resourceSample({
+    cpuPct: 0, gpuPct: null, memUsedKiB: 2, memTotalKiB: 4,
+    diskReadBps: 0, diskWriteBps: 8192, netRxBps: null, netTxBps: -1,
+    fs: [{ mount: "/tmp", usedKiB: 3, sizeKiB: 4 }, { mount: "/", usedKiB: 1, sizeKiB: 4 }],
+  })).toEqual({ cpu: 0, gpu: null, memory: 50, disk: 25, read: 0, write: 8192, receive: null, send: null });
+  const prefix = { name: "machine", machine: "running", ...resourceSample(null) };
+  const rows = [{ ...prefix, id: "a" }, { ...prefix, id: "b", cpu: 0 }, { ...prefix, id: "c", cpu: 42 }];
+  expect(sortResources(rows, "cpu", true).map((row) => row.id)).toEqual(["b", "c", "a"]);
+  expect(sortResources(rows, "cpu", false).map((row) => row.id)).toEqual(["c", "b", "a"]);
+  for (const field of ["read", "write", "receive", "send"] as const) {
+    const rates = [{ ...prefix, id: "a" }, { ...prefix, id: "b", [field]: 0 }, { ...prefix, id: "c", [field]: 32 }];
+    expect(sortResources(rates, field, false).map((row) => row.id)).toEqual(["c", "b", "a"]);
+  }
+});
+
+test("named fleet presets persist count and attach and read old stored forms", () => {
+  const old = { ...Object.fromEntries(PRESET_TEXT_FIELDS.map((key) => [key, ""])), keep: false } as PresetForm;
+  const current = { ...old, count: 6, attach: false };
+  const presets = savePreset(savePreset([], "old", old), "fleet", current);
+  expect(parsePresets(JSON.stringify(presets))).toEqual([{ name: "fleet", form: current }, { name: "old", form: old }]);
+  expect(() => savePreset([], "bad", { ...old, count: 21 })).toThrow("Machine count");
+});

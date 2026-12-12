@@ -1,0 +1,217 @@
+import { X509Certificate } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
+import { createSecureContext } from "node:tls";
+import { bounded } from "./concurrency.ts";
+import { redact } from "./redact.ts";
+import { SESSION_ID } from "./session.ts";
+import { truncateUtf8 } from "./text.ts";
+
+type Job = { ID: string; Namespace?: string; Region?: string; Stop?: boolean };
+export type Nomad = { port: number; managed?: boolean; token?: string; tls?: BunFetchRequestInitTLS; jobs: Job[] };
+
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+
+function localCredential(path: string, limit = 1_048_576, secret = false): Buffer {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size > limit || (secret && (st.mode & 0o077))) throw Error();
+    const data = Buffer.alloc(st.size + 1);
+    let size = 0;
+    while (size < data.length) {
+      const read = readSync(fd, data, size, data.length - size, null);
+      if (read === 0) return data.subarray(0, size);
+      size += read;
+    }
+    throw Error();
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function readNomad(path: string): Nomad {
+  if (!isAbsolute(path)) throw Error();
+  const file = statSync(path);
+  if (!file.isFile() || file.size > 1048576) throw Error();
+  const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } = JSON.parse(readFileSync(path, "utf8"));
+  if (!Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535 ||
+      (cfg.managed !== undefined && typeof cfg.managed !== "boolean") ||
+      (cfg.managed && (cfg.port !== 4646 || cfg.token !== undefined)) ||
+      (cfg.token !== undefined && typeof cfg.token !== "string") ||
+      !Array.isArray(cfg.jobs) || !cfg.jobs.length || cfg.jobs.some(j =>
+        typeof j.ID !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(j.ID) ||
+        (j.Namespace && j.Namespace !== "default") || (j.Region && j.Region !== "global") || j.Stop) ||
+      new Set(cfg.jobs.map(j => j.ID)).size !== cfg.jobs.length) throw Error();
+  const { tlsDir, tokenFile } = cfg;
+  const result: Nomad = { port: cfg.port, jobs: cfg.jobs, ...(cfg.managed !== undefined ? { managed: cfg.managed } : {}),
+    ...(cfg.token !== undefined ? { token: cfg.token } : {}) };
+  if (tlsDir === undefined && tokenFile === undefined) return result;
+  if (!cfg.managed || typeof tlsDir !== "string" || !isAbsolute(tlsDir) ||
+      (tokenFile !== undefined && (typeof tokenFile !== "string" || !isAbsolute(tokenFile)))) throw Error();
+
+  const ca = localCredential(join(tlsDir, "ca.pem"));
+  new X509Certificate(ca);
+  const cert = localCredential(join(tlsDir, "cli.pem"));
+  const key = localCredential(join(tlsDir, "cli-key.pem"), 1_048_576, true);
+  const server = new X509Certificate(localCredential(join(tlsDir, "server.pem")));
+  if (!server.checkIP("127.0.0.1") || !server.checkHost("server.global.nomad", { subject: "never", wildcards: false })) throw Error();
+  createSecureContext({ ca, cert, key });
+  result.tls = { ca, cert, key, rejectUnauthorized: true,
+    checkServerIdentity: (_host, peer) => server.raw.equals(peer.raw) ? undefined : Error("unexpected managed Nomad server certificate") };
+  if (tokenFile !== undefined) {
+    const token = localCredential(tokenFile, 128, true).toString("utf8").trim();
+    if (!uuid.test(token)) throw Error();
+    result.token = token;
+  }
+  return result;
+}
+
+type Allocation = {
+  ID: string;
+  ClientStatus: string;
+  ClientDescription?: unknown;
+  NodeID?: string;
+  CreateIndex: number;
+  TaskStates?: Record<string, { Events?: { DisplayMessage?: unknown; Time?: number }[] }>;
+};
+type Evaluation = {
+  CreateIndex: number;
+  Status: string;
+  StatusDescription?: unknown;
+  FailedTGAllocs?: Record<string, {
+    NodesExhausted?: number;
+    ConstraintFiltered?: Record<string, number>;
+    DimensionExhausted?: Record<string, number>;
+  }>;
+};
+type Stats = { ResourceUsage?: { CpuStats?: { Percent?: number }; MemoryStats?: { RSS?: number } } };
+type PlacementCount = { reason: string; count: number | null };
+type Status = {
+  total: number;
+  allocations: {
+    id: string; node: string | null; session: string | null; tasks: string[];
+    state: string; reason: string; cpu: number | null; rss: number | null;
+  }[];
+  scheduling: {
+    reason: string;
+    failures: { group: string; exhausted: number | null; constraints: PlacementCount[]; resources: PlacementCount[] }[];
+  } | null;
+};
+type Log = { allocation: string; task: string; stream: "stdout" | "stderr" };
+const taskName = /^[a-zA-Z0-9_.-]{1,128}$/;
+const finite = (x: unknown) => typeof x === "number" && Number.isFinite(x) ? x : null;
+const logLimit = 16_384;
+
+export function nomadLog(query: URLSearchParams): Log | null {
+  const allocation = query.get("allocation") ?? "";
+  const task = query.get("task") ?? "";
+  const stream = query.get("stream");
+  return uuid.test(allocation) && taskName.test(task) && (stream === "stdout" || stream === "stderr")
+    ? { allocation, task, stream } : null;
+}
+
+export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "status" | Log, sessions: ReadonlySet<string> = new Set<string>()): Promise<Status | { evaluation: string | null } | { text: string; truncated: boolean } | null> {
+  const signal = AbortSignal.timeout(8000);
+  const origin = `${cfg.tls ? "https" : "http"}://127.0.0.1:${cfg.port}`;
+  function clean(value: string): string {
+    const text = value.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+    return redact(cfg.token ? text.replaceAll(cfg.token, "[redacted]") : text);
+  }
+  const description = (value: unknown) => typeof value === "string" ? truncateUtf8(clean(value), 512) : "";
+  async function read(path: string, limit: number, method = "GET", body?: string) {
+    const res = await fetch(`${origin}/v1/${path}`, {
+      ...(cfg.tls ? { tls: cfg.tls } : {}), method, signal, redirect: "error", proxy: "", headers: {
+        "Content-Type": "application/json", ...(cfg.token ? { "X-Nomad-Token": cfg.token } : {}),
+      }, ...(body ? { body } : {}),
+    });
+    if (!res.ok || !res.body) {
+      await res.body?.cancel();
+      throw Error();
+    }
+    const decoder = new TextDecoder();
+    let data = "", size = 0;
+    for await (const chunk of res.body) {
+      if (chunk.length > limit - size) {
+        data += decoder.decode(chunk.subarray(0, limit - size), { stream: true });
+        return { data: data.slice(0, data.lastIndexOf("\n") + 1), truncated: true };
+      }
+      size += chunk.length;
+      data += decoder.decode(chunk, { stream: true });
+    }
+    return { data: data + decoder.decode(), truncated: false };
+  }
+  async function call<T>(path: string, method = "GET", body?: string): Promise<T> {
+    const { data, truncated } = await read(path, 2_097_152, method, body);
+    if (truncated) throw Error();
+    return JSON.parse(data);
+  }
+  const path = "job/" + job.ID;
+  if (action === "run" || action === "stop") {
+    const result = action === "run"
+      ? await call<{ EvalID: string }>("jobs", "POST", JSON.stringify({ Job: job }))
+      : await call<{ EvalID: string }>(path, "DELETE");
+    return { evaluation: typeof result.EvalID === "string" && uuid.test(result.EvalID) ? result.EvalID : null };
+  }
+  const list = await call<Allocation[] | null>(path + "/allocations");
+  if (action !== "status") {
+    const allocation = list?.find(a => a.ID === action.allocation);
+    if (!allocation?.TaskStates || !Object.hasOwn(allocation.TaskStates, action.task)) return null;
+    const query = new URLSearchParams({ task: action.task, type: action.stream, origin: "start", plain: "true", follow: "false" });
+    const { data, truncated } = await read("client/fs/logs/" + action.allocation + "?" + query, logLimit);
+    const redacted = clean(data);
+    const text = truncateUtf8(redacted, logLimit);
+    return { text, truncated: truncated || text !== redacted };
+  }
+  const evaluations = call<Evaluation[] | null>(path + "/evaluations").catch(() => undefined);
+  const rows = (list ?? []).filter(a => typeof a.ID === "string" && uuid.test(a.ID))
+    .sort((a, b) => b.CreateIndex - a.CreateIndex).slice(0, 32);
+  const nodes = new Map<string, Promise<string | null>>();
+  function sessionFor(node: string) {
+    let result = nodes.get(node);
+    if (!result) {
+      result = call<{ Meta?: Record<string, unknown> }>("node/" + node).then(n => {
+        const id = n.Meta?.sortie_session_id;
+        return typeof id === "string" && SESSION_ID.test(id) && sessions.has(id) ? id : null;
+      }).catch(() => null);
+      nodes.set(node, result);
+    }
+    return result;
+  }
+  const allocations = await bounded(rows.length, 4, async i => {
+    const a = rows[i]!;
+    const node = typeof a.NodeID === "string" && uuid.test(a.NodeID) ? a.NodeID : null;
+    const [stats, session] = await Promise.all([
+      a.ClientStatus === "running" ? call<Stats>("client/allocation/" + a.ID + "/stats").catch(() => null) : null,
+      node && sessions.size ? sessionFor(node) : null,
+    ]);
+    const usage = stats?.ResourceUsage;
+    const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task));
+    const event = tasks.flatMap(task => a.TaskStates?.[task]?.Events ?? [])
+      .filter(e => typeof e.DisplayMessage === "string" && e.DisplayMessage)
+      .sort((a, b) => (b.Time ?? 0) - (a.Time ?? 0))[0];
+    return {
+      id: a.ID, node, session, tasks,
+      state: ["running", "pending", "complete", "failed", "lost", "unknown"].includes(a.ClientStatus) ? a.ClientStatus : "unknown",
+      reason: a.ClientStatus === "running" ? "" : description(event?.DisplayMessage) || description(a.ClientDescription),
+      cpu: finite(usage?.CpuStats?.Percent), rss: finite(usage?.MemoryStats?.RSS),
+    };
+  });
+  const history = await evaluations;
+  const sorted = history?.sort((a, b) => b.CreateIndex - a.CreateIndex) ?? [];
+  const latest = sorted[0];
+  const placement = latest?.FailedTGAllocs ?? (latest?.Status === "blocked"
+    ? sorted.find(e => e.Status !== "blocked")?.FailedTGAllocs : undefined);
+  const failures = placement && Object.entries(placement).slice(0, 32).map(([group, metrics]) => ({
+    group: description(group),
+    exhausted: finite(metrics.NodesExhausted),
+    constraints: Object.entries(metrics.ConstraintFiltered ?? {}).slice(0, 8)
+      .map(([reason, count]) => ({ reason: description(reason), count: finite(count) })),
+    resources: Object.entries(metrics.DimensionExhausted ?? {}).slice(0, 8)
+      .map(([reason, count]) => ({ reason: description(reason), count: finite(count) })),
+  }));
+  return {
+    allocations, total: list?.length ?? 0,
+    scheduling: history === undefined ? null : { reason: description(latest?.StatusDescription), failures: failures ?? [] },
+  };
+}

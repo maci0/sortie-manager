@@ -22,7 +22,10 @@
   <p class="fleet-count" id="fleet-count">reading the fleet</p>
   <div class="bar-actions" role="group" aria-label="Fleet actions">
     <button type="button" class="primary" id="open-launch">Launch</button>
+    <button type="button" id="open-resources">Resources</button>
+    <button type="button" id="open-provisioning">Provisioning queue</button>
     <button type="button" id="open-profiles">Profiles</button>
+    <button type="button" hidden id="open-nomad">Nomad</button>
     <button type="button" id="open-doctor" title="Check a backend and profile can launch from a checkout">Preflight</button>
     <button type="button" id="prune" title="Forget archived or cancelled sessions">Prune old sessions</button>
   </div>
@@ -70,7 +73,13 @@
       <button type="button" id="bulk-release" class="danger" disabled title="Tick machines first">Release</button>
     </div>
     <p class="hint" id="bulk-hint">Tick machines, then act on the ticked ones. Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.</p>
+    <div class="row">
+      <progress id="bulk-progress" aria-label="Bulk action progress" value="0" hidden></progress>
+      <button type="button" id="bulk-cancel" disabled>Cancel queued targets</button>
+      <button type="button" id="bulk-retry" hidden>Retry failed targets</button>
+    </div>
     <p class="status-line" id="bulk-status" role="status"></p>
+    <p class="status-line" id="fleet-action-status" role="status"></p>
     <ul id="fleet" class="fleet-list"></ul>
     <div class="activity">
       <div class="activity-head">
@@ -109,6 +118,8 @@
         <button type="button" data-act="attach" class="primary" title="Open a terminal attached to the run">Attach</button>
         <button type="button" data-act="logs">Logs</button>
         <button type="button" data-act="shell" title="Open a shell on the machine">Shell</button>
+        <button type="button" data-act="session-shell" title="Open a shell in this session’s directory">Session shell</button>
+        <button type="button" data-act="artifacts">Artifacts</button>
         <button type="button" data-act="desktop" title="The machine's graphical desktop, over its VNC server">Desktop</button>
         <button type="button" data-act="pull" data-profile="gauntlet" title="Pull this machine's commits into your checkout">Pull work</button>
         <button type="button" data-act="check" data-profile="gauntlet" title="Check gauntlet and microagent for updates on this running machine">Check updates</button>
@@ -117,16 +128,25 @@
         <button type="button" data-act="release" class="danger" title="Stop the run, release the machine and delete its deploy key">Release</button>
       </div>
     </header>
+    <details id="log-search">
+      <summary>Manager logs</summary>
+    </details>
     <div class="dashboard" id="dashboard"></div>
     <p class="status-line" id="action-status" role="status"></p>
     <div id="machine-body" hidden>
       <dl class="facts wide" id="facts"></dl>
+      <details id="job-timeline">
+        <summary>Job timeline</summary>
+      </details>
 
       <h3 id="profile-title">Profile</h3>
       <div class="kpis run-card" id="run-card" hidden></div>
+      <div class="kpis run-card" id="run-traces" hidden></div>
       <div class="cards" id="profile-cards"></div>
+      <div id="paseo-controls" hidden>
+      </div>
 
-      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state">Connecting…</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
+      <div class="titled"><h3>Telemetry</h3><p class="hint" id="telemetry-state" role="status">Connecting…</p><button type="button" class="mini" data-act="dmesg" title="Follow the machine's kernel log in a terminal tab">Kernel log</button></div>
       <div class="scope" id="scope" role="group" aria-label="Telemetry charts; current values are listed beside each chart">
         <div class="scope-row" data-chart="cpu"><span class="scope-name">CPU</span><span class="scope-value" id="v-cpu">n/a</span></div>
         <div class="scope-row" data-chart="mem"><span class="scope-name">Memory</span><span class="scope-value" id="v-mem">n/a</span></div>
@@ -180,11 +200,13 @@
   </form>
 </dialog>
 
+
+
 <dialog id="launch" aria-labelledby="launch-title">
   <form method="dialog" id="launch-form">
     <h2 id="launch-title">Launch a machine</h2>
     <div class="row">
-      <label>Preset <select id="launch-preset"></select></label>
+      <label>Fleet preset <select id="launch-preset"></select></label>
       <button type="button" id="preset-save">Save as preset</button>
       <button type="button" id="preset-delete" class="danger">Delete preset</button>
     </div>

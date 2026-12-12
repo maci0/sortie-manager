@@ -1,5 +1,5 @@
 import { monoClock, wallClock, type Config } from "./config.ts";
-import { GROUP_SPAWN, collectOutput } from "./spawn.ts";
+import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import { logLine, type LogField } from "./log.ts";
 import { currentRegistry, currentRequestId } from "./requestctx.ts";
 import { redact } from "./redact.ts";
@@ -62,7 +62,7 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
 }
 
 /** Runs `sortie -o json ARGS` and returns its JSON document or its reported error. A spawn failure is a `spawn` error, never a throw: callers that fan out per copy or per machine report it per item. */
-export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean }): Promise<SortieResult> {
+export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts?: { logFailure?: boolean; signal?: AbortSignal; timeoutMs?: number; maxBytes?: number }): Promise<SortieResult> {
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
   const started = now();
@@ -77,6 +77,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
     if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
     return r;
   };
+  if (opts?.signal?.aborted) return observe({ ok: false, kind: "cancelled", message: "Manager is shutting down", exitCode: -1 }, "cancelled");
   try {
     proc = Bun.spawn([cfg.sortie, "-o", "json", ...args], {
       ...(cwd !== undefined ? { cwd } : {}),
@@ -89,12 +90,16 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
     const r: SortieResult = { ok: false, kind: "spawn", message: `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`, exitCode: -1 };
     return observe(r, "spawn");
   }
-  const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs: CALL_TIMEOUT_MS, maxBytes: STDOUT_KEEP_BYTES });
+  const abort = () => { if (proc.exitCode === null) killGroup(proc); };
+  opts?.signal?.addEventListener("abort", abort, { once: true });
+  const timeoutMs = opts?.timeoutMs ?? CALL_TIMEOUT_MS;
+  const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs, maxBytes: opts?.maxBytes ?? STDOUT_KEEP_BYTES })
+    .finally(() => opts?.signal?.removeEventListener("abort", abort));
   const done = (r: SortieResult): SortieResult => observe(r, r.ok ? "ok" : timedOut ? "timeout" : r.kind);
   if (timedOut) {
     // A deadline kill, named for the counter: kind "error" would fold to the generic outcome
     // and a timeout storm would read as ordinary failures.
-    return observe({ ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${CALL_TIMEOUT_MS} ms`, exitCode: -1 }, "timeout");
+    return observe({ ok: false, kind: "error", message: `sortie ${args.join(" ")} timed out after ${timeoutMs} ms`, exitCode: -1 }, "timeout");
   }
   if (exitCode !== 0) {
     const err = parseSortieError(stderr, exitCode);
@@ -114,7 +119,7 @@ export async function sortieJSON(cfg: Config, args: string[], cwd?: string, opts
 }
 
 /** `launch` is the installed sortie's launch command: `run PROFILE` (0.17 on) or `up --profile` (0.15, 0.16). */
-export type Schema = { version: string; launch: "run" | "up"; profiles: string[]; backends: string[] };
+export type Schema = { version: string; launch: "run" | "up"; workloadTTL?: boolean; profiles: string[]; backends: string[] };
 
 type SchemaArg = { name?: unknown; enum?: unknown };
 type SchemaCommand = { name?: unknown; args?: SchemaArg[] };
@@ -209,7 +214,10 @@ export function parseSchema(doc: unknown): Schema {
   const d = doc as SchemaDoc;
   if (typeof d.version !== "string") throw new Error("sortie schema: no version");
   const has = (name: string) => Array.isArray(d.commands) && d.commands.some((c) => c !== null && typeof c === "object" && c.name === name);
-  if (has("run")) return { version: d.version, launch: "run", profiles: enumOf(d, "doctor", "--profile"), backends: enumOf(d, "run", "--backend") };
+  const run = Array.isArray(d.commands) ? d.commands.find((c) => c?.name === "run") : undefined;
+  const workloadTTL = (process.platform === "linux" || process.platform === "darwin") &&
+    Array.isArray(run?.args) && run.args.some((a) => a?.name === "--ttl");
+  if (has("run")) return { version: d.version, launch: "run", ...(workloadTTL ? { workloadTTL } : {}), profiles: enumOf(d, "doctor", "--profile"), backends: enumOf(d, "run", "--backend") };
   if (has("up")) return { version: d.version, launch: "up", profiles: enumOf(d, "up", "--profile"), backends: enumOf(d, "up", "--backend") };
   throw new Error("sortie schema: no run or up command");
 }

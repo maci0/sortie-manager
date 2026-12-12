@@ -1,0 +1,173 @@
+import { describe, expect, spyOn, test } from "bun:test";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:https";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { nomad, nomadLog, readNomad } from "../src/nomad.ts";
+import { GROUP_SPAWN } from "../src/spawn.ts";
+
+const allocation = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+const node = "11111111-2222-3333-4444-555555555555";
+const session = "20261212-123456";
+const job = { ID: "example" };
+const cfg = { port: 4646, token: "local-test-credential", jobs: [job] };
+const task = "worker";
+const list = [{ ID: allocation, NodeID: node, ClientStatus: "pending", CreateIndex: 8,
+  TaskStates: { [task]: { Events: [{ Time: 1, DisplayMessage: "Preparing" }, { Time: 2, DisplayMessage: "Waiting for image TOKEN=hidden" }] } },
+}];
+
+describe("Nomad job inspection", () => {
+  test("joins by node UUID and displays the pending event and blocked placement metrics", async () => {
+    const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith("/allocations")) return Response.json([...list, { ID: node, ClientStatus: "pending", CreateIndex: 9 }]);
+      if (path.endsWith("/evaluations")) return Response.json([
+        { CreateIndex: 5, Status: "blocked", StatusDescription: "Waiting for capacity" },
+        { CreateIndex: 4, Status: "complete", FailedTGAllocs: { workers: { NodesExhausted: 1, DimensionExhausted: { cpu: 2 } } } },
+      ]);
+      if (path.endsWith("/node/" + node)) return Response.json({ Name: "different-hostname", Meta: { sortie_session_id: session } });
+      throw Error(path);
+    }, { preconnect: fetch.preconnect }));
+    try {
+      expect(await nomad(cfg, job, "status", new Set([session]))).toMatchObject({
+        allocations: [
+          { id: node, node: null, session: null, state: "pending" },
+          { id: allocation, node, session, tasks: [task], reason: "Waiting for image TOKEN=[redacted]" },
+        ],
+        scheduling: { reason: "Waiting for capacity", failures: [{ group: "workers", exhausted: 1, resources: [{ reason: "cpu", count: 2 }] }] },
+      });
+      expect(await nomad(cfg, job, "status", new Set(["20261212-123457"]))).toMatchObject({
+        allocations: [{ session: null }, { session: null }],
+      });
+    } finally { get.mockRestore(); }
+  });
+
+  test("scopes logs to the job and task and caps redacted output", async () => {
+    const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/allocations")) return Response.json(list);
+      expect(url.pathname).toBe("/v1/client/fs/logs/" + allocation);
+      expect(url.searchParams.get("follow")).toBe("false");
+      expect(url.searchParams.get("task")).toBe(task);
+      expect(url.searchParams.get("type")).toBe("stderr");
+      return new Response("TOKEN=hidden\n" + cfg.token + "\n" + "unfinished".repeat(4096));
+    }, { preconnect: fetch.preconnect }));
+    try {
+      expect(nomadLog(new URLSearchParams({ allocation, task, stream: "other" }))).toBeNull();
+      expect(await nomad(cfg, job, { allocation, task: "foreign", stream: "stderr" })).toBeNull();
+      expect(get).toHaveBeenCalledTimes(1);
+      expect(await nomad(cfg, job, { allocation, task, stream: "stderr" }))
+        .toEqual({ text: "TOKEN=[redacted]\n[redacted]\n", truncated: true });
+      expect(get).toHaveBeenCalledTimes(3);
+    } finally { get.mockRestore(); }
+  });
+});
+
+function tlsFixture(dir: string) {
+  const openssl = (args: string[]) => {
+    const result = Bun.spawnSync(["openssl", ...args], { cwd: dir, timeout: 10_000, ...GROUP_SPAWN });
+    if (!result.success) throw Error("Could not generate local Nomad TLS fixture");
+  };
+  openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=test-ca", "-keyout", "ca-key.pem", "-out", "ca.pem"]);
+  for (const [name, usage] of [
+    ["server", "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:server.global.nomad,IP:127.0.0.1"],
+    ["other", "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:server.global.nomad,IP:127.0.0.1"],
+    ["wrong-name", "extendedKeyUsage=serverAuth\nsubjectAltName=DNS:server.global.nomad,IP:127.0.0.2"],
+    ["cli", "extendedKeyUsage=clientAuth"],
+  ] as const) {
+    const key = name + "-key.pem";
+    openssl(["req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=" + name, "-keyout", key, "-out", name + ".csr"]);
+    chmodSync(join(dir, key), 0o600);
+    writeFileSync(join(dir, "extensions"), usage);
+    openssl(["x509", "-req", "-days", "1", "-in", name + ".csr", "-CA", "ca.pem", "-CAkey", "ca-key.pem", "-CAcreateserial", "-extfile", "extensions", "-out", name + ".pem"]);
+  }
+}
+
+test("secure managed catalog requires private local credentials and verifies mutual TLS without following redirects", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "nomad-mtls-"));
+  const tokenFile = join(dir, "acl");
+  const catalog = join(dir, "jobs.json");
+  const token = "aaaabbbb-cccc-dddd-eeee-ffffffffffff";
+  const writeCatalog = (options: Record<string, unknown> = {}) =>
+    writeFileSync(catalog, JSON.stringify({ port: 4646, managed: true, jobs: [job], tlsDir: dir, tokenFile, ...options }));
+  const servers: ReturnType<typeof createServer>[] = [];
+  const requests: { url: string | undefined; token: string | string[] | undefined }[] = [];
+  let redirected = 0;
+  const listener = async (name: string, redirectPort?: number): Promise<number> => {
+    const server = createServer({
+      ca: readFileSync(join(dir, "ca.pem")),
+      cert: readFileSync(join(dir, name + ".pem")),
+      key: readFileSync(join(dir, name + "-key.pem")),
+      requestCert: true,
+      rejectUnauthorized: true,
+    }, (req, res) => {
+      requests.push({ url: req.url, token: req.headers["x-nomad-token"] });
+      if (req.url === "/sink") redirected++;
+      if (req.method === "DELETE") res.writeHead(307, { Location: `https://127.0.0.1:${redirectPort}/sink` });
+      res.end(req.url?.includes("/logs/") ? token + "\n" : JSON.stringify(req.url?.endsWith("/allocations") ? list : { EvalID: allocation }));
+    });
+    servers.push(server);
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", resolve);
+    });
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw Error("No local TLS listener");
+    return addr.port;
+  };
+  try {
+    tlsFixture(dir);
+    writeFileSync(tokenFile, token + "\n", { mode: 0o600 });
+    for (const invalid of [
+      { managed: false }, { tlsDir: undefined }, { tlsDir: "relative" }, { tokenFile: "relative" },
+      { token: "inline" }, { port: 4647 },
+    ]) {
+      writeCatalog(invalid);
+      expect(() => readNomad(catalog)).toThrow();
+    }
+    const linked = join(dir, "linked-token");
+    symlinkSync(tokenFile, linked);
+    writeCatalog({ tokenFile: linked });
+    expect(() => readNomad(catalog)).toThrow();
+    writeCatalog();
+    chmodSync(tokenFile, 0o644);
+    expect(() => readNomad(catalog)).toThrow();
+    chmodSync(tokenFile, 0o600);
+    writeFileSync(tokenFile, token.toUpperCase());
+    expect(() => readNomad(catalog)).toThrow();
+    writeFileSync(tokenFile, token);
+    const pinned = join(dir, "server.pem");
+    const expected = readFileSync(pinned);
+    writeFileSync(pinned, readFileSync(join(dir, "wrong-name.pem")));
+    expect(() => readNomad(catalog)).toThrow();
+    writeFileSync(pinned, expected);
+
+    const unpinned = await listener("other");
+    const sink = await listener("server");
+    const port = await listener("server", sink);
+    const cfg = { ...readNomad(catalog), port };
+    await expect(nomad({ ...cfg, port: unpinned }, job, "run")).rejects.toThrow();
+    await expect(nomad({ ...cfg, tls: { ...cfg.tls, ca: expected } }, job, "run")).rejects.toThrow();
+    const { cert: _, key: _key, ...withoutClient } = cfg.tls!;
+    await expect(nomad({ ...cfg, tls: withoutClient }, job, "run")).rejects.toThrow();
+    expect(requests).toEqual([]);
+    expect(await nomad(cfg, job, "run")).toEqual({ evaluation: allocation });
+    expect(await nomad(cfg, job, { allocation, task, stream: "stdout" })).toEqual({ text: "[redacted]\n", truncated: false });
+    await expect(nomad(cfg, job, "stop")).rejects.toThrow();
+    expect(redirected).toBe(0);
+    expect(requests.map((request) => request.url)).toEqual([
+      "/v1/jobs", "/v1/job/example/allocations", expect.stringContaining("/v1/client/fs/logs/"), "/v1/job/example",
+    ]);
+    expect(requests.every((request) => request.token === token)).toBe(true);
+
+    writeCatalog({ tokenFile: undefined });
+    expect(await nomad({ ...readNomad(catalog), port }, job, "run")).toEqual({ evaluation: allocation });
+    expect(requests.at(-1)?.token).toBeUndefined();
+  } finally {
+    for (const server of servers) {
+      server.closeAllConnections();
+      server.close();
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);

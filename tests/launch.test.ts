@@ -92,12 +92,16 @@ test("termArgv builds server-owned argv for every valid kind, mode ignored excep
   const id = "20261211-122115";
   expect(termArgv("attach", id, null)).toEqual(["attach", id]);
   expect(termArgv("logs", id, null)).toEqual(["logs", id]);
-  expect(termArgv("shell", id, null)).toEqual(["ssh", id]);
+  expect(termArgv("shell", id, null)).toEqual(["ssh", id, "--"]);
+  expect(termArgv("session-shell", id, "arbitrary command")).toEqual([
+    "ssh", id, "--", 'cd "$HOME/.sortie/20261211-122115" && exec "${SHELL:-sh}" -l',
+  ]);
+  expect(termArgv("session-shell", "$(bad)", null)).toBeNull();
   expect(termArgv("dmesg", id, null)).toEqual(["ssh", id, "dmesg --follow"]);
   // A browser-supplied mode narrates nothing for kinds that take none: it must not
   // widen argv (the server builds every element; the browser supplies only kind).
   expect(termArgv("attach", id, "rm -rf /")).toEqual(["attach", id]);
-  expect(termArgv("shell", id, "x;id")).toEqual(["ssh", id]);
+  expect(termArgv("shell", id, "x;id")).toEqual(["ssh", id, "--"]);
   expect(termArgv("dmesg", id, "check")).toEqual(["ssh", id, "dmesg --follow"]);
 });
 

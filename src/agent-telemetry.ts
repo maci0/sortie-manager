@@ -1,0 +1,81 @@
+import { SESSION_ID } from "./session.ts";
+
+const RETENTION_MS = 30 * 60 * 1000;
+const MAX_SPANS = 8192;
+
+type Span = { session: string; trace: string; id: string; parent: string | null; kind: "review" | "agent"; seenAt: number };
+export type AgentTelemetry = { reviews: number | null; microagentRuns: number | null; linkedRuns: number | null };
+
+function field(value: unknown, key: string): unknown {
+  return value !== null && typeof value === "object" && Object.hasOwn(value, key)
+    ? (value as Record<string, unknown>)[key]
+    : undefined;
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function hex(value: unknown, length: number): value is string {
+  return typeof value === "string" && value.length === length && /^[0-9a-f]+$/.test(value) && /[1-9a-f]/.test(value);
+}
+
+function spanKey(session: string, trace: string, id: string): string {
+  return [session, trace, id].join("/");
+}
+
+export class AgentTraces {
+  private readonly spans = new Map<string, Span>();
+
+  ingest(payload: unknown, now: number): boolean {
+    const resources = field(payload, "resourceSpans");
+    if (!Array.isArray(resources)) return false;
+    for (const resource of resources) {
+      const attrs = list(field(field(resource, "resource"), "attributes"));
+      const sessions = attrs.filter((attr) => field(attr, "key") === "sortie.session.id");
+      const session = field(field(sessions[0], "value"), "stringValue");
+      if (sessions.length !== 1 || typeof session !== "string" || !SESSION_ID.test(session)) continue;
+      for (const scope of list(field(resource, "scopeSpans"))) {
+        const source = field(field(scope, "scope"), "name");
+        for (const span of list(field(scope, "spans"))) {
+          const name = field(span, "name");
+          const kind = source === "gauntlet" && typeof name === "string" && name.startsWith("invoke_agent ")
+            ? "review"
+            : source === "microagent" && name === "invoke_agent microagent" ? "agent" : null;
+          const trace = field(span, "traceId");
+          const id = field(span, "spanId");
+          const parent = field(span, "parentSpanId");
+          if (!kind || !hex(trace, 32) || !hex(id, 16)) continue;
+          const key = spanKey(session, trace, id);
+          const previous = this.spans.get(key);
+          if (previous && now - previous.seenAt < RETENTION_MS) continue;
+          this.spans.delete(key);
+          this.spans.set(key, { session, trace, id, parent: hex(parent, 16) ? parent : null, kind, seenAt: now });
+          if (this.spans.size > MAX_SPANS) this.spans.delete(this.spans.keys().next().value!);
+        }
+      }
+    }
+    return true;
+  }
+
+  summary(ids: readonly string[], now: number): Record<string, AgentTelemetry> {
+    const result = Object.fromEntries(ids.map((id) => [id, { reviews: null, microagentRuns: null, linkedRuns: null }])) as Record<string, AgentTelemetry>;
+    for (const [key, span] of this.spans) {
+      if (now - span.seenAt >= RETENTION_MS) {
+        this.spans.delete(key);
+        continue;
+      }
+      const counts = result[span.session];
+      if (!counts) continue;
+      if (span.kind === "review") {
+        counts.reviews = (counts.reviews ?? 0) + 1;
+      } else {
+        counts.microagentRuns = (counts.microagentRuns ?? 0) + 1;
+        const parent = span.parent && this.spans.get(spanKey(span.session, span.trace, span.parent));
+        const linked = parent && parent.kind === "review" && now - parent.seenAt < RETENTION_MS;
+        counts.linkedRuns = (counts.linkedRuns ?? 0) + (linked ? 1 : 0);
+      }
+    }
+    return result;
+  }
+}

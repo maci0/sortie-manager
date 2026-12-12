@@ -15,13 +15,19 @@
  * series surface). `Registry` satisfies `SortieCounter` structurally.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { LogEntry } from "./log-search.ts";
 
 /** The one registry call dependency instrumentation makes: count one finished `sortie -o json` call. */
 export interface SortieCounter {
   sortieEnd(kind: string, outcome: string, seconds: number): void;
 }
 
-const requestContext = new AsyncLocalStorage<{ rid: string; reg: SortieCounter | null }>();
+type CaptureLog = (entry: LogEntry) => void;
+const requestContext = new AsyncLocalStorage<{ rid: string; reg: SortieCounter | null; captureLog?: CaptureLog }>();
+
+export function currentLogCapture(): CaptureLog | undefined {
+  return requestContext.getStore()?.captureLog;
+}
 
 export function runInRequest<T>(rid: string, reg: SortieCounter | null, fn: () => T): T {
   return requestContext.run({ rid, reg }, fn);
@@ -40,8 +46,8 @@ export function currentRegistry(): SortieCounter | null {
  * binds rid + registry for the handler's own async execution and every continuation it spawns
  * (probes, timers, spawned-process callbacks), which is exactly the request's lifetime.
  */
-export function enterRequest(rid: string, reg: SortieCounter | null): void {
-  requestContext.enterWith({ rid, reg });
+export function enterRequest(rid: string, reg: SortieCounter | null, captureLog?: CaptureLog): void {
+  requestContext.enterWith({ rid, reg, ...(captureLog ? { captureLog } : {}) });
 }
 
 // Bound rid as a log field, or nothing outside a request: WS streams and stream callbacks share one shape instead of re-spreading the null check per site. Empty rid (re-entered test lane) counts as unbound.

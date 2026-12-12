@@ -1,0 +1,91 @@
+const timelineMarkup = `<button type="button" id="job-timeline-refresh">Refresh</button>
+<p id="job-timeline-status" class="status-line" role="status"></p>
+<ol id="job-timeline-results"></ol>`;
+
+const logMarkup = `<form id="log-search-form" class="row">
+  <label>Text <input type="search" name="q" maxlength="256"></label>
+  <label>Request ID <input type="text" name="rid" maxlength="64"></label>
+  <label>Level <select name="level"><option value="">All levels</option><option>debug</option><option>info</option><option>warn</option><option>error</option></select></label>
+  <button type="submit">Search</button>
+</form>
+<p id="log-search-status" class="status-line" role="status"></p>
+<ul id="log-search-results"></ul>`;
+
+type Api = <T>(path: string) => Promise<T>;
+type LogEntry = { ts: string; level: string; msg: string; [key: string]: string | number | boolean | null };
+type TimelineEvent = { time: string; action: string; exit_code: number | null };
+
+export function mountOperations(api: Api, selected: () => string | null, localTime: (iso: string) => string): void {
+  const logs = document.querySelector<HTMLDetailsElement>("#log-search")!;
+  const timeline = document.querySelector<HTMLDetailsElement>("#job-timeline")!;
+  logs.insertAdjacentHTML("beforeend", logMarkup);
+  timeline.insertAdjacentHTML("beforeend", timelineMarkup);
+  const form = document.querySelector<HTMLFormElement>("#log-search-form")!;
+  const logStatus = document.getElementById("log-search-status")!;
+  const logResults = document.getElementById("log-search-results")!;
+  const timelineStatus = document.getElementById("job-timeline-status")!;
+  const timelineResults = document.getElementById("job-timeline-results")!;
+  let searchVersion = 0;
+  let timelineVersion = 0;
+
+  async function search(): Promise<void> {
+    const version = ++searchVersion;
+    const params = new URLSearchParams();
+    for (const [field, value] of new FormData(form)) if (typeof value === "string" && value.trim()) params.set(field, value.trim());
+    logResults.replaceChildren();
+    logStatus.textContent = "Searching…";
+    try {
+      const { items } = await api<{ items: LogEntry[] }>("logs?" + params);
+      if (version !== searchVersion) return;
+      logStatus.textContent = items.length ? `${items.length} matching log entries` : "No matching log entries";
+      logResults.replaceChildren(...items.map(({ ts, level, msg, ...fields }) => {
+        const li = document.createElement("li");
+        const title = document.createElement("strong");
+        title.textContent = `${localTime(ts)} · ${level} · ${msg}`;
+        const detail = document.createElement("pre");
+        detail.textContent = JSON.stringify(fields, null, 2);
+        li.className = "card";
+        li.append(title, detail);
+        return li;
+      }));
+    } catch {
+      if (version === searchVersion) logStatus.textContent = "Could not search manager logs";
+    }
+  }
+
+  async function refreshTimeline(): Promise<void> {
+    const id = selected();
+    if (!id) return;
+    const version = ++timelineVersion;
+    const current = () => timeline.open && selected() === id && version === timelineVersion;
+    timelineStatus.textContent = "Loading…";
+    timelineResults.replaceChildren();
+    try {
+      const { items } = await api<{ items: TimelineEvent[] }>(`sessions/${id}/timeline`);
+      if (!current()) return;
+      timelineStatus.textContent = items.length ? "" : "No lifecycle events recorded";
+      timelineResults.replaceChildren(...items.map((event) => {
+        const li = document.createElement("li");
+        li.textContent = `${localTime(event.time)} · ${event.action}${event.exit_code === null ? "" : ` · exit ${event.exit_code}`}`;
+        return li;
+      }));
+    } catch {
+      if (current()) timelineStatus.textContent = "Could not load job timeline";
+    }
+  }
+
+  form.addEventListener("submit", (evt) => {
+    evt.preventDefault();
+    void search();
+  });
+  logs.addEventListener("toggle", () => {
+    if (logs.open) void search();
+  });
+  timeline.addEventListener("toggle", () => {
+    if (timeline.open) void refreshTimeline();
+    else timelineVersion++;
+  });
+  document.getElementById("job-timeline-refresh")!.addEventListener("click", () => void refreshTimeline());
+  if (logs.open) void search();
+  if (timeline.open) void refreshTimeline();
+}

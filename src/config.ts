@@ -1,3 +1,6 @@
+import { MAX_TTL_SECONDS, type LaunchLimits } from "./launch-budget.ts";
+import { historyConfig, type HistoryConfig } from "./history.ts";
+import { readNomad, type Nomad } from "./nomad.ts";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -34,6 +37,8 @@ export function sessionEnv(env: Record<string, string | undefined>): Record<stri
 }
 
 export type Config = {
+  launchLimits?: LaunchLimits;
+  history?: HistoryConfig;
   port: number;
   /** Sortie executable, a PATH name or an absolute path. */
   sortie: string;
@@ -47,6 +52,8 @@ export type Config = {
   tmpName?: () => string;
   /** Custom profile script directory. */
   profilesDir: string;
+  nomad?: Nomad;
+  otlpToken?: string;
   /** Telemetry stall watchdog (ms) for `Collector`: a stream with no parsed sample for this long is killed and retried. Production default derived from intervalS (collector.ts: at least 60 s, two intervals plus 30 s); a test passes a short value to fire the watchdog in real time. */
   stallMs?: number;
   /** Grace (ms) after a keepOnClose terminal socket closes before its still-running local client process is group-killed: a detached launch client exits on its own once provisioned, so a client still alive past the grace is wedged holding its pty and streaming slot. Production default 30 s (server.ts); a test passes a short value to fire it in real time. */
@@ -120,11 +127,10 @@ function ensureUsableDir(name: string, dir: string): void {
   if (!st.isDirectory()) throw new ConfigError(`${name} is not a directory, got ${JSON.stringify(dir)}`);
 }
 
-const KNOWN_KEYS = new Set(["SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
+const KNOWN_KEYS = new Set(["SORTIE_MANAGER_MAX_MACHINES", "SORTIE_MANAGER_MAX_TTL_SECONDS", "SORTIE_MANAGER_HISTORY", "SORTIE_MANAGER_HISTORY_WATCH", "SORTIE_MANAGER_ALERT_ROUTES", "SORTIE_MANAGER_OTLP_TOKEN", "SORTIE_MANAGER_NOMAD", "SORTIE_MANAGER_PORT", "SORTIE_MANAGER_SORTIE", "SORTIE_MANAGER_INTERVAL", "SORTIE_MANAGER_PROFILES_DIR"]);
 
 /**
- * The only configuration source is the environment `main` passes in
- * (`process.env`); there is no config file. Bun auto-loads `.env` files
+ * The environment selects settings and the optional Nomad catalog. Bun auto-loads `.env` files
  * into `process.env` before this runs (real environment wins), so a stray
  * `.env` beside the checkout silently sets these variables: see README.
  */
@@ -177,7 +183,30 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   const profilesDir = profilesDirRaw === undefined ? join(configHome, "sortie-manager", "profiles") : absDir("SORTIE_MANAGER_PROFILES_DIR", env.SORTIE_MANAGER_PROFILES_DIR, join(configHome, "sortie-manager", "profiles"));
   ensureUsableDir("SORTIE_MANAGER_PROFILES_DIR", profilesDir);
+  const path = trimmed(env.SORTIE_MANAGER_NOMAD);
+  let nomad: Nomad | undefined;
+  if (path) {
+    try { nomad = readNomad(path); }
+    catch { throw new ConfigError("SORTIE_MANAGER_NOMAD must point to a valid absolute Nomad catalog file"); }
+  }
+  const otlpToken = trimmed(env.SORTIE_MANAGER_OTLP_TOKEN);
+  if (otlpToken && !/^[A-Za-z0-9_-]{43,128}$/.test(otlpToken)) {
+    throw new ConfigError("SORTIE_MANAGER_OTLP_TOKEN must contain 43 to 128 base64url characters");
+  }
+  let history: HistoryConfig | undefined;
+  try {
+    history = historyConfig(trimmed(env.SORTIE_MANAGER_HISTORY), trimmed(env.SORTIE_MANAGER_HISTORY_WATCH), trimmed(env.SORTIE_MANAGER_ALERT_ROUTES));
+  } catch (error) {
+    if (error instanceof Error) throw new ConfigError(error.message);
+    throw error;
+  }
+  const maxMachines = intIn("SORTIE_MANAGER_MAX_MACHINES", env.SORTIE_MANAGER_MAX_MACHINES, 0, 1, 10_000);
+  const maxTtlSeconds = intIn("SORTIE_MANAGER_MAX_TTL_SECONDS", env.SORTIE_MANAGER_MAX_TTL_SECONDS, 0, 1, MAX_TTL_SECONDS);
   return {
+    ...(maxMachines || maxTtlSeconds ? { launchLimits: { ...(maxMachines ? { maxMachines } : {}), ...(maxTtlSeconds ? { maxTtlSeconds } : {}) } } : {}),
+    ...(history ? { history } : {}),
+    ...(otlpToken ? { otlpToken } : {}),
+    ...(nomad ? { nomad } : {}),
     port: intIn("SORTIE_MANAGER_PORT", env.SORTIE_MANAGER_PORT, DEFAULT_PORT, 1, 65535),
     sortie,
     intervalS: intIn("SORTIE_MANAGER_INTERVAL", env.SORTIE_MANAGER_INTERVAL, DEFAULT_INTERVAL_S, 1, MAX_INTERVAL_S),

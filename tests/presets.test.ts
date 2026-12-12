@@ -38,7 +38,7 @@ test("a wrong shape anywhere reads as no presets", () => {
 });
 
 test("extra stored keys are dropped", () => {
-  const [p] = parsePresets(JSON.stringify([{ name: "a", form: { ...form, count: 9 }, extra: 1 }]));
+  const [p] = parsePresets(JSON.stringify([{ name: "a", form: { ...form, unknown: 9 }, extra: 1 }]));
   expect(p).toEqual({ name: "a", form });
 });
 

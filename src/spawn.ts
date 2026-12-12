@@ -70,7 +70,7 @@ function completePrefixLen(chunk: Uint8Array, take: number): number {
  * exit code (`-1`, or 137 from the kill itself).
  */
 export async function collectOutput(
-  proc: Subprocess<"ignore", "pipe", "pipe">,
+  proc: Pick<Subprocess<"ignore", "pipe", "pipe">, "pid" | "kill" | "stdout" | "stderr" | "exited" | "exitCode">,
   opts: { timeoutMs?: number; maxBytes: number },
 ): Promise<{ out: string; err: string; code: number; timedOut: boolean }> {
   // Each reader owns its kept text, so a grace-expiry settle can return what was

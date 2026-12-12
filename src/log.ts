@@ -10,7 +10,7 @@
  */
 
 import { redact } from "./redact.ts";
-import { currentRequestId } from "./requestctx.ts";
+import { currentLogCapture, currentRequestId } from "./requestctx.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 export type LogField = string | number | boolean | null;
@@ -30,7 +30,9 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
   // Logging never masks the operation it reports: a failing sink (broken pipe, throwing
   // injected sink) must not turn a handled 502/503 into an unhandled throw mid-handler.
   try {
-    sink(JSON.stringify({ ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(redact(v)) : v])) }));
+    const entry = { ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(redact(v)) : v])) };
+    currentLogCapture()?.(entry);
+    sink(JSON.stringify(entry));
   } catch {
     // best effort: the failure path's own answer stands
   }

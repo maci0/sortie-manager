@@ -1,0 +1,168 @@
+type Result = {
+  sessions: { id: string }[];
+  workloads: { name: string }[];
+  points: { id: string; bucket: number; value: number | null }[];
+  events: { at: number; id: string; detail: string }[];
+  start: number;
+  step: number;
+  buckets: number;
+};
+
+const hostMetrics = {
+  cpu: "CPU busy %", memory: "Memory used %", diskRead: "Disk read B/s", diskWrite: "Disk write B/s",
+  networkIn: "Network in B/s", networkOut: "Network out B/s", gpu: "GPU busy %",
+  gpuMemory: "GPU memory used %", gpuTemperature: "Hottest GPU °C",
+};
+const workloadMetrics = { workloadCpu: "Process-group CPU % of one core", workloadMemory: "Process-group RSS % of RAM" };
+const colors = ["#4fd8e8", "#e26ad4", "#5ad98f", "#f0b43c", "#d7e2f0", "#ff6b6b", "#a69aff", "#faaa74"];
+
+function make<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function options(field: HTMLSelectElement, choices: [string, string][], selected: readonly string[]): void {
+  field.replaceChildren(...choices.map(([value, text]) => new Option(text, value, false, selected.includes(value))));
+}
+
+function label(text: string, field: HTMLElement): HTMLLabelElement {
+  const node = make("label", text + " ");
+  node.append(field);
+  return node;
+}
+
+function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: number): void {
+  const width = canvas.clientWidth;
+  if (!width) return;
+  const height = 230;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = "#7d9cc0";
+  ctx.strokeRect(1, 1, width - 2, height - 2);
+  for (const [index, id] of ids.entries()) {
+    ctx.fillStyle = ctx.strokeStyle = colors[index]!;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    let last = -2;
+    for (const point of result.points) {
+      if (point.id !== id || point.value === null) continue;
+      const x = 2 + (width - 4) * point.bucket / Math.max(1, result.buckets - 1);
+      const y = height - 3 - (height - 6) * (point.value / max);
+      ctx.fillRect(x - 1, y - 1, 2, 2);
+      if (point.bucket !== last + 1) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+      last = point.bucket;
+    }
+    ctx.stroke();
+  }
+}
+
+export function mountHistory(api: <T>(path: string) => Promise<T>): () => void {
+  const dialog = make("dialog");
+  const heading = make("h2", "Telemetry history");
+  heading.id = "history-title";
+  dialog.setAttribute("aria-labelledby", heading.id);
+  const form = make("form");
+  form.method = "dialog";
+  const close = make("button", "Close");
+  const sessions = make("select");
+  sessions.multiple = true;
+  sessions.size = 5;
+  const range = make("select");
+  options(range, [["1h", "Last hour"], ["24h", "Last day"], ["7d", "Last seven days"]], ["1h"]);
+  const metric = make("select");
+  options(metric, Object.entries(hostMetrics), ["cpu"]);
+  const workload = make("select");
+  options(workload, [["", "Whole machine"]], [""]);
+  const refresh = make("button", "Refresh");
+  refresh.type = "button";
+  const status = make("p");
+  status.setAttribute("role", "status");
+  const graph = make("canvas");
+  graph.className = "history-graph";
+  graph.setAttribute("aria-hidden", "true");
+  const summary = make("ul");
+  summary.setAttribute("aria-label", "Series summary in selected units");
+  const events = make("ul");
+  form.append(heading, label("Sessions (up to eight)", sessions), label("Range", range), label("Workload", workload),
+    label("Metric", metric), refresh, close, status, graph, summary, make("h3", "Recent alerts"), events);
+  dialog.append(form);
+  document.body.append(dialog);
+
+  let revision = 0;
+  let paint: (() => void) | undefined;
+  const observer = new ResizeObserver(() => paint?.());
+  dialog.addEventListener("close", () => { revision++; observer.disconnect(); });
+
+  async function load(initial = false) {
+    const generation = ++revision;
+    let ids = [...sessions.selectedOptions].map((item) => item.value);
+    if (ids.length > 8) {
+      status.textContent = "Select up to eight sessions.";
+      return;
+    }
+    status.textContent = "Loading history…";
+    const data = () => {
+      const query = new URLSearchParams({ range: range.value, metric: metric.value, alerts: "1" });
+      if (ids.length) query.set("ids", ids.join(","));
+      if (workload.value) query.set("workload", workload.value);
+      return api<Result>("history?" + query);
+    };
+    try {
+      let result = await data();
+      if (generation !== revision) return;
+      if (initial && ids.length === 0 && result.sessions[0]) {
+        ids = [result.sessions[0].id];
+        result = await data();
+        if (generation !== revision) return;
+      }
+      const choices = [...new Set([...ids, ...result.sessions.map(({ id }) => id)])];
+      options(sessions, choices.map((id) => [id, id]), ids);
+      const group = workload.value;
+      const groups = [...new Set([...result.workloads.map(({ name }) => name), ...(group ? [group] : [])])];
+      options(workload, [["", "Whole machine"], ...groups.map((name): [string, string] => [name, name])], [group]);
+      const points = result.points.filter(({ value }) => value !== null);
+      const max = Math.max(1, ...points.map(({ value }) => value ?? 0));
+      const time = (at: number) => new Date(at).toLocaleString();
+      status.textContent = points.length
+        ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0–${max.toPrecision(3)}`
+        : choices.length ? "No readings for the selected sessions, metric and range." : "No sessions have recorded telemetry.";
+      summary.replaceChildren(...ids.map((id, i) => {
+        const values = points.filter((point) => point.id === id).map(({ value }) => value!);
+        const mean = values.reduce((avg, value, index) => avg + (value - avg) / (index + 1), 0);
+        return make("li", values.length ? `Series ${i + 1} · ${id} · average ${mean.toPrecision(3)} · peak ${Math.max(...values).toPrecision(3)}` : `Series ${i + 1} · ${id} · n/a`);
+      }));
+      events.replaceChildren(...result.events.map(({ at, id, detail }) => make("li", `${time(at)} · ${id} · ${detail}`)));
+      if (!result.events.length) events.append(make("li", "No alerts in this selection."));
+      paint = () => draw(graph, result, ids, max);
+      graph.hidden = !points.length;
+      paint();
+      for (const [index, row] of [...summary.children].entries()) {
+        const key = make("span", "■ ");
+        key.style.color = colors[index]!;
+        key.setAttribute("aria-hidden", "true");
+        row.prepend(key);
+      }
+    } catch (error) {
+      if (generation === revision) status.textContent = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  for (const field of [sessions, range, metric]) field.addEventListener("change", () => void load());
+  workload.addEventListener("change", () => {
+    const keys = Object.entries(workload.value ? workloadMetrics : hostMetrics);
+    options(metric, keys, [keys[0]![0]]);
+    void load();
+  });
+  refresh.onclick = () => void load();
+  return () => {
+    dialog.showModal();
+    observer.observe(graph);
+    void load(true);
+  };
+}

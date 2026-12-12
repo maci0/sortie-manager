@@ -65,6 +65,7 @@ export class Collector {
   // Declared here, not as a parameter property: parameter properties are not erasable
   // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.
   private readonly metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void } | undefined;
+  private readonly observe: ((metrics: Metrics | null) => void) | undefined;
   readonly id: string;
 
   constructor(
@@ -72,11 +73,13 @@ export class Collector {
     id: string,
     onRelease?: (c: Collector) => void,
     metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void },
+    observe?: (metrics: Metrics | null) => void,
   ) {
     this.cfg = cfg;
     this.id = id;
     this.onRelease = onRelease ?? null;
     this.metrics = metrics;
+    this.observe = observe;
   }
 
   /** Claim one streaming slot at the first spawn; every exit path releases it once. */
@@ -147,6 +150,7 @@ export class Collector {
       this.info = null;
       this.last = null;
       this.prev = null;
+      this.observe?.(null);
       this.send({ t: "down", message: `cannot run ${this.cfg.sortie} ssh ${this.id}: ${errMessage(e)}`, retryMs: STATS_RETRY_MS });
       if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       else this.dropSlot();
@@ -214,6 +218,7 @@ export class Collector {
             this.failures = 0;
             this.last = toMetrics(sample, this.prev);
             this.prev = sample;
+            this.observe?.(this.last);
             this.send({ t: "m", m: this.last });
           }
         }
@@ -254,6 +259,7 @@ export class Collector {
       // A stall already logged its watchdog `error` line, so its `ended` line is debug; a
       // first plain failure warns, repeats of a flapping stream go debug (counter still moves).
       logLine(stalled || this.failures > 1 ? "debug" : "warn", "telemetry stream ended", { ...ridField(), id: this.id, kind: "telemetry", outcome: stalled ? "error" : this.stopped ? "ended" : "error", exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
+      this.observe?.(null);
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
       if (this.retry) clearTimeout(this.retry);
       if (this.subs.size && !this.stopped) {

@@ -28,44 +28,46 @@ export function detachedArgv(argv: string[]): string[] {
 
 /** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. Rid and registry come from the ALS request context (`enterRequest`), as for every other sortie call. */
 export function launchCopies(cfg: Config, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
+  return bounded(count, COPIES_PARALLEL, (i) => launchCopy(cfg, argv, cwd, i));
+}
+
+export async function launchCopy(cfg: Config, argv: string[], cwd: string, i: number, opts?: { signal: AbortSignal; timeoutMs: number }): Promise<SortieResult> {
   const detached = detachedArgv(argv);
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
-  return bounded(count, COPIES_PARALLEL, async (i) => {
-    const started = now();
-    const rid = currentRequestId();
-    const ridField: Record<string, LogField> = rid !== null ? { rid } : {};
-    try {
-      const r = await sortieJSON(cfg, detached, cwd);
-      if (!r.ok && r.kind !== "usage") {
-        const msg = lastLines(r.message, 1);
-        logLine("warn", "launch copy failed", {
-          ...ridField,
-          copy: i,
-          cmd: detached[0] ?? null,
-          kind: r.kind,
-          exitCode: r.exitCode,
-          durationMs: Math.round(now() - started),
-          error: tailChars(msg, 1000) || null,
-        }, undefined, ts);
-      }
-      // The copy result is displayed remote text like every other line redact cleans
-      // (probes, journal, doctor): a credential sortie printed rides neither to the
-      // browser (the data/message below) nor past the logLine redaction on failure.
-      if (r.ok) return { ...r, data: redactDeep(r.data) };
-      return { ...r, message: redactDeep(r.message) as string };
-    } catch (e) {
-      const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
+  const started = now();
+  const rid = currentRequestId();
+  const ridField: Record<string, LogField> = rid !== null ? { rid } : {};
+  try {
+    const r = await sortieJSON(cfg, detached, cwd, opts && { ...opts, maxBytes: 8192 });
+    if (!r.ok && r.kind !== "usage") {
+      const msg = lastLines(r.message, 1);
       logLine("warn", "launch copy failed", {
         ...ridField,
         copy: i,
         cmd: detached[0] ?? null,
-        kind: "spawn",
-        exitCode: -1,
+        kind: r.kind,
+        exitCode: r.exitCode,
         durationMs: Math.round(now() - started),
-        ...errFields(e),
+        error: tailChars(msg, 1000) || null,
       }, undefined, ts);
-      return { ok: false, kind: "spawn", message, exitCode: -1 } satisfies SortieResult;
     }
-  });
+    // The copy result is displayed remote text like every other line redact cleans
+    // (probes, journal, doctor): a credential sortie printed rides neither to the
+    // browser (the data/message below) nor past the logLine redaction on failure.
+    if (r.ok) return { ...r, data: redactDeep(r.data) };
+    return { ...r, message: redactDeep(r.message) as string };
+  } catch (e) {
+    const message = `cannot run ${cfg.sortie}: ${e instanceof Error ? e.message : String(e)}`;
+    logLine("warn", "launch copy failed", {
+      ...ridField,
+      copy: i,
+      cmd: detached[0] ?? null,
+      kind: "spawn",
+      exitCode: -1,
+      durationMs: Math.round(now() - started),
+      ...errFields(e),
+    }, undefined, ts);
+    return { ok: false, kind: "spawn", message, exitCode: -1 } satisfies SortieResult;
+  }
 }

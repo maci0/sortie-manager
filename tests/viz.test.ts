@@ -83,8 +83,7 @@ test("cockpit corners stay square: meters take no radius, cards stay flat on the
 });
 
 test("scope series use the trace colours, never the state or selection colours", () => {
-  const app = readFileSync("web/app.ts", "utf8");
-  const drawScope = app.slice(app.indexOf("function drawScope"), app.indexOf("const GROUPINGS"));
+  const drawScope = readFileSync("web/telemetry.ts", "utf8");
   expect(drawScope).toContain("COLORS.trace");
   expect(drawScope).toContain("COLORS.trace2");
   expect(drawScope).not.toMatch(/COLORS\.(magenta|amber|red|green)/);
@@ -105,9 +104,9 @@ test("chartScale rejects non-finite and non-positive maxima so a bad max cannot 
   expect(chartScale(-5)).toBe(0);
   expect(chartScale(Number.NaN)).toBe(0);
   expect(chartScale(Number.POSITIVE_INFINITY)).toBe(0);
-  const app = readFileSync("web/app.ts", "utf8");
-  expect(app).toContain("const NET_FLOOR_BPS = 64 * 1024;");
-  expect(app).toContain("const DISK_FLOOR_BPS = 1024 * 1024;");
+  const telemetry = readFileSync("web/telemetry.ts", "utf8");
+  expect(telemetry).toContain("const NET_FLOOR_BPS = 64 * 1024;");
+  expect(telemetry).toContain("const DISK_FLOOR_BPS = 1024 * 1024;");
 });
 
 test("both scope paths guard zero-size hosts, bad maxima and non-finite samples", () => {

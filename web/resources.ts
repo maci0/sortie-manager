@@ -1,0 +1,163 @@
+const markup = `<dialog id="resources" aria-labelledby="resources-title">
+  <h2 id="resources-title">Fleet resources</h2>
+  <div class="row">
+    <label>Sort by <select name="resource-sort">
+      <option value="name">Machine</option><option value="machine">State</option><option value="cpu">CPU</option>
+      <option value="gpu">GPU</option><option value="memory">Memory</option><option value="disk">Root filesystem</option><option value="read">Disk read</option><option value="write">Disk write</option>
+      <option value="receive">Network receive</option><option value="send">Network send</option>
+    </select></label>
+    <label><input type="checkbox" name="resource-ascending" checked> Ascending</label>
+    <button type="button" data-refresh>Refresh samples</button>
+    <form method="dialog"><button>Close</button></form>
+  </div>
+  <p class="status-line" role="status"></p>
+  <table>
+    <thead><tr><th scope="col">Machine</th><th scope="col">Session</th><th scope="col">State</th><th scope="col">CPU</th>
+      <th scope="col">GPU</th><th scope="col">Memory</th><th scope="col">Root filesystem</th><th scope="col">Disk read</th><th scope="col">Disk write</th>
+      <th scope="col">Network receive</th><th scope="col">Network send</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</dialog>`;
+
+type Machine = { id: string; name: string; machine: string };
+type Measure = { cpu: number | null; gpu: number | null; memory: number | null; disk: number | null; read: number | null; write: number | null; receive: number | null; send: number | null };
+export type ResourceRow = Machine & Measure;
+export type ResourceSort = keyof ResourceRow;
+
+const empty: Measure = { cpu: null, gpu: null, memory: null, disk: null, read: null, write: null, receive: null, send: null };
+
+export function resourceSample(value: unknown): Measure {
+  const percent = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
+  if (!value || typeof value !== "object") return empty;
+  const rate = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
+  const m = value as { diskReadBps?: unknown; diskWriteBps?: unknown; netRxBps?: unknown; netTxBps?: unknown; cpuPct?: unknown; gpuPct?: unknown; memUsedKiB?: number; memTotalKiB?: number; fs?: { mount: string; sizeKiB: number; usedKiB: number }[] };
+  const root = Array.isArray(m.fs) ? m.fs.find((f) => f?.mount === "/") : undefined;
+  const disk = root && root.sizeKiB > 0 ? percent(100 * (root.usedKiB / root.sizeKiB)) : null;
+  const memory = typeof m.memUsedKiB === "number" && typeof m.memTotalKiB === "number" && m.memTotalKiB > 0
+    ? percent(100 * (m.memUsedKiB / m.memTotalKiB)) : null;
+  return {
+    cpu: percent(m.cpuPct), gpu: percent(m.gpuPct), memory, disk,
+    read: rate(m.diskReadBps), write: rate(m.diskWriteBps), receive: rate(m.netRxBps), send: rate(m.netTxBps),
+  };
+}
+
+export function sortResources(rows: ResourceRow[], field: ResourceSort, ascending: boolean): ResourceRow[] {
+  const direction = ascending ? 1 : -1;
+  return rows.toSorted((a, b) => {
+    const av = a[field], bv = b[field];
+    if (av === null || bv === null) return Number(av === null) - Number(bv === null) || a.id.localeCompare(b.id);
+    const order = typeof av === "number" && typeof bv === "number" ? av - bv : String(av).localeCompare(String(bv));
+    return order * direction || a.id.localeCompare(b.id);
+  });
+}
+
+function sampleMachine(id: string, timeout: number, signal: AbortSignal): Promise<Measure> {
+  if (signal.aborted) return Promise.resolve(empty);
+  return new Promise((resolve) => {
+    const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}`);
+    let sample = empty;
+    let count = 0;
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      ws.close();
+      resolve(sample);
+    };
+    const timer = setTimeout(finish, timeout);
+    signal.addEventListener("abort", finish, { once: true });
+    ws.addEventListener("close", () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve(sample);
+    }, { once: true });
+    ws.addEventListener("error", finish, { once: true });
+    ws.addEventListener("message", (event) => {
+      try {
+        const frame = JSON.parse(String(event.data)) as { t?: string; m?: unknown } | null;
+        if (frame?.t === "down") finish();
+        if (frame?.t !== "m") return;
+        sample = resourceSample(frame.m);
+        if (++count >= 2 || (sample.cpu !== null && sample.read !== null && sample.write !== null && sample.receive !== null && sample.send !== null)) finish();
+      } catch {
+        // Ignore malformed frames until the bounded sample window closes.
+      }
+    });
+  });
+}
+
+function formatRate(value: number | null): string {
+  if (value === null) return "n/a";
+  const units = ["B/s", "KiB/s", "MiB/s", "GiB/s", "TiB/s"];
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index++;
+  }
+  return `${value.toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+}
+
+export function resourceOverview(fleet: () => Machine[], interval: () => number): () => void {
+  document.body.insertAdjacentHTML("beforeend", markup);
+  const dialog = document.querySelector<HTMLDialogElement>("#resources")!;
+  const table = dialog.querySelector("tbody")!;
+  const sort = dialog.querySelector<HTMLSelectElement>("[name=resource-sort]")!;
+  const ascending = dialog.querySelector<HTMLInputElement>("[name=resource-ascending]")!;
+  const status = dialog.querySelector<HTMLElement>("[role=status]")!;
+  let controller: AbortController | undefined;
+  let rows: ResourceRow[] = [];
+  let frame = 0;
+
+  function render() {
+    table.replaceChildren(...sortResources(rows, sort.value as ResourceSort, ascending.checked).map((row) => {
+      const tr = document.createElement("tr");
+      const label = document.createElement("th");
+      label.scope = "row";
+      label.textContent = row.name;
+      tr.append(label);
+      for (const value of [row.id, row.machine, row.cpu, row.gpu, row.memory, row.disk]) {
+        const cell = tr.insertCell();
+        cell.textContent = typeof value === "number" ? `${value.toFixed(1)}%` : (value ?? "n/a");
+      }
+      for (const rate of [row.read, row.write, row.receive, row.send]) tr.insertCell().textContent = formatRate(rate);
+      return tr;
+    }));
+  }
+
+  async function scan() {
+    controller?.abort();
+    cancelAnimationFrame(frame);
+    frame = 0;
+    const cancel = new AbortController();
+    controller = cancel;
+    rows = fleet().map((i) => ({ ...i, ...empty }));
+    const targets = rows.filter((row) => row.machine === "running");
+    let next = 0, finished = 0;
+    const report = () => { status.textContent = targets.length ? `Resource probes finished: ${finished} of ${targets.length}` : "No running machines to sample"; };
+    report();
+    render();
+    await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
+      while (!cancel.signal.aborted && next < targets.length) {
+        const row = targets[next++]!;
+        const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal).catch(() => empty);
+        if (cancel.signal.aborted) return;
+        Object.assign(row, result);
+        finished++;
+        report();
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; if (!cancel.signal.aborted) render(); });
+      }
+    }));
+  }
+
+  dialog.addEventListener("close", () => {
+    controller?.abort();
+    cancelAnimationFrame(frame);
+    frame = 0;
+  });
+  dialog.querySelector("[data-refresh]")!.addEventListener("click", () => void scan());
+  sort.addEventListener("change", render);
+  ascending.addEventListener("change", render);
+  return () => {
+    dialog.showModal();
+    void scan();
+  };
+}

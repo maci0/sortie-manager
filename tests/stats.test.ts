@@ -476,3 +476,21 @@ test("per-process CPU caps at 100% per reported core, and unkillable starttimes 
     expect(s2.top, start).toEqual([]);
   }
 });
+
+test("GPU utilization is the highest valid reading and is never carried over", () => {
+  const frames = splitFrames(first.replace("@@end", "@@gpu\n 12 \n[N/A]\n48\n101\n-1\n0x60\n@@end")).frames;
+  const measured = parseSample(frames[0]!, null, 4)!;
+  expect(toMetrics(measured, null).gpuPct).toBe(48);
+  const next = (values: string) => parseSample(splitFrames(first.replace("@@end", values + "@@end")).frames[0]!, measured, 4)!;
+  expect(toMetrics(next("@@gpu\n0\n"), measured).gpuPct).toBe(0);
+  expect(toMetrics(next(""), measured).gpuPct).toBeNull();
+  expect(toMetrics(next("@@gpu\n[N/A]\n"), measured).gpuPct).toBeNull();
+});
+
+test("GPU memory sums valid devices and temperature uses the hottest reading", () => {
+  const [frame] = splitFrames(first.replace("@@end", "@@gpu\n9, 100, 200, 57\n40, 200, 600, 79\n[N/A], 900, 400, 999\n@@end")).frames;
+  const sample = parseSample(frame!, null, 4)!;
+  expect(toMetrics(sample, null)).toMatchObject({
+    gpuPct: 40, gpuMemoryUsedMiB: 300, gpuMemoryTotalMiB: 800, gpuTemperatureC: 79,
+  });
+});

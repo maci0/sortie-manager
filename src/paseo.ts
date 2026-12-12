@@ -1,0 +1,128 @@
+import type { Subprocess } from "bun";
+import { SESSION_ID } from "./session.ts";
+import { GROUP_SPAWN, killGroup } from "./spawn.ts";
+
+export function paseoProbe(id: string, agents = false): string {
+  if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  return [
+    'IFS= read -r pid < "$HOME/.sortie/' + id + '/profile.pid" || exit 1',
+    'case "$pid" in ""|*[!0-9]*) exit 1;; esac',
+    'exe=$(readlink "/proc/$pid/exe") || exit 1',
+    'case "$exe" in "$HOME/.sortie/paseo-bun/"*/paseo-bun) ;; *) exit 1;; esac',
+    'build=${exe%/paseo-bun}',
+    'build=${build##*/}',
+    'port=$(tr "\\000" "\\n" < "/proc/$pid/environ" | sed -n "s/^PASEO_LISTEN=127\\.0\\.0\\.1:\\([0-9][0-9]*\\)$/\\1/p")',
+    agents
+      ? 'case "$port" in ""|*[!0-9]*) exit 1;; esac; timeout 5 "$exe" agent ls --host "127.0.0.1:$port" --global --background --json'
+      : 'printf "%s %s\\n" "$build" "$port"',
+  ].join("\n");
+}
+
+export function validPort(port: unknown): port is number {
+  return typeof port === "number" && Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+export function parsePaseoProbe(out: string): { version: string; port: number } | null {
+  const m = /^([0-9]+\.[0-9]+\.[0-9]+-bun\.[0-9]+)-[a-f0-9]{64} ([0-9]{1,5})\n$/.exec(out);
+  const port = Number(m?.[2]);
+  return m && validPort(port) ? { version: m[1]!, port } : null;
+}
+
+type AgentCounts = { total: number; running: number };
+
+export function parsePaseoAgents(out: string): AgentCounts | null {
+  try {
+    const rows: unknown = JSON.parse(out);
+    if (!Array.isArray(rows) || rows.some(row => typeof row?.status !== "string")) return null;
+    return { total: rows.length, running: rows.filter(row => row.status === "running").length };
+  } catch {
+    return null;
+  }
+}
+
+type Tunnel = {
+  proc?: Subprocess<"ignore", "ignore", "pipe">;
+  port: number;
+  ready: boolean;
+  cancel: () => void;
+};
+
+export class PaseoTunnels {
+  private readonly tunnels = new Map<string, Tunnel>();
+  private closed = false;
+
+  private readonly sortie: string;
+  private readonly timeout: number;
+
+  constructor(sortie: string, timeout = 20_000) {
+    this.sortie = sortie;
+    this.timeout = timeout;
+  }
+
+  port(id: string): number | null {
+    const tunnel = this.tunnels.get(id);
+    return tunnel?.ready ? tunnel.port : null;
+  }
+
+  async start(id: string, local: number, remote: () => Promise<number | null>): Promise<boolean> {
+    if (this.closed || this.tunnels.size >= 16 || this.tunnels.has(id) ||
+      !SESSION_ID.test(id) || !validPort(local)) return false;
+
+    const ready = Promise.withResolvers<boolean>();
+    const tunnel: Tunnel = { port: local, ready: false, cancel: () => ready.resolve(false) };
+    this.tunnels.set(id, tunnel);
+    const timer = setTimeout(() => this.stop(id), this.timeout);
+    void (async () => {
+      try {
+        const port = await remote();
+        if (this.tunnels.get(id) !== tunnel) return;
+        if (!validPort(port)) { this.stop(id); return; }
+        const proc = Bun.spawn([this.sortie, "port", id, local + ":" + port], {
+          stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN,
+        });
+        tunnel.proc = proc;
+        void proc.exited.then(() => {
+          if (this.tunnels.get(id) === tunnel) this.stop(id);
+        });
+
+        // Drain CLI diagnostics without buffering them after the startup line.
+        const expected = "==> 127.0.0.1:" + local + " -> 127.0.0.1:" + port + " on " + id;
+        let line = "";
+        const decoder = new TextDecoder();
+        await proc.stderr.pipeTo(new WritableStream<Uint8Array>({
+          write: (chunk) => {
+            if (tunnel.ready || this.tunnels.get(id) !== tunnel) return;
+            const end = chunk.indexOf(10);
+            line += decoder.decode(chunk.subarray(0, end === -1 ? 256 : Math.min(end, 256)));
+            if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
+              this.stop(id);
+            } else if (end !== -1) {
+              tunnel.ready = true;
+              ready.resolve(true);
+            }
+          },
+        }));
+      } catch {
+        if (this.tunnels.get(id) === tunnel) this.stop(id);
+      }
+    })();
+    try {
+      return await ready.promise;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  stop(id: string): void {
+    const tunnel = this.tunnels.get(id);
+    if (!tunnel) return;
+    this.tunnels.delete(id);
+    tunnel.cancel();
+    if (tunnel.proc && tunnel.proc.exitCode === null) killGroup(tunnel.proc);
+  }
+
+  stopAll(): void {
+    this.closed = true;
+    for (const id of this.tunnels.keys()) this.stop(id);
+  }
+}

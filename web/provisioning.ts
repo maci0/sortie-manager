@@ -1,0 +1,99 @@
+const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
+  <h2 id="provisioning-title">Provisioning queue</h2>
+  <p class="hint">Cancellation removes queued copies. Any copy already running can still provision a machine.</p>
+  <p class="status-line" role="status"></p>
+  <form method="dialog"><button>Close</button></form>
+  <ol></ol>
+</dialog>`;
+
+type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; message?: string; session?: string };
+type Job = { id: string; copies: Copy[] };
+type API = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+export function provisioningPanel(api: API, changed: () => void): () => void {
+  document.body.insertAdjacentHTML("beforeend", markup);
+  const dialog = document.querySelector<HTMLDialogElement>("#provisioning")!;
+  const list = dialog.querySelector("ol")!;
+  const status = dialog.querySelector<HTMLElement>("[role=status]")!;
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let pending = false;
+  let rendered = "";
+  let started: number | null = null;
+
+  async function refresh() {
+    if (pending) return;
+    pending = true;
+    try {
+      const { jobs } = await api<{ jobs: Job[] }>("provisioning");
+      if (!dialog.open) return;
+      const count = jobs.reduce((total, job) => total + job.copies.filter((c) => c.state === "started").length, 0);
+      if (count !== started) {
+        started = count;
+        changed();
+      }
+      const snapshot = JSON.stringify(jobs);
+      status.textContent = jobs.length ? "" : "No provisioning jobs.";
+      if (snapshot === rendered) return;
+      rendered = snapshot;
+      const focused = (document.activeElement as HTMLElement | null)?.dataset.cancel;
+      list.replaceChildren(...jobs.map((job) => {
+        const li = document.createElement("li");
+        const counts = (state: Copy["state"]) => job.copies.filter((copy) => copy.state === state).length;
+        const queued = counts("queued");
+        const running = counts("running");
+        const progress = document.createElement("progress");
+        progress.max = job.copies.length;
+        progress.value = progress.max - queued - running;
+        progress.setAttribute("aria-label", "Provisioning copies finished");
+        const description = document.createElement("p");
+        description.textContent = `${queued} queued, ${running} running, ${counts("started")} started, ${counts("failed")} failed, ${counts("cancelled")} cancelled`;
+        li.append(progress, description);
+        const outcomes = job.copies.flatMap((copy, index) => copy.message || copy.session ? [`Copy ${index + 1}: ${copy.message ?? copy.session}`] : []);
+        if (outcomes.length) {
+          const details = document.createElement("ul");
+          for (const outcome of outcomes) {
+            const row = document.createElement("li");
+            row.textContent = outcome;
+            details.append(row);
+          }
+          li.append(details);
+        }
+        if (queued) {
+          const cancel = document.createElement("button");
+          cancel.type = "button";
+          cancel.dataset.cancel = job.id;
+          cancel.textContent = "Cancel queued copies";
+          li.append(cancel);
+        }
+        return li;
+      }));
+      if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? dialog.querySelector("form button"))?.focus();
+    } catch (error) {
+      if (dialog.open) status.textContent = String(error);
+    } finally {
+      pending = false;
+    }
+  }
+
+  list.addEventListener("click", async (event) => {
+    const button = event.target;
+    if (!(button instanceof HTMLButtonElement) || !button.dataset.cancel) return;
+    button.disabled = true;
+    try {
+      await api(`provisioning/${encodeURIComponent(button.dataset.cancel)}`, { method: "DELETE" });
+      await refresh();
+    } catch (error) {
+      status.textContent = String(error);
+      button.disabled = false;
+    }
+  });
+  dialog.addEventListener("close", () => {
+    clearInterval(timer);
+    timer = undefined;
+  });
+  return () => {
+    if (!dialog.open) dialog.showModal();
+    if (timer === undefined) timer = setInterval(() => void refresh(), 1_000);
+    void refresh();
+  };
+}

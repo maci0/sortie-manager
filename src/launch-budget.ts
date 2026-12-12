@@ -1,0 +1,38 @@
+export type LaunchLimits = { maxMachines?: number; maxTtlSeconds?: number };
+export const MAX_TTL_SECONDS: number = 30 * 24 * 60 * 60;
+
+type Admission = { release: () => void } | { status: 429 | 503; message: string };
+
+export class LocalLaunchBudget {
+  private reserved = 0;
+  private waiting = 0;
+  private tail = Promise.resolve();
+
+  async reserve(count: number, max: number, localCount: () => Promise<number | null>): Promise<Admission> {
+    const full = { status: 429, message: `Local machine budget is ${max} saved sessions including pending launches` } as const;
+    if (count > max) return full;
+    if (this.waiting >= 16) return { status: 429, message: "Machine budget checks are busy. Try again shortly." };
+    this.waiting++;
+    const previous = this.tail;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.tail = promise;
+    await previous;
+    try {
+      // A launch that settles while info is running may be absent from its snapshot.
+      const reserved = this.reserved;
+      const current = await localCount().catch(() => null);
+      if (current === null) return { status: 503, message: "Cannot read the local sortie session count. Launch blocked by the machine budget." };
+      if (current + reserved + count > max) return full;
+      this.reserved += count;
+      let released = false;
+      return { release: () => {
+        if (released) return;
+        released = true;
+        this.reserved -= count;
+      } };
+    } finally {
+      this.waiting--;
+      resolve();
+    }
+  }
+}

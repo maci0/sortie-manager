@@ -1,0 +1,88 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig } from "../src/config.ts";
+import { launchArgv } from "../src/launch.ts";
+import { LocalLaunchBudget } from "../src/launch-budget.ts";
+import { parseSchema, type Schema } from "../src/sortie.ts";
+import { startServer } from "../src/server.ts";
+
+const schema: Schema = { version: "test", launch: "run", workloadTTL: true, profiles: ["shell", "bench"], backends: ["ssh"] };
+const spec = { dir: import.meta.dir, profile: "bench" };
+
+test("budget settings are opt-in and bounded integers", () => {
+  expect(loadConfig({}).launchLimits).toBeUndefined();
+  expect(loadConfig({ SORTIE_MANAGER_MAX_MACHINES: "2", SORTIE_MANAGER_MAX_TTL_SECONDS: "120" }).launchLimits)
+    .toEqual({ maxMachines: 2, maxTtlSeconds: 120 });
+  expect(() => loadConfig({ SORTIE_MANAGER_MAX_MACHINES: "0" })).toThrow("SORTIE_MANAGER_MAX_MACHINES");
+  expect(() => loadConfig({ SORTIE_MANAGER_MAX_TTL_SECONDS: "1h" })).toThrow("SORTIE_MANAGER_MAX_TTL_SECONDS");
+});
+
+test("TTL requires schema support and a detached runnable profile with safe cleanup", () => {
+  const raw = { version: "test", commands: [
+    { name: "run", args: [{ name: "--backend", enum: ["ssh"] }, { name: "--ttl" }] },
+    { name: "doctor", args: [{ name: "--profile", enum: ["bench"] }] },
+  ] };
+  expect(parseSchema(raw).workloadTTL).toBe(true);
+  expect(launchArgv(spec, schema).argv).toEqual(["run", "bench"]);
+  expect(launchArgv(spec, schema, { ttlLimit: 120 }).argv).toEqual(["run", "--ttl=120s", "bench"]);
+  expect(launchArgv({ ...spec, ttlSeconds: 30 }, schema, { ttlLimit: 120 }).argv).toEqual(["run", "--ttl=30s", "bench"]);
+  expect(() => launchArgv({ ...spec, ttlSeconds: 121 }, schema, { ttlLimit: 120 })).toThrow("1 to 120");
+  expect(() => launchArgv({ ...spec, ttlSeconds: null }, schema, { ttlLimit: 120 })).toThrow("integer");
+  expect(() => launchArgv({ ...spec, keep: true }, schema, { ttlLimit: 120 })).toThrow("keeping");
+  expect(() => launchArgv({ ...spec, profile: "shell" }, schema, { ttlLimit: 120 })).toThrow("shell");
+  expect(() => launchArgv(spec, { ...schema, launch: "up", workloadTTL: false }, { ttlLimit: 120 })).toThrow("run --ttl");
+  expect(() => launchArgv(spec, schema, { ttlLimit: 120, terminal: true })).toThrow("detached");
+});
+
+test("machine admission serializes counts, holds reservations and fails closed", async () => {
+  const budget = new LocalLaunchBudget();
+  const gate = Promise.withResolvers<number>();
+  const first = budget.reserve(1, 2, () => gate.promise);
+  const second = budget.reserve(1, 2, async () => 1);
+  gate.resolve(1);
+  const one = await first;
+  expect("release" in one).toBe(true);
+  expect(await second).toMatchObject({ status: 429 });
+  if ("release" in one) one.release();
+  expect(await budget.reserve(1, 2, async () => null)).toMatchObject({ status: 503 });
+  expect(await budget.reserve(1, 2, async () => 1)).toHaveProperty("release");
+});
+
+test("REST tags launches with TTL and enforces one machine budget across both launch routes", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-budget-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/bin/sh
+if [ "$3" = info ]; then
+  printf '%s\\n' '{"sessions":1}'
+  exit
+fi
+for arg do
+  case "$arg" in --ttl=*) printf '%s\\n' "$arg" >> "${dir}/ttl";; esac
+done
+exec sleep 30
+`, { mode: 0o700 });
+  const cfg = { ...loadConfig({}), launchLimits: { maxMachines: 2, maxTtlSeconds: 120 }, port: 0, sortie, profilesDir: dir };
+  const server = startServer(cfg, schema, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const headers = { origin: base, cookie: "sortie_manager=test-token" };
+  const post = (path: string, key: string, extra: object = {}) => fetch(`${base}/api/${path}`, {
+    method: "POST", headers: { ...headers, "idempotency-key": key },
+    body: JSON.stringify({ count: 1, spec: { ...spec, dir, ...extra } }),
+  });
+  try {
+    expect(await (await fetch(base + "/api/meta", { headers })).json()).toMatchObject({ workloadTTL: true, launchLimits: cfg.launchLimits });
+    expect((await post("launch", "bad-ttl-value", { ttlSeconds: 121 })).status).toBe(400);
+    expect((await fetch(base + "/ws/launch?spec=" + encodeURIComponent(JSON.stringify({ ...spec, dir })), { headers })).status).toBe(400);
+    const first = await post("provisioning", "accepted-job", { ttlSeconds: 60 });
+    expect(first.status).toBe(202);
+    const job = await first.json();
+    expect(await (await post("provisioning", "accepted-job", { ttlSeconds: 60 })).json()).toEqual(job);
+    expect((await post("launch", "over-budget")).status).toBe(429);
+    expect(await Bun.file(join(dir, "ttl")).text()).toBe("--ttl=60s\n");
+  } finally {
+    server.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

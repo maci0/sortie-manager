@@ -1,0 +1,59 @@
+const markup = `<div class="row">
+  <label>Local Paseo port <input id="paseo-port" type="number" min="1" max="65535" step="1" value="6767" required></label>
+  <button type="button" id="paseo-connect">Start Paseo forward</button>
+  <button type="button" id="paseo-disconnect" disabled>Stop Paseo forward</button>
+</div>
+<p id="paseo-status" class="status-line" role="status"></p>`;
+
+type API = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+export function mountPaseo(
+  api: API,
+  current: () => { id: string; profile: string; machine: string } | undefined,
+  invalidateProbe: () => void,
+  setStatus: (id: string, message: string, tone?: "bad") => void,
+  errMessage: (error: unknown) => string,
+): { connection: (port: number | null) => void; pending: (id: string) => boolean } {
+  const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+  $("paseo-controls").insertAdjacentHTML("beforeend", markup);
+  const paseoPending = new Set<string>();
+
+  function connection(port: number | null, message = "") {
+    const item = current();
+    const busy = !!item && paseoPending.has(item.id);
+    const canStart = !busy && port === null && current()?.machine === "running";
+    $<HTMLInputElement>("paseo-port").disabled = !canStart;
+    $<HTMLButtonElement>("paseo-connect").disabled = !canStart;
+    $<HTMLButtonElement>("paseo-disconnect").disabled = busy || port === null;
+    setStatus("paseo-status", message || (port === null ? "" : `Paseo on this host: 127.0.0.1:${port}`));
+  }
+
+  async function changePaseoForward(start: boolean) {
+    const i = current();
+    if (!i || i.profile !== "paseo" || (start && i.machine !== "running") || paseoPending.has(i.id)) return;
+    const input = $<HTMLInputElement>("paseo-port");
+    if (start && !input.reportValidity()) return;
+    paseoPending.add(i.id);
+    invalidateProbe();
+    connection(null, start ? "Starting Paseo forward…" : "Stopping Paseo forward…");
+    try {
+      const result = await api<{ localPort: number | null }>(`sessions/${i.id}/paseo`, start
+        ? { method: "POST", body: JSON.stringify({ localPort: input.valueAsNumber }) }
+        : { method: "DELETE" });
+      paseoPending.delete(i.id);
+      if (current()?.id === i.id) connection(result.localPort);
+    } catch (e) {
+      paseoPending.delete(i.id);
+      if (current()?.id === i.id) {
+        const { localPort } = await api<{ localPort: number | null }>(`sessions/${i.id}/paseo`).catch(() => ({ localPort: null }));
+        if (current()?.id === i.id && !paseoPending.has(i.id)) {
+          connection(localPort);
+          setStatus("paseo-status", errMessage(e), "bad");
+        }
+      }
+    }
+  }
+  $("paseo-connect").addEventListener("click", () => void changePaseoForward(true));
+  $("paseo-disconnect").addEventListener("click", () => void changePaseoForward(false));
+  return { connection, pending: (id) => paseoPending.has(id) };
+}

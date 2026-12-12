@@ -54,6 +54,7 @@ export function collectorScript(intervalS: number): string {
   return [
     // Only files this kernel has: awk stops at an unreadable operand.
     `echo @@info; set --; for f in ${INFO_FILES.join(" ")}; do [ -r $f ] && set -- "$@" $f; done; awk '${INFO_FILTER}' "$@" 2>/dev/null; echo @@end;`,
+    'gpu=0; if command -v timeout >/dev/null 2>&1 && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
     `set --; for f in ${PROC_FILES.join(" ")}; do [ -r $f ] && set -- "$@" $f; done;`,
     "n=0; while :; do",
     // One awk per sample reads all selected /proc files and emits only lines parseSample uses.
@@ -65,6 +66,7 @@ export function collectorScript(intervalS: number): string {
     `if [ $n -lt 2 ] || [ $((n % ${SLOW_EVERY})) -eq 0 ]; then echo @@df; df -kPT 2>/dev/null || df -kP 2>/dev/null || df -k 2>/dev/null;`,
     // cat, not awk, opens the stat files: a process that exited after the glob must not end the read.
     `echo @@pids; cat /proc/[0-9]*/stat 2>/dev/null | awk '${PID_FILTER}'; fi;`,
+    'if [ "$gpu" -eq 1 ]; then if gpu_sample=$(timeout -s KILL 1 nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>/dev/null); then printf "@@gpu\\n%s\\n" "$gpu_sample"; fi; fi;',
     `n=$((n + 1)); echo @@end; sleep ${intervalS}; done`,
   ].join(" ");
 }
@@ -110,6 +112,10 @@ export type Sample = {
   procsRunning: number | null;
   procsTotal: number | null;
   cpu: CpuTimes | null;
+  gpuPct: number | null;
+  gpuMemoryUsedMiB: number | null;
+  gpuMemoryTotalMiB: number | null;
+  gpuTemperatureC: number | null;
   /** Indexed by core number; a malformed core line holds its slot as null so later cores keep their index. */
   cores: (CpuTimes | null)[];
   /** Null when the ctxt read was malformed (negative, fractional or non-numeric): the rate is missing, never fabricated from 0. */
@@ -240,6 +246,10 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     procsRunning: Number.isSafeInteger(runningN) && runningN >= 0 ? runningN : null,
     procsTotal: Number.isSafeInteger(totalN) && totalN >= 0 ? totalN : null,
     cpu: null,
+    gpuPct: null,
+    gpuMemoryUsedMiB: null,
+    gpuMemoryTotalMiB: null,
+    gpuTemperatureC: null,
     cores: [],
     ctxt: null,
     mem: Object.create(null),
@@ -257,6 +267,15 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     procs: prev?.procs ?? null,
     top: prev?.top ?? [],
   };
+  for (const line of s.get("gpu") ?? []) {
+    const [pct, used, total, temp] = line.split(",").map((v) => numField(v.trim(), NaN));
+    if (pct !== undefined && pct >= 0 && pct <= 100) sample.gpuPct = Math.max(pct, sample.gpuPct ?? 0);
+    if (temp !== undefined && temp >= 0 && temp <= 150) sample.gpuTemperatureC = Math.max(temp, sample.gpuTemperatureC ?? 0);
+    if (used !== undefined && total !== undefined && used >= 0 && used <= total && total > 0 && total <= 1_000_000) {
+      sample.gpuMemoryUsedMiB = (sample.gpuMemoryUsedMiB ?? 0) + used;
+      sample.gpuMemoryTotalMiB = (sample.gpuMemoryTotalMiB ?? 0) + total;
+    }
+  }
   const oom = s.get("vmstat")?.find((l) => l.startsWith("oom_kill "));
   if (oom) {
     const v = numField(oom.split(" ")[1], NaN);
@@ -453,6 +472,10 @@ export type Metrics = {
   procsRunning: number | null;
   procsTotal: number | null;
   cpuPct: number | null;
+  gpuPct: number | null;
+  gpuMemoryUsedMiB: number | null;
+  gpuMemoryTotalMiB: number | null;
+  gpuTemperatureC: number | null;
   iowaitPct: number | null;
   stealPct: number | null;
   corePct: (number | null)[];
@@ -529,6 +552,10 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     procsRunning: cur.procsRunning,
     procsTotal: cur.procsTotal,
     cpuPct: d ? pct(d.busy, d.total) : null,
+    gpuPct: cur.gpuPct,
+    gpuMemoryUsedMiB: cur.gpuMemoryUsedMiB,
+    gpuMemoryTotalMiB: cur.gpuMemoryTotalMiB,
+    gpuTemperatureC: cur.gpuTemperatureC,
     iowaitPct: d ? pct(d.iowait, d.total) : null,
     stealPct: d ? pct(d.steal, d.total) : null,
     corePct: cur.cores.map((c, i) => {

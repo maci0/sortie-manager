@@ -1,3 +1,5 @@
+import { MAX_TTL_SECONDS } from "./launch-budget.ts";
+import { SESSION_ID } from "./session.ts";
 /**
  * Validate every untrusted form field for the command in `Schema.launch` (`sortie run` from
  * 0.17, otherwise `sortie up`). Pass each as one argv element without a shell to prevent extra flags.
@@ -97,10 +99,26 @@ function list(name: string, v: unknown, re?: RegExp): string[] {
   });
 }
 
+function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: number | undefined, terminal: boolean): number | undefined {
+  const requested = spec.ttlSeconds;
+  const seconds = requested === undefined ? limit : requested;
+  if (seconds === undefined) return undefined;
+  const maximum = limit ?? MAX_TTL_SECONDS;
+  if (typeof seconds !== "number" || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > maximum) {
+    throw new LaunchError(`ttlSeconds must be an integer from 1 to ${maximum}`);
+  }
+  if (terminal) throw new LaunchError("Workload TTL requires a detached submission through the provisioning queue");
+  if (schema.launch !== "run" || !schema.workloadTTL) throw new LaunchError("Workload TTL requires a Unix sortie build advertising run --ttl");
+  if (spec.profile === "shell") throw new LaunchError("Workload TTL requires a runnable profile; shell has no workload");
+  if (spec.keep === true) throw new LaunchError("Workload TTL cannot be combined with keeping the machine");
+  return seconds;
+}
+
 /** Returns argv after `sortie` and its working directory. */
-export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd: string } {
+export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: number | undefined; terminal?: boolean }): { argv: string[]; cwd: string } {
   if (typeof raw !== "object" || raw === null) throw new LaunchError("launch request must be a JSON object");
   const r = raw as Record<string, unknown>;
+  const ttlSeconds = workloadTTL(r, schema, opts?.ttlLimit, opts?.terminal === true);
   const cwd = existing("dir", text("dir", r.dir), "dir");
   if (!cwd) throw new LaunchError("dir is required: the local checkout to launch from");
   const argv: string[] = [];
@@ -150,6 +168,7 @@ export function launchArgv(raw: unknown, schema: Schema): { argv: string[]; cwd:
   const message = text("message", r.message);
   if (message !== undefined) argv.push(`--message=${message}`);
   if (r.keep === true) argv.push("--keep");
+  if (ttlSeconds !== undefined) argv.push(`--ttl=${ttlSeconds}s`);
   // No detach here: every caller launches detached already (`/ws/launch` and the copies runner
   // insert --detach after the command), so a spec flag would only duplicate it.
   const args = list("args", r.args);
@@ -172,7 +191,9 @@ export function termArgv(kind: string, id: string, mode: string | null): string[
     case "logs":
       return ["logs", id];
     case "shell":
-      return ["ssh", id];
+      return SESSION_ID.test(id) ? ["ssh", id, "--"] : null;
+    case "session-shell":
+      return SESSION_ID.test(id) ? ["ssh", id, "--", 'cd "$HOME/.sortie/' + id + '" && exec "${SHELL:-sh}" -l'] : null;
     case "components":
       // Only check and update exist (the HTTP twin at `POST .../components` refuses the rest):
       // any other mode would silently run an update.

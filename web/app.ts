@@ -3,10 +3,12 @@ import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
 import { breakdown, head, type Breakdown } from "./dashboard.ts";
 import type { Dock } from "./term.ts";
-import { Activity, troubles } from "./alerts.ts";
-import { COLORS, HISTORY, autoscale, lampOf, layout, pickMachine, stepMachine, type Chart, type Graph, type Lamp, type ScopeView, type Series, type TopologyView } from "./viz/model.ts";
+import { Activity } from "./alerts.ts";
+import { gpuReadout, mountTelemetry, TelemetryHistory, type TelemetrySample } from "./telemetry.ts";
+import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type ScopeView, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
-import { deletePreset, parsePresets, PRESET_TEXT_FIELDS, presetName, savePreset, type PresetForm } from "./presets.ts";
+import type { PresetForm } from "./presets.ts";
+import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats, RunStats } from "./gauntlet.ts";
 import { parseInstantMs, ServerClock } from "./time.ts";
 
@@ -14,8 +16,6 @@ const FLEET_POLL_MS = 15_000;
 const PROBE_POLL_MS = 30_000;
 /** Faster polls reread the server's 45 s journal cache. */
 const GAUNTLET_POLL_MS = 60_000;
-const NET_FLOOR_BPS = 64 * 1024;
-const DISK_FLOOR_BPS = 1024 * 1024;
 const MODE_KEY = "sortie-manager.graphics";
 const GROUP_KEY = "sortie-manager.group";
 const SORT_KEY = "sortie-manager.sort";
@@ -31,6 +31,8 @@ const PICK_HINT = "Pick a machine in the fleet or on the map for its detail, or 
 const DASH_ROWS = 6;
 
 type Item = {
+  name?: string | null;
+  labels?: string[];
   id: string;
   backend: string;
   machine: string;
@@ -46,31 +48,22 @@ type Item = {
   host?: string | null;
 };
 type Status = { run: string | null; machine: string; machine_error: string | null };
-type Meta = { version: string; profiles: string[]; backends: string[]; intervalS: number; profilesDir: string };
+type Meta = { workloadTTL?: boolean; launchLimits?: { maxMachines?: number; maxTtlSeconds?: number }; metricHistory?: boolean; nomadJobs?: string[]; version: string; profiles: string[]; backends: string[]; intervalS: number; profilesDir: string };
 type Custom = { name: string; path: string; script: string };
 type Card =
   | { kind: "kv"; title: string; rows: [string, string][] }
   | { kind: "lines"; title: string; lines: string[] }
   | { kind: "progress"; title: string; done: number; total: number; label: string };
-type Metrics = {
-  uptimeS: number;
+type Metrics = TelemetrySample & {
   load: [number, number, number];
   procsRunning: number | null;
   procsTotal: number | null;
-  cpuPct: number | null;
-  iowaitPct: number | null;
   stealPct: number | null;
   corePct: (number | null)[];
   ctxtPerS: number | null;
-  memTotalKiB: number | null;
-  memUsedKiB: number | null;
   memCachedKiB: number | null;
   swapUsedKiB: number | null;
-  netRxBps: number | null;
-  netTxBps: number | null;
   ifaces: { name: string; rxBps: number | null; txBps: number | null }[];
-  diskReadBps: number | null;
-  diskWriteBps: number | null;
   diskBusyPct: number | null;
   netBadPerS: number | null;
   oomKills: number | null;
@@ -311,32 +304,13 @@ let selected: string | null = null;
 let lastStatus: Status | undefined;
 let statsWS: WebSocket | null = null;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
-let netPeak = NET_FLOOR_BPS;
+const telemetry = new TelemetryHistory();
+const telemetryView = mountTelemetry($("scope"));
 /** Last gauntlet journal answer per running gauntlet machine. */
 /** `live`: tokens per second from gauntlet's Prometheus counter, null until two scrapes a minute apart (or a gauntlet without the endpoint). */
 type Run = RunStats & { live: number | null };
 let runs: Record<string, Run | { error: string }> = {};
-const hist = {
-  cpu: [] as (number | null)[],
-  iowait: [] as (number | null)[],
-  mem: [] as (number | null)[],
-  rx: [] as (number | null)[],
-  tx: [] as (number | null)[],
-  rd: [] as (number | null)[],
-  wr: [] as (number | null)[],
-};
-/** A fresh stream is padded only to this many samples, so its first minute fills the chart instead of a sliver at the right edge. */
-const SCOPE_MIN_SAMPLES = 30;
-const pad = (a: (number | null)[]) => [...Array<null>(Math.max(0, SCOPE_MIN_SAMPLES - a.length)).fill(null), ...a.slice(-HISTORY)];
-function push(a: (number | null)[], v: number | null) {
-  a.push(v);
-  if (a.length > HISTORY) a.shift();
-}
-function resetHistory() {
-  for (const a of Object.values(hist)) a.length = 0;
-  netPeak = NET_FLOOR_BPS;
-}
-
+let agentTraces: Record<string, AgentTelemetry> = {};
 let topo: TopologyView | null = null;
 let scope: ScopeView | null = null;
 const mode = () => (storeGet(MODE_KEY) === "potato" ? "potato" : "auto");
@@ -460,8 +434,6 @@ function layoutOf(g: Graph, w: number, h: number): ReturnType<typeof layout> {
 }
 
 function drawTopology() {
-  const last = hist.rx.at(-1) ?? null;
-  const lastTx = hist.tx.at(-1) ?? null;
   const g: Graph = {
     machines: visibleItems().map((i) => {
       const rate = tokRate(i.id);
@@ -474,7 +446,7 @@ function drawTopology() {
       };
     }),
     selected,
-    activity: last === null || lastTx === null ? null : Math.min(1, Math.max(0, (last + lastTx) / netPeak)),
+    activity: selected ? telemetry.networkActivity() : null,
   };
   lastGraph = g;
   // Hand the renderer the layout for this graph at the topology host size it measures, so
@@ -515,15 +487,12 @@ let hoverFrame: number | null = null;
 let hoverPos = { clientX: 0, clientY: 0 };
 
 function drawScope() {
-  const s = (label: string, color: string, values: (number | null)[]): Series => ({ label, color, values: pad(values) });
-  const net = [s("in", COLORS.trace, hist.rx), s("out", COLORS.trace2, hist.tx)];
-  const disk = [s("read", COLORS.trace, hist.rd), s("write", COLORS.trace2, hist.wr)];
-  const charts: Chart[] = [
-    { key: "cpu", max: 100, series: [s("busy", COLORS.trace, hist.cpu), s("iowait", COLORS.trace2, hist.iowait)] },
-    { key: "mem", max: 100, series: [s("used", COLORS.trace, hist.mem)] },
-    { key: "net", max: autoscale(net, NET_FLOOR_BPS), series: net },
-    { key: "disk", max: autoscale(disk, DISK_FLOOR_BPS), series: disk },
-  ];
+  const charts = telemetry.charts();
+  const { seconds, samples, means } = telemetry.summary();
+  const elapsed = seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds);
+  telemetryView.history.textContent = samples
+    ? `Average over ${elapsed} (${samples} samples) · CPU ${pct(means.cpu)} · Memory ${pct(means.mem)} · GPU ${pct(means.gpu)} · Network in ${bytes(means.rx, "/s")}, out ${bytes(means.tx, "/s")} · Disk read ${bytes(means.rd, "/s")}, write ${bytes(means.wr, "/s")}`
+    : "";
   scope?.render(charts, charts.map((c) => document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`)!));
 }
 
@@ -543,7 +512,7 @@ const checked = new Set<string>();
 let activity: Activity;
 
 // Trailing slashes name no segment: "org/repo/" shows "repo", never the empty pop "".
-const shortName = (i: Item) => (i.repo ? (i.repo.split("/").filter(Boolean).pop() ?? i.repo) : i.id);
+const shortName = (i: Item) => i.name || (i.repo ? (i.repo.split("/").filter(Boolean).pop() ?? i.repo) : i.id);
 const hubOf = (i: Item) => (i.host ? `${i.backend} ${i.host}` : i.backend);
 /** Worst first, so sorting or grouping by state opens on what needs attention. */
 const LAMP_ORDER: Lamp[] = ["failed", "caution", "running", "idle"];
@@ -564,7 +533,7 @@ const foldedFields = new WeakMap<Item, (string | null)[]>();
 function foldFields(i: Item): (string | null)[] {
   let hit = foldedFields.get(i);
   if (!hit) {
-    hit = [i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].map((f) => (f === null || f === undefined ? null : fold(f)));
+    hit = [i.name, ...(i.labels ?? []), i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].map((f) => (f === null || f === undefined ? null : fold(f)));
     foldedFields.set(i, hit);
   }
   return hit;
@@ -907,7 +876,16 @@ function renderDashboard() {
 }
 
 /** True while a bulk action runs: a second click (or a second verb during the first) must not re-run updates/releases on the same fleet. */
+type BulkVerb = "pull" | "release" | "check" | "update";
 let bulking = false;
+let bulkCancel: AbortController | undefined;
+let bulkRetry: { verb: BulkVerb; targets: Item[] } | undefined;
+
+function bulkTargets(verb: BulkVerb, retry?: Item[]) {
+  const previous = retry && new Map(retry.map((i) => [i.id, i.created]));
+  return items.filter((i) => (previous ? previous.get(i.id) === i.created : checked.has(i.id)) &&
+    (verb === "release" || (i.profile === "gauntlet" && (verb === "pull" || i.machine === "running"))));
+}
 
 function syncBulk() {
   const shown = visibleItems();
@@ -926,17 +904,21 @@ function syncBulk() {
   check.disabled = bulking || runningGauntlet.length === 0;
   update.disabled = bulking || runningGauntlet.length === 0;
   release.disabled = bulking || ticked.length === 0;
+  $<HTMLButtonElement>("bulk-cancel").disabled = !bulkCancel || bulkCancel.signal.aborted;
+  const retry = $<HTMLButtonElement>("bulk-retry");
+  retry.hidden = !bulkRetry;
+  retry.disabled = bulking || !bulkRetry || bulkTargets(bulkRetry.verb, bulkRetry.targets).length === 0;
   // Titles track the live reason a button is disabled, not only the static hint.
   pull.title = bulking ? "Wait for the running bulk action to finish" : gauntlet.length ? "Pull work from the ticked gauntlet machine(s)" : ticked.length ? "Tick a gauntlet machine" : "Tick machines first, then Pull";
-  check.title = bulking ? "Wait for the running bulk action to finish" : runningGauntlet.length ? "Check gauntlet and microagent for updates on the ticked running machine(s)" : gauntlet.length ? "Tick a running gauntlet machine" : ticked.length ? "Tick a running gauntlet machine" : "Tick machines first, then Check";
-  update.title = bulking ? "Wait for the running bulk action to finish" : runningGauntlet.length ? "Update gauntlet and microagent on the ticked running machine(s)" : gauntlet.length ? "Tick a running gauntlet machine" : ticked.length ? "Tick a running gauntlet machine" : "Tick machines first, then Update";
+  check.title = bulking ? "Wait for the running bulk action to finish" : runningGauntlet.length ? "Check gauntlet and microagent for updates on the ticked running machine(s)" : ticked.length ? "Tick a running gauntlet machine" : "Tick machines first, then Check";
+  update.title = bulking ? "Wait for the running bulk action to finish" : runningGauntlet.length ? "Update gauntlet and microagent on the ticked running machine(s)" : ticked.length ? "Tick a running gauntlet machine" : "Tick machines first, then Update";
   release.title = bulking ? "Wait for the running bulk action to finish" : ticked.length ? "Release the ticked machine(s)" : "Tick machines first";
 }
 
 /** Pulls, releases, checks or updates every ticked machine, a few at a time, and reports each failure by machine. */
 const BULK_BTN: Record<string, string> = { pull: "bulk-pull", release: "bulk-release", check: "bulk-check", update: "bulk-update" };
 
-async function bulk(verb: "pull" | "release" | "check" | "update") {
+async function bulk(verb: BulkVerb, retry?: Item[]) {
   if (bulking) {
     // A second bulk click during a run must say why nothing happened, not just return.
     setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad");
@@ -948,7 +930,10 @@ async function bulk(verb: "pull" | "release" | "check" | "update") {
   btn.setAttribute("aria-busy", "true");
   btn.setAttribute("disabled", "");
   // finally below clears the guard on every exit, including a cancelled confirm.
-  try { return await bulkOnce(verb); } finally {
+  try { await bulkOnce(verb, retry); } catch (e) {
+    setStatus("bulk-status", errMessage(e), "bad");
+  } finally {
+    bulkCancel = undefined;
     bulking = false;
     btn.removeAttribute("aria-busy");
     btn.removeAttribute("disabled");
@@ -956,14 +941,15 @@ async function bulk(verb: "pull" | "release" | "check" | "update") {
   }
 }
 
-async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
-  const targets = items.filter((i) => checked.has(i.id) && (verb === "release" || (i.profile === "gauntlet" && (verb === "pull" || i.machine === "running"))));
+async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
+  const targets = bulkTargets(verb, retry);
   if (!targets.length) {
     setStatus("bulk-status", verb === "release" ? "Select at least one machine to release" : verb === "pull" ? "Select a gauntlet machine to pull work from" : "Select a running gauntlet machine", "bad");
     return;
   }
-  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost.", "Release", true))) return;
+  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) return;
   if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) return;
+  const { runBulk } = await import("./bulk.ts");
   const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];
   let done = 0;
   let behind = 0;
@@ -971,36 +957,47 @@ async function bulkOnce(verb: "pull" | "release" | "check" | "update") {
   const doneNames: string[] = [];
   const currentNames: string[] = [];
   const failed: string[] = [];
-  const queue = [...targets];
-  const progress = () => setStatus("bulk-status", `${doing}: ${done + failed.length} of ${targets.length}`);
+  bulkRetry = undefined;
+  const cancel = new AbortController();
+  bulkCancel = cancel;
+  syncBulk();
+  const meter = $<HTMLProgressElement>("bulk-progress");
+  meter.max = targets.length;
+  meter.hidden = false;
+  const progress = () => {
+    meter.value = done + failed.length;
+    setStatus("bulk-status", `${cancel.signal.aborted ? "Stopping after active requests" : doing}: ${meter.value} of ${targets.length}`);
+  };
+  cancel.signal.addEventListener("abort", progress, { once: true });
   progress();
-  await Promise.all(
-    Array.from({ length: BULK_PARALLEL }, async () => {
-      for (let i = queue.shift(); i; i = queue.shift()) {
-        try {
-          if (verb === "check" || verb === "update") {
-            const r = await api<{ ok: boolean; output: string }>(`sessions/${i.id}/components`, { method: "POST", body: JSON.stringify({ mode: verb }) });
-            if (!r.ok) throw new Error(r.output.split("\n").at(-1) || "update command failed");
-            // Both tools print "New release: <tag> (running <version>)" when they are behind.
-            if (r.output.includes("New release:")) { behind++; behindNames.push(shortName(i)); } else if (verb === "check") currentNames.push(shortName(i));
-          } else if (verb === "release") {
-            const relPayload = "{}";
-            await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
-            clearSubmitKey(releaseSubmits, i.id);
-          } else await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
-          done++;
-          if (verb === "update") doneNames.push(shortName(i));
-          if (verb === "release") checked.delete(i.id);
-        } catch (e) {
-          failed.push(`${shortName(i)} ${i.id}: ${errMessage(e)}`);
-        }
-        progress();
-      }
-    }),
-  );
+  const result = await runBulk(targets, BULK_PARALLEL, cancel.signal, async (i) => {
+    try {
+      if (verb === "check" || verb === "update") {
+        const r = await api<{ ok: boolean; output: string }>(`sessions/${i.id}/components`, { method: "POST", body: JSON.stringify({ mode: verb }) });
+        if (!r.ok) throw new Error(r.output.split("\n").at(-1) || "update command failed");
+        // Both tools print "New release: <tag> (running <version>)" when they are behind.
+        if (r.output.includes("New release:")) { behind++; behindNames.push(shortName(i)); } else if (verb === "check") currentNames.push(shortName(i));
+      } else if (verb === "release") {
+        const relPayload = "{}";
+        await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
+        clearSubmitKey(releaseSubmits, i.id);
+      } else await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
+      done++;
+      if (verb === "update") doneNames.push(shortName(i));
+      if (verb === "release") checked.delete(i.id);
+    } catch (e) {
+      failed.push(`${shortName(i)} ${i.id}: ${errMessage(e)}`);
+      throw e;
+    } finally {
+      progress();
+    }
+  });
+  bulkCancel = undefined;
+  bulkRetry = result.failed.length ? { verb, targets: result.failed } : undefined;
+  syncBulk();
   const more = failed.length - BULK_FAILURES_SHOWN;
   const found = verb === "check" ? `${behind ? `, ${behind} with an update available: ${behindNames.join(", ")}` : ""}${currentNames.length ? `, ${currentNames.length} up to date: ${currentNames.join(", ")}` : ""}` : verb === "update" ? ` Updated: ${doneNames.join(", ") || "none"}` : "";
-  setStatus("bulk-status", `${did} ${done} of ${targets.length}${found}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
+  setStatus("bulk-status", `${did} ${done} of ${targets.length}${found}${result.skipped ? `. Cancelled with ${result.skipped} not started` : ""}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
   await refreshFleet();
 }
 
@@ -1035,10 +1032,11 @@ async function refreshGauntlet() {
   if (!ids.length) {
     box.hidden = true; // no gauntlet runs: nothing to total
     runs = {}; // a machine whose gauntlet stopped must not keep showing its last stats
+    agentTraces = {};
     renderRunCard();
     return;
   }
-  let r: { machines: Record<string, Run | { error: string }>; fleet: FleetStats & { live: number | null } };
+  let r: { traces: Record<string, AgentTelemetry>; machines: Record<string, Run | { error: string }>; fleet: FleetStats & { live: number | null } };
   try {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
@@ -1048,6 +1046,7 @@ async function refreshGauntlet() {
   }
   if (gen !== gauntletGen) return;
   runs = r.machines;
+  agentTraces = r.traces;
   box.hidden = false;
   const f = r.fleet;
   $("totals-rate").textContent = tok(f.live ?? f.tokPerS);
@@ -1074,6 +1073,14 @@ function renderRunCard() {
   const r = selected ? runs[selected] : undefined;
   const box = $("run-card");
   box.hidden = !r;
+  const traces = selected ? agentTraces[selected] : undefined;
+  const traceBox = $("run-traces");
+  traceBox.hidden = !r;
+  traceBox.replaceChildren(
+    kpi(String(traces?.reviews ?? na), "Gauntlet review spans"),
+    kpi(String(traces?.microagentRuns ?? na), "microagent runs"),
+    kpi(String(traces?.linkedRuns ?? na), "linked microagent runs", "OTLP spans from the last 30 minutes"),
+  );
   if (!r) return;
   if ("error" in r) {
     box.replaceChildren(el("p", { className: "status-line bad" }, r.error));
@@ -1106,7 +1113,7 @@ function syncGauntletActions(i: Item) {
   }
   // Attach/Logs/Shell/Desktop stay visible but say why they refuse on a stopped machine (act() blocks them).
   const needsLive = i.machine === "running" ? null : `${shortName(i)} is ${i.machine}, not running; this needs a running machine — Pull work or Release instead`;
-  for (const actName of ["attach", "logs", "shell", "desktop"]) {
+  for (const actName of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop"]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
     if (!b) continue;
     if (b.dataset.liveTitle === undefined) b.dataset.liveTitle = b.title;
@@ -1118,7 +1125,12 @@ function renderFacts(status?: Status) {
   const i = current();
   if (!i) return;
   syncGauntletActions(i);
+  $("paseo-controls").hidden = i.profile !== "paseo";
+  const connect = document.querySelector<HTMLButtonElement>("#paseo-connect");
+  if (connect && i.profile === "paseo" && i.machine !== "running") connect.disabled = true;
   const rows: [string, string][] = [
+    ["Session ID", i.id],
+    ["Labels", i.labels?.join(", ") || na],
     ["Checkout", i.dir ?? na],
     ["Machine", status?.machine_error ? `${i.machine}: ${status.machine_error}` : i.machine],
     ["Run", status?.run ?? "asking"],
@@ -1131,6 +1143,10 @@ function renderFacts(status?: Status) {
 function select(id: string, focusDetail = false) {
   if (id === selected) { deselect(); return; }
   selected = id;
+  $<HTMLDetailsElement>("job-timeline").open = false;
+  document.getElementById("job-timeline-results")?.replaceChildren();
+  const timelineStatus = document.getElementById("job-timeline-status");
+  if (timelineStatus) timelineStatus.textContent = "";
   const i = current();
   if (!i) return;
   $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
@@ -1169,6 +1185,7 @@ function select(id: string, focusDetail = false) {
   );
   renderRunCard();
   watchStats(id);
+  paseo?.connection(null);
   void probe(id, i.profile);
   if (probeTimer) clearInterval(probeTimer);
   probeTimer = setInterval(() => selected === id && !document.hidden && void probe(id, i.profile), PROBE_POLL_MS);
@@ -1177,6 +1194,7 @@ function select(id: string, focusDetail = false) {
 function deselect() {
   pendingSample = null;
   statsWS?.close();
+  statsWS = null;
   if (probeTimer) clearInterval(probeTimer);
   selected = null;
   $("machine-title").textContent = NO_PICK_TITLE;
@@ -1193,13 +1211,23 @@ function deselect() {
 function watchStats(id: string) {
   pendingSample = null;
   statsWS?.close();
-  resetHistory();
+  telemetry.select(id);
+  clearLiveTelemetry();
+  $("kernel").replaceChildren();
   drawScope();
-  for (const k of ["kernel", "pressure"]) $(k).replaceChildren();
-  raised = new Set();
-  lastOomKills = null;
+  drawTopology();
   const picked = items.find((i) => i.id === id);
-  $("telemetry-state").textContent = picked && picked.machine !== "running" ? `This machine is ${picked.machine}; telemetry needs a running machine` : "Opening a telemetry stream (one SSH connection)…";
+  $("telemetry-state").textContent = picked && picked.machine !== "running" ? `Telemetry unavailable while machine is ${picked.machine}` : "Opening telemetry…";
+  function disconnected(message: string) {
+    pendingSample = null;
+    $("telemetry-state").textContent = message;
+    if (telemetry.disconnect() && picked?.machine === "running") activity.toast(`${shortName(picked)}: telemetry disconnected`, "caution");
+    clearLiveTelemetry();
+    if (!document.hidden) {
+      drawScope();
+      drawTopology();
+    }
+  }
   const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}`);
   statsWS = ws;
   ws.addEventListener("message", (e) => {
@@ -1208,7 +1236,6 @@ function watchStats(id: string) {
     try {
       msg = JSON.parse(e.data as string) as typeof msg;
     } catch {
-      console.warn("sortie-manager: telemetry frame is not JSON, ignored", e.data);
       return;
     }
     // A JSON scalar/null frame carries no command; reading .t of null would throw
@@ -1217,16 +1244,21 @@ function watchStats(id: string) {
     if (msg.t === "info" && msg.info) renderInfo(msg.info);
     if (msg.t === "m" && msg.m) renderMetrics(msg.m);
     if (msg.t === "down") {
-      const secs = Math.round((msg.retryMs ?? 0) / 1000) || 0;
-      $("telemetry-state").textContent = secs ? `Stream lost, retrying in ${secs}s: ${msg.message ?? ""}` : `Stream lost, retrying: ${msg.message ?? ""}`;
+      const secs = Math.round((msg.retryMs ?? 0) / 1000);
+      disconnected(`Stream lost, retrying${secs > 0 ? ` in ${secs}s` : ""}: ${msg.message ?? ""}`);
     }
   });
   ws.addEventListener("close", () => {
-    // A "down" frame already named a retry; a bare close (server closed the
-    // socket with no retry pending) must not read as "it will come back".
-    if (ws !== statsWS || $("telemetry-state").textContent.startsWith("Stream lost")) return;
-    $("telemetry-state").textContent = "Telemetry stream closed; pick the machine again to reopen it";
+    if (ws !== statsWS) return;
+    disconnected("Telemetry stream closed; pick the machine again to reopen it");
   });
+}
+
+function clearLiveTelemetry() {
+  for (const key of ["cpu", "mem", "net", "disk"]) $(`v-${key}`).textContent = na;
+  telemetryView.gpu.textContent = na;
+  for (const key of ["cores", "pressure"]) $(key).replaceChildren();
+  for (const key of ["filesystems", "processes", "ifaces"]) $(key).querySelector("tbody")!.replaceChildren();
 }
 
 function renderInfo(i: Info) {
@@ -1258,22 +1290,6 @@ function renderInfo(i: Info) {
 /** Newest sample received while the tab was hidden; its visible redraw waits for the tab to return. */
 let pendingSample: Metrics | null = null;
 
-/** Folds one sample into the chart history and the network peak the topology activity reads. */
-function pushSample(m: Metrics) {
-  const memPct = m.memTotalKiB !== null && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB) ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100)) : null;
-  push(hist.cpu, m.cpuPct);
-  push(hist.iowait, m.iowaitPct);
-  push(hist.mem, memPct);
-  push(hist.rx, m.netRxBps);
-  push(hist.tx, m.netTxBps);
-  push(hist.rd, m.diskReadBps);
-  push(hist.wr, m.diskWriteBps);
-  let peak = NET_FLOOR_BPS;
-  for (const v of hist.rx) if (v !== null && v > peak) peak = v;
-  for (const v of hist.tx) if (v !== null && v > peak) peak = v;
-  netPeak = peak;
-}
-
 /** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
 
 function meter(fraction: number): HTMLElement {
@@ -1297,19 +1313,6 @@ function share(fraction: number, tone = ""): HTMLElement {
   fill.style.width = `${f.toFixed(1)}%`;
   m.append(fill);
   return m;
-}
-
-/** Troubles already reported for the watched machine, and its last OOM count; `watch` clears both. */
-let raised = new Set<string>();
-let lastOomKills: number | null = null;
-
-function reportTroubles(m: Metrics) {
-  const i = current();
-  if (!i) return;
-  const now = troubles({ fs: m.fs, psiMemory: m.psi.memory ?? null, oomKills: m.oomKills }, lastOomKills);
-  for (const [key, text] of now) if (!raised.has(key)) activity.toast(`${shortName(i)}: ${text}`, "failed");
-  raised = new Set(now.keys());
-  lastOomKills = m.oomKills;
 }
 
 async function endProcess(pid: number, started: number, comm: string) {
@@ -1350,21 +1353,21 @@ function refocus(before: HTMLElement | null, container: HTMLElement): void {
 }
 
 function renderMetrics(m: Metrics, counted = false) {
-  // A hidden tab still receives every sample over the stats stream, but nobody
-  // sees the DOM rebuilds. Keep the history (and the trouble notices) current
-  // and remember only the newest sample; the visible redraw lands when the
-  // tab returns, instead of rebuilding cores/tables/charts per sample unseen.
+  if (!counted) {
+    const alerts = telemetry.record(m, { fs: m.fs, psiMemory: m.psi.memory ?? null, oomKills: m.oomKills });
+    const i = current();
+    if (i) for (const message of alerts) activity.toast(`${shortName(i)}: ${message}`, "failed");
+  }
   if (document.hidden) {
     pendingSample = m;
-    reportTroubles(m);
-    pushSample(m);
     return;
   }
   pendingSample = null;
   const statsFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-  if (!counted) reportTroubles(m);
-  $("telemetry-state").textContent = meta ? `live, every ${meta.intervalS}s` : "live";
-  if (!counted) pushSample(m);
+  const status = $("telemetry-state");
+  const live = meta ? `live, every ${meta.intervalS}s` : "live";
+  if (status.textContent !== live) status.textContent = live;
+  telemetryView.gpu.textContent = gpuReadout(m);
   $("v-cpu").textContent = `${pct(m.cpuPct)} busy, ${pct(m.iowaitPct)} iowait, ${pct(m.stealPct)} steal`;
   $("v-mem").textContent = `${kib(m.memUsedKiB)} of ${kib(m.memTotalKiB)}, cache ${kib(m.memCachedKiB)}, swap ${kib(m.swapUsedKiB)}`;
   $("v-net").textContent = `in ${bytes(m.netRxBps, "/s")}, out ${bytes(m.netTxBps, "/s")}, TCP ${m.tcpInUse ?? na}`;
@@ -1448,19 +1451,32 @@ function linesBody(lines: string[]): HTMLElement {
 
 /** Bumped per probe ask: the 30 s interval can overlap a slow probe, and only the newest may paint. */
 let probeGen = 0;
+let paseo: ReturnType<typeof import("./paseo.ts").mountPaseo> | undefined;
 
 async function probe(id: string, profile: string) {
   const gen = ++probeGen;
   const probeFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const box = $("profile-cards");
   const picked = items.find((i) => i.id === id);
-  if (picked && picked.machine !== "running" && id === selected) {
+  if (profile !== "paseo" && picked && picked.machine !== "running" && id === selected) {
     box.replaceChildren(el("p", { className: "hint" }, `This machine is ${picked.machine}, not running, so its ${profile} profile cannot be probed. Pull its work or release it.`));
     return;
   }
   if (id === selected && !box.querySelector(".card")) box.replaceChildren(el("p", { className: "hint" }, `Asking ${profile} on this machine…`));
   try {
-    const { cards } = await api<{ cards: Card[] }>(`sessions/${id}/probe?profile=${encodeURIComponent(profile)}`);
+    let cards: Card[];
+    if (profile === "paseo") {
+      const [{ mountPaseo }, state] = await Promise.all([
+        import("./paseo.ts"),
+        api<{ version: string | null; localPort: number | null; agents: { total: number; running: number } | null }>(`sessions/${id}/paseo`),
+      ]);
+      if (id !== selected || gen !== probeGen || paseo?.pending(id)) return;
+      paseo ??= mountPaseo(api, current, () => { ++probeGen; }, setStatus, errMessage);
+      paseo.connection(state.localPort);
+      cards = [{ kind: "kv", title: "Paseo daemon", rows: [["Version", state.version ?? "Unavailable"], ["Agents", state.agents ? `${state.agents.running} running · ${state.agents.total} total` : "Unavailable"]] }];
+    } else {
+      ({ cards } = await api<{ cards: Card[] }>(`sessions/${id}/probe?profile=${encodeURIComponent(profile)}`));
+    }
     if (id !== selected || gen !== probeGen) return;
     box.replaceChildren(
       ...(cards.length
@@ -1524,7 +1540,7 @@ function term(kind: string, extra: Record<string, string> = {}) {
   const i = current();
   if (!i) return Promise.resolve(null);
   const name = i.repo ? shortName(i) : i.id;
-  const titles: Record<string, string> = { attach: "attach", logs: "logs", shell: "shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" };
+  const titles: Record<string, string> = { attach: "attach", logs: "logs", shell: "shell", "session-shell": "session shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" };
   return dock().then(
     (d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra }),
     () => {
@@ -1541,7 +1557,7 @@ async function act(what: string) {
   // only surfaces a raw ssh refusal minutes later. Block here with the state named.
   // check/update run the components terminal over ssh too, so they need a live machine
   // as well: hiding their buttons is not a gate once the machine stops after selection.
-  const liveKinds = new Set(["attach", "logs", "shell", "desktop", "dmesg", "check", "update"]);
+  const liveKinds = new Set(["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg", "check", "update"]);
   if (liveKinds.has(what) && i.machine !== "running") {
     setStatus("action-status", `${shortName(i)} is ${i.machine}, not running; ${what === "desktop" ? "open " : ""}${what} needs a running machine. Pull its work or release it instead.`, "bad");
     return;
@@ -1550,8 +1566,17 @@ async function act(what: string) {
     case "attach":
     case "logs":
     case "shell":
+    case "session-shell":
     case "dmesg":
       void term(what);
+      return;
+    case "artifacts":
+      try {
+        const { openArtifacts } = await import("./artifacts.ts");
+        if (current()?.id === i.id) openArtifacts(i.id);
+      } catch (e) {
+        if (current()?.id === i.id) setStatus("action-status", errMessage(e), "bad");
+      }
       return;
     case "desktop":
       openDesktop(`desktop ${shortName(i)}`, i.id);
@@ -1625,6 +1650,24 @@ async function needMeta(): Promise<boolean> {
   return bootMeta !== null && (await bootMeta) && meta !== undefined;
 }
 
+function setupNomad(jobs: string[]) {
+  const button = $<HTMLButtonElement>("open-nomad");
+  button.hidden = false;
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const { mountNomad } = await import("./nomad.ts");
+      const open = mountNomad(jobs, api, ask, fillSelect, errMessage);
+      button.onclick = open;
+      open();
+    } catch (e) {
+      activity.toast(`Nomad: ${errMessage(e)}`, "failed");
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
 function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?: string) {
   sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen }, label)));
 }
@@ -1669,6 +1712,8 @@ function storeLaunchDraft(): void {
   storeSet(LAUNCH_DRAFT_KEY, JSON.stringify(d));
 }
 
+let launchPresets: typeof import("./presets.ts");
+
 async function openLaunch() {
   const gen = ++customsGen;
   customs = [];
@@ -1710,7 +1755,9 @@ async function openLaunch() {
     else if (typeof last[k] === "string") input.value = last[k];
   }
   syncLaunchFields();
+  launchPresets = await import("./presets.ts");
   fillPresets("");
+  launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
   syncLaunchCount();
   setStatus("launch-status", "");
   const dialog = $<HTMLDialogElement>("launch");
@@ -1735,6 +1782,7 @@ function launchSpec(f: HTMLFormElement): Record<string, unknown> {
     image: scriptProfile(profile) ? s("image") : "",
     message: cloudBackend(backend) ? s("message") : "",
     keep: d.get("keep") === "on",
+    ttlSeconds: s("ttlSeconds") ? Number(s("ttlSeconds")) : undefined,
     args: s("args") ? s("args").split("\n").map((x) => x.trim()).filter(Boolean) : [],
   };
 }
@@ -1790,7 +1838,7 @@ async function launchOnce(f: HTMLFormElement) {
   const attach = d.get("attach") === "on";
   storeSet(LAUNCH_KEY, JSON.stringify(Object.fromEntries(["backend", "profile", ...LAUNCH_REMEMBERED].map((k) => [k, String(d.get(k) ?? "")]))));
   const count = Number(d.get("count"));
-  if (count > 1) return launchCopies(spec, count);
+  if (count > 1 || !attach) return queueLaunch(spec, count);
   const before = new Set(items.map((i) => i.id));
   // Local checkout path: split on either separator so a Windows path titles correctly.
   const termDock = await dock().catch((e: unknown) => {
@@ -1829,42 +1877,35 @@ async function launchOnce(f: HTMLFormElement) {
   }
 }
 
-type LaunchResult = { ok: true } | { ok: false; message: string };
-
-/** True while a launch from this dialog may already have run server-side: the fetch never landed an answer (lost response), so its key must survive for the retry. */
-function lostReply(e: unknown): boolean {
-  return e instanceof ApiError && e.kind === "network";
+let showProvisioning: (() => void) | undefined;
+async function openProvisioning() {
+  const { provisioningPanel } = await import("./provisioning.ts");
+  (showProvisioning ??= provisioningPanel(api, () => void refreshFleet()))();
 }
 
-/** N machines from one spec, without terminals; the server starts them a few at a time. */
-async function launchCopies(spec: Record<string, unknown>, count: number) {
-  setStatus("bulk-status", `launching ${count} machines`);
-  // One key per submit, held across retries (see `submitKey`): a retry of this
-  // fetch after a lost response replays server-side instead of launching a second fleet.
+async function queueLaunch(spec: Record<string, unknown>, count: number) {
   const payload = JSON.stringify({ spec, count });
   try {
-    const { results } = await api<{ results: LaunchResult[] }>("launch", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
-    clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
-    storeSet(LAUNCH_DRAFT_KEY, "{}"); // launched: the remembered last launch, not this draft, seeds the next open
-    const failed = results.flatMap((r, i) => (r.ok ? [] : [`machine ${i + 1}: ${r.message}`]));
-    const more = failed.length - BULK_FAILURES_SHOWN;
-    setStatus("bulk-status", `Launched ${count - failed.length} of ${count}${failed.length ? `. ${failed.length} failed: ${failed.slice(0, BULK_FAILURES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more` : ""}` : ""}`, failed.length ? "bad" : "good");
+    await api("provisioning", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
+    clearSubmitKey(launchSubmit, "launch");
+    storeSet(LAUNCH_DRAFT_KEY, "{}");
+    setStatus("fleet-action-status", `Submitted ${count} ${count === 1 ? "machine" : "machines"} to the provisioning queue`, "good");
+    void guard(openProvisioning(), "fleet-action-status");
   } catch (e) {
-    // A lost reply may hide a launch that ran: keep the key so the next submit replays
-    // server-side instead of minting a fresh key and provisioning a second fleet.
-    if (!lostReply(e)) clearSubmitKey(launchSubmit, "launch");
-    setStatus("bulk-status", `Launch failed: ${errMessage(e)}`, "bad");
+    if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch");
+    setStatus("fleet-action-status", `Launch failed: ${errMessage(e)}`, "bad");
   }
-  await refreshFleet();
 }
 
 function presetForm(): PresetForm {
+  const { PRESET_TEXT_FIELDS } = launchPresets;
   const d = new FormData($<HTMLFormElement>("launch-form"));
   const s = (k: string) => String(d.get(k) ?? "");
-  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, s(k)])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: d.get("keep") === "on" };
+  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, s(k)])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: d.get("keep") === "on", count: Number(d.get("count")), attach: $<HTMLInputElement>("launch-attach").checked };
 }
 
 function fillPresets(chosen: string) {
+  const { parsePresets } = launchPresets;
   const all = parsePresets(storeGet(PRESETS_KEY));
   fillSelect($("launch-preset"), [["", "None"], ...all.map((p) => [p.name, p.name] as [string, string])], chosen);
   $<HTMLButtonElement>("preset-delete").disabled = !$<HTMLSelectElement>("launch-preset").value;
@@ -1872,12 +1913,16 @@ function fillPresets(chosen: string) {
 }
 
 function applyPreset(name: string) {
+  const { parsePresets, presetName, PRESET_TEXT_FIELDS } = launchPresets;
   $<HTMLButtonElement>("preset-delete").disabled = !name;
   const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => presetName(x.name) === presetName(name));
   if (!name || !p) { setStatus("launch-status", ""); return; }
   const form = $<HTMLFormElement>("launch-form");
   for (const k of PRESET_TEXT_FIELDS) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value = p.form[k];
   (form.elements.namedItem("keep") as HTMLInputElement).checked = p.form.keep;
+  $<HTMLInputElement>("launch-count").value = String(p.form.count ?? 1);
+  $<HTMLInputElement>("launch-attach").checked = p.form.attach ?? true;
+  syncLaunchCount();
   syncLaunchFields();
   // a select keeps no value it has no option for: a removed backend or custom profile
   const gone = (["backend", "profile"] as const).filter((k) => $<HTMLSelectElement>(`launch-${k}`).value !== p.form[k]);
@@ -1885,6 +1930,7 @@ function applyPreset(name: string) {
 }
 
 function savePresetAs() {
+  const { parsePresets, savePreset } = launchPresets;
   const name = $<HTMLInputElement>("preset-name").value.trim();
   try {
     if (!storeSet(PRESETS_KEY, JSON.stringify(savePreset(parsePresets(storeGet(PRESETS_KEY)), name, presetForm())))) throw new Error("could not save the preset: browser storage is unavailable");
@@ -1897,6 +1943,7 @@ function savePresetAs() {
 }
 
 async function deleteChosenPreset() {
+  const { parsePresets, deletePreset } = launchPresets;
   const name = $<HTMLSelectElement>("launch-preset").value;
   if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes.", "Delete", true))) return;
   if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(parsePresets(storeGet(PRESETS_KEY)), name)))) {
@@ -1912,11 +1959,14 @@ function syncLaunchCount() {
   // why the checkbox is dimmed (WCAG 3.3.1), so a disabled control is never unexplained.
   const many = Number($<HTMLInputElement>("launch-count").value) > 1;
   const attach = $<HTMLInputElement>("launch-attach");
-  attach.disabled = many;
+  const timed = Boolean(meta?.launchLimits?.maxTtlSeconds || document.querySelector<HTMLInputElement>("#launch-ttl")?.value);
+  attach.disabled = many || timed;
   // The hint explains the dimmed state (WCAG 3.3.1); describe it only while shown, or every SR hears it at count=1.
-  if (many) attach.setAttribute("aria-describedby", "launch-attach-hint");
+  if (attach.disabled) attach.setAttribute("aria-describedby", "launch-attach-hint");
   else attach.removeAttribute("aria-describedby");
-  $<HTMLParagraphElement>("launch-attach-hint").hidden = !many;
+  const hint = $("launch-attach-hint");
+  hint.hidden = !attach.disabled;
+  hint.textContent = timed ? "Timed workloads start detached." : "Attach needs one machine: with several, no terminals open.";
 }
 
 /** The script/name as last loaded or saved; null means the blank starter. Dirty edits name themselves here. */
@@ -2024,51 +2074,21 @@ async function saveProfile(remove: boolean) {
   await openProfiles(true);
 }
 
-let doctorRunning = false;
-async function runDoctor() {
-  if (doctorRunning) return;
-  doctorRunning = true;
-  const runBtn = $<HTMLButtonElement>("doctor-run");
-  runBtn.disabled = true;
-  runBtn.textContent = "Checking";
-  const q = new URLSearchParams({
-    backend: $<HTMLSelectElement>("doctor-backend").value,
-    profile: $<HTMLSelectElement>("doctor-profile").value,
-    dir: $<HTMLInputElement>("doctor-dir").value.trim(),
-  });
-  const list = $("doctor-checks");
-  const announce = $("doctor-status");
-  // Clear then set: an identical repeated result still announces (WCAG 4.1.3).
-  announce.textContent = "";
-  announce.textContent = "checking";
-  list.replaceChildren(el("li", { className: "hint" }, "Checking…"));
-  try {
-    const r = await api<{ ok: boolean; checks: { name: string; status: string; message: string | null }[] }>(`doctor?${q}`);
-    announce.textContent = "";
-    announce.textContent = r.checks.some((c) => c.status !== "ok") ? "some preflight checks need attention" : "all preflight checks passed";
-    list.replaceChildren(
-      ...r.checks.map((c) =>
-        el(
-          "li",
-          {},
-          el("span", { className: `lamp ${c.status === "ok" ? "running" : c.status === "fail" ? "failed" : "caution"}`, "aria-hidden": "true" }),
-          el("span", {}, `${c.status}: ${c.name}`),
-          ...(c.message ? [el("span", { className: "message" }, c.message)] : []),
-        ),
-      ),
-    );
-  } catch (e) {
-    announce.textContent = "";
-    announce.textContent = errMessage(e);
-    list.replaceChildren(el("li", { className: "status-line bad" }, errMessage(e)));
-  } finally {
-    doctorRunning = false;
-    runBtn.disabled = false;
-    runBtn.textContent = "Run checks";
-  }
-}
-
 async function boot() {
+  const logDetails = $<HTMLDetailsElement>("log-search");
+  const timelineDetails = $<HTMLDetailsElement>("job-timeline");
+  function loadOperations() {
+    if (!logDetails.open && !timelineDetails.open) return;
+    logDetails.removeEventListener("toggle", loadOperations);
+    timelineDetails.removeEventListener("toggle", loadOperations);
+    void import("./operations.ts").then(({ mountOperations }) => mountOperations(api, () => selected, localTime)).catch((e: unknown) => {
+      setStatus("action-status", errMessage(e), "bad");
+      logDetails.addEventListener("toggle", loadOperations);
+      timelineDetails.addEventListener("toggle", loadOperations);
+    });
+  }
+  logDetails.addEventListener("toggle", loadOperations);
+  timelineDetails.addEventListener("toggle", loadOperations);
   // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
   activity = new Activity(select, () => serverClock.now(Date.now(), performance.now()));
   // Meta and the fleet fetch in parallel: the head preloads both, but boot used to await meta before
@@ -2079,6 +2099,21 @@ async function boot() {
   const metaReady = (bootMeta = (async (): Promise<boolean> => {
     try {
       meta = await api<Meta>("meta");
+      if (meta.metricHistory) {
+        const button = el("button", { type: "button" }, "History");
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            const open = (await import("./history.ts")).mountHistory(api);
+            button.onclick = open;
+            open();
+          } catch (error) {
+            activity.toast(errMessage(error), "failed");
+          } finally { button.disabled = false; }
+        };
+        document.querySelector(".bar-actions")?.append(button);
+      }
+      if (meta.nomadJobs?.length) setupNomad(meta.nomadJobs);
       return true;
     } catch (e) {
       bootFailed = true;
@@ -2141,6 +2176,13 @@ async function boot() {
   $("bulk-release").addEventListener("click", () => void bulk("release"));
   $("bulk-check").addEventListener("click", () => void bulk("check"));
   $("bulk-update").addEventListener("click", () => void bulk("update"));
+  $("bulk-cancel").addEventListener("click", () => {
+    bulkCancel?.abort();
+    syncBulk();
+  });
+  $("bulk-retry").addEventListener("click", () => {
+    if (bulkRetry) void bulk(bulkRetry.verb, bulkRetry.targets);
+  });
   // Keyboard on the map: arrows step through machines (layout order), Enter selects the focused one.
   // Focus rests on the host; stepMachine walks the layout, and the tip names the machine. The detail
   // pane is also reached with the "/" filter arrows or the fleet list; every machine stays there.
@@ -2208,6 +2250,14 @@ async function boot() {
       next.focus();
     }
   });
+  $("open-provisioning").addEventListener("click", () => void guard(openProvisioning(), "fleet-action-status"));
+  let showResources: (() => void) | undefined;
+  $("open-resources").addEventListener("click", () => void guard(import("./resources.ts").then(({ resourceOverview }) => {
+    (showResources ??= resourceOverview(
+      () => items.map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
+      () => meta?.intervalS ?? 2,
+    ))();
+  }), "fleet-action-status"));
   $("open-launch").addEventListener("click", () => void guard(openLaunch(), "action-status"));
   $("launch-count").addEventListener("input", syncLaunchCount);
   $<HTMLSelectElement>("launch-preset").addEventListener("change", (e) => applyPreset((e.target as HTMLSelectElement).value));
@@ -2280,7 +2330,7 @@ async function boot() {
       "doctor-dir",
     ).focus();
   });
-  $("doctor-run").addEventListener("click", () => void guard(runDoctor()));
+  $("doctor-run").addEventListener("click", () => void guard(import("./doctor.ts").then(({ runDoctor }) => runDoctor($, el, api, errMessage)), "doctor-checks"));
   $("launch-close").addEventListener("click", () => { storeLaunchDraft(); $<HTMLDialogElement>("launch").close(); });
   // Escape closes a native dialog without the click handler: keep the same draft either way out.
   $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
@@ -2300,13 +2350,13 @@ async function boot() {
       if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) return;
       try {
         const r = await api<{ removed: string[] }>("prune", { method: "POST" });
-        setStatus("bulk-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "Pruned 0 sessions: nothing archived or cancelled to forget", "good");
+        setStatus("fleet-action-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "No archived or cancelled sessions", "good");
       } catch (e) {
-        setStatus("bulk-status", `Prune old sessions failed: ${errMessage(e)}`, "bad");
+        setStatus("fleet-action-status", `Prune old sessions failed: ${errMessage(e)}`, "bad");
       }
     } catch (e) {
       console.error("sortie-manager: prune action failed", e);
-      setStatus("bulk-status", `Prune old sessions failed: ${errMessage(e)}`, "bad");
+      setStatus("fleet-action-status", `Prune old sessions failed: ${errMessage(e)}`, "bad");
     } finally {
       pruneBtn.disabled = false;
       void refreshFleet();
@@ -2334,6 +2384,9 @@ async function boot() {
       const sample = pendingSample;
       pendingSample = null;
       renderMetrics(sample, true);
+    } else if (selected) {
+      drawScope();
+      drawTopology();
     }
     void refreshFleet();
     void refreshGauntlet();

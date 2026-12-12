@@ -27,6 +27,10 @@ case ${1:-} in
     printf '%s\n' '{"ok":false,"checks":[{"name":"disk","status":"fail","message":"low space"}]}'
     exit 1
     ;;
+  history)
+    [[ $# == 2 && $2 == 20261211-122115 ]] || exit 2
+    printf '%s\n' '{"items":[{"id":"20261211-122115","time":"2026-12-11T12:21:15Z","action":"started","exit_code":null},{"id":"20261211-122115","time":"2026-12-11T12:22:45Z","action":"exited","exit_code":7}]}'
+    ;;
   status)
     printf '%s\n' '{"error":{"kind":"usage","message":"invalid session id"}}' >&2
     exit 2

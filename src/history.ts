@@ -1,0 +1,225 @@
+import { Database } from "bun:sqlite";
+import { constants, closeSync, fstatSync, openSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { SESSION_ID } from "./session.ts";
+import { redact } from "./redact.ts";
+import { truncateUtf8 } from "./text.ts";
+import type { Metrics } from "./stats.ts";
+
+const DAY_MS = 86400000;
+const RETENTION_MS = 7 * DAY_MS;
+const SAMPLE_MS = 15000;
+const ORPHAN_WINDOW_MS = 600000;
+const RANGE_MS = { "1h": 3600000, "24h": DAY_MS, "7d": RETENTION_MS };
+const HOST_FIELDS = {
+  cpu: "cpu", memory: "memory", diskRead: "disk_read", diskWrite: "disk_write",
+  networkIn: "net_rx", networkOut: "net_tx", gpu: "gpu", gpuMemory: "gpu_mem", gpuTemperature: "gpu_temp",
+};
+const WORK_FIELDS = { workloadCpu: "cpu", workloadMemory: "memory" };
+
+export type HistoryConfig = { file: string; watch: string[]; routes: Set<"history" | "log"> };
+type AlertKind = "disk-full" | "memory-pressure" | "oom" | "disconnect";
+
+export function historyConfig(file: string | undefined, watch: string | undefined, routes: string | undefined): HistoryConfig | undefined {
+  if (!file) {
+    if (watch || routes) throw new Error("SORTIE_MANAGER_HISTORY must be set to configure history collection or alert routes");
+    return undefined;
+  }
+  if (!isAbsolute(file) || file.includes("\0")) throw new Error("SORTIE_MANAGER_HISTORY must be an absolute database path");
+  const ids = watch?.split(",").map((id) => id.trim()) ?? [];
+  if (ids.length > 16 || ids.some((id) => !SESSION_ID.test(id))) throw new Error("SORTIE_MANAGER_HISTORY_WATCH must list up to 16 valid session IDs");
+  const destinations = new Set<"history" | "log">();
+  for (const route of (routes ?? "history").split(",").map((part) => part.trim())) {
+    if (route !== "history" && route !== "log") throw new Error("SORTIE_MANAGER_ALERT_ROUTES accepts history and log");
+    destinations.add(route);
+  }
+  return { file, watch: [...new Set(ids)], routes: destinations };
+}
+
+function privateDatabase(path: string): Database {
+  const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
+      throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
+    }
+    const db = new Database(path);
+    try {
+      db.exec(`
+        PRAGMA busy_timeout = 100;
+        PRAGMA max_page_count = 65536;
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS history_host (
+          session TEXT NOT NULL, at INTEGER NOT NULL, cpu REAL, memory REAL,
+          disk_read REAL, disk_write REAL, net_rx REAL, net_tx REAL, gpu REAL, gpu_mem REAL, gpu_temp REAL,
+          PRIMARY KEY (session, at)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS history_host_at ON history_host(at);
+        CREATE TABLE IF NOT EXISTS history_workload (
+          session TEXT NOT NULL, at INTEGER NOT NULL, name TEXT NOT NULL, cpu REAL NOT NULL, memory REAL,
+          PRIMARY KEY (session, name, at),
+          FOREIGN KEY (session, at) REFERENCES history_host(session, at) ON DELETE CASCADE
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS history_workload_host ON history_workload(session, at);
+        CREATE TABLE IF NOT EXISTS history_alert (
+          seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS history_alert_at ON history_alert(at);
+      `);
+      return db;
+    } catch (error) { db.close(); throw error; }
+  } finally { closeSync(fd); }
+}
+
+const percent = (used: number | null, total: number | null) =>
+  used !== null && total !== null && total > 0 ? Math.max(0, Math.min(100, (used / total) * 100)) : null;
+const label = (value: string) => truncateUtf8(redact(value.replace(/[\x00-\x1f\x7f]/g, "").normalize("NFC")), 80);
+
+export type HistoryQuery = { ids: string[]; range: number; field: string; workload: string | null; alerts: boolean };
+
+export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
+  const ids = [...new Set(q.get("ids")?.split(",") ?? [])];
+  const range = RANGE_MS[(q.get("range") ?? "1h") as keyof typeof RANGE_MS];
+  const metric = q.get("metric") ?? "cpu";
+  const workload = q.get("workload") || null;
+  const fields = workload ? WORK_FIELDS : HOST_FIELDS;
+  if (!Object.hasOwn(RANGE_MS, q.get("range") ?? "1h") || !Object.hasOwn(fields, metric) ||
+      ids.length > 8 || ids.some((id) => !SESSION_ID.test(id)) || (workload && new TextEncoder().encode(workload).length > 80)) return null;
+  const field = Object.entries(fields).find(([key]) => key === metric)![1];
+  return { ids, range, field, workload, alerts: q.get("alerts") === "1" };
+}
+
+export type HistoryResult = {
+  sessions: { id: string; at: number }[];
+  workloads: { name: string }[];
+  points: { id: string; bucket: number; value: number | null }[];
+  events: { at: number; id: string; kind: AlertKind; detail: string }[];
+  start: number;
+  step: number;
+  buckets: number;
+};
+
+type Incident = { uptime: number; oom: number | null; active: Set<string>; down: boolean; seen: number };
+
+export class MetricHistory {
+  private readonly db: Database;
+  private readonly incidents = new Map<string, Incident>();
+  private readonly emit: (session: string, kind: AlertKind, detail: string) => void;
+  private readonly routes: HistoryConfig["routes"];
+  private nextPrune = 0;
+
+  constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void) {
+    this.db = privateDatabase(config.file);
+    this.routes = config.routes;
+    this.emit = emit;
+  }
+
+  close(): void { this.db.close(); }
+
+  private incident(session: string, now: number): Incident {
+    let state = this.incidents.get(session);
+    if (!state) {
+      state = { uptime: 0, oom: null, active: new Set(), down: false, seen: now };
+      this.incidents.set(session, state);
+    }
+    state.seen = now;
+    if (this.incidents.size > 512) this.incidents.delete(this.incidents.keys().next().value!);
+    return state;
+  }
+
+  private alert(session: string, at: number, kind: AlertKind, detail: string): void {
+    if (this.routes.has("log")) this.emit(session, kind, detail);
+    if (this.routes.has("history")) this.db.query("INSERT INTO history_alert(at,session,kind,detail) VALUES (?,?,?,?)").run(at, session, kind, detail);
+  }
+
+  disconnect(session: string, now: number): void {
+    const state = this.incident(session, now);
+    if (state.down) return;
+    state.down = true;
+    this.alert(session, now, "disconnect", "Telemetry disconnected");
+    this.prune(now);
+  }
+
+  sample(session: string, now: number, m: Metrics): void {
+    const state = this.incident(session, now);
+    const active = new Set<string>();
+    if (m.uptimeS < state.uptime) { state.active.clear(); state.oom = null; }
+    state.uptime = m.uptimeS;
+    state.down = false;
+    for (const disk of m.fs.slice(0, 32)) {
+      const fill = percent(disk.usedKiB, disk.sizeKiB);
+      if (fill === null || fill < 90) continue;
+      const key = "disk:" + label(disk.mount);
+      active.add(key);
+      if (!state.active.has(key)) this.alert(session, now, "disk-full", `${key.slice(5)} is ${Math.floor(fill)}% full`);
+    }
+    if ((m.psi.memory ?? 0) >= 10) {
+      active.add("memory");
+      if (!state.active.has("memory")) this.alert(session, now, "memory-pressure", "Memory pressure reached 10%");
+    }
+    if (m.oomKills !== null) {
+      if (state.oom !== null && m.oomKills > state.oom) this.alert(session, now, "oom", `Kernel OOM kills increased to ${m.oomKills}`);
+      state.oom = m.oomKills;
+    }
+    state.active = active;
+
+    const at = Math.floor(now / SAMPLE_MS) * SAMPLE_MS;
+    this.db.transaction(() => {
+      const saved = this.db.query(`INSERT INTO history_host VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(session, at) DO UPDATE SET
+          cpu=excluded.cpu, memory=excluded.memory, disk_read=excluded.disk_read, disk_write=excluded.disk_write,
+          net_rx=excluded.net_rx, net_tx=excluded.net_tx, gpu=excluded.gpu, gpu_mem=excluded.gpu_mem, gpu_temp=excluded.gpu_temp
+        WHERE history_host.cpu IS NULL AND excluded.cpu IS NOT NULL`).run(
+        session, at, m.cpuPct, percent(m.memUsedKiB, m.memTotalKiB), m.diskReadBps, m.diskWriteBps,
+        m.netRxBps, m.netTxBps, m.gpuPct, percent(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB), m.gpuTemperatureC,
+      );
+      if (!saved.changes) return;
+      this.db.query("DELETE FROM history_workload WHERE session = ? AND at = ?").run(session, at);
+      for (const p of m.top) {
+        const name = label(p.comm);
+        if (!name) continue;
+        this.db.query(`INSERT INTO history_workload VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET
+          cpu = cpu + excluded.cpu,
+          memory = CASE WHEN memory IS NULL OR excluded.memory IS NULL THEN NULL ELSE memory + excluded.memory END`)
+          .run(session, at, name, p.cpu, p.mem);
+      }
+    })();
+    this.prune(now);
+  }
+
+  private prune(now: number): void {
+    if (now < this.nextPrune) return;
+    this.db.query("DELETE FROM history_host WHERE at < ?").run(now - RETENTION_MS);
+    this.db.query("DELETE FROM history_alert WHERE at < ?").run(now - RETENTION_MS);
+    for (const [id, state] of this.incidents) if (state.seen < now - ORPHAN_WINDOW_MS) this.incidents.delete(id);
+    this.nextPrune = now + 3600000;
+  }
+
+  read(query: HistoryQuery, now: number): HistoryResult {
+    this.prune(now);
+    const { ids, range, workload, alerts } = query;
+    const since = now - range;
+    const step = Math.max(SAMPLE_MS, range / 120);
+    const start = Math.floor(since / step) * step;
+    const columns = workload ? Object.values(WORK_FIELDS) : Object.values(HOST_FIELDS);
+    if (!columns.includes(query.field)) throw new Error("invalid history metric");
+    const slots = ids.map(() => "?").join(",");
+    const cutoff = now - RETENTION_MS;
+    const sessions = this.db.query<HistoryResult["sessions"][number], [number, number]>(`
+      SELECT session AS id, MAX(at) AS at FROM (
+        SELECT session, MAX(at) AS at FROM history_host WHERE at >= ? GROUP BY session
+        UNION ALL SELECT session, MAX(at) AS at FROM history_alert WHERE at >= ? GROUP BY session
+      ) GROUP BY session ORDER BY at DESC, id LIMIT 100`).all(cutoff, cutoff);
+    const workloads = ids.length ? this.db.query<HistoryResult["workloads"][number], (string | number)[]>(`SELECT name FROM history_workload WHERE session IN (${slots}) AND at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 50`).all(...ids, since) : [];
+    const points = ids.length ? this.db.query<HistoryResult["points"][number], (string | number)[]>(`
+      SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, AVG(${query.field}) AS value
+      FROM ${workload ? "history_workload" : "history_host"}
+      WHERE session IN (${slots}) AND at >= ? AND at <= ? ${workload ? "AND name = ?" : ""}
+      GROUP BY session, bucket ORDER BY session, bucket
+    `).all(start, step, ...ids, since, now, ...(workload ? [workload] : [])) : [];
+    const events = alerts && ids.length ? this.db.query<HistoryResult["events"][number], (string | number)[]>(`
+      SELECT at, session AS id, kind, detail FROM history_alert WHERE session IN (${slots}) AND at >= ? AND at <= ?
+      ORDER BY at DESC, seq DESC LIMIT 100`).all(...ids, since, now) : [];
+    return { sessions, workloads, points, events, start, step, buckets: Math.floor((now - start) / step) + 1 };
+  }
+}

@@ -7,7 +7,7 @@ export const PRESET_TEXT_FIELDS = ["dir", "backend", "host", "provider", "profil
 const MAX_PRESET_NAME = 64;
 const MAX_PRESETS = 200;
 
-export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & { keep: boolean };
+export type PresetForm = Record<(typeof PRESET_TEXT_FIELDS)[number], string> & { keep: boolean; count?: number; attach?: boolean };
 export type Preset = { name: string; form: PresetForm };
 
 function isPreset(v: unknown): v is Preset {
@@ -16,7 +16,8 @@ function isPreset(v: unknown): v is Preset {
   if (typeof p.name !== "string" || !validName(p.name)) return false;
   if (typeof p.form !== "object" || p.form === null) return false;
   const f = p.form as Record<string, unknown>;
-  return typeof f.keep === "boolean" && PRESET_TEXT_FIELDS.every((k) => typeof f[k] === "string");
+  return typeof f.keep === "boolean" && PRESET_TEXT_FIELDS.every((k) => typeof f[k] === "string") &&
+    (f.count === undefined || validCount(f.count)) && (f.attach === undefined || typeof f.attach === "boolean");
 }
 
 /** Invisible format characters and lone surrogates cannot be part of a preset identity: they
@@ -75,8 +76,13 @@ export function parsePresets(raw: string | null): Preset[] {
   return v.map((p, i) => ({ name: names[i] ?? p.name, form: pickForm(p.form) }));
 }
 
+function validCount(count: unknown): count is number {
+  return typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= 20;
+}
+
 function pickForm(f: PresetForm): PresetForm {
-  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, f[k]])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: f.keep };
+  if (f.count !== undefined && !validCount(f.count)) throw new Error("Machine count must be from 1 to 20");
+  return { ...(Object.fromEntries(PRESET_TEXT_FIELDS.map((k) => [k, f[k]])) as Record<(typeof PRESET_TEXT_FIELDS)[number], string>), keep: f.keep, ...(f.count === undefined ? {} : { count: f.count }), ...(f.attach === undefined ? {} : { attach: f.attach }) };
 }
 
 /** Insert or replace `name` with `form` and return the list sorted by name. Names store as NFC. */
@@ -90,4 +96,26 @@ export function savePreset(all: Preset[], name: string, form: PresetForm): Prese
 
 export function deletePreset(all: Preset[], name: string): Preset[] {
   return all.filter((p) => presetName(p.name) !== presetName(name));
+}
+
+export function setupLaunchBudget(form: HTMLFormElement, meta: {
+  workloadTTL?: boolean;
+  launchLimits?: { maxMachines?: number; maxTtlSeconds?: number };
+}, sync: () => void): void {
+  const count = form.querySelector<HTMLInputElement>("#launch-count")!;
+  count.max = String(Math.min(20, meta.launchLimits?.maxMachines ?? 20));
+  form.querySelector("#launch-count-hint")!.textContent = `Machines: 1 to ${count.max} per submission.`;
+  if (!meta.workloadTTL) return;
+  if (!form.elements.namedItem("ttlSeconds")) {
+    count.closest(".row")!.insertAdjacentHTML("afterend", `<label>Workload lifetime in seconds
+      <input type="number" name="ttlSeconds" id="launch-ttl" min="1" step="1">
+      <span class="hint">Detached workloads only. Requests safe removal on completion or expiry. Shell and Keep are incompatible.</span>
+    </label>`);
+    form.querySelector("#launch-ttl")!.addEventListener("input", sync);
+  }
+  const ttl = form.elements.namedItem("ttlSeconds") as HTMLInputElement;
+  const limit = meta.launchLimits?.maxTtlSeconds;
+  ttl.max = String(limit ?? 2_592_000);
+  ttl.placeholder = limit === undefined ? "" : String(limit);
+  ttl.value = "";
 }

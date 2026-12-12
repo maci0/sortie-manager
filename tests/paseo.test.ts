@@ -1,0 +1,101 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parsePaseoProbe, paseoProbe, PaseoTunnels } from "../src/paseo.ts";
+import { startServer } from "../src/server.ts";
+
+const id = "20261212-140000";
+const second = "20261212-140001";
+const build = "1.2.3-bun.4-" + "a".repeat(64);
+
+test("Paseo probe accepts only the native release and a valid loopback port", () => {
+  expect(parsePaseoProbe(build + " 7680\n")).toEqual({ version: "1.2.3-bun.4", port: 7680 });
+  for (const out of [build + " 0\n", build + " 65536\n", build + " localhost:6767\n", "log " + build + " 6767\n", build + " 6767\nextra"]) {
+    expect(parsePaseoProbe(out)).toBeNull();
+  }
+  expect(() => paseoProbe("$(bad)")).toThrow("invalid session id");
+});
+
+test("stopping a pending forward prevents a late probe from starting it", async () => {
+  const tunnels = new PaseoTunnels("/no/such/sortie");
+  const probe = Promise.withResolvers<number>();
+  const starting = tunnels.start(id, 6767, () => probe.promise);
+  expect(await tunnels.start(id, 6767, () => probe.promise)).toBe(false);
+  tunnels.stopAll();
+  expect(await starting).toBe(false);
+  probe.resolve(6767);
+  expect(await tunnels.start(id, 6767, () => probe.promise)).toBe(false);
+  expect(tunnels.port(id)).toBeNull();
+});
+
+const reservePort = async () => {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+  const port = server.port!;
+  await server.stop(true);
+  return port;
+};
+
+async function waitClosed(port: number) {
+  for (let i = 0; i < 50; i++) {
+    try {
+      const listener = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() });
+      await listener.stop(true);
+      return;
+    } catch {
+      await Bun.sleep(20);
+    }
+  }
+  throw new Error("forward listener did not shut down");
+}
+
+test("authenticated Paseo routes validate the session and manage loopback forwards", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-"));
+  const sortie = join(dir, "sortie");
+  const entries = [id, second, "20261212-140002"].map((id, i) => ({ id, profile: i < 2 ? "paseo" : "shell", machine: "running" }));
+  writeFileSync(sortie, `#!/usr/bin/env bun
+const [cmd, id, spec] = process.argv.slice(2);
+if (cmd === "-o") {
+  console.log(spec === "ls" ? ${JSON.stringify(JSON.stringify({ items: entries }))} : "{}");
+} else if (cmd === "ssh") {
+  if (spec !== "--") process.exit(2);
+  if (process.argv[5]?.includes("agent ls")) {
+    console.log(JSON.stringify([{ status: "running", private: "hidden" }, { status: "idle" }]));
+  } else {
+    console.log(${JSON.stringify(build + " 7680")});
+  }
+} else if (cmd === "port") {
+  const [local, remote] = spec.split(":");
+  if (remote !== "7680") process.exit(2);
+  Bun.serve({ hostname: "127.0.0.1", port: Number(local), fetch: () => new Response("forward") });
+  process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
+}
+`, { mode: 0o700 });
+  const cfg = { port: 0, sortie, intervalS: 2, profilesDir: dir };
+  const server = startServer(cfg, { version: "test", launch: "run", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const auth = { cookie: "sortie_manager=test-token", origin: base, "content-type": "application/json" };
+  const route = (target = id) => `${base}/api/sessions/${target}/paseo`;
+  const start = (localPort: number, target = id) => fetch(route(target), { method: "POST", headers: auth, body: JSON.stringify({ localPort }) });
+  const local = await reservePort();
+  try {
+    expect((await fetch(route())).status).toBe(401);
+    expect((await fetch(route(), { method: "DELETE", headers: { ...auth, origin: "http://example.invalid" } })).status).toBe(403);
+    expect((await start(local, "20261212-140002")).status).toBe(409);
+    expect((await start(0)).status).toBe(400);
+    expect(await (await fetch(route(), { headers: auth })).json()).toEqual({ version: "1.2.3-bun.4", localPort: null, agents: { total: 2, running: 1 } });
+    expect(await (await start(local)).json()).toEqual({ localPort: local });
+    expect(await (await fetch(`http://127.0.0.1:${local}`)).text()).toBe("forward");
+    expect((await start(local, second)).status).toBe(502);
+    expect(await (await fetch(route(), { method: "DELETE", headers: auth })).json()).toEqual({ localPort: null });
+    await waitClosed(local);
+    expect((await start(local)).status).toBe(200);
+    expect((await fetch(`${base}/api/sessions/${id}/release`, { method: "POST", headers: auth, body: "{}" })).status).toBe(200);
+    await waitClosed(local);
+    expect((await start(local)).status).toBe(200);
+  } finally {
+    server.stopAll();
+    await waitClosed(local);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

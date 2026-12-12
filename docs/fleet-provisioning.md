@@ -1,0 +1,27 @@
+# Fleet resources and provisioning
+
+Open **Resources** to compare CPU and GPU utilization, memory usage, and root filesystem usage. Choose a column and direction to sort the whole fleet. Missing readings show as “n/a” and sort after available readings. The overview samples running machines through the existing stats streams, up to eight at once in the open dialog. Each probe waits up to two sampling intervals plus 10 seconds. Closing the dialog stops the scan. **Refresh samples** starts a new scan.
+
+In **Launch**, use **Fleet preset** to save a named launch configuration, including machine count and whether to attach to a single machine. Loading a preset fills the form. Review it and submit to launch. Presets are stored in the current browser and manager origin. Older presets load with one machine and attachment enabled.
+
+Detached submissions appear in **Provisioning queue**. The queue lists the status of each copy and its session ID when available. **Cancel queued copies** removes the copies that are still waiting. A copy already provisioning can finish and create a machine. Use the fleet controls to release a machine after checking it. A timeout or manager shutdown can leave a remotely provisioned machine behind. Check the fleet before resubmitting an uncertain launch.
+
+## Limits
+
+| Limit | Scope |
+| --- | --- |
+| 20 copies | One detached submission |
+| 4 concurrent provisioning processes | All REST submissions and attached WebSocket launches in one manager |
+| 80 waiting copies | One manager |
+| 10 minutes waiting | A queued copy is cancelled when its submission reaches the wait limit |
+| 10 minutes running | The manager terminates the local provisioning process group at its deadline |
+| 64 tracked jobs | Active jobs and completed jobs retained for up to 30 minutes |
+
+These limits apply to provisioning. A started profile continues under sortie's lifecycle. When a limit prevents admission, the API returns HTTP 429. An attached launch needs an immediate slot, while a detached launch can wait. Queue state and the request replay window live in memory and expire when the manager restarts.
+
+## API
+
+- `POST /api/provisioning` accepts `{spec, count}` and returns HTTP 202 with `{id}`. Reusing an `Idempotency-Key` with the same validated spec and count returns the same job while it is retained. A different payload with that key returns HTTP 409.
+- `GET /api/provisioning` returns `{jobs}` with each copy's state and, when available, a session ID or error message.
+- `DELETE /api/provisioning/:id` cancels that job's queued copies.
+- `POST /api/launch` uses the same queue and retains its response contract of waiting for per-copy results.

@@ -1,0 +1,28 @@
+# Persistent metric history
+
+Set `SORTIE_MANAGER_HISTORY` to a SQLite file in a private directory you control. The directory must already exist. The manager creates the file with mode `0600` and accepts an existing regular file only when it is private and owned by the manager's user. Keep the whole directory private because SQLite can create a rollback journal beside the database.
+
+```sh
+mkdir -p -m 700 "$HOME/.local/state/sortie-manager"
+SORTIE_MANAGER_HISTORY="$HOME/.local/state/sortie-manager/metrics.sqlite" make run
+```
+
+History is off by default. When enabled, the manager records sessions while their live stats stream runs. Set `SORTIE_MANAGER_HISTORY_WATCH` to a comma-separated list of up to 16 session IDs to record those sessions with the browser closed. The collectors share SSH streams with browser subscribers. Unavailable configured sessions retry through the stats collector. Remove retired IDs from the list before restarting the manager. An explicit release stops collection for that session in the running manager.
+
+The database saves one reading per session per 15-second slot. A fresh CPU reading can replace an initial gauge-only point in the same slot. Reads and recording trigger hourly cleanup of points and recorded alerts older than seven days. SQLite can reuse freed pages. The database is limited to 65,536 pages and records storage failures in the local manager log. A write failure leaves live telemetry available.
+
+## Compare machines and workloads
+
+Open **History** in the fleet actions, select up to eight session IDs and choose the last hour, day or seven days. Past sessions stay selectable while their data is retained. Choose a metric to compare aligned averages per time bucket. Gaps show buckets without readings. Series summaries give the average and peak of the displayed bucket averages.
+
+The host view includes CPU, memory, disk reads and writes, network in and out, GPU busy, GPU memory share and temperature. The live GPU card also shows VRAM used and total in MiB and the hottest GPU in °C. Both use the bounded NVIDIA query from the live collector. VRAM totals include devices with valid used and total readings. Missing fields remain unknown.
+
+The workload selector shows process command names from each session's existing top-eight CPU sample. CPU adds the observed fraction of one core across processes with the same name, so it can exceed 100%. Memory sums the observed resident shares and may count shared pages more than once. A process outside the sampled top eight contributes no measurements. No process arguments or environment values are stored.
+
+## Route alerts
+
+Set `SORTIE_MANAGER_ALERT_ROUTES=history` to show incidents in the History dialog. This is the default with persistence enabled. Use `log` for structured local stderr events or `history,log` for both. Existing live machine toasts continue while the cockpit is watching that machine. Background collectors can route incidents without an open browser.
+
+The recorded incidents cover filesystems reaching 90%, memory pressure reaching 10%, increasing OOM kill counts and collector disconnects. The collector suppresses repeated alerts during the same scan condition or outage. The incident state resets across manager restarts. Alert details and process names use the manager's credential-pattern redaction.
+
+The history dashboard reads the authenticated loopback `GET /api/history` endpoint. Its filters are `ids`, `range`, `metric`, optional `workload` and `alerts=1`. Anonymous Prometheus scrapes never query the database.

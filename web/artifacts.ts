@@ -1,0 +1,92 @@
+const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
+  <form method="dialog">
+    <h2 id="artifact-title">Session artifacts</h2>
+    <p id="artifact-session"></p>
+    <label>File <select id="artifact-file" disabled></select></label>
+    <button type="button" id="artifact-read" disabled>Preview text</button>
+    <button type="button" id="artifact-download" disabled>Download</button>
+    <button>Close</button>
+    <p id="artifact-status" role="status"></p>
+    <pre id="artifact-preview"></pre>
+  </form>
+</dialog>`;
+
+type Artifact = { path: string; size: number };
+type List = { entries: Artifact[]; truncated: boolean };
+type Preview = { text: string; truncated: boolean };
+
+export function openArtifacts(id: string): void {
+  if (!document.getElementById("artifacts")) document.body.insertAdjacentHTML("beforeend", markup);
+  const dialog = document.querySelector<HTMLDialogElement>("#artifacts")!;
+  if (dialog.open) return;
+  const files = dialog.querySelector<HTMLSelectElement>("#artifact-file")!;
+  const preview = dialog.querySelector<HTMLElement>("#artifact-preview")!;
+  const status = dialog.querySelector<HTMLElement>("#artifact-status")!;
+  const show = dialog.querySelector<HTMLButtonElement>("#artifact-read")!;
+  const download = dialog.querySelector<HTMLButtonElement>("#artifact-download")!;
+  const closed = new AbortController();
+  let busy = false;
+
+  const controls = () => {
+    files.disabled = busy || files.length === 0;
+    show.disabled = download.disabled = files.disabled;
+  };
+  async function request(mode: string, path?: string) {
+    const query = new URLSearchParams({ mode, ...(path !== undefined ? { path } : {}) });
+    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/artifacts?${query}`, {
+      signal: AbortSignal.any([closed.signal, AbortSignal.timeout(65_000)]),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+      throw new Error(body?.error?.message ?? "Artifact request failed");
+    }
+    return res;
+  }
+  async function load(mode: "list" | "preview" | "download") {
+    if (busy || closed.signal.aborted) return;
+    const path = files.value;
+    if (mode !== "list" && !path) return;
+    busy = true;
+    controls();
+    status.textContent = "Loading…";
+    try {
+      const res = await request(mode, mode === "list" ? undefined : path);
+      if (mode === "list") {
+        const result: List = await res.json();
+        if (closed.signal.aborted) return;
+        files.replaceChildren(...result.entries.map(file =>
+          new Option(`${file.path} (${file.size.toLocaleString()} bytes)`, file.path)));
+        status.textContent = result.truncated ? "Listing limit reached." : result.entries.length ? "" : "No artifacts available.";
+      } else if (mode === "preview") {
+        const result: Preview = await res.json();
+        if (closed.signal.aborted) return;
+        preview.textContent = result.text || "(Empty preview)";
+        status.textContent = result.truncated ? "Preview truncated." : "";
+      } else {
+        const blob = await res.blob();
+        if (closed.signal.aborted) return;
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = path.split("/").at(-1) ?? "artifact";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        status.textContent = "";
+      }
+    } catch (e) {
+      if (!closed.signal.aborted) status.textContent = e instanceof Error ? e.message : "Artifact request failed.";
+    } finally {
+      busy = false;
+      if (!closed.signal.aborted) controls();
+    }
+  }
+  dialog.querySelector<HTMLElement>("#artifact-session")!.textContent = id;
+  files.replaceChildren();
+  preview.textContent = "";
+  files.onchange = () => { preview.textContent = ""; status.textContent = ""; };
+  show.onclick = () => { preview.textContent = ""; void load("preview"); };
+  download.onclick = () => void load("download");
+  dialog.addEventListener("close", () => closed.abort(), { once: true });
+  dialog.showModal();
+  void load("list");
+}

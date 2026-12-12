@@ -11,6 +11,7 @@ const app = readFileSync("web/app.ts", "utf8");
 const alerts = readFileSync("web/alerts.ts", "utf8");
 const term = readFileSync("web/term.ts", "utf8");
 const desktop = readFileSync("web/desktop.ts", "utf8");
+const doctor = readFileSync("web/doctor.ts", "utf8");
 
 test("every id the page script dereferences exists in index.html (launch dialog opened)", () => {
   expect(html).toContain('id="launch-attach-hint"');
@@ -31,8 +32,8 @@ test("attach checkbox is described by its hint only when several machines disabl
 test("doctor results announce once via the status region, not a nested live list", () => {
   expect(html).not.toContain('id="doctor-checks" class="checks-list" aria-live=');
   expect(html).toContain('id="doctor-status" role="status"');
-  expect(app).toContain("some preflight checks need attention");
-  expect(app).not.toContain('"aria-hidden": "true" }, "checking"');
+  expect(doctor).toContain("some preflight checks need attention");
+  expect(doctor).not.toContain('"aria-hidden": "true" }, "checking"');
 });
 
 test("topology tip is display:none while hidden (VNU-clean); the live region carries it", () => {
@@ -115,7 +116,7 @@ test("confirm dialog defaults to Cancel for destructive actions", () => {
 });
 
 test("doctor and profile errors re-announce and mark the field invalid", () => {
-  expect(app).toContain('announce.textContent = "";');
+  expect(doctor).toContain('announce.textContent = "";');
   expect(app).toContain('nameEl.setAttribute("aria-invalid", "true")');
   expect(app).toContain('nameEl.setAttribute("aria-describedby", "profile-status")');
 });
