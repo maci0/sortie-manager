@@ -9,13 +9,13 @@
 
 import type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
 import { redact } from "./redact.ts";
-import { currentLogCapture, currentRequestId } from "./requestctx.ts";
+import { currentLogCapture, currentLogClock, currentRequestId } from "./requestctx.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 /** Re-exported so existing `log.ts` type importers (`sortie.ts`, `copies.ts`) keep naming the sink module; the definitions live in leaf `logtypes.ts`. */
 export type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
 
-export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now: () => number = () => Date.now()): void {
+export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now?: () => number): void {
   // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
   // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way
   // any UTF-8 encoding of the line would.
@@ -29,7 +29,7 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
     // An out-of-range injected/default reading (`Date` throws RangeError past ±8.64e15)
     // must not drop the line: read it as the null instant the log schema admits, the way
     // `web/time.ts` ServerClock falls back for an unnameable instant.
-    const stamp = now();
+    const stamp = (now ?? currentLogClock() ?? (() => Date.now()))();
     entry.ts = Number.isFinite(stamp) && Math.abs(stamp) <= 8640000000000000 ? new Date(stamp).toISOString() : null;
     entry.level = level;
     entry.msg = replaceLoneSurrogates(msg);
@@ -45,7 +45,7 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
 }
 
 /* Global capture for escapes no handler claimed: one error line each, ALS rid when present. */
-export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e: unknown, now: () => number = () => Date.now()): void {
+export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e: unknown, now?: () => number): void {
   try {
     const rid = currentRequestId();
     logLine("error", kind, { ...(rid !== null ? { rid } : {}), ...errFields(e) }, undefined, now);

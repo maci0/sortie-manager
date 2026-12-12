@@ -406,4 +406,6 @@ test("nested JSON lone surrogates cannot reach a card field", () => {
   expect(JSON.stringify(ts)).toContain("a\uFFFDb");
   expect(JSON.stringify(ts)).toContain("direct c\uFFFDd");
   expect(hasLoneSurrogate(JSON.stringify(ts))).toBe(false);
+  // Same result object in any key order replays byte-for-byte.
+  expect(parseProbe("x", '@@result\n{"b":1,"a":2}\n@@end\n')).toEqual(parseProbe("x", '@@result\n{"a":2,"b":1}\n@@end\n'));
 });

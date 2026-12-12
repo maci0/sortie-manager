@@ -1262,7 +1262,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return bad("unexpected Host header", 421);
       }
       const route = routeOf(url.pathname);
-      enterRequest(rid, reg, route === "/api/logs" ? undefined : logSearch.append);
+      enterRequest(rid, reg, route === "/api/logs" ? undefined : logSearch.append, ts);
       const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics";
       const finish = (res: Response): Response => {
         if (!tracked) return res;
@@ -1647,7 +1647,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
                 const { done, value } = await stdoutReader.read();
                 if (done) break;
                 // `ws.data` here is `DesktopData` (this handler only runs for desktop sockets); the handler's `ServerWebSocket<WSData>` still types it as the union, so narrow once at this boundary.
-                await wsDesktopSend(ws as ServerWebSocket<DesktopData>, value, onDesktopStall);
+                await wsDesktopSend(ws as ServerWebSocket<DesktopData>, value, onDesktopStall, ts);
                 if (ws.readyState !== WebSocket.OPEN) break;
               }
             } catch (e) {

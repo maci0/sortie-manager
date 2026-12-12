@@ -20,14 +20,19 @@ export interface SortieCounter {
 }
 
 type CaptureLog = (entry: LogEntry) => void;
-const requestContext = new AsyncLocalStorage<{ rid: string; reg: SortieCounter | null; captureLog?: CaptureLog }>();
+const requestContext = new AsyncLocalStorage<{ rid: string; reg: SortieCounter | null; captureLog?: CaptureLog; now?: () => number }>();
 
 export function currentLogCapture(): CaptureLog | undefined {
   return requestContext.getStore()?.captureLog;
 }
 
-export function runInRequest<T>(rid: string, reg: SortieCounter | null, fn: () => T): T {
-  return requestContext.run({ rid, reg }, fn);
+export function runInRequest<T>(rid: string, reg: SortieCounter | null, fn: () => T, now?: () => number): T {
+  return requestContext.run({ rid, reg, ...(now ? { now } : {}) }, fn);
+}
+
+/** The wall clock bound for this request, when the server bound one: deep `logLine` calls that cannot take `ts` still stamp the injected instant, so one seed replays every line. */
+export function currentLogClock(): (() => number) | undefined {
+  return requestContext.getStore()?.now;
 }
 
 export function currentRequestId(): string | null {
@@ -43,8 +48,8 @@ export function currentRegistry(): SortieCounter | null {
  * binds rid + registry for the handler's own async execution and every continuation it spawns
  * (probes, timers, spawned-process callbacks), which is exactly the request's lifetime.
  */
-export function enterRequest(rid: string, reg: SortieCounter | null, captureLog?: CaptureLog): void {
-  requestContext.enterWith({ rid, reg, ...(captureLog ? { captureLog } : {}) });
+export function enterRequest(rid: string, reg: SortieCounter | null, captureLog?: CaptureLog, now?: () => number): void {
+  requestContext.enterWith({ rid, reg, ...(captureLog ? { captureLog } : {}), ...(now ? { now } : {}) });
 }
 
 // Bound rid as a log field, or nothing outside a request: WS streams and stream callbacks share one shape instead of re-spreading the null check per site. Empty rid (re-entered test lane) counts as unbound.

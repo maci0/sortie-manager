@@ -170,7 +170,9 @@ const unescapeLabel = (v: string): string => v
  * handling so one machine cannot invalidate the page.
  */
 export function addPage(into: Page, text: string, labels: Record<string, string>): void {
-  const extra = Object.entries(labels).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
+  // Name order, not caller key order: the same label set spelled in any order
+  // renders byte-identically, and the fast/slow paths share one ordering.
+  const extra = Object.entries(labels).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
   const conflict = new Set(Object.keys(labels));
   // A tail without "\n" is a torn last line and is dropped, as split+pop did.
   let current = "";

@@ -227,9 +227,12 @@ function resultCard(line: string | undefined): Card | null {
     const r = JSON.parse(line) as Record<string, unknown>;
     // Parsed keys/values can carry a lone surrogate from a "\ud800" escape in the JSON text,
     // which the line-level clean in parseProbe cannot see (six ASCII chars there): clean here too.
+    // Name order, not JSON key order: the same result object spelled in any key
+    // order replays byte-for-byte (a replay cannot fix the writer's key order).
     const rows: [string, string][] = Object.entries(r)
       .filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v))
-      .map(([k, v]) => [replaceLoneSurrogates(k), v === null ? "n/a" : typeof v === "string" ? replaceLoneSurrogates(v) : String(v)]);
+      .map(([k, v]) => [replaceLoneSurrogates(k), v === null ? "n/a" : typeof v === "string" ? replaceLoneSurrogates(v) : String(v)] as [string, string])
+      .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
     // A non-JSON result line is remote output, not a probe failure; the run log card shows it verbatim.

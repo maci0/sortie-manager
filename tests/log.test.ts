@@ -605,6 +605,19 @@ test("logUnhandled stamps the injected instant, so an escape line replays byte-f
   expect((JSON.parse(seen[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
 });
 
+test("a bare logLine inside a request stamps the bound clock, so deep failures replay byte-for-byte", () => {
+  const at = Date.parse("2026-12-11T13:40:00Z");
+  const lines: string[] = [];
+  runInRequest("rid-clock-1", null, () => {
+    logLine("warn", "artifact probe failed", { id: "x" }, (l) => lines.push(l));
+    logLine("warn", "artifact probe failed", { id: "x" }, (l) => lines.push(l));
+  }, () => at);
+  enterRequest("", null);
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toBe(lines[1]);
+  expect((JSON.parse(lines[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
+});
+
 test("logUnhandled emits one redacted error line carrying the bound rid if any", () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   try {

@@ -42,7 +42,7 @@ export const DESKTOP_STALL_MS = 30_000;
  * timer killed a healthy stream. Both `drain` and `close` release all waiters so no pending
  * resolves or timers survive closure.
  */
-export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => void): Promise<void> {
+export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => void, now?: () => number): Promise<void> {
   const d = ws.data;
   if (ws.readyState !== WebSocket.OPEN) return Promise.resolve();
   let queued: number;
@@ -53,7 +53,7 @@ export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => vo
     // or its buffer is wedged): tear down through the stall path instead of
     // resolving as delivered, which would loop-read frames into a dead socket
     // while the stream reads healthy.
-    logLine("warn", "desktop socket send failed, ending stream", { ...ridField(), id: d.id, ...errFields(e) });
+    logLine("warn", "desktop socket send failed, ending stream", { ...ridField(), id: d.id, ...errFields(e) }, undefined, now);
     onStall();
     return Promise.resolve();
   }

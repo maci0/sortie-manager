@@ -50,6 +50,9 @@ test("the in-place sample scan decides exactly what the full parse decides", () 
     render1("# TYPE x counter\nx{a=\"1\"} 5\n", { machine: "m" }),
   );
   expect(counterSum("# TYPE x counter\r\nx{a=\"1\"} 5\r\n", "x", { a: "1" })).toBe(5);
+  // Same label set in any caller key order renders byte-identically (both paths).
+  expect(render1('x{a="1"} 5\n', { machine: "m", repo: "r" })).toBe(render1('x{a="1"} 5\n', { repo: "r", machine: "m" }));
+  expect(render1('x{a="a\\nb"} 5\n', { machine: "m", repo: "r" })).toBe(render1('x{a="a\\nb"} 5\n', { repo: "r", machine: "m" }));
 });
 
 test("HELP text folds to NFC, so NFD and NFC spellings of one help render identical bytes in any scrape order", () => {
