@@ -292,7 +292,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let history: MetricHistory | undefined;
   let nextHistoryError = 0;
   const historySubscriber = {};
-  const provisioning = new Provisioning(4, undefined, now, cfg.jobId, ts);
+  const provisioning = new Provisioning(4, undefined, now, cfg.jobId, ts, cfg.timers);
   const launchBudget = new LocalLaunchBudget(ts);
   const reserveLaunch = async (count: number) => {
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
@@ -397,7 +397,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // a local install fact the page never needs; the log line above keeps it via errFields.
         return { out: "", err: "cannot run sortie", code: -1, spawn: true };
       }
-      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
+      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       const secs = Math.max(0, now() - started) / 1000;
       reg.sshEnd(outcome, secs, kind);

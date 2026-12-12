@@ -52,3 +52,51 @@ test("browserClocks production pair reads the real clocks", () => {
   expect(Number.isFinite(browserClocks.wall())).toBe(true);
   expect(Number.isFinite(browserClocks.mono())).toBe(true);
 });
+
+test("sortieJSON fires its timeout off Config.timers, so one seed replays the deadline", async () => {
+  // A stand-in sortie that never answers (holds its pipes): only the injected
+  // timer queue can settle the call. Before the seam was wired through
+  // Config, sortieJSON ignored cfg timers and waited real milliseconds
+  // (10 min default) even though collectOutput itself was drivable — a
+  // seeded replay could not fast-forward a hung sortie call.
+  const { mkdtempSync, chmodSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { sortieJSON } = await import("../src/sortie.ts");
+  const dir = mkdtempSync(join(tmpdir(), "dst-hung-sortie-"));
+  const bin = join(dir, "hung-sortie");
+  writeFileSync(bin, "#!/bin/sh\nsleep 30\n");
+  chmodSync(bin, 0o755);
+  type Timer = { at: number; fn: () => void; cleared: boolean };
+  const timers: Timer[] = [];
+  let simNow = 0;
+  const fake = {
+    setTimeout: (fn: () => void, ms: number) => {
+      const t: Timer = { at: simNow + ms, fn, cleared: false };
+      timers.push(t);
+      return t as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimeout: (timer: ReturnType<typeof setTimeout>) => { (timer as unknown as Timer).cleared = true; },
+  };
+  const advance = (ms: number) => {
+    simNow += ms;
+    for (const t of [...timers].sort((a, b) => a.at - b.at)) {
+      if (!t.cleared && t.at <= simNow) { t.cleared = true; t.fn(); }
+    }
+  };
+  const pending = sortieJSON({ sortie: bin, timers: fake, now: () => simNow }, ["ls"], undefined, { timeoutMs: 100 });
+  // Let the spawn + collectOutput arm its timeout before advancing.
+  for (let i = 0; i < 50 && timers.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+  expect(timers.length).toBeGreaterThan(0);
+  advance(100);
+  await Promise.resolve();
+  advance(1_000);
+  await Promise.resolve();
+  advance(1_000);
+  const r = await pending;
+  expect(r.ok).toBe(false);
+  if (!r.ok) {
+    expect(r.kind).toBe("error");
+    expect(r.message).toContain("timed out after 100 ms");
+  }
+});

@@ -593,3 +593,47 @@ test("a collector deferred by the streaming cap counts a stats refusal", async (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("stall watchdog fires off the injected timers, so one seed replays the stall", async () => {
+  // DST: before the seam, the watchdog armed a real setTimeout a seeded
+  // clock advance could not fire — replaying a stalled stream meant waiting
+  // real stallMs. Same fake-queue shape as tests/spawn-clocks.test.ts.
+  type Timer = { at: number; fn: () => void; cleared: boolean };
+  const timers: Timer[] = [];
+  let simNow = 0;
+  const fake = {
+    setTimeout: (fn: () => void, ms: number) => {
+      const t: Timer = { at: simNow + ms, fn, cleared: false };
+      timers.push(t);
+      return t as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimeout: (timer: ReturnType<typeof setTimeout>) => { (timer as unknown as Timer).cleared = true; },
+  };
+  const advance = (ms: number) => {
+    simNow += ms;
+    for (const t of [...timers].sort((a, b) => a.at - b.at)) {
+      if (!t.cleared && t.at <= simNow) { t.cleared = true; t.fn(); }
+    }
+  };
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-stall-seam");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const stalling = join(dir, "fake-sortie");
+  writeFileSync(stalling, "#!/bin/sh\necho banner-not-frames\nsleep 60\n", { mode: 0o755 });
+  chmodSync(stalling, 0o755);
+  const c = new Collector({ sortie: stalling, intervalS: 1, stallMs: 100, now: () => simNow, timers: fake }, "20261211-122115");
+  const sent: string[] = [];
+  c.subs.add({ send: (s: string) => sent.push(s) });
+  try {
+    c.start();
+    // Let the spawn happen and the watchdog arm on the fake queue.
+    for (let i = 0; i < 100 && timers.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+    expect(timers.length).toBeGreaterThan(0);
+    advance(100); // watchdog fires: kill group, exit path sends down
+    for (let i = 0; i < 100 && !sent.some((s) => s.includes("stalled")); i++) await new Promise((r) => setTimeout(r, 2));
+    expect(sent.some((s) => s.includes("stalled"))).toBe(true);
+  } finally {
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

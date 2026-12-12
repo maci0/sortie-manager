@@ -1,6 +1,6 @@
 import { monoClock, wallClock } from "./clock.ts";
 import { childEnv } from "./childenv.ts";
-import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
+import { GROUP_SPAWN, collectOutput, killGroup, type CollectTimers } from "./spawn.ts";
 import { logLine } from "./log.ts";
 import type { LogField } from "./logtypes.ts";
 import { currentRegistry, ridField } from "./requestctx.ts";
@@ -47,7 +47,7 @@ type SortieErr = { ok: false; kind: string; message: string; exitCode: number; s
 export type SortieResult = SortieOk | SortieErr;
 
 /** The slice of `Config` (`config.ts`) `sortieJSON` reads — sortie path plus the injected clocks — named structurally so this low-level spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). `clock.ts` already takes the same structural `{now?}`. */
-export type SortieConfig = { sortie: string; now?: (() => number) | undefined };
+export type SortieConfig = { sortie: string; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
 
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {
@@ -135,7 +135,7 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
   const abort = () => { if (proc.exitCode === null) killGroup(proc); };
   opts?.signal?.addEventListener("abort", abort, { once: true });
   const timeoutMs = opts?.timeoutMs ?? CALL_TIMEOUT_MS;
-  const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs, maxBytes: opts?.maxBytes ?? STDOUT_KEEP_BYTES })
+  const { out: stdout, err: stderr, code: exitCode, timedOut } = await collectOutput(proc, { timeoutMs, maxBytes: opts?.maxBytes ?? STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) })
     .finally(() => opts?.signal?.removeEventListener("abort", abort));
   const done = (r: SortieResult): SortieResult => observe(r, r.ok ? "ok" : timedOut ? "timeout" : r.kind);
   if (timedOut) {

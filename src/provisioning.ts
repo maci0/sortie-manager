@@ -5,6 +5,7 @@ import type { SortieResult } from "./sortie.ts";
 import { errFields, errMessage, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { redact } from "./redact.ts";
+import type { CollectTimers } from "./spawn.ts";
 import { tailChars } from "./text.ts";
 
 export const PROVISION_RUNTIME_MS: number = 10 * 60_000;
@@ -36,6 +37,9 @@ function failure(kind: string, message: string): SortieResult {
 /** A settled copy that already logged its cause in the thrown arm (`logged`). */
 type Settled = SortieResult & { logged?: boolean };
 
+/** Timer seam for the queue-wait deadline: the one `CollectTimers` shape (`src/spawn.ts`), carried by `Config.timers`. Production real timers by default; a seeded test passes its simulated queue so advancing simulated time cancels a queued job instead of waiting real `waitMs`. A fake returns its own handle cast to `ReturnType<typeof setTimeout>`, as in `tests/spawn-clocks.test.ts`. */
+export type ProvisionTimers = CollectTimers;
+
 export class Provisioning {
   private readonly jobs = new Map<string, Job>();
   private readonly controller = new AbortController();
@@ -44,6 +48,7 @@ export class Provisioning {
   private readonly now: () => number;
   private readonly ts: () => number;
   private readonly mintId: () => string;
+  private readonly timers: ProvisionTimers;
   private active = 0;
 
   // `now`/`mintId` are the injectable seams (mirroring `Config.now`/`Config.jobId`): production
@@ -52,7 +57,7 @@ export class Provisioning {
   // `ts` is the wall clock stamping log lines — `now` above measures retention on a monotonic
   // clock and must never stamp a log line (see clock.ts); it defaults to the real wall clock
   // (ALS-bound per-request `ts` still wins inside a request via logLine's bound clock).
-  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID(), ts: () => number = () => Date.now()) {
+  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID(), ts: () => number = () => Date.now(), timers?: ProvisionTimers) {
     // The slot cap and the queue-wait bound are this aggregate's own invariants, guarded here
     // like `bounded()` guards its parallel: a NaN parallel admits unlimited terminal slots
     // (`active >= NaN` never holds), a fractional one admits its ceiling, and a non-positive
@@ -64,6 +69,7 @@ export class Provisioning {
     this.now = now;
     this.ts = ts;
     this.mintId = mintId;
+    this.timers = timers ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
   }
 
   submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true } | { kind: "full" | "mismatch" | "budget" } {
@@ -96,7 +102,7 @@ export class Provisioning {
     const { promise: done, resolve } = Promise.withResolvers<SortieResult[]>();
     const job: Job = { id, ...(key ? { key } : {}), hash, copies: Array.from({ length: count }, () => ({ state: "queued" })), run, done, resolve };
     this.jobs.set(id, job);
-    job.timer = setTimeout(() => this.cancel(id, "Provisioning queue wait limit reached"), this.waitMs);
+    job.timer = this.timers.setTimeout(() => this.cancel(id, "Provisioning queue wait limit reached"), this.waitMs);
     this.pump();
     return { kind: "ok", id, done };
   }
@@ -147,7 +153,7 @@ export class Provisioning {
   }
 
   private settle(job: Job): void {
-    if (!job.copies.some((copy) => copy.state === "queued")) clearTimeout(job.timer);
+    if (!job.copies.some((copy) => copy.state === "queued") && job.timer) this.timers.clearTimeout(job.timer);
     if (job.settled !== undefined || job.copies.some((copy) => !copy.result)) return;
     job.settled = this.now();
     delete job.run;

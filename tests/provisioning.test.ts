@@ -290,3 +290,48 @@ test("a returned (not thrown) failed provisioning copy is logged once with kind 
     queue.stop();
   }
 });
+
+test("queue-wait deadline fires off the injected timers, so one seed replays the cancel", async () => {
+  // DST: the wait limit must not need real PROVISION_RUNTIME_MS (10 min) of
+  // wall time to fire. A queued copy behind a full parallel slot is cancelled
+  // only when the simulated queue advances past waitMs; before the seam the
+  // cancel arms a real timer a seeded clock advance cannot fire.
+  type Timer = { at: number; fn: () => void; cleared: boolean };
+  const timers: Timer[] = [];
+  let simNow = 0;
+  const fake = {
+    setTimeout: (fn: () => void, ms: number) => {
+      const t: Timer = { at: simNow + ms, fn, cleared: false };
+      timers.push(t);
+      return t as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimeout: (timer: ReturnType<typeof setTimeout>) => { (timer as unknown as Timer).cleared = true; },
+  };
+  const advance = (ms: number) => {
+    simNow += ms;
+    for (const t of [...timers].sort((a, b) => a.at - b.at)) {
+      if (!t.cleared && t.at <= simNow) { t.cleared = true; t.fn(); }
+    }
+  };
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((r) => (releaseFirst = r));
+  const queue = new Provisioning(1, 5_000, () => simNow, () => "job-q", () => simNow, fake);
+  try {
+    // Occupy the single parallel slot so the second job stays queued.
+    const first = queue.submit("spec-first", "k-first", 1, async () => { await firstGate; return { ok: true as const, data: { id: "20261212-140000" } }; });
+    if (first.kind !== "ok") throw new Error(first.kind);
+    const second = queue.submit("spec-second", "k-second", 1, async () => ({ ok: true as const, data: { id: "20261212-140001" } }));
+    if (second.kind !== "ok") throw new Error(second.kind);
+    advance(4_999);
+    await Promise.resolve();
+    // Past waitMs: the deadline cancels the queued copy on simulated time.
+    advance(2);
+    const results = await second.done;
+    expect(results[0]?.ok).toBe(false);
+    if (results[0] && !results[0].ok) expect(results[0].message).toContain("queue wait limit");
+    releaseFirst();
+    await first.done;
+  } finally {
+    queue.stop();
+  }
+});

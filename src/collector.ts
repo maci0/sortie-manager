@@ -10,7 +10,7 @@ import { childEnv } from "./childenv.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
-import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP } from "./spawn.ts";
+import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP, type CollectTimers } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
 import { requireSessionId } from "./session.ts";
 import { lastLines, tailChars } from "./text.ts";
@@ -18,8 +18,11 @@ import { lastLines, tailChars } from "./text.ts";
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. `collector` pins the subscribed collector at open so `close` detaches from it (never a successor installed by a release) even after it leaves the server's map. */
 export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch"; collector?: Collector };
 
-/** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
-type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined };
+/** Timer seam for the stall watchdog and retry ticks: the one `CollectTimers` shape (`src/spawn.ts`), carried by `Config.timers`. Production real timers by default; a seeded test passes its simulated queue so advancing simulated time fires the watchdog/retry instead of waiting real milliseconds. */
+export type CollectorTimers = CollectTimers;
+
+/** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock, timer queue — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
+type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined; timers?: CollectorTimers | undefined };
 
 const STATS_RETRY_MS = 5_000;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
@@ -51,9 +54,9 @@ export class Collector {
   last: Metrics | null = null;
   private prev: Sample | null = null;
   private proc: Subprocess<"ignore" | "pipe", "pipe", "pipe"> | null = null;
-  private retry: Timer | null = null;
+  private retry: ReturnType<typeof setTimeout> | null = null;
   /** Stall watchdog for `this.proc`: armed on spawn, re-armed on each parsed sample, cleared on stop/exit. */
-  private stall: Timer | null = null;
+  private stall: ReturnType<typeof setTimeout> | null = null;
   /** Which stream's watchdog `this.stall` is: a superseded stream's exit path must not clear (or fire through) its successor's timer. */
   private stallProc: Subprocess<"ignore" | "pipe", "pipe", "pipe"> | null = null;
   /** Cancels this stream's stderr reader; set on spawn, run by stop() and by the exit path. */
@@ -69,6 +72,7 @@ export class Collector {
   private slots = 0;
   /** Fired on the 0→1 slot transition (`takeSlot`), the mirror of `onRelease`: a collector revived after `stop()` re-claims its server slot there instead of leaking the count `stop()` released. Returning false refuses the claim (server streaming cap reached since this collector last held a slot): `start()` then defers its spawn to the retry tick instead of overshooting the cap. */
   private readonly onClaim: (() => boolean) | null;
+  private readonly timers: CollectorTimers;
   private readonly cfg: CollectorConfig;
   private readonly onRelease: ((c: Collector) => void) | null;
   // Declared here, not as a parameter property: parameter properties are not erasable
@@ -97,6 +101,7 @@ export class Collector {
     this.id = id;
     this.onRelease = onRelease ?? null;
     this.onClaim = onClaim ?? null;
+    this.timers = cfg.timers ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
     this.metrics = metrics;
     this.observe = observe;
   }
@@ -187,7 +192,7 @@ export class Collector {
     // readers race on prev/info/last and the orphaned proc is never tracked or killed.
     if (this.proc) return;
     if (this.retry) {
-      clearTimeout(this.retry);
+      this.timers.clearTimeout(this.retry);
       this.retry = null;
     }
     this.stopped = false;
@@ -203,7 +208,7 @@ export class Collector {
       this.metrics?.streamRefused("stats");
       logLine("warn", "telemetry stream deferred: streaming cap reached", { ...ridField(), id: this.id }, undefined, wallClock(this.cfg));
       this.send({ t: "down", message: "telemetry busy: streaming cap reached", retryMs: STATS_RETRY_MS });
-      if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
+      if (this.subs.size && !this.stopped) this.retry = this.timers.setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       return;
     }
     let proc: Subprocess<"ignore" | "pipe", "pipe", "pipe">;
@@ -228,7 +233,7 @@ export class Collector {
       this.prev = null;
       this.notify(null);
       this.send({ t: "down", message: `cannot run sortie ssh ${this.id}`, retryMs: STATS_RETRY_MS });
-      if (this.subs.size && !this.stopped) this.retry = setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
+      if (this.subs.size && !this.stopped) this.retry = this.timers.setTimeout(() => { this.retry = null; if (this.subs.size && !this.stopped) this.start(); }, STATS_RETRY_MS);
       else this.dropSlot();
       return;
     }
@@ -247,9 +252,9 @@ export class Collector {
     // `stalled` lets that path name the kill instead of counting a second failure.
     let stalled = false;
     const armStall = () => {
-      if (this.stall) clearTimeout(this.stall);
+      if (this.stall) this.timers.clearTimeout(this.stall);
       this.stallProc = proc;
-      this.stall = setTimeout(() => {
+      this.stall = this.timers.setTimeout(() => {
         if (this.stallProc === proc) this.stall = null;
         if (this.proc !== proc || this.stopped) return;
         stalled = true;
@@ -312,7 +317,7 @@ export class Collector {
       // Only this stream's own watchdog is cleared here: a successor's (stop()+start()
       // while this proc exited) must keep its stall bound.
       if (this.stallProc === proc) {
-        if (this.stall) clearTimeout(this.stall);
+        if (this.stall) this.timers.clearTimeout(this.stall);
         this.stall = null;
         this.stallProc = null;
       }
@@ -343,9 +348,9 @@ export class Collector {
       logLine(stalled || this.failures > 1 ? "debug" : "warn", "telemetry stream ended", { ...ridField(), id: this.id, kind: "telemetry", outcome: stalled ? "error" : this.stopped ? "ended" : "error", exitCode: code, attempt: this.failures, stderr: tail || null, ...(stalled ? { stalled: true } : {}) }, undefined, wallClock(this.cfg));
       this.notify(null);
       this.send({ t: "down", message: stalled ? `telemetry stream stalled (no sample for ${this.cfg.stallMs ?? stallMsFor(this.cfg.intervalS)} ms)` : tail || `telemetry stream exited ${code}`, retryMs: STATS_RETRY_MS });
-      if (this.retry) clearTimeout(this.retry);
+      if (this.retry) this.timers.clearTimeout(this.retry);
       if (this.subs.size && !this.stopped) {
-        this.retry = setTimeout(() => {
+        this.retry = this.timers.setTimeout(() => {
           this.retry = null;
           if (this.subs.size && !this.stopped) this.start();
         }, STATS_RETRY_MS);
@@ -361,10 +366,10 @@ export class Collector {
     // info if its restart's spawn throws before `start` clears.
     this.info = null;
     this.last = null;
-    if (this.retry) clearTimeout(this.retry);
+    if (this.retry) this.timers.clearTimeout(this.retry);
     this.retry = null;
     this.dropSlot();
-    if (this.stall) clearTimeout(this.stall);
+    if (this.stall) this.timers.clearTimeout(this.stall);
     this.stall = null;
     this.stallProc = null;
     this.stderrStop?.();

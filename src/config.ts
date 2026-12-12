@@ -5,6 +5,7 @@ import { historyConfig, type HistoryConfig } from "./history.ts";
 import { errnoCode } from "./errno.ts";
 import { errMessage } from "./log.ts";
 import { readNomad, type Nomad } from "./nomad.ts";
+import type { CollectTimers } from "./spawn.ts";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -23,8 +24,10 @@ export type Config = {
   sortie: string;
   /** Seconds between telemetry samples on each watched machine. */
   intervalS: number;
-  /** Millisecond clock for every elapsed-time read server.ts makes: cache lifetimes, token-rate readings, probe/HTTP durations, process uptime, log-line `ts` stamps, and the failure logs in sortie.ts/copies.ts. Monotonic by default (server.ts), so an NTP step cannot stretch or void a TTL; a test drives it instead. Timers (spawn/collector) still run on real time: advancing this clock past a TTL expires the cache, it does not fire a timeout. */
+  /** Millisecond clock for every elapsed-time read server.ts makes: cache lifetimes, token-rate readings, probe/HTTP durations, process uptime, log-line `ts` stamps, and the failure logs in sortie.ts/copies.ts. Monotonic by default (server.ts), so an NTP step cannot stretch or void a TTL; a test drives it instead. Advancing this clock expires a cache entry; spawn/collector deadlines fire off `timers` (below), and a seeded test drives the two from one queue so the same advance does both. */
   now?: () => number;
+  /** Timer seam for spawned-call deadlines (`collectOutput` timeout/grace in `sortieJSON` and ssh probes) and the queue/stall deadlines in `Provisioning`/`Collector`: production real timers by default; a seeded test passes its simulated queue so advancing simulated time fires a timeout instead of waiting real milliseconds — the same queue `cfg.now` reads. */
+  timers?: CollectTimers;
   /** Fresh request-id source for `x-request-id` minting and log correlation. Crypto UUIDs by default (server.ts); a test or simulation passes a counter so a replay carries the same ids. Never a credential: the session token is always minted from `crypto.getRandomValues` in `main`. */
   requestId?: () => string;
   /** Profile-save temp-name source (`src/profiles.ts`): production `pid-<uuid>` by default; a test or simulation passes a counter so a replay names the same tmp path. Never a credential. */

@@ -50,8 +50,8 @@ const PIPE_GRACE_MS = 1_000;
  * decode to U+FFFD through the streaming decoder as before. Scans back over continuation
  * bytes to the lead byte and checks its expected length.
  */
-/** Timer seam for `collectOutput`: production is the real timers; a seeded test substitutes its own, so timeout and grace fire off simulated time. */
-interface CollectTimers {
+/** Timer seam for `collectOutput`: production is the real timers; a seeded test substitutes its own, so timeout and grace fire off simulated time. Carried on `Config.timers` (`src/config.ts`) so `sortieJSON`/ssh probes fire their deadlines off the same simulated queue a replay drives. */
+export interface CollectTimers {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimeout: (timer: ReturnType<typeof setTimeout>) => void;
 }

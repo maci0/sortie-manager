@@ -515,6 +515,7 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   expect(insights).toContain('`and ' + '$' + '{rest.length} more`');
   expect(insights).not.toContain('el("li", { className: "hint" }, ' + '`and `');
   expect(doctor).toContain('runBtn.textContent = "Checking…"');
+  // The wall toggle lives in web/wall.ts since 610d76b (lazy chunk); pin it there.
   const wall = readFileSync("web/wall.ts", "utf8");
   expect(wall).toContain('toggle.textContent = "Connecting…"');
   expect(pv).toContain("more — open this machine for the rest");
