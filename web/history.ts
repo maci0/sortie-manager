@@ -6,7 +6,7 @@ type Result = {
   sessions: { id: string }[];
   workloads: { name: string }[];
   points: { id: string; bucket: number; value: number | null }[];
-  events: { at: number; id: string; detail: string }[];
+  events: { at: number; id: string; kind: "disk-full" | "memory-pressure" | "oom" | "disconnect"; detail: string }[];
   start: number;
   step: number;
   buckets: number;

@@ -56,7 +56,7 @@ type Metrics = TelemetrySample & {
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   top: { pid: number; started: number; cpu: number; mem: number | null; elapsedS: number; comm: string }[];
 };
-type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null };
+type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => {
   return defined(document.getElementById(id)) as T;

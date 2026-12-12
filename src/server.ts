@@ -2332,6 +2332,7 @@ export function readyFields(cfg: Config, port: number, schema: Schema): Record<s
   return {
     sortie_version: schema.version,
     profiles: schema.profiles.join(","),
+    bindHost: BIND_HOST,
     port,
     sortie: cfg.sortie,
     intervalS: cfg.intervalS,
