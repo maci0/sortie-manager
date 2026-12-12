@@ -35,7 +35,11 @@ export function mountPanes(): void {
     try {
       const storedSize = Number(localStorage.getItem(key));
       if (Number.isFinite(storedSize) && storedSize > 0) size = storedSize;
-    } catch { /* Optional preference. */ }
+    } catch (e) {
+      // Name the failure like storeGet/storeSet so a private-mode/quota
+      // failure is diagnosable, not a resize that mysteriously never persists.
+      console.warn(`sortie-manager: cannot load ${key}`, e);
+    }
     Object.assign(grip.style, {
       position: "absolute", inset: side ? "0 0 0 auto" : "auto 0 0 0",
       gridColumn: side ? "1" : "-2 / -1", gridRow: side ? "1 / -1" : "1",
@@ -72,7 +76,11 @@ export function mountPanes(): void {
       grip.setAttribute("aria-valuetext", `${name} panel ${now} pixels ${side ? "wide" : "tall"}`);
     }
     function save() {
-      try { localStorage.setItem(key, String(size)); } catch { /* Optional preference. */ }
+      try { localStorage.setItem(key, String(size)); } catch (e) {
+        // Named like storeSet: the in-memory size stands for
+        // this page, but a failed save must not silently lose the resize on reload.
+        console.warn(`sortie-manager: cannot save ${key}`, e);
+      }
     }
     function reset() { size = 0; layout(); save(); }
     toggle.onclick = () => { target.hidden = !target.hidden; layout(); };

@@ -2494,7 +2494,16 @@ async function main() {
     if (shuttingDown) process.exit(1);
     shuttingDown = true;
     logLine("info", "shutdown signal", { signal: sig }, undefined, ts);
-    try { server.stopAll(); } catch (e) { try { logLine("warn", "shutdown cleanup failed", { signal: sig, ...errFields(e) }, undefined, ts); } catch { /* exit below still ends the listener */ } }
+    try {
+      server.stopAll();
+    } catch (e) {
+      // stopAll failing mid-cleanup can leave a collector or stream group
+      // unreaped. Name it and exit nonzero: a swallowed failure exiting 0
+      // reads as a clean shutdown to the supervisor, orphaning children
+      // with no trace (the streams' own stop paths log their failures).
+      try { logLine("error", "shutdown cleanup failed", { signal: sig, ...errFields(e) }, undefined, ts); } catch { /* exit below still ends the listener */ }
+      process.exit(1);
+    }
     process.exit(0);
   };
   process.once("SIGTERM", () => onSignal("SIGTERM"));

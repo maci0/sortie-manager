@@ -134,3 +134,22 @@ test("package version failures name the manifest read that broke", () => {
   expect(server).toContain('logLine("error", "cannot read package.json version"');
   expect(server).toContain('logLine("error", "package.json carries no usable version"');
 });
+
+// A stopAll failure during SIGTERM/SIGINT used to be swallowed and exit 0,
+// so a supervisor read a half-cleaned shutdown (a collector/stream group
+// possibly unreaped) as clean. It now names the cleanup failure and exits 1.
+test("shutdown cleanup failure is named and exits nonzero, not silently zero", () => {
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).toContain('logLine("error", "shutdown cleanup failed"');
+  expect(server).not.toContain("best effort: exit below still ends the listener");
+});
+
+// Pane splitter preferences are optional, but a localStorage failure must
+// name itself like storeGet/storeSet in app.ts: silently dropping the read
+// and the save reads as a resize/preference that mysteriously resets.
+test("pane preference storage failures warn instead of vanishing silently", () => {
+  const panes = readFileSync("web/panes.ts", "utf8");
+  expect(panes).not.toContain("Optional preference");
+  expect(panes).toContain("cannot load ");
+  expect(panes).toContain("cannot save ");
+});
