@@ -133,14 +133,21 @@ async function fsyncDir(dir: string, now?: () => number): Promise<void> {
 }
 
 /** Zero-padded epoch-ms stamp for a trash copy name: lexicographic name order stays chronological. A non-finite or negative reading (stepped wall clock) names no instant; fall back to 0 so the copy still lands and prunes first rather than last. A stepped-back clock must not make the newest copy sort (and prune) as the oldest: when the reading is behind the largest stamp already in the trash, stamp one past it instead, so deletion order — not a skewed wall clock — decides which copies are newest. */
+const LAST_TRASH_STAMP_MAX = 1024;
 const lastTrashStamp = new Map<string, number>();
 function trashStamp(now: () => number, dir?: string, name?: string): string {
   const at = now();
   let ms = Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0;
   if (dir !== undefined && name !== undefined) {
-    const hi = lastTrashStamp.get(`${dir}\0${name}`);
+    const key = `${dir}\0${name}`;
+    const hi = lastTrashStamp.get(key);
     if (hi !== undefined && ms < hi) ms = hi + 1;
-    lastTrashStamp.set(`${dir}\0${name}`, ms);
+    // Bounded: profile names are finite in practice, but distinct names (create/delete
+    // churn, or a dir path per test) must not grow this map for the server's life.
+    // Past the cap the oldest-inserted entry goes; a forgotten high-water mark can
+    // only re-stamp a stepped-back clock from `now`, never lose the trash copy.
+    if (hi === undefined && lastTrashStamp.size >= LAST_TRASH_STAMP_MAX) lastTrashStamp.delete(defined(lastTrashStamp.keys().next().value));
+    lastTrashStamp.set(key, ms);
   }
   return ms.toString(36).padStart(11, "0");
 }

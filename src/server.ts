@@ -386,7 +386,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released when it exits or its socket closes. */
   let streamingLive = 0;
   /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors (see stopAll). */
-  const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void; orphan?: ReturnType<typeof setTimeout> | null }>();
+  const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: unknown }>();
   // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
@@ -2146,6 +2146,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         // attach/logs/shell end with their tab (the remote run keeps going in tmux).
+        // The components claim heartbeat must stop with the socket too: left running,
+        // it would refresh the dedup claim forever for a process whose client is gone
+        // (the exited handler clears it only when the proc actually exits, and a
+        // keepOnClose install keeps running remotely past this close).
+        if (d.claimRefresh) { clearInterval(d.claimRefresh); d.claimRefresh = null; }
         // Cancel pipe-term readers first, as the desktop arm does: the child's
         // pipes outlive the group kill when a grandchild holds them, and a reader
         // left pending pins its stream past the tab's life.
@@ -2223,6 +2228,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // A keepOnClose terminal whose tab closed is parked here with a live
       // orphan timer: clear it, or it fires into a stopped server.
       if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
+      if (d.claimRefresh) { clearInterval(d.claimRefresh as ReturnType<typeof setInterval>); d.claimRefresh = null; }
       if (d.proc) killGroup(d.proc);
     }
     streamProcs.clear();

@@ -91,6 +91,15 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
   const contentKey = `${key}\x00${etag}`;
   let entry = cache.get(contentKey);
   if (!entry) {
+    // One live entry per key: superseded bytes for the same URL (a rebuild or an
+    // on-disk font/noVNC upgrade under a long-lived server) drop their compressed
+    // variants instead of accumulating for the process's life. Entries with a
+    // build still in flight are left alone — their joiners hold the promise —
+    // and only settled superseded entries are evicted here; a later ask for the
+    // old bytes rebuilds rather than serving a false hit.
+    for (const [k, v] of cache) {
+      if (k.startsWith(`${key}\x00`) && v.building.size === 0) cache.delete(k);
+    }
     entry = { etag, byEncoding: new Map([["identity", bytes]]), building: new Map() };
     cache.set(contentKey, entry);
   }

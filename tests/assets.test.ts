@@ -45,6 +45,21 @@ test("assetResponse never serves one payload's bytes or ETag for different bytes
   expect(await gunzip(new Uint8Array(await reval.arrayBuffer()))).toBe(new TextDecoder().decode(other));
 });
 
+test("assetResponse evicts superseded bytes for one key instead of accumulating variants", async () => {
+  // A long-lived server serving changed bytes under one unhashed URL must not
+  // keep every generation's compressed variants for its life.
+  const local: AssetCache = new Map();
+  const k = "assets-evict-test";
+  for (let i = 0; i < 5; i++) {
+    const body = enc.encode(`generation ${i} `.repeat(200));
+    const res = await assetResponse(local, new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), body, CT, CC, 9, k);
+    expect(res.status).toBe(200);
+    await res.arrayBuffer();
+  }
+  expect(local.size).toBe(1);
+  expect([...local.keys()][0]).toStartWith(`${k}\x00`);
+});
+
 test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 304s only on an exact ETag match", async () => {
   const k = key();
   const gz = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip" } }), big, CT, CC, 9, k);
