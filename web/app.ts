@@ -852,7 +852,12 @@ function wallCard(): HTMLElement {
       // together: inert covers the canvas noVNC appends after this div is built,
       // aria-hidden alone would hide focusable content (WCAG 4.1.2). showDesktop
       // sets inert on its own screen; this wrapper keeps the wall tile inert too.
-      const screen = el("div", { className: "wall-screen", "aria-hidden": "true", tabIndex: -1, inert: true });
+      // Why wall tiles carry no aria-hidden (WCAG 4.1.2): the old `aria-hidden`+`inert`
+      // pair hid the noVNC focusable canvas from AT but left a labelled-by-nothing
+      // preview in the tree. `inert` alone removes it from tab order and AT; the
+      // sibling "Open desktop" button is the tile's only stop, and its name is the
+      // text alternative (thumbnail stream is unlabelled bitmap, WCAG 1.1.1).
+      const screen = el("div", { className: "wall-screen", tabIndex: -1, inert: true });
       const open = el("button", { type: "button", className: "wall-open" }, shortName(i));
       open.setAttribute("aria-label", `Open desktop of ${shortName(i)}`);
       open.addEventListener("click", (e) => {
@@ -1045,9 +1050,14 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
   syncBulk();
   const meter = $<HTMLProgressElement>("bulk-progress");
   meter.max = targets.length;
+  meter.setAttribute("aria-valuemax", String(targets.length));
   meter.hidden = false;
   const progress = () => {
     meter.value = done + failed.length;
+    // Native <progress> semantics are enough (WCAG 4.1.2); valuetext mirrors the
+    // status line so AT that reads only the bar hears "3 of 12", not a bare percent.
+    meter.setAttribute("aria-valuenow", String(meter.value));
+    meter.setAttribute("aria-valuetext", `${meter.value} of ${targets.length}`);
     setStatus("bulk-status", `${cancel.signal.aborted ? "Stopping after active requests" : doing}: ${meter.value} of ${targets.length}`);
   };
   cancel.signal.addEventListener("abort", progress, { once: true });

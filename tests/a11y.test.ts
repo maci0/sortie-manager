@@ -319,9 +319,9 @@ test("a11y round 7: preset import button, wall inert, separator name, paseo hint
   expect(html).toContain('aria-labelledby="preset-import-button"');
   expect(html).not.toContain('id="preset-import" accept=".json,application/json" hidden>');
   expect(app).toContain("preset-import-button");
-  // Wall thumbnails: aria-hidden must not hide noVNC's focusable canvas — inert
-  // removes it from tab order as well (WCAG 4.1.2).
-  expect(app).toContain('"aria-hidden": "true", tabIndex: -1, inert: true');
+  // Wall thumbnails: inert alone removes noVNC's focusable canvas from tab order
+  // and the AT tree; aria-hidden on top hid focusable content (WCAG 4.1.2).
+  expect(app).toContain('{ className: "wall-screen", tabIndex: -1, inert: true }');
   // Separator name reads as a control, not a verb fragment (WCAG 4.1.2).
   expect(panes).toContain("panel resize");
   expect(panes).not.toContain("Resize " + "${" + "name}");
@@ -405,4 +405,18 @@ test("a11y round 9: machine action names, tab name, bulk hint, toast hold, deskt
   expect(desktop).toContain("no text alternative and are not announced");
   expect(app).toContain('lang: "und", dir: "auto"');
   expect(html).toContain('id="dock-title" class="dock-title">Terminals');
+});
+
+test("a11y round 10: bulk meter valuetext, history reflow, topology focus inside clipped host", () => {
+  // Native <progress> stays native (WCAG 4.1.2): min/max/now/text kept in step by
+  // app.ts so a bar-only reader hears "3 of 12", not a bare percent.
+  expect(html).toContain('aria-valuetext="0 of 0"');
+  expect(app).toContain('meter.setAttribute("aria-valuemax", String(targets.length))');
+  expect(css).toContain(".history-graph { width: 100%; min-height: 230px; }");
+  expect(css).not.toContain(".history-graph { width: 100%; height: 230px; }");
+  // Focusable topology host has overflow:hidden: outward ring clips, inside ring shows (WCAG 2.4.7).
+  expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid var(--amber); outline-offset: -2px; }');
+  // Toasts pause on keyboard focus as well as hover (WCAG 2.1.1, 2.2.1).
+  expect(alerts).toContain('t.addEventListener("focusin", pause)');
+  expect(alerts).toContain('t.addEventListener("focusout", resume)');
 });
