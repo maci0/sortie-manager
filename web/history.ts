@@ -39,7 +39,9 @@ function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: num
   const width = canvas.clientWidth;
   if (!width) return;
   const height = 230;
-  const scale = window.devicePixelRatio || 1;
+  // Capped finite scale like the viz canvases: a non-finite ratio reads as 1, never as a bitmap size.
+  const dpr = window.devicePixelRatio;
+  const scale = Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, 2) : 1;
   canvas.width = width * scale;
   canvas.height = height * scale;
   const ctx = canvas.getContext("2d");

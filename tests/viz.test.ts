@@ -4,6 +4,22 @@ import { readFileSync } from "node:fs";
 import { advancePhase, chartScale, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
 import { canvasScale } from "../web/viz/potato.ts";
 
+test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
+  // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
+  // normalizes to (0, 0), collapsing the ribbon corner onto the sample point; the
+  // guard must require a finite squared length so such tangents reuse the previous one.
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("const lsq = t.lengthSq();");
+  expect(gpu).toContain("lsq > 0 && Number.isFinite(lsq)");
+});
+
+test("the history canvas caps its device-pixel scale like the viz canvases", () => {
+  const history = readFileSync("web/history.ts", "utf8");
+  // A bare fallback let Infinity through as a bitmap size and never capped 3x displays.
+  expect(history).not.toContain("devicePixelRatio || 1");
+  expect(history).toContain("Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, 2) : 1");
+});
+
 test("advancePhase advances by cycles per second times pulses and wraps into [0, 1)", () => {
   expect(advancePhase(0.9, 100, 0.12, 3)).toBeCloseTo(0.936, 9);
   expect(advancePhase(0, 1000, 1.2, 3)).toBeCloseTo(0.6, 9);

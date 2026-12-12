@@ -310,15 +310,15 @@ function catalogOk(doc: unknown): boolean {
 	if (!Number.isInteger(cfg.port) || (cfg.port as number) < 1 || (cfg.port as number) > 65535) return false;
 	if (cfg.managed !== undefined && typeof cfg.managed !== "boolean") return false;
 	if (cfg.managed && (cfg.port !== 4646 || cfg.token !== undefined)) return false;
-	if (cfg.token !== undefined && typeof cfg.token !== "string") return false;
+	if (cfg.token !== undefined && (typeof cfg.token !== "string" || cfg.token === "")) return false;
 	if (!Array.isArray(cfg.jobs) || cfg.jobs.length === 0) return false;
 	const seen = new Set<string>();
 	for (const j of cfg.jobs as unknown[]) {
 		if (j === null || typeof j !== "object") return false;
 		const job = j as Record<string, unknown>;
 		if (typeof job.ID !== "string" || !JOB_ID_RE.test(job.ID)) return false;
-		if (job.Namespace && job.Namespace !== "default") return false;
-		if (job.Region && job.Region !== "global") return false;
+		if (job.Namespace !== undefined && job.Namespace !== "default") return false;
+		if (job.Region !== undefined && job.Region !== "global") return false;
 		if (job.Stop) return false;
 		if (seen.has(job.ID)) return false;
 		seen.add(job.ID);

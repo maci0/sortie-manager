@@ -373,7 +373,11 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
     const a = i > 0 ? defined(points[i - 1]) : p;
     const b = i < last ? defined(points[i + 1]) : p;
     t.set(b.x - a.x, b.y - a.y);
-    if (t.lengthSq() > 0 && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT.copy(t.normalize());
+    // Finite check must cover the squared length too: a huge finite tangent squares to
+    // Infinity (which passes > 0) and normalizes to (0, 0), flipping the ribbon corner
+    // to the sample point; a subnormal tangent squares to 0 and must reuse prevT as well.
+    const lsq = t.lengthSq();
+    if (lsq > 0 && Number.isFinite(lsq) && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT.copy(t.normalize());
     else t.copy(prevT);
     const nx = -t.y * half;
     const ny = t.x * half;
