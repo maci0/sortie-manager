@@ -18,6 +18,12 @@
  * types-only download). `bomRef` stays keyed by the lock key: it is
  * the per-component unique id, and the five aliased keys plus the
  * real `@types/stats.js` entry must not collide on one bomRef.
+ * Lock integrity is `sha512-<base64>`; CycloneDX hash content must
+ * be hex (128 chars for SHA-512), so each value is decoded and
+ * re-encoded, refusing any that is not exactly 64 bytes. Likewise a
+ * non-SPDX license string (`UNLICENSED`, `NOASSERTION`) is emitted
+ * as a license `name`, never an `id`: `id` must be a valid SPDX
+ * identifier or strict validators reject the whole BOM.
  */
 import { readFileSync, writeFileSync, writeSync } from "node:fs";
 import { codepoint } from "../codepoint.ts";
@@ -116,11 +122,34 @@ function licenseFor(name: string): string {
 
 const purl = (name: string, version: string) => `pkg:npm/${name.replace("@", "%40")}@${version}`;
 
+// `sha512-<base64>` (bun.lock integrity) -> 128-char hex (CycloneDX
+// `hash-content` pattern ^[a-fA-F0-9]{128}$ for SHA-512). A value that
+// does not decode to exactly 64 bytes is a lockfile-shape change: fail
+// the whole inventory rather than emit a non-conforming hash.
+function sha512Hex(integrity: string): string {
+  const b64 = integrity.slice(7);
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  if (bytes.length !== 64) {
+    cliWrite(2, `sbom: sha512 integrity for a locked package decodes to ${bytes.length} bytes, expected 64; lockfile shape changed, refusing to emit a partial inventory\n`);
+    process.exit(1);
+  }
+  return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+// A license string that is no SPDX id (`UNLICENSED`, `NOASSERTION`)
+// travels as `name` only (`id` must be a valid SPDX identifier);
+// a bare id-shaped value the tree actually emits (MIT, Apache-2.0,
+// OFL-1.1, …) keeps `id`. Compound expressions are handled by the
+// callers via the `expression` field.
+function licenseChoice(lic: string): { license: { id?: string; name?: string } } {
+  return lic === "UNLICENSED" || lic === "NOASSERTION" ? { license: { name: lic } } : { license: { id: lic } };
+}
+
 interface Component {
   type: string;
   name: string;
   version: string;
-  licenses: { expression?: string; license?: { id: string } }[];
+  licenses: { expression?: string; license?: { id?: string; name?: string } }[];
   purl: string;
   bomRef: string;
   scope?: string;
@@ -183,10 +212,10 @@ for (const line of read("bun.lock").split(/\r?\n/)) {
     type: "library",
     name: key,
     version: resolved.slice(at + 1),
-    licenses: lic.includes(" OR ") ? [{ expression: lic }] : [{ license: { id: lic } }],
+    licenses: lic.includes(" OR ") ? [{ expression: lic }] : [licenseChoice(lic)],
     purl: purl(rName, resolved.slice(at + 1)),
     bomRef: purl(key, resolved.slice(at + 1)),
-    hashes: [{ alg: "SHA-512", content: integrity.slice(7) }],
+    hashes: [{ alg: "SHA-512", content: sha512Hex(integrity) }],
   };
   if (devOnly.has(key)) c.scope = "development";
   if (rName !== key) c.properties = [{ name: "aliased-to", value: rName }];
@@ -215,7 +244,7 @@ for (const pin of pwPins) {
     type: "library",
     name: pin.name,
     version: pin.version,
-    licenses: lic.includes(" AND ") || lic.includes(" OR ") ? [{ expression: lic }] : [{ license: { id: lic } }],
+    licenses: lic.includes(" AND ") || lic.includes(" OR ") ? [{ expression: lic }] : [licenseChoice(lic)],
     purl: `pkg:pypi/${pin.name}@${pin.version}`,
     bomRef: `pkg:pypi/${pin.name}@${pin.version}`,
     scope: "excluded",
@@ -244,7 +273,7 @@ const sbom = {
       type: "application",
       name: pkg.name,
       version: pkg.version,
-      licenses: [{ license: { id: pkg.license ?? "NOASSERTION", name: pkg.license ?? "NOASSERTION" } }],
+      licenses: [licenseChoice(pkg.license ?? "NOASSERTION")],
       purl: `pkg:npm/${pkg.name}@${pkg.version}`,
       bomRef: `pkg:npm/${pkg.name}@${pkg.version}`,
     },

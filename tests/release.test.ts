@@ -515,7 +515,8 @@ test("sbom scopes dev-reached transitives as development, production unscoped", 
   try {
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), out], { cwd: root, encoding: "utf8", timeout: 60_000 });
     const sbom = JSON.parse(readFileSync(out, "utf8")) as {
-      components: { name: string; scope?: string; purl: string; bomRef: string }[];
+      components: { name: string; scope?: string; purl: string; bomRef: string; hashes?: { alg: string; content: string }[]; licenses?: { license?: { id?: string; name?: string }; expression?: string }[] }[];
+      metadata?: { component?: { licenses?: { license?: { id?: string; name?: string } }[] } };
     };
     const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
     const byName = new Map(sbom.components.map((c) => [c.name, c.scope]));
@@ -542,6 +543,22 @@ test("sbom scopes dev-reached transitives as development, production unscoped", 
     for (const name of ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"]) {
       expect(byBomRef.get(`pkg:npm/${name.replace("@", "%40")}@0.17.4`), `${name} aliased purl`).toBe("pkg:npm/%40types/stats.js@0.17.4");
     }
+    // CycloneDX 1.6 `hash-content` is hex, not the lockfile's base64:
+    // every SHA-512 value is 128 hex chars, and no component (root
+    // included) stamps a non-SPDX string as a license `id` — strict
+    // schema validators reject the whole BOM for either.
+    for (const c of sbom.components) {
+      for (const h of c.hashes ?? []) {
+        expect(h.content, `${c.name} hash`).toMatch(/^[0-9a-fA-F]{128}$/);
+      }
+      for (const l of c.licenses ?? []) {
+        expect(l.license?.id, `${c.name} license id`).not.toBe("UNLICENSED");
+        expect(l.license?.id, `${c.name} license id`).not.toBe("NOASSERTION");
+      }
+    }
+    const rootLic = sbom.metadata?.component?.licenses?.[0]?.license;
+    expect(rootLic?.id, "root license id").toBeUndefined();
+    expect(rootLic?.name, "root license name").toBe("UNLICENSED");
   } finally {
     rmSync(out, { force: true });
   }

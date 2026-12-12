@@ -225,7 +225,11 @@ pinning Bun via `.bun-version` and the
    locale/timezone/`SOURCE_DATE_EPOCH` base at workflow scope, pinning shellcheck
    0.10.0 (sha256-pinned tarball, both legs), and Biome via the frozen lockfile.
    `make sbom`/`bun run sbom` write only the fixed default `sbom.cdx.json`, so they `rm -f` that path first (unlinking, never following, a symlink there) and regenerate — `make verify` stays re-runnable over an existing inventory, while a direct `bun scripts/sbom.ts <path>` keeps the `wx` refuse-clobber so an arbitrary path cannot be overwritten through (`2419a3a`, Makefile `sbom`, `package.json` `sbom`, `scripts/sbom.ts`); hand-copied `src/`/`web/` wire types (`RunStats`/`FleetStats`, `AgentTelemetry`, `Card`) are pinned compile-time equal by `tests/wire-types.test.ts` so a one-sided shape change fails typecheck instead of silently desyncing the page (`1ef0ef7`). `make sbom` (`scripts/sbom.ts`) emits an untracked CycloneDX 1.6 inventory
-   from `bun.lock` (purl, license, sha512 per package; a package reachable only through devDependencies, transitives included, carries `development` scope so scanners do not treat dev-only platform binaries as required, `bc986e7`; Playwright as the
+   from `bun.lock` (purl, license, sha512 per package as 128-char hex — the
+   CycloneDX `hash-content` shape, decoded from the lockfile's base64
+   integrity and refused unless exactly 64 bytes; a license string that is
+   no SPDX id (`UNLICENSED`, `NOASSERTION`) is emitted as a license `name`,
+   never an `id`, so strict schema validators accept the BOM; a package reachable only through devDependencies, transitives included, carries `development` scope so scanners do not treat dev-only platform binaries as required, `bc986e7`; Playwright as the
    test-only PEP 723 pin, resolved hermetically by `make test-browser`:
    `uv run --no-project --no-sources --no-config --no-managed-python
    --python-preference only-system
