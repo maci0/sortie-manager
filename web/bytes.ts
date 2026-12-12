@@ -20,7 +20,8 @@ const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
  */
 export function formatBytes(value: number | null, suffix = "", startUnit = 0): string {
   if (value === null || !Number.isFinite(value)) return "n/a";
-  let v = value;
+  // Fold -0 (and a tiny negative that rounds to it below): "-0 B" names a negative zero bytes that never existed.
+  let v = value === 0 ? 0 : value;
   let index = startUnit;
   while (Math.abs(v) >= 1024 && index < BYTE_UNITS.length - 1) {
     v /= 1024;
@@ -28,7 +29,7 @@ export function formatBytes(value: number | null, suffix = "", startUnit = 0): s
   }
   // 1023.9 B would round to "1024 B"; promote so the displayed unit matches the number.
   if (index === 0 && Math.abs(v) >= 999.5) return `${(v / 1024).toFixed(1)} KiB${suffix}`;
-  const shown = v.toFixed(Math.abs(v) < 10 && index > 0 ? 1 : 0);
+  const shown = (v === 0 ? 0 : v).toFixed(Math.abs(v) < 10 && index > 0 ? 1 : 0).replace(/^-0(\.0)?$/, "0$1");
   // Rounding at the top unit (1048575 B = "1024 KiB") still names the next unit's number.
   if (index < BYTE_UNITS.length - 1 && Math.abs(Number(shown)) >= 1024) return `${(v / 1024).toFixed(1)} ${BYTE_UNITS[index + 1]}${suffix}`;
   // At the last unit there is no next unit to promote to: a value that rounds to

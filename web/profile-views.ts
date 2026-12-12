@@ -99,6 +99,11 @@ export function renderTotals(frames: Render[]): { started: number; total: number
   return { started, total };
 }
 
+// One running-mean step (count already includes this reading): divide before subtracting, so two finite 1e308 readings average to 1e308 instead of summing to Infinity.
+export function meanStep(mean: number, count: number, value: number): number {
+  return mean + value / count - mean / count;
+}
+
 function meter(label: string, fraction: number, color: string): HTMLElement {
   const bar = el("div", { className: "progress", "aria-hidden": "true" });
   const fill = el("span");
@@ -396,7 +401,10 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     refresh.disabled = true;
     const frames: Render[] = [];
     let count = 0;
-    const sums = focus.metrics.map(() => ({ sum: 0, count: 0 }));
+    // Running mean, not a sum: two finite 1e308 readings sum to Infinity (reading n/a
+    // though their mean is finite). Each step divides before subtracting, so no
+    // intermediate overflows; a non-finite reading still folds to a non-finite mean.
+    const sums = focus.metrics.map(() => ({ mean: 0, count: 0 }));
     function report() {
       status.textContent = count === workers.length ? `Checked ${new Date(context.nowMs()).toLocaleTimeString(undefined, { timeZoneName: "short" })}` : `Checking ${count} / ${workers.length}`;
       if (count !== workers.length && history[0]?.length) return;
@@ -411,7 +419,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       }
       focus.metrics.forEach((k, n) => {
         const s = defined(sums[n]);
-        const average = s.count && Number.isFinite(s.sum) ? s.sum / s.count : null;
+        const average = s.count && Number.isFinite(s.mean) ? s.mean : null;
         const series = defined(history[n]);
         if (count === workers.length) {
           series.push(average);
@@ -472,8 +480,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
         defined(cells[n]).replaceChildren(metric(k, value));
         if (value != null) {
           const total = defined(sums[n]);
-          total.sum += value;
           total.count++;
+          total.mean = meanStep(total.mean, total.count, value);
         }
       });
       complete(i.id);

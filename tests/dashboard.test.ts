@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { sessionAges } from "../web/insights.ts";
-import { compareReading, profileFocus, renderTotals } from "../web/profile-views.ts";
+import { compareReading, meanStep, profileFocus, renderTotals } from "../web/profile-views.ts";
 import { breakdown, head, natural, compareCreated } from "../web/dashboard.ts";
 
 const fleet = [
@@ -75,6 +75,13 @@ test("render farm sums reported worker ranges and rejects invalid counts", () =>
   expect(renderTotals([])).toBeNull();
   expect(renderTotals([frame, { ...frame, done: 0 }])).toEqual({ started: 5, total: 20 });
   expect(renderTotals([{ ...frame, done: 11 }])).toBeNull();
+});
+
+test("running-mean step averages finite extremes instead of overflowing to Infinity", () => {
+  expect(meanStep(1e308, 2, 1e308)).toBe(1e308);
+  expect(meanStep(1e308, 2, -1e308)).toBe(0);
+  expect(meanStep(0, 1, 7)).toBe(7);
+  expect(Number.isFinite(meanStep(5, 2, Number.POSITIVE_INFINITY))).toBe(false);
 });
 
 test("workload metric sorting keeps zero and puts missing samples last in both directions", () => {

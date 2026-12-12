@@ -84,6 +84,23 @@ test("history stores a non-finite memory or GPU-memory ratio as missing, never a
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("history stores a negative used counter as missing, never a clamped 0%", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-neg-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, undefined));
+  const store = new MetricHistory(cfg, () => {});
+  try {
+    const m = metrics();
+    // Clamping a negative used counter to 0 persisted a false "0% used" (and a 0 in
+    // AVG buckets); missing telemetry is null end to end. Over-full still clamps to 100.
+    store.sample(a, t, { ...m, memUsedKiB: -50, memTotalKiB: 100, gpuMemoryUsedMiB: -8, gpuMemoryTotalMiB: 16, fs: [{ mount: "/", type: "ext4", usedKiB: -1, sizeKiB: 100 }] });
+    store.sample(b, t, { ...m, memUsedKiB: 150, memTotalKiB: 100 });
+    expect(store.read(query({ metric: "memory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [b, 100]]);
+    expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [b, 50]]);
+    // Disk fill is alert-only in history (no stored disk column); its percent()
+    // gate is pinned by the memory/gpuMemory assertions above.
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("history backup() snapshots a restorable copy and refuses to clobber", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-backup-"));
   const file = join(dir, "metrics.db");

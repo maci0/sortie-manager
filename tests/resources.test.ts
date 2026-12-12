@@ -154,6 +154,10 @@ test("formatBytes promotes at every unit, ceilings at EiB, keeps negative deltas
   expect(formatBytes(-5)).toBe("-5 B"); // signed deltas keep their sign (formatRate rejects them earlier)
   expect(formatBytes(-1536)).toBe("-1.5 KiB");
   expect(formatBytes(-1023.9)).toBe("-1.0 KiB");
+  // Negative zero (and a tiny negative rounding to it) never reads "-0 B"/"-0.0 KiB".
+  expect(formatBytes(-0)).toBe("0 B");
+  expect(formatBytes(-0.04)).toBe("0 B");
+  expect(formatBytes(-0.04, "", 1)).toBe("0.0 KiB");
   expect(formatBytes(1536, "/s")).toBe("1.5 KiB/s");
   // KiB start (app.ts `kib`): the count is already KiB, so 1 reads "1.0 KiB",
   // 1023.9 promotes to MiB, and a huge counter never forms `v * 1024`.
