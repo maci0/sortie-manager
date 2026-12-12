@@ -321,7 +321,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (req.method !== "GET" || res.status === 304) return res;
     try {
       const bytes = new Uint8Array(await res.clone().arrayBuffer());
-      const { body, encoding } = await negotiateJson(req, bytes);
+      const { body, encoding } = await negotiateJson(req, bytes, ts);
       if (!encoding) {
         const headers = new Headers(res.headers);
         headers.set("vary", "Accept-Encoding");
@@ -743,8 +743,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return !!c && timingSafeEqual(digestOf(c), tokenDigest);
   }
 
-  async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
-    const res = await assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key);
+  async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string, ts?: () => number): Promise<Response> {
+    const res = await assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key, ts);
     for (const [k, v] of Object.entries(secHeaders)) res.headers.set(k, v);
     return res;
   }
@@ -756,7 +756,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   async function loginPageResponse(req: Request): Promise<Response> {
     const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", vary: "Accept-Encoding", ...loginHeaders(serverPort) });
     try {
-      const { body, encoding } = await negotiateJson(req, loginBytes);
+      const { body, encoding } = await negotiateJson(req, loginBytes, ts);
       if (!encoding) return new Response(loginBytes as BodyInit, { headers });
       headers.set("content-encoding", encoding);
       headers.set("vary", "Accept-Encoding");
@@ -1527,7 +1527,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document"));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts));
       }
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/xterm.css") {
         const no = denied(req, false);
@@ -1535,7 +1535,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
           // Unhashed URL: max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged) and changed bytes after an upgrade are never served stale. Loaders use this stable URL (web/term.ts).
-          return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css"));
+          return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css", ts));
         } catch (e) {
           // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
           return fail500("xterm.css unavailable", e, "xterm_css");
@@ -1555,7 +1555,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // Content-hashed chunk names are immutable; canonical font names are not (the same /fonts/<file> URL serves new bytes after an upgrade), so fonts revalidate.
         const cc = name.endsWith(".woff2") ? REVALIDATE_CC : IMMUTABLE_CC;
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name, ts));
       }
       if ((req.method === "GET" || req.method === "HEAD") && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
@@ -1569,7 +1569,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", REVALIDATE_CC, 9, `/fonts/${file}`));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", REVALIDATE_CC, 9, `/fonts/${file}`, ts));
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
@@ -1594,7 +1594,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           novncBytes.set(mod, bytes);
         }
         // Unhashed module URLs (versioned only by the pinned package): max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged), never stale across an upgrade.
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`, ts));
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);
@@ -1693,7 +1693,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // one offering none gets identity, and a codec failure never fails the
         // scrape. Measured on a 200-line page: ~17.5 KB raw to ~0.37 KB br.
         const metricsReply = async (text: string): Promise<Response> => {
-          const { body, encoding } = await negotiateJson(req, encoder.encode(text));
+          const { body, encoding } = await negotiateJson(req, encoder.encode(text), ts);
           metricsHeaders.set("vary", "Accept-Encoding");
           if (!encoding) return new Response(body as BodyInit, { headers: metricsHeaders });
           metricsHeaders.set("content-encoding", encoding);
@@ -2209,7 +2209,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       history = new MetricHistory(cfg.history, (id, kind, detail) => {
         reg.telemetryAlert(kind);
         logLine("warn", "telemetry alert", { id, kind, detail }, undefined, ts);
-      });
+      }, ts);
     } catch (error) {
       server.stop(true);
       throw error;
@@ -2461,7 +2461,7 @@ async function main() {
     }
     let store: MetricHistory | undefined;
     try {
-      store = new MetricHistory(cfg.history, () => {});
+      store = new MetricHistory(cfg.history, () => {}, wallClock(cfg));
       store.backup(cli.dest);
     } catch (e) {
       logLine("error", "history backup failed", { ...errFields(e) }, undefined, wallClock(cfg));

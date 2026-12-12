@@ -76,7 +76,8 @@ export function historyConfig(file: string | undefined, watch: string | undefine
   return { file, watch: ids, routes: destinations };
 }
 
-function privateDatabase(path: string): Database {
+/** `ts` stamps the open-path adoption line (the server passes its wall clock, so a seeded run replays it byte-for-byte); omitted, `logLine` falls back to the real wall clock. */
+function privateDatabase(path: string, ts?: () => number): Database {
   const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
   try {
     const stat = fstatSync(fd);
@@ -114,7 +115,7 @@ function privateDatabase(path: string): Database {
             throw new Error(`SORTIE_MANAGER_HISTORY schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
           }
           db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
-          logLine("warn", "history database adopted: pre-pin schema restamped", { file: path, fromVersion: 0, toVersion: HISTORY_SCHEMA_VERSION });
+          logLine("warn", "history database adopted: pre-pin schema restamped", { file: path, fromVersion: 0, toVersion: HISTORY_SCHEMA_VERSION }, undefined, ts);
         }
       } else {
         db.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION}`);
@@ -201,6 +202,7 @@ export class MetricHistory {
   private readonly db: Database;
   private readonly incidents = new Map<string, Incident>();
   private readonly emit: (session: string, kind: AlertKind, detail: string) => void;
+  private readonly ts: (() => number) | undefined;
   private readonly routes: HistoryConfig["routes"];
   // Fixed SQL prepared once per instance: `sample()` runs per telemetry frame per
   // watched machine, so re-preparing its transaction's statements every call was
@@ -214,8 +216,9 @@ export class MetricHistory {
   private readonly pruneAlert: Statement;
   private lastPrune: number | null = null;
 
-  constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void) {
-    this.db = privateDatabase(config.file);
+  constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void, ts?: () => number) {
+    this.ts = ts;
+    this.db = privateDatabase(config.file, ts);
     this.routes = config.routes;
     this.emit = emit;
     this.insertAlert = this.db.query("INSERT INTO history_alert(at,session,kind,detail) VALUES (?,?,?,?)");
@@ -275,7 +278,7 @@ export class MetricHistory {
         // Directory fsync unsupported (or failed): the file fsync above stands,
         // like profiles.ts fsyncDir. Name it: a silently skipped directory fsync
         // reads as a durable snapshot across power loss when the name may not be.
-        logLine("warn", "history backup directory fsync failed; file fsync stands", { dest, ...errFields(e) });
+        logLine("warn", "history backup directory fsync failed; file fsync stands", { dest, ...errFields(e) }, undefined, this.ts);
       }
     } catch (e) {
       if (fd >= 0) { try { closeSync(fd); } catch { /* keep the original failure */ } }

@@ -9,6 +9,7 @@ import { splitFrames } from "../src/frames.ts";
 import { parseSample, toMetrics, type Metrics } from "../src/stats.ts";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 const a = "20261211-122115";
 const b = "20261211-130000";
@@ -198,7 +199,16 @@ test("history schema pin: a wrong-version file refuses to open, and a fresh file
     const db3 = new Database(file);
     db3.exec(`DROP TABLE stray; PRAGMA user_version = 0`);
     db3.close();
-    new MetricHistory(cfg, () => {}).close();
+    // The adoption line stamps the injected wall clock, not the real one, so a seeded run replays byte-for-byte.
+    const seeded = Date.parse("2027-01-01T00:00:00.000Z");
+    const { lines, restore } = captureStderr();
+    try {
+      new MetricHistory(cfg, () => {}, () => seeded).close();
+    } finally { restore(); }
+    const adopted = lines.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } })
+      .filter((o) => o.msg === "history database adopted: pre-pin schema restamped");
+    expect(adopted).toHaveLength(1);
+    expect(adopted[0]?.ts).toBe("2027-01-01T00:00:00.000Z");
     const db4 = new Database(file);
     expect(db4.query("PRAGMA user_version").get()).toEqual({ user_version: HISTORY_SCHEMA_VERSION });
     db4.close();

@@ -68,19 +68,19 @@ function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Arra
   return bytes;
 }
 
-/** Brotli via CompressionStream: web types have no brotli, Bun does. The write is fire-and-forget on purpose: awaiting it before draining the readable deadlocks under Bun.serve backpressure. On rejection the catch logs and aborts the writer (not the readable: `Response(cs.readable)` locks it, so `cancel()` fails with ERR_INVALID_STATE and the await would hang forever) so the read fails into the caller instead of hanging. */
-async function brotliCompress(bytes: Uint8Array, key?: string): Promise<Uint8Array> {
+/** Brotli via CompressionStream: web types have no brotli, Bun does. The write is fire-and-forget on purpose: awaiting it before draining the readable deadlocks under Bun.serve backpressure. On rejection the catch logs and aborts the writer (not the readable: `Response(cs.readable)` locks it, so `cancel()` fails with ERR_INVALID_STATE and the await would hang forever) so the read fails into the caller instead of hanging. `ts` stamps the failure line (the server passes its wall clock, so a seeded run replays it byte-for-byte); omitted, `logLine` falls back to the request-bound clock or the real wall clock. */
+async function brotliCompress(bytes: Uint8Array, key?: string, ts?: () => number): Promise<Uint8Array> {
   const cs = new CompressionStream("brotli" as CompressionFormat);
   const w = cs.writable.getWriter();
   void w.write(bytes as BufferSource).then(() => w.close()).catch(async (e: unknown) => {
-    logLine("warn", "brotli compression failed, falling back", { ...(key === undefined ? {} : { key }), ...errFields(e) });
+    logLine("warn", "brotli compression failed, falling back", { ...(key === undefined ? {} : { key }), ...errFields(e) }, undefined, ts);
     try { await w.abort(e instanceof Error ? e : new Error(String(e))); } catch { /* readable already errored */ }
   });
   return new Uint8Array(await new Response(cs.readable).arrayBuffer());
 }
 
-/** One asset's precompressed variants, built lazily per asked encoding and then cached; brotli is async. */
-async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level: number, enc: string): Promise<Uint8Array | undefined> {
+/** One asset's precompressed variants, built lazily per asked encoding and then cached; brotli is async. `ts` stamps a failed build's log line (see `brotliCompress`). */
+async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level: number, enc: string, ts?: () => number): Promise<Uint8Array | undefined> {
   // The entry is content-keyed, not URL-keyed: `key` names the URL (for example, /fonts/<file>,
   // xterm.css), whose bytes change across upgrades while the URL does not. Entry identity
   // from the first caller's bytes would serve that caller's etag (a false 304 for a client
@@ -115,11 +115,11 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
     let made: Uint8Array;
     if (enc === "br") {
       try {
-        made = await brotliCompress(bytes, key);
+        made = await brotliCompress(bytes, key, ts);
       } catch (e) {
         // No brotli here: another accepted encoding or identity still covers the client,
         // but the codec fault must name itself instead of vanishing into identity.
-        logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) });
+        logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) }, undefined, ts);
         return undefined;
       }
     } else {
@@ -127,7 +127,7 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
         made = compress(bytes, enc, level);
       } catch (e) {
         // Unsupported here: identity is still correct, with the cause on record.
-        logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) });
+        logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) }, undefined, ts);
         return undefined;
       }
     }
@@ -163,7 +163,7 @@ export function ifNoneMatchHits(header: string | null, etag: string): boolean {
 }
 
 /** Serves `bytes` with content negotiation, a strong ETag, and 304 on a match. `level` 9 is for cached assets and the document. */
-export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string): Promise<Response> {
+export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint8Array, contentType: string, cacheControl: string, level: number, key: string, ts?: () => number): Promise<Response> {
   const isFont = contentType.startsWith("font/");
   const compressible = bytes.byteLength >= COMPRESS_MIN_BYTES && !isFont;
   const headers = new Headers({ "content-type": contentType, "cache-control": cacheControl });
@@ -183,7 +183,7 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
     headers.set("etag", etag);
     if (ifNoneMatchHits(req.headers.get("if-none-match"), etag)) return new Response(null, { status: 304, headers });
     for (const enc of acceptedEncodings(req)) {
-      const bodyBytes = await variant(cache, key, bytes, level, enc);
+      const bodyBytes = await variant(cache, key, bytes, level, enc, ts);
       if (bodyBytes) {
         headers.set("content-encoding", enc);
         // Known-length bodies frame without chunked encoding and let the browser size its read.
@@ -212,13 +212,13 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
 // body object. Bodies under the floor, non-GET methods, and compressor
 // failures stay identity: a failed build never fails the request. Brotli is
 // async (CompressionStream), awaited only here.
-export async function negotiateJson(req: Request, bytes: Uint8Array): Promise<{ body: Uint8Array; encoding: string | null }> {
+export async function negotiateJson(req: Request, bytes: Uint8Array, ts?: () => number): Promise<{ body: Uint8Array; encoding: string | null }> {
   if (req.method !== "GET") return { body: bytes, encoding: null };
   if (bytes.byteLength < COMPRESS_MIN_BYTES) return { body: bytes, encoding: null };
   for (const enc of acceptedEncodings(req)) {
     try {
       if (enc === "br") {
-        const made = await brotliCompress(bytes);
+        const made = await brotliCompress(bytes, undefined, ts);
         if (made.byteLength > 0 && made.byteLength < bytes.byteLength) return { body: made, encoding: enc };
         continue;
       }
@@ -228,7 +228,7 @@ export async function negotiateJson(req: Request, bytes: Uint8Array): Promise<{ 
       // Unsupported here: the next accepted encoding (or identity) still covers the client.
       // A wedged codec therefore degrades every reply on this route, so name it
       // once per failure instead of letting identity read as a healthy codec.
-      logLine("warn", "response compression failed, falling back", { encoding: enc, ...errFields(e) });
+      logLine("warn", "response compression failed, falling back", { encoding: enc, ...errFields(e) }, undefined, ts);
     }
   }
   return { body: bytes, encoding: null };

@@ -1910,13 +1910,26 @@ test("a compressor fault serves identity and the compression catch logs route an
   const { negotiateJson } = await import("../src/assets.ts");
   const orig = globalThis.CompressionStream;
   globalThis.CompressionStream = class { constructor() { throw new Error("codec wedged"); } } as never;
+  const { lines, restore } = captureStderr();
   try {
     const req = new Request("http://x/api/sessions", { headers: { "accept-encoding": "br" } });
     const body = new TextEncoder().encode(JSON.stringify({ data: "x".repeat(2048) }));
-    const out = await negotiateJson(req, body);
+    const seeded = Date.parse("2027-01-01T00:00:00.000Z");
+    const out = await negotiateJson(req, body, () => seeded);
     expect(out.encoding).toBeNull();
     expect(out.body).toBe(body);
+    // The failure line stamps the server's wall clock, not the real one, so a seeded run replays byte-for-byte.
+    const hits = parseLog(lines).filter((o) => o.msg === "response compression failed, falling back");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]?.ts).toBe("2027-01-01T00:00:00.000Z");
+    // Production wiring: every negotiateJson/assetResponse call in server.ts passes the wall clock.
+    expect(server).toContain("negotiateJson(req, bytes, ts)");
+    expect(server).toContain("negotiateJson(req, encoder.encode(text), ts)");
+    expect(server).toContain("negotiateJson(req, loginBytes, ts)");
+    expect(server).toContain('assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts)');
+    expect(server).toContain('assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key, ts)');
   } finally {
+    restore();
     globalThis.CompressionStream = orig;
   }
 });
