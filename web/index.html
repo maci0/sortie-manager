@@ -58,10 +58,10 @@
     </div>
     <div class="bulk" id="bulk">
       <label><input type="checkbox" id="check-all" aria-describedby="bulk-hint"> <span id="bulk-count">Select visible</span></label>
-      <button type="button" id="bulk-pull" disabled>Pull work</button>
-      <button type="button" id="bulk-check" disabled>Check updates</button>
-      <button type="button" id="bulk-update" disabled>Update</button>
-      <button type="button" id="bulk-release" class="danger" disabled title="Tick machines first">Release</button>
+      <button type="button" id="bulk-pull" disabled aria-describedby="bulk-hint">Pull work</button>
+      <button type="button" id="bulk-check" disabled aria-describedby="bulk-hint">Check updates</button>
+      <button type="button" id="bulk-update" disabled aria-describedby="bulk-hint">Update</button>
+      <button type="button" id="bulk-release" class="danger" disabled aria-describedby="bulk-hint">Release</button>
     </div>
     <p class="hint" id="bulk-hint">Pull, Check and Update need gauntlet machines (Check/Update also need them running); Release works on any ticked machine.</p>
     <div class="row">

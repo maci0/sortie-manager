@@ -363,8 +363,10 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       else sort = undefined;
       for (const h of headers) {
         const selected = sort === h.key;
-        h.cell.setAttribute("aria-sort", selected ? ascending ? "ascending" : "descending" : "none");
+        if (selected) h.cell.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+        else h.cell.removeAttribute("aria-sort");
         h.button.textContent = h.label + (selected ? ascending ? " ↑" : " ↓" : " ↕");
+        h.button.setAttribute("aria-label", `Sort by ${h.label}${selected ? ascending ? ", ascending" : ", descending" : ""}`);
       }
       reorder(fleetOrder);
       scroll.scrollTop = 0;

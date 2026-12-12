@@ -32,7 +32,7 @@ export function mountPanes(): void {
       gridColumn: side ? "1" : "-2 / -1", gridRow: side ? "1 / -1" : "1",
       justifySelf: side ? "end" : "stretch", alignSelf: side ? "stretch" : "end",
       transform: side ? "translateX(100%)" : "translateY(100%)",
-      [axis]: "var(--gap)", zIndex: "1", display: "grid", placeItems: "center",
+      [axis]: "max(var(--gap), 1.5rem)", zIndex: "1", display: "grid", placeItems: "center",
       cursor: side ? "col-resize" : "row-resize", touchAction: "none",
     });
     const mark = el("span");
@@ -67,6 +67,7 @@ export function mountPanes(): void {
     grip.ondblclick = reset;
     grip.onkeydown = e => {
       if (e.key === "Home") return reset();
+      if (e.key === "End") { size = max(); layout(); save(); return; }
       const k = e.key;
       const dir = k === "PageDown" || k === (side ? "ArrowRight" : "ArrowDown") ? 1 : k === "PageUp" || k === (side ? "ArrowLeft" : "ArrowUp") ? -1 : 0;
       if (!dir) return;
@@ -93,7 +94,8 @@ export function mountPanes(): void {
       const reveal = () => { if (target.hidden) toggle.click(); };
       defined(document.querySelector('a[href="#fleet-filter"]')).addEventListener("click", reveal);
       document.addEventListener("keydown", e => {
-        if (e.key === "/" && e.target instanceof Element && !e.target.closest("input, textarea, select, dialog, .dock")) reveal();
+        if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (e.key === "/" && e.target instanceof Element && !e.target.closest("input,textarea,select,dialog,.dock,button,[contenteditable]")) reveal();
       }, true);
     }
   }

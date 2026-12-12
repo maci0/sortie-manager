@@ -27,6 +27,8 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   if (thumbnail) {
     screen.setAttribute("aria-hidden", "true");
     screen.tabIndex = -1;
+    // noVNC appends a focusable canvas inside; aria-hidden must not hide focusable content (WCAG 4.1.2).
+    screen.inert = true;
   } else {
     screen.setAttribute("role", "group");
     screen.setAttribute("aria-label", `Desktop of machine ${id}`);

@@ -108,6 +108,9 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
   const list = document.createElement("div");
   list.style.maxHeight = "9rem";
   list.style.overflow = "auto";
+  list.tabIndex = 0;
+  list.setAttribute("role", "region");
+  list.setAttribute("aria-label", view ? "Machine state counts" : "Profile counts");
   list.style.flex = "1";
   list.style.minWidth = "0";
   const groups = breakdown(items, (i) => view ? i.machine : i.profile);

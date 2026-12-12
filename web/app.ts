@@ -260,8 +260,10 @@ function kpi(value: string, name: string, sub = ""): HTMLElement {
 
 function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
   const s = $(id);
-  s.textContent = text;
   s.className = `status-line ${tone}`;
+  // Clear first so an identical repeated message re-announces (WCAG 4.1.3).
+  if (s.textContent === text) s.textContent = "";
+  s.textContent = text;
 }
 
 /**
@@ -1069,6 +1071,10 @@ function current(): Item | undefined {
 }
 
 /** Check/Update need a running gauntlet machine (the same gate the bulk bar uses); kept in sync from both select() and the 15 s poll, so a machine that stops loses them without a reselect. */
+function stoppedReason(i: Item, what: string): string {
+  return `${shortName(i)} is ${i.machine}, not running; ${what ? `${what === "desktop" ? "open " : ""}${what} needs` : "this needs a running machine"}. Pull its work or release it instead.`;
+}
+
 function syncGauntletActions(i: Item) {
   const live = i.profile === "gauntlet" && i.machine === "running";
   for (const a of ["check", "update"]) {
@@ -1076,7 +1082,7 @@ function syncGauntletActions(i: Item) {
     if (b) b.hidden = !live;
   }
   // Attach/Logs/Shell/Desktop stay visible but say why they refuse on a stopped machine (act() blocks them).
-  const needsLive = i.machine === "running" ? null : `${shortName(i)} is ${i.machine}, not running; this needs a running machine — Pull work or Release instead`;
+  const needsLive = i.machine === "running" ? null : stoppedReason(i, "");
   for (const actName of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop"]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
     if (!b) continue;
@@ -1527,7 +1533,7 @@ async function act(what: string) {
   // as well: hiding their buttons is not a gate once the machine stops after selection.
   const liveKinds = new Set(["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg", "check", "update"]);
   if (liveKinds.has(what) && i.machine !== "running") {
-    setStatus("action-status", `${shortName(i)} is ${i.machine}, not running; ${what === "desktop" ? "open " : ""}${what} needs a running machine. Pull its work or release it instead.`, "bad");
+    setStatus("action-status", stoppedReason(i, what), "bad");
     return;
   }
   switch (what) {

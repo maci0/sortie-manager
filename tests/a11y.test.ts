@@ -15,6 +15,7 @@ const term = readFileSync("web/term.ts", "utf8");
 const desktop = readFileSync("web/desktop.ts", "utf8");
 const panes = readFileSync("web/panes.ts", "utf8");
 const doctor = readFileSync("web/doctor.ts", "utf8");
+const profileViews = readFileSync("web/profile-views.ts", "utf8");
 
 test("every id the page script dereferences exists in index.html (launch dialog opened)", () => {
   expect(html).toContain('id="launch-attach-hint"');
@@ -207,6 +208,19 @@ test("targets, disabled legibility, reflow and forced-colors rules are present",
   expect(css).not.toContain("#536378");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
   expect(css).toContain("@media (forced-colors: active)");
-  expect(css).toContain(".pane:focus-within { outline: 2px solid Highlight;");
   expect(css).toContain("@media (max-width: 30rem)");
+  expect(css).toContain(".pane:focus-within { outline: 2px solid Highlight;");
+});
+
+test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, chart list", () => {
+  expect(panes).toContain("1.5rem");
+  expect(panes).toContain("aria-valuenow");
+  expect(panes).toContain("e.ctrlKey || e.metaKey");
+  expect(profileViews).not.toContain('"none")');
+  expect(profileViews).toContain("removeAttribute");
+  expect(app).toContain("s.textContent === text");
+  expect(desktop).toContain("screen.inert = true");
+  expect(insights).toContain("list.tabIndex = 0");
+  expect(css).not.toContain("#536378");
+  expect(html).toContain('aria-describedby="bulk-hint">Release');
 });
