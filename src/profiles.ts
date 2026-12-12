@@ -200,9 +200,23 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
   // back to 0 so the copy still lands and prunes first rather than last.
   const at = now();
   const stamp = (Number.isFinite(at) && at >= 0 ? Math.trunc(at) : 0).toString(36).padStart(11, "0");
-  const dest = join(trash, `${name}.${stamp}${EXT}`);
   try {
     await mkdir(trash, { recursive: true, mode: 0o700 });
+    // One instant can hold several deletes (a scripted save/delete loop at a frozen or
+    // coarse clock): a plain `${stamp}` destination would let the later rename overwrite
+    // the earlier trashed copy, silently losing the version the trash exists to keep.
+    // Suffix repeats `-2`, `-3`, ... (deleted in same-instant order) so every copy stays
+    // recoverable; `pruneTrash` reads the suffix back as the tiebreak.
+    let dest = join(trash, `${name}.${stamp}${EXT}`);
+    for (let n = 2; ; n++) {
+      try {
+        await stat(dest);
+      } catch (e) {
+        if (errnoCode(e) !== "ENOENT") throw e;
+        break;
+      }
+      dest = join(trash, `${name}.${stamp}-${n}${EXT}`);
+    }
     await rename(path, dest);
   } catch {
     await rm(path, { force: true });
@@ -215,7 +229,23 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
 
 /** Keep only the newest `TRASH_KEEP` trashed copies of one profile; best-effort (a prune failure must not fail the delete that already moved the file). */
 async function pruneTrash(trash: string, name: string): Promise<void> {
-  const names = (await readdir(trash)).filter((f) => f.startsWith(`${name}.`) && f.endsWith(EXT)).sort();
+  // Order by the numeric stamp, not the filename: base36 stamps sort lexicographically
+  // only at equal length, so a seven-digit stamp would read newer than an eight-digit one
+  // and the prune would discard the newest copies. The `-n` same-instant suffix (see
+  // deleteProfileLocked) breaks ties in deletion order; unparseable stamps sort oldest.
+  const stampOf = (f: string): [number, number] => {
+    const m = /-(\d+)$/.exec(f.slice(name.length + 1, -EXT.length));
+    const stampText = m ? f.slice(name.length + 1, -EXT.length - m[0].length) : f.slice(name.length + 1, -EXT.length);
+    const stamp = Number.parseInt(stampText, 36);
+    return [Number.isFinite(stamp) ? stamp : -1, m ? Number(m[1]) : 1];
+  };
+  const names = (await readdir(trash))
+    .filter((f) => f.startsWith(`${name}.`) && f.endsWith(EXT))
+    .sort((a, b) => {
+      const [sa, na] = stampOf(a);
+      const [sb, nb] = stampOf(b);
+      return sa - sb || na - nb;
+    });
   for (const f of names.slice(0, Math.max(0, names.length - TRASH_KEEP))) {
     await rm(join(trash, f), { force: true });
   }

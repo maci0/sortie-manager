@@ -128,6 +128,35 @@ test("deleteProfile trash keeps only the newest copies and a rename restores the
   expect((await listProfiles(d)).map((p) => p.script)).toEqual(["#!/bin/sh\necho v39\n"]);
 });
 
+test("deleteProfile at one clock instant keeps every trashed copy recoverable", async () => {
+  const d = dir();
+  const now = () => 1700000000000;
+  await saveProfile(d, "demo", "#!/bin/sh\necho v0\n");
+  await deleteProfile(d, "demo", now);
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
+  await deleteProfile(d, "demo", now);
+  const trashed = readdirSync(join(d, ".trash"))
+    .map((f) => readFileSync(join(d, ".trash", f), "utf8")).sort();
+  expect(trashed).toEqual(["#!/bin/sh\necho v0\n", "#!/bin/sh\necho v1\n"]);
+});
+
+test("deleteProfile trash prune keeps the newest copies across stamp lengths", async () => {
+  const d = dir();
+  // 36^7-1 stamps to seven base36 digits ("zzzzzzz"); stamps past 36^7 need eight. The
+  // older seven-digit stamps sort after the newer eight-digit ones lexicographically,
+  // which must not fool the prune into discarding the newest copies.
+  const before = 36 ** 7 - 1000;
+  const after = 36 ** 7 + 1000;
+  for (let i = 0; i < 40; i++) {
+    await saveProfile(d, "demo", `#!/bin/sh\necho v${i}\n`);
+    await deleteProfile(d, "demo", () => (i < 20 ? before + i : after + i));
+  }
+  const trashed = readdirSync(join(d, ".trash"));
+  expect(trashed).toHaveLength(32);
+  const scripts = trashed.map((f) => readFileSync(join(d, ".trash", f), "utf8")).sort();
+  expect(scripts).toEqual(Array.from({ length: 32 }, (_, i) => `#!/bin/sh\necho v${i + 8}\n`).sort());
+});
+
 test("deleteProfile refuses a directory squatting on the profile path", async () => {
   const d = dir();
   mkdirSync(join(d, "demo.sh"), { recursive: true });
