@@ -368,7 +368,17 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // clone must name `make install` there instead of failing every page-build
   // suite with Bun's `Could not resolve "@fontsource/..."`. test-one stays
   // exempt for the pure-suite single-file loop before install.
-  expect(make).toContain("test: check-bun check-deps");
+  expect(make).toContain("test: check-bun check-deps check-tools");
+  expect(make).toContain("check: check-bun check-deps check-tools");
+  // check-tools names the undeclared host tools the full suites spawn, so a
+  // missing python3/curl fails with an install hint instead of a bare expect
+  // mismatch (depth fixture), a silent skip (desktop leg) or a child crash.
+  expect(make).toContain("check-tools: python3 not found on PATH");
+  expect(make).toContain("check-tools: curl not found on PATH");
+  // The CI shellcheck install lands under RUNNER_TEMP, never the home dir,
+  // so a stale home-bin binary cannot shadow the pinned one (or vice versa).
+  expect(read(".github/workflows/ci.yml")).toContain('install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$RUNNER_TEMP/bin/shellcheck"');
+  expect(read(".github/workflows/ci.yml")).not.toContain('"$HOME/.local/bin"');
   expect(make).toContain("bun not found on PATH; install bun");
   expect(make).toContain("https://bun.sh");
   // test-one names a path-like FILE that does not exist instead of bun's note.
@@ -412,7 +422,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // output order for the content-hash name.
   expect(read("src/page.ts")).toContain("[...raw.keys()].sort((a, b) => b.length - a.length)");
   // Ordering is load-bearing: plain prerequisites carry no order under -j, so
-  expect(make).toContain("verify: check-bun check-deps\n\t$(MAKE) check && $(MAKE) validate");
+  expect(make).toContain("verify: check-bun check-deps check-tools\n\t$(MAKE) check && $(MAKE) validate");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
   // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
   // Node is undeclared in README/engines, so a bun-only clean clone must not

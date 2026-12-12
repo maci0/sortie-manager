@@ -17,6 +17,10 @@ export SOURCE_DATE_EPOCH ?= 0
 # resolve "@fontsource/..."`) on a bare clone, so it shares check-deps. `make test-one`
 # stays exempt for the fast single-file loop on pure suites (e.g. tests/text.test.ts);
 # a page-building single file without node_modules still fails with Bun's resolve error.
+# check-tools names the undeclared host tools the full suites spawn: python3 (sortie JSON-
+# depth fixture; desktop-fallback suite) and curl (release reproducibility wire fetch).
+# Without the gate a missing python3 fails the depth test with a bare expect mismatch and
+# silently skips the desktop leg; a missing curl crashes the wire child with no tool named.
 .DEFAULT_GOAL := help
 PINNED_BUN := $(shell cat .bun-version 2>/dev/null)
 BUN_VERSION := $(shell bun --version 2>/dev/null)
@@ -26,13 +30,17 @@ define check_bun_recipe
 @test "$(BUN_VERSION)" = "$(PINNED_BUN)" || { echo "need bun $(PINNED_BUN) (.bun-version), found '$(BUN_VERSION)'; install bun $(PINNED_BUN) (https://bun.sh, or mise/asdf via .tool-versions)" >&2; exit 2; }
 endef
 
-.PHONY: help check-bun check-deps install run check verify test test-one test-browser typecheck validate demo shellcheck
+.PHONY: help check-bun check-deps check-tools install run check verify test test-one test-browser typecheck validate demo shellcheck
 
 check-bun:
 	$(check_bun_recipe)
 
 check-deps:
 	@test -d node_modules/typescript || { echo "check-deps: node_modules missing; run 'make install' first" >&2; exit 2; }
+
+check-tools:
+	@command -v python3 >/dev/null 2>&1 || { echo "check-tools: python3 not found on PATH; install python3 (tests spawn it: JSON-depth fixture, desktop fallback)" >&2; exit 2; }
+	@command -v curl >/dev/null 2>&1 || { echo "check-tools: curl not found on PATH; install curl (tests/release.test.ts wire fetch spawns it)" >&2; exit 2; }
 
 help:
 	@printf '%s\n' \
@@ -54,14 +62,14 @@ install: check-bun
 run: check-bun check-deps
 	bun start
 
-check: check-bun check-deps
+check: check-bun check-deps check-tools
 	bun run check
 
 # Run sequentially even with make -j.
-verify: check-bun check-deps
+verify: check-bun check-deps check-tools
 	$(MAKE) check && $(MAKE) validate
 
-test: check-bun check-deps
+test: check-bun check-deps check-tools
 	NODE_ENV=test BUN_ENV=test bun test $(TEST_ARGS)
 
 test-one: check-bun

@@ -68,9 +68,12 @@ jobs:
           curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors "https://github.com/koalaman/shellcheck/releases/download/v0.10.0/$SHELLCHECK_TARBALL" -o "$RUNNER_TEMP/$SHELLCHECK_TARBALL"
           if command -v sha256sum >/dev/null 2>&1; then echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | sha256sum -c -; else echo "$SHELLCHECK_SHA256  $RUNNER_TEMP/$SHELLCHECK_TARBALL" | shasum -a 256 -c -; fi
           tar -xJf "$RUNNER_TEMP/$SHELLCHECK_TARBALL" -C "$RUNNER_TEMP"
-          mkdir -p "$HOME/.local/bin"
-          install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$HOME/.local/bin/shellcheck"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # Install under RUNNER_TEMP, not the home dir: the build must not
+          # depend on or mutate home-directory state, and a stale pinned-name
+          # binary left in the home bin dir could shadow this one.
+          mkdir -p "$RUNNER_TEMP/bin"
+          install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$RUNNER_TEMP/bin/shellcheck"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           shellcheck --version
       # Key Bun’s global install cache on the frozen lockfile and the pinned Bun
       # version. Cold `bun install` downloads all tarballs. Each lockfile or Bun
