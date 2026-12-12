@@ -118,5 +118,4 @@ export function setupLaunchBudget(form: HTMLFormElement, meta: {
   const limit = meta.launchLimits?.maxTtlSeconds;
   ttl.max = String(limit ?? 2_592_000);
   ttl.placeholder = limit === undefined ? "" : String(limit);
-  ttl.value = "";
 }

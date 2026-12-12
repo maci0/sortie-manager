@@ -22,3 +22,12 @@ SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 # SORTIE_MANAGER_PROFILES_DIR is unset. Default $HOME/.config. HOME is
 # validated the same way when XDG_CONFIG_HOME is unset.
 XDG_CONFIG_HOME=/home/you/.config
+
+# Optional features, off unless set. Uncomment and fill in to enable:
+#SORTIE_MANAGER_NOMAD=/absolute/path/to/jobs.json
+#SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>
+#SORTIE_MANAGER_HISTORY=/home/you/.local/state/sortie-manager/metrics.sqlite
+#SORTIE_MANAGER_HISTORY_WATCH=20261211-122115
+#SORTIE_MANAGER_ALERT_ROUTES=history
+#SORTIE_MANAGER_MAX_MACHINES=100
+#SORTIE_MANAGER_MAX_TTL_SECONDS=86400

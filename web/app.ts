@@ -1657,7 +1657,7 @@ function syncLaunchFields() {
 const LAUNCH_REMEMBERED = ["dir", "host", "provider", "envFile", "image"] as const;
 const LAUNCH_DRAFT_KEY = "sortie-manager.launch-draft";
 /** Text fields kept across a closed launch dialog (a failed validation or an accidental close must not wipe a half-typed spec). */
-const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "envFile", "image", "message", "args", "count"] as const;
+const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "envFile", "image", "message", "args", "count", "ttlSeconds"] as const;
 
 function storeLaunchDraft(): void {
   const f = $<HTMLFormElement>("launch-form");
@@ -1692,6 +1692,10 @@ async function openLaunch() {
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
   fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
   const form = $<HTMLFormElement>("launch-form");
+  launchPresets = await import("./presets.ts");
+  // The budget setup creates the TTL input, so it runs before the draft fill below can
+  // restore a saved lifetime into it (and must not clear a restored value).
+  launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
   // A draft from a previous close reopens verbatim; the remembered last launch fills only what the draft leaves empty.
   let draft: Record<string, string> = {};
   try {
@@ -1709,9 +1713,7 @@ async function openLaunch() {
     else if (typeof last[k] === "string") input.value = last[k];
   }
   syncLaunchFields();
-  launchPresets = await import("./presets.ts");
   fillPresets("");
-  launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
   syncLaunchCount();
   setStatus("launch-status", "");
   const dialog = $<HTMLDialogElement>("launch");
