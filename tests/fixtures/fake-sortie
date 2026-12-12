@@ -5,7 +5,31 @@
 # via PATH on hosts without /bin/bash (NixOS). Keep `set -euo pipefail`
 # (bash-only, hence bash shebang) — nothing here is POSIX-portable to sh.
 set -euo pipefail
+# Test stand-in for `sortie -o json`: same CLI contract as demo-sortie — help
+# and version to stdout exit 0; usage errors one {"error":{kind,message}} object
+# as the last stderr line, exit 2; runtime failures (backend refusals, unknown
+# sessions) exit 1 with the structured object on stderr under -o json.
+fake_usage() {
+  printf '%s\n' \
+    'fake-sortie — test stand-in for sortie -o json (tests/fixtures)' \
+    '' \
+    'Usage: fake-sortie [-o json] <command> [args]' \
+    '       fake-sortie --help | --version' \
+    '' \
+    'Commands: schema ls run|up rm doctor history <id> status ssh <id> <script>' \
+    'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
+    'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
+}
+case ${1:-} in
+  -h | --help) fake_usage; exit 0 ;;
+  -V | --version) printf '%s\n' 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; exit 0 ;;
+esac
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
+case ${1:-} in
+  -h | --help) fake_usage; exit 0 ;;
+  -V | --version) printf '%s\n' 'fake-sortie 9.9.9 (test fixture; sortie schema version 9.9.9)'; exit 0 ;;
+  '') printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: missing command (try --help)"}}' >&2; exit 2 ;;
+esac
 case ${1:-} in
   schema)
     printf '%s\n' '{"version":"9.9.9","commands":[{"name":"run","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","ssh"]},{"name":"--profile","enum":["gauntlet","shell"]}]}]}'
@@ -72,7 +96,7 @@ case ${1:-} in
     fi
     ;;
   *)
-    echo "fake-sortie: unexpected $*" >&2
-    exit 1
+    printf '{"error":{"kind":"usage","message":"fake-sortie: unexpected command: %s (try --help)"}}\n' "${1:-}" >&2
+    exit 2
     ;;
 esac

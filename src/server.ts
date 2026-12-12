@@ -1882,7 +1882,106 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
   });
 }
 
+/**
+ * CLI surface of the one executable entry point (`bun src/server.ts` / `bun start`):
+ * no subcommands, no flags beyond `--help`/`--version`; every setting is a
+ * `SORTIE_MANAGER_*` environment variable (see `loadConfig`, `config.example`).
+ *
+ * Exit codes (declared map): 0 success (help, version, graceful SIGINT/SIGTERM
+ * shutdown); 1 runtime failure (sortie missing or schema unreadable, port taken,
+ * uncaught escape, second shutdown signal); 2 usage/config failure (unknown
+ * argument, invalid `SORTIE_MANAGER_*` value). Diagnostics are JSON lines on
+ * stderr (`logLine`); stdout carries only the login link on a successful start,
+ * or help/version text. `--help` and `--version` read no configuration and spawn
+ * no `sortie`: they work with a broken env and no sortie installed.
+ *
+ * Effects: read-only for `--help`/`--version`; serving is long-running and
+ * idempotent to start (a second start refuses the taken port, exit 1).
+ * `package.json` is the version source; it is read at runtime so `--version`
+ * cannot drift from the manifest (`tests/release.test.ts` pins the manifest).
+ */
+function packageVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as { version?: unknown };
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+const CLI_HELP = (version: string): string =>
+  [
+    `sortie-manager ${version} — browser cockpit for sortie (fleet, terminals, profiles)`,
+    "",
+    "Usage: bun src/server.ts [OPTIONS]",
+    "       bun start [OPTIONS]        (same entry point, via package.json)",
+    "",
+    "The server binds 127.0.0.1 only. It takes no positional arguments and no",
+    "subcommands: configuration is by environment variable only (no --config flag;",
+    "Bun auto-loads .env files from the working directory, real environment wins).",
+    "",
+    "Options:",
+    "  -h, --help       Print this help to stdout and exit 0",
+    "  -V, --version    Print the version to stdout and exit 0",
+    "",
+    "Environment (SORTIE_MANAGER_*; unknown names abort startup, exit 2):",
+    "  SORTIE_MANAGER_PORT            Port on 127.0.0.1 (default 7777, range 1..65535)",
+    "  SORTIE_MANAGER_SORTIE          sortie executable: PATH name or absolute path (default sortie)",
+    "  SORTIE_MANAGER_INTERVAL        Telemetry seconds per watched machine (default 2, range 1..60)",
+    "  SORTIE_MANAGER_PROFILES_DIR    Custom profile scripts dir (default $XDG_CONFIG_HOME/sortie-manager/profiles)",
+    "  SORTIE_MANAGER_MAX_MACHINES, SORTIE_MANAGER_MAX_TTL_SECONDS",
+    "                                 Optional launch budgets (see config.example)",
+    "  SORTIE_MANAGER_NOMAD           Absolute path to a Nomad catalog file (optional)",
+    "  SORTIE_MANAGER_OTLP_TOKEN, SORTIE_MANAGER_HISTORY,",
+    "  SORTIE_MANAGER_HISTORY_WATCH, SORTIE_MANAGER_ALERT_ROUTES",
+    "                                 Optional ingest/history settings (see config.example, README)",
+    "  XDG_CONFIG_HOME                Only relocates the default profiles dir",
+    "",
+    "Exit codes: 0 ok/help/version/graceful shutdown · 1 runtime failure",
+    "            (sortie missing, port taken) · 2 usage or config error.",
+    "Logs are JSON lines on stderr; diagnostics never mix into stdout.",
+    "",
+    "Examples:",
+    "  bun src/server.ts",
+    "  SORTIE_MANAGER_PORT=8080 bun src/server.ts",
+    "  make demo        # serve the invented fleet without a real sortie",
+    "",
+  ].join("\n");
+
+/** Result of parsing the server's argv, before any config is loaded. `usage` names the offending argument so the caller can print help to stderr and exit 2. */
+export type CliParse =
+  | { kind: "run" }
+  | { kind: "help" }
+  | { kind: "version" }
+  | { kind: "usage"; arg: string };
+
+export function parseCliArgs(args: string[]): CliParse {
+  for (const arg of args) {
+    if (arg === "-h" || arg === "--help") return { kind: "help" };
+    if (arg === "-V" || arg === "--version") return { kind: "version" };
+    return { kind: "usage", arg };
+  }
+  return { kind: "run" };
+}
+
 async function main() {
+  // Help/version/usage are handled before loadConfig and before any sortie
+  // spawn: they must work with an invalid env, no sortie on PATH, and no
+  // network. Only a bare invocation serves.
+  const cli = parseCliArgs(process.argv.slice(2));
+  if (cli.kind === "help") {
+    process.stdout.write(CLI_HELP(packageVersion()));
+    return;
+  }
+  if (cli.kind === "version") {
+    process.stdout.write(`sortie-manager ${packageVersion()}\n`);
+    return;
+  }
+  if (cli.kind === "usage") {
+    process.stderr.write(`sortie-manager: unknown argument: ${cli.arg}\n`);
+    process.stderr.write(CLI_HELP(packageVersion()));
+    process.exit(2);
+  }
   let cfg: Config;
   try {
     cfg = loadConfig(process.env);

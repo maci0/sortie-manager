@@ -9,7 +9,34 @@
 # because RANDOM differs between bash 3.2 (macOS) and bash 5 (Linux).
 # Names, numbers, commits, telemetry, journals and metrics are synthetic.
 set -euo pipefail
+# CLI contract (mirrors the sortie -o json shape this stand-in fakes): help and
+# version print to stdout and exit 0, before any fleet state is read; an unknown
+# command is a usage error — one {"error":{kind,message}} object as the last
+# stderr line, exit 2. Exit 1 is a runtime failure (unknown session, bad remote
+# command). With -o json the structured error is the contract; without it the
+# same object still goes to stderr so scripts see one shape either way.
+demo_usage() {
+  printf '%s\n' \
+    'demo-sortie — synthetic sortie fleet for screenshots and demos (not real sortie)' \
+    '' \
+    'Usage: demo-sortie [-o json] <command> [args]' \
+    '       demo-sortie --help | --version' \
+    '' \
+    'Commands: schema ls status <id> pull <id> up|run rm <id> prune doctor ssh <id> <script>' \
+    'Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed)' \
+    'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
+    'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
+}
+case ${1:-} in
+  -h | --help) demo_usage; exit 0 ;;
+  -V | --version) printf '%s\n' 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; exit 0 ;;
+esac
 [[ ${1:-} == -o && ${2:-} == json ]] && shift 2
+case ${1:-} in
+  -h | --help) demo_usage; exit 0 ;;
+  -V | --version) printf '%s\n' 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; exit 0 ;;
+  '') printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: missing command (try --help)"}}' >&2; exit 2 ;;
+esac
 
 ids=(20261101-090000 20261101-091500 20261101-093000 20261101-094500 20261101-100000 20261101-101500)
 repos=(acme/ledger acme/storefront acme/search acme/mobile-api acme/infra acme/docs)
