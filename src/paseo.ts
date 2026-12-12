@@ -92,7 +92,8 @@ export class PaseoTunnels {
     const ready = Promise.withResolvers<boolean>();
     const tunnel: Tunnel = { port: local, ready: false, readyPromise: ready.promise, cancel: () => ready.resolve(false) };
     this.tunnels.set(id, tunnel);
-    const timer = setTimeout(() => this.stop(id), this.timeout);
+    // Identity-checked: a stale timer from a replaced tunnel must not stop its successor.
+    const timer = setTimeout(() => { if (this.tunnels.get(id) === tunnel) this.stop(id); }, this.timeout);
     void (async () => {
       try {
         const port = await remote();

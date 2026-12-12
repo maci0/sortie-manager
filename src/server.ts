@@ -573,8 +573,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const key = `${id}:${script}`;
     const hit = pendingProbes.get(key);
     if (hit) return hit;
+    // Identity-checked delete: a finally that runs after a successor entry for this key
+    // was installed must not evict the successor's in-flight probe (the ttlCached rule).
     const request = sshProbe(id, script, paseo ? "paseo" : "probe", paseo)
-      .finally(() => pendingProbes.delete(key));
+      .finally(() => { if (pendingProbes.get(key) === request) pendingProbes.delete(key); });
     pendingProbes.set(key, request);
     return request;
   }
@@ -815,7 +817,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (!collector) return;
     const first = collector.subs.size === 0;
     collector.subs.add(historySubscriber);
-    if (first) collector.start();
+    if (first && !idle.has(collector)) collector.start();
+    else if (first) {
+      // Parked idle (a browser detail stream that closed): the idle timer would stop
+      // this collector under the history watcher 45 s on, and its interactive stream
+      // samples only on resume. Unpark and resume like the stats open path does.
+      unpark(collector);
+      collector.resume(false);
+    }
   }
 
   async function api(req: Request, url: URL, rid: string): Promise<Response> {
