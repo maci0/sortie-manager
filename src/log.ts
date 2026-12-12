@@ -21,6 +21,9 @@ export type LogField = string | number | boolean | null;
  */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
+/** One captured log row; `src/log-search.ts` stores this shape. */
+export type LogEntry = Record<string, LogField> & { ts: string; level: LogLevel; msg: string };
+
 export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now: () => number = () => Date.now()): void {
   // Remote text reaches fields (stderr tails, error messages): a lone surrogate would emit a
   // "\ud800" escape that strict JSON parsers reject or mangle, so clean every string the way
@@ -28,8 +31,18 @@ export function logLine(level: LogLevel, msg: string, fields: Record<string, Log
   // Logging never masks the operation it reports: a failing sink (broken pipe, throwing
   // injected sink) must not turn a handled 502/503 into an unhandled throw mid-handler.
   try {
-    const entry = { ts: new Date(now()).toISOString(), level, msg: replaceLoneSurrogates(msg), ...Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "string" ? replaceLoneSurrogates(redact(v)) : v])) };
-    currentLogCapture()?.(entry);
+    // Null-prototype row built in one pass: spreading `Object.fromEntries` allocated an
+    // entries array plus a mapped array per call, and `entry[k] = …` on a plain object
+    // would let a `__proto__` key swallow the value instead of logging it as data.
+    const entry: Record<string, LogField> = Object.create(null);
+    entry.ts = new Date(now()).toISOString();
+    entry.level = level;
+    entry.msg = replaceLoneSurrogates(msg);
+    for (const k of Object.keys(fields)) {
+      const v: LogField = fields[k] ?? null;
+      entry[k] = typeof v === "string" ? redact(replaceLoneSurrogates(v)) : v;
+    }
+    currentLogCapture()?.(entry as LogEntry);
     sink(JSON.stringify(entry));
   } catch {
     // best effort: the failure path's own answer stands

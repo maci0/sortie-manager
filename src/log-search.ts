@@ -1,8 +1,8 @@
 import { defined } from "../defined.ts";
-import type { LogField, LogLevel } from "./log.ts";
+import type { LogEntry } from "./log.ts";
 import { truncateUtf8 } from "./text.ts";
 
-export type LogEntry = Record<string, LogField> & { ts: string; level: LogLevel; msg: string };
+export type { LogEntry };
 
 const CAPACITY = 1024;
 const RESULT_LIMIT = 100;
