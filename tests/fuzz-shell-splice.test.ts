@@ -1,7 +1,7 @@
 /**
  * Seeded structure-aware fuzzing for the remote-shell splice boundary.
  *
- * Every builder in `src/launch.ts` (`termArgv`), `src/components.ts`
+ * Every builder in `src/termargv.ts` (`termArgv`), `src/components.ts`
  * (`componentsScript`), `src/probes.ts` (`probeScript`/`scriptRunLog`),
  * `src/metrics.ts` (`scrapeScript`), `src/gauntlet.ts` (`journalScript`) and
  * `src/paseo.ts` (`paseoProbe`) splices a browser-supplied session id (and,
@@ -13,13 +13,13 @@
  * element. Each generated kind/mode/id is paired with an independent model
  * (the documented shapes) so a relaxed guard (wider regex, mode accepted
  * verbatim, kind defaulting to ssh) fails even while every fixed case in
- * `tests/launch.test.ts`/`tests/session.test.ts` still passes. Set
+ * `tests/termargv.test.ts`/`tests/session.test.ts` still passes. Set
  * FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print the inputs.
  */
 import { expect, test } from "bun:test";
 import { componentsScript } from "../src/components.ts";
 import { journalScript } from "../src/gauntlet.ts";
-import { termArgv } from "../src/launch.ts";
+import { termArgv } from "../src/termargv.ts";
 import { scrapeScript } from "../src/metrics.ts";
 import { paseoProbe } from "../src/paseo.ts";
 import { probeScript } from "../src/probes.ts";

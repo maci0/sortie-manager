@@ -909,10 +909,13 @@ function renderDashboard() {
   return guard(insightsModule().then(paintDashboard), "action-status");
 }
 
-function paintDashboard({ overview, stopSampling }: typeof import("./insights.ts")) {
+function paintDashboard({ overview }: typeof import("./insights.ts")) {
   const box = $("dashboard");
   if (box.hidden) return;
-  stopWorkload = stopSampling;
+  // `stopSampling` is owned by `profile-views.ts`, already in this chunk's graph:
+  // bind it from its owner directly (cached, so stopping stays synchronous)
+  // instead of through an `insights.ts` re-export facade.
+  void import("./profile-views.ts").then(({ stopSampling }) => { stopWorkload = stopSampling; }).catch(() => {});
   const dashFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const shown = visibleItems();
   if (!shown.length) stopWorkload();

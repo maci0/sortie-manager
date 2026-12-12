@@ -50,3 +50,19 @@ test("web card/comparator ownership stays single-sourced", () => {
   expect(read("web/app.ts")).toContain("from \"./disclosure.ts\"");
   expect(read("web/resources.ts")).not.toContain("from \"./dashboard.ts\"");
 });
+
+// Terminal argv is owned by `src/termargv.ts`, not the launch-form builder:
+// `launch.ts` must not re-import the components script (or re-export
+// `termArgv`), and `web/insights.ts` must not re-grow the `stopSampling`
+// facade (its owner is `web/profile-views.ts`, imported directly by `app.ts`).
+test("termargv and stopSampling ownership stay direct", () => {
+  const root = join(import.meta.dir, "..");
+  const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+  const launch = read("src/launch.ts");
+  expect(launch).not.toContain("componentsScript");
+  expect(launch).not.toContain("export function termArgv");
+  expect(read("src/termargv.ts")).toContain("export function termArgv");
+  expect(read("src/server.ts")).toContain("from \"./termargv.ts\"");
+  expect(read("web/insights.ts")).not.toContain("export { stopSampling");
+  expect(read("web/app.ts")).toContain("import(\"./profile-views.ts\")");
+});
