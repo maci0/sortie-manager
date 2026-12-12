@@ -32,6 +32,28 @@ test("OTLP ingest counts accepted, dropped (unusable shape) and deduped re-deliv
   expect({ accepted: traces.accepted, dropped: traces.dropped, deduped: traces.deduped }).toEqual({ accepted: 1, dropped: 2, deduped: 1 });
 });
 
+test("OTLP colliding span id with a different kind/parent is dropped, never deduped or overwritten", () => {
+  // Same session/trace/spanId, different kind+parent: a re-delivery carries the same kind and
+  // parent, so this is not a replay. The stored review must survive in either arrival order.
+  const traces = new AgentTraces();
+  traces.ingest(exportTrace(session, "gauntlet", review), 0);
+  traces.ingest(exportTrace(session, "microagent", { ...root, spanId: parent, parentSpanId: "d".repeat(16) }), 1);
+  expect({ accepted: traces.accepted, dropped: traces.dropped, deduped: traces.deduped }).toEqual({ accepted: 1, dropped: 1, deduped: 0 });
+  expect(traces.summary([session], 1)[session]).toEqual({ reviews: 1, microagentRuns: null, linkedRuns: null });
+  // A true replay (same kind and parent) still dedups, with no state change.
+  traces.ingest(exportTrace(session, "microagent", root), 2);
+  traces.ingest(exportTrace(session, "microagent", root), 3);
+  expect({ accepted: traces.accepted, dropped: traces.dropped, deduped: traces.deduped }).toEqual({ accepted: 2, dropped: 1, deduped: 1 });
+  expect(traces.summary([session], 3)[session]).toEqual({ reviews: 1, microagentRuns: 1, linkedRuns: 1 });
+  // Child-first order: the child wins, the colliding review is dropped, and a replay of the
+  // winning child still dedups -- running the same payload twice matches running it once.
+  const reversed = new AgentTraces();
+  reversed.ingest(exportTrace(session, "microagent", { ...root, spanId: parent, parentSpanId: "d".repeat(16) }), 0);
+  reversed.ingest(exportTrace(session, "gauntlet", review), 1);
+  expect({ accepted: reversed.accepted, dropped: reversed.dropped, deduped: reversed.deduped }).toEqual({ accepted: 1, dropped: 1, deduped: 0 });
+  expect(reversed.summary([session], 1)[session]).toEqual({ reviews: null, microagentRuns: 1, linkedRuns: 0 });
+});
+
 test("OTLP roots link only to a review in the same session and trace, regardless of arrival order", () => {
   const traces = new AgentTraces();
   expect(traces.ingest({}, 0)).toBe(false);

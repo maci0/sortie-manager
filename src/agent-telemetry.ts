@@ -66,10 +66,18 @@ export class AgentTraces {
           const parent = field(span, "parentSpanId");
           if (!kind || !hex(trace, 32) || !hex(id, 16)) { this.dropped++; continue; }
           const key = spanKey(session, trace, id);
+          const incomingParent = hex(parent, 16) ? parent : null;
           const previous = this.spans.get(key);
-          if (previous && now - previous.seenAt < RETENTION_MS) { this.deduped++; continue; }
+          if (previous && now - previous.seenAt < RETENTION_MS) {
+            // A re-delivery is the same span (same kind and parent) under one id. A colliding
+            // id carrying a different kind/parent is a distinct (or hostile) span: never dedup
+            // it as a replay, and never overwrite the stored span — the first arrival wins and
+            // the collision counts dropped, so arrival order cannot flip which span is counted.
+            if (previous.kind === kind && previous.parent === incomingParent) { this.deduped++; continue; }
+            this.dropped++; continue;
+          }
           this.spans.delete(key);
-          this.spans.set(key, { session, trace, id, parent: hex(parent, 16) ? parent : null, kind, seenAt: now });
+          this.spans.set(key, { session, trace, id, parent: incomingParent, kind, seenAt: now });
           this.accepted++;
           if (this.spans.size > MAX_SPANS) this.spans.delete(defined(this.spans.keys().next().value));
         }
