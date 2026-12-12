@@ -51,7 +51,7 @@ process.exit(await child.exited);
     expect((await get("preview", "blob")).status).toBe(415);
     expect((await get("download", "large")).status).toBe(413);
     const raw = await get("download", "blob");
-    expect(raw.headers.get("content-disposition")).toBe("attachment");
+    expect(raw.headers.get("content-disposition")).toBe("attachment; filename=\"blob\"; filename*=UTF-8''blob");
     // Downloads ride the page CSP otherwise (secHeaders): `default-src 'none'` keeps a
     // downloaded HTML/SVG artifact inert even if a browser ignores the disposition.
     expect(raw.headers.get("content-security-policy")).toBe("default-src 'none'");

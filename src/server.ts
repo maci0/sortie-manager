@@ -1003,8 +1003,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", true, input), ts);
       if ("error" in result) return bad(result.error, result.status);
       if ("bytes" in result) {
+        // The filename is the remote file's basename (already `validPath`-checked and
+        // NUL-free by `readArtifacts`); strip `"`/CR/LF/backslash/control and non-ASCII so
+        // it cannot split the header, escape the quoted-string, or throw on a non-Latin-1
+        // name, and cap it so a hostile name cannot pad the reply without bound. The
+        // RFC 5987 `filename*` carries the true (percent-encoded) name for clients that
+        // honour it; the ASCII `filename` is the fallback.
+        const fileName = ((url.searchParams.get("path") ?? "artifact").split("/").pop() ?? "artifact").slice(0, 100);
+        const safeName = fileName.replace(/[^\x20-\x7e]|["\\]/g, "_") || "artifact";
+        const extName = encodeURIComponent(fileName || "artifact").replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
         return new Response(result.bytes, { headers: {
-          ...secHeaders, "cache-control": "no-store", "content-type": "application/octet-stream", "content-disposition": "attachment", "content-security-policy": "default-src 'none'",
+          ...secHeaders, "cache-control": "no-store", "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${safeName}"; filename*=UTF-8''${extName}`, "content-security-policy": "default-src 'none'",
         } });
       }
       return json(result, 200, req);
