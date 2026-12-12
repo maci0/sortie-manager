@@ -71,7 +71,7 @@ help:
 	  'make verify      make check + make validate + make sbom (full pre-commit gate; mirrors CI)' \
 	  'make validate    Biome lint on TypeScript, HTML, CSS and JSON' \
 	  'make shellcheck  bash -n plus shellcheck when installed' \
-	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked)' \
+	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked; regenerates over an existing one)' \
 	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
 
 install: check-bun
@@ -127,9 +127,13 @@ shellcheck:
 # a bare clone the generator silently emits NOASSERTION for every component
 # (exit 0, plausible-looking file) instead of naming the missing install.
 # Output is gitignored: regenerating is the point, committing it would drift.
-# The generator refuses to clobber an existing output (wx): make clean
-# (or rm sbom.cdx.json) before regenerating.
+# The generator refuses to clobber an existing output (wx) so a direct
+# `bun scripts/sbom.ts <path>` can never overwrite through a symlink; this
+# target writes only the fixed default path, so it removes that file first
+# (a symlink there is unlinked, never followed) — which also makes
+# `make verify` re-runnable over yesterday's inventory.
 sbom: check-bun check-deps
+	rm -f sbom.cdx.json
 	LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts
 
 # Generated artifacts a gate run leaves behind: the untracked SBOM, the

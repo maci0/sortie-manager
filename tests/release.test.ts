@@ -458,7 +458,16 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(sbomGen).toContain('flag: "wx"');
   expect(sbomGen).toContain("never overwritten: remove it first");
   expect(read("CHANGELOG.md")).toContain("**Breaking (SBOM regeneration):**");
-  expect(read("Makefile")).toContain("refuses to clobber an existing output (wx)");
+  // The generator keeps the refuse-clobber `wx` write for a direct
+  // `bun scripts/sbom.ts <path>` (a symlink at an arbitrary path must
+  // never be written through), but the documented entry points write
+  // only the fixed default `sbom.cdx.json`, so they remove it first:
+  // a second `make sbom` / `bun run sbom` — and therefore a second
+  // `make verify` over yesterday's inventory — regenerates instead of
+  // exiting 1 EEXIST three quarters through the gate.
+  expect(read("Makefile")).toContain("sbom: check-bun check-deps\n\trm -f sbom.cdx.json\n");
+  expect(read("Makefile")).not.toContain("refuses to clobber an existing output (wx): make clean");
+  expect(read("CHANGELOG.md")).toContain("`make verify` now re-runs over an existing `sbom.cdx.json`");
   expect(read(".gitignore")).toContain("sbom.cdx.json");
   // The generator must run in CI, not only by hand: a lockfile-format break
   // in scripts/sbom.ts otherwise merges green until an audit runs it.
@@ -1075,6 +1084,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // check/validate/sbom scripts, sbom/demo name a bare clone like the rest.
   expect(pkg.scripts?.verify).toBe("bun --no-env-file run check && bun --no-env-file run validate && bun --no-env-file run sbom");
   expect(pkg.scripts?.sbom).toContain("run 'make install' first");
+  expect(pkg.scripts?.sbom).toContain("rm -f sbom.cdx.json; LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.sbom).toContain("bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.demo).toContain("run 'make install' first");
   expect(pkg.scripts?.demo).toContain('SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie"');
