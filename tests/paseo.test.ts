@@ -16,6 +16,11 @@ test("Paseo probe accepts only the native release and a valid loopback port", ()
     expect(parsePaseoProbe(out)).toBeNull();
   }
   expect(() => paseoProbe("$(bad)")).toThrow("invalid session id");
+  // BusyBox/musl capability fallbacks: no readlink/timeout required.
+  const agents = paseoProbe(id, true);
+  expect(agents).toContain('ls -l "/proc/$pid/exe"');
+  expect(agents).toContain('%" (deleted)"');
+  expect(agents).toContain("command -v timeout");
 });
 
 test("stopping a pending forward prevents a late probe from starting it", async () => {

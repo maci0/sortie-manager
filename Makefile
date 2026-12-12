@@ -81,4 +81,4 @@ demo: check-bun check-deps
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start
 
 shellcheck:
-	bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie && { if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/demo-sortie tests/fixtures/fake-sortie; else echo "make shellcheck: shellcheck not installed, skipping shell lint (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }
+	bash -n scripts/demo-sortie && bash -n tests/fixtures/fake-sortie && bash -n tests/browser/sortie && { if command -v shellcheck >/dev/null 2>&1; then shellcheck scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/sortie; else echo "make shellcheck: shellcheck not installed, skipping shell lint (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }

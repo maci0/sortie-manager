@@ -5,7 +5,7 @@ case "$*" in
   '-o json history 20261101-090000')
     printf '%s\n' '{"items":[{"id":"20261101-090000","time":"2026-11-01T09:00:00Z","action":"started","exit_code":null}]}'
     ;;
-  ssh\ 20261101-090000\ --\ python3\ -I\ -c\ *)
+  ssh\ 20261101-090000\ --\ *\ -I\ -c\ *)
     IFS= read -r request
     case "$request" in
       '["list",null]') printf '%s\n' '{"entries":[{"path":"report.txt","size":18}],"truncated":false}' ;;

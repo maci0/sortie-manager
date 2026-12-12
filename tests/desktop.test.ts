@@ -14,6 +14,12 @@ const ptr = u8(5, 1, 0, 5, 0, 5);
 // ClientCutText (6): pad x3, uint32 len=2, "hi" -> 10 bytes.
 const cut = u8(6, 0, 0, 0, 0, 0, 0, 2, 0x68, 0x69);
 
+test("desktop script probes python under either name", () => {
+  expect(DESKTOP_SCRIPT).toContain("command -v python3");
+  expect(DESKTOP_SCRIPT).toContain("command -v python");
+  expect(DESKTOP_SCRIPT).toContain("bash or python3/python required");
+});
+
 test("view-only filter drops keys, pointer and clipboard, passes display requests", () => {
   const { fwd, carry } = viewOnlyFilter(u8(...fbReq, ...keyDown, ...ptr, ...cut, ...fbReq), u8());
   expect([...fwd]).toEqual([...fbReq, ...fbReq]);

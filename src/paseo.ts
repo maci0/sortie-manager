@@ -5,10 +5,15 @@ import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 
 export function paseoProbe(id: string, agents = false): string {
   if (!SESSION_ID.test(id)) throw new Error("invalid session id");
+  // `readlink` is absent on some BusyBox/musl images and /proc/<pid>/exe may
+  // carry a " (deleted)" suffix for a replaced binary; fall back to the
+  // `ls -l` target and strip that suffix either way. Capability probe, not
+  // an OS check: either tool resolves the same link.
   return [
     `IFS= read -r pid < "$HOME/.sortie/${id}/profile.pid" || exit 1`,
     'case "$pid" in ""|*[!0-9]*) exit 1;; esac',
-    'exe=$(readlink "/proc/$pid/exe") || exit 1',
+    'exe=$(readlink "/proc/$pid/exe" 2>/dev/null || ls -l "/proc/$pid/exe" 2>/dev/null | sed -n "s/.* -> //p") || exit 1',
+    `exe=\${exe%" (deleted)"}`,
     'case "$exe" in "$HOME/.sortie/paseo-bun/"*/paseo-bun) ;; *) exit 1;; esac',
     `build=\${exe%/paseo-bun}`,
     `build=\${build##*/}`,
@@ -19,7 +24,9 @@ export function paseoProbe(id: string, agents = false): string {
     ...(agents ? [
       'case "$build" in *[!0-9a-fbun.-]*) exit 1;; esac',
       `printf '%s\\n' "$build" | LC_ALL=C grep -Eq '^[0-9]+[.][0-9]+[.][0-9]+-bun[.][0-9]+-[a-f0-9]{64}$' || exit 1`,
-      'timeout 5 "$exe" agent ls --host "127.0.0.1:$port" --global --background --json',
+      // `timeout` is GNU/coreutils (or BusyBox) only; where it is absent the
+      // bare command still runs and the server probe deadline bounds it.
+      'if command -v timeout >/dev/null 2>&1; then timeout 5 "$exe" agent ls --host "127.0.0.1:$port" --global --background --json; else "$exe" agent ls --host "127.0.0.1:$port" --global --background --json; fi',
     ] : []),
   ].join("\n");
 }
