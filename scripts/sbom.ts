@@ -49,6 +49,8 @@ Arguments:
 
 Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error.
 The status line goes to stdout; errors go to stderr.
+An existing output file is never overwritten: remove it first
+(make clean removes the default sbom.cdx.json).
 `;
 const sbomArgs = process.argv.slice(2);
 // A closed pipe surfaces EPIPE: through process.stdout/stderr Bun reports

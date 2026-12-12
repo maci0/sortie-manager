@@ -124,7 +124,12 @@ test("staged OTLP-minute, Nomad-catalog and inexact-config breaks are labelled B
   expect(unreleased).toContain("**Breaking: inexact `XDG_CONFIG_HOME`/`HOME` spellings with a value now abort startup.** Before: 0.10.0 read only the exact");
   expect(unreleased).toContain("**Breaking: config keys and free-text values carrying invisible/control characters now refuse at startup.** Before: 0.10.0 silently ran on defaults");
   expect(read("src/agent-telemetry.ts")).toContain("MAX_MINUTE_SCOPED_SPANS");
+  expect(unreleased).toContain("**Breaking: an inline Nomad `token` that is not a non-empty string free");
   expect(read("src/nomad.ts")).toContain("CATALOG_KEYS");
+  // The token-shape side of the same break: a non-string, empty,
+  // control-bearing or lone-surrogate inline token refuses like every
+  // other malformed catalog field instead of riding the header.
+  expect(read("src/nomad.ts")).toContain('cfg.token === ""');
   expect(read("src/config.ts")).toContain("contains control or invisible characters");
 });
 
@@ -446,6 +451,14 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(sbomGen).toContain("pkgLines");
   expect(sbomGen).toContain("refusing to emit a partial inventory");
   expect(sbomGen).not.toContain(".localeCompare(");
+  // The output write refuses to clobber (`wx`): regeneration over an
+  // existing inventory is a labelled breaking change, and the remedy
+  // (remove the old file first) is named where a reader lands — the
+  // changelog entry, the CLI help, and the Makefile target comment.
+  expect(sbomGen).toContain('flag: "wx"');
+  expect(sbomGen).toContain("never overwritten: remove it first");
+  expect(read("CHANGELOG.md")).toContain("**Breaking (SBOM regeneration):**");
+  expect(read("Makefile")).toContain("refuses to clobber an existing output (wx)");
   expect(read(".gitignore")).toContain("sbom.cdx.json");
   // The generator must run in CI, not only by hand: a lockfile-format break
   // in scripts/sbom.ts otherwise merges green until an audit runs it.

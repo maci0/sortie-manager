@@ -127,6 +127,8 @@ shellcheck:
 # a bare clone the generator silently emits NOASSERTION for every component
 # (exit 0, plausible-looking file) instead of naming the missing install.
 # Output is gitignored: regenerating is the point, committing it would drift.
+# The generator refuses to clobber an existing output (wx): make clean
+# (or rm sbom.cdx.json) before regenerating.
 sbom: check-bun check-deps
 	LC_ALL=C TZ=UTC bun --no-env-file scripts/sbom.ts
 
