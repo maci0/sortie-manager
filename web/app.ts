@@ -343,6 +343,14 @@ async function mountGraphics() {
         else setTimeout(done, 0);
       });
       if (gen !== graphicsGen) return;
+      // No WebGL2 and no WebGPU means the GPU chunk (~209 KB brotli) can only fall
+      // back to the potato paint already on screen: probe before paying for it.
+      // A probe context is cheap and its failure is the same answer the chunk's
+      // own renderer init would give, one download later.
+      const gpuCapable = "gpu" in navigator || (() => {
+        try { return !!document.createElement("canvas").getContext("webgl2"); } catch { return false; }
+      })();
+      if (!gpuCapable) return;
       const gpu = await import("./viz/gpu.ts");
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {

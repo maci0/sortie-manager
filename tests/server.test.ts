@@ -298,8 +298,8 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect(page.headers.get("content-security-policy")).toContain("object-src 'none'");
   expect(page.headers.get("permissions-policy")).toContain("camera=()");
   // The fixed page is content-negotiated (Bun's fetch sends no Accept-Encoding by default,
-  // so the leg above is identity with no Vary): an explicit br offer encodes it, the body
-  // round-trips to the bare page's HTML, and Vary rides only with an encoding.
+  // so the leg above is identity): an explicit br offer encodes it, the body
+  // round-trips to the bare page's HTML, and Vary rides on both.
   const offered = await fetch(`${base}/login`, { headers: { "accept-encoding": "br, zstd, gzip" } });
   expect(offered.status).toBe(200);
   expect(offered.headers.get("content-encoding")).toBe("br");
@@ -311,7 +311,7 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect(await offered.text()).toBe(html);
   const identity = await fetch(`${base}/login`, { headers: { "accept-encoding": "identity" } });
   expect(identity.headers.get("content-encoding")).toBeNull();
-  expect(identity.headers.get("vary")).toBeNull();
+  expect(identity.headers.get("vary")).toBe("Accept-Encoding");
   expect(await identity.text()).toBe(html);
   // Wrong token, missing token, and cross-origin posts all refuse; the cookie is never set.
   const post = (body: unknown, origin?: string) =>
@@ -385,6 +385,9 @@ test("a malformed Host gets a header-carrying 421, not Bun's stack-trace page", 
 test("sessions pass sortie's JSON through; meta comes from sortie schema", async () => {
   const r = await fetch(`${base}/api/sessions`, { headers: authed });
   expect(r.status).toBe(200);
+  // A GET that negotiated no encoding (identity) still carries Vary, so a
+  // shared cache keys the fleet answer per encoding either way.
+  expect(r.headers.get("vary")).toBe("Accept-Encoding");
   expect(((await r.json()) as { items: { id: string }[] }).items[0]?.id).toBe("20261211-122115");
   const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; launch: string; profiles: string[] };
   expect(meta.version).toBe("9.9.9");

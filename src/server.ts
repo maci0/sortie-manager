@@ -299,14 +299,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // GET only, at/above the floor, so every GET list (sessions, gauntlet, history, logs)
   // shrinks on the repeated polls and the pre-auth first page (3,269 B) does not ship
   // identity either, without a caller-by-caller fork. Interactive POST replies and
-  // small errors stay identity: their bodies are tiny and already acted on. Vary rides
-  // only when an encoding was actually applied.
+  // small errors stay identity: their bodies are tiny and already acted on. A
+  // negotiated GET body carries Vary even when it falls back to identity (no
+  // accepted encoding, sub-floor, or codec failure), so a shared cache keys it
+  // per encoding exactly like a compressed one; POST replies never negotiated.
   const compressJson = async (req: Request, res: Response, rid?: string): Promise<Response> => {
     if (req.method !== "GET" || res.status === 304) return res;
     try {
       const bytes = new Uint8Array(await res.clone().arrayBuffer());
       const { body, encoding } = await negotiateJson(req, bytes);
-      if (!encoding) return res;
+      if (!encoding) {
+        const headers = new Headers(res.headers);
+        headers.set("vary", "Accept-Encoding");
+        return new Response(body as BodyInit, { status: res.status, headers });
+      }
       const headers = new Headers(res.headers);
       headers.set("content-encoding", encoding);
       headers.set("vary", "Accept-Encoding");
@@ -703,9 +709,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** The fixed login page's bytes, encoded once: negotiating per request would re-compress the same 3.3 KB on every sign-in. */
   const loginBytes = new TextEncoder().encode(LOGIN_PAGE);
 
-  /** The login page with the same negotiation as polled JSON (`compressJson`): br chose 1,242 B over 3,269 B identity in the 2026-12-12 sizing, zstd/gzip next, identity on any failure. `no-store` is unchanged, so `Vary` rides only when an encoding was applied. */
+  /** The login page with the same negotiation as polled JSON (`compressJson`): br chose 1,242 B over 3,269 B identity in the 2026-12-12 sizing, zstd/gzip next, identity on any failure. `no-store` is unchanged; Vary rides on identity too, so a shared cache keys the page per encoding. */
   async function loginPageResponse(req: Request): Promise<Response> {
-    const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...loginHeaders(serverPort) });
+    const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", vary: "Accept-Encoding", ...loginHeaders(serverPort) });
     try {
       const { body, encoding } = await negotiateJson(req, loginBytes);
       if (!encoding) return new Response(loginBytes as BodyInit, { headers });

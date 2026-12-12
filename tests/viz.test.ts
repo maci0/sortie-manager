@@ -286,6 +286,16 @@ test("GPU topology loop routes every failure to the potato fallback, not only re
   expect(loop).toContain("fireLost()");
 });
 
+test("the idle GPU import is probed first, so a browser with no WebGL2/WebGPU never downloads the three.js chunk", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  const probe = app.indexOf('getContext("webgl2")');
+  const gpuImport = app.indexOf('import("./viz/gpu.ts")');
+  expect(probe).toBeGreaterThan(-1);
+  expect(app.indexOf("mountPotato(topoHost, scopeHost)")).toBeLessThan(probe);
+  expect(probe).toBeLessThan(gpuImport);
+  expect(app).toContain("if (!gpuCapable) return;");
+});
+
 test("terminal WebGL context loss is logged, not a silent freeze", () => {
   const term = readFileSync("web/term.ts", "utf8");
   expect(term).toContain("terminal WebGL context lost, using the DOM renderer");
