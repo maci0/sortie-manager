@@ -13,7 +13,10 @@ export class LocalLaunchBudget {
 
   async reserve(count: number, max: number, localCount: () => Promise<number | null>): Promise<Admission> {
     const full = { status: 429, message: `Local machine budget is ${max} saved sessions including pending launches` } as const;
-    if (count > max) return full;
+    // A caller that reaches the aggregate with a non-count (0, negative, fractional, NaN) must
+    // not mint headroom (`reserved -= count` on release) or understate its claim (`0.5` machines
+    // admitted at a full store). Refuse like a full budget rather than admitting it.
+    if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(max) || max < 1 || count > max) return full;
     if (this.waiting >= 16) return { status: 429, message: "Machine budget checks are busy. Try again shortly." };
     this.waiting++;
     const previous = this.tail;

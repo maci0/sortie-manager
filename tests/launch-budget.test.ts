@@ -37,6 +37,14 @@ test("TTL requires schema support and a detached runnable profile with safe clea
   expect(() => launchArgv(spec, schema, { ttlLimit: 120, terminal: true })).toThrow("detached");
 });
 
+test("a ttlLimit beyond the global ceiling cannot widen the workload lifetime", () => {
+  // The domain ceiling is MAX_TTL_SECONDS (30d); a configured limit above it (or NaN) clamps
+  // to it instead of letting ttlSeconds — or the default TTL — outrun the documented maximum.
+  expect(() => launchArgv({ ...spec, ttlSeconds: 2_592_001 }, schema, { ttlLimit: 999_999_999 })).toThrow("1 to 2592000");
+  expect(launchArgv({ ...spec, ttlSeconds: 30 }, schema, { ttlLimit: NaN }).argv).toEqual(["run", "--ttl=30s", "bench"]);
+  expect(launchArgv(spec, schema, { ttlLimit: 999_999_999 }).argv).toEqual(["run", "--ttl=2592000s", "bench"]);
+});
+
 test("machine admission serializes counts, holds reservations and fails closed", async () => {
   const budget = new LocalLaunchBudget();
   const gate = Promise.withResolvers<number>();
@@ -56,6 +64,14 @@ test("machine admission serializes counts, holds reservations and fails closed",
   const failed = objs.find((o) => o.msg === "launch budget count failed");
   expect(failed?.level).toBe("warn");
   expect(String(failed?.error)).toContain("info exploded");
+  const held = await budget.reserve(1, 2, async () => 1);
+  expect(held).toHaveProperty("release");
+  if ("release" in held) held.release();
+  // A non-count cannot mint headroom: 0, negative and fractional claims are refused at a
+  // full store (and a negative claim released would credit machines that were never taken).
+  for (const count of [0, -100, 0.5, 1.5, NaN]) {
+    expect(await budget.reserve(count, 2, async () => 2)).toMatchObject({ status: 429 });
+  }
   expect(await budget.reserve(1, 2, async () => 1)).toHaveProperty("release");
 });
 

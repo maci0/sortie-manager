@@ -101,18 +101,24 @@ function list(name: string, v: unknown, re?: RegExp): string[] {
 }
 
 function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: number | undefined, terminal: boolean): number | undefined {
+  // A configured limit outside the global ceiling (or non-integer/NaN) must not widen it:
+  // clamp to the global max so `ttlSeconds` alone can never outrun `MAX_TTL_SECONDS`.
+  const configured = limit ?? MAX_TTL_SECONDS;
+  const maximum = Number.isSafeInteger(configured) && configured >= 1 ? Math.min(configured, MAX_TTL_SECONDS) : MAX_TTL_SECONDS;
   const requested = spec.ttlSeconds;
   const seconds = requested === undefined ? limit : requested;
   if (seconds === undefined) return undefined;
-  const maximum = limit ?? MAX_TTL_SECONDS;
-  if (typeof seconds !== "number" || !Number.isSafeInteger(seconds) || seconds < 1 || seconds > maximum) {
+  // Default TTL (no explicit ttlSeconds) comes from the clamped limit, so a limit above the
+  // global ceiling still defaults to the ceiling, not beyond it.
+  const effective = requested === undefined ? maximum : seconds;
+  if (typeof effective !== "number" || !Number.isSafeInteger(effective) || effective < 1 || effective > maximum) {
     throw new LaunchError(`ttlSeconds must be an integer from 1 to ${maximum}`);
   }
   if (terminal) throw new LaunchError("Workload TTL requires a detached submission through the provisioning queue");
   if (schema.launch !== "run" || !schema.workloadTTL) throw new LaunchError("Workload TTL requires a sortie build advertising run --ttl");
   if (spec.profile === "shell") throw new LaunchError("Workload TTL requires a runnable profile; shell has no workload");
   if (spec.keep === true) throw new LaunchError("Workload TTL cannot be combined with keeping the machine");
-  return seconds;
+  return effective;
 }
 
 /** Returns argv after `sortie` and its working directory. */
