@@ -138,7 +138,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null; pipeTerm?: boolean };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null; pipeTerm?: boolean; stopStdout?: () => void };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -1859,9 +1859,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // No pty: stdout/stderr are pumped to the socket and stdin takes the
             // input frame in `message` (see the `pipeTerm` arm there).
             d.pipeTerm = true;
+            // Register the readers for cancel, like the desktop arm, so a socket close
+            // (or `stopAll`) releases them at once: a grandchild holding a pipe open
+            // past the group kill otherwise keeps both readers pending — streams and
+            // locks pinned — for the grandchild's life, long after the tab is gone.
+            const readers: { cancel(): Promise<unknown> }[] = [];
+            d.stopStdout = () => { for (const r of readers) void r.cancel().catch(() => {}); };
             for (const stream of [proc.stdout, proc.stderr] as ReadableStream<Uint8Array>[]) {
               void (async () => {
                 const reader = stream.getReader();
+                readers.push(reader);
                 try {
                   for (;;) {
                     const { done, value } = await reader.read();
@@ -1908,6 +1915,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           clearTimeout(provisionTimer);
           d.provisionSlot?.();
           if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
+          // The child is gone but a grandchild can hold its pipes: cancel the
+          // pipe-term readers here too, as the desktop exited path does, or they
+          // stay pending until that grandchild exits on its own.
+          d.stopStdout?.();
           streamProcs.delete(d);
           reg.streamEnd("terminal", code === 0 ? "ok" : "error");
           if (code !== 0) logLine("warn", "terminal exited nonzero", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", exitCode: code, outcome: "error" }, undefined, ts);
@@ -2025,6 +2036,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return;
         }
         // attach/logs/shell end with their tab (the remote run keeps going in tmux).
+        // Cancel pipe-term readers first, as the desktop arm does: the child's
+        // pipes outlive the group kill when a grandchild holds them, and a reader
+        // left pending pins its stream past the tab's life.
+        d.stopStdout?.();
         if (!d.keepOnClose) { streamProcs.delete(d); if (d.proc) killGroup(d.proc); }
         else if (d.proc && d.proc.exitCode === null) {
           // keepOnClose: the remote run (tmux) outlives the tab by design, and the
@@ -2082,6 +2097,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   managerServer.stopAll = () => {
     provisioning.stop();
     paseoTunnels.stopAll();
+    // Parked idle collectors hold a 45 s stop timer outside `Collector.stop`:
+    // clear them here or they fire into a stopped server (a second `stop()` on a
+    // collector whose map entry `stopAll` already dropped), exactly as the
+    // keepOnClose orphan timers below are cleared for the same reason.
+    for (const timer of idle.values()) clearTimeout(timer);
+    idle.clear();
     for (const c of collectors.values()) c.stop();
     collectors.clear();
     history?.close();
