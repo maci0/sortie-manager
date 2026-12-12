@@ -1328,6 +1328,13 @@ test("perf samples are validated, log-only, and refuse unauthenticated or cross-
   const unreached = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, ttfb: 0, domContentLoaded: 0, load: 0 }) });
   expect(unreached.status).toBe(400);
   await unreached.arrayBuffer();
+  // The `http/1.1` spelling `nextHopProtocol` reports over plain HTTP/1.1 counts
+  // verbatim (as do `http/2`/`http/3`), not relabelled and not refused.
+  for (const type of ["http/1.1", "http/2", "http/3"]) {
+    const spelled = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, type }) });
+    expect(spelled.status).toBe(200);
+    await spelled.arrayBuffer();
+  }
   // An unknown protocol is no sample, never relabelled "http" to pass as a verdict.
   const wrongMode = await fetch(`${base}/api/perf`, { method: "POST", headers: { ...authed, origin: base, "content-type": "application/json" }, body: JSON.stringify({ ...good, type: "websocket" }) });
   expect(wrongMode.status).toBe(400);

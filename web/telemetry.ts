@@ -91,7 +91,7 @@ export class TelemetryHistory {
     if (last?.at === m.uptimeS) this.points[this.points.length - 1] = point;
     else this.append(point);
 
-    const active = troubles(health, this.oomKills);
+    const active = troubles(health, this.oomKills, this.health);
     const alerts = [...active].filter(([key]) => !this.health.has(key)).map(([, message]) => message);
     this.health = new Set(active.keys());
     this.oomKills = health.oomKills;

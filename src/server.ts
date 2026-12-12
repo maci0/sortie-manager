@@ -986,7 +986,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const decoded = num(b.decoded);
       // Only the shapes the page sends count as a sample: an unknown protocol is no sample
       // at all, never silently relabeled "http" (which would pass a wrong-mode run as a verdict).
-      if (b.type !== "cache" && b.type !== "http" && b.type !== "h2" && b.type !== "h3") return bad("perf sample needs a known transfer type");
+      // `nextHopProtocol` also spells HTTP/1.1 as "http/1.1" (and 2/3 as "http/2"/"http/3"
+      // in some browsers), so those spellings are admitted verbatim, not relabeled.
+      if (b.type !== "cache" && b.type !== "http" && b.type !== "http/1.1" && b.type !== "http/2" && b.type !== "http/3" && b.type !== "h2" && b.type !== "h3") return bad("perf sample needs a known transfer type");
       const type = b.type;
       const saveData = b.saveData === true;
       // Order matters: an inverted sample (ttfb past load) is a clock that never reached

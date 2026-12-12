@@ -194,6 +194,7 @@ function reportLoadTiming(): void {
         transfer: nav.transferSize,
         encoded: nav.encodedBodySize,
         decoded: nav.decodedBodySize,
+        // `nextHopProtocol` verbatim ("http/1.1", "http/2", "h2", …); server admits those.
         type: nav.transferSize === 0 ? "cache" : nav.nextHopProtocol || "http",
         saveData: (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData ?? false,
       };

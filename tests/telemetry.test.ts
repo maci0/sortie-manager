@@ -62,6 +62,10 @@ test("health toasts fire once per ongoing condition and when OOM count increases
   expect(history.record({ ...sample, uptimeS: 14 }, stressed)).toEqual([]);
   history.record({ ...sample, uptimeS: 16 }, { ...stressed, psiMemory: 0 });
   expect(history.record({ ...sample, uptimeS: 18 }, stressed)).toEqual(["memory pressure 12%"]);
+  // A missing PSI read (null) between pressured samples is unknown, not a
+  // clear: it does not re-toast the same incident (server twin: history.ts).
+  expect(history.record({ ...sample, uptimeS: 20 }, { ...stressed, psiMemory: null })).toEqual([]);
+  expect(history.record({ ...sample, uptimeS: 22 }, stressed)).toEqual([]);
 });
 test("summary mean stays finite for opposite-signed extremes instead of overflowing to missing", () => {
   const history = new TelemetryHistory();

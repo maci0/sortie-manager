@@ -252,6 +252,11 @@ test("alert destinations receive deduplicated incidents and recover on fresh sam
     store.sample(a, t, m);
     store.sample(a, t + 1000, { ...m, psi: { memory: 20 }, oomKills: 1 });
     store.sample(a, t + 2000, { ...m, psi: { memory: 20 }, oomKills: 1 });
+    // A missing PSI read (null) between pressured samples is unknown, not a
+    // clear: the incident does not re-alert when pressure is measured again.
+    store.sample(a, t + 2500, { ...m, psi: { memory: null }, oomKills: 1 });
+    store.sample(a, t + 2600, { ...m, psi: { memory: 20 }, oomKills: 1 });
+    expect(logged).toEqual(["disk-full", "memory-pressure", "oom"]);
     store.disconnect(a, t + 3000);
     store.disconnect(a, t + 4000);
     store.sample(a, t + 5000, { ...m, uptimeS: 1, fs: [] });

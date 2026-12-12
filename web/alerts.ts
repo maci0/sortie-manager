@@ -61,7 +61,8 @@ const MEMORY_PRESSURE_PCT = 10;
 export type Health = { fs: { mount: string; sizeKiB: number; usedKiB: number }[]; psiMemory: number | null; oomKills: number | null };
 
 /** What is wrong in one telemetry sample, by a key that stays the same while the condition lasts. */
-export function troubles(m: Health, prevOomKills: number | null): Map<string, string> {
+/** Active troubles plus keys a caller must keep already-announced across a missing (`null`) reading of that signal, so an unknown sample never clears a guard a later pressured sample would re-fire. */
+export function troubles(m: Health, prevOomKills: number | null, carry?: ReadonlySet<string>): Map<string, string> {
   const out = new Map<string, string>();
   for (const f of m.fs) {
     if (!Number.isFinite(f.sizeKiB) || !Number.isFinite(f.usedKiB)) continue;
@@ -74,6 +75,7 @@ export function troubles(m: Health, prevOomKills: number | null): Map<string, st
     if (ratio >= DISK_FULL_PCT / 100) out.set(`disk:${f.mount.normalize("NFC")}`, `${f.mount} is ${Number.isFinite(pct) ? Math.floor(pct) : Number.MAX_SAFE_INTEGER}% full`);
   }
   if (m.psiMemory !== null && Number.isFinite(m.psiMemory) && m.psiMemory >= MEMORY_PRESSURE_PCT) out.set("psi", `memory pressure ${m.psiMemory}%`);
+  else if (m.psiMemory === null && carry?.has("psi")) out.set("psi", "");
   if (m.oomKills !== null && prevOomKills !== null && Number.isFinite(m.oomKills) && Number.isFinite(prevOomKills) && m.oomKills > prevOomKills) out.set(`oom:${m.oomKills}`, `the kernel killed a process for memory (${m.oomKills} since boot)`);
   return out;
 }

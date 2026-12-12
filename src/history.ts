@@ -360,10 +360,16 @@ export class MetricHistory {
       active.add(key);
       if (!state.active.has(key)) this.alert(session, now, "disk-full", `${key.slice(5)} is ${Math.floor(fill)}% full`);
     }
-    if ((m.psi.memory ?? 0) >= 10) {
-      active.add("memory");
-      if (!state.active.has("memory")) this.alert(session, now, "memory-pressure", "Memory pressure reached 10%");
-    }
+    // A missing PSI read (null) is unknown, not cleared: keep a live guard so the
+    // next pressured sample does not re-alert the same incident (mirrors the OOM
+    // guard below, which a null count likewise leaves untouched). Only a finite
+    // reading below threshold clears it, via the rebuilt `active` set.
+    if (m.psi.memory !== null && m.psi.memory !== undefined) {
+      if (m.psi.memory >= 10) {
+        active.add("memory");
+        if (!state.active.has("memory")) this.alert(session, now, "memory-pressure", "Memory pressure reached 10%");
+      }
+    } else if (state.active.has("memory")) active.add("memory");
     if (m.oomKills !== null) {
       if (state.oom !== null && m.oomKills > state.oom) this.alert(session, now, "oom", `Kernel OOM kills increased to ${m.oomKills}`);
       state.oom = m.oomKills;
