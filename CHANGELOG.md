@@ -122,6 +122,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ### Breaking changes
 
+- OTLP ingest now caps accepted spans per minute (`MAX_MINUTE_SCOPED_SPANS`, `src/agent-telemetry.ts`): the per-request caps bound one walk, but a bearer sending max-size requests back-to-back refilled the 8,192-span store in seconds and FIFO-evicted legitimate spans (30x1,024 accepted 30,720 and erased the first 8,000 in under a minute). Past 8,192 accepted spans in a minute, new spans count dropped on `sortie_manager_otlp_spans_total{outcome="dropped"}` instead of evicting; re-deliveries still dedup, and the window rolls each minute so a rebuild lands. Pinned in `tests/agent-telemetry.test.ts`; `docs/agents.md` updated in step.
 - Nomad read actions answer 200 (status and log reads); `run`/`stop` still
   answer 202. `POST /api/nomad` never accepted a read action: `status` was
   GET-only and `allocs`/`logs` were never actions — the only POST branch was

@@ -254,3 +254,27 @@ test("OTLP ingest caps the per-request walk: excess spans count dropped, not acc
   expect(many.accepted).toBe(1);
   expect(many.deduped).toBe(63);
 });
+
+test("OTLP ingest caps accepted spans per minute: a flood counts dropped instead of evicting stored spans", () => {
+  // The per-request cap alone let a bearer refill the 8,192-span store in seconds and
+  // FIFO-evict legitimate spans (30x1,024 in one minute accepted 30,720 and erased the
+  // first 8,000). Past 8,192 accepted spans in a minute, new spans count dropped; the
+  // window rolls after a minute, so a later rebuild still lands.
+  const spanAt = (i: number) => ({ name: "invoke_agent microagent", traceId: trace, spanId: `f${i.toString(16).padStart(15, "0")}` });
+  const batch = (from: number, n: number) => exportTrace(session, "microagent", ...Array.from({ length: n }, (_, j) => spanAt(from + j)));
+  const traces = new AgentTraces();
+  for (let r = 0; r < 8; r++) traces.ingest(batch(r * 1000, 1000), r * 1000);
+  expect(traces.accepted).toBe(8000);
+  expect(traces.dropped).toBe(0);
+  traces.ingest(batch(8000, 1000), 8000);
+  expect(traces.accepted).toBe(8192);
+  expect(traces.dropped).toBe(808);
+  // The flood evicts nothing: the first 1,000 legitimate spans still summarize.
+  expect(traces.summary([session], 9000)[session]?.microagentRuns).toBeGreaterThanOrEqual(1000);
+  // A re-delivery still dedups past the cap (it adds nothing).
+  traces.ingest(batch(0, 1), 9000);
+  expect(traces.deduped).toBe(1);
+  // One minute on, the window rolls and a new span lands again.
+  traces.ingest(batch(9000, 1), 68_000);
+  expect(traces.accepted).toBe(8193);
+});

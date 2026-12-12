@@ -11,6 +11,14 @@ const MAX_SPANS = 8192;
 const MAX_REQUEST_RESOURCES = 64;
 const MAX_REQUEST_SCOPE_SPANS = 64;
 const MAX_REQUEST_SPANS = 1024;
+/** Per-minute ingest rate cap. The store holds 8,192 spans for 30 minutes; a fleet exporting
+ *  review spans at human review rates lands far under this, but an uncapped bearer could
+ *  refill the whole store in seconds (8 requests of 1,024) and FIFO-evict legitimate spans.
+ *  One minute of accepted spans past the cap counts dropped instead of evicting: rebuilds
+ *  stay possible (the cap resets each minute), a flood erases nothing it did not arrive
+ *  before. Span-weighted, not request-weighted: tiny-span requests cannot buy headroom. */
+const MAX_MINUTE_SCOPED_SPANS = 8192;
+const MINUTE_MS = 60_000;
 
 type Span = { session: string; trace: string; id: string; parent: string | null; kind: "review" | "agent"; seenAt: number };
 export type AgentTelemetry = { reviews: number | null; microagentRuns: number | null; linkedRuns: number | null };
@@ -42,10 +50,21 @@ export class AgentTraces {
   accepted = 0;
   dropped = 0;
   deduped = 0;
+  // Accepted spans in the current minute window (MAX_MINUTE_SCOPED_SPANS cap, see ingest).
+  private windowStart = Number.NaN;
+  private windowAccepted = 0;
 
   ingest(payload: unknown, now: number): boolean {
     const resources = field(payload, "resourceSpans");
     if (!Array.isArray(resources)) return false;
+    // Rate cap (MAX_MINUTE_SCOPED_SPANS): roll the minute window before walking, so a window
+    // past the cap is a fresh minute. A non-finite or backwards stamp keeps the current
+    // window (a stepped-back clock must not reset the cap early); the walk below still
+    // stamps spans with `now` as given.
+    if (!Number.isFinite(this.windowStart) || (Number.isFinite(now) && now - this.windowStart >= MINUTE_MS)) {
+      this.windowStart = Number.isFinite(now) ? now : this.windowStart;
+      this.windowAccepted = 0;
+    }
     let examined = 0;
     // Spans in a resource or scope past its walk cap are never examined, but they are
     // still dropped spans: count every span a skipped container carries, or an exporter
@@ -81,6 +100,11 @@ export class AgentTraces {
           const key = spanKey(session, trace, id);
           const incomingParent = hex(parent, 16) ? parent : null;
           const previous = this.spans.get(key);
+          // Rate cap: a new span arriving past the minute budget counts dropped instead of
+          // FIFO-evicting a stored one — the flood erases only spans it never arrives before.
+          // Re-deliveries below still dedup past the cap (they add nothing), and a refresh of
+          // an expired span is a new span, so it pays the cap like any other.
+          if (this.windowAccepted >= MAX_MINUTE_SCOPED_SPANS && !previous) { this.dropped++; continue; }
           if (previous && now - previous.seenAt < RETENTION_MS) {
             // A re-delivery is the same span (same kind and parent) under one id. A colliding
             // id carrying a different kind/parent is a distinct (or hostile) span: never dedup
@@ -89,9 +113,11 @@ export class AgentTraces {
             if (previous.kind === kind && previous.parent === incomingParent) { this.deduped++; continue; }
             this.dropped++; continue;
           }
+          if (this.windowAccepted >= MAX_MINUTE_SCOPED_SPANS) { this.dropped++; continue; }
           this.spans.delete(key);
           this.spans.set(key, { session, trace, id, parent: incomingParent, kind, seenAt: now });
           this.accepted++;
+          this.windowAccepted++;
           if (this.spans.size > MAX_SPANS) this.spans.delete(defined(this.spans.keys().next().value));
         }
       }
