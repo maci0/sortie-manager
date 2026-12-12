@@ -1,7 +1,12 @@
 name: ci
 
 on:
+  # `push` scoped to the default branch (and any tag): an unscoped push
+  # also fires for every PR branch push, duplicating the pull_request run
+  # for the same commit, and tag pushes must still gate the release.
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:

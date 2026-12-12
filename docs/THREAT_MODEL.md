@@ -192,7 +192,7 @@ alerts when enabled.
    `make sbom` (`scripts/sbom.ts`) emits an untracked CycloneDX 1.6 inventory
    from `bun.lock` (purl, license, sha512 per package; Playwright as the
    test-only PEP 723 pin); Dependabot (`.github/dependabot.yml`) opens
-   reviewed weekly bump PRs for npm, pip, and SHA-pinned Actions. Every action
+   reviewed weekly bump PRs for bun, pip, and SHA-pinned Actions. Every action
    is pinned to a full commit SHA with its version named beside it
    (`actions/checkout` v4.2.2, `oven-sh/setup-bun` v2.2.0,
    `actions/cache` v4.2.3 for the

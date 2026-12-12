@@ -49,7 +49,7 @@ Production dependencies (bundled or served as-is):
   still carries the grant. A CycloneDX inventory of every locked
   package (purl, license, sha512 integrity) is generated offline
   with `make sbom` (`scripts/sbom.ts` -> `sbom.cdx.json`, untracked);
-  Dependabot (`.github/dependabot.yml`) proposes bumps for npm, the
+  Dependabot (`.github/dependabot.yml`) proposes bumps for bun, the
   PEP 723 Playwright pin, and SHA-pinned GitHub Actions.
 
 - Distro marks in `web/distro.ts`: 14 SVG paths copied

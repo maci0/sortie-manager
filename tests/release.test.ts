@@ -345,9 +345,14 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   // in scripts/sbom.ts otherwise merges green until an audit runs it.
   expect(read(".github/workflows/ci.yml"), "CI runs make sbom").toContain("make sbom");
   const dep = read(".github/dependabot.yml");
-  for (const eco of ["package-ecosystem: npm", "package-ecosystem: pip", "package-ecosystem: github-actions"]) {
+  for (const eco of ["package-ecosystem: bun", "package-ecosystem: pip", "package-ecosystem: github-actions"]) {
     expect(dep, eco).toContain(eco);
   }
+  // The `bun` ecosystem, not `npm`: only it updates `bun.lock` (the sole
+  // lockfile here; no package-lock/yarn/pnpm lockfile exists for the `npm`
+  // ecosystem to write), so an `npm` entry would bump package.json versions
+  // without the frozen lockfile `bun install --frozen-lockfile` installs from.
+  expect(dep).not.toContain("package-ecosystem: npm");
 });
 
 test("changelog dependency claims match package.json", () => {
@@ -551,6 +556,13 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("cancel-in-progress: $" + "{{ github.ref_type != 'tag' }}");
   expect(ci).not.toContain("cancel-in-progress: true");
   expect(ci).toContain("permissions:\n  contents: read");
+  // Push scoped to the default branch (and release tags): an unscoped
+  // push also fires for every PR-branch push, duplicating the
+  // pull_request run for the same commit. Tags stay ungated by branch
+  // filters so a release tag still runs the gate `git describe` asserts.
+  expect(ci).toContain("push:\n    branches: [main]\n    tags:");
+  expect(ci).toContain('tags: ["v*"]');
+  expect(ci).toContain("pull_request:");
   // Step timeouts bounded, bun cache keyed on lockfile and scoped by arch.
   expect(ci).toContain("timeout-minutes: 5");
   expect(ci).toContain("timeout-minutes: 10");

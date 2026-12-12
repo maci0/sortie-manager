@@ -4,7 +4,14 @@ updates:
   # PRs are reviewed like any dependency bump (release tests pin
   # every version and NOTICE entry). Weekly, production deps only
   # in their own group so a bump cannot hide inside tooling noise.
-  - package-ecosystem: npm
+  # The `bun` ecosystem (not `npm`): only it updates `bun.lock`; the
+  # `npm` ecosystem manages package-lock/yarn/pnpm lockfiles, none of
+  # which exist here, so its PRs would bump package.json versions
+  # without the frozen lockfile CI installs from.
+  # One entry per ecosystem+directory: two `bun` entries for "/" would
+  # be ambiguous, so both groups live here (production first, tooling
+  # second; first match wins for a dependency in both).
+  - package-ecosystem: bun
     directory: "/"
     schedule:
       interval: weekly
@@ -14,15 +21,6 @@ updates:
       production:
         patterns: ["*"]
         exclude-patterns: ["@biomejs/*", "@types/*", "@webgpu/*", "typescript"]
-    commit-message:
-      prefix: "build(deps)"
-  - package-ecosystem: npm
-    directory: "/"
-    schedule:
-      interval: weekly
-      day: monday
-    open-pull-requests-limit: 2
-    groups:
       tooling:
         patterns: ["@biomejs/*", "@types/*", "@webgpu/*", "typescript"]
     commit-message:
