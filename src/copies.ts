@@ -44,7 +44,8 @@ export async function launchCopy(cfg: Config, argv: string[], cwd: string, i: nu
     logLine("warn", "launch copy failed", { ...ridField, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: Math.round(now() - started), ...extra }, undefined, ts);
   try {
     const r = await sortieJSON(cfg, detached, cwd, opts && { ...opts, maxBytes: 8192 });
-    if (!r.ok && r.kind !== "usage") {
+    // `cancelled` is a shutdown abort, not a copy failure (see logSortieFailure).
+    if (!r.ok && r.kind !== "usage" && r.kind !== "cancelled") {
       failLog(r.kind, r.exitCode, { error: tailChars(lastLines(r.message, 1), 1000) || null });
     }
     // The copy result is displayed remote text like every other line redact cleans

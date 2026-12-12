@@ -1,3 +1,6 @@
+import { errFields, logLine } from "./log.ts";
+import { ridField } from "./requestctx.ts";
+
 export type LaunchLimits = { maxMachines?: number; maxTtlSeconds?: number };
 export const MAX_TTL_SECONDS: number = 30 * 24 * 60 * 60;
 
@@ -20,7 +23,12 @@ export class LocalLaunchBudget {
     try {
       // A launch that settles while info is running may be absent from its snapshot.
       const reserved = this.reserved;
-      const current = await localCount().catch(() => null);
+      // A throwing count probe blocks the launch below; name its cause here instead of
+      // swallowing it into the same bare 503 a plain sortie failure answers.
+      const current = await localCount().catch((e: unknown) => {
+        logLine("warn", "launch budget count failed", { ...ridField(), ...errFields(e) });
+        return null;
+      });
       if (current === null) return { status: 503, message: "Cannot read the local sortie session count. Launch blocked by the machine budget." };
       if (current + reserved + count > max) return full;
       this.reserved += count;

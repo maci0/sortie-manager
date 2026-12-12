@@ -105,6 +105,10 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf("/api/doctor")).toBe("/api/doctor");
   expect(routeOf("/api/launch")).toBe("/api/launch");
   expect(routeOf("/api/profiles")).toBe("/api/profiles");
+  expect(routeOf("/api/sessions/20261211-122115/paseo")).toBe("/api/sessions/:id/paseo");
+  expect(routeOf("/api/sessions/20261211-122115/artifacts")).toBe("/api/sessions/:id/artifacts");
+  expect(routeOf("/api/sessions/20261211-122115/timeline")).toBe("/api/sessions/:id/timeline");
+  expect(routeOf("/api/provisioning/3f9a1b2c-1234-4abc-8def-0123456789ab")).toBe("/api/provisioning/:id");
   // Legacy session ids collapse too; a trailing slash or unknown sub-action is no route.
   expect(routeOf("/api/sessions/1211-122115/components")).toBe("/api/sessions/:id/components");
   expect(routeOf("/api/sessions/20261211-122115/")).toBe("other");
@@ -417,6 +421,9 @@ test("Registry counts local sortie calls by command and outcome, labels stay bou
   r.sortieEnd("ls", `exit_${"9".repeat(40)}`, 0.1);
   // A no-sample outcome still moves the counter, not the histogram.
   r.sortieEnd("prune", "error", NaN);
+  r.sortieEnd("info", "ok", 0.01);
+  r.sortieEnd("history", "cancelled", 0.01);
+  r.sortieEnd("nomad", "error", 0.01);
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
@@ -429,6 +436,9 @@ test("Registry counts local sortie calls by command and outcome, labels stay bou
   expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"prune\",outcome=\"error\"} 1");
   expect(text).toContain("sortie_manager_sortie_command_duration_seconds_count{cmd=\"ls\"} 4");
   expect(text).toContain("sortie_manager_sortie_command_duration_seconds_count{cmd=\"rm\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"info\",outcome=\"ok\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"history\",outcome=\"cancelled\"} 1");
+  expect(text).toContain("sortie_manager_sortie_commands_total{cmd=\"nomad\",outcome=\"error\"} 1");
   expect(text).not.toContain("20261211-122115");
   expect(text).not.toContain("NaN");
 });

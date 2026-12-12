@@ -75,7 +75,9 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
  */
 
 function logSortieFailure(started: number, args: string[], r: SortieResult, now: () => number = () => performance.now(), ts: () => number = () => Date.now()): void {
-  if (r.ok || r.kind === "usage") return;
+  // `cancelled` is a shutdown abort, not a dependency failure: logging it at warn would
+  // fill the log with a drain storm that reads as an outage. The counter still moves.
+  if (r.ok || r.kind === "usage" || r.kind === "cancelled") return;
   const bound = currentRequestId();
   const fields: Record<string, LogField> = {
     ...(bound !== null ? { rid: bound } : {}),

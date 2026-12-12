@@ -5,6 +5,8 @@
  * malformed input.
  */
 const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill|paseo|artifacts|timeline))?$/;
+// One fixed provisioning shape: the list and create paths above, plus a job id.
+const PROVISIONING_ROUTE = /^\/api\/provisioning\/[a-f0-9-]{36}$/;
 // Bounded length, not PROFILE_NAME's exact length: an over-long name is answered by the
 // route's own validation failure (400), and labelling it "other" would hide that failure
 // from the route's series. The cap keeps cardinality bounded however malformed the path.
@@ -19,7 +21,7 @@ export function routeOf(pathname: string): string {
   if (FIXED_ROUTES.has(pathname)) return pathname;
   const session = SESSION_ROUTE.exec(pathname);
   if (session) return session[1] ? `/api/sessions/:id/${session[1]}` : "/api/sessions/:id";
-  if (/^\/api\/provisioning\/[a-f0-9-]{36}$/.test(pathname)) return "/api/provisioning/:id";
+  if (PROVISIONING_ROUTE.test(pathname)) return "/api/provisioning/:id";
   if (PROFILE_ROUTE.test(pathname)) return "/api/profiles/:name";
   return "other";
 }

@@ -1,5 +1,7 @@
 import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
+import { errFields, logLine } from "./log.ts";
+import { ridField } from "./requestctx.ts";
 import { SESSION_ID } from "./session.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
 
@@ -115,7 +117,10 @@ export class PaseoTunnels {
             }
           },
         }));
-      } catch {
+      } catch (e) {
+        // A failed forward is the caller's 502 answer, but its cause must not vanish:
+        // name the session and the error so a refused probe or spawn failure pivots here.
+        logLine("warn", "paseo tunnel failed", { ...ridField(), id, ...errFields(e) });
         if (this.tunnels.get(id) === tunnel) this.stop(id);
       }
     })();

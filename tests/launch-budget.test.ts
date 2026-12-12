@@ -47,6 +47,16 @@ test("machine admission serializes counts, holds reservations and fails closed",
   expect(await second).toMatchObject({ status: 429 });
   if ("release" in one) one.release();
   expect(await budget.reserve(1, 2, async () => null)).toMatchObject({ status: 503 });
+  const seen: string[] = [];
+  const orig = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    expect(await budget.reserve(1, 2, async () => { throw new Error("info exploded"); })).toMatchObject({ status: 503 });
+  } finally { process.stderr.write = orig; }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const failed = objs.find((o) => o.msg === "launch budget count failed");
+  expect(failed?.level).toBe("warn");
+  expect(String(failed?.error)).toContain("info exploded");
   expect(await budget.reserve(1, 2, async () => 1)).toHaveProperty("release");
 });
 

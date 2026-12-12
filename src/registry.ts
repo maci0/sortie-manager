@@ -25,7 +25,7 @@ const SSH_EXIT = /^exit_\d{1,3}$/;
 
 // Bounded sortie/stream/page-failure labels, same folding rule: the label is
 // argv[0] or the socket kind, never a caller-supplied string.
-const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema"]);
+const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema", "info", "history", "nomad"]);
 const STREAM_KINDS = new Set(["telemetry", "desktop", "terminal", "term", "stats"]);
 const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused"]);
 
@@ -148,10 +148,10 @@ export class Registry {
     this.sshOutcome(folded(SSH_KINDS, kind), "error", NaN);
   }
 
-  /* One finished non-ssh sortie call (ls/status/pull/rm/prune/doctor/run/up/schema). Same bounded outcome rule as SSH probes; a launch's copies each count once, so a 20-copy storm reads as 20 attempts. */
+  /* One finished non-ssh sortie call (ls/status/pull/rm/prune/doctor/run/up/schema/info/history/nomad). Same bounded outcome rule as SSH probes; a launch's copies each count once, so a 20-copy storm reads as 20 attempts. `cancelled` (shutdown abort) keeps its own label so a drain reads apart from failures. */
   sortieEnd(kind: string, outcome: string, seconds: number): void {
     const k = folded(SORTIE_KINDS, kind);
-    const label = /^(ok|timeout|spawn|error|usage|remote|internal|protocol)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
+    const label = /^(ok|timeout|spawn|error|usage|remote|internal|protocol|cancelled)$/.test(outcome) || /^exit_\d{1,3}$/.test(outcome) ? outcome : "error";
     const key = `${k}\x00${label}`;
     this.sortieTotal.set(key, (this.sortieTotal.get(key) ?? 0) + 1);
     this.observe(this.sortieDur, k, seconds);
