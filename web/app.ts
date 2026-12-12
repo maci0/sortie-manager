@@ -6,7 +6,7 @@ import { el } from "./dom.ts";
 import { natural, compareCreated, dashCard, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
-import { gpuReadout, mountTelemetry, TelemetryHistory, type TelemetrySample } from "./telemetry.ts";
+import type { TelemetrySample } from "./telemetry.ts";
 import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type ScopeView, type TopologyView } from "./viz/model.ts";
 import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import type { PresetForm } from "./presets.ts";
@@ -262,8 +262,35 @@ let selected: string | null = null;
 let lastStatus: Status | undefined;
 let statsWS: WebSocket | null = null;
 let probeTimer: ReturnType<typeof setInterval> | null = null;
-const telemetry = new TelemetryHistory();
-const telemetryView = mountTelemetry($("scope"));
+type TelemetryModule = typeof import("./telemetry.ts");
+let telemetryMod: TelemetryModule | null = null;
+let telemetryPromise: Promise<void> | null = null;
+let telemetry: InstanceType<TelemetryModule["TelemetryHistory"]> | null = null;
+let telemetryView: ReturnType<TelemetryModule["mountTelemetry"]> | null = null;
+/** Samples that arrived while the telemetry chunk was loading: replayed in order once it lands, so deferring the chunk loses no sample (the first paint is the fleet list, never telemetry). */
+let telemetryBuffer: Metrics[] = [];
+let telemetryFailed = false;
+function telemetryMissing(): void {
+  if (telemetryFailed) return;
+  telemetryFailed = true;
+  telemetryBuffer = [];
+  setStatus("telemetry-state", "Telemetry chart failed to load — pick the machine again to retry.", "bad");
+}
+function ensureTelemetry(): Promise<void> {
+  telemetryPromise ??= import("./telemetry.ts").then((mod) => {
+    telemetryMod = mod;
+    telemetry = new mod.TelemetryHistory();
+    telemetryView = mod.mountTelemetry($("scope"));
+    telemetryFailed = false;
+    if (selected) {
+      telemetry?.select(selected);
+      const buffered = telemetryBuffer;
+      telemetryBuffer = [];
+      for (const m of buffered) renderMetrics(m);
+    }
+  }, () => telemetryMissing());
+  return telemetryPromise;
+}
 /** Last gauntlet journal answer per running gauntlet machine. */
 let runs: Record<string, Run | { error: string }> = {};
 let agentTraces: Record<string, AgentTelemetry> = {};
@@ -402,7 +429,7 @@ function drawTopology() {
       };
     }),
     selected,
-    activity: selected ? telemetry.networkActivity() : null,
+    activity: selected ? (telemetry?.networkActivity() ?? null) : null,
   };
   lastGraph = g;
   // Hand the renderer the layout for this graph at the topology host size it measures, so
@@ -450,13 +477,14 @@ let hoverFrame: number | null = null;
 let hoverPos = { clientX: 0, clientY: 0 };
 
 function drawScope() {
+  if (!telemetry || !telemetryView || !telemetryMod) return;
   const charts = telemetry.charts();
   const { seconds, samples, means } = telemetry.summary();
   const elapsed = seconds < 60 ? `${Math.floor(seconds)}s` : duration(seconds);
   telemetryView.history.textContent = samples
     ? `Average over ${elapsed} (${samples} samples) · CPU ${pct(means.cpu)} · Memory ${pct(means.mem)} · GPU ${pct(means.gpu)} · Network in ${bytes(means.rx, "/s")}, out ${bytes(means.tx, "/s")} · Disk read ${bytes(means.rd, "/s")}, write ${bytes(means.wr, "/s")}`
     : "";
-  scope?.render(charts, charts.map((c) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))));
+  scope?.render(charts, charts.map((c: { key: string }) => defined(document.querySelector<HTMLElement>(`.scope-row[data-chart="${c.key}"]`))));
 }
 
 const GROUPINGS = ["none", "repo", "backend", "profile", "state"] as const;
@@ -1161,6 +1189,7 @@ function select(id: string, focusDetail = false) {
 }
 
 function deselect() {
+  telemetryBuffer = [];
   pendingSample = null;
   statsWS?.close();
   statsWS = null;
@@ -1180,9 +1209,14 @@ function deselect() {
 }
 
 function watchStats(id: string) {
+  telemetryBuffer = [];
   pendingSample = null;
   statsWS?.close();
-  telemetry.select(id);
+  telemetry?.select(id);
+  void ensureTelemetry().then(() => {
+    if (selected !== id || telemetryFailed) return;
+    if (telemetry && telemetryMod) drawScope();
+  });
   clearLiveTelemetry();
   $("kernel").replaceChildren();
   drawScope();
@@ -1192,7 +1226,7 @@ function watchStats(id: string) {
   function disconnected(message: string) {
     pendingSample = null;
     $("telemetry-state").textContent = message;
-    if (telemetry.disconnect() && picked?.machine === "running") activity.toast(`${shortName(picked)}: telemetry disconnected`, "caution");
+    if ((telemetry?.disconnect() ?? false) && picked?.machine === "running") activity.toast(`${shortName(picked)}: telemetry disconnected`, "caution");
     clearLiveTelemetry();
     if (!document.hidden) {
       drawScope();
@@ -1228,7 +1262,7 @@ function watchStats(id: string) {
 
 function clearLiveTelemetry() {
   for (const key of ["cpu", "mem", "net", "disk"]) $(`v-${key}`).textContent = na;
-  telemetryView.gpu.textContent = na;
+  if (telemetryView) telemetryView.gpu.textContent = na;
   for (const key of ["cores", "pressure"]) $(key).replaceChildren();
   for (const key of ["filesystems", "processes", "ifaces"]) tbody(key).replaceChildren();
 }
@@ -1325,6 +1359,10 @@ function refocus(before: HTMLElement | null, container: HTMLElement): void {
 }
 
 function renderMetrics(m: Metrics, counted = false) {
+  if (!telemetry || !telemetryView || !telemetryMod) {
+    if (!counted) telemetryBuffer.push(m);
+    return;
+  }
   if (!counted) {
     const alerts = telemetry.record(m, { fs: m.fs, psiMemory: m.psi.memory ?? null, oomKills: m.oomKills });
     const i = current();
@@ -1339,7 +1377,7 @@ function renderMetrics(m: Metrics, counted = false) {
   const status = $("telemetry-state");
   const live = meta ? `live, every ${meta.intervalS}s` : "live";
   if (status.textContent !== live) status.textContent = live;
-  telemetryView.gpu.textContent = gpuReadout(m);
+  telemetryView.gpu.textContent = telemetryMod.gpuReadout(m);
   $("v-cpu").textContent = `${pct(m.cpuPct)} busy, ${pct(m.iowaitPct)} iowait, ${pct(m.stealPct)} steal`;
   $("v-mem").textContent = `${kib(m.memUsedKiB)} of ${kib(m.memTotalKiB)}, cache ${kib(m.memCachedKiB)}, swap ${kib(m.swapUsedKiB)}`;
   $("v-net").textContent = `in ${bytes(m.netRxBps, "/s")}, out ${bytes(m.netTxBps, "/s")}, TCP ${m.tcpInUse ?? na}`;

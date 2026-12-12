@@ -172,7 +172,9 @@ test("assetResponse serves small and font bodies identity (no encoding, no Vary)
 // First-load wire budget (webperf §9): the entry route forces HTML + CSS + entry JS
 // before anything can run, so its gzipped size is the number a regression must not
 // silently grow. Measured 2026-12-12 (zstd 19 / gzip, Bun.gzipSync level 9):
-// HTML 5186 B, CSS 6166 B, entry 28718 B (gz) / 27133 B (zstd); fonts 53,452 B total
+// HTML 5229 B, CSS 6169 B, entry 27868 B (gz) / 26339 B (zstd) with the
+// selected-machine telemetry chunk deferred (entry was 28720 B gz, over budget);
+// fonts 53,452 B total
 // but only the 400 face (21,160 B, swap outside the CSS) gates first text. Budgets
 // sit ~12% above those figures: enough for dependency churn, tight enough that an
 // accidental eager import of a lazy chunk (xterm ~125 KB gz, GPU ~259 KB gz) fails
