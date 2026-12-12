@@ -97,11 +97,13 @@ test("a refused login leaves one warn line naming the request id and the refusal
 });
 
 test("a cached ls failure re-logs under the asking request rid, a fresh one only once", async () => {
-  const probe = startServer({ ...cfg, port: 0, sortie: "/bin/false" }, parseSchema(schemaDoc.data), token);
+  const falseBin = Bun.which("false"); // /usr/bin/false on macOS, no /bin/false
+  if (falseBin === null) throw new Error("test prerequisite missing from PATH: false");
+  const probe = startServer({ ...cfg, port: 0, sortie: falseBin }, parseSchema(schemaDoc.data), token);
   const p3 = probe.port;
   if (p3 === undefined) throw new Error("cached ls test server has no port");
   await probe.stop(true);
-  const srv = startServer({ ...cfg, port: p3, sortie: "/bin/false" }, parseSchema(schemaDoc.data), token);
+  const srv = startServer({ ...cfg, port: p3, sortie: falseBin }, parseSchema(schemaDoc.data), token);
   try {
     const b3 = "http://127.0.0.1:" + p3;
     const loginRes = await fetch(b3 + "/login", { method: "POST", redirect: "manual", headers: { "content-type": "application/json", origin: b3 }, body: JSON.stringify({ t: token }) });
@@ -126,7 +128,7 @@ test("a cached ls failure re-logs under the asking request rid, a fresh one only
     expect(firstFails[0]?.cached).not.toBe(true);
     expect(secondFails).toHaveLength(1);
     expect(secondFails[0]?.cached).toBe(true);
-    // /bin/false exits 1 with no error line: parseSortieError defaults kind "error".
+    // false exits 1 with no error line: parseSortieError defaults kind "error".
     // Pinning it (not truthy) keeps a kind regression — e.g. replay logging `undefined`
     // or the spawn kind — from passing as a successful pivot to the cause.
     expect(secondFails[0]?.kind).toBe("error");
