@@ -56,6 +56,13 @@ case ${1:-} in
     printf 'releasing\n%s\n' '{"error":{"kind":"remote","message":"machine did not answer"}}' >&2
     exit 1
     ;;
+  pull)
+    [[ $# == 2 ]] || { printf '{"error":{"kind":"usage","message":"fake-sortie: pull requires a session id (try --help)"}}' >&2; exit 2; }
+    printf '%s\n' '{"refs":[{"ref":"refs/heads/main","subject":"work"}]}'
+    ;;
+  prune)
+    printf '%s\n' '{"removed":["20261211-000001"]}'
+    ;;
   doctor)
     # doctor exits 1 for a failed check and still prints its report on stdout.
     printf '%s\n' '{"ok":false,"checks":[{"name":"disk","status":"fail","message":"low space"}]}'

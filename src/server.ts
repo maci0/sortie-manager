@@ -1042,8 +1042,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "pull") {
       // Overlapping pulls of one machine (double-click, lost response retried) run once:
       // the second `sortie pull` would re-fetch into the same checkout while the first runs.
-      const pullRes = await fleetActions.coalesce(`pull:${id}`, `pull:${id}`, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
-      if (pullRes.kind === "mismatch") return bad("pull already in progress for this machine", 409);
+      // A keyed retry also replays after the first settles (response lost on the wire):
+      // re-running would fetch again into the same checkout; a failed pull frees its key.
+      const pullKey = idempotencyKey(req.headers);
+      const pullHash = `pull:${id}`;
+      const pullRes = pullKey
+        ? await fleetActions.once(pullKey, pullHash, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }))
+        : await fleetActions.coalesce(pullHash, pullHash, async () => sortieJSON(cfg, ["pull", id], undefined, { logFailure: true }));
+      if (pullRes.kind === "mismatch") return bad(pullKey ? "idempotency-key was already used with a different pull" : "pull already in progress for this machine", 409);
+      if (pullKey && !pullRes.value.ok) fleetActions.forget(pullKey, pullRes.value);
       lsBust();
       return fromSortie(pullRes.value);
     }
@@ -1129,18 +1136,30 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // is counted after the parenthesised comm (which may itself hold spaces and parens), not
       // by naive whitespace splitting, which would read a later field for such a process and
       // refuse (or worse, accept) against the wrong starttime — same parse as PID_FILTER.
-      const done = await killActions.coalesce(killKey, killKey, async () => {
+      // A keyed retry replays a settled success too: without it, a lost response retried
+      // after the process (or its pid) was recycled re-runs the remote shell, where the
+      // starttime guard is the only thing between the retry and the pid's new owner.
+      const killRun = async (): Promise<{ ok: true } | { ok: false; message: string }> => {
         const script = started === undefined ? `kill ${pid}` : `s=$(awk '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); print f[20]}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
         const { err, code } = await sshProbe(id, script, "kill");
         return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
-      });
-      if (done.kind === "mismatch") return bad("kill already in progress for this process", 409);
+      };
+      const clientKillKey = idempotencyKey(req.headers);
+      const done = clientKillKey ? await killActions.once(clientKillKey, killKey, killRun) : await killActions.coalesce(killKey, killKey, killRun);
+      if (done.kind === "mismatch") return bad(clientKillKey ? "idempotency-key was already used with a different kill" : "kill already in progress for this process", 409);
+      if (clientKillKey && !done.value.ok) killActions.forget(clientKillKey, done.value);
       return done.value.ok ? json({ ok: true }) : bad(done.value.message, 502);
     }
     if (m === "POST" && route === "prune") {
-      // Overlapping prunes run once; a later deliberate prune runs again.
-      const done = await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
-      if (done.kind === "mismatch") return bad("prune already in progress", 409);
+      // Overlapping prunes run once; a later deliberate prune runs again. A keyed retry
+      // replays the settled outcome (a second `sortie prune` can only forget sessions
+      // archived between the two runs); a failed prune frees its key.
+      const pruneKey = idempotencyKey(req.headers);
+      const done = pruneKey
+        ? await fleetActions.once(pruneKey, "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }))
+        : await fleetActions.coalesce("prune", "prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
+      if (done.kind === "mismatch") return bad(pruneKey ? "idempotency-key was already used with a different prune" : "prune already in progress", 409);
+      if (pruneKey && !done.value.ok) fleetActions.forget(pruneKey, done.value);
       lsBust();
       return fromSortie(done.value);
     }

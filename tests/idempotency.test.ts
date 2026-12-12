@@ -225,6 +225,9 @@ const countFile = join(import.meta.dir, "..", ".scratch", "test-launch-count");
 const wrapper = join(import.meta.dir, "..", ".scratch", "counting-sortie");
 const updateFile = join(import.meta.dir, "..", ".scratch", "test-update-count");
 const rmFile = join(import.meta.dir, "..", ".scratch", "test-rm-count");
+const pullFile = join(import.meta.dir, "..", ".scratch", "test-pull-count");
+const pruneFile = join(import.meta.dir, "..", ".scratch", "test-prune-count");
+const killFile = join(import.meta.dir, "..", ".scratch", "test-kill-count");
 // Gate for the terminal components update: while this file exists the wrapper's
 // ssh branch sleeps, holding the terminal claim open deterministically (instead
 // of racing the fake's instant exit, which made the overlap assertions either/or).
@@ -234,7 +237,7 @@ const gateFile = join(import.meta.dir, "..", ".scratch", "test-components-gate")
 const launchGateFile = join(import.meta.dir, "..", ".scratch", "test-launch-gate");
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
-await Bun.write(wrapper, `#!/usr/bin/env bash\nset -euo pipefail\nif [[ \${1:-} == -o && \${2:-} == json ]]; then shift 2; fi\ncase \${1:-} in\n  run|up) echo launch >> "${countFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  rm) echo rm >> "${rmFile}" ;;\n  ssh) for a in "$@"; do [[ $a == *"gauntlet update"* ]] && { echo update >> "${updateFile}"; while [[ -e "${gateFile}" ]]; do sleep 0.05; done; break; }; done ;;\nesac\nexec "${fake}" -o json "$@"\n`);
+await Bun.write(wrapper, `#!/usr/bin/env bash\nset -euo pipefail\nif [[ \${1:-} == -o && \${2:-} == json ]]; then shift 2; fi\ncase \${1:-} in\n  run|up) echo launch >> "${countFile}"; while [[ -e "${launchGateFile}" ]]; do sleep 0.05; done ;;\n  rm) echo rm >> "${rmFile}" ;;\n  pull) echo pull >> "${pullFile}" ;;\n  prune) echo prune >> "${pruneFile}" ;;\n  ssh) for a in "$@"; do [[ $a == *"gauntlet update"* ]] && { echo update >> "${updateFile}"; while [[ -e "${gateFile}" ]]; do sleep 0.05; done; break; }; done; for a in "$@"; do case "$a" in *"kill 4242"*) echo kill >> "${killFile}";; esac; done ;;\nesac\nexec "${fake}" -o json "$@"\n`);
 chmodSync(wrapper, 0o755);
 const cfg: ServerConfig = { port: 0, sortie: wrapper, intervalS: 2, profilesDir: join(import.meta.dir, "..", ".scratch", "test-idem-profiles") };
 const schemaDoc = await sortieJSON(cfg, ["schema"]);
@@ -252,6 +255,9 @@ afterAll(async () => {
   rmSync(wrapper, { force: true });
   rmSync(updateFile, { force: true });
   rmSync(rmFile, { force: true });
+  rmSync(pullFile, { force: true });
+  rmSync(pruneFile, { force: true });
+  rmSync(killFile, { force: true });
   rmSync(gateFile, { force: true });
   rmSync(launchGateFile, { force: true });
 });
@@ -466,6 +472,74 @@ test("release under one Idempotency-Key runs rm once: duplicates replay, a new p
   expect(rms()).toBe(4);
 });
 
+const pulls = () => {
+  try {
+    return readFileSync(pullFile, "utf8").split("\n").filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+};
+
+test("pull under one Idempotency-Key runs once: a lost-response retry replays, a different machine conflicts", async () => {
+  rmSync(pullFile, { force: true });
+  const keyed = (key: string, id: string) =>
+    fetch(`${idemBase}/api/sessions/${id}/pull`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: "{}" });
+  const first = await keyed("pull-op-1", "20261211-122115");
+  expect(first.status).toBe(200);
+  const firstBody = await first.text();
+  expect(pulls()).toBe(1);
+  const redo = await keyed("pull-op-1", "20261211-122115");
+  expect(redo.status).toBe(200);
+  expect(await redo.text()).toBe(firstBody);
+  expect(pulls()).toBe(1);
+  expect((await keyed("pull-op-1", "20261211-122116")).status).toBe(409);
+  expect(pulls()).toBe(1);
+});
+
+const prunes = () => {
+  try {
+    return readFileSync(pruneFile, "utf8").split("\n").filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+};
+
+test("prune under one Idempotency-Key runs once: a lost-response retry replays", async () => {
+  rmSync(pruneFile, { force: true });
+  const keyed = (key: string) =>
+    fetch(`${idemBase}/api/prune`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key } });
+  const first = await keyed("prune-op-1");
+  expect(first.status).toBe(200);
+  const firstBody = await first.text();
+  const redo = await keyed("prune-op-1");
+  expect(redo.status).toBe(200);
+  expect(await redo.text()).toBe(firstBody);
+  expect(prunes()).toBe(1);
+});
+
+const kills = () => {
+  try {
+    return readFileSync(killFile, "utf8").split("\n").filter(Boolean).length;
+  } catch {
+    return 0;
+  }
+};
+
+test("kill under one Idempotency-Key sends one SIGTERM: a lost-response retry replays, a new payload conflicts", async () => {
+  rmSync(killFile, { force: true });
+  const keyed = (key: string, pid: number) =>
+    fetch(`${idemBase}/api/sessions/20261211-122115/kill`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: JSON.stringify({ pid }) });
+  const first = await keyed("kill-op-1", 4242);
+  expect(first.status).toBe(200);
+  const firstBody = await first.text();
+  const redo = await keyed("kill-op-1", 4242);
+  expect(redo.status).toBe(200);
+  expect(await redo.text()).toBe(firstBody);
+  expect(kills()).toBe(1);
+  expect((await keyed("kill-op-1", 4243)).status).toBe(409);
+  expect(kills()).toBe(1);
+});
+
 test("web launch and release submits hold one key per logical submit instead of minting per attempt", () => {
   const app = readFileSync("web/app.ts", "utf8");
   // Launch: key looked up by payload, cleared only on completion, never minted inline per attempt.
@@ -479,6 +553,14 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Bulk update: keyed per machine and held across a failed retry, cleared on success.
   expect(app).toContain("submitKey(updateSubmits");
   expect(app).toContain("clearSubmitKey(updateSubmits");
+  // Pull (single and bulk), kill and prune: one held key per logical submit, cleared on
+  // success, so a lost-response retry replays server-side instead of re-running the
+  // fetch, the signal, or the prune. Kill scopes by machine so two rows of one machine
+  // cannot share a key; prune has no payload beyond the fleet-wide call itself.
+  expect(app).toContain("submitKey(pullSubmits");
+  expect(app).toContain("clearSubmitKey(pullSubmits");
+  expect(app).toContain("submitKey(pruneSubmits");
+  expect(app).toContain("clearSubmitKey(pruneSubmits");
   // Nomad run/stop: one key per submit in the lazy module, held across a failed
   // submit, cleared on success; never minted inline per attempt.
   const nomad = readFileSync("web/nomad.ts", "utf8");

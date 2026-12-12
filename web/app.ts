@@ -972,6 +972,10 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
         const relPayload = "{}";
         await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
         clearSubmitKey(releaseSubmits, i.id);
+      } else if (verb === "pull") {
+        const pullPayload = "{}";
+        await api(`sessions/${i.id}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
+        clearSubmitKey(pullSubmits, i.id);
       } else await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
       done++;
       if (verb === "update") doneNames.push(shortName(i));
@@ -1337,7 +1341,11 @@ async function endProcess(pid: number, started: number, comm: string) {
   try {
     // The row's starttime rides along: if this pid was recycled while the confirm was open,
     // the server refuses instead of signalling the new process that inherited the number.
-    await api(`sessions/${i.id}/kill`, { method: "POST", body: JSON.stringify({ pid, started }) });
+    // One key per clicked kill, held across a failure retry (see `submitKey`): a lost
+    // response retried replays the settled kill instead of signalling again.
+    const killPayload = JSON.stringify({ pid, started });
+    await api(`sessions/${i.id}/kill`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, `kill:${i.id}`, killPayload) }, body: killPayload });
+    clearSubmitKey(pullSubmits, `kill:${i.id}`);
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
     setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${errMessage(e)}`, "bad");
@@ -1619,7 +1627,9 @@ async function act(what: string, opener?: HTMLElement | null) {
       pullBtns.forEach((b) => { b.setAttribute("aria-busy", "true"); b.disabled = true; });
       setStatus("action-status", `Pulling work from ${shortName(i)}…`);
       try {
-        const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${i.id}/pull`, { method: "POST" });
+        const pullPayload = "{}";
+        const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${i.id}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
+        clearSubmitKey(pullSubmits, i.id);
         if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
         if (selected === i.id) setStatus("action-status", `Could not pull work from ${shortName(i)} — ${errMessage(e)}. Press Pull work to try again.`, "bad");
@@ -1837,6 +1847,8 @@ const launchSubmit = { key: "", payload: "" };
 // Release and bulk-update scopes are session ids; Nomad scopes are `nomad:<job>:<action>` — one map, no clash.
 const releaseSubmits = new Map<string, { key: string; payload: string }>();
 const updateSubmits = new Map<string, { key: string; payload: string }>();
+const pullSubmits = new Map<string, { key: string; payload: string }>();
+const pruneSubmits = new Map<string, { key: string; payload: string }>();
 
 function submitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, payload: string): string {
   const entry = map instanceof Map ? (map.get(scope) ?? { key: "", payload: "" }) : map;
@@ -2481,7 +2493,8 @@ async function boot() {
     try {
       if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) return;
       try {
-        const r = await api<{ removed: string[] }>("prune", { method: "POST" });
+        const r = await api<{ removed: string[] }>("prune", { method: "POST", headers: { "idempotency-key": submitKey(pruneSubmits, "prune", "{}") } });
+        clearSubmitKey(pruneSubmits, "prune");
         setStatus("fleet-action-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "No archived or cancelled sessions", "good");
       } catch (e) {
         setStatus("fleet-action-status", `Prune old sessions failed: ${errMessage(e)}`, "bad");
