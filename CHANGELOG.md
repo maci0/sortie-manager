@@ -7,6 +7,8 @@ releases may contain breaking changes, which are marked **Breaking** below.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
 - Inspect disk and network rates, set optional machine and lifetime limits, and configure managed Nomad catalogs with mutual TLS and ACL credentials.
 - Run the [Chromium walkthrough](docs/browser-e2e.md) against local fixtures with `make test-browser`.
 
