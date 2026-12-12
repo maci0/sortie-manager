@@ -38,6 +38,8 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
   const timelineResults = defined(document.getElementById("job-timeline-results"));
   let searchVersion = 0;
   let timelineVersion = 0;
+  const searchBtn = defined(document.querySelector<HTMLButtonElement>("#log-search-form button[type=submit]"));
+  const timelineBtn = defined(document.getElementById("job-timeline-refresh") as HTMLButtonElement);
 
   async function search(): Promise<void> {
     const version = ++searchVersion;
@@ -45,6 +47,11 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     for (const [field, value] of new FormData(form)) if (typeof value === "string" && value.trim()) params.set(field, value.trim());
     logResults.replaceChildren();
     logStatus.textContent = "Searching…";
+    // In-flight label like Doctor/Resources: a submit that changes nothing on the
+    // button left the click reading as silence for the whole round-trip.
+    searchBtn.disabled = true;
+    searchBtn.textContent = "Searching…";
+    searchBtn.setAttribute("aria-busy", "true");
     try {
       const { items } = await api<{ items: LogEntry[] }>(`logs?${params}`);
       if (version !== searchVersion) return;
@@ -61,6 +68,12 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
       }));
     } catch (e) {
       if (version === searchVersion) logStatus.textContent = `Could not search manager logs — ${errText(e)}. Adjust the filters and search again.`;
+    } finally {
+      if (version === searchVersion) {
+        searchBtn.disabled = false;
+        searchBtn.textContent = "Search";
+        searchBtn.removeAttribute("aria-busy");
+      }
     }
   }
 
@@ -71,6 +84,9 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     const current = () => timeline.open && selected() === id && version === timelineVersion;
     timelineStatus.textContent = "Reading job timeline…";
     timelineResults.replaceChildren();
+    timelineBtn.disabled = true;
+    timelineBtn.textContent = "Reading…";
+    timelineBtn.setAttribute("aria-busy", "true");
     try {
       const { items } = await api<{ items: TimelineEvent[] }>(`sessions/${id}/timeline`);
       if (!current()) return;
@@ -82,6 +98,12 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
       }));
     } catch (e) {
       if (current()) timelineStatus.textContent = `Could not load job timeline — ${errText(e)}. Press Refresh to try again.`;
+    } finally {
+      if (current()) {
+        timelineBtn.disabled = false;
+        timelineBtn.textContent = "Refresh";
+        timelineBtn.removeAttribute("aria-busy");
+      }
     }
   }
 

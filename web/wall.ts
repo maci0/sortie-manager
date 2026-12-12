@@ -85,7 +85,7 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
       );
     }
     if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list. Start a machine, then press Show desktops again."));
-    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `first ${WALL_MAX} of ${running.length} running; select or filter machines`));
+    else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.`));
     toggle.textContent = "Hide desktops";
     toggle.disabled = false;
     toggle.removeAttribute("aria-busy");

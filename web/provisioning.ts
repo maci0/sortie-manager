@@ -27,6 +27,16 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
   // this remembered line a successful cancel read as silence (and a failure vanished
   // at the next tick before the user could read the retry).
   let notice = "";
+  // The retry that replaces this line's old "Reopen this dialog": the 1 s poll stopped
+  // by the dialog's close handler, so reopening alone never re-read the queue — the
+  // button does, in place, like Artifacts' Retry listing.
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.className = "mini";
+  retry.textContent = "Retry loading jobs";
+  retry.hidden = true;
+  retry.addEventListener("click", () => void refresh());
+  status.after(retry);
   const errText = (e: unknown) => e instanceof Error && e.message ? e.message : String(e);
 
   async function refresh() {
@@ -36,6 +46,7 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
     if (document.hidden) return;
     if (pending) return;
     pending = true;
+    retry.hidden = true;
     if (!rendered) status.textContent = "Reading provisioning jobs…";
     try {
       const { jobs } = await api<{ jobs: Job[] }>("provisioning");
@@ -87,7 +98,14 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
       }));
       if (focused) (list.querySelector<HTMLButtonElement>(`[data-cancel="${CSS.escape(focused)}"]`) ?? dialog.querySelector("form button"))?.focus();
     } catch (error) {
-      if (dialog.open) status.textContent = `Could not load provisioning jobs — ${errText(error)}. Reopen this dialog to try again.`;
+      if (dialog.open) {
+        status.textContent = `Could not load provisioning jobs — ${errText(error)}. Press Retry loading jobs to try again.`;
+        retry.hidden = false;
+        // Focus the retry only while focus sits on the dialog's own chrome: stealing
+        // it from the page behind (closed-dialog race) or a queue button would strand
+        // the keyboard user mid-task. The list itself stays visible for reading.
+        if (!dialog.contains(document.activeElement) || document.activeElement === status) retry.focus({ preventScroll: true });
+      }
     } finally {
       pending = false;
     }
@@ -123,6 +141,12 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
     clearInterval(timer);
     timer = undefined;
     document.removeEventListener("visibilitychange", onVisible);
+    // A failed load's line and its retry name a state the closed dialog no longer
+    // shows; the next open re-reads from "Reading provisioning jobs…".
+    retry.hidden = true;
+    status.textContent = "";
+    rendered = "";
+    notice = "";
   });
   const onVisible = () => { if (!document.hidden && dialog.open) void refresh(); };
   document.addEventListener("visibilitychange", onVisible);

@@ -2279,7 +2279,12 @@ async function importPresets(file: File) {
     return;
   }
   fillPresets("");
-  setStatus("launch-status", `Imported presets: ${merged.length} saved.`, "good");
+  // The merged count alone read as "this file added N" for a backup that only
+  // restated what is already saved; naming how many names were new (merge by
+  // name, lib presets.ts `mergePresets`) says what the import actually did.
+  const before = new Set(storedPresets().list.map((p) => p.name));
+  const added = merged.filter((p) => !before.has(p.name)).length;
+  setStatus("launch-status", `Imported presets: ${merged.length} saved (${added} added).`, "good");
 }
 
 function syncLaunchCount() {

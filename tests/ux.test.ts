@@ -317,7 +317,8 @@ test("empty results, a busy single-machine action, and the Nomad submit name the
   const lanes = readFileSync("web/lanes.ts", "utf8");
   expect(ops).toContain("No matching log entries. Adjust the filters and search again.");
   expect(lanes).toContain("No machines match the filter or state. Clear the filters above to see the fleet.");
-  expect(prov).toContain("Reopen this dialog to try again.");
+  expect(prov).toContain("Press Retry loading jobs to try again.");
+  expect(prov).not.toContain("Reopen this dialog to try again.");
   expect(app).toContain('const ACTION_BUSY = "Another action is already running on this machine; wait for it to finish";');
   expect(app).toContain('setStatus("action-status", ACTION_BUSY, "bad")');
   expect(app).not.toContain('"an action is already running');
@@ -520,4 +521,31 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   expect(pv).not.toContain("more in details");
   expect(css).toContain(".dash-more { margin-left: 0; }");
   expect(css).toContain(".profiles-split { grid-template-columns: minmax(0, 1fr); }");
+});
+
+test("desktop tools, provisioning retry, log-search buttons, preset import and the wall name their outcome and next step", () => {
+  // Moments: pressing Screenshot and hearing nothing (no save line), a clipboard
+  // refusal with no way onward, a fullscreen refusal with no fallback named; a
+  // provisioning load failure whose only remedy (reopen) never re-read the queue
+  // because the close handler had already stopped the poll; a log Search/Refresh
+  // click that changed nothing on the button; an import whose total read as the
+  // added count; a wall overflow hint naming no action that walls the rest.
+  const desktop = readFileSync("web/desktop.ts", "utf8");
+  const wall = readFileSync("web/wall.ts", "utf8");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the desktop screenshot template verbatim
+  expect(desktop).toContain('refused.textContent = `Screenshot saved as desktop-${id}.png.`;');
+  expect(desktop).toContain("No screenshot: the desktop gave no image. Press Screenshot to try again once connected.");
+  expect(desktop).toContain("Clipboard text sent to the machine.");
+  expect(desktop).toContain("Allow clipboard access, then press Send clipboard to try again.");
+  expect(desktop).toContain("Fullscreen is disabled in this browser. Use the browser window instead — nothing was sent.");
+  expect(desktop).toContain("Press Fullscreen to try again.");
+  expect(prov).toContain('retry.textContent = "Retry loading jobs";');
+  expect(prov).toContain("retry.hidden = false;");
+  expect(prov).toContain('retry.addEventListener("click", () => void refresh());');
+  expect(ops).toContain('searchBtn.textContent = "Searching…";');
+  expect(ops).toContain('timelineBtn.textContent = "Reading…";');
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template strings verbatim
+  expect(app).toContain("Imported presets: ${merged.length} saved (${added} added).");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
+  expect(wall).toContain("Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.");
 });

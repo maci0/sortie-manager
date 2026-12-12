@@ -97,24 +97,25 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   });
   bar.append(
     tool("Fullscreen", "Fill the screen with this desktop; Escape leaves", () => {
-      if (document.fullscreenEnabled === false) { refused.textContent = "Fullscreen is disabled."; return; }
-      target.requestFullscreen().catch(() => (refused.textContent = "The browser refused fullscreen."));
+      if (document.fullscreenEnabled === false) { refused.textContent = "Fullscreen is disabled in this browser. Use the browser window instead — nothing was sent."; return; }
+      target.requestFullscreen().catch(() => (refused.textContent = "The browser refused fullscreen — the desktop stays in its pane. Press Fullscreen to try again."));
     }),
     tool("Ctrl+Alt+Del", "Send Ctrl+Alt+Del to the machine", (c) => c.sendCtrlAltDel()),
     tool("Send clipboard", "Copy this computer's clipboard text to the machine's clipboard", (c) => {
       navigator.clipboard.readText().then(
-        (text) => c.clipboardPasteFrom(text),
-        () => (refused.textContent = "The browser refused to read the clipboard."),
+        (text) => { c.clipboardPasteFrom(text); refused.textContent = "Clipboard text sent to the machine."; },
+        () => (refused.textContent = "The browser refused to read the clipboard — nothing was sent. Allow clipboard access, then press Send clipboard to try again."),
       );
     }),
     tool("Screenshot", "Save the desktop as a PNG", (c) =>
       c.toBlob((blob) => {
-        if (!blob) { refused.textContent = "No screenshot: the desktop gave no image. Try again once connected."; return; }
+        if (!blob) { refused.textContent = "No screenshot: the desktop gave no image. Press Screenshot to try again once connected."; return; }
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = `desktop-${id}.png`;
         a.click();
         URL.revokeObjectURL(a.href);
+        refused.textContent = `Screenshot saved as desktop-${id}.png.`;
       }, "image/png"),
     ),
     refused,
