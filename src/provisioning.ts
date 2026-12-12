@@ -97,6 +97,9 @@ export class Provisioning {
     this.active++;
     let released = false;
     return () => {
+      // Idempotent: the WS open/close/exited paths can each reach this release for one
+      // terminal; a second decrement would drive `active` negative and admit more than
+      // `parallel` streams (the same guard the launch budget's release carries).
       if (released) return;
       released = true;
       this.active--;

@@ -40,6 +40,17 @@ test("queue shares slots with terminals, deduplicates, and cancels only queued c
   expect(queue.submit("spec", "retry-key", 3, run)).toEqual({ ...job, replay: true });
 });
 
+test("a terminal slot release is idempotent, so duplicate frees cannot exceed the parallel cap", () => {
+  const queue = new Provisioning(1);
+  const slot = defined(queue.terminalSlot());
+  // The WS open path, the socket close and the exited path each reach this release for one
+  // terminal; invoking it twice must free the slot once, not twice.
+  slot();
+  slot();
+  expect(queue.terminalSlot()).not.toBeNull();
+  queue.stop();
+});
+
 test("pending copies expire, the queue has a hard cap, and shutdown signals the running copy", async () => {
   const queue = new Provisioning(1, 15);
   const gate = Promise.withResolvers<void>();

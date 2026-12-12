@@ -1365,7 +1365,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             admission.release();
             return bad("Provisioning is at capacity. Submit a detached launch to the queue.", 429);
           }
-          const provisionSlot = () => { admission.release(); slot(); };
+          // Idempotent here as well as in `terminalSlot`: open, close and the exited path
+          // each call this for one terminal, and both halves (budget reservation and
+          // provisioning slot) must be freed exactly once.
+          let provisionFreed = false;
+          const provisionSlot = () => {
+            if (provisionFreed) return;
+            provisionFreed = true;
+            admission.release();
+            slot();
+          };
           const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
           if (wsKey) {
             // One logical launch, retried under one key (double submit, reconnect after a
