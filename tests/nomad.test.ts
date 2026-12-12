@@ -55,6 +55,34 @@ describe("Nomad job inspection", () => {
     } finally { get.mockRestore(); }
   });
 
+  test("status lists tasks and placement failures in name order, not JSON key order", async () => {
+    async function run(taskStates: Record<string, unknown>, failed: unknown) {
+      const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
+        const path = new URL(String(input)).pathname;
+        if (path.endsWith("/allocations")) return Response.json([{ ID: allocation, NodeID: node, ClientStatus: "pending", CreateIndex: 8, TaskStates: taskStates }]);
+        if (path.endsWith("/evaluations")) return Response.json([
+          { CreateIndex: 5, Status: "blocked", StatusDescription: "Waiting" },
+          { CreateIndex: 4, Status: "complete", FailedTGAllocs: failed },
+        ]);
+        throw Error(path);
+      }, { preconnect: fetch.preconnect }));
+      try { return await nomad(cfg, job, "status", new Set()); } finally { get.mockRestore(); }
+    }
+    const first = await run({ zebra: {}, alpha: {}, mid: {} }, {
+      zg: { NodesExhausted: 1, ConstraintFiltered: { zr: 1, ar: 2 }, DimensionExhausted: { zd: 3, ad: 4 } },
+      ag: { NodesExhausted: 2 }, mg: { NodesExhausted: 3 } });
+    const second = await run({ mid: {}, alpha: {}, zebra: {} }, {
+      mg: { NodesExhausted: 3 }, ag: { NodesExhausted: 2 },
+      zg: { NodesExhausted: 1, ConstraintFiltered: { ar: 2, zr: 1 }, DimensionExhausted: { ad: 4, zd: 3 } } });
+    expect(second).toEqual(first);
+    expect(first).toMatchObject({ allocations: [{ tasks: ["alpha", "mid", "zebra"] }],
+      scheduling: { failures: [
+        { group: "ag", exhausted: 2 },
+        { group: "mg", exhausted: 3 },
+        { group: "zg", exhausted: 1, constraints: [{ reason: "ar", count: 2 }, { reason: "zr", count: 1 }], resources: [{ reason: "ad", count: 4 }, { reason: "zd", count: 3 }] },
+      ] } });
+  });
+
   test("scopes logs to the job and task and caps redacted output", async () => {
     let cancelled = false;
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {

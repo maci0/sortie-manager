@@ -1205,9 +1205,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (p[0] === "profiles") {
       if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir, ts) });
       const name = p[1] ?? "";
-      if (m === "PUT" && p.length === 2) return json(await saveProfile(cfg.profilesDir, name, ((await body(req)) as { script?: unknown }).script, cfg.tmpName));
+      if (m === "PUT" && p.length === 2) return json(await saveProfile(cfg.profilesDir, name, ((await body(req)) as { script?: unknown }).script, cfg.tmpName, ts));
       if (m === "DELETE" && p.length === 2) {
-        await deleteProfile(cfg.profilesDir, name);
+        await deleteProfile(cfg.profilesDir, name, ts);
         return json({ deleted: name });
       }
     }

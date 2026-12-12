@@ -5,6 +5,8 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInRequest } from "../src/requestctx.ts";
+import { loadConfig } from "../src/config.ts";
+import { startServer } from "../src/server.ts";
 import { deleteProfile, errnoCode, listProfiles, ProfileError, saveProfile, type CustomProfile } from "../src/profiles.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 
@@ -45,6 +47,29 @@ test("saveProfile overwrite at one clock instant keeps every superseded copy in 
   expect(trashed).toEqual(["demo.000loyw3v28-2.sh", "demo.000loyw3v28.sh"]);
   expect(readFileSync(join(d, ".trash", "demo.000loyw3v28.sh"), "utf8")).toContain("echo v1");
   expect(readFileSync(join(d, ".trash", "demo.000loyw3v28-2.sh"), "utf8")).toContain("echo v2");
+});
+
+test("profile routes stamp trash copies on the server clock, so one seed replays the run", async () => {
+  async function runOnce(): Promise<string> {
+    const d = dir();
+    let t = 1700000000000;
+    let n = 0;
+    const cfg = { ...loadConfig({}), port: 0, profilesDir: d, now: () => t, requestId: () => `rid-${++n}`, tmpName: () => `tmp-${++n}` };
+    const server = startServer(cfg, { version: "test", launch: "run", profiles: ["shell"], backends: ["ssh"] }, "test-token");
+    const origin = `http://127.0.0.1:${server.port}`;
+    const headers = { origin, cookie: "sortie_manager=test-token" };
+    try {
+      expect((await fetch(`${origin}/api/profiles/demo`, { method: "PUT", headers, body: JSON.stringify({ script: "#!/bin/sh\necho v1\n" }) })).status).toBe(200);
+      t += 1000;
+      expect((await fetch(`${origin}/api/profiles/demo`, { method: "PUT", headers, body: JSON.stringify({ script: "#!/bin/sh\necho v2\n" }) })).status).toBe(200);
+      t += 1000;
+      expect((await fetch(`${origin}/api/profiles/demo`, { method: "DELETE", headers })).status).toBe(200);
+      return readdirSync(join(d, ".trash")).sort().join(",");
+    } finally { server.stopAll(); }
+  }
+  const first = await runOnce();
+  expect(first).toBe("demo.000loyw3vu0.sh,demo.000loyw3wls.sh");
+  expect(await runOnce()).toBe(first);
 });
 
 test("errnoCode reads only a string code off an object, never a bare cast", () => {

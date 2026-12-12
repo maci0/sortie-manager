@@ -226,7 +226,10 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
       node && sessions.size ? sessionFor(node) : null,
     ]);
     const usage = stats?.ResourceUsage;
-    const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task));
+    // Name order, not JSON key order: Nomad may spell TaskStates in any order, so a replay
+    // of the same status must list tasks byte-for-byte regardless of key order (like
+    // `byAgent` in gauntlet.ts and the sorted Registry/metrics pages).
+    const tasks = Object.keys(a.TaskStates ?? {}).filter(task => taskName.test(task)).sort();
     const event = tasks.flatMap(task => a.TaskStates?.[task]?.Events ?? [])
       .filter(e => typeof e.DisplayMessage === "string" && e.DisplayMessage)
       .sort((a, b) => (b.Time ?? 0) - (a.Time ?? 0))[0];
@@ -242,12 +245,16 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   const latest = sorted[0];
   const placement = latest?.FailedTGAllocs ?? (latest?.Status === "blocked"
     ? sorted.find(e => e.Status !== "blocked")?.FailedTGAllocs : undefined);
-  const failures = placement && Object.entries(placement).slice(0, 32).map(([group, metrics]) => ({
+  // Name order before the caps, not JSON key order: which groups/reasons survive the
+  // 32/8 cuts (and their wire order) must not depend on Nomad key spelling. Sorting the
+  // raw keys keeps the cut deterministic; descriptions are derived after.
+  const byKey = <T>(entries: [string, T][]): [string, T][] => entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const failures = placement && byKey(Object.entries(placement)).slice(0, 32).map(([group, metrics]) => ({
     group: description(group),
     exhausted: finite(metrics.NodesExhausted),
-    constraints: Object.entries(metrics.ConstraintFiltered ?? {}).slice(0, 8)
+    constraints: byKey(Object.entries(metrics.ConstraintFiltered ?? {})).slice(0, 8)
       .map(([reason, count]) => ({ reason: description(reason), count: finite(count) })),
-    resources: Object.entries(metrics.DimensionExhausted ?? {}).slice(0, 8)
+    resources: byKey(Object.entries(metrics.DimensionExhausted ?? {})).slice(0, 8)
       .map(([reason, count]) => ({ reason: description(reason), count: finite(count) })),
   }));
   return {
