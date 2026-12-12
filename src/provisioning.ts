@@ -134,7 +134,14 @@ export class Provisioning {
         if (copy.state !== "queued") continue;
         copy.state = "running";
         this.active++;
-        void Promise.resolve().then(() => defined(job.run)(index, this.controller.signal)).catch((e: unknown) => {
+        void Promise.resolve().then(() => {
+          // A settled job deleted its run: a queued copy of it must fail visibly
+          // (decrementing the lease below) instead of throwing on defined() and
+          // silently leaking the slot. The catch names it like every worker error.
+          const run = job.run;
+          if (!run) throw new Error("provisioning worker missing after job settled");
+          return run(index, this.controller.signal);
+        }).catch((e: unknown) => {
           // A thrown worker error is the copy's answer, but its cause must not vanish: surface
           // it in the per-copy message (redacted, bounded like every remote line) and log it
           // with the job/copy so the operator can pivot from the UI state to the cause.

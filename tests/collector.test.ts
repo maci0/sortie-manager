@@ -462,3 +462,43 @@ test("a throwing history observer is logged and isolated: spawn retry and down s
     c.stop();
   }
 });
+
+test("a stream whose exited promise rejects still runs the exit path: down, slot release, retry", async () => {
+  // `exited` rejection (a wait failure) used to escape the frame loop's await and
+  // skip the whole exit path: `this.proc` stayed set forever, so every restart
+  // no-opped on the live-proc guard and the pane hung on "opening…" with no retry.
+  const dir = join(import.meta.dir, "..", ".scratch", "collector-exited-reject");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const fake = join(dir, "fake-sortie");
+  writeFileSync(fake, "#!/bin/sh\nprintf '%s\\n' '@@info' '@@end'\nexit 3\n", { mode: 0o755 });
+  chmodSync(fake, 0o755);
+  const realSpawn = Bun.spawn;
+  Bun.spawn = ((...args: Parameters<typeof realSpawn>) => {
+    const proc = realSpawn(...args);
+    const exited = Promise.reject(new Error("exit-wait-boom"));
+    exited.catch(() => {});
+    Object.defineProperty(proc, "exited", { value: exited });
+    return proc;
+  }) as typeof Bun.spawn;
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  const sent: string[] = [];
+  let released = 0;
+  const c = new Collector({ port: 0, sortie: fake, intervalS: 1, profilesDir: "" }, "20261211-122115", () => { released++; });
+  c.subs.add({ send: (s: string) => sent.push(s) });
+  try {
+    c.start();
+    const deadline = Date.now() + 5_000;
+    while (!sent.some((s) => s.includes('"t":"down"')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(sent.some((s) => s.includes('"t":"down"'))).toBe(true);
+    expect((c as unknown as { proc: unknown }).proc).toBeNull();
+    expect(seen.some((l) => l.includes("telemetry stream exited promise rejected") && l.includes("exit-wait-boom"))).toBe(true);
+    c.stop();
+    expect(released).toBe(1);
+  } finally {
+    restoreStderr();
+    Bun.spawn = realSpawn;
+    c.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

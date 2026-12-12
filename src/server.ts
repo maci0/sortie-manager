@@ -1741,7 +1741,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           })();
           void (async () => {
             // Only the last line is reported; cap stderr so a streaming VNC error cannot buffer without bound.
-            const code = await vnc.exited;
+            // `exited` can reject (a wait failure; see collectOutput in spawn.ts): settle
+            // with the runtime's exit code (-1) so the cleanup below still runs —
+            // without it the streaming slot and live gauge leak for the socket's life
+            // and the peer never learns the stream ended.
+            let code = vnc.exitCode ?? -1;
+            try {
+              code = await vnc.exited;
+            } catch (e) {
+              logLine("error", "desktop exited promise rejected", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
+            }
             // The child is gone, but a grandchild (the sessions cat) can hold the
             // stdout pipe: cancel the reader here too, not only in the socket close,
             // or it stays pending (stream + lock) for the grandchild life.
@@ -1851,7 +1860,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         streamProcs.add(d);
         reg.streamStart();
         const provisionTimer = d.provisionSlot && setTimeout(() => { if (proc.exitCode === null) killGroup(proc); }, PROVISION_RUNTIME_MS);
-        void proc.exited.then((code) => {
+        // `exited` can reject (a wait failure; see collectOutput in spawn.ts): settle
+        // it with the runtime's exit code (-1) so the slot, provision slot and socket
+        // cleanup below still run instead of leaking for the tab's life.
+        const settledExited = proc.exited.then((code) => code, (e: unknown) => {
+          logLine("error", "terminal exited promise rejected", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
+          return proc.exitCode ?? -1;
+        });
+        void settledExited.then((code) => {
           clearTimeout(provisionTimer);
           d.provisionSlot?.();
           if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }

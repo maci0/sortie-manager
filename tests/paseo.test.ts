@@ -53,6 +53,7 @@ fs.appendFileSync(import.meta.dir + "/calls", "x");
 const [local, remote] = spec.split(":");
 Bun.serve({ hostname: "127.0.0.1", port: Number(local), fetch: () => new Response("forward") });
 process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
+await new Promise(() => {});
 `, { mode: 0o700 });
   const tunnels = new PaseoTunnels(sortie);
   try {
@@ -63,6 +64,54 @@ process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on
     expect(readFileSync(join(dir, "calls"), "utf8")).toBe("x");
   } finally {
     tunnels.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a Paseo forward whose exited promise rejects is stopped and logged", async () => {
+  // A real subprocess's `exited` settles with its code, so the rejection arm is
+  // pinned by racing that promise with a rejection through the module's own
+  // spawn call: the forward must still stop (never linger ready) and the cause
+  // must reach the log instead of vanishing as an unhandled rejection.
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-exit-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/usr/bin/env bun
+const [cmd, id, spec] = process.argv.slice(2);
+if (cmd !== "port") process.exit(2);
+const [local, remote] = spec.split(":");
+process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
+await new Promise(() => {});
+`, { mode: 0o700 });
+  const realSpawn = Bun.spawn;
+  const seen: string[] = [];
+  const origWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = ((chunk: unknown) => { seen.push(String(chunk)); return true; }) as typeof process.stderr.write;
+  try {
+    Bun.spawn = ((...args: Parameters<typeof realSpawn>) => {
+      const proc = realSpawn(...args);
+      // The fake forward hangs until killed, so the real `exited` stays pending
+      // during the ready handshake; the rejection races it once the line is out,
+      // which is what stops the ready tunnel.
+      const exited = Promise.race([proc.exited, new Promise<never>((_, reject) => setTimeout(() => reject(new Error("exit-wait-boom")), 400))]);
+      exited.catch(() => {});
+      Object.defineProperty(proc, "exited", { value: exited });
+      return proc;
+    }) as typeof Bun.spawn;
+    const tunnels = new PaseoTunnels(sortie);
+    try {
+      expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
+      const deadline = Date.now() + 5_000;
+      while (tunnels.port(id) !== null && Date.now() < deadline) await Bun.sleep(10);
+      expect(tunnels.port(id)).toBeNull();
+      const deadline2 = Date.now() + 5_000;
+      while (!seen.some((l) => l.includes("paseo tunnel exited promise rejected")) && Date.now() < deadline2) await Bun.sleep(10);
+      expect(seen.some((l) => l.includes("paseo tunnel exited promise rejected") && l.includes("exit-wait-boom"))).toBe(true);
+    } finally {
+      tunnels.stopAll();
+    }
+  } finally {
+    process.stderr.write = origWrite;
+    Bun.spawn = realSpawn;
     rmSync(dir, { recursive: true, force: true });
   }
 });

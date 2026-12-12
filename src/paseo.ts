@@ -104,7 +104,12 @@ export class PaseoTunnels {
           stdin: "ignore", stdout: "ignore", stderr: "pipe", ...GROUP_SPAWN, env: childEnv(process.env),
         });
         tunnel.proc = proc;
+        // A rejected `exited` (a wait failure) must still stop the tunnel: the
+        // rejection arm stops it, so a dead forward cannot linger as ready.
         void proc.exited.then(() => {
+          if (this.tunnels.get(id) === tunnel) this.stop(id);
+        }, (e: unknown) => {
+          logLine("warn", "paseo tunnel exited promise rejected", { ...ridField(), id, ...errFields(e) });
           if (this.tunnels.get(id) === tunnel) this.stop(id);
         });
 

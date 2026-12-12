@@ -22,7 +22,10 @@ export class LocalLaunchBudget {
     const previous = this.tail;
     const { promise, resolve } = Promise.withResolvers<void>();
     this.tail = promise;
-    await previous;
+    // Name a bearer whose tail rejected so the stall pivots on the first failure.
+    await previous.catch((e: unknown) => {
+      logLine("warn", "launch budget predecessor failed", { ...ridField(), ...errFields(e) });
+    });
     try {
       // A launch that settles while info is running may be absent from its snapshot.
       const reserved = this.reserved;

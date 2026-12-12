@@ -270,7 +270,16 @@ export class Collector {
         // A stream torn down by stop() (or superseded) is expected; the exited path below decides whether to retry.
         if (this.proc === proc) logLine("error", "telemetry stream read failed", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
       }
-      const code = await proc.exited;
+      // `exited` can reject (a wait failure; see collectOutput in spawn.ts): settle
+      // it with the exit code the runtime left (-1) so the wedge below cannot skip
+      // the exit path — a rejection there left `this.proc` set forever, barring every
+      // restart, and never sent `down` or scheduled the retry.
+      let code = proc.exitCode ?? -1;
+      try {
+        code = await proc.exited;
+      } catch (e) {
+        if (this.proc === proc) logLine("error", "telemetry stream exited promise rejected", { ...ridField(), id: this.id, ...errFields(e) }, undefined, wallClock(this.cfg));
+      }
       // The child is gone but a grandchild can hold its stderr pipe: cancel
       // this stream's reader (a successor keeps its own `stderrStop`).
       if (this.proc === proc) { this.stderrStop?.(); this.stderrStop = null; }
