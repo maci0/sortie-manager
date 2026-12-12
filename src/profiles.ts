@@ -1,5 +1,5 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
-import { mkdir, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
+import { mkdir, open, readdir, rm, stat, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
@@ -11,6 +11,9 @@ export const PROFILE_NAME: RegExp = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 const MAX_SCRIPT_BYTES = 256 * 1024;
 const EXT = ".sh";
+/** Deleted profiles move here (inside `dir`) instead of vanishing, for manual recovery; see `docs/recovery.md`. */
+const TRASH_DIR = ".trash";
+const TRASH_KEEP = 32;
 
 export class ProfileError extends Error {}
 
@@ -109,6 +112,19 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
   return found.filter((p): p is CustomProfile => p !== null);
 }
 
+/** fsync a directory so a rename inside it survives power loss; filesystems that refuse directory fsync (some network mounts) keep the rename but lose only that guarantee. */
+async function fsyncDir(dir: string): Promise<void> {
+  const handle = await open(dir, "r").catch(() => undefined);
+  if (!handle) return;
+  try {
+    await handle.sync();
+  } catch {
+    // Directory fsync unsupported here: the file itself was already synced.
+  } finally {
+    await handle.close().catch(() => {});
+  }
+}
+
 /** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. */
 export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string): Promise<CustomProfile> {
   const path = pathOf(dir, name);
@@ -128,7 +144,8 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // reject a script whose stored bytes fit, because every CRLF pair shrinks by one byte.
   if (Buffer.byteLength(lf) > MAX_SCRIPT_BYTES) throw new ProfileError(`script is larger than ${MAX_SCRIPT_BYTES} bytes`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
-  // Write then rename, so a crash never leaves a half-written script for the next launch.
+  // Write then rename + fsync(file, dir), so a crash never leaves a half-written or
+  // zero-length script for the next launch, and the rename itself survives power loss.
   // Unique per call, not per process: concurrent saves of one name must not share a tmp path (and rename away) one tmp file.
   // `mintTmp` is the injectable uniqueness seam: a test or simulation passes a
   // deterministic source so a replay leaves no pid/UUID in the tmp path an error
@@ -136,8 +153,15 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // name is transient) so concurrent processes still cannot collide.
   const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${crypto.randomUUID()}`}`;
   try {
-    await writeFile(tmp, lf, { mode: 0o700 });
+    const handle = await open(tmp, "w", 0o700);
+    try {
+      await handle.writeFile(lf);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(tmp, path);
+    await fsyncDir(dir);
   } catch (e) {
     await rm(tmp, { force: true }).catch(() => {});
     throw e;
@@ -145,13 +169,13 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   return { name, path, script: lf };
 }
 
-/** Deletes profile `name` from `dir` if it exists; a missing profile is not an error. Serialized per profile path against a concurrent save. */
-export async function deleteProfile(dir: string, name: string): Promise<void> {
+/** Deletes profile `name` from `dir` if it exists; a missing profile is not an error. Serialized per profile path against a concurrent save. The file moves to `<dir>/.trash/<name>.<timestamp>.sh` (newest `TRASH_KEEP` kept per name) instead of being unlinked, so an accidental or malicious delete is recoverable by renaming it back; the trash never lists as a profile. */
+export async function deleteProfile(dir: string, name: string, now: () => number = () => Date.now()): Promise<void> {
   const path = pathOf(dir, name);
-  return serialize(path, () => deleteProfileLocked(dir, name));
+  return serialize(path, () => deleteProfileLocked(dir, name, now));
 }
 
-async function deleteProfileLocked(dir: string, name: string): Promise<void> {
+async function deleteProfileLocked(dir: string, name: string, now: () => number): Promise<void> {
   const path = pathOf(dir, name);
   // A non-file squatting on the profile path (a directory named `demo.sh` in a profiles dir
   // the operator or another tool populated) is not a profile this call may remove: report it
@@ -165,6 +189,28 @@ async function deleteProfileLocked(dir: string, name: string): Promise<void> {
     if (errnoCode(e) === "ENOENT") return;
     throw e;
   }
-  // ENOENT is the same end state as deleted; anything else is a failure the caller must see.
-  await rm(path, { force: true });
+  // Soft-delete to the trash, never an unlink: a mistaken DELETE (or a fat-fingered
+  // one) stays recoverable until the operator removes `.trash`. The destination is
+  // unique per call and falls back to a hard remove only if the move itself fails.
+  const trash = join(dir, TRASH_DIR);
+  const stamp = now().toString(36);
+  const dest = join(trash, `${name}.${stamp}${EXT}`);
+  try {
+    await mkdir(trash, { recursive: true, mode: 0o700 });
+    await rename(path, dest);
+  } catch {
+    await rm(path, { force: true });
+    return;
+  }
+  await fsyncDir(dir);
+  await fsyncDir(trash);
+  await pruneTrash(trash, name).catch(() => {});
+}
+
+/** Keep only the newest `TRASH_KEEP` trashed copies of one profile; best-effort (a prune failure must not fail the delete that already moved the file). */
+async function pruneTrash(trash: string, name: string): Promise<void> {
+  const names = (await readdir(trash)).filter((f) => f.startsWith(`${name}.`) && f.endsWith(EXT)).sort();
+  for (const f of names.slice(0, Math.max(0, names.length - TRASH_KEEP))) {
+    await rm(join(trash, f), { force: true });
+  }
 }

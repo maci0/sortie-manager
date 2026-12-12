@@ -4,6 +4,8 @@ Select machines in the fleet and choose **Pull work**, **Check updates**, **Upda
 
 **Retry failed targets** retries only eligible failures from the last bulk action. Successful and skipped targets are excluded. To run a skipped target, select it for a new action. Release and update retries require fresh confirmation. Bulk release retains normal release checks and reuses the idempotency key across retries. Inspect the fleet after losing a release response, especially after a manager restart.
 
+Deleting a custom profile moves it to `.trash/` in the profiles directory (newest 32 copies per name) instead of erasing it, so a mistaken delete is a rename back. Backup and restore for profiles, metric history and config: [recovery](recovery.md).
+
 ## Paseo
 
 Select a running machine with the built-in **paseo** profile. The profile card shows the live release version when the manager can inspect the daemon through SSH. It reads the executable path and the daemon's loopback listen setting from the native Linux profile process. Container launches and older profiles without that process layout may show an unavailable version.

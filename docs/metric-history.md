@@ -1,6 +1,6 @@
 # Persistent metric history
 
-Set `SORTIE_MANAGER_HISTORY` to a SQLite file in a private directory you control. The directory must already exist. The manager creates the file with mode `0600` and accepts an existing regular file only when it is private and owned by the manager's user. Keep the whole directory private because SQLite can create a rollback journal beside the database.
+Set `SORTIE_MANAGER_HISTORY` to a SQLite file in a private directory you control. The directory must already exist. The manager creates the file with mode `0600` and accepts an existing regular file only when it is private and owned by the manager's user. Keep the whole directory private because SQLite creates WAL sidecars beside the database.
 
 ```sh
 mkdir -p -m 700 "$HOME/.local/state/sortie-manager"
@@ -9,7 +9,7 @@ SORTIE_MANAGER_HISTORY="$HOME/.local/state/sortie-manager/metrics.sqlite" make r
 
 History defaults to off. When enabled, it records sessions while their live stats streams run. To record with the browser closed, list up to 16 comma-separated session IDs in `SORTIE_MANAGER_HISTORY_WATCH`. Collectors share SSH streams with browser subscribers and retry unavailable configured sessions. Remove retired IDs before restarting the manager. Explicit release stops that session’s collection in the running manager.
 
-The database saves one reading per session per 15-second slot. A fresh CPU reading can replace an initial gauge-only point in the same slot. Reads and recording trigger hourly cleanup of points and recorded alerts older than seven days. SQLite can reuse freed pages. The database is limited to 65,536 pages and records storage failures in the local manager log. A write failure leaves live telemetry available.
+The database saves one reading per session per 15-second slot. A fresh CPU reading can replace an initial gauge-only point in the same slot. Reads and recording trigger hourly cleanup of points and recorded alerts older than seven days. SQLite can reuse freed pages. The database is limited to 65,536 pages and records storage failures in the local manager log. A write failure leaves live telemetry available. It runs in WAL mode with `synchronous = FULL` (`src/history.ts`), so a committed sample survives a crash, not only a clean shutdown: never back up the `.db` file alone while the manager runs (its `-wal` sidecar holds recent commits). Take a consistent snapshot with `MetricHistory.backup()`, or stop the manager and copy the checkpointed `.db`. Restore procedure, retention bounds and RPO: [recovery](recovery.md).
 
 ## Compare machines and workloads
 

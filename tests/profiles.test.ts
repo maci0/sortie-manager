@@ -75,10 +75,35 @@ test("saveProfile normalizes CRLF to LF, and deleteProfile is idempotent", async
   const saved = await saveProfile(d, "demo", "#!/bin/sh\r\necho hi\r\n");
   expect(saved.script).toBe("#!/bin/sh\necho hi\n");
   expect(readFileSync(join(d, "demo.sh"), "utf8")).toBe("#!/bin/sh\necho hi\n");
-  await deleteProfile(d, "demo");
-  expect(readdirSync(d)).toEqual([]);
+  await deleteProfile(d, "demo", () => 1700000000000);
+  // Soft-delete: the script survives in `.trash` for manual restore, never listing as a profile.
+  expect(readdirSync(d)).toEqual([".trash"]);
+  const trashed = readdirSync(join(d, ".trash"));
+  expect(trashed).toHaveLength(1);
+  expect(trashed[0]).toStartWith("demo.");
+  expect(readFileSync(join(d, ".trash", defined(trashed[0])), "utf8")).toBe("#!/bin/sh\necho hi\n");
+  expect(await listProfiles(d)).toEqual([]);
   await deleteProfile(d, "demo"); // already gone: same end state, no throw
   await expect(deleteProfile(d, "../evil")).rejects.toThrow(ProfileError);
+});
+
+test("deleteProfile trash keeps only the newest copies and a rename restores the profile", async () => {
+  const d = dir();
+  let clock = 1700000000000;
+  const now = () => clock;
+  for (let i = 0; i < 40; i++) {
+    await saveProfile(d, "demo", `#!/bin/sh\necho v${i}\n`);
+    clock += 1000;
+    await deleteProfile(d, "demo", now);
+  }
+  const trashed = readdirSync(join(d, ".trash")).sort();
+  expect(trashed.length).toBeLessThanOrEqual(32);
+  expect(trashed.length).toBeGreaterThan(0);
+  // Restore path documented in docs/recovery.md: rename the newest trashed copy back.
+  const newest = defined(trashed[trashed.length - 1]);
+  const { renameSync } = await import("node:fs");
+  renameSync(join(d, ".trash", newest), join(d, "demo.sh"));
+  expect((await listProfiles(d)).map((p) => p.script)).toEqual(["#!/bin/sh\necho v39\n"]);
 });
 
 test("deleteProfile refuses a directory squatting on the profile path", async () => {

@@ -78,7 +78,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 | `SORTIE_MANAGER_PROFILES_DIR` | `$XDG_CONFIG_HOME/sortie-manager/profiles` | your launch scripts (existing non-directory stops startup) |
 | `SORTIE_MANAGER_NOMAD` | disabled | absolute path to a private [Nomad job catalog](docs/nomad.md) |
 | `SORTIE_MANAGER_OTLP_TOKEN` | disabled | 43–128 base64url characters for [trace ingestion](docs/agents.md) |
-| `SORTIE_MANAGER_HISTORY` | disabled | absolute path to a private [SQLite history file](docs/metric-history.md) |
+| `SORTIE_MANAGER_HISTORY` | disabled | absolute path to a private [SQLite history file](docs/metric-history.md); snapshot/restore in [recovery](docs/recovery.md) |
 | `SORTIE_MANAGER_HISTORY_WATCH` | empty | comma-separated session IDs for background history collection, up to 16 |
 | `SORTIE_MANAGER_ALERT_ROUTES` | `history` with history enabled | comma-separated `history` and `log` destinations |
 | `XDG_CONFIG_HOME` | `$HOME/.config` | only relocates the default profiles dir above |
@@ -87,7 +87,7 @@ Open the printed link. The token changes each start and is a bearer credential f
 
 The `ready` log reports effective port, sortie, interval and profiles dir, never the session token. `SIGTERM`/`SIGINT` log `shutdown signal` and stop telemetry collectors, Paseo forwards and the listener without orphaning process groups. A second signal forces exit. The stall watchdog allows two `SORTIE_MANAGER_INTERVAL` intervals plus 30 s, at least 60 s, so even a 60 s interval cannot trip it alone.
 
-Precedence: the real environment wins, but Bun auto-loads `.env` files (`.env`, `.env.production`, …) from the working directory into `process.env` before the server starts, and `.env` is git-ignored here. A `.env` left beside the checkout therefore sets these variables silently. Check for one when the port, sortie or profiles dir is not what you exported. Copy the commented template in `config.example` into your shell or a `.env` beside the checkout for the defaults. Protect `SORTIE_MANAGER_OTLP_TOKEN` as an ingest secret. The separate browser session token is minted per start.
+Precedence: the real environment wins, but Bun auto-loads `.env` files (`.env`, `.env.production`, …) from the working directory into `process.env` before the server starts, and `.env` is git-ignored here. A `.env` left beside the checkout therefore sets these variables silently. Check for one when the port, sortie or profiles dir is not what you exported. Copy the commented template in `config.example` into your shell or a `.env` beside the checkout for the defaults. Protect `SORTIE_MANAGER_OTLP_TOKEN` as an ingest secret. The separate browser session token is minted per start. Custom profile scripts and the history database live only on this host; back them up off-host and restore per [recovery](docs/recovery.md).
 
 ## Status
 

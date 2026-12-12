@@ -62,6 +62,27 @@ test("history persists downsampled host and workload data across restarts and ex
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("history backup() snapshots a restorable copy and refuses to clobber", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-backup-"));
+  const file = join(dir, "metrics.db");
+  const cfg = defined(historyConfig(file, undefined, undefined));
+  const store = new MetricHistory(cfg, () => {});
+  try {
+    store.sample(a, t, metrics());
+    const copy = join(dir, "metrics-backup.db");
+    store.backup(copy);
+    expect(statSync(copy).mode & 0o777).toBe(0o600);
+    expect(() => store.backup(copy)).toThrow(); // wx: never clobber an existing snapshot
+    expect(() => store.backup("relative.db")).toThrow(/absolute/);
+    // Restore proof: the snapshot alone opens and answers, with no -wal beside it.
+    const restored = new MetricHistory({ ...cfg, file: copy }, () => {});
+    try {
+      const points = restored.read(query(), t + 40_000).points;
+      expect(points.map(({ id, value }) => [id, value])).toEqual([[a, 40]]);
+    } finally { restored.close(); }
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("alert destinations receive deduplicated incidents and recover on fresh samples", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-alerts-"));
   const logged: HistoryResult["events"][number]["kind"][] = [];

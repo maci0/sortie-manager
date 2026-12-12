@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { Database } from "bun:sqlite";
-import { constants, closeSync, fstatSync, openSync } from "node:fs";
+import { constants, closeSync, fstatSync, openSync, writeFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
@@ -50,6 +50,8 @@ function privateDatabase(path: string): Database {
         PRAGMA busy_timeout = 100;
         PRAGMA max_page_count = 65536;
         PRAGMA foreign_keys = ON;
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = FULL;
         CREATE TABLE IF NOT EXISTS history_host (
           session TEXT NOT NULL, at INTEGER NOT NULL, cpu REAL, memory REAL,
           disk_read REAL, disk_write REAL, net_rx REAL, net_tx REAL, gpu REAL, gpu_mem REAL, gpu_temp REAL,
@@ -126,6 +128,12 @@ export class MetricHistory {
   }
 
   close(): void { this.db.close(); }
+
+  /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB/WAL pair is not. See `docs/recovery.md`. */
+  backup(dest: string): void {
+    if (!isAbsolute(dest) || dest.includes("\0")) throw new Error("history backup destination must be an absolute path");
+    writeFileSync(dest, this.db.serialize(), { mode: 0o600, flag: "wx" });
+  }
 
   private incident(session: string, now: number): Incident {
     let state = this.incidents.get(session);
