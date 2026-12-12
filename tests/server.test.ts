@@ -1751,3 +1751,9 @@ test("a compressor fault serves identity and the compression catch logs route an
     globalThis.CompressionStream = orig;
   }
 });
+
+test("login page compression failure logs route and cause before serving identity", () => {
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).toContain('logLine("warn", "login page compression failed, serving identity"');
+  expect(server).toContain('route: "/login", ...errFields(e)');
+});

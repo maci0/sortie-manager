@@ -107,14 +107,19 @@ async function variant(cache: AssetCache, key: string, bytes: Uint8Array, level:
     if (enc === "br") {
       try {
         made = await brotliCompress(bytes, key);
-      } catch {
-        return undefined; // No brotli here: another accepted encoding or identity still covers the client.
+      } catch (e) {
+        // No brotli here: another accepted encoding or identity still covers the client,
+        // but the codec fault must name itself instead of vanishing into identity.
+        logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) });
+        return undefined;
       }
     } else {
       try {
         made = compress(bytes, enc, level);
-      } catch {
-        return undefined; // Unsupported here: identity is still correct.
+      } catch (e) {
+        // Unsupported here: identity is still correct, with the cause on record.
+        logLine("warn", "asset compression failed, falling back", { key, encoding: enc, ...errFields(e) });
+        return undefined;
       }
     }
     entry.byEncoding.set(enc, made);
@@ -204,8 +209,11 @@ export async function negotiateJson(req: Request, bytes: Uint8Array): Promise<{ 
       }
       const made = compress(bytes, enc, 3);
       if (made.byteLength > 0 && made.byteLength < bytes.byteLength) return { body: made, encoding: enc };
-    } catch {
+    } catch (e) {
       // Unsupported here: the next accepted encoding (or identity) still covers the client.
+      // A wedged codec therefore degrades every reply on this route, so name it
+      // once per failure instead of letting identity read as a healthy codec.
+      logLine("warn", "response compression failed, falling back", { encoding: enc, ...errFields(e) });
     }
   }
   return { body: bytes, encoding: null };

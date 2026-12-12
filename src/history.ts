@@ -3,6 +3,7 @@ import { Database, type Statement } from "bun:sqlite";
 import { constants, closeSync, fsyncSync, fstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { errnoCode } from "./errno.ts";
+import { errFields, logLine } from "./log.ts";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
 import { replaceLoneSurrogates, truncateUtf8 } from "./text.ts";
@@ -192,7 +193,7 @@ export class MetricHistory {
 
   close(): void { this.db.close(); }
 
-  /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB/WAL pair is not. The snapshot is verified (`quick_check` on the written bytes) and fsynced — file and parent directory — before returning, so a power loss after a successful backup cannot leave a torn, zero-length, or directory-lost copy. A write that fails partway unlinks its partial destination: a torn file left behind would read as a valid snapshot to `ls`/age checks and only fail at restore. See `docs/recovery.md`. */
+  /** Consistent snapshot of the whole database at `dest` (mode `0600`, must not exist), safe to copy off-host while the manager runs; a plain file copy of the live DB/WAL pair is not. The snapshot is verified (`quick_check` on the written bytes) and fsynced — file always, parent directory where the filesystem allows it (a refusal logs a warn and the name's durability is the only thing lost, like `fsyncDir` in profiles.ts) — before returning, so a power loss after a successful backup cannot leave a torn or zero-length copy. A write that fails partway unlinks its partial destination: a torn file left behind would read as a valid snapshot to `ls`/age checks and only fail at restore. See `docs/recovery.md`. */
   backup(dest: string): void {
     if (!isAbsolute(dest) || dest.includes("\0")) throw new Error("history backup destination must be an absolute path");
     const bytes = this.db.serialize();
@@ -222,7 +223,12 @@ export class MetricHistory {
       try {
         const dfd = openSync(dirname(dest), constants.O_RDONLY);
         try { fsyncSync(dfd); } finally { closeSync(dfd); }
-      } catch { /* directory fsync unsupported: the file fsync above stands */ }
+      } catch (e) {
+        // Directory fsync unsupported (or failed): the file fsync above stands,
+        // like profiles.ts fsyncDir. Name it: a silently skipped directory fsync
+        // reads as a durable snapshot across power loss when the name may not be.
+        logLine("warn", "history backup directory fsync failed; file fsync stands", { dest, ...errFields(e) });
+      }
     } catch (e) {
       if (fd >= 0) { try { closeSync(fd); } catch { /* keep the original failure */ } }
       try { unlinkSync(dest); } catch { /* partial file may already be gone */ }

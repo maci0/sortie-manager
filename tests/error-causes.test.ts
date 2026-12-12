@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
@@ -64,4 +64,8 @@ test("history backup failure leaves no destination and success refuses to clobbe
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("history backup directory-fsync failure logs instead of reading as durable", () => {
+  expect(readFileSync("src/history.ts", "utf8")).toContain('logLine("warn", "history backup directory fsync failed; file fsync stands"');
 });

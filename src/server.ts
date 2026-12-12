@@ -746,7 +746,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       headers.set("vary", "Accept-Encoding");
       headers.set("content-length", String(body.byteLength));
       return new Response(body as BodyInit, { headers });
-    } catch {
+    } catch (e) {
+      // Identity is the correct fallback, but a wedged codec serving every
+      // sign-in uncompressed must leave a trace like the /api arm does.
+      logLine("warn", "login page compression failed, serving identity", { route: "/login", ...errFields(e) }, undefined, ts);
       return new Response(loginBytes as BodyInit, { headers });
     }
   }

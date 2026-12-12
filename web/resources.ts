@@ -73,6 +73,7 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}&summary=${recurring ? "watch" : "1"}`);
     let sample: Snapshot = empty;
     let count = 0;
+    let malformed = 0;
     let opened = false;
     const finish = () => {
       clearTimeout(timer);
@@ -110,8 +111,11 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
         if (typeof used === "number" && typeof total === "number" && Number.isFinite(used) && Number.isFinite(total) && total > 0 && used >= 0 && used <= total) sample.vram = 100 * used / total;
         if (typeof m?.gpuTemperatureC === "number" && Number.isFinite(m.gpuTemperatureC)) sample.temperature = m.gpuTemperatureC;
         if (++count >= 2 || (sample.cpu !== null && sample.read !== null && sample.write !== null && sample.receive !== null && sample.send !== null)) finish();
-      } catch {
-        // Ignore malformed frames until the bounded sample window closes.
+      } catch (e) {
+        // Ignore malformed frames until the bounded sample window closes, but
+        // count them: a stream sending only garbage otherwise reads as a
+        // machine whose telemetry is merely missing (n/a, no warning).
+        if (++malformed === 1) console.warn(`sortie-manager: malformed stats frame for ${id}`, e);
       }
     });
   });

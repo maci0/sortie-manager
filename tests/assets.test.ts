@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { assetResponse, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "../src/assets.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 // Goal: pin content negotiation and revalidation that server.test.ts can only
 // sample (gzip on the document, ETag on a chunk). The bugs that matter here
@@ -329,4 +330,27 @@ test("hidden-tab telemetry defers the redraw, not the samples or notices", async
   expect(src).toContain("if (document.hidden) {");
   expect(src).toContain("pendingSample = m;");
   expect(src).toContain("if (pendingSample) {");
+});
+
+// A codec that throws (here a missing CompressionStream constructor, so the
+// writer catch in brotliCompress never runs) fell back to identity with no
+// operator trace: every reply degraded silently. Both the asset variant and
+// negotiateJson must log encoding and cause before falling back.
+test("a throwing codec logs before the identity fallback, assets and JSON alike", async () => {
+  const orig = globalThis.CompressionStream;
+  globalThis.CompressionStream = class { constructor() { throw new Error("codec wedged"); } } as never;
+  const { lines, restore } = captureStderr();
+  try {
+    const out = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "br" } }), big);
+    expect(out.encoding).toBeNull();
+    const res = await assetResponse(new Map(), new Request("http://x/", { headers: { "accept-encoding": "br" } }), big, CT, CC, 9, "codec-wedged-key");
+    expect(res.headers.get("content-encoding")).toBeNull();
+    await res.arrayBuffer();
+  } finally {
+    restore();
+    globalThis.CompressionStream = orig;
+  }
+  const objs = lines.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  expect(objs.find((o) => o.msg === "response compression failed, falling back")).toMatchObject({ level: "warn", encoding: "br", error: "codec wedged" });
+  expect(objs.find((o) => o.msg === "asset compression failed, falling back")).toMatchObject({ level: "warn", key: "codec-wedged-key", encoding: "br", error: "codec wedged" });
 });
