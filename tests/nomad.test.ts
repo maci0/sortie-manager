@@ -172,6 +172,25 @@ function tlsFixture(dir: string) {
   }
 }
 
+test("an inline token no header can carry is refused at load, not at the first fetch", () => {
+  // A lone surrogate (JSON "\ud800") and control characters passed the old non-empty
+  // check, then every Nomad fetch threw TypeError from the Headers constructor with
+  // the catalog already accepted. A torn token file (invalid UTF-8) fails on its
+  // bytes, not through U+FFFD replacements.
+  for (const token of ["\ud800token", "abc\ndef", "abc\u007fdef"]) {
+    const dir = mkdtempSync(join(tmpdir(), "sm-nomad-"));
+    const catalog = join(dir, "nomad.json");
+    writeFileSync(catalog, JSON.stringify({ port: 4646, token, jobs: [{ ID: "job-1" }] }), { mode: 0o600 });
+    expect(() => readNomad(catalog)).toThrow();
+  }
+  const dir = mkdtempSync(join(tmpdir(), "sm-nomad-"));
+  const tokenFile = join(dir, "acl");
+  const catalog = join(dir, "nomad.json");
+  writeFileSync(tokenFile, Buffer.concat([Buffer.from("550e8400-e29b-41d4-a716-", "utf8"), Buffer.from([0xe9])]), { mode: 0o600 });
+  writeFileSync(catalog, JSON.stringify({ port: 4646, managed: true, tlsDir: dir, tokenFile, jobs: [{ ID: "job-1" }] }), { mode: 0o600 });
+  expect(() => readNomad(catalog)).toThrow();
+});
+
 test("secure managed catalog requires private local credentials and verifies mutual TLS without following redirects", async () => {
   const dir = mkdtempSync(join(tmpdir(), "nomad-mtls-"));
   const tokenFile = join(dir, "acl");

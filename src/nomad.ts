@@ -6,7 +6,7 @@ import { createSecureContext } from "node:tls";
 import { bounded } from "./concurrency.ts";
 import { redact } from "./redact.ts";
 import { SESSION_ID } from "./session.ts";
-import { truncateUtf8 } from "./text.ts";
+import { hasLoneSurrogate, truncateUtf8 } from "./text.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 
@@ -71,7 +71,11 @@ export function readNomad(path: string): Nomad {
   if (!Number.isInteger(cfg.port) || cfg.port < 1 || cfg.port > 65535 ||
       (cfg.managed !== undefined && typeof cfg.managed !== "boolean") ||
       (cfg.managed && (cfg.port !== 4646 || cfg.token !== undefined)) ||
-      (cfg.token !== undefined && (typeof cfg.token !== "string" || cfg.token === "")) ||
+      // A header value, so it must be one a header can carry: no controls (a newline would
+      // throw TypeError at the first fetch, past startup) and no lone surrogate (JSON
+      // `"\ud800"` reaches here as an unpaired half no UTF-8 encoder accepts as-is).
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
+      (cfg.token !== undefined && (typeof cfg.token !== "string" || cfg.token === "" || /[\u0000-\u001f\u007f]/.test(cfg.token) || hasLoneSurrogate(cfg.token))) ||
       !Array.isArray(cfg.jobs) || !cfg.jobs.length || cfg.jobs.some(j =>
         typeof j.ID !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(j.ID) ||
         (j.Namespace !== undefined && j.Namespace !== "default") || (j.Region !== undefined && j.Region !== "global") || j.Stop) ||
@@ -93,7 +97,11 @@ export function readNomad(path: string): Nomad {
   result.tls = { ca, cert, key, rejectUnauthorized: true,
     checkServerIdentity: (_host, peer) => server.raw.equals(peer.raw) ? undefined : Error("unexpected managed Nomad server certificate") };
   if (tokenFile !== undefined) {
-    const token = localCredential(tokenFile, 128, true).toString("utf8").trim();
+    // Fatal UTF-8 like the catalog read above: a torn or latin-1 token file must
+    // fail the uuid check as unreadable bytes, not decode through U+FFFD
+    // replacements whose answer depends on where the damage fell. A leading BOM
+    // is stripped by the decoder (the WHATWG default), as `trim` did before.
+    const token = new TextDecoder("utf-8", { fatal: true }).decode(localCredential(tokenFile, 128, true)).trim();
     if (!uuid.test(token)) throw Error();
     result.token = token;
   }

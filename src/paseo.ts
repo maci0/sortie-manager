@@ -121,7 +121,10 @@ export class PaseoTunnels {
           write: (chunk) => {
             if (tunnel.ready || this.tunnels.get(id) !== tunnel) return;
             const end = chunk.indexOf(10);
-            line += decoder.decode(chunk.subarray(0, end === -1 ? 256 : Math.min(end, 256)));
+            // Streamed like every other decoder here: a chunk cut inside a multi-byte
+            // character (or this 256-byte cut) must hold its bytes, not emit U+FFFD
+            // halves that no prefix match could ever reassemble.
+            line += decoder.decode(chunk.subarray(0, end === -1 ? 256 : Math.min(end, 256)), { stream: true });
             if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
               this.stop(id);
             } else if (end !== -1) {
