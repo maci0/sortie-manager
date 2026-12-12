@@ -139,7 +139,7 @@ moving to a current release. There is no backport promise.
   metrics label values and HELP text, doctor reports, launch-copy
   results and `fromSortie` success payloads (`src/redact.ts` `redact`/
   `redactDeep`, applied in `src/server.ts`, `src/copies.ts`,
-  `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`). Spawn-error tails to the page are bare (`cannot run sortie`, no configured path, no exception detail) on every spawn path (`sortieJSON`, `launchCopies`, `POST /api/launch`, terminal/launch sockets, `sshProbe` probe/gauntlet tails); the log keeps path and detail auth-free via `errFields`. Spawned children never inherit `SORTIE_MANAGER_*`:
+  `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`). Spawn-error tails to the page are bare (`cannot run sortie`, no configured path, no exception detail) on every spawn path (`sortieJSON`, `POST /api/launch`, terminal/launch sockets, `sshProbe` probe/gauntlet tails); the log keeps path and detail auth-free via `errFields`. Spawned children never inherit `SORTIE_MANAGER_*`:
   non-terminal spawns pass `childEnv` and terminals `sessionEnv` (folded
   spellings included, `src/childenv.ts`), so the OTLP ingest bearer cannot
   reach a `sortie` shim or a remote `/proc/<pid>/environ`.

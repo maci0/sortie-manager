@@ -9,12 +9,9 @@ import type { LogField } from "./logtypes.ts";
 import { ridField } from "./requestctx.ts";
 import { redactDeep } from "./redact.ts";
 import { sortieJSON, type SortieConfig, type SortieResult } from "./sortie.ts";
-import { bounded } from "./concurrency.ts";
 import { lastLines, tailChars } from "./text.ts";
 
 const MAX_COPIES = 20;
-/** Concurrent starts. Each copy occupies a local sortie process awaiting its backend. */
-const COPIES_PARALLEL = 4;
 
 /** Launch `count` as an integer from 1 to `MAX_COPIES` (20), or a `LaunchError` naming the range. */
 export function copyCount(v: unknown): number {
@@ -29,11 +26,6 @@ export function detachedArgv(argv: string[]): string[] {
 }
 
 /** `argv` is launchArgv's (command first); every copy gets `--detach` after the command, as `/ws/launch` does. A copy that throws is reported as its own failed result, never as the whole batch failing. Rid and registry come from the ALS request context (`enterRequest`), as for every other sortie call. */
-export function launchCopies(cfg: SortieConfig, argv: string[], cwd: string, count: number): Promise<SortieResult[]> {
-  copyCount(count); // the 1..MAX_COPIES rule owns every entry point, not only the HTTP route's copyCount
-  return bounded(count, COPIES_PARALLEL, (i) => launchCopy(cfg, argv, cwd, i));
-}
-
 export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string, i: number, opts?: { signal: AbortSignal; timeoutMs: number }): Promise<SortieResult> {
   const detached = detachedArgv(argv);
   const now = monoClock(cfg);

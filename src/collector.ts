@@ -32,8 +32,6 @@ const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
 export function stallMsFor(intervalS: number): number {
   return Math.max(60_000, 2 * intervalS * 1000 + 30_000);
 }
-/** Test seam only (see `CollectorConfig.stallMs`): production always uses stallMsFor(cfg.intervalS). */
-export const STALL_TEST_MS = 250;
 
 
 /** One stats subscriber: the sending half is all the collector needs, plus an

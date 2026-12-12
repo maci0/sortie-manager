@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { copyCount, detachedArgv, launchCopies } from "../src/copies.ts";
+import { copyCount, detachedArgv, launchCopy } from "../src/copies.ts";
+// The production fan-out is Provisioning (src/provisioning.ts, server.ts);
+// these tests drive launchCopy directly as that queue does.
+const launchCopies = async (cfg: Parameters<typeof launchCopy>[0], argv: string[], cwd: string, count: number) => bounded(count, 4, (i) => launchCopy(cfg, argv, cwd, i));
 import { bounded } from "../src/concurrency.ts";
 import { sortieJSON } from "../src/sortie.ts";
 import { enterRequest, runInRequest } from "../src/requestctx.ts";
@@ -54,13 +57,6 @@ test("copyCount takes only integers from 1 to 20", () => {
   expect(copyCount(20)).toBe(20);
   for (const bad of [0, 21, -1, 1.5, Number.NaN, "3", undefined, null]) {
     expect(() => copyCount(bad)).toThrow("count must be an integer from 1 to 20");
-  }
-});
-
-test("launchCopies enforces the copy-count rule itself, before any spawn", () => {
-  const cfg = { sortie: "sortie" };
-  for (const bad of [0, 21, -1, 1.5, Number.NaN]) {
-    expect(() => launchCopies(cfg, ["run", "shell"], ".", bad), String(bad)).toThrow("count must be an integer from 1 to 20");
   }
 });
 

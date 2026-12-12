@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Collector, STALL_TEST_MS, stallMsFor } from "../src/collector.ts";
+import { Collector, stallMsFor } from "../src/collector.ts";
 import { Registry } from "../src/registry.ts";
 import { componentsScript } from "../src/components.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
@@ -242,7 +242,7 @@ test("Collector kills a stream that stalls without samples and reports down", as
   // A fake sortie that accepts the channel, prints a banner, then hangs: the
   // stall watchdog must kill it (proc exits, `down` sent naming the stall)
   // instead of leaving the pane on "opening…" with the stream pinned for the
-  // subscriber's lifetime. cfg.stallMs is the test seam (STALL_TEST_MS).
+  // subscriber's lifetime. cfg.stallMs is the test seam (250 ms here).
   const dir = join(import.meta.dir, "..", ".scratch", "collector-stall");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
@@ -250,7 +250,7 @@ test("Collector kills a stream that stalls without samples and reports down", as
   writeFileSync(fake, "#!/bin/sh\necho banner-not-frames\nsleep 60\n", { mode: 0o755 });
   chmodSync(fake, 0o755);
   const sent: string[] = [];
-  const c = new Collector({ sortie: fake, intervalS: 1, stallMs: STALL_TEST_MS }, "20261211-122115");
+  const c = new Collector({ sortie: fake, intervalS: 1, stallMs: 250 }, "20261211-122115");
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();

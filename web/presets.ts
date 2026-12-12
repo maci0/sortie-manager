@@ -115,11 +115,6 @@ export function parseTrash(raw: string | null): Preset[] {
   return parsePresets(raw);
 }
 
-/** The newest trashed copy of `name`, or `undefined` when none survives. */
-export function trashedPreset(trash: Preset[], name: string): Preset | undefined {
-  return [...trash].reverse().find((p) => presetName(p.name) === presetName(name));
-}
-
 /** Merge an imported preset list into `all` by name (import wins on a name clash),
  * sorted by name. The import is validated with the same `parsePresets` gate as
  * stored data: any corrupt or wrong-shaped entry refuses the whole import
