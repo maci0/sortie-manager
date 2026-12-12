@@ -115,8 +115,8 @@ moving to a current release. There is no backport promise.
   parses negative ticks/RSS via `numField`, clamped or skipped
   downstream in `busiest` — display integrity only, threat-model T3
   residual; a row whose `started` is not a non-negative safe integer is
-  dropped, fractional/negative counts and over-full filesystems read as
-  missing, and per-process CPU is capped at 100% per reported core
+  dropped, fractional/negative counts, negative `df` sizes and used-past-size
+  rows (skipped whole) and torn `top` rows read as missing or are dropped, and per-process CPU is capped at 100% per reported core
   (`src/stats.ts`)), and
   per-call text/log work stops at its cap instead of scaling with input
   size (capped UTF-8 walks in `src/text.ts`, log-search folds at append in
@@ -130,7 +130,10 @@ moving to a current release. There is no backport promise.
   metrics label values and HELP text, doctor reports, launch-copy
   results and `fromSortie` success payloads (`src/redact.ts` `redact`/
   `redactDeep`, applied in `src/server.ts`, `src/copies.ts`,
-  `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`). Spawn-error tails to the page are bare (`cannot run sortie`, no configured path, no exception detail) on every spawn path (`sortieJSON`, `launchCopies`, `POST /api/launch`, terminal/launch sockets, `sshProbe` probe/gauntlet tails); the log keeps path and detail auth-free via `errFields`.
+  `src/sortie.ts`, `src/log.ts`, `src/metrics.ts`). Spawn-error tails to the page are bare (`cannot run sortie`, no configured path, no exception detail) on every spawn path (`sortieJSON`, `launchCopies`, `POST /api/launch`, terminal/launch sockets, `sshProbe` probe/gauntlet tails); the log keeps path and detail auth-free via `errFields`. Spawned children never inherit `SORTIE_MANAGER_*`:
+  non-terminal spawns pass `childEnv` and terminals `sessionEnv` (folded
+  spellings included, `src/config.ts`), so the OTLP ingest bearer cannot
+  reach a `sortie` shim or a remote `/proc/<pid>/environ`.
   Not redacted: telemetry top-process `comm` (`src/stats.ts`,
   15-char kernel name, low risk), and terminal output
   including git `show` — the deliberate exception (T9). Redaction is
