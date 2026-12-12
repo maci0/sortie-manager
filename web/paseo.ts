@@ -63,7 +63,7 @@ export function mountPaseo(
         }
         if (current()?.id === i.id && !paseoPending.has(i.id)) {
           connection(localPort);
-          setStatus("paseo-status", recovery ? `${errMessage(e)} (status refresh also failed: ${recovery})` : errMessage(e), "bad");
+          setStatus("paseo-status", recovery ? `Could not change the Paseo forward — ${errMessage(e)} (status check also failed: ${recovery}). Press ${localPort === null ? "Start Paseo forward" : "Stop Paseo forward"} to try again.` : `Could not change the Paseo forward — ${errMessage(e)}. Press ${localPort === null ? "Start Paseo forward" : "Stop Paseo forward"} to try again.`, "bad");
         }
       }
     }

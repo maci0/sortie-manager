@@ -91,7 +91,7 @@ export function mountNomad(
     try {
       if (action) {
         status.textContent = action === "run" ? `Submitting ${job} to Nomad…` : `Stopping ${job} in Nomad…`;
-        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { status.textContent = ""; return; }
+        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { status.textContent = action === "run" ? `Submit cancelled — nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled — the job keeps running. Press Stop job to stop ${job}.`; return; }
         const payload = JSON.stringify({ job, action });
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}:${action}`, payload) }, body: payload });
         status.textContent = `Accepted · ${r.evaluation ?? job}`;

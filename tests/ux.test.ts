@@ -356,6 +356,31 @@ test("preset delete and prune show in-flight state on the pressed button", () =>
   expect(app).toContain('pruneBtn.textContent = "Pruning…"');
 });
 
+test("cancelling a Nomad submit or stop, and a blocked History load, name what did not happen", () => {
+  expect(nomad).toContain("Submit cancelled — nothing sent. Press Submit job to submit");
+  expect(nomad).toContain("Stop cancelled — the job keeps running. Press Stop job to stop");
+  expect(nomad).not.toContain('{ status.textContent = ""; return; }');
+  expect(history).toContain("Select up to eight sessions");
+  const blocked = history.slice(history.indexOf("if (ids.length > 8)"), history.indexOf('status.textContent = "Reading history'));
+  expect(blocked).toContain("graph.hidden = true;");
+  expect(blocked).toContain("paint = undefined;");
+});
+
+test("remaining fleet-page failures name the action and the retry, not a bare cause", () => {
+  expect(app).toContain("Could not read gauntlet stats —");
+  expect(app).toContain("This refreshes automatically; if it persists, check the manager logs.");
+  expect(app).toContain("Could not launch —");
+  expect(app).toContain("Fix the problem above, then press Launch again.");
+  expect(app).toContain("Could not prune old sessions —");
+  expect(app).toContain("Press Prune old sessions to try again.");
+  expect(app).not.toContain("gauntlet stats unavailable:");
+  expect(app).not.toContain("Launch failed:");
+  expect(app).not.toContain("Prune old sessions failed:");
+  expect(paseoWeb).toContain("Could not change the Paseo forward —");
+  expect(artifacts).toContain("Preview truncated — download the file to see the rest.");
+  expect(artifacts).not.toContain('"Preview truncated."');
+});
+
 test("resources refresh shows sampling state and names failed samples", () => {
   // Refresh samples used to say nothing while scanning and nothing about a dead probe:
   // the button kept its label through a multi-second scan and a failed sample painted

@@ -1097,7 +1097,7 @@ async function refreshGauntlet() {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
     if (gen !== gauntletGen) return;
-    setStatus("totals-note", `gauntlet stats unavailable: ${errMessage(e)}`, "bad");
+    setStatus("totals-note", `Could not read gauntlet stats — ${errMessage(e)}. This refreshes automatically; if it persists, check the manager logs.`, "bad");
     return;
   }
   if (gen !== gauntletGen) return;
@@ -2022,7 +2022,7 @@ async function queueLaunch(spec: Record<string, unknown>, count: number) {
     void guard(openProvisioning(), "fleet-action-status");
   } catch (e) {
     if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch");
-    setStatus("fleet-action-status", `Launch failed: ${errMessage(e)}`, "bad");
+    setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Fix the problem above, then press Launch again.`, "bad");
   }
 }
 
@@ -2604,11 +2604,11 @@ async function boot() {
         clearSubmitKey(pruneSubmits, "prune");
         setStatus("fleet-action-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "No archived or cancelled sessions", "good");
       } catch (e) {
-        setStatus("fleet-action-status", `Prune old sessions failed: ${errMessage(e)}`, "bad");
+        setStatus("fleet-action-status", `Could not prune old sessions — ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
       }
     } catch (e) {
       console.error("sortie-manager: prune action failed", e);
-      setStatus("fleet-action-status", `Prune old sessions failed: ${errMessage(e)}`, "bad");
+      setStatus("fleet-action-status", `Could not prune old sessions — ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
     } finally {
       pruneBtn.disabled = false;
       pruneBtn.removeAttribute("aria-busy");

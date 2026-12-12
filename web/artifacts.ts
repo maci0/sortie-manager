@@ -65,7 +65,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
         const result: Preview = await res.json();
         if (closed.signal.aborted) return;
         preview.textContent = result.text || "(Empty preview)";
-        status.textContent = result.truncated ? "Preview truncated." : "";
+        status.textContent = result.truncated ? "Preview truncated — download the file to see the rest." : "";
       } else {
         const blob = await res.blob();
         if (closed.signal.aborted) return;

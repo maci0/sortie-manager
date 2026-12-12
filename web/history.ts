@@ -118,6 +118,12 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
     let ids = [...sessions.selectedOptions].map((item) => item.value);
     if (ids.length > 8) {
       status.textContent = `Select up to eight sessions — ${ids.length} are selected. Deselect the extra ${ids.length - 8}, then Refresh.`;
+      // Clear the previous chart like a failed load does: keeping it would let the
+      // blocked selection read as the series still on screen.
+      summary.replaceChildren();
+      events.replaceChildren();
+      graph.hidden = true;
+      paint = undefined;
       return;
     }
     status.textContent = "Reading history…";
