@@ -73,7 +73,7 @@ const OUTPUT_TOKENS = { gauntlet_token_type: "output" };
 /** Launch dedup window: a retry of one logical launch (lost response, double-click) replays within it; longer than any client retry horizon here. */
 const LAUNCH_DEDUP_TTL_MS = 10 * 60_000;
 const LAUNCH_DEDUP_MAX = 512;
-/** Component-update coalescing window: an overlapping update of one machine runs once; a later call runs again. */
+/** Component-update window: a keyed retry of one logical update replays within it; overlapping unkeyed updates coalesce, a later call runs again. */
 const COMPONENTS_DEDUP_TTL_MS = 10 * 60_000;
 const COMPONENTS_DEDUP_MAX = 1024;
 /** Fleet-action dedup window: a keyed retry of one logical release replays within it; overlapping unkeyed pull/prune/kill coalesce. */
@@ -1046,11 +1046,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return JSON.stringify({ ok: code === 0, output });
       };
       // An update installs binaries: two overlapping updates of one machine (double-click,
-      // lost response retried, bulk + single) must not run twice and race the rename.
-      // Coalesced, not ledgered: a later deliberate call runs again. Checks coalesce too,
+      // bulk + single) must not run twice and race the rename. A keyed retry of one logical
+      // update replays its settled outcome within the window (lost response after the remote
+      // install finished): a failed update frees its key, so the holder's retry re-runs.
+      // Unkeyed calls coalesce only: a later deliberate call runs again. Checks coalesce too,
       // so a burst of identical asks costs one remote run.
-      const done = await componentUpdates.coalesce(`components:${id}:${mode}`, `components:${id}:${mode}`, run);
-      if (done.kind === "mismatch") return bad("conflicting component request already in flight", 409);
+      const key = mode === "update" ? idempotencyKey(req.headers) : null;
+      const hash = `components:${id}:${mode}`;
+      const done = key ? await componentUpdates.once(key, hash, run) : await componentUpdates.coalesce(hash, hash, run);
+      if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different component update" : "conflicting component request already in flight", 409);
+      if (key && mode === "update") {
+        const ok = (JSON.parse(done.value) as { ok?: unknown }).ok === true;
+        if (!ok) componentUpdates.forget(key, done.value);
+      }
       return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
     }
     if (m === "POST" && p.length === 3 && p[0] === "sessions" && p[2] === "kill") {

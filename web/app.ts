@@ -610,6 +610,7 @@ async function refreshFleet() {
   // A failed release keeps its submit key for the retry; once the machine leaves
   // the fleet there is nothing left to retry, so its entry goes with it.
   for (const id of releaseSubmits.keys()) if (!present.has(id)) releaseSubmits.delete(id);
+  for (const id of updateSubmits.keys()) if (!present.has(id)) updateSubmits.delete(id);
   // Collapsed groups are panel state, not fleet state: drop names no current group produces,
   // or the set only grows across groupBy switches and repo renames for the page life.
   if (collapsed.size) {
@@ -947,7 +948,10 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
   const result = await runBulk(targets, BULK_PARALLEL, cancel.signal, async (i) => {
     try {
       if (verb === "check" || verb === "update") {
-        const r = await api<{ ok: boolean; output: string }>(`sessions/${i.id}/components`, { method: "POST", body: JSON.stringify({ mode: verb }) });
+        const updPayload = JSON.stringify({ mode: verb });
+        const headers = verb === "update" ? { "idempotency-key": submitKey(updateSubmits, i.id, updPayload) } : undefined;
+        const r = await api<{ ok: boolean; output: string }>(`sessions/${i.id}/components`, { method: "POST", ...(headers ? { headers } : {}), body: updPayload });
+        if (verb === "update" && r.ok) clearSubmitKey(updateSubmits, i.id);
         if (!r.ok) throw new Error(r.output.split("\n").at(-1) || "update command failed");
         // Both tools print "New release: <tag> (running <version>)" when they are behind.
         if (r.output.includes("New release:")) { behind++; behindNames.push(shortName(i)); } else if (verb === "check") currentNames.push(shortName(i));
@@ -1812,8 +1816,9 @@ let launching = false;
  * payload or a completed submit mints a new one.
  */
 const launchSubmit = { key: "", payload: "" };
-// Release scopes are session ids; Nomad scopes are `nomad:<job>:<action>` — one map, no clash.
+// Release and bulk-update scopes are session ids; Nomad scopes are `nomad:<job>:<action>` — one map, no clash.
 const releaseSubmits = new Map<string, { key: string; payload: string }>();
+const updateSubmits = new Map<string, { key: string; payload: string }>();
 
 function submitKey(map: Map<string, { key: string; payload: string }> | { key: string; payload: string }, scope: string, payload: string): string {
   const entry = map instanceof Map ? (map.get(scope) ?? { key: "", payload: "" }) : map;

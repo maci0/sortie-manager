@@ -362,6 +362,34 @@ test("/ws/launch under one idem key provisions once; other shells are untouched"
   expect(launches()).toBe(3);
 });
 
+test("keyed component update replays a settled outcome: a lost-response retry does not re-install", async () => {
+  const keyed = (key: string, mode: string) =>
+    fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: JSON.stringify({ mode }) });
+  rmSync(updateFile, { force: true });
+  const first = await keyed("comp-op-1", "update");
+  expect(first.status).toBe(200);
+  const firstBody = await first.text();
+  expect(updates()).toBe(1);
+  const redo = await keyed("comp-op-1", "update");
+  expect(redo.status).toBe(200);
+  expect(await redo.text()).toBe(firstBody);
+  expect(updates()).toBe(1);
+  // Same key, different machine (different hash): conflicts, never runs. A `check`
+  // ignores the key (coalesce-only, read-only), so it runs as a fresh check.
+  const clash = await fetch(`${idemBase}/api/sessions/20261211-130000/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-op-1" }, body: JSON.stringify({ mode: "update" }) });
+  expect(clash.status).toBe(409);
+  expect(updates()).toBe(1);
+  // A failed update frees its key: the holder retry re-runs instead of replaying the failure.
+  const failedKey = (key: string) =>
+    fetch(`${idemBase}/api/sessions/20261211-130000/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: JSON.stringify({ mode: "update" }) });
+  const f1 = await failedKey("comp-op-fail");
+  expect(f1.status).toBe(200);
+  expect(((await f1.json()) as { ok: boolean }).ok).toBe(false);
+  const f2 = await failedKey("comp-op-fail");
+  expect(f2.status).toBe(200);
+  expect(((await f2.json()) as { ok: boolean }).ok).toBe(false);
+});
+
 test("component updates coalesce: concurrent duplicates run once, a later update runs again", async () => {
   const post = (mode: string) =>
     fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ mode }) });
@@ -448,6 +476,9 @@ test("web launch and release submits hold one key per logical submit instead of 
   // Release (single, forced, bulk): keyed and held across retries per machine.
   expect(app).toContain("submitKey(releaseSubmits");
   expect(app).toContain("clearSubmitKey(releaseSubmits");
+  // Bulk update: keyed per machine and held across a failed retry, cleared on success.
+  expect(app).toContain("submitKey(updateSubmits");
+  expect(app).toContain("clearSubmitKey(updateSubmits");
   // Nomad run/stop: one key per submit in the lazy module, held across a failed
   // submit, cleared on success; never minted inline per attempt.
   const nomad = readFileSync("web/nomad.ts", "utf8");
