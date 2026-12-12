@@ -52,7 +52,11 @@ export function sortResources(rows: ResourceRow[], field: ResourceSort, ascendin
   const direction = ascending ? 1 : -1;
   return rows.toSorted((a, b) => {
     const av = a[field], bv = b[field];
-    if (av === null || bv === null) return Number(av === null) - Number(bv === null) || a.id.localeCompare(b.id);
+    // A non-finite measure is missing (resourceSample never mints one, but an
+    // overflowing upstream average could): last in both directions, like null.
+    const am = av === null || (typeof av === "number" && !Number.isFinite(av));
+    const bm = bv === null || (typeof bv === "number" && !Number.isFinite(bv));
+    if (am || bm) return Number(am) - Number(bm) || a.id.localeCompare(b.id);
     const order = typeof av === "number" && typeof bv === "number" ? av - bv : natural(String(av), String(bv));
     return order * direction || a.id.localeCompare(b.id);
   });

@@ -81,4 +81,14 @@ test("workload metric sorting keeps zero and puts missing samples last in both d
   const data = [null, 0, 77, 23, null];
   expect(data.toSorted((a, b) => compareReading(a, b, false))).toEqual([77, 23, 0, null, null]);
   expect(data.toSorted((a, b) => compareReading(a, b, true))).toEqual([0, 23, 77, null, null]);
+  // Non-finite readings are missing readings (metric() renders them "n/a"):
+  // they sort last in both directions, never first or by NaN comparator.
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const mixed = [bad, 77, null, 0, 23];
+    expect(mixed.toSorted((a, b) => compareReading(a, b, false))).toEqual([77, 23, 0, bad, null]);
+    expect(mixed.toSorted((a, b) => compareReading(a, b, true))).toEqual([0, 23, 77, bad, null]);
+    expect(compareReading(bad, 5, true)).toBeGreaterThan(0);
+    expect(compareReading(5, bad, false)).toBeLessThan(0);
+    expect(compareReading(bad, null, true)).toBe(0);
+  }
 });

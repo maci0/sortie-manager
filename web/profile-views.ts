@@ -118,7 +118,11 @@ function metric(key: Metric, value: number | null | undefined): HTMLElement | st
 }
 
 export function compareReading(a: number | null | undefined, b: number | null | undefined, ascending: boolean): number {
-  if (a == null || b == null) return Number(a == null) - Number(b == null);
+  // A non-finite reading is a missing reading (`metric` renders it "n/a"): last in
+  // both directions, like null. `a - b` on NaN would poison the comparator.
+  const am = a == null || !Number.isFinite(a);
+  const bm = b == null || !Number.isFinite(b);
+  if (am || bm) return Number(am) - Number(bm);
   return ascending ? a - b : b - a;
 }
 

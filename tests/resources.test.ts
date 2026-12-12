@@ -18,6 +18,12 @@ test("resource measurements distinguish zero from missing and use the root files
     const rates = [{ ...prefix, id: "a" }, { ...prefix, id: "b", [field]: 0 }, { ...prefix, id: "c", [field]: 32 }];
     expect(sortResources(rates, field, false).map((row) => row.id)).toEqual(["c", "b", "a"]);
   }
+  // Non-finite measures are missing measures: last in both directions, like null.
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const rows2 = [{ ...prefix, id: "a", cpu: bad }, { ...prefix, id: "b", cpu: 0 }, { ...prefix, id: "c", cpu: 42 }, { ...prefix, id: "d" }];
+    expect(sortResources(rows2, "cpu", true).map((row) => row.id)).toEqual(["b", "c", "a", "d"]);
+    expect(sortResources(rows2, "cpu", false).map((row) => row.id)).toEqual(["c", "b", "a", "d"]);
+  }
 });
 
 test("named fleet presets persist count and attach and read old stored forms", () => {
