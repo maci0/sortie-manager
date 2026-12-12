@@ -188,7 +188,13 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
     await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
       while (!cancel.signal.aborted && next < targets.length) {
         const row = defined(targets[next++]);
-        const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal).catch(() => empty);
+        // A failed sample paints as missing metrics (n/a), never zero; name the
+        // machine and cause so a dead probe is not indistinguishable from idle
+        // machines once the dialog closes.
+        const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal).catch((e: unknown) => {
+          if (!cancel.signal.aborted) console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);
+          return empty;
+        });
         if (cancel.signal.aborted) return;
         Object.assign(row, result);
         finished++;

@@ -33,6 +33,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Probe remote tools by capability so BusyBox/musl images without `readlink`, `timeout` or a `python3` name still serve Paseo status, artifact browsing and desktop fallback.
 - One palette everywhere: the sign-in page now quotes the app's cockpit tokens (night plate, panel, magenta route, selection) instead of its own pink/blue set, and the dashboard ring, session timeline and telemetry-history series derive from the shared `COLORS` palette in `web/series.ts` instead of two orphan hex lists; the timeline drops its gradient fill for a flat trace, and B612 leads the UI font stack with `system-ui` only as the pre-webfont fallback.
 - [Internal] CI cache key hashes `.bun-version` beside `bun.lock` (a Bun bump changes cache layout while the lockfile may not), every CI step carries a timeout so a wedged step names itself, the shell-script list is one `SHELL_SCRIPTS` entry shared by `make shellcheck` and `bun run check`, `make test-one FILE=tests/browser/run.py` points at `make test-browser`, and the browser harness names the fix for a missing `PATH` or an uninstalled bundled Chromium.
+- Log the cause behind Nomad HTTP and oversized-reply failures, invalid artifact probe replies, and a live terminal pipe read, and keep a failed Paseo status refresh and failed resource samples visible instead of falling back silently.
 
 ### Breaking changes
 

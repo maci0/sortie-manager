@@ -48,10 +48,20 @@ export function mountPaseo(
     } catch (e) {
       paseoPending.delete(i.id);
       if (current()?.id === i.id) {
-        const { localPort } = await api<{ localPort: number | null }>(`sessions/${i.id}/paseo`).catch(() => ({ localPort: null }));
+        // The recovery probe only refreshes which button state to show; its own
+        // failure must not hide that the forward may still be live. Fall back to
+        // the disconnected state but keep both causes visible to the operator.
+        let localPort: number | null = null;
+        let recovery: string | undefined;
+        try {
+          localPort = (await api<{ localPort: number | null }>(`sessions/${i.id}/paseo`)).localPort;
+        } catch (recoveryError) {
+          if (current()?.id === i.id) console.warn("sortie-manager: Paseo forward status refresh failed after a failed change", recoveryError);
+          recovery = errMessage(recoveryError);
+        }
         if (current()?.id === i.id && !paseoPending.has(i.id)) {
           connection(localPort);
-          setStatus("paseo-status", errMessage(e), "bad");
+          setStatus("paseo-status", recovery ? `${errMessage(e)} (status refresh also failed: ${recovery})` : errMessage(e), "bad");
         }
       }
     }

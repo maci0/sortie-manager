@@ -145,7 +145,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     });
     if (!res.ok || !res.body) {
       await res.body?.cancel();
-      throw Error();
+      throw Error(`Nomad ${method} ${path} failed: HTTP ${res.status}`);
     }
     const decoder = new TextDecoder("utf-8"); // Nomad API text is UTF-8 by contract; explicit like `spawn.ts`
     let data = "", size = 0;
@@ -172,7 +172,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   }
   async function call<T>(path: string, method = "GET", body?: string): Promise<T> {
     const { data, truncated } = await read(path, 2_097_152, method, body);
-    if (truncated) throw Error();
+    if (truncated) throw Error(`Nomad ${method} ${path} reply exceeds 2 MiB`);
     return JSON.parse(data);
   }
   const path = `job/${job.ID}`;

@@ -1,6 +1,7 @@
+import { errFields, logLine } from "./log.ts";
 import { SESSION_ID } from "./session.ts";
 import { redact } from "./redact.ts";
-import { hasLoneSurrogate, truncateUtf8 } from "./text.ts";
+import { hasLoneSurrogate, lastLines, tailChars, truncateUtf8 } from "./text.ts";
 
 const downloadLimit = 4 * 1024 * 1024;
 const previewLimit = 32 * 1024;
@@ -126,7 +127,12 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
   // Python 3.4+; an older `python` without it fails closed (502) as before.
   const script = `py=python3; command -v python3 >/dev/null 2>&1 || py=python; "$py" -I -c '${reader.replaceAll("'", "'\\''")}' ${id}`;
   const { out, code } = await probe(script, `${JSON.stringify([mode, path])}\n`);
-  if (code !== 0) return { error: "Could not read session artifacts. Check SSH and remote Python 3.", status: 502 };
+  if (code !== 0) {
+    // `probe` is sshProbe here (stdout only); the nonzero exit alone named no cause, so
+    // a missing python3/python or a wedged ssh read identically as "check SSH".
+    logLine("warn", "artifact probe failed", { id, mode, exitCode: code, ...errFields(new Error(`artifact probe exited ${code}`)) });
+    return { error: "Could not read session artifacts. Check SSH and remote Python 3.", status: 502 };
+  }
   try {
     const payload = JSON.parse(out);
     if (payload.error === "missing") return { error: "Artifact unavailable", status: 404 };
@@ -163,7 +169,10 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
     const clean = redact(text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]/g, ""));
     const preview = truncateUtf8(clean, previewLimit);
     return { text: preview, truncated: payload.truncated === true || preview !== clean };
-  } catch {
+  } catch (e) {
+    // The 502 stands, but which shape broke (unparseable stdout, bad entries, bad
+    // base64, oversize data) must reach the operator log, not only "invalid".
+    logLine("warn", "artifact response invalid", { id, mode, exitCode: code, stdoutTail: tailChars(lastLines(out, 1), 500) || null, ...errFields(e) });
     return { error: "Invalid artifact response", status: 502 };
   }
 }

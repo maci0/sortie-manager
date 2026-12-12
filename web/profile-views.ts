@@ -448,7 +448,10 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       complete(i.id);
     });
     const samples = runBulk(workers, focus.probe ? 4 : 8, signal, async ({ i, cells }) => {
-      const sample = await sampleMachine(i.id, (context.interval * 2 + 10) * 1000, signal, true).catch(() => undefined);
+      const sample = await sampleMachine(i.id, (context.interval * 2 + 10) * 1000, signal, true).catch((e: unknown) => {
+        if (!signal.aborted) console.warn(`sortie-manager: resource sample failed for ${i.id}`, e);
+        return undefined;
+      });
       if (signal.aborted) return;
       readings.set(i.id, { ...sample, progress: readings.get(i.id)?.progress ?? null });
       focus.metrics.forEach((k, n) => {

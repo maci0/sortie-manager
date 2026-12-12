@@ -807,6 +807,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         const result = await nomad(cfg.nomad, job, target ?? action, sessions);
         return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, m === "GET" ? 200 : 202);
       } catch (e) {
+        logLine("warn", "nomad request failed", { rid, job: job.ID, action: action ?? null, ...errFields(e) }, undefined, ts);
         if (cfg.nomad.managed && action === "status" && errnoCode(e) === "ECONNREFUSED") return bad("Nomad is offline. Submit a job or launch a worker to start it.", 503);
         return bad("Nomad request failed. Check cluster access and job status before retrying.", 502);
       }
@@ -1646,7 +1647,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
                     if (done) break;
                     termSend(value);
                   }
-                } catch { /* stream torn down with the socket */ } finally { try { reader.releaseLock(); } catch { /* already released */ } }
+                } catch (e) {
+                  // A cancel from the socket's close is the normal end; a live
+                  // socket's read failure is a truncated terminal, named like the
+                  // desktop stdout arm above instead of freezing silently.
+                  if (ws.readyState === WebSocket.OPEN) logLine("error", "terminal pipe read failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", ...errFields(e) }, undefined, ts);
+                } finally { try { reader.releaseLock(); } catch { /* already released */ } }
               })();
             }
           }
