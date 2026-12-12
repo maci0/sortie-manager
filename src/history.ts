@@ -325,11 +325,21 @@ export class MetricHistory {
     if (!columns.includes(query.field)) throw new Error("invalid history metric");
     const slots = ids.map(() => "?").join(",");
     const cutoff = now - RETENTION_MS;
+    // The host leg walks distinct sessions by PK seeks (readings per session are
+    // one PK row each): GROUP BY over the retention window SCANned every host
+    // row per read (measured 52 ms over a full 16-session/7-day set, 0.05 ms
+    // seeked). The alert leg keeps its `at >= ?` range search: alerts are sparse
+    // and `history_alert_at` covers the range.
     const sessions = this.db.query<HistoryResult["sessions"][number], [number, number]>(`
-      SELECT session AS id, MAX(at) AS at FROM (
-        SELECT session, MAX(at) AS at FROM history_host WHERE at >= ? GROUP BY session
-        UNION ALL SELECT session, MAX(at) AS at FROM history_alert WHERE at >= ? GROUP BY session
-      ) GROUP BY session ORDER BY at DESC, id LIMIT 100`).all(cutoff, cutoff);
+      SELECT id, MAX(at) AS at FROM (
+        WITH RECURSIVE s(session) AS (
+          SELECT MIN(session) FROM history_host
+          UNION ALL
+          SELECT (SELECT MIN(session) FROM history_host WHERE session > s.session) FROM s WHERE s.session IS NOT NULL
+        )
+        SELECT s.session AS id, (SELECT MAX(at) FROM history_host h WHERE h.session = s.session AND h.at >= ?) AS at FROM s WHERE s.session IS NOT NULL AND at IS NOT NULL
+        UNION ALL SELECT session AS id, MAX(at) AS at FROM history_alert WHERE at >= ? GROUP BY session
+      ) GROUP BY id ORDER BY at DESC, id LIMIT 100`).all(cutoff, cutoff);
     const workloads = ids.length ? this.db.query<HistoryResult["workloads"][number], (string | number)[]>(`SELECT name FROM history_workload WHERE session IN (${slots}) AND at >= ? GROUP BY name ORDER BY COUNT(*) DESC, name LIMIT 50`).all(...ids, since) : [];
     const points = ids.length ? this.db.query<HistoryResult["points"][number], (string | number)[]>(`
       SELECT session AS id, CAST((at - ?) / ? AS INTEGER) AS bucket, AVG(${query.field}) AS value

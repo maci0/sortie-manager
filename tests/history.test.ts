@@ -58,6 +58,12 @@ test("history persists downsampled host and workload data across restarts and ex
     // Stored names are NFC (`label()`); an NFD lookup term folds to the same NFC row.
     store.sample(a, t + 60_000, { ...m, top: [{ pid: 4, started: 1, comm: "café", cpu: 7, mem: 1, elapsedS: 1 }] });
     expect(defined(store.read(query({ metric: "workloadCpu", workload: "cafe\u0301" }), t + 90_000).points[0]).value).toBe(7);
+    // The sessions list merges each session's newest host/alert stamp within retention,
+    // newest first: `a` was last sampled at t+60_000 (the café sample above), `b` only at t.
+    expect(store.read(query({ range: "7d", alerts: "1" }), t + 90_000).sessions).toEqual([
+      { id: a, at: t + 60_000 },
+      { id: b, at: t },
+    ]);
     expect(store.read(query({ range: "7d", alerts: "1" }), t + 8 * 86400000)).toMatchObject({ sessions: [], events: [], points: [] });
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });

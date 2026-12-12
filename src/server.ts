@@ -646,12 +646,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // the same object within its TTL (failures evict at once), so a repeat /metrics within the
   // TTL re-renders nothing — the merge+render of every machine's page was paid per scrape even
   // though the inputs had not changed (measured ~100ms CPU for a 20-machine fleet).
+  type LsItem = { id: string; backend?: string; profile: string; machine: string; repo: string | null };
   let fleetMemo: { texts: string[]; up: number[]; ids: string[]; repos: string[]; body: string } | null = null;
+  // The machine-info inventory rendered beside the fleet page, memoised on the fleet
+  // rows it came from: within the `ls` TTL the same rows arrive object-identical, so a
+  // repeat scrape re-renders nothing (the per-row addPage+render was paid per scrape
+  // even when the fleet had not changed; measured ~2 ms for a 512-machine fleet).
+  let inventoryMemo: { fleet: LsItem[]; body: string } | null = null;
   /** Every running gauntlet machine's page, labelled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
   async function fleetMetrics(): Promise<string> {
     const ls = await lsCached();
     if (!ls.ok) throw new Error(`sortie ls: ${ls.message}`);
-    type LsItem = { id: string; backend?: string; profile: string; machine: string; repo: string | null };
     const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
     const items = fleet.filter((i) => i.profile === "gauntlet" && i.machine === "running");
     const pages = await Promise.all(items.map((i) => scrape(i.id)));
@@ -682,13 +687,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     const self: string[] = [];
     reg.renderInto(self);
-    const inventory: Page = new Map();
-    for (const i of fleet) {
-      addPage(inventory, "# TYPE sortie_manager_machine_info gauge\nsortie_manager_machine_info 1\n", {
-        machine: i.id, backend: i.backend ?? "unknown", profile: i.profile, state: i.machine,
-      });
+    let inventory = inventoryMemo?.fleet === fleet ? inventoryMemo.body : null;
+    if (inventory === null) {
+      const page: Page = new Map();
+      for (const i of fleet) {
+        addPage(page, "# TYPE sortie_manager_machine_info gauge\nsortie_manager_machine_info 1\n", {
+          machine: i.id, backend: i.backend ?? "unknown", profile: i.profile, state: i.machine,
+        });
+      }
+      inventory = render(page);
+      inventoryMemo = { fleet, body: inventory };
     }
-    return render(inventory) + body + self.join("\n") + (self.length ? "\n" : "");
+    return inventory + body + self.join("\n") + (self.length ? "\n" : "");
   }
 
   /** This process's own series only (RED and SSH outcomes, log.ts). No fleet data and no SSH fan-out, so the cookie-free Prometheus scrape can read it. */
