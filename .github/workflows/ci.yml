@@ -69,11 +69,14 @@ jobs:
       # `bun-version-file` alone leaves `latest`/`canary` in the file to
       # float setup-bun to whatever upstream ships; refuse anything but
       # the exact pin `make check-bun` enforces, before any install.
+      # `!cancelled()` (not the implicit `success()` placeholder): a failed
+      # checkout/setup must read as that failure here, not as this verify
+      # silently skipped, and a cancelled job must not spin it up again.
       - name: Verify pinned Bun version
         if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
-          _t0=$(date +%s); test "$(bun --version)" = "$(cat .bun-version)" || { echo "setup-bun installed '$(bun --version)', expected pin '$(cat .bun-version)'; refusing to float the bun version" >&2; exit 1; }; echo "gate-step: verify bun $(( $(date +%s) - _t0 ))s"; exit 0
+          _t0=$(date +%s); test "$(bun --version)" = "$(cat .bun-version)" || { echo "setup-bun installed '$(bun --version)', expected pin '$(cat .bun-version)'; refusing to float the bun version" >&2; _rc=1; }; echo "gate-step: verify bun $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
       - name: Install shellcheck
         if: runner.os != 'Windows'
         timeout-minutes: 5
@@ -153,10 +156,16 @@ jobs:
       # on both legs; it needs no network and no new tool. Upload the
       # untracked output as a per-leg artifact so the generated SBOM (and
       # any license drift it shows) survives the job instead of being
-      # discarded with the runner. `if: ${{ !cancelled() }}`: upload runs
-      # after a failed gate (so partial evidence is kept) but never
-      # resurrects a cancelled run.
+      # discarded with the runner. Both steps carry
+      # `if: ${{ !cancelled() }}`: after a failed gate the generator still
+      # runs and the upload still keeps the evidence, but a cancelled run
+      # resurrects neither. The pair must match — an implicit `success()`
+      # on the generator alone left it skipped after a red gate while the
+      # `!cancelled()` upload still ran and failed `if-no-files-found:
+      # error` on the absent file, masking the gate failure it was meant
+      # to document.
       - name: SBOM (CycloneDX inventory from the frozen lockfile)
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: |
           _t0=$(date +%s); make sbom || _rc=$?; echo "gate-step: make sbom $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}

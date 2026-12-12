@@ -1320,6 +1320,14 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // so a license/inventory drift survives past the job. The `!cancelled()`
   // condition keeps a cancelled run from uploading; `if-no-files-found:
   // error` refuses to pose as a success when the generator wrote nothing.
+  // Both steps carry `!cancelled()`: the generator carried only the
+  // implicit `success()`, so after a failed gate it was skipped while the
+  // upload still ran and errored on the absent file, masking the gate
+  // failure behind a misleading upload failure.
+  expect(ci).toContain("gate-step: verify bun");
+  expect(ci).toContain("_rc=1; }; echo \"gate-step: verify bun");
+  expect(ci).toMatch(/- name: SBOM \(CycloneDX inventory from the frozen lockfile\)\n\s+if: \$\{\{ !cancelled\(\) \}\}/);
+  expect(ci).toMatch(/- name: Upload SBOM artifact\n\s+uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\.6\.2\n\s+if: \$\{\{ !cancelled\(\) \}\}/);
   expect(ci).toContain("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2");
   expect(ci).toContain("if: $" + "{{ !cancelled() }}");
   expect(ci).toContain("sbom-$" + "{{ matrix.os }}");
