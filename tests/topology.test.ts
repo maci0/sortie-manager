@@ -89,7 +89,7 @@ test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
   expect(lampOf("failed")).toBe("failed");
   expect(lampOf("refused")).toBe("failed");
   expect(lampOf("stopped")).toBe("idle");
-  expect(lampOf("anything-else")).toBe("idle");
+  expect(lampOf("anything-else")).toBe("caution");
 });
 
 test("a grid with empty backends lays out no NaN hubs", () => {

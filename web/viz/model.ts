@@ -3,7 +3,8 @@ import { defined } from "../../defined.ts";
 
 export type Lamp = "running" | "caution" | "failed" | "idle";
 
-/** Sortie machine states (backend.Status) to lamp colours. */
+/** Sortie machine states (backend.Status) to lamp colours. An unrecognised state is caution, not idle:
+ * a new backend status must surface as needing attention, never read as a calm stopped machine. */
 export function lampOf(machine: string): Lamp {
   switch (machine) {
     case "running":
@@ -14,8 +15,10 @@ export function lampOf(machine: string): Lamp {
     case "failed":
     case "refused":
       return "failed";
-    default:
+    case "stopped":
       return "idle";
+    default:
+      return "caution";
   }
 }
 
