@@ -5,6 +5,7 @@
  * first at `maxEntries`.
  */
 import { defined } from "../defined.ts";
+import { pastMs } from "./clock.ts";
 
 export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 
@@ -34,10 +35,12 @@ export class DedupLedger<T> {
     // it settles; pruning it would let a duplicate run the side effect again under the same key.
     // A `guarded` op claim whose runner settled but whose caller held it for a forget-gated
     // release (a settled failure the page retries) prunes like any settled entry.
+    // `pastMs` reads a backwards clock step as "not past": the entry survives
+    // until the clock passes `at + ttlMs` in forward time (see src/clock.ts).
     for (const [k, e] of this.entries) {
       if (!e.claim && !e.settled) continue;
       if (e.claim && !e.settled && e.promise) continue;
-      if (t - e.at >= this.ttlMs) this.entries.delete(k);
+      if (pastMs(t, e.at, this.ttlMs)) this.entries.delete(k);
     }
   }
 
@@ -90,7 +93,7 @@ export class DedupLedger<T> {
       // An in-flight op claim (the runner has not settled): join it, whatever key the
       // duplicate bears. A settled op claim is spent: a later deliberate call runs
       // again (only the runner's own clientKey replays, checked below).
-      if (opHit.claim && !opHit.settled && t - opHit.at < this.ttlMs) {
+      if (opHit.claim && !opHit.settled && !pastMs(t, opHit.at, this.ttlMs)) {
         if (opHit.hash !== hash || !opHit.promise) return { kind: "mismatch" };
         const value = await defined(opHit.promise);
         if (clientKey && clientKey !== opKey) void this.once(clientKey, hash, async () => value).catch(() => {});
@@ -105,7 +108,7 @@ export class DedupLedger<T> {
     if (clientKey) {
       const hit = this.entries.get(clientKey);
       if (hit) {
-        if (hit.claim && t - hit.at < this.ttlMs) return { kind: "mismatch" };
+        if (hit.claim && !pastMs(t, hit.at, this.ttlMs)) return { kind: "mismatch" };
         if (hit.hash !== hash) return { kind: "mismatch" };
         if (hit.claim) this.entries.delete(clientKey);
         else return { kind: "ran", value: await defined(hit.promise) };
@@ -160,7 +163,7 @@ export class DedupLedger<T> {
       // Exception: an expired claim (past TTL, kept only because prune() spares unsettled
       // claims) must not swallow a fresh run as a replay: reporting it would hand the
       // duplicate the operation's outcome without the operation ever running.
-      if (hit.claim && t - hit.at < this.ttlMs) return { kind: "mismatch" };
+      if (hit.claim && !pastMs(t, hit.at, this.ttlMs)) return { kind: "mismatch" };
       // Hash before deleting: an expired claim is taken over only by its own payload
       // (the claim() takeover rule). Deleting first would let a different-payload
       // duplicate kill the holder's guard and install its own entry while the

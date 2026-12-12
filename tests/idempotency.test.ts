@@ -1,6 +1,21 @@
 import { expect, test } from "bun:test";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "../src/idempotency.ts";
 
+test("DedupLedger: a stepped-back clock does not expire a settled entry early or keep it fresh forever", async () => {
+  // Injected wall clock steps back 90 s after the entry lands (production is
+  // monotonic, but replays drive `cfg.now`): the entry must neither expire at
+  // the stepped-back reading nor survive past stamp+ttl in forward time.
+  let clock = 100_000;
+  const ledger = new DedupLedger<string>(60_000, 8, () => clock);
+  expect(await ledger.once("k", "h", async () => "v1")).toEqual({ kind: "ran", value: "v1" });
+  clock = 10_000; // stepped back 90 s
+  expect(await ledger.once("k", "h", async () => "v2")).toEqual({ kind: "ran", value: "v1" });
+  clock = 159_999; // forward again, still inside stamp + ttl
+  expect(await ledger.once("k", "h", async () => "v2")).toEqual({ kind: "ran", value: "v1" });
+  clock = 160_000; // at stamp + ttl: expired, runs again
+  expect(await ledger.once("k", "h", async () => "v2")).toEqual({ kind: "ran", value: "v2" });
+});
+
 test("DedupLedger: a duplicate arriving during run's synchronous prefix joins the real run, never a placeholder", async () => {
   // The claim lands before `run` is invoked, so a `run` whose synchronous prefix re-enters
   // the ledger (before its first await) must still join the entry being claimed: the joiner

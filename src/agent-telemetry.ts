@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { pastMs } from "./clock.ts";
 import { SESSION_ID } from "./session.ts";
 
 const RETENTION_MS = 30 * 60 * 1000;
@@ -105,7 +106,8 @@ export class AgentTraces {
           // Re-deliveries below still dedup past the cap (they add nothing), and a refresh of
           // an expired span is a new span, so it pays the cap like any other.
           if (this.windowAccepted >= MAX_MINUTE_SCOPED_SPANS && !previous) { this.dropped++; continue; }
-          if (previous && now - previous.seenAt < RETENTION_MS) {
+          // `pastMs` reads a backwards step as inside retention (see src/clock.ts).
+          if (previous && !pastMs(now, previous.seenAt, RETENTION_MS)) {
             // A re-delivery is the same span (same kind and parent) under one id. A colliding
             // id carrying a different kind/parent is a distinct (or hostile) span: never dedup
             // it as a replay, and never overwrite the stored span — the first arrival wins and
@@ -128,11 +130,11 @@ export class AgentTraces {
   summary(ids: readonly string[], now: number): Record<string, AgentTelemetry> {
     const result: Record<string, AgentTelemetry> = {};
     for (const id of ids) result[id] = { reviews: null, microagentRuns: null, linkedRuns: null };
-    for (const [key, span] of this.spans) {
-      if (now - span.seenAt >= RETENTION_MS) {
-        this.spans.delete(key);
-        continue;
-      }
+    // Read-only summary: expired spans are skipped here, never deleted, so a read at a
+    // later `now` cannot erase a span a read at an earlier (stepped-back) `now` still
+    // counts. Deletion stays with the ingest path, which only replaces a same-key span.
+    for (const span of this.spans.values()) {
+      if (pastMs(now, span.seenAt, RETENTION_MS)) continue;
       const counts = result[span.session];
       if (!counts) continue;
       if (span.kind === "review") {
@@ -140,7 +142,7 @@ export class AgentTraces {
       } else {
         counts.microagentRuns = (counts.microagentRuns ?? 0) + 1;
         const parent = span.parent && this.spans.get(spanKey(span.session, span.trace, span.parent));
-        const linked = parent && parent.kind === "review" && now - parent.seenAt < RETENTION_MS;
+        const linked = parent && parent.kind === "review" && !pastMs(now, parent.seenAt, RETENTION_MS);
         counts.linkedRuns = (counts.linkedRuns ?? 0) + (linked ? 1 : 0);
       }
     }

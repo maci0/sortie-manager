@@ -41,7 +41,7 @@ export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string,
   const started = now();
   const rid = ridField();
   const failLog = (kind: string, exitCode: number, extra: Record<string, LogField>): void =>
-    logLine("warn", "launch copy failed", { ...rid, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: Math.round(now() - started), ...extra }, undefined, ts);
+    logLine("warn", "launch copy failed", { ...rid, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: Math.max(0, Math.round(now() - started)), ...extra }, undefined, ts);
   try {
     const r = await sortieJSON(cfg, detached, cwd, opts && { ...opts, maxBytes: 8192 });
     // `cancelled` is a shutdown abort, not a copy failure (see logSortieFailure).

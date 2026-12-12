@@ -14,3 +14,22 @@ export function wallClock(cfg: { now?: (() => number) | undefined }): () => numb
 export function monoClock(cfg: { now?: (() => number) | undefined }): () => number {
   return cfg.now ?? (() => performance.now());
 }
+
+/**
+ * True when `now` is at or past `since + spanMs` in forward time only. A
+ * backwards reading (now < since, from a stepped injected wall clock) names
+ * no age, so it is never "past": TTL and retention entries survive a step
+ * back until the clock passes their stamp + span again. Hit tests pair this
+ * with `ageOf`: both read a negative span as age 0, so "fresh" and "not yet
+ * expired" agree on either side of a step.
+ */
+export function pastMs(now: number, since: number, spanMs: number): boolean {
+  const span = now - since;
+  return Number.isFinite(span) && span >= 0 && span >= spanMs;
+}
+
+/** Age in ms from `since` to `now`, floored at 0: a backwards or non-finite reading names no age. */
+export function ageOf(now: number, since: number): number {
+  const span = now - since;
+  return Number.isFinite(span) && span > 0 ? span : 0;
+}

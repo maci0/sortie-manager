@@ -12,7 +12,7 @@ import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, nego
 import { buildPage, type BuiltPage } from "./page.ts";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { childEnv, sessionEnv } from "./childenv.ts";
-import { monoClock, wallClock } from "./clock.ts";
+import { ageOf, monoClock, pastMs, wallClock } from "./clock.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE } from "./loginpage.ts";
@@ -451,7 +451,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
         // cached per-machine errors, and a TTL-evicted answer retries on every poll with no trace.
-        reg.sshEnd("spawn", (now() - started) / 1000, kind);
+        reg.sshEnd("spawn", Math.max(0, now() - started) / 1000, kind);
         logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
         // The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
         // machine that is down from a binary that is missing (see the /api/gauntlet handler).
@@ -461,12 +461,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
-      const secs = (now() - started) / 1000;
+      const secs = Math.max(0, now() - started) / 1000;
       reg.sshEnd(outcome, secs, kind);
       if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
     } catch (e) {
-      const secs = (now() - started) / 1000;
+      const secs = Math.max(0, now() - started) / 1000;
       reg.sshEnd("error", secs, kind);
       logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
       return { out: "", err: `ssh probe for ${id} failed: ${errMessage(e)}`, code: -1 };
@@ -485,7 +485,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const t = now();
     for (const [k, v] of cache) {
       if (!v.settled) continue;
-      if (t - v.at >= ttlMs) cache.delete(k);
+      if (pastMs(t, v.at, ttlMs)) cache.delete(k);
     }
     // Settled entries above all land within the TTL today, but a clock past every
     // entry's age (injected clocks, a long-idle server) keeps them all if no ask
@@ -515,7 +515,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const hit = cache.get(key);
     // An in-flight entry joins concurrent asks even past its TTL (a slow probe outlives it:
     // scrape 10s < ssh 60s timeout): expiring it here would run a duplicate probe.
-    if (hit && (now() - hit.at < ttlMs || !hit.settled)) return hit.answer;
+    if (hit && (!pastMs(now(), hit.at, ttlMs) || !hit.settled)) return hit.answer;
     pruneExpired(cache, ttlMs);
     // Claim the key before make() runs, so a duplicate arriving during make()'s synchronous
     // prefix joins this entry. `answer` starts as a deferred settled by the chain below: a
@@ -1424,7 +1424,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics" || url.pathname === "/healthz";
       const finish = (res: Response): Response => {
         if (!tracked) return res;
-        const seconds = (now() - started) / 1000;
+        const seconds = Math.max(0, now() - started) / 1000;
         reg.observeHttp(route, res.status, seconds);
         logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) }, undefined, ts);
         return withRequestId(res, rid);
@@ -1462,13 +1462,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // (not even that the throttle tripped); a success clears the window. Claiming before
           // `body()` suspends is what makes the cap hold under concurrent guesses: every attempt
           // is counted before another handler can read the same below-cap length (see below).
-          const cutoff = now() - LOGIN_WINDOW_MS;
-          while (loginFailures.length && defined(loginFailures[0]) < cutoff) loginFailures.shift();
+          // A backwards clock reading keeps every failure counted (`ageOf` floors at 0):
+          // a failure ages out only when forward time passes it + LOGIN_WINDOW_MS.
+          const loginNow = now();
+          while (loginFailures.length && ageOf(loginNow, defined(loginFailures[0])) >= LOGIN_WINDOW_MS) loginFailures.shift();
           if (loginFailures.length >= LOGIN_MAX_FAILURES) {
             reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "throttled" }, undefined, ts);
             return bad("wrong or missing token", 401);
           }
-          loginFailures.push(now());
+          loginFailures.push(loginNow);
           // Same malformed-body answer as /api: a bad login body is a refused sign-in (401), not an uncaught 500.
           let presented: unknown;
           try {

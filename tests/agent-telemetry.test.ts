@@ -67,6 +67,18 @@ test("OTLP roots link only to a review in the same session and trace, regardless
   expect(traces.summary([session], 30 * 60 * 1000 + 3)[session]).toEqual({ reviews: null, microagentRuns: null, linkedRuns: null });
 });
 
+test("OTLP summary is read-only: a later read cannot erase a span an earlier read counts", () => {
+  // summary() used to delete expired spans in place, so a read at t+retention
+  // erased the span even for a later read at a stepped-back `now`. It now skips
+  // expired spans without mutating, and a backwards reading still dedups.
+  const traces = new AgentTraces();
+  traces.ingest(exportTrace(session, "gauntlet", review), 100_000);
+  expect(traces.summary([session], 100_000 + 30 * 60 * 1000)[session]).toEqual({ reviews: null, microagentRuns: null, linkedRuns: null });
+  expect(traces.summary([session], 100_000)[session]).toEqual({ reviews: 1, microagentRuns: null, linkedRuns: null });
+  traces.ingest(exportTrace(session, "gauntlet", review), 10_000);
+  expect(traces.deduped).toBe(1);
+});
+
 test("OTLP config validates and strips the ingest-only secret from terminal environments", () => {
   const token = "a".repeat(43);
   expect(loadConfig({ SORTIE_MANAGER_OTLP_TOKEN: token }).otlpToken).toBe(token);

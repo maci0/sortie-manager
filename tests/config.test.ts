@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import { childEnv, sessionEnv } from "../src/childenv.ts";
-import { monoClock, wallClock } from "../src/clock.ts";
+import { ageOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
   const env = sessionEnv({
@@ -297,6 +297,19 @@ test("wallClock and monoClock return the injected clock verbatim, else wall and 
   expect(Number.isFinite(first)).toBe(true);
   expect(mono()).toBeGreaterThanOrEqual(first);
   expect(wallClock(base)).not.toBe(monoClock(base));
+});
+
+test("ageOf and pastMs read a stepped-back clock as no age, never a negative duration", () => {
+  // Production runs monotonic, but an injected wall clock (replay/test) can step
+  // back: -90 s must not void a TTL (pastMs true early) nor read as fresh forever
+  // in a `age < ttl` hit test (ageOf floors at 0, so both agree: not expired).
+  expect(ageOf(10_000, 100_000)).toBe(0);
+  expect(ageOf(160_001, 100_000)).toBe(60_001);
+  expect(ageOf(Number.NaN, 0)).toBe(0);
+  expect(pastMs(10_000, 100_000, 60_000)).toBe(false);
+  expect(pastMs(159_999, 100_000, 60_000)).toBe(false);
+  expect(pastMs(160_000, 100_000, 60_000)).toBe(true);
+  expect(pastMs(Number.NaN, 0, 60_000)).toBe(false);
 });
 
 test("Nomad catalog is optional and rejects ambiguous IDs, path segments and invalid ports", () => {

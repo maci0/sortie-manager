@@ -96,7 +96,7 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
     cmd: args[0] ?? null,
     kind: r.kind,
     exitCode: r.exitCode,
-    durationMs: Math.round(now() - started),
+    durationMs: Math.max(0, Math.round(now() - started)),
     error: tailChars(r.message, 1000) || null,
   };
   logLine("warn", "sortie command failed", fields, undefined, ts);
@@ -114,7 +114,7 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
   const reg = currentRegistry();
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   const observe = (r: SortieResult, outcome: string): SortieResult => {
-    reg?.sortieEnd(metricKind(args), outcome, (now() - started) / 1000);
+    reg?.sortieEnd(metricKind(args), outcome, Math.max(0, now() - started) / 1000);
     if (opts?.logFailure) logSortieFailure(started, args, r, now, ts);
     return r;
   };
