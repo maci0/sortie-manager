@@ -284,6 +284,9 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   expect(make).toContain("https://bun.sh");
   // test-one names a path-like FILE that does not exist instead of bun's note.
   expect(make).toContain("test-one: no such test file:");
+  // test-browser runs tests/browser/run.py under uv (PEP 723 inline pin);
+  // a missing uv must fail with an install hint, not a bare 127.
+  expect(make).toContain("test-browser: uv not found on PATH");
 });
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {
@@ -301,6 +304,10 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // make default made `make test`/`make run` differ from `bun run test`/`bun start`.
   expect(make).toContain("export SOURCE_DATE_EPOCH ?= 0");
   expect(read("src/page.ts")).toContain('sourcemap: "none"');
+  // Chunk-reference canonicalization replaces longest names first (like
+  // rewrite): a shorter name inside a longer one must not depend on Bun
+  // output order for the content-hash name.
+  expect(read("src/page.ts")).toContain("[...raw.keys()].sort((a, b) => b.length - a.length)");
   // Ordering is load-bearing: plain prerequisites carry no order under -j, so
   expect(make).toContain("verify: check-bun check-deps\n\t$(MAKE) check && $(MAKE) validate");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };

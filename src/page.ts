@@ -92,7 +92,10 @@ export async function buildPage(): Promise<BuiltPage> {
   const bareHash = (name: string) => name.match(/-([a-z0-9]+)\./)?.[1];
   const canonical = (text: string): string => {
     let t = text;
-    for (const name of raw.keys()) t = t.split(name).join(REF);
+    // Longest names first, as in `rewrite` below: a shorter chunk name that is
+    // a substring of a longer one must not be replaced inside it first, or the
+    // canonical form (hence the content-hash name) depends on Bun output order.
+    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length)) t = t.split(name).join(REF);
     for (const name of raw.keys()) {
       const h = bareHash(name);
       if (h) t = t.split(`"${h}"`).join(`"${REF}"`);
