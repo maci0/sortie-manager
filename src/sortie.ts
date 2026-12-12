@@ -166,24 +166,24 @@ function hex4At(text: string, pos: number): number | null {
   return cp;
 }
 
-/** Replace lone surrogates in every string in a parsed JSON value (keys and values, recursively). */
-export function cleanLoneSurrogates(v: unknown): unknown {
-  if (typeof v === "string") return replaceLoneSurrogates(v);
-  if (Array.isArray(v)) return v.map(cleanLoneSurrogates);
+function cleanTree(v: unknown, cleanString: (s: string) => string): unknown {
+  if (typeof v === "string") return cleanString(v);
+  if (Array.isArray(v)) return v.map((item) => cleanTree(item, cleanString));
   // Object.fromEntries defines each key as an own property: a `__proto__` key stays data
   // instead of mutating the result's prototype and vanishing from the wire (JSON.parse
   // already produced it as an own key; assignment would undo that).
-  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, val]) => [replaceLoneSurrogates(k), cleanLoneSurrogates(val)]));
+  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, val]) => [replaceLoneSurrogates(k), cleanTree(val, cleanString)]));
   return v;
+}
+
+/** Replace lone surrogates in every string in a parsed JSON value (keys and values, recursively). */
+export function cleanLoneSurrogates(v: unknown): unknown {
+  return cleanTree(v, replaceLoneSurrogates);
 }
 
 /** `cleanLoneSurrogates` plus credential redaction, for a `sortie doctor` report: its check messages are remote text like every other displayed tail, so a credential-shaped value there is masked the same way (the `r.ok` report included: both take this path). */
 export function cleanDoctorReport(v: unknown): unknown {
-  if (typeof v === "string") return redact(replaceLoneSurrogates(v));
-  if (Array.isArray(v)) return v.map(cleanDoctorReport);
-  // fromEntries keeps a `__proto__` key as data, as in cleanLoneSurrogates above.
-  if (typeof v === "object" && v !== null) return Object.fromEntries(Object.entries(v).map(([k, val]) => [replaceLoneSurrogates(k), cleanDoctorReport(val)]));
-  return v;
+  return cleanTree(v, (s) => redact(replaceLoneSurrogates(s)));
 }
 
 /** One launch-copy result as served: a failure's `message` is sortie/remote stderr, masked like the `fromSortie` envelope; a success's `data` keeps its shape (ids/cwd only, not error text). */

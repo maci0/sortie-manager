@@ -16,10 +16,10 @@ export interface DesktopWsData {
   resumeDesktop?: Array<() => void> | undefined;
 }
 
-/** The slice of a Bun WebSocket `wsDesktopSend` drives: send/pause/resume plus its data. */
+/** The slice of a Bun WebSocket `wsDesktopSend` drives: send/pause/resume plus its data. `sendBinary` mirrors `ServerWebSocketSendStatus` (bytes sent, 0 dropped, -1 backpressure). */
 export interface DesktopWs {
   readyState: number;
-  sendBinary(data: Uint8Array): number;
+  sendBinary(data: Uint8Array, compress?: boolean): number;
   pause(): void;
   resume(): void;
   data: DesktopWsData;

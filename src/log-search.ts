@@ -32,9 +32,19 @@ export class LogSearch {
   private next = 0;
 
   append = (entry: LogEntry): void => {
-    this.rows[this.next] = Object.fromEntries(Object.entries(entry).map(([key, value]) => [
-      key, typeof value === "string" ? truncateUtf8(value, 2048) : value,
-    ])) as LogEntry;
+    // Copy field-by-field so the stored row is a `LogEntry` by construction:
+    // `ts`/`level`/`msg` are the required strings, every other field only when
+    // it is a `LogField` (non-string fields pass through untruncated).
+    const row: LogEntry = {
+      ts: truncateUtf8(entry.ts, 2048),
+      level: entry.level,
+      msg: truncateUtf8(entry.msg, 2048),
+    };
+    for (const [key, value] of Object.entries(entry)) {
+      if (key === "ts" || key === "level" || key === "msg") continue;
+      row[key] = typeof value === "string" ? truncateUtf8(value, 2048) : value;
+    }
+    this.rows[this.next] = row;
     this.next = (this.next + 1) % CAPACITY;
   };
 

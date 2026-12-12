@@ -4,7 +4,7 @@ import { MetricHistory, parseHistoryQuery } from "./history.ts";
 import { readArtifacts } from "./artifacts.ts";
 import { nomad, nomadLog } from "./nomad.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Server, Subprocess } from "bun";
+import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -12,7 +12,7 @@ import { assetResponse as assetResponseBase, IMMUTABLE_CC, REVALIDATE_CC, type A
 import { buildPage, type BuiltPage } from "./page.ts";
 import { BIND_HOST, ConfigError, loadConfig, monoClock, sessionEnv, wallClock, type Config } from "./config.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
-import { wsDesktopSend, type DesktopWs } from "./desktopws.ts";
+import { wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE } from "./loginpage.ts";
 import { launchArgv, LaunchError, termArgv } from "./launch.ts";
 import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
@@ -1494,7 +1494,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               for (;;) {
                 const { done, value } = await stdoutReader.read();
                 if (done) break;
-                await wsDesktopSend(ws as unknown as DesktopWs, value, onDesktopStall);
+                // `ws.data` here is `DesktopData` (this handler only runs for desktop sockets); the handler's `ServerWebSocket<WSData>` still types it as the union, so narrow once at this boundary.
+                await wsDesktopSend(ws as ServerWebSocket<DesktopData>, value, onDesktopStall);
                 if (ws.readyState !== WebSocket.OPEN) break;
               }
             } catch (e) {

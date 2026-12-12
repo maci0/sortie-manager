@@ -129,8 +129,15 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
     if (payload.error === "missing") return { error: "Artifact unavailable", status: 404 };
     if (payload.error === "large") return { error: "Artifact exceeds 4 MiB. Use sortie artifacts pull for larger files.", status: 413 };
     if (mode === "list") {
-      const entries: Entry[] = (payload.entries as Entry[]).slice(0, 250)
-        .filter(entry => validPath(entry.path) && Number.isSafeInteger(entry.size) && entry.size >= 0);
+      if (!Array.isArray(payload.entries)) throw Error();
+      const entries: Entry[] = [];
+      for (const raw of payload.entries.slice(0, 250)) {
+        if (typeof raw !== "object" || raw === null) continue;
+        const candidate = raw as Record<string, unknown>;
+        const entryPath = candidate.path;
+        const size = candidate.size;
+        if (typeof entryPath === "string" && validPath(entryPath) && typeof size === "number" && Number.isSafeInteger(size) && size >= 0) entries.push({ path: entryPath, size });
+      }
       return { entries, truncated: payload.truncated === true };
     }
     const limit = mode === "preview" ? previewLimit : downloadLimit;

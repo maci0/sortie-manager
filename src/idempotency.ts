@@ -4,9 +4,13 @@
  * yields `mismatch` without replay or execution. Keys expire after `ttlMs`. Evict oldest
  * first at `maxEntries`.
  */
+import { defined } from "../defined.ts";
+
 export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 
-type Entry<T> = { hash: string; at: number; promise: Promise<T>; claim?: boolean; settled?: boolean; token?: object };
+// A claim entry (`claim: true`) owns no result: `promise` stays absent until
+// `once`/`every` stores a real one, so awaiting a claim never yields a fabricated value.
+type Entry<T> = { hash: string; at: number; promise?: Promise<T>; claim?: boolean; settled?: boolean; token?: object };
 
 export class DedupLedger<T> {
   private readonly entries = new Map<string, Entry<T>>();
@@ -82,8 +86,10 @@ export class DedupLedger<T> {
       // duplicate kill the holder's guard and install its own entry while the
       // holder's operation still runs, admitting a second copy of the side effect.
       if (hit.hash !== hash) return { kind: "mismatch" };
+      // An expired claim (only reachable past TTL, the branch above having let it
+      // through) holds no promise to join: take over the key and fall through to run.
       if (hit.claim) this.entries.delete(key);
-      return { kind: "ran", value: await hit.promise };
+      else return { kind: "ran", value: await defined(hit.promise) };
     }
     this.cap();
     // Claim the key before running, so a duplicate arriving while `run` is still in its
@@ -141,7 +147,7 @@ export class DedupLedger<T> {
     if (hit) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
     this.cap();
     const token = {};
-    this.entries.set(key, { hash, at: t, promise: Promise.resolve(null as unknown as T), claim: true, token });
+    this.entries.set(key, { hash, at: t, claim: true, token });
     return { verdict: "claimed", token };
   }
 
@@ -167,7 +173,7 @@ export class DedupLedger<T> {
   forget(key: string, value: T): void {
     const e = this.entries.get(key);
     if (!e || e.claim || !e.settled) return;
-    void e.promise.then(
+    void defined(e.promise).then(
       (v) => {
         if (v === value && this.entries.get(key) === e) this.entries.delete(key);
       },

@@ -188,7 +188,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   // Emit agents in name order, not journal encounter order: concurrent reviews end in
   // varying order, so encounter order would make one run's replay differ byte-for-byte
   // (the browser sorts for display either way; the wire map is the replay surface).
-  st.byAgent = Object.fromEntries(Object.entries(st.byAgent).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) as RunStats["byAgent"];
+  st.byAgent = sortedByAgent(st.byAgent);
   st.tokPerS = fin(recent / RATE_WINDOW_S);
   // Both sums must be finite: an overflowing agentSeconds (two 1e308 elapsed values) would otherwise read as a false 0 rate.
   st.tokPerAgentS = Number.isFinite(agentSeconds) && agentSeconds > 0 && Number.isFinite(tokensTimed) ? tokensTimed / agentSeconds : null;
@@ -197,6 +197,15 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
 }
 
 export type FleetStats = Omit<RunStats, "started" | "tokPerAgentS"> & { machines: number };
+
+type AgentCounts = RunStats["byAgent"][string];
+
+/** Name-sorted agents on a null-prototype record: an agent named `__proto__` or `constructor` is data, not a prototype, and wire order must not depend on encounter/scrape order (a replay replays byte-for-byte). */
+function sortedByAgent(byAgent: Record<string, AgentCounts>): RunStats["byAgent"] {
+  const sorted: Record<string, AgentCounts> = Object.create(null) as RunStats["byAgent"];
+  for (const agent of Object.keys(byAgent).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) sorted[agent] = defined(byAgent[agent]);
+  return sorted;
+}
 
 /** Fleet totals over every machine; unmeasured lines stay null. */
 export function aggregate(runs: RunStats[]): FleetStats {
@@ -242,6 +251,6 @@ export function aggregate(runs: RunStats[]): FleetStats {
     a.tokens = fin(a.tokens);
   }
   // Same wire-order rule as parseJournal: fleet totals must not depend on scrape/machine order.
-  f.byAgent = Object.fromEntries(Object.entries(f.byAgent).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) as FleetStats["byAgent"];
+  f.byAgent = sortedByAgent(f.byAgent);
   return f;
 }
