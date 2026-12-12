@@ -1,8 +1,11 @@
 # Security
 
 sortie-manager is a single-operator, loopback-only web app. It binds
-`127.0.0.1` only, requires a per-start session token for `/api/*`, `/ws/*`,
-`/novnc/*`, and the app shell (`/` and its chunks), and checks Host on every
+`127.0.0.1` only, requires a per-start session token for `/ws/*`,
+`/novnc/*`, the app shell (`/` and its chunks), and `/api/*` except
+`POST /api/otlp/v1/traces` (Host plus a dedicated ingest bearer, never
+the session cookie; `src/server.ts`) and cookie-free `GET /metrics`
+(self series only, below), and checks Host on every
 route (and Origin for writes and WebSockets). Document/API replies carry a
 Content-Security-Policy, `nosniff`, `X-Frame-Options: DENY`,
 `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`,
