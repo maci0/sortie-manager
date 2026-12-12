@@ -258,8 +258,12 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
     // reused low sequence would sort the newest copy oldest and prune it immediately.
     // Legacy `-2`/`-3` suffixes count as their number for the same reason.
     let seq = -1;
+    // One compiled pattern per delete, not one per trash entry: `name` passed
+    // PROFILE_NAME (pathOf above) and `stamp` is base36, so neither interpolates
+    // regex metacharacters into the pattern.
+    const sameStamp = new RegExp(`^${name}\\.${stamp}(?:[-_](\\d+))?${EXT}$`);
     for (const f of await readdir(trash)) {
-      const m = new RegExp(`^${name}\\.${stamp}(?:[-_](\\d+))?${EXT}$`).exec(f);
+      const m = sameStamp.exec(f);
       if (m) seq = Math.max(seq, m[1] === undefined ? 0 : Number(m[1]));
     }
     const dest = seq < 0 ? join(trash, `${name}.${stamp}${EXT}`) : join(trash, `${name}.${stamp}_${String(seq + 1).padStart(6, "0")}${EXT}`);

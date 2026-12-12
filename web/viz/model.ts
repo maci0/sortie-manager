@@ -236,6 +236,17 @@ export function hubCaption(backend: string, machines: number): string {
  * over-counts combining/astral text ("é" NFD, flags) and under-counts wide text (CJK, emoji).
  * This is an estimate for the fit gate only; renderers still clip/squash to the true box.
  */
+
+/** Grapheme segmenter for `displayColumns`: one instance for the page's life, not one per
+ * caption (constructing it per call measured ~3x the cost of the segment run itself). */
+const GRAPHEME_SEGMENTER: Intl.Segmenter | null = (() => {
+  try {
+    return new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  } catch {
+    return null; // older runtime: displayColumns falls back to per-code-point width
+  }
+})();
+
 function displayColumns(s: string): number {
   let cols = 0;
   const wide = (cp: number): boolean =>
@@ -257,9 +268,10 @@ function displayColumns(s: string): number {
     }
     return w;
   };
-  try {
-    for (const { segment } of new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)) cols += clusterWidth(segment);
-  } catch {
+  const segmenter = GRAPHEME_SEGMENTER;
+  if (segmenter) {
+    for (const { segment } of segmenter.segment(s)) cols += clusterWidth(segment);
+  } else {
     for (const ch of s) cols += clusterWidth(ch);
   }
   return cols;

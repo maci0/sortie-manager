@@ -1,5 +1,5 @@
 import { defined } from "../defined.ts";
-import { Database } from "bun:sqlite";
+import { Database, type Statement } from "bun:sqlite";
 import { constants, closeSync, fsyncSync, fstatSync, openSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { SESSION_ID } from "./session.ts";
@@ -139,12 +139,34 @@ export class MetricHistory {
   private readonly incidents = new Map<string, Incident>();
   private readonly emit: (session: string, kind: AlertKind, detail: string) => void;
   private readonly routes: HistoryConfig["routes"];
+  // Fixed SQL prepared once per instance: `sample()` runs per telemetry frame per
+  // watched machine, so re-preparing its transaction's statements every call was
+  // per-sample string-keyed lookups in the write loop. The query-shaped statements
+  // in `read()` vary by id count/field, so they stay per-call (one prepare each).
+  private readonly insertAlert: Statement;
+  private readonly insertHost: Statement;
+  private readonly deleteWorkload: Statement;
+  private readonly insertWorkload: Statement;
+  private readonly pruneHost: Statement;
+  private readonly pruneAlert: Statement;
   private nextPrune = 0;
 
   constructor(config: HistoryConfig, emit: (session: string, kind: AlertKind, detail: string) => void) {
     this.db = privateDatabase(config.file);
     this.routes = config.routes;
     this.emit = emit;
+    this.insertAlert = this.db.query("INSERT INTO history_alert(at,session,kind,detail) VALUES (?,?,?,?)");
+    this.insertHost = this.db.query(`INSERT INTO history_host VALUES (?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(session, at) DO UPDATE SET
+          cpu=excluded.cpu, memory=excluded.memory, disk_read=excluded.disk_read, disk_write=excluded.disk_write,
+          net_rx=excluded.net_rx, net_tx=excluded.net_tx, gpu=excluded.gpu, gpu_mem=excluded.gpu_mem, gpu_temp=excluded.gpu_temp
+        WHERE history_host.cpu IS NULL AND excluded.cpu IS NOT NULL`);
+    this.deleteWorkload = this.db.query("DELETE FROM history_workload WHERE session = ? AND at = ?");
+    this.insertWorkload = this.db.query(`INSERT INTO history_workload VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET
+          cpu = cpu + excluded.cpu,
+          memory = CASE WHEN memory IS NULL OR excluded.memory IS NULL THEN NULL ELSE memory + excluded.memory END`);
+    this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
+    this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
   }
 
   close(): void { this.db.close(); }
@@ -175,7 +197,7 @@ export class MetricHistory {
 
   private alert(session: string, at: number, kind: AlertKind, detail: string): void {
     if (this.routes.has("log")) this.emit(session, kind, detail);
-    if (this.routes.has("history")) this.db.query("INSERT INTO history_alert(at,session,kind,detail) VALUES (?,?,?,?)").run(at, session, kind, detail);
+    if (this.routes.has("history")) this.insertAlert.run(at, session, kind, detail);
   }
 
   disconnect(session: string, now: number): void {
@@ -215,23 +237,16 @@ export class MetricHistory {
     // valued row from being overwritten by the stepped-back sample.
     const at = Math.floor(now / SAMPLE_MS) * SAMPLE_MS;
     this.db.transaction(() => {
-      const saved = this.db.query(`INSERT INTO history_host VALUES (?,?,?,?,?,?,?,?,?,?,?)
-        ON CONFLICT(session, at) DO UPDATE SET
-          cpu=excluded.cpu, memory=excluded.memory, disk_read=excluded.disk_read, disk_write=excluded.disk_write,
-          net_rx=excluded.net_rx, net_tx=excluded.net_tx, gpu=excluded.gpu, gpu_mem=excluded.gpu_mem, gpu_temp=excluded.gpu_temp
-        WHERE history_host.cpu IS NULL AND excluded.cpu IS NOT NULL`).run(
+      const saved = this.insertHost.run(
         session, at, m.cpuPct, percent(m.memUsedKiB, m.memTotalKiB), m.diskReadBps, m.diskWriteBps,
         m.netRxBps, m.netTxBps, m.gpuPct, percent(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB), m.gpuTemperatureC,
       );
       if (!saved.changes) return;
-      this.db.query("DELETE FROM history_workload WHERE session = ? AND at = ?").run(session, at);
+      this.deleteWorkload.run(session, at);
       for (const p of m.top) {
         const name = label(p.comm);
         if (!name) continue;
-        this.db.query(`INSERT INTO history_workload VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET
-          cpu = cpu + excluded.cpu,
-          memory = CASE WHEN memory IS NULL OR excluded.memory IS NULL THEN NULL ELSE memory + excluded.memory END`)
-          .run(session, at, name, p.cpu, p.mem);
+        this.insertWorkload.run(session, at, name, p.cpu, p.mem);
       }
     })();
     this.prune(now);
@@ -239,8 +254,8 @@ export class MetricHistory {
 
   private prune(now: number): void {
     if (now < this.nextPrune) return;
-    this.db.query("DELETE FROM history_host WHERE at < ?").run(now - RETENTION_MS);
-    this.db.query("DELETE FROM history_alert WHERE at < ?").run(now - RETENTION_MS);
+    this.pruneHost.run(now - RETENTION_MS);
+    this.pruneAlert.run(now - RETENTION_MS);
     for (const [id, state] of this.incidents) if (state.seen < now - ORPHAN_WINDOW_MS) this.incidents.delete(id);
     this.nextPrune = now + 3600000;
   }

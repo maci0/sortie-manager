@@ -109,26 +109,30 @@ export class TelemetryHistory {
     let seconds = 0;
     let samples = 0;
     let previous: Point | null = null;
+    // One pass over the points accumulates every key's online mean alongside
+    // seconds/samples: the per-key mean() loops below walked the same array nine
+    // times per draw (drawScope runs on every telemetry frame).
+    const counts: Record<Key, number> = { cpu: 0, iowait: 0, mem: 0, rx: 0, tx: 0, rd: 0, wr: 0, gpu: 0, vram: 0 };
+    const averages: Record<Key, number> = { cpu: 0, iowait: 0, mem: 0, rx: 0, tx: 0, rd: 0, wr: 0, gpu: 0, vram: 0 };
+    const keys: Key[] = ["cpu", "iowait", "mem", "rx", "tx", "rd", "wr", "gpu", "vram"];
     for (const point of this.points) {
       if (point) samples++;
       if (point && previous) seconds += point.at - previous.at;
       previous = point;
-    }
-    const mean = (key: Key): number | null => {
-      let n = 0;
-      let avg = 0;
-      for (const point of this.points) {
-        const v = point?.values[key];
+      if (!point) continue;
+      for (const key of keys) {
+        const v = point.values[key];
         if (v !== null && v !== undefined && Number.isFinite(v)) {
           // Divide first, then add: `(v - avg) / ++n` overflows when v and avg are
           // opposite-signed extremes (1e308 and -1e308: their difference is
           // Infinity, poisoning a true mean of 0). The increment form keeps every
           // partial result finite for finite samples, so no mean is dropped.
-          avg += v / ++n - avg / n;
+          const n = ++counts[key];
+          averages[key] += v / n - averages[key] / n;
         }
       }
-      return n && Number.isFinite(avg) ? avg : null;
-    };
+    }
+    const mean = (key: Key): number | null => (counts[key] && Number.isFinite(averages[key]) ? averages[key] : null);
     return { seconds, samples, means: {
       cpu: mean("cpu"), iowait: mean("iowait"), mem: mean("mem"), gpu: mean("gpu"), vram: mean("vram"),
       rx: mean("rx"), tx: mean("tx"), rd: mean("rd"), wr: mean("wr"),
