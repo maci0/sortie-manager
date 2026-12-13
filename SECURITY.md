@@ -129,7 +129,7 @@ moving to a current release. There is no backport promise.
   net/disk/filesystem counters, TCP retransmits), torn netdev lines, torn
   pid rows (a process-walk line cut mid-fields is dropped, never shown with
   its own numbers as its `comm`) and pids outside 2..`PID_MAX` (4194304,
-  `src/pid.ts`, the kill endpoint's shared bound), normalizes remote epoch readings by unit window (journal `now` in s/ms/µs/ns and fleet-page stamps in s/µs, each window ending at 2100, nanoseconds past the safe-integer guard dropped, so a `%s%6N` remote cannot age every stamp out or pin it fresh, `src/gauntlet.ts` `epochSeconds`, `src/metrics.ts` `promTs`), and psi `avg10` over 100 as missing, and counters that
+  `src/pid.ts`, the kill endpoint's shared bound), normalizes remote epoch readings by unit window (journal `now` in s/ms/µs/ns and fleet-page stamps in s/µs, each window ending at 2100, nanoseconds past the safe-integer guard dropped, so a `%s%6N` remote cannot age every stamp out or pin it fresh, `src/gauntlet.ts` `epochSeconds`, `src/metrics.ts` `promTs`), and psi `avg10` over 100, negative, or not a whole strict decimal (`1e308`, `0x32`, `50abc` — captured whole and held to the `numField` rule, so a partial prefix cannot fabricate a stall share, `src/stats.ts` `psiAvg10`) as missing, and counters that
   overflow on sum or scaling and over-range meminfo/TCP counts likewise read
   as missing with percentages saturating (`src/stats.ts`; the browser
   `/ws/stats` consumer `sampleMachine` likewise requires both VRAM
@@ -149,7 +149,10 @@ moving to a current release. There is no backport promise.
   per-call text/log work stops at its cap instead of scaling with input
   size (capped UTF-8 walks in `src/text.ts`, log-search folds at append
   on null-prototype rows in `src/log-search.ts`, so a `__proto__` log
-  field is stored as data), and credential flag values plus nameless bare prefixes
+  field is stored as data; the same null-prototype rule covers the OTLP
+  summary keyed by remote agent id (`src/agent-telemetry.ts`) and the
+  child-env record keyed by env name (`src/childenv.ts`), so a
+  `__proto__` id or env name is data, not a prototype to mutate), and credential flag values plus nameless bare prefixes
   (`ghp_`/`sk-`/`AKIA`-shaped tokens, `SECRET_BARE` in `src/redact.ts`;
   quoted values, URL passwords and `curl -u` passwords included) are
   redacted from displayed probe/component lines, probe/component/journal/scrape/
