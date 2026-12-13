@@ -190,10 +190,28 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
       if (payload.truncated !== false) throw new Error("artifact download reply is truncated");
       return { bytes };
     }
-    let text: string;
+    let text = "";
     try {
-      const end = payload.truncated === true ? bytes.lastIndexOf(10) + 1 : bytes.length;
-      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, end));
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      // Back off to the last newline so a truncated preview never shows half a line.
+      // A chunk with no newline at all (one long line past the cap) has nothing to back
+      // off to: `lastIndexOf` is -1 there and `end` 0 previewed the file as empty, so
+      // show the whole chunk instead, trimming only a trailing sequence the cap split.
+      let end = payload.truncated === true ? bytes.lastIndexOf(10) + 1 : bytes.length;
+      if (payload.truncated === true && end === 0) end = bytes.length;
+      let decoded: string | null = null;
+      try {
+        decoded = decoder.decode(bytes.subarray(0, end));
+      } catch (e) {
+        // Only the cap-split tail may be trimmed (up to 3 bytes of a 4-byte sequence);
+        // a decode fault deeper in the chunk is not UTF-8 text and still refuses below.
+        if (payload.truncated !== true || end <= 0) throw e;
+        for (let trim = 1; trim <= 3 && decoded === null; trim++) {
+          try { decoded = decoder.decode(bytes.subarray(0, end - trim)); } catch { if (trim === 3) throw e; }
+        }
+      }
+      if (decoded === null) throw new Error("artifact preview is not UTF-8 text");
+      text = decoded;
       if (text.includes("\0")) throw new Error("artifact preview contains NUL");
     } catch {
       return { error: "Preview requires a UTF-8 text file", status: 415 };

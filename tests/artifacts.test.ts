@@ -73,6 +73,17 @@ process.exit(await child.exited);
   }
 });
 
+test("a truncated preview with no newline in the first chunk still shows its head, not empty text", async () => {
+  // The real reader returns the first 32 KiB with `truncated: true`; the preview cut
+  // backs off to the last newline so a split line never shows half — but a file whose
+  // first chunk holds no newline at all (one long line: a minified asset, a JSON blob)
+  // backed off to byte 0 and previewed as empty text, hiding a file the panel exists to
+  // show. With no newline to back off to, the UTF-8-safe head of the chunk is the preview.
+  const longLine = async () => ({ out: JSON.stringify({ data: Buffer.from("x".repeat(32 * 1024)).toString("base64"), truncated: true }), code: 0 });
+  const result = await readArtifacts("20261212-120000", new URLSearchParams("mode=preview&path=big.txt"), longLine);
+  expect(result).toEqual({ text: "x".repeat(32 * 1024), truncated: true });
+});
+
 test("a bad session id is refused before any probe runs, never spliced into the reader script", async () => {
   // `readArtifacts` splices `id` into the remote python reader argv. The
   // SESSION_ID gate is the only thing between a caller-supplied id and that
