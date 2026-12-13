@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
 /** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
+import { byId } from "./dom.ts";
 import { dateOf } from "./time.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
 
@@ -222,12 +223,6 @@ export class Activity {
     t.addEventListener("focusin", pause);
     t.addEventListener("focusout", resume);
   }
-}
-
-function byId<T extends HTMLElement = HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`missing #${id}`);
-  return el as T;
 }
 
 /** Time, a lamp in the new state's color (plain when gone), name and change; all text via textContent. An unnameable clock reading (`at` null) shows no time instead of throwing on `toISOString()` mid-render. */

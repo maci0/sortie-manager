@@ -1,6 +1,5 @@
-import { defined } from "../defined.ts";
 import { graphemeSegmenter } from "../grapheme.ts";
-import { remoteText, showDialogRestoringFocus } from "./dom.ts";
+import { byId, remoteText, showDialogRestoringFocus } from "./dom.ts";
 
 /** First 8 graphemes: `slice(0, 8)` counts UTF-16 units and can cut an astral
  * character in half, leaving a lone surrogate in the display; counting code
@@ -54,7 +53,7 @@ export function mountNomad(
   clearSubmitKey: (scope: string) => void,
 ): (opener?: HTMLElement | null) => void {
   document.body.insertAdjacentHTML("beforeend", markup);
-  const $ = <T extends HTMLElement = HTMLElement>(id: string) => defined(document.getElementById(id)) as T;
+  const $ = byId;
   const dialog = $<HTMLDialogElement>("nomad");
   const select = $<HTMLSelectElement>("nomad-job");
   const rows = remoteText($<HTMLPreElement>("nomad-rows"), "Nomad jobs");

@@ -227,7 +227,7 @@ for (const line of read("bun.lock").split(/\r?\n/)) {
   if (/^ {4}"[^"]+": \[/.test(line)) pkgLines++;
   const m = /^ {4}"([^"]+)": \["([^"]+@[^"]+)", .*?, "(sha512-[^"]+)"\]/.exec(line);
   if (!m) continue;
-  const [, key, resolved, integrity] = m as unknown as [string, string, string, string];
+  const [, key = "", resolved = "", integrity = ""] = m;
   const at = resolved.lastIndexOf("@");
   const rName = resolved.slice(0, at);
   const lic = licenseFor(key);

@@ -1,6 +1,13 @@
 /** Locale-aware numeric comparator shared by fleet sorting (`dashboard.ts` breakdown ties keep it here so `resources.ts`/`lanes.ts` need no dashboard import for sorting). */
 export const natural: (a: string, b: string) => number = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
+/** The element with id `id`, typed as `T` (the cast is unverifiable: the page markup is the contract). Throws when absent — every caller names an id its own markup just inserted. */
+export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
+  const found = document.getElementById(id);
+  if (!found) throw new Error(`missing #${id}`);
+  return found as T;
+}
+
 type ElProps<K extends keyof HTMLElementTagNameMap> = Partial<HTMLElementTagNameMap[K]> & Record<`aria-${string}`, string>;
 
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps<K> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {

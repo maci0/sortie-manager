@@ -205,6 +205,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // seeded replay advances simulated time once and settles them all; production omits
   // `cfg.timers` and keeps real timers.
   const timers: CollectTimers = cfg.timers ?? REAL_TIMERS;
+  const clearOrphan = (d: TermData): void => {
+    if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
+  };
   // `let`: a configured port of 0 binds ephemeral; `secHeaders` (and the host/origin
   // allowlists below) are re-scoped to the bound port after the listen call, or every
   // request bearing the real port's Host would 421.
@@ -398,7 +401,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // queue's drain time. A timed-out waiter removes itself from the queue before
       // answering spawn-shaped, so the finally below can never hand it a slot it no
       // longer owns and strand that slot on a probe that already answered.
-      const timersImpl = cfg.timers ?? { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t) };
+      const timersImpl = timers;
       const granted = await new Promise<boolean>((go) => {
         let settled = false;
         const waiter = () => {
@@ -2093,7 +2096,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           try {
             if (provisionTimer) timers.clearTimeout(provisionTimer);
             d.provisionSlot?.();
-            if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
+            clearOrphan(d);
             clearTermStall(d, timers);
             // The child is gone but a grandchild can hold its pipes: cancel the
             // pipe-term readers here too, as the desktop exited path does, or they
@@ -2254,7 +2257,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (d.orphan) timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>);
           d.orphan = timers.setTimeout(() => { d.orphan = null; if (d.proc && d.proc.exitCode === null) killGroup(d.proc); }, cfg.orphanMs ?? ORPHAN_MS);
         } else {
-          if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
+          clearOrphan(d);
           streamProcs.delete(d);
         }
       },
@@ -2321,7 +2324,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (d.kind === "term") {
         // A keepOnClose terminal whose tab closed is parked here with a live
         // orphan timer: clear it, or it fires into a stopped server.
-        if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
+        clearOrphan(d);
         clearTermStall(d, timers);
         if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
       }

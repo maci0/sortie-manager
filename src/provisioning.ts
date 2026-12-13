@@ -5,7 +5,7 @@ import type { SortieResult } from "./sortie.ts";
 import { errFields, errMessage, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { redact } from "./redact.ts";
-import { MAX_TIMER_MS, type CollectTimers } from "./spawn.ts";
+import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./spawn.ts";
 import { tailChars } from "./text.ts";
 
 export const PROVISION_RUNTIME_MS: number = 10 * 60_000;
@@ -68,7 +68,7 @@ export class Provisioning {
     this.now = now;
     this.ts = ts;
     this.mintId = mintId;
-    this.timers = timers ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
+    this.timers = timers ?? REAL_TIMERS;
   }
 
   submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true } | { kind: "full" | "mismatch" | "budget" } {

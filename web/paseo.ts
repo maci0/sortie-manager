@@ -1,4 +1,4 @@
-import { defined } from "../defined.ts";
+import { byId } from "./dom.ts";
 
 const markup = `<div class="row">
   <label>Local Paseo port <input id="paseo-port" type="number" min="1" max="65535" step="1" value="6767" required aria-describedby="paseo-connect-hint"></label>
@@ -17,7 +17,7 @@ export function mountPaseo(
   setStatus: (id: string, message: string, tone?: "bad") => void,
   errMessage: (error: unknown) => string,
 ): { connection: (port: number | null) => void; pending: (id: string) => boolean } {
-  const $ = <T extends HTMLElement = HTMLElement>(id: string) => defined(document.getElementById(id)) as T;
+  const $ = byId;
   $("paseo-controls").insertAdjacentHTML("beforeend", markup);
   const paseoPending = new Set<string>();
 

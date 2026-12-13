@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { el, natural, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, el, natural, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -60,9 +60,7 @@ type Metrics = TelemetrySample & {
 };
 type Info = { kernel: string; hostname: string; cpus: number; cpuModel: string | null; os: string | null; pageKiB: number | null };
 
-const $ = <T extends HTMLElement = HTMLElement>(id: string) => {
-  return defined(document.getElementById(id)) as T;
-};
+const $ = byId;
 
 const tbody = (id: string) => defined($(id).querySelector("tbody"));
 

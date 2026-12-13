@@ -10,7 +10,7 @@ import { childEnv } from "./childenv.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
-import { drainStderr, GROUP_SPAWN, killGroup, MAX_TIMER_MS, STDERR_KEEP, type CollectTimers } from "./spawn.ts";
+import { drainStderr, GROUP_SPAWN, killGroup, MAX_TIMER_MS, REAL_TIMERS, STDERR_KEEP, type CollectTimers } from "./spawn.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
 import { requireSessionId } from "./session.ts";
 import { lastLines, tailChars } from "./text.ts";
@@ -107,7 +107,7 @@ export class Collector {
     this.id = id;
     this.onRelease = onRelease ?? null;
     this.onClaim = onClaim ?? null;
-    this.timers = cfg.timers ?? { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
+    this.timers = cfg.timers ?? REAL_TIMERS;
     this.metrics = metrics;
     this.observe = observe;
   }
