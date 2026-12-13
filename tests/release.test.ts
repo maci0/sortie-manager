@@ -827,6 +827,9 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   expect(read("Makefile")).toContain("bun --no-env-file scripts/sbom.ts");
   for (const [name, script] of Object.entries((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts ?? {})) {
     if (name === "start" || name === "demo") continue; // demo mirrors `bun start`: operator .env auto-load kept, like make demo
+    // test-one/shellcheck spawn no bun themselves: they delegate to the
+    // Makefile targets, whose recipes seal every bun invocation there.
+    if (name === "test-one" || name === "shellcheck") continue;
     expect(script, `package.json ${name} seals env files`).toContain("--no-env-file");
   }
 });
@@ -1349,6 +1352,11 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // leg's `bash -n`), so a bash-less host must name it at the gate instead
   // of a bare ENOENT from the first spawn.
   expect(make).toContain("check-tools: bash not found on PATH");
+  // git is spawned the same way: the changelog-touch and version-tag guards
+  // below walk `git log`/`git tag` and SKIP (green) where git is unavailable,
+  // while CI pins fetch-depth: 0 and runs them blocking — so a git-less host
+  // passed `make check` locally and failed only after push.
+  expect(make).toContain("check-tools: git not found on PATH");
   // The CI shellcheck install lands under RUNNER_TEMP, never the home dir,
   // so a stale home-bin binary cannot shadow the pinned one (or vice versa).
   expect(read(".github/workflows/ci.yml")).toContain('install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$RUNNER_TEMP/bin/shellcheck"');
@@ -1585,13 +1593,24 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.demo).toContain("run 'make install' first");
   expect(pkg.scripts?.demo).toContain('SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie"');
   // check/test name the check-tools hosts like `make check` does, instead of
-  // python3/curl/openssl surfacing as a parse 127 or a bare premise failure.
+  // python3/curl/openssl/git surfacing as a parse 127 or a bare premise failure
+  // (git-less: the release guards below SKIP green locally, block in CI).
   for (const name of ["check", "test"] as const) {
     const script = pkg.scripts?.[name] ?? "";
     expect(script, `${name} names python3`).toContain("python3 not found on PATH");
     expect(script, `${name} names curl`).toContain("curl not found on PATH");
     expect(script, `${name} names openssl`).toContain("openssl not found on PATH");
+    expect(script, `${name} names git`).toContain("git not found on PATH");
   }
+  // `bun run start` is the bare-clone trap `demo` already guarded: without
+  // node_modules it started and answered every page 503 Bundle failed
+  // naming no install, while `make run` refused via check-deps.
+  expect(pkg.scripts?.start).toContain("start: node_modules missing; run 'make install' first");
+  // make-only targets mirrored for the `bun run` instinct: test-one and
+  // shellcheck delegate to the Makefile (FILE=/TEST_ARGS= normalization and
+  // the SHELL_SCRIPTS list stay single-sourced there), not Script not found.
+  expect(pkg.scripts?.["test-one"]).toBe("FILE=$" + "{FILE:-} TEST_ARGS=$" + "{TEST_ARGS:-} make test-one");
+  expect(pkg.scripts?.shellcheck).toBe("make shellcheck");
   // test-one forwards TEST_ARGS into its single file, so the fastest loop
   // (one file, one test name) is one command instead of loading all 66 files.
   expect(make).toContain("bun --no-env-file test $$f $(TEST_ARGS)");

@@ -31,7 +31,9 @@ endif
 # depth fixture; desktop-fallback suite; browser-harness CLI checks), curl (release
 # reproducibility wire fetch), openssl (Nomad mTLS TLS fixture in tests/nomad.test.ts) and
 # bash (probe/journal/scrape/component sections run under `bash -c`; the sortie stand-ins
-# shebang `#!/usr/bin/env bash`; the check gate's shell-lint leg runs `bash -n`).
+# shebang `#!/usr/bin/env bash`; the check gate's shell-lint leg runs `bash -n`) and
+# git (tests/release.test.ts changelog-touch/version-tag guards walk `git log`/`git tag`;
+# without it they SKIP locally — green — while CI, which pins fetch-depth: 0, runs them blocking).
 # Without the gate a missing python3 fails the depth test with a bare expect mismatch and
 # silently skips the desktop leg; a missing curl crashes the wire child with no tool named;
 # a missing openssl fails the mTLS suite as a bare "Could not generate local Nomad TLS
@@ -60,6 +62,7 @@ check-tools:
 	@command -v curl >/dev/null 2>&1 || { echo "check-tools: curl not found on PATH; install curl (tests/release.test.ts wire fetch spawns it)" >&2; exit 2; }
 	@command -v openssl >/dev/null 2>&1 || { echo "check-tools: openssl not found on PATH; install openssl (tests/nomad.test.ts mTLS fixture spawns it)" >&2; exit 2; }
 	@command -v bash >/dev/null 2>&1 || { echo "check-tools: bash not found on PATH; install bash (tests spawn it: probe/journal/scrape sections, fake-sortie shebang, shell-lint leg)" >&2; exit 2; }
+	@command -v git >/dev/null 2>&1 || { echo "check-tools: git not found on PATH; install git (tests/release.test.ts changelog/tag guards walk git log/tag; without it they SKIP locally but run blocking in CI)" >&2; exit 2; }
 
 help:
 	@printf '%s\n' \
