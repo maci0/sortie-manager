@@ -14,7 +14,7 @@ export const LOGIN_PAGE = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>sortie-manager sign-in</title>
+<title>sortie manager sign-in</title>
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#0c100d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2030'%3E%3Cpath%20fill='%23ff8a3d'%20d='M2%2014%2028%203%2017%2029l-3-11%208-9-10%208z'/%3E%3C/svg%3E">
@@ -32,7 +32,10 @@ h1 span { color: #a8b3a6; font-weight: 400; }
 #signin-retry { margin-top: 0.75rem; min-height: 1.5rem; min-width: 1.5rem; padding: 0.3125rem 0.75rem; font: inherit; color: #e8ece7; background: #232a24; border: 1px solid #8fa294; cursor: pointer; }
 ::selection { background: #333d33; color: #e8ece7; }
 /* Visible focus on the only stop a failed sign-in offers: Retry (WCAG 2.4.7). */
-a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 2px; }
+a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 1px; }
+::-webkit-scrollbar { width: 0.5rem; height: 0.5rem; }
+::-webkit-scrollbar-thumb { background: #8fa294; }
+::-webkit-scrollbar-track { background: transparent; }
 @media (forced-colors: active) { a:focus-visible, button:focus-visible { outline: 2px solid Highlight; } }
 @media (pointer: coarse) { button { min-height: 2.75rem; min-width: 2.75rem; } }
 </style>

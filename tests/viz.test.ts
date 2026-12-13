@@ -515,6 +515,16 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   for (const raw of ["font-size: 0.75rem;", "font-size: 0.875rem;", "font-size: 1.625rem;"]) {
     expect(css).not.toContain(raw);
   }
+  // Sign-in quotes the app's wordmark and focus geometry verbatim, not a second spelling:
+  // the tab reads "sortie manager" like the app bar, and the amber ring sits 1px out like
+  // every app stop (the old 2px offset and hyphenated title were off-token defaults).
+  expect(login).toContain("<title>sortie manager sign-in</title>");
+  expect(login).toContain("a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 1px; }");
+  expect(login).not.toContain("outline-offset: 2px");
+  // WebKit scrollbars take the square cockpit plate (Firefox already thin via scrollbar-*):
+  // the old UA rounded chrome was the one surface outside the pinned tokens.
+  expect(css).toContain("::-webkit-scrollbar-thumb { background: var(--rule); }");
+  expect(login).toContain("::-webkit-scrollbar-thumb { background: #8fa294; }");
   // Native disclosure and progress take the cockpit paint, not UA chrome.
   expect(css).toContain('summary::marker { content: "▸ "; color: var(--dim); }');
   expect(css).toContain("progress, .bar-meter, .core { border: 1px solid CanvasText; }");

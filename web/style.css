@@ -29,6 +29,11 @@
 }
 
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+/* WebKit/Blink scrollbar takes the cockpit plate too, square like every corner here:
+   without it the fleet scrollers fall back to the browser's rounded OS chrome. */
+::-webkit-scrollbar { width: 0.5rem; height: 0.5rem; }
+::-webkit-scrollbar-thumb { background: var(--rule); }
+::-webkit-scrollbar-track { background: transparent; }
 
 html, body { height: 100%; }
 
