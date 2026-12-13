@@ -51,7 +51,10 @@ test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntle
   const fleetLog = cap.lines.map((l) => { try { return JSON.parse(l) as { msg?: string; cmd?: string; kind?: string; rid?: string }; } catch { return {}; } }).find((e) => e.msg === "fleet metrics inventory failed");
   expect(fleetLog?.cmd).toBe("ls");
   expect(fleetLog?.kind).toBe("spawn");
-  expect(fleetLog?.rid).toBeTruthy();
+  // The rid pivots the fleet line to the /metrics request: it must be the
+  // bounded request-id shape requestId() mints/accepts, never an empty or
+  // unbounded string a broken bind could leak into the log line.
+  expect(fleetLog?.rid, "fleet log rid shape").toMatch(/^[A-Za-z0-9._-]{1,64}$/);
   const broken = await gauntlet();
   expect(broken.status).toBe(502);
   const brokenBody = (await broken.json()) as { error?: { kind: string; message: string } };

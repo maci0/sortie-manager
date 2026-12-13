@@ -233,7 +233,7 @@ test("history verification: foreign-key orphans refuse at open, backup, and veri
     verifyHistoryFile(snap);
     expect(readFileSync(snap).equals(before)).toBe(true);
     const absent = join(dir, "absent.db");
-    expect(() => verifyHistoryFile(absent)).toThrow();
+    expect(() => verifyHistoryFile(absent)).toThrow(/ENOENT/);
     expect(existsSync(absent)).toBe(false);
     expect(() => verifyHistoryFile("relative.db")).toThrow(/absolute/);
   } finally { rmSync(dir, { recursive: true, force: true }); }

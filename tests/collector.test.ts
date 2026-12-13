@@ -422,7 +422,9 @@ test("Collector ends the live gauge on a clean stop, counted once as ended", asy
   c.subs.add({ send: () => {} });
   try {
     c.start();
-    await new Promise((r) => setTimeout(r, 100));
+    const live0 = () => { const ls: string[] = []; reg.renderInto(ls); return ls.join("\n"); };
+    const liveDeadline = Date.now() + 5_000;
+    while (Date.now() < liveDeadline && !live0().includes("sortie_manager_streams_live 1")) await new Promise((r) => setTimeout(r, 10));
     const live = () => {
       const lines: string[] = [];
       reg.renderInto(lines);

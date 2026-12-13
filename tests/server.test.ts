@@ -386,7 +386,9 @@ test("a malformed Host gets a header-carrying 421, not Bun's stack-trace page", 
   expect(raw.toLowerCase()).toContain("content-security-policy");
   expect(raw).not.toContain("DevErrorPage");
   // Accounted like every /api reply: the rid echoes and the 421 counts under route="other".
-  expect(raw.match(/x-request-id: [^\r\n]+/)?.[0]).toBeTruthy();
+  // Pin the minted rid itself, not mere presence: a broken mint echoing the
+  // malformed Host (or any unbounded bytes) into the header must fail here.
+  expect(raw.match(/x-request-id: [A-Za-z0-9._-]{1,64}\r\n/)?.[0], "421 rid is a bounded request id").toMatch(/^x-request-id: [A-Za-z0-9._-]{1,64}\r\n$/);
   const metrics = await (await fetch(`${base}/metrics`)).text();
   expect(metrics).toContain(`sortie_manager_http_requests_total{route="other",status="4xx"} `);
 });

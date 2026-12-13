@@ -15,6 +15,19 @@ const session = "20261212-123456";
 const job = { ID: "example" };
 const cfg = { port: 4646, token: "local-test-credential", jobs: [job] };
 const task = "worker";
+// `readNomad` validation refusals are message-less by design (src/nomad.ts:
+// "no catalog content rides the error"), but fs/decoder failures under them
+// (ENOENT/ELOOP on a credential path, fatal UTF-8) name only the path/codec,
+// never catalog bytes. A bare toThrow() would pass for a refusal naming the
+// token itself; pin refusal + no token-shaped content in the message while
+// accepting those two legitimate shapes (blank, or path/codec only).
+const blankThrow = (fn: () => unknown): void => {
+  let e: unknown;
+  try { fn(); } catch (err) { e = err; }
+  expect(e, "readNomad refused").toBeInstanceOf(Error);
+  const msg = (e as Error).message;
+  expect(msg === "" || /^(ENOENT|ELOOP|EACCES|ENOTDIR|EISDIR):/.test(msg) || msg === "The encoded data was not valid for encoding utf-8", `refusal leaks no credential: ${msg}`).toBe(true);
+};
 const list = [{ ID: allocation, NodeID: node, ClientStatus: "pending", CreateIndex: 8,
   TaskStates: { [task]: { Events: [{ Time: 1, DisplayMessage: "Preparing" }, { Time: 2, DisplayMessage: "Waiting for image TOKEN=hidden" }] } },
 }];
@@ -30,21 +43,21 @@ test("a BOM-led catalog parses, an unknown key or a world-readable inline token 
     writeFileSync(catalog, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(cfg))]), { mode: 0o600 });
     expect(readNomad(catalog)).toMatchObject(cfg);
     chmodSync(catalog, 0o644);
-    expect(() => readNomad(catalog)).toThrow();
+    blankThrow(() => readNomad(catalog));
     chmodSync(catalog, 0o600);
     // A misspelled top-level key (`tlsdir`/`managd`/`por`) is a typo, not an extension:
     // it used to load as absent — plaintext HTTP where the operator configured TLS,
     // external mode where they configured managed — with no startup word.
     for (const typo of [{ tlsdir: "/abs/tls" }, { managd: true }, { por: 9999 }]) {
       writeFileSync(catalog, JSON.stringify({ ...cfg, ...typo }), { mode: 0o600 });
-      expect(() => readNomad(catalog)).toThrow();
+      blankThrow(() => readNomad(catalog));
     }
     // The typo rejections above are the key check, not the file: the same path,
     // path bytes and 0600 mode parse again once the catalog is well-formed.
     writeFileSync(catalog, JSON.stringify(cfg), { mode: 0o600 });
     expect(readNomad(catalog)).toMatchObject(cfg);
     writeFileSync(catalog, Buffer.from([0x7b, 0xff, 0x7d]));
-    expect(() => readNomad(catalog)).toThrow();
+    blankThrow(() => readNomad(catalog));
     // And the invalid-UTF-8 rejection is the bytes, not a poisoned path.
     writeFileSync(catalog, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(cfg))]), { mode: 0o600 });
     expect(readNomad(catalog)).toMatchObject(cfg);
@@ -63,7 +76,7 @@ test("a lone surrogate anywhere in the catalog (value, key, or nested) is refuse
       { port: 4646, jobs: [{ ID: "job1", Deep: { Deeper: ["ok", "\uDFFF"] } }] },
     ]) {
       writeFileSync(catalog, JSON.stringify(bad), { mode: 0o600 });
-      expect(() => readNomad(catalog)).toThrow();
+      blankThrow(() => readNomad(catalog));
     }
     // The same path parses again once well-formed, astral pair included.
     writeFileSync(catalog, JSON.stringify({ port: 4646, jobs: [{ ID: "job1", Name: "caf\u00E9 \u{1F600}" }] }), { mode: 0o600 });
@@ -209,14 +222,14 @@ test("an inline token no header can carry is refused at load, not at the first f
     const dir = mkdtempSync(join(tmpdir(), "sm-nomad-"));
     const catalog = join(dir, "nomad.json");
     writeFileSync(catalog, JSON.stringify({ port: 4646, token, jobs: [{ ID: "job-1" }] }), { mode: 0o600 });
-    expect(() => readNomad(catalog)).toThrow();
+    blankThrow(() => readNomad(catalog));
   }
   const dir = mkdtempSync(join(tmpdir(), "sm-nomad-"));
   const tokenFile = join(dir, "acl");
   const catalog = join(dir, "nomad.json");
   writeFileSync(tokenFile, Buffer.concat([Buffer.from("550e8400-e29b-41d4-a716-", "utf8"), Buffer.from([0xe9])]), { mode: 0o600 });
   writeFileSync(catalog, JSON.stringify({ port: 4646, managed: true, tlsDir: dir, tokenFile, jobs: [{ ID: "job-1" }] }), { mode: 0o600 });
-  expect(() => readNomad(catalog)).toThrow();
+  blankThrow(() => readNomad(catalog));
 });
 
 test("secure managed catalog requires private local credentials and verifies mutual TLS without following redirects", async () => {
@@ -259,7 +272,7 @@ test("secure managed catalog requires private local credentials and verifies mut
       { token: "inline" }, { port: 4647 },
     ]) {
       writeCatalog(invalid);
-      expect(() => readNomad(catalog)).toThrow();
+      blankThrow(() => readNomad(catalog));
     }
     // Each refusal above names its own field: restoring the documented shape
     // parses again on the same path, so a blanket refusal (every managed
@@ -269,18 +282,18 @@ test("secure managed catalog requires private local credentials and verifies mut
     const linked = join(dir, "linked-token");
     symlinkSync(tokenFile, linked);
     writeCatalog({ tokenFile: linked });
-    expect(() => readNomad(catalog)).toThrow();
+    blankThrow(() => readNomad(catalog));
     writeCatalog();
     chmodSync(tokenFile, 0o644);
-    expect(() => readNomad(catalog)).toThrow();
+    blankThrow(() => readNomad(catalog));
     chmodSync(tokenFile, 0o600);
     writeFileSync(tokenFile, token.toUpperCase());
-    expect(() => readNomad(catalog)).toThrow();
+    blankThrow(() => readNomad(catalog));
     writeFileSync(tokenFile, token);
     const pinned = join(dir, "server.pem");
     const expected = readFileSync(pinned);
     writeFileSync(pinned, readFileSync(join(dir, "wrong-name.pem")));
-    expect(() => readNomad(catalog)).toThrow();
+    blankThrow(() => readNomad(catalog));
     writeFileSync(pinned, expected);
 
     const unpinned = await listener("other");
@@ -392,7 +405,7 @@ test("a Nomad body that stalls after headers times out on the idle deadline inst
     await until(() => settled);
     expect(settled).toBe(false);
     advance(1);
-    await expect(pending).rejects.toThrow();
+    await expect(pending).rejects.toThrow("The operation was aborted");
     expect(settled).toBe(true);
   } finally {
     get.mockRestore();

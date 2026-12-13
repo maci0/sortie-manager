@@ -32,7 +32,15 @@ test("cancelReader releases the lock even when the cancel rejects, naming the ca
   cancelReader({ cancel: () => Promise.resolve(), releaseLock: () => { releasedOk++; } });
   await Bun.sleep(0);
   expect(releasedOk).toBe(1);
-  expect(releaseReader).toBeDefined();
+  // releaseReader itself: releases once, and a second (already-released) call
+  // never throws — the teardown paths that depend on it call it unconditionally.
+  let rel = 0;
+  const throwing = { releaseLock: () => { rel++; throw new Error("already released"); } };
+  expect(() => releaseReader(throwing)).not.toThrow();
+  expect(rel).toBe(1);
+  let rel2 = 0;
+  releaseReader({ releaseLock: () => { rel2++; } });
+  expect(rel2).toBe(1);
 });
 
 test("everyMs repeats on the seam it armed, disarms through the same seam, and stops after disarm", () => {

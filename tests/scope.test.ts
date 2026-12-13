@@ -132,7 +132,7 @@ test("warpRow memoises by length: same row per repeated length, frozen against c
   expect(Object.isFrozen(a)).toBe(true);
   expect(() => {
     (a as number[])[0] = 99;
-  }).toThrow();
+  }).toThrow(TypeError);
   expect(warpRow(30)[0]).toBe(warpX(0, 30));
   // A length past HISTORY is not memoised (series never exceed it): fresh rows each call.
   expect(warpRow(HISTORY + 5)).not.toBe(warpRow(HISTORY + 5));
