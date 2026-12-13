@@ -1233,7 +1233,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // after the process (or its pid) was recycled re-runs the remote shell, where the
       // starttime guard is the only thing between the retry and the pid's new owner.
       const killRun = async (): Promise<{ ok: true } | { ok: false; message: string }> => {
-        const script = started === undefined ? `kill ${pid}` : `s=$(awk '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); print f[20]}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
+        const script = started === undefined ? `kill ${pid}` : `s=$(LC_ALL=C awk '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); print f[20]}' /proc/${pid}/stat 2>/dev/null); [ "$s" = "${started}" ] || { echo "kill: (${pid}) - No such process" >&2; exit 1; }; kill ${pid}`;
         const { err, code } = await sshProbe(id, script, "kill");
         return code === 0 ? { ok: true as const } : { ok: false as const, message: redact(lastLines(err, 1)) || `kill exited ${code}` };
       };

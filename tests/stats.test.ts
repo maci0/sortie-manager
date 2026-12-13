@@ -515,6 +515,13 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   const leg = script.slice(at, script.indexOf(marker) + marker.length);
   expect(leg).toContain("df -kPT");
   expect(leg).toContain("df -k /");
+  // Every df leg and the pid awk leg pin LC_ALL=C (the journalScript precedent):
+  // the parser keys columns off a bare `6%` capacity token and strict-decimal
+  // numbers, so a remote login locale must not localize df/awk output framing.
+  expect(leg).toContain("LC_ALL=C df -kPT");
+  expect(leg).toContain("LC_ALL=C df -kP");
+  expect(leg).toContain("LC_ALL=C df -k");
+  expect(script).toContain("LC_ALL=C awk '");
   const { mkdtempSync, writeFileSync, chmodSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");

@@ -82,7 +82,11 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
   // filesystems read as `[]`) or, where the failed leg still printed rows,
   // stack the next leg's whole table under the first. The last leg prints
   // whatever it produced (header-only included): it is the best answer left.
-  const df = (path: "" | "/") => `echo @@df; _nl=$(printf '\\nx'); _nl=\${_nl%x}; _df=$(df -kPT ${path} 2>/dev/null); case "$_df" in *"$_nl"*) ;; *) _df=$(df -kP ${path} 2>/dev/null); case "$_df" in *"$_nl"*) ;; *) _df=$(df -k ${path} 2>/dev/null);; esac;; esac; printf '%s\\n' "$_df";`;
+  // `LC_ALL=C` on every df leg: the parser keys the type/capacity columns off a
+  // bare `6%` token and the numbers parse as strict decimals, so a remote login
+  // locale must not localize either (fr_FR `df` prints `6 %`). Same pin as
+  // journalScript's `ls`/`sort` legs (gauntlet.ts).
+  const df = (path: "" | "/") => `echo @@df; _nl=$(printf '\\nx'); _nl=\${_nl%x}; _df=$(LC_ALL=C df -kPT ${path} 2>/dev/null); case "$_df" in *"$_nl"*) ;; *) _df=$(LC_ALL=C df -kP ${path} 2>/dev/null); case "$_df" in *"$_nl"*) ;; *) _df=$(LC_ALL=C df -k ${path} 2>/dev/null);; esac;; esac; printf '%s\\n' "$_df";`;
   // Plain `timeout 1`: coreutils `-s KILL` is absent from BusyBox timeout
   // (Alpine/BusyBox: first signal is TERM by `-s`, and a wedged nvidia-smi
   // ignoring TERM would hang the collector sample — but `gpu=1` is only set
@@ -131,7 +135,7 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
     `if [ $n -lt 2 ] || [ $((n % ${SLOW_EVERY})) -eq 0 ]; then`,
     df(""),
     // cat, not awk, opens the stat files: a process that exited after the glob must not end the read.
-    `echo @@pids; cat /proc/[0-9]*/stat 2>/dev/null | awk '${PID_FILTER}'; fi;`,
+    `echo @@pids; cat /proc/[0-9]*/stat 2>/dev/null | LC_ALL=C awk '${PID_FILTER}'; fi;`,
     "read_gpu;",
     "n=$((n + 1));", tick, "done",
   ].join(" ");
