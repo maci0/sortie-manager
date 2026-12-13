@@ -559,6 +559,26 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   expect(term).toContain("--step--1 (0.8125rem)");
 });
 
+test("head and confirm copy name this cockpit, not a template: og plate quotes the tokens, OK never ships", () => {
+  const html = readFileSync("web/index.html", "utf8");
+  const app = readFileSync("web/app.ts", "utf8");
+  // Shares carry the night plate and the route glyph themselves (no auto-generated
+  // og-image service, no stock preview): the data-URI plate is the favicon mark on
+  // --night, so a shared link reads as this cockpit with the logo removed too.
+  expect(html).toContain('property="og:image" content="data:image/svg+xml,');
+  expect(html).toContain("%230c100d");
+  expect(html).toContain("%23ff8a3d");
+  expect(html).toContain('name="description" content="sortie manager: browser cockpit');
+  // The shared confirm submit names the caller verb (Release, Update); the pre-JS
+  // and empty-label default is "Confirm", never the bare library "OK".
+  expect(html).toContain('id="confirm-ok" class="primary">Confirm</button>');
+  expect(html).not.toContain(">OK</button>");
+  expect(app).toContain('ok.textContent = okLabel || "Confirm";');
+  // An empty profile card reads as an instrument placard, not a shrug.
+  expect(app).toContain('lines.join("\\n") || "(no output)"');
+  expect(app).not.toContain('|| "nothing")');
+});
+
 test("data-saver connections keep the potato paint instead of eagerly downloading the GPU chunk", () => {
   const app = readFileSync("web/app.ts", "utf8");
   // The GPU chunk is ~259 KB gz for an upgrade of an already-painted map; a saveData

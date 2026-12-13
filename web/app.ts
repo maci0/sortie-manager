@@ -265,14 +265,17 @@ function localTime(iso: string): string {
 }
 const age = (iso: string): string => { const s = since(iso); return s === na ? na : `${s} ago`; };
 
-/** Styled yes/no replacement for browser confirm. */
+/** Styled yes/no replacement for browser confirm. The submit button always carries the
+ *  caller's verb (Release, Discard edits, …): a bare "OK" here would be the one control
+ *  in the cockpit that does not name what it does, so an empty label falls back to
+ *  "Confirm", never to the library default. */
 function ask(title: string, text: string, okLabel: string, danger = false): Promise<boolean> {
   const d = $<HTMLDialogElement>("confirm");
   if (d.open) return Promise.resolve(false);
   $("confirm-title").textContent = title;
   $("confirm-text").textContent = text;
   const ok = $("confirm-ok");
-  ok.textContent = okLabel;
+  ok.textContent = okLabel || "Confirm";
   ok.className = danger ? "danger" : "primary";
   d.returnValue = "";
   // Return focus after close: confirm usually opens after an await (WCAG 2.4.3).
@@ -1664,7 +1667,7 @@ function linesBody(lines: string[]): HTMLElement {
     );
   // Scrollable card text is keyboard-reachable (WCAG 2.1.1), like the peer-table region.
   // Remote lines carry no known language (WCAG 3.1.2): undetermined + auto direction.
-  return el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output", lang: "und", dir: "auto" }, lines.join("\n") || "nothing");
+  return el("pre", { tabIndex: 0, role: "region", "aria-label": "Machine output", lang: "und", dir: "auto" }, lines.join("\n") || "(no output)");
 }
 
 /** Bumped per probe ask: the 30 s interval can overlap a slow probe, and only the newest may paint. */
