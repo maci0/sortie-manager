@@ -426,7 +426,9 @@ summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 
 dialog {
   background: var(--panel); color: var(--text);
-  border: 1px solid var(--route);
+  /* Hair perimeter like every other plate; route rides the left edge only (the
+     lead KPI and sign-in rail), so a modal never reads as a selected route. */
+  border: 1px solid var(--hair); border-left: 0.25rem solid var(--route);
   width: min(44rem, 94vw); padding: 1.25rem 1.5rem;
   /* At 200% zoom a long dialog would clip its actions; bound height to the viewport (WCAG 1.4.10). */
   max-height: calc(100dvh - 2rem); overflow: auto;

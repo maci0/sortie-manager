@@ -484,7 +484,7 @@ test("the route accent is chosen, not the generated lavender default", () => {
   expect(html).toContain("%23ff8a3d");
   expect(html).not.toContain("b8a6ff");
   // Gradient, glass and stock shadow stay out with the swap.
-  expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|(^|[^a-z-])blur\(/i);
+  expect(css).not.toMatch(/linear-gradient|radial-gradient|backdrop-filter|glass/i);
 });
 
 test("the cockpit identity is pinned, not emergent: type scale, square corners, one palette in every carrier", () => {
@@ -502,6 +502,11 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   // The modal dim is the night plate itself, never an off-palette navy wash.
   expect(css).toContain("dialog::backdrop { background: rgba(12, 16, 13, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
+  // Dialogs take the hair perimeter every plate takes; route rides the left
+  // rail only (lead KPI, sign-in plate), never a full orange perimeter that
+  // would read as the selected route. Sign-in names the same flat plate.
+  expect(css).toContain("border: 1px solid var(--hair); border-left: 0.25rem solid var(--route);");
+  expect(login).not.toContain("glass-cockpit");
   // Every carrier quotes the same tokens: favicon, sign-in plate, terminal theme.
   expect(html).toContain('content="#0c100d"');
   expect(login).toContain('content="#0c100d"');

@@ -19,7 +19,7 @@ export const LOGIN_PAGE = `<!doctype html>
 <meta name="theme-color" content="#0c100d">
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2030'%3E%3Cpath%20fill='%23ff8a3d'%20d='M2%2014%2028%203%2017%2029l-3-11%208-9-10%208z'/%3E%3C/svg%3E">
 <style>
-/* Same glass-cockpit tokens as web/style.css: night plate, B612, signal orange only for the mark. Sign-in carries
+/* Same cockpit tokens as web/style.css: night plate, B612, signal orange only for the mark. Sign-in carries
    the palette without loading it: one line, no font fetch, same night plate as the app it opens onto. Flat:
    no shadow, no gradient. */
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0c100d; color: #e8ece7; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
