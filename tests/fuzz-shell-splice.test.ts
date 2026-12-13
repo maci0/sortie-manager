@@ -82,7 +82,7 @@ function modelArgv(kind: string, id: string, mode: string | null): string[] | nu
     case "shell": return ["ssh", "--", id];
     case "session-shell": return ["ssh", "--", id, `cd "$HOME/.sortie/${id}" && exec "\${SHELL:-sh}" -l`];
     case "components": return mode === "check" || mode === "update" ? ["ssh", "--", id, componentsScript(id, mode === "check")] : null;
-    case "dmesg": return ["ssh", "--", id, "dmesg --follow 2>/dev/null || dmesg -w"];
+    case "dmesg": return ["ssh", "--", id, "dmesg --follow 2>/dev/null || dmesg -w 2>/dev/null || dmesg"];
     case "show": return mode !== null && COMMIT.test(mode) ? ["ssh", "--", id, `git --no-pager show --stat --patch --color=always ${mode}`] : null;
     default: return null;
   }
