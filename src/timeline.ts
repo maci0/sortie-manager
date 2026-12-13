@@ -24,6 +24,14 @@ export function timelineItems(data: unknown, id: string): TimelineEvent[] | null
     // validated instant, but it can exceed the `Date` range the regex admits
     // (years 0000-9999 with a large offset stay finite) — still within Date's
     // ±8.64e15 ms for 4-digit years — so `toISOString` cannot throw here.
-    return [{ time: new Date(at).toISOString(), action: truncateUtf8(redact(event.action), 120), exit_code: event.exit_code }];
+    const time = new Date(at).toISOString();
+    // Round-trip loss at the edges: year 0000 with a positive offset canonicalizes
+    // to year -1, and 9999 with a negative one to year 10000, which `toISOString`
+    // spells with a sign or five digits that `parseInstantMs` (the wire parser the
+    // browser ages through) rejects — the event would render as no instant while
+    // the raw stamp named one. Drop it like every other stamp naming no instant
+    // the wire can hold, rather than emitting a form nothing downstream parses.
+    if (parseInstantMs(time) !== at) return [];
+    return [{ time, action: truncateUtf8(redact(event.action), 120), exit_code: event.exit_code }];
   }).slice(-LIMIT);
 }

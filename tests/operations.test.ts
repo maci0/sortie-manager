@@ -125,6 +125,15 @@ test("the timeline validates dates and discards events from other sessions", () 
   ];
   expect(timelineItems({ items: repeated }, id)?.map((e) => e.time))
     .toEqual(["2026-11-01T05:30:00.000Z", "2026-11-01T06:30:00.000Z"]);
+  // Edge years: year 0000 at +14:00 canonicalizes to year -1, 9999 at -14:00 to
+  // year 10000 — spellings `parseInstantMs` rejects, so the event drops like any
+  // stamp naming no wire-holdable instant instead of emitting an unparseable form.
+  const edge = [
+    { id, time: "0000-01-01T00:00:00+14:00", action: "a", exit_code: null },
+    { id, time: "9999-12-31T23:59:59-14:00", action: "b", exit_code: null },
+    { id, time: "2026-12-11T12:21:15Z", action: "c", exit_code: null },
+  ];
+  expect(timelineItems({ items: edge }, id)?.map((e) => e.action)).toEqual(["c"]);
 });
 
 test("the cockpit can pivot from a fixture timeline read to its request log", async () => {
