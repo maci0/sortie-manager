@@ -10,8 +10,17 @@ let xtermCssLoaded = false;
 /** Whether the stylesheet failed: a failed load left every terminal unstyled with no trace (the chunk itself loaded fine, so no caller saw an error). Set once, named on the next terminal open. */
 let xtermCssFailed = false;
 function loadXtermCss(): void {
-  if (xtermCssLoaded || document.querySelector('link[href$="xterm.css"]')) return;
+  if (xtermCssLoaded) return;
   xtermCssLoaded = true;
+  // app.ts warmDock may have started this stylesheet in parallel with the
+  // chunk: adopt it (its dataset carries a pre-construction failure) instead
+  // of injecting a second copy.
+  const warmed = document.querySelector<HTMLLinkElement>('link[href$="xterm.css"]');
+  if (warmed) {
+    if (warmed.dataset.xtermCssFailed) xtermCssFailed = true;
+    else warmed.addEventListener("error", () => { xtermCssFailed = true; }, { once: true });
+    return;
+  }
   const link = document.createElement("link");
   link.rel = "stylesheet";
   link.href = "/xterm.css";

@@ -620,9 +620,12 @@ test("terminal chunk warms on intent, GPU chunk stays idle-gated", () => {
   const app = readFileSync("web/app.ts", "utf8");
   // Hover/focus on a terminal action starts the terminal chunk behind the click;
   // a failed warm clears the flag so the click retries. GPU stays behind idle.
+  // The stylesheet warms beside the chunk, not after it parses (serial waterfall).
   expect(app).toContain("function warmDock()");
   expect(app).toContain("warmDockOnIntent();");
   expect(app).toContain('"pointerenter", warmDock');
   expect(app).toContain('"focus", warmDock');
+  expect(app).toContain('link.href = "/xterm.css"');
+  expect(app).toContain('link.dataset.xtermCssFailed = "true"');
   expect(app).toContain('import("./viz/gpu.ts")');
 });

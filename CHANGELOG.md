@@ -1201,3 +1201,4 @@ Add entries with the change they ship. Every commit touching `src/` or `web/` mu
   potato as the fallback when both GPU APIs fail.
 - Dependencies pinned to exact versions and Bun pinned via
   `packageManager`.
+- Terminal stylesheet parallel to its chunk: hover/focus warming (`warmDock`, `web/app.ts`) now starts `/xterm.css` (7,112 B raw, ~2.5 KB gz) beside the ~476 KB terminal chunk instead of after it parses — the click no longer pays chunk download + parse + css serially, and the first terminal paints styled. `web/term.ts` adopts the warmed link (a failure fired before construction is carried on its dataset and still named on the next open; a failed warm removes the link so the retry re-warms both). Pinned in `tests/viz.test.ts` and `tests/term.test.ts`. First-paint wire otherwise unchanged: document ~4.9 KB brotli, entry ~32.3 KB gz + ~6.7 KB gz CSS, GPU chunk (~259 KB gz) idle-gated off the critical path.

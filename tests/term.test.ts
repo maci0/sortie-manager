@@ -54,4 +54,7 @@ test("a failed terminal stylesheet names itself in the pane instead of silently 
   expect(term).toContain("xtermCssFailed");
   expect(term).toContain('link.addEventListener("error"');
   expect(term).toContain("Terminal styles failed to load");
+  // A stylesheet warmed in parallel with the chunk is adopted, not duplicated,
+  // and a failure that fired before construction still names itself.
+  expect(term).toContain("warmed.dataset.xtermCssFailed");
 });

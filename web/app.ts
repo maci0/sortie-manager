@@ -1789,7 +1789,19 @@ let dockWarmed = false;
 function warmDock(): void {
   if (dockWarmed) return;
   dockWarmed = true;
-  void dock().catch(() => { dockWarmed = false; });
+  // Start /xterm.css beside the chunk, not after it parses: that dependency
+  // was serial, so a warmed click still waited chunk-download + parse + css.
+  // The stylesheet is adopted (and its failure named) by the Dock when the
+  // chunk lands; a chunk failure clears both flags so the retry re-warms both.
+  const css = document.querySelector<HTMLLinkElement>('link[href$="xterm.css"]');
+  if (!css) {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "/xterm.css";
+    link.addEventListener("error", () => { link.dataset.xtermCssFailed = "true"; });
+    document.head.append(link);
+  }
+  void dock().catch(() => { dockWarmed = false; document.querySelector('link[href$="xterm.css"]')?.remove(); });
 }
 /* Bind hover/focus warming to every terminal/desktop action button (machine actions + dock toggle): the first pointer dwell or keyboard focus on any of them starts the chunk fetch behind the click. */
 function warmDockOnIntent(): void {
