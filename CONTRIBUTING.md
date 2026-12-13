@@ -13,7 +13,7 @@ make install     # bun install --frozen-lockfile only (a mismatch fails naming t
 ## Edit–test loop
 
 ```sh
-make test-one FILE=tests/text.test.ts   # one file; FILE=tests/text, FILE=text, FILE=text.test or FILE=text.test.ts also matches (works before make install for pure suites; a name matching several files refuses naming them, a no-match names itself; TEST_ARGS="-t <regex>" filters within the file)
+make test-one FILE=tests/text.test.ts   # one file; FILE=tests/text, FILE=text, FILE=text.test or FILE=text.test.ts also matches (pure suites run before make install; page-building suites refuse naming it; bare `bun test` names it via tests/preload.ts; a name matching several files refuses naming them, a no-match names itself; TEST_ARGS="-t <regex>" filters within the file)
 make test                                # all tests (needs make install first)
 make test TEST_ARGS="-t <name-regex>"   # only tests whose name matches (for example, -t tails)
 make typecheck                           # tsc --noEmit

@@ -702,6 +702,10 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   // Fresh-release age floor (7 days): a same-day compromised tarball cannot
   // enter via a lockfile regen; the frozen locked set is unaffected.
   expect(read("bunfig.toml")).toContain("minimumReleaseAge = 604800");
+  // Bare bun test preload names make install on a clean clone (gated
+  // make/bun run refuse earlier); pure suites still run before install.
+  expect(read("bunfig.toml")).toContain("preload");
+  expect(read("tests/preload.ts")).toContain("make install");
   // A Makefile install must name the registry itself: BUN_CONFIG_REGISTRY
   // still overrides bunfig.toml, so the frozen-lockfile gate honors the
   // in-tree pin only when the recipe passes it explicitly.
@@ -1390,7 +1394,8 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // test-one names a no-match name pattern itself instead of Bun's filter dump,
   // and warns before install that page-building suites need node_modules.
   expect(make).toContain("test-one: no test file matches FILE=");
-  expect(make).toContain("node_modules missing; page-building suites fail");
+  expect(make).toContain("node_modules missing; run 'make install' first");
+  expect(make).toContain("page-building suites need it");
   // Bare-basename FILE resolves under tests/ instead of a no-match refusal;
   // make clean removes generated gate artifacts (SBOM, browser dirs, gate
   // `.scratch` state), never node_modules.

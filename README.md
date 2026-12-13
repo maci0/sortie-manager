@@ -103,7 +103,7 @@ Install make and Bun 1.4.5, then `make install`. Tests also need `python3`, `cur
 make install       # bun install --frozen-lockfile only (a mismatch fails naming the deliberate lock regen)
 make check         # tsc --noEmit, bun test, bun audit, bash -n and shellcheck (when installed) on the shell scripts; CI runs pinned shellcheck 0.10.0 blocking
 make verify        # make check + make validate + make sbom (everything CI runs)
-make test-one FILE=tests/text.test.ts   # one test file; FILE=tests/text, FILE=text, FILE=text.test or FILE=text.test.ts also matches (works before make install for pure suites; a name matching several files refuses naming them, a no-match names itself; TEST_ARGS="-t <regex>" filters within the file; `bun run check`/`test` also name missing `python3`/`curl`/`openssl`/`bash`, every `bun run` gate refuses a non-pinned bun like `make`, and `bun run verify`/`demo`/`sbom` mirror the make targets)
+make test-one FILE=tests/text.test.ts   # one test file; FILE=tests/text, FILE=text, FILE=text.test or FILE=text.test.ts also matches (pure suites run before make install; page-building suites refuse naming it; a bare `bun test` names it too via tests/preload.ts; a name matching several files refuses naming them, a no-match names itself; TEST_ARGS="-t <regex>" filters within the file; `bun run check`/`test` also name missing `python3`/`curl`/`openssl`/`bash`, every `bun run` gate refuses a non-pinned bun like `make`, and `bun run verify`/`demo`/`sbom` mirror the make targets)
 make test          # all tests (needs make install first)
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states

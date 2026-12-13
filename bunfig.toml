@@ -11,3 +11,8 @@
 [install]
 registry = "https://registry.npmjs.org"
 minimumReleaseAge = 604800
+
+# Bare bun test preload: names make install on a clean clone before the
+# page suites fail with Cannot find module (gated make/bun run refuse earlier).
+[test]
+preload = ["./tests/preload.ts"]
