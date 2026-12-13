@@ -91,7 +91,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     for (const m of machines) {
       const detail = duplicates.has(m.label.normalize("NFC")) ? m.id : backend ? "" : mode === "profile" ? m.backend : m.detail;
       const title = [...new Set([m.label, m.backend, m.detail, titleOf(m.lamp), m.id])].join(" · ");
-      const button = el("button", { type: "button", className: "mini", title, "aria-label": title,
+      const button = el("button", { type: "button", className: "mini", "aria-label": title,
         "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",
         m.label);
       if (detail) button.append(el("br"), el("span", { className: "hint" }, detail));

@@ -643,3 +643,12 @@ test("a11y round 18: profile name validated on click, end-process status names i
   expect(app).toContain("to end it.");
   expect(app).not.toContain("Press its ×");
 });
+
+test("a11y round 18: no interactive title duplicating its aria-label", () => {
+  // title on a named control duplicates the accessible name on hover and is unavailable to keyboard/touch (WCAG 4.1.2).
+  expect(app).not.toContain("b.title =");
+  expect(lanes).not.toContain('className: "mini", title,');
+  expect(lanes).toContain('"aria-label": title');
+  expect(profileViews).not.toContain('title: `Sort by');
+  expect(profileViews).toContain('"aria-label":');
+});

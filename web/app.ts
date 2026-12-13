@@ -831,7 +831,8 @@ function fleetRow(i: Item): HTMLLIElement {
   });
   const b = el("button", { type: "button", className: "pick" });
   b.setAttribute("aria-label", `${shortName(i)}, ${i.id}, ${i.machine}, ${i.profile}, ${hubOf(i)}, started ${age(i.created)}${i.branch ? `, branch ${i.branch}` : ""}${i.id === selected ? ", currently selected" : ""}`);
-  b.title = `${i.repo ?? "no repo"}${i.branch ? ` (${i.branch})` : ""}\n${hubOf(i)}, ${i.profile}, ${i.machine}\n${i.id}, started ${age(i.created)}`;
+  // No title on the pick button: it duplicated the aria-label on hover (WCAG 4.1.2),
+  // like the End button; the clipped-spans tooltip below stays on non-interactive text.
   b.dataset.id = i.id;
   b.dataset.focusKey = `pick:${i.id}`;
   if (i.id === selected) b.setAttribute("aria-current", "true");
