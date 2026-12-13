@@ -1045,6 +1045,10 @@ function syncBulk() {
   all.indeterminate = shown.some((i) => checked.has(i.id)) && !all.checked;
   $("bulk").classList.toggle("has-selection", checked.size > 0);
   $("bulk-count").textContent = checked.size ? `${checked.size} of ${shown.length} visible selected` : "Select all visible machines";
+  // The wrapping label's text is the accessible name, so the count rides on it:
+  // a screen reader landing on the box otherwise hears only "mixed" with no
+  // number and no total (WCAG 4.1.2). `indeterminate` already voices "mixed".
+  all.setAttribute("aria-label", checked.size ? `Select all visible machines, ${checked.size} of ${shown.length} visible selected` : "Select all visible machines");
   const ticked = items.filter((i) => checked.has(i.id));
   const gauntlet = ticked.filter((i) => i.profile === "gauntlet");
   const runningGauntlet = gauntlet.filter((i) => i.machine === "running");
@@ -2745,7 +2749,11 @@ async function boot() {
     const name = topologyName(i);
     tip.textContent = name;
     // The tip is visual hover text; the live region carries the same focused machine to a screen reader (WCAG 4.1.3).
-    $("topo-live").textContent = name;
+    // Position in the map rides with it ("3 of 12, …"): arrows change the machine with no
+    // other cue, so a screen-reader user could not tell a wrap from the end of the map.
+    const placed = lastGraph ? [...layoutOf(lastGraph, topoHost.clientWidth, topoHost.clientHeight).machines.keys()] : [];
+    const at = placed.indexOf(i.id) + 1;
+    $("topo-live").textContent = placed.length && at ? `${at} of ${placed.length}, ${name}` : name;
     const box = topoHost.getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(box.width / 2 - tip.offsetWidth / 2, box.width - tip.offsetWidth))}px`;
     tip.style.top = "0.5rem";

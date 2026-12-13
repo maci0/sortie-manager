@@ -571,3 +571,22 @@ test("a11y round 14: hair/grid 3:1, forced-colors topology ring, GPU canvas hidd
   expect(dom).toContain("export function focusDialogFirstControl");
   expect(dom).toContain("focusDialogFirstControl(dialog);");
 });
+
+test("a11y round 15: topology position, select-all count, search clear, lanes forced-colors", () => {
+  // The keyboard cursor's machine name rides with its place in the map ("3 of 12, ..."):
+  // arrows change the machine with no other cue, so AT could not tell a wrap from the
+  // end of the map (WCAG 4.1.3).
+  expect(app).toContain("placed.indexOf(i.id) + 1");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
+  expect(app).toContain("of ${placed.length}, ${name}");
+  // The select-all box is named with its count, not only the wrapping label text:
+  // "mixed" alone carried no number and no total (WCAG 4.1.2).
+  expect(app).toContain("Select all visible machines, ");
+  // The search box's custom clear glyph is a bare pseudo-element with no name of
+  // its own; its describedby hint names what it does (WCAG 4.1.2).
+  expect(html).toContain("The clear button inside the search box only clears the text.");
+  expect(css).toContain('#lanes button[aria-pressed="true"]');
+  // The lanes tiles already carry aria-pressed; the forced-colors ring must
+  // ride it too, not only the route border paint (WCAG 1.4.11).
+  expect(lanes).toContain("aria-pressed");
+});

@@ -105,7 +105,7 @@ button[aria-disabled="true"] { cursor: not-allowed; }
   .lamp.caution { background: Highlight; animation: none; }
   .lamp.failed { background: Mark; }
   /* Selected tab / pressed chip / current row must survive forced colors, not color alone. */
-  .tab-select[aria-selected="true"], .state-chips button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .tab-select[aria-selected="true"], .state-chips button[aria-pressed="true"], #lanes button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
   .fleet-list .row:has([aria-current="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .pane:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
   .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }
