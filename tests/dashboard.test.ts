@@ -44,6 +44,16 @@ test("breakdown folds NFC/NFD spellings of one key into one group", () => {
   ]);
 });
 
+test("breakdown ties the base-sensitivity collator calls equal break by code point, not fleet order", () => {
+  // `natural` (sensitivity "base") calls "Cafe"/"cafe" and "cafe"/"café" equal: without
+  // the codepoint tie-break the row order followed Map insertion (fleet) order, so the
+  // same groups rendered in different orders on different loads.
+  for (const pair of [["Cafe", "cafe"], ["cafe", "Cafe"], ["caf\u00e9", "cafe"], ["cafe", "caf\u00e9"]] as const) {
+    const rows = breakdown(pair.map((backend) => ({ machine: "running", backend })), (i) => i.backend);
+    expect(rows.map((r) => r.key)).toEqual([...pair].sort());
+  }
+});
+
 test("distro marks carry no foreign brand colour (behaviour-pinned in distro.test.ts)", () => {
   // distro.test.ts runs distroIcon with a fake document and asserts every mark's
   // fill is var(--dim) on the path element itself; this source check stays only

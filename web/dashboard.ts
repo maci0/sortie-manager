@@ -1,4 +1,5 @@
 /** Pure fleet summaries for the start page to render. */
+import { codepoint } from "../codepoint.ts";
 import { natural } from "./dom.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
 import { parseInstantMs } from "./time.ts";
@@ -25,7 +26,11 @@ export function breakdown<T extends { machine: string }>(items: T[], keyOf: (i: 
     row.lamps[lampOf(i.machine)]++;
     rows.set(key, row);
   }
-  return [...rows.values()].sort((a, b) => b.total - a.total || natural(a.key, b.key));
+  // `natural` is base-sensitivity (case/accent-insensitive): keys it calls equal
+  // ("Cafe"/"cafe", "cafe"/"café") would keep Map insertion order, making the
+  // rendered order depend on fleet order for the same groups. Break such ties by
+  // code point so the rows are a pure function of the group set.
+  return [...rows.values()].sort((a, b) => b.total - a.total || natural(a.key, b.key) || codepoint(a.key, b.key));
 }
 
 /** The first `keep` rows, and how many machines the rest hold. A negative keep shows none (slice would count from the end). */

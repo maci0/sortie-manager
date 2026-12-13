@@ -253,7 +253,11 @@ export class MetricHistory {
       const state = this.incident(row.session, row.at);
       if (row.kind === "disconnect") state.down = true;
       else if (row.kind === "memory-pressure") state.active.add("memory");
-      else if (row.kind === "disk-full") state.active.add(`disk:${row.detail.split(" is ")[0]}`);
+      // The detail is `${mount} is ${pct}% full`: take the mount at the LAST " is " (the
+      // separator before the digits), not the first: a mount path containing " is "
+      // ("/media/My is Disk") split at its first occurrence restored a truncated mount,
+      // so the primed guard never matched the live key and the alert re-fired on restart.
+      else if (row.kind === "disk-full") state.active.add(`disk:${row.detail.slice(0, row.detail.lastIndexOf(" is "))}`);
       // An `oom` detail carries its count ("Kernel OOM kills increased to N"):
       // seed the baseline so a replayed count reads as unchanged, not an increase.
       else if (row.kind === "oom") {

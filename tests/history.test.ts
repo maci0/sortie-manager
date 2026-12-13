@@ -309,6 +309,28 @@ test("history alerts are not re-notified when a sample replays after a restart",
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a disk-full guard replayed after restart matches a mount whose path contains the text ' is '", () => {
+  // The stored detail is `${mount} is ${pct}% full`: restoring the guard key by
+  // splitting at the FIRST " is " truncated a mount like "/media/My is Disk" to
+  // "/media/My", so the primed key never matched the live key and the alert
+  // re-fired after every restart. The mount is taken at the last " is " instead.
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-disk-is-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
+  const mount = "/media/My is Disk";
+  const withMount = { ...metrics(), fs: [{ mount, type: "ext4", usedKiB: 95, sizeKiB: 100 }] };
+  let logged: string[] = [];
+  let store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
+  try {
+    store.sample(a, t, withMount);
+    expect(logged).toEqual([`disk-full:${mount} is 95% full`]);
+    store.close();
+    logged = [];
+    store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
+    store.sample(a, t + 1000, withMount);
+    expect(logged).toEqual([]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a forward wall-clock step does not evict a live incident guard; real elapsed time still orphans it", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-step-"));
   const logged: string[] = [];
