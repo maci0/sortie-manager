@@ -284,11 +284,11 @@ if (components.length !== pkgLines + pwPins.length) {
   );
   process.exit(1);
 }
-// Codepoint order, not localeCompare: `make sbom` runs without the
-// LC_ALL=C/TZ=UTC pin the gate scripts carry, and localeCompare follows
-// the runtime default locale (ICU), so the same lockfile could sort
-// differently per host. A plain `<` comparison is locale-free, matching
-// the probe-card ordering rule in src/probes.ts.
+// Codepoint order, not localeCompare: a bare `bun scripts/sbom.ts` carries
+// no LC_ALL=C/TZ=UTC pin, and localeCompare follows the runtime default
+// locale (ICU), so the same lockfile could sort differently per host. A
+// plain `<` comparison is locale-free, matching the probe-card ordering
+// rule in src/probes.ts.
 components.sort((a, b) => codepoint(a.bomRef, b.bomRef));
 
 const sbom = {
@@ -320,19 +320,19 @@ const out = sbomArgs[0] ?? join(root, "sbom.cdx.json");
 // declared 0/1/2 map, and the trace leaks host paths and source layout.
 try {
   writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`, { flag: "wx", mode: 0o600 });
-  // Normalize mtime to SOURCE_DATE_EPOCH (default 0, matching the wrappers):
-  // file bytes are already time-free, but CI uploads this file as an
-  // artifact zip whose entry mtime is read from the filesystem, so two
-  // builds of the same lockfile packaged different zip bytes per runner
-  // clock. An invalid/negative epoch leaves the write time untouched
-  // rather than failing an otherwise valid inventory, like the wrappers'
-  // belt-and-braces pin.
+  // Normalize mtime to SOURCE_DATE_EPOCH (unset/empty defaults to 0, matching
+  // the `${SOURCE_DATE_EPOCH:-0}` wrappers): file bytes are already time-free,
+  // but CI uploads this file as an artifact zip whose entry mtime is read from
+  // the filesystem, so two builds of the same lockfile packaged different zip
+  // bytes per runner clock. A bare `bun scripts/sbom.ts` once left the write
+  // time here, reproducing that leak through a direct invocation. An invalid
+  // (non-numeric, negative, unsafe) epoch falls back to 0 rather than failing
+  // an otherwise valid inventory, like the wrappers' belt-and-braces pin.
   const epochRaw = process.env.SOURCE_DATE_EPOCH;
-  const epoch = epochRaw !== undefined && /^\d+$/.test(epochRaw) ? Number(epochRaw) : Number.NaN;
-  if (Number.isSafeInteger(epoch) && epoch >= 0) {
-    const stamp = new Date(epoch * 1000);
-    utimesSync(out, stamp, stamp);
-  }
+  const parsed = epochRaw !== undefined && /^\d+$/.test(epochRaw) ? Number(epochRaw) : 0;
+  const epoch = Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+  const stamp = new Date(epoch * 1000);
+  utimesSync(out, stamp, stamp);
 } catch (e) {
   const detail = e instanceof Error ? e.message : String(e);
   cliWrite(2, `sbom: cannot write ${out}: ${detail}\n`);

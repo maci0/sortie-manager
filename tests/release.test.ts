@@ -583,18 +583,26 @@ test("sbom builds byte-identical twice, hostile locale/time/epoch included", () 
   // silently making the CI artifact unreproducible.
   const a = join(tmpdir(), `sbom-repro-a-${process.pid}.json`);
   const b = join(tmpdir(), `sbom-repro-b-${process.pid}.json`);
+  const cOut = join(tmpdir(), `sbom-repro-c-${process.pid}.json`);
   try {
+    const { SOURCE_DATE_EPOCH: _drop, ...noEpoch } = process.env;
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), a], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C", TZ: "UTC", SOURCE_DATE_EPOCH: "0" } });
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), b], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "en_US.UTF-8", TZ: "Pacific/Kiritimati", SOURCE_DATE_EPOCH: "999999999" } });
+    // Unset epoch defaults to 0 like `${SOURCE_DATE_EPOCH:-0}`: a bare
+    // invocation must not stamp the wall clock into the shipped mtime.
+    execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), cOut], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...noEpoch, LC_ALL: "C", TZ: "UTC" } });
     expect(readFileSync(b, "utf8"), "sbom double-build bytes").toBe(readFileSync(a, "utf8"));
+    expect(readFileSync(cOut, "utf8"), "sbom unset-epoch bytes").toBe(readFileSync(a, "utf8"));
     // mtime follows SOURCE_DATE_EPOCH too: the CI artifact zip reads entry
     // times from the filesystem, so wall-clock mtimes would package the
     // same bytes differently per runner clock.
     expect(statSync(a).mtime.getTime(), "sbom a mtime from epoch").toBe(0);
     expect(statSync(b).mtime.getTime(), "sbom b mtime from epoch").toBe(999999999000);
+    expect(statSync(cOut).mtime.getTime(), "sbom unset-epoch mtime defaults to 0").toBe(0);
   } finally {
     rmSync(a, { force: true });
     rmSync(b, { force: true });
+    rmSync(cOut, { force: true });
   }
 });
 
@@ -670,6 +678,10 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   // the harness as ASCII and dies on its first non-ASCII byte, so the same
   // tree parsed on one host and failed the gate on another.
   expect(pkg.scripts?.check).toContain("python3 -c \"import ast; ast.parse(open('tests/browser/run.py', encoding='utf-8').read())\"");
+  // The parse leg must not write bytecode into the tree even if a future
+  // edit imports the harness instead of parsing it: a tracked `__pycache__`
+  // .pyc shipped once, so the leg pins PYTHONDONTWRITEBYTECODE + scratch.
+  expect(pkg.scripts?.check).toContain("PYTHONDONTWRITEBYTECODE=1 PYTHONPYCACHEPREFIX=.scratch/pycache python3 -c");
   // Each `check` leg prints its own wall time (`gate-step: <leg> <n>s` on
   // stderr, in a subshell whose exit is the leg's own code), so a grown
   // typecheck/audit/shell-lint leg shows in the log itself instead of
@@ -1342,7 +1354,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   for (const name of ["test", "check"] as const) {
     expect(pkg.scripts?.[name], `${name} names missing bash`).toContain("bash not found on PATH; install bash");
   }
-  expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC");
+  expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0}");
   // Bare-clone bun run scripts name make install instead of Script not found.
   expect(pkg.scripts?.typecheck).toContain("run 'make install' first");
   expect(pkg.scripts?.check).toContain("run 'make install' first");
@@ -1353,7 +1365,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.test).toContain("run 'make install' first");
   // bun-run mirrors for the make-only targets: verify chains the guarded
   // check/validate/sbom scripts, sbom/demo name a bare clone like the rest.
-  expect(pkg.scripts?.verify).toBe("bun --no-env-file run check && bun --no-env-file run validate && bun --no-env-file run sbom");
+  expect(pkg.scripts?.verify).toBe("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file run check && bun --no-env-file run validate && bun --no-env-file run sbom");
   expect(pkg.scripts?.sbom).toContain("run 'make install' first");
   expect(pkg.scripts?.sbom).toContain("rm -f sbom.cdx.json; LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
   // The SBOM leg is the one artifact-producing build step the epoch pin missed:
