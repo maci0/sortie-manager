@@ -2,6 +2,7 @@ import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { natural, showDialogRestoringFocus } from "./dom.ts";
 import { formatBytes } from "./bytes.ts";
+import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 const markup = `<dialog id="resources" aria-labelledby="resources-title">
   <div class="map-head">
@@ -68,7 +69,7 @@ export function sortResources(rows: ResourceRow[], field: ResourceSort, ascendin
 
 export type Snapshot = Measure & { vram?: number; temperature?: number };
 
-export function sampleMachine(id: string, timeout: number, signal: AbortSignal, recurring = false): Promise<Snapshot> {
+export function sampleMachine(id: string, timeout: number, signal: AbortSignal, recurring = false, timers: BrowserTimers = REAL_BROWSER_TIMERS): Promise<Snapshot> {
   if (signal.aborted) return Promise.resolve(empty);
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/stats?id=${encodeURIComponent(id)}&summary=${recurring ? "watch" : "1"}`);
@@ -80,7 +81,7 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
     const finish = () => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timers.clearTimeout(timer);
       signal.removeEventListener("abort", finish);
       ws.close();
       resolve(sample);
@@ -99,13 +100,15 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
       if (count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} timed out after ${timeout} ms with no sample`));
       else resolve(sample);
     };
-    const timer = setTimeout(expire, timeout);
+    // The window deadline runs on the injected queue: a seeded harness advances
+    // simulated time to expire a silent stream instead of waiting real `timeout` ms.
+    const timer = timers.setTimeout(expire, timeout);
     signal.addEventListener("abort", finish, { once: true });
     ws.addEventListener("open", () => { opened = true; });
     ws.addEventListener("close", () => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timers.clearTimeout(timer);
       signal.removeEventListener("abort", finish);
       // A socket that closed before it ever opened never ran a sample: resolving
       // the empty snapshot here made a refused stats stream read exactly like a
@@ -130,7 +133,7 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
           // a caller-cancelled scan settles, never rejects into its catch.
           if (!settled && count === 0 && !signal.aborted) {
             settled = true;
-            clearTimeout(timer);
+            timers.clearTimeout(timer);
             signal.removeEventListener("abort", finish);
             ws.close();
             const why = typeof frame.message === "string" && frame.message !== "" ? frame.message : "telemetry stream down";
@@ -168,7 +171,7 @@ export function formatRate(value: number | null): string {
   return formatBytes(value, "/s");
 }
 
-export function resourceOverview(fleet: () => Machine[], interval: () => number): (opener?: HTMLElement | null) => void {
+export function resourceOverview(fleet: () => Machine[], interval: () => number, timers: BrowserTimers = REAL_BROWSER_TIMERS): (opener?: HTMLElement | null) => void {
   // Mounted once: a second mount would stack a duplicate dialog (and close/click
   // listeners) per call; the opener in app.ts already memoises, this guards it.
   if (!document.getElementById("resources")) document.body.insertAdjacentHTML("beforeend", markup);
@@ -275,7 +278,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number)
         // A failed sample paints as missing metrics (n/a), never zero; name the
         // machine and cause so a dead probe is not indistinguishable from idle
         // machines once the dialog closes.
-        const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal).catch((e: unknown) => {
+        const result = await sampleMachine(row.id, (interval() * 2 + 10) * 1_000, cancel.signal, false, timers).catch((e: unknown) => {
           if (!cancel.signal.aborted) {
             console.warn(`sortie-manager: resource sample failed for ${row.id}`, e);
             failedNames.push(`${row.name} (${e instanceof Error ? e.message : String(e)})`);

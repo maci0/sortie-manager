@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
 import { remoteText, showDialogRestoringFocus } from "./dom.ts";
+import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
 const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
   <form method="dialog">
     <div class="map-head"><h2 id="artifact-title">Session artifacts</h2><button>Close</button></div>
@@ -21,7 +22,7 @@ type Artifact = { path: string; size: number };
 type List = { entries: Artifact[]; truncated: boolean };
 type Preview = { text: string; truncated: boolean };
 
-export function openArtifacts(id: string, opener?: HTMLElement | null): void {
+export function openArtifacts(id: string, opener?: HTMLElement | null, timers: BrowserTimers = REAL_BROWSER_TIMERS): void {
   if (!document.getElementById("artifacts")) document.body.insertAdjacentHTML("beforeend", markup);
   const dialog = defined(document.querySelector<HTMLDialogElement>("#artifacts"));
   if (dialog.open) return;
@@ -56,9 +57,12 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
   };
   async function request(mode: string, path?: string) {
     const query = new URLSearchParams({ mode, ...(path !== undefined ? { path } : {}) });
-    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/artifacts?${query}`, {
-      signal: AbortSignal.any([closed.signal, AbortSignal.timeout(65_000)]),
-    });
+    // The 65 s deadline runs on the injected queue, not the real clock a seeded
+    // replay cannot advance (same rule as `src/nomad.ts`); disarmed once the
+    // fetch settles so a completed read never aborts after the fact.
+    const deadline = withDeadline(timers, 65_000, closed.signal);
+    const res = await fetch(`/api/sessions/${encodeURIComponent(id)}/artifacts?${query}`, { signal: deadline.signal })
+      .finally(() => deadline.disarm());
     if (!res.ok) {
       // Name the HTTP status when the error body carries no message (a proxy/
       // truncated 502 body): a bare "Artifact request failed" left the user
@@ -104,7 +108,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
           link.download = path.split("/").at(-1) ?? "artifact";
           link.click();
         } finally {
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          timers.setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
         status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"} — check your downloads if the save prompt does not appear.`;
       }

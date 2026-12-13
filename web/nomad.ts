@@ -1,5 +1,6 @@
 import { graphemeSegmenter } from "../grapheme.ts";
 import { byId, remoteText, showDialogRestoringFocus } from "./dom.ts";
+import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 /** First 8 graphemes: `slice(0, 8)` counts UTF-16 units and can cut an astral
  * character in half, leaving a lone surrogate in the display; counting code
@@ -51,6 +52,8 @@ export function mountNomad(
   // registering or stopping the job twice. Cleared only on completion.
   submitKey: (scope: string, payload: string) => string,
   clearSubmitKey: (scope: string) => void,
+  // Poll timer queue; production real timers, a seeded harness its simulated queue (see `web/timers.ts`).
+  timers: BrowserTimers = REAL_BROWSER_TIMERS,
 ): (opener?: HTMLElement | null) => void {
   document.body.insertAdjacentHTML("beforeend", markup);
   const $ = byId;
@@ -206,9 +209,10 @@ export function mountNomad(
   // `{once:true}` close listener consumed itself on the first close, so every
   // reopen armed a fresh interval and visibility listener the consumed handler
   // could never clear — a permanent 5 s tick (skipped while hidden) per reopen.
-  let pollTimer: ReturnType<typeof setInterval> | undefined;
-  const stopPoll = () => {
-    if (pollTimer !== undefined) { clearInterval(pollTimer); pollTimer = undefined; }
+  let stopPoll: (() => void) | undefined;
+  const stopPolling = () => {
+    stopPoll?.();
+    stopPoll = undefined;
     document.removeEventListener("visibilitychange", onVisible);
     resetLog();
     logs.hidden = true;
@@ -217,13 +221,13 @@ export function mountNomad(
   };
   const poll = () => { polling = true; void update(); };
   const onVisible = () => { if (!document.hidden && dialog.open) poll(); };
-  dialog.addEventListener("close", stopPoll);
+  dialog.addEventListener("close", stopPolling);
   const open = (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
     void update();
     // A hidden tab's dialog cannot be read: the tick skips the fetch (update() already
     // refuses a closed dialog), and returning visible refreshes at once.
-    if (pollTimer === undefined) pollTimer = setInterval(() => { if (!document.hidden) poll(); }, 5000);
+    if (stopPoll === undefined) stopPoll = everyMs(timers, () => { if (!document.hidden) poll(); }, 5000);
     document.addEventListener("visibilitychange", onVisible);
   };
   // Apply a snapshot deferred while the task select held focus, so the rows never

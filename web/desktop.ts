@@ -1,6 +1,7 @@
 /** A machine's desktop: noVNC speaking RFB to `/ws/desktop`, which the server pipes to the machine's VNC server. */
 import type { RFB } from "./novnc.d.ts";
 import { COLORS } from "./viz/model.ts";
+import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 /** JPEG quality 0 to 9 and zlib level 0 to 9 (noVNC's scales): a thumbnail trades sharpness for bytes. */
 const THUMB_QUALITY = 1;
@@ -12,7 +13,7 @@ const NOVNC_URL = "/novnc/core/rfb.js";
  * Draws machine `id`'s desktop into `target`, scaled to fit. `thumbnail` is view-only and low quality.
  * Returns the function that ends the connection.
  */
-export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean): () => void {
+export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean, timers: BrowserTimers = REAL_BROWSER_TIMERS): () => void {
   const note = document.createElement("p");
   note.className = "desktop-note";
   note.setAttribute("role", "status");
@@ -111,7 +112,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         // blob URL after click() returns, and an inline revoke can abort the
         // save the status line below then claims succeeded. Armed in `finally`
         // so a `click()` throw cannot leak the URL either.
-        try { a.click(); } finally { setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+        try { a.click(); } finally { timers.setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
         refused.textContent = `Screenshot saved as desktop-${id}.png.`;
       }, "image/png"),
     ),

@@ -3,6 +3,7 @@ import { defined } from "../defined.ts";
 import { byId } from "./dom.ts";
 import { dateOf } from "./time.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
+import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
 export type FleetEntry = { id: string; name: string; machine: string };
 type FleetEvent =
@@ -83,11 +84,8 @@ export function troubles(m: Health, prevOomKills: number | null, carry?: Readonl
 }
 
 /** Toast-dismiss timer seam, mirroring `CollectTimers` in `src/spawn.ts` (web never imports src/): production real timers; a seeded harness passes its simulated queue so one seed replays toast expiry instead of waiting real 20 s. */
-interface ToastTimers {
-  setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
-  clearTimeout: (timer: ReturnType<typeof setTimeout>) => void;
-}
-const REAL_TOAST_TIMERS: ToastTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
+type ToastTimers = BrowserTimers;
+const REAL_TOAST_TIMERS: ToastTimers = REAL_BROWSER_TIMERS;
 
 export class Activity {
   private readonly select: (id: string) => void;

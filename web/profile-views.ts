@@ -9,6 +9,8 @@ import { lampOf } from "./viz/model.ts";
 import { meanStep } from "./mean.ts";
 import { pctOf } from "../pct.ts";
 import { dateOf } from "./time.ts";
+import { REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
+const REAL_FALLBACK_TIMERS: BrowserTimers = REAL_BROWSER_TIMERS;
 
 const metrics = {
   cpu: "CPU", memory: "RAM", gpu: "GPU", vram: "VRAM", temperature: "GPU temp",
@@ -90,6 +92,8 @@ export type Sampling = {
   nowMs: () => number;
   /** Monotonic-ms source for the scan throttle (`performance.now()` in production via app.ts); a seeded harness passes its simulated monotonic clock so one seed replays the throttle. */
   monoMs: () => number;
+  /** Timer queue for the probe deadline, the scan throttle and the stats-sample window; production real timers via app.ts, a seeded harness its simulated queue (`web/timers.ts`). Optional so a `Sampling` built before the seam still compiles: a missing queue reads as real timers only at the deadline sites below. */
+  timers?: BrowserTimers;
 };
 
 type Render = Extract<Card, { kind: "progress" }>;
@@ -435,7 +439,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   });
   const history = focus.metrics.map(() => [] as (number | null)[]);
   let next = 0;
-  let pending: number | undefined;
+  let pending: ReturnType<typeof setTimeout> | undefined;
   let current: AbortController | undefined;
   async function scan() {
     if (!panel.open || lifetime.aborted || refresh.disabled || document.hidden) return;
@@ -505,15 +509,22 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     // Independent queues let a slow workload probe finish without delaying the next OS sample.
     const probes = focus.probe && runBulk(workers, 4, signal, async ({ i, paint }) => {
       const reading: Reading = {};
+      let deadline: ReturnType<typeof withDeadline> | undefined;
       try {
         const path = `sessions/${encodeURIComponent(i.id)}`;
-        const init = { signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]) };
+        // The 65 s probe deadline runs on the injected queue, not the real clock a
+        // seeded replay cannot advance (same rule as `src/nomad.ts`); disarmed
+        // when the probe settles so a completed read never aborts after the fact.
+        deadline = withDeadline(context.timers ?? REAL_FALLBACK_TIMERS, 65000, signal);
+        const init = { signal: deadline.signal };
         if (profile === "paseo") reading.daemon = await context.api<Daemon>(`${path}/paseo`, init);
         else {
           const data = await context.api<{ cards: Card[] }>(`${path}/probe?profile=${encodeURIComponent(profile)}`, init);
           reading.cards = data.cards.filter(c => c.kind === "kv" || c.kind === "progress");
         }
+        deadline.disarm();
       } catch (e) {
+        deadline?.disarm();
         reading.failed = true;
         if (!signal.aborted) console.warn(`sortie-manager: probe failed for ${i.id}`, e);
       }
@@ -537,7 +548,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     // below quietly excluded the dead machine as if it reported nothing.
     const failedSamples: string[] = [];
     const samples = runBulk(workers, focus.probe ? 4 : 8, signal, async ({ i, cells }) => {
-      const sample = await sampleMachine(i.id, (context.interval * 2 + 10) * 1000, signal, true).catch((e: unknown) => {
+      const sample = await sampleMachine(i.id, (context.interval * 2 + 10) * 1000, signal, true, context.timers).catch((e: unknown) => {
         if (!signal.aborted) {
           console.warn(`sortie-manager: resource sample failed for ${i.id}`, e);
           failedSamples.push(`${i.id} (${e instanceof Error ? e.message : String(e)})`);
@@ -580,7 +591,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   });
   function update() {
     if (panel.open && context.monoMs() >= next && !refresh.disabled && !pending) {
-      pending = window.setTimeout(() => { pending = undefined; void scan(); }, 250);
+      const timers = context.timers ?? REAL_FALLBACK_TIMERS;
+      pending = timers.setTimeout(() => { pending = undefined; void scan(); }, 250);
     }
   }
   return { panel, reorder, update };

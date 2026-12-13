@@ -174,10 +174,10 @@ test("api() timeout covers the body read, not only the headers", () => {
   // Ordering alone passed with the arm dead (a setTimeout whose callback was
   // emptied) or with the success-path clear deleted (only the error-path clears
   // remained, after the read): pin the live arm and exactly one clear per exit.
-  expect(fn).toContain("const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);");
+  expect(fn).toContain("const timer = browserTimers.setTimeout(() => timeout.abort(), API_TIMEOUT_MS);");
   expect(fn.indexOf("await res.json()")).toBeGreaterThan(fn.indexOf("await fetch"));
-  expect(fn.lastIndexOf("clearTimeout(timer)")).toBeGreaterThan(fn.indexOf("await res.json()"));
-  expect(fn.split("clearTimeout(timer)").length - 1).toBe(3);
+  expect(fn.lastIndexOf("browserTimers.clearTimeout(timer)")).toBeGreaterThan(fn.indexOf("await res.json()"));
+  expect(fn.split("browserTimers.clearTimeout(timer)").length - 1).toBe(3);
   expect(fn).toContain("const timedOut = timeout.signal.aborted && init?.signal?.aborted !== true;");
   expect(fn).toContain("AbortSignal.any([init.signal, timeout.signal])");
 });

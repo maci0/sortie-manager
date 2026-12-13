@@ -119,7 +119,7 @@ test("activity stamps come from the injected (server-anchored) clock, not the br
   expect(alerts).toContain("const at = dateOf(this.atMs())");
   expect(alerts).not.toContain("new Date(this.atMs())");
   expect(alerts).not.toContain("const at = new Date();");
-  expect(app).toContain("new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()))");
+  expect(app).toContain("new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers)");
 });
 
 test("troubles: a full disk, memory pressure and a new OOM kill, each under a stable key", () => {

@@ -16,6 +16,7 @@ import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount } from "./bytes.ts";
 import { pctOf } from "../pct.ts";
 import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
+import { everyMs, REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
 
 const FLEET_POLL_MS = 15_000;
@@ -77,11 +78,14 @@ const errMessage = (e: unknown): string => (e instanceof Error ? e.message : Str
 
 const serverClock = new ServerClock();
 
+/** The one browser timer queue: production real timers; a seeded harness substitutes its simulated queue so polls, the api() timeout and revoke timers replay from one seed (`web/timers.ts`). */
+const browserTimers: BrowserTimers = REAL_BROWSER_TIMERS;
+
 /** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. Two server probe bounds (SSH_PROBE_TIMEOUT_MS 60 s each): an api() call never legitimately outlives two probes. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
 const API_TIMEOUT_MS = 120_000;
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
+  const timer = browserTimers.setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
   // Join caller and timeout signals: spreading `init` after an own `signal`
   // key would silently drop the timeout for any caller passing a signal,
   // letting that call hang forever.
@@ -103,7 +107,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // (hence null, never a falsy-default idiom).
     serverClock.observe(parseHttpDateMs(res.headers.get("date")), browserClocks.mono());
   } catch (e) {
-    clearTimeout(timer);
+    browserTimers.clearTimeout(timer);
     // Name a timeout distinctly: an aborted fetch otherwise reads as a
     // generic network failure, indistinguishable from a dead server.
     const timedOut = timeout.signal.aborted && init?.signal?.aborted !== true;
@@ -115,10 +119,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // server wedged mid-body would otherwise hang the poll forever unbounded.
     body = (await res.json()) as typeof body;
   } catch (e) {
-    clearTimeout(timer);
+    browserTimers.clearTimeout(timer);
     throw new ApiError(`${path}: HTTP ${res.status} with no JSON body (${(e as Error).message})`, "protocol");
   }
-  clearTimeout(timer);
+  browserTimers.clearTimeout(timer);
   // A JSON scalar/null body ("null", "42") parses fine but is not the envelope every
   // caller reads fields off: name it here instead of a TypeError downstream.
   if (typeof body !== "object" || body === null) throw new ApiError(`${path}: HTTP ${res.status} with a non-object JSON body`, "protocol");
@@ -216,7 +220,8 @@ function reportLoadTiming(): void {
       };
       // A stalled perf POST must not pin the keepalive slot past unload: bound it
       // like the sibling artifact fetch (65 s), well inside the api() timeout.
-      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true, signal: AbortSignal.timeout(65_000) }).catch((e: unknown) => console.warn("sortie-manager: timing report failed", e));
+      const deadline = withDeadline(browserTimers, 65_000);
+      void fetch("/api/perf", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sample), keepalive: true, signal: deadline.signal }).finally(() => deadline.disarm()).catch((e: unknown) => console.warn("sortie-manager: timing report failed", e));
     } catch (e) {
       // No measurement: the page is already usable; reporting must never delay or break it.
       console.warn("sortie-manager: timing unavailable", e);
@@ -313,7 +318,7 @@ let selected: string | null = null;
 /** Last `status` answer for the selected machine; kept across fleet refreshes. */
 let lastStatus: Status | undefined;
 let statsWS: WebSocket | null = null;
-let probeTimer: ReturnType<typeof setInterval> | null = null;
+let stopProbePoll: (() => void) | null = null;
 type TelemetryModule = typeof import("./telemetry.ts");
 let telemetryMod: TelemetryModule | null = null;
 let telemetryPromise: Promise<void> | null = null;
@@ -452,7 +457,7 @@ async function mountGraphics() {
       await new Promise<void>((done) => {
         const ric = (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
         if (ric) ric.call(window, done, { timeout: 2000 });
-        else setTimeout(done, 0);
+        else browserTimers.setTimeout(done, 0);
       });
       if (gen !== graphicsGen) return;
       // Data-saver and slow (2g/3g) connections keep the potato paint: the GPU chunk is a ~259 KB gz (1 MB raw) upgrade for a map potato already drew, and the user asked the browser to save data / is on a connection where that download dwarfs the first paint. Switching the Graphics radios to Full remounts and fetches it then.
@@ -1040,6 +1045,7 @@ async function paintDashboard({ overview }: typeof import("./insights.ts")) {
     setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
+    timers: browserTimers,
   }) : [emptyDashboard()]));
 
   refocus(dashFocus, box);
@@ -1470,8 +1476,8 @@ function select(id: string, focusDetail = false) {
   watchStats(id);
   paseo?.connection(null);
   void probe(id, i.profile);
-  if (probeTimer) clearInterval(probeTimer);
-  probeTimer = setInterval(() => selected === id && !document.hidden && void probe(id, i.profile), PROBE_POLL_MS);
+  if (stopProbePoll) stopProbePoll();
+  stopProbePoll = everyMs(browserTimers, () => { if (selected === id && !document.hidden) void probe(id, i.profile); }, PROBE_POLL_MS);
 }
 
 function deselect() {
@@ -1479,7 +1485,7 @@ function deselect() {
   pendingSample = null;
   statsWS?.close();
   statsWS = null;
-  if (probeTimer) clearInterval(probeTimer);
+  if (stopProbePoll) stopProbePoll();
   selected = null;
   $("fleet").querySelector("[aria-current]")?.removeAttribute("aria-current");
   $("machine").scrollTop = 0;
@@ -1940,7 +1946,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     case "artifacts":
       try {
         const { openArtifacts } = await import("./artifacts.ts");
-        if (current()?.id === i.id) openArtifacts(i.id, opener);
+        if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers);
       } catch (e) {
         if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts — ${errMessage(e)}. Press Artifacts to try again.`, "bad");
       }
@@ -2056,7 +2062,7 @@ function setupNomad(jobs: string[]) {
     button.disabled = true;
     try {
       const { mountNomad } = await import("./nomad.ts");
-      const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(releaseSubmits, s, p), (s) => clearSubmitKey(releaseSubmits, s));
+      const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(releaseSubmits, s, p), (s) => clearSubmitKey(releaseSubmits, s), browserTimers);
       button.onclick = () => open(button);
       open(button);
     } catch (e) {
@@ -2316,7 +2322,7 @@ async function launchOnce(f: HTMLFormElement) {
 let showProvisioning: ((opener?: HTMLElement | null) => void) | undefined;
 async function openProvisioning(opener?: HTMLElement | null) {
   const { provisioningPanel } = await import("./provisioning.ts");
-  showProvisioning ??= provisioningPanel(api, () => void refreshFleet());
+  showProvisioning ??= provisioningPanel(api, () => void refreshFleet(), browserTimers);
   showProvisioning(opener);
 }
 
@@ -2466,7 +2472,7 @@ function exportPresets() {
     link.download = "sortie-manager-presets.json";
     link.click();
   } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    browserTimers.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   setStatus("launch-status", "Exported presets as sortie-manager-presets.json.");
 }
@@ -2720,7 +2726,7 @@ async function boot() {
   logDetails.addEventListener("toggle", loadOperations);
   timelineDetails.addEventListener("toggle", loadOperations);
   // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
-  activity = new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()));
+  activity = new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers);
   // Meta and the fleet fetch in parallel: the head preloads both, but boot used to await meta before
   // the first sessions poll below, waterfalling the fleet behind a response it does not need.
   // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that
@@ -2908,6 +2914,7 @@ async function boot() {
     showResources ??= resourceOverview(
       () => visibleItems().map((i) => ({ id: i.id, name: shortName(i), machine: i.machine })),
       () => meta?.intervalS ?? 2,
+      browserTimers,
     );
     showResources(resourcesBtn);
   }), "fleet-action-status"));
@@ -3090,11 +3097,11 @@ async function boot() {
   if (items.some((i) => i.id === location.hash.slice(1))) select(location.hash.slice(1)); // a reload keeps the machine
   // Hidden tabs do not poll or re-render: ticks check visibility, and returning
   // refreshes at once so a long-hidden page never shows a stale fleet.
-  setInterval(() => {
+  everyMs(browserTimers, () => {
     if (!document.hidden) void refreshFleet();
   }, FLEET_POLL_MS);
   void refreshGauntlet();
-  setInterval(() => {
+  everyMs(browserTimers, () => {
     if (!document.hidden) void refreshGauntlet();
   }, GAUNTLET_POLL_MS);
   document.addEventListener("visibilitychange", () => {

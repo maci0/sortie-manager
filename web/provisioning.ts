@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
 import { showDialogRestoringFocus } from "./dom.ts";
+import { everyMs, REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 const markup = `<dialog id="provisioning" aria-labelledby="provisioning-title">
   <div class="map-head">
     <h2 id="provisioning-title">Provisioning queue</h2>
@@ -14,12 +15,12 @@ type Copy = { state: "queued" | "running" | "started" | "failed" | "cancelled"; 
 type Job = { id: string; copies: Copy[] };
 type API = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-export function provisioningPanel(api: API, changed: () => void): (opener?: HTMLElement | null) => void {
+export function provisioningPanel(api: API, changed: () => void, timers: BrowserTimers = REAL_BROWSER_TIMERS): (opener?: HTMLElement | null) => void {
   document.body.insertAdjacentHTML("beforeend", markup);
   const dialog = defined(document.querySelector<HTMLDialogElement>("#provisioning"));
   const list = defined(dialog.querySelector("ol"));
   const status = defined(dialog.querySelector<HTMLElement>("[role=status]"));
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let stopPoll: (() => void) | undefined;
   let pending = false;
   let rendered = "";
   let started: number | null = null;
@@ -138,8 +139,8 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
     }
   });
   dialog.addEventListener("close", () => {
-    clearInterval(timer);
-    timer = undefined;
+    stopPoll?.();
+    stopPoll = undefined;
     document.removeEventListener("visibilitychange", onVisible);
     // A failed load's line and its retry name a state the closed dialog no longer
     // shows; the next open re-reads from "Reading provisioning jobs…".
@@ -152,7 +153,7 @@ export function provisioningPanel(api: API, changed: () => void): (opener?: HTML
   document.addEventListener("visibilitychange", onVisible);
   return (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
-    if (timer === undefined) timer = setInterval(() => { if (!document.hidden) void refresh(); }, 1_000);
+    if (stopPoll === undefined) stopPoll = everyMs(timers, () => void refresh(), 1_000);
     void refresh();
   };
 }

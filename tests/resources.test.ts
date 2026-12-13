@@ -4,6 +4,7 @@ import { afterAll, expect, test } from "bun:test";
 import { formatRate, resourceSample, sampleMachine, sortResources } from "../web/resources.ts";
 import { formatBytes, formatCount } from "../web/bytes.ts";
 import { parsePresets, PRESET_TEXT_FIELDS, savePreset, type PresetForm } from "../web/presets.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 test("resource measurements distinguish zero from missing and use the root filesystem", () => {
   expect(resourceSample({
@@ -100,6 +101,23 @@ test("sampleMachine settles on a complete first frame, names the watch mode, and
   sock.emit("message", frame({ cpuPct: 40, diskReadBps: 1, diskWriteBps: 2, netRxBps: 3, netTxBps: 4, gpuMemoryUsedMiB: 8, gpuMemoryTotalMiB: 16, gpuTemperatureC: 55 }));
   expect(await done).toEqual({ cpu: 40, gpu: null, memory: null, disk: null, read: 1, write: 2, receive: 3, send: 4, vram: 50, temperature: 55 });
   expect(sock.closed).toBe(true);
+});
+
+test("sampleMachine expires a silent stream off the injected timer queue, not real time", async () => {
+  // A seeded replay advances the simulated queue to expire the window; the real
+  // clock must not settle it first (a bare setTimeout would wait the full 30 s).
+  const fake = fakeTimers();
+  let outcome = "pending";
+  const done = sampleMachine("20261211-122115", 30_000, noAbort(), false, fake).then(
+    () => { outcome = "resolved"; },
+    (e: unknown) => { outcome = e instanceof Error ? e.message : String(e); },
+  );
+  fake.advance(29_999);
+  await Promise.resolve();
+  expect(outcome).toBe("pending");
+  fake.advance(1);
+  await done;
+  expect(outcome).toContain("timed out after 30000 ms");
 });
 
 test("sampleMachine reads non-finite or out-of-range VRAM as missing, never a false 0% or over-100% share", async () => {
