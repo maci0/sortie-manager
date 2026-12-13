@@ -711,6 +711,20 @@ test("sbom builds byte-identical twice, hostile locale/time/epoch included", () 
   }
 });
 
+test("sbom falls back to epoch 0 for a SOURCE_DATE_EPOCH past the Date range instead of failing the write", () => {
+  // A digit string can be a safe integer in seconds yet name no Date once
+  // scaled to ms (epoch*1000 past ±8.64e15): the stamp then reads Invalid
+  // Date and utimesSync throws after the inventory is written, exiting 1
+  // over a value the generator promises to fall back from.
+  const out = join(tmpdir(), `sbom-huge-epoch-${process.pid}.json`);
+  try {
+    execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), out], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C", TZ: "UTC", SOURCE_DATE_EPOCH: "9999999999999" } });
+    expect(statSync(out).mtime.getTime(), "sbom huge-epoch mtime falls back to 0").toBe(0);
+  } finally {
+    rmSync(out, { force: true });
+  }
+});
+
 test("changelog dependency claims match package.json", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const md = read("CHANGELOG.md");

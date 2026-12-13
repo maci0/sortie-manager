@@ -331,7 +331,11 @@ try {
   // an otherwise valid inventory, like the wrappers' belt-and-braces pin.
   const epochRaw = process.env.SOURCE_DATE_EPOCH;
   const parsed = epochRaw !== undefined && /^\d+$/.test(epochRaw) ? Number(epochRaw) : 0;
-  const epoch = Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : 0;
+  // Safe-integer seconds can still overflow the Date range once scaled to ms
+  // (past ±8.64e15 ms): the stamp would read Invalid Date and utimesSync would
+  // throw after the write, failing an otherwise valid inventory over the very
+  // value meant to fall back to 0.
+  const epoch = Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= 8640000000000 ? parsed : 0;
   const stamp = new Date(epoch * 1000);
   utimesSync(out, stamp, stamp);
 } catch (e) {
