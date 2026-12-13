@@ -13,6 +13,18 @@ test("ribbon tangents reject non-finite squared lengths, not only zero ones", ()
   expect(gpu).toContain("lsq > 0 && Number.isFinite(lsq)");
 });
 
+test("GPU topology plates are sized like potato plates, not half of them", () => {
+  // disc() scales the shared PlaneGeometry(2, 2), which spans -1..1, so scale = radius puts
+  // the plate half-extent at `radius` — potato plate()'s half argument. A radius/2 scale
+  // halved every GPU machine/hub plate (dots read half the potato size on the same fleet).
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("m.scale.set(radius, radius, 1);");
+  expect(gpu).not.toContain("m.scale.set(radius / 2, radius / 2, 1);");
+  // The history chart plots through the same finite-sample guard as both scope renderers.
+  const history = readFileSync("web/history.ts", "utf8");
+  expect(history).toContain("point.value === null || !Number.isFinite(point.value)");
+});
+
 test("the history canvas caps its device-pixel scale like the viz canvases", () => {
   const history = readFileSync("web/history.ts", "utf8");
   // A bare fallback let Infinity through as a bitmap size and never capped 3x displays.

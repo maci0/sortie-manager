@@ -200,8 +200,10 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   const disc = (p: Point, radius: number, hex: string, z: number) => {
     // DoubleSide: the y-flip camera mirrors these plates, and one-sided culling would eat them on a backend that flips winding.
     const m = new Mesh(discGeometry, once(`disc ${hex}`, () => new MeshBasicNodeMaterial({ color: new Color(hex), side: DoubleSide, forceSinglePass: true })));
-    // PlaneGeometry spans -1..1, so scale by radius/2 keeps this call's `radius` meaning the plate half-extent.
-    m.scale.set(radius / 2, radius / 2, 1);
+    // PlaneGeometry spans -1..1, so scale by `radius` makes this call's `radius` the plate
+    // half-extent — the same meaning potato's plate() gives its half argument, so both
+    // renderers draw the same picture (a /2 here halved every GPU plate).
+    m.scale.set(radius, radius, 1);
     m.position.set(...at(p, z));
     scene.add(m);
   };

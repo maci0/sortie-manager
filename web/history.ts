@@ -60,7 +60,10 @@ function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: num
     ctx.beginPath();
     let last = -2;
     for (const point of result.points) {
-      if (point.id !== id || point.value === null) continue;
+      // A non-finite value plots at NaN/Infinity and breaks the stroke past it (both scope
+      // renderers skip such samples; load() filters them for scale/summary, so this guard
+      // keeps draw() correct for any points it is handed, like the viz paths).
+      if (point.id !== id || point.value === null || !Number.isFinite(point.value)) continue;
       const x = 2 + (width - 4) * point.bucket / Math.max(1, result.buckets - 1);
       const y = height - 3 - (height - 6) * (point.value / max);
       ctx.fillRect(x - 1, y - 1, 2, 2);
