@@ -1,12 +1,11 @@
 import { defined } from "../defined.ts";
-import type { LogEntry } from "./logtypes.ts";
+import { isLogLevel, type LogEntry, type LogLevel } from "./logtypes.ts";
 import { replaceLoneSurrogates, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 
 const CAPACITY = 1024;
 const RESULT_LIMIT = 100;
-const LEVELS = new Set(["debug", "info", "warn", "error"]);
 
-type LogQuery = { q: string; level: string; rid: string };
+type LogQuery = { q: string; level: LogLevel | ""; rid: string };
 
 /** Case-fold for matching: the page's fleet filter (`web/app.ts` `fold`), kept in step.
  * NFC first (NFD input matches NFC fields), full folding via upper+lower (ß folds to ss),
@@ -31,8 +30,8 @@ export function logQuery(params: URLSearchParams): LogQuery | null {
   // The limit counts the folded form, in UTF-8 bytes like the other text caps
   // (`truncateUtf8`): fold expands (ß -> ss) and NFC shrinks (NFD -> NFC), so a
   // UTF-16 length on the raw input both over- and under-counts what is matched.
-  if (utf8ByteLengthCapped(q, 256) > 256 || (level && !LEVELS.has(level)) || (rid && !/^[A-Za-z0-9._-]{1,64}$/.test(rid))) return null;
-  return { q, level, rid };
+  if (utf8ByteLengthCapped(q, 256) > 256 || (level && !isLogLevel(level)) || (rid && !/^[A-Za-z0-9._-]{1,64}$/.test(rid))) return null;
+  return { q, level: level !== "" && isLogLevel(level) ? level : "", rid };
 }
 
 export class LogSearch {

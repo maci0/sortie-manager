@@ -42,7 +42,7 @@ test("Registry counts unhandled escapes by kind and folds unknown kinds", () => 
   const r = new Registry();
   r.unhandledEscape("unhandledRejection");
   r.unhandledEscape("uncaughtException");
-  r.unhandledEscape("other-kind");
+  r.unhandledEscape("other-kind" as never); // hostile wire spelling folds to `other`
   const lines: string[] = [];
   r.renderInto(lines);
   const text = lines.join("\n");
@@ -608,21 +608,21 @@ test("Registry streams gauge tracks live claims and refusals by bounded kind", (
   expect(lines.join("\n")).toContain("sortie_manager_streams_live 0");
   r.streamStart();
   r.streamStart();
-  r.streamEnd("term");
-  r.streamRefused("term");
+  r.streamEnd("terminal");
+  r.streamRefused("terminal");
   r.streamRefused("stats");
-  r.streamRefused("machine-20261211-122115");
+  r.streamRefused("machine-20261211-122115" as never); // hostile wire spelling folds to `other`
   const after: string[] = [];
   r.renderInto(after);
   const text = after.join("\n");
   expect(text).toContain("sortie_manager_streams_live 1");
-  expect(text).toContain("sortie_manager_streams_refused_total{kind=\"term\"} 1");
+  expect(text).toContain("sortie_manager_streams_refused_total{kind=\"terminal\"} 1");
   expect(text).toContain("sortie_manager_streams_refused_total{kind=\"stats\"} 1");
   expect(text).toContain("sortie_manager_streams_refused_total{kind=\"other\"} 1");
   expect(text).not.toContain("20261211-122115");
   // Ends clamp at zero; reset drops every new series too.
-  r.streamEnd("term");
-  r.streamEnd("term");
+  r.streamEnd("terminal");
+  r.streamEnd("terminal");
   r.reset();
   const settled: string[] = [];
   r.renderInto(settled);

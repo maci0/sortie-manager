@@ -63,7 +63,7 @@ test("fuzz: bounded honours its cap, order and first-failure model over random b
     expect(Date.now() - startedAt, `${where} settles promptly`).toBeLessThan(5000);
     if (!validCount(count)) {
       expect(started, `${where} no work on bad count`).toEqual([]);
-      expect(String((error as Error)?.message ?? error), `${where} count refused`).toContain("count must be a non-negative integer");
+      expect((error as Error)?.message ?? String(error), `${where} count refused`).toContain("count must be a non-negative integer");
       continue;
     }
     if (!validParallel(parallel)) {

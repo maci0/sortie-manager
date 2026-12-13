@@ -163,8 +163,8 @@ test("fuzz: Registry folds hostile labels to its bounded sets and renders parsea
 		reg.sshRefused(pick(rand, kinds));
 		reg.sortieEnd(pick(rand, kinds), pick(rand, hostile), pick(rand, [0.1, NaN] as const) as number);
 		reg.streamStart();
-		reg.streamEnd(pick(rand, kinds), pick(rand, hostile));
-		reg.streamRefused(pick(rand, kinds));
+		reg.streamEnd(pick(rand, ["telemetry", "bogus", "__proto__"] as const) as never, pick(rand, hostile));
+		reg.streamRefused(pick(rand, ["desktop", "bogus", "__proto__"] as const) as never);
 		reg.pageFailure(pick(rand, hostile));
 		reg.telemetryAlert(pick(rand, hostile));
 		const lines: string[] = [];

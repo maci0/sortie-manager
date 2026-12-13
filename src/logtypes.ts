@@ -16,5 +16,9 @@ export type LogField = string | number | boolean | null;
  */
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
+/** Runtime membership for the closed level set: `logLine` writes only these, so `logQuery` (`src/log-search.ts`) validates a wire level against the one set here instead of a second hand-copied list that can drift from the type. */
+export const LOG_LEVELS: ReadonlySet<LogLevel> = new Set<LogLevel>(["debug", "info", "warn", "error"]);
+export const isLogLevel = (v: string): v is LogLevel => LOG_LEVELS.has(v as LogLevel);
+
 /** One structured line: required `ts`/`level`/`msg`, every other field a `LogField`. `ts` is `null` only for the unnameable-instant fallback (`logLine` in `log.ts`): the field stays present so the line and its ring row survive. */
 export type LogEntry = Record<string, LogField> & { ts: string | null; level: LogLevel; msg: string };

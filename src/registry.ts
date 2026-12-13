@@ -36,7 +36,9 @@ const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "
 // runs on every `sortie -o json` finish and `streamEnd` on every stream end).
 const SORTIE_OUTCOME = /^(ok|timeout|spawn|error|usage|remote|internal|protocol|cancelled)$/;
 const STREAM_OUTCOME = /^(ok|ended|spawn|error|refused)$/;
-const STREAM_KINDS = new Set(["telemetry", "desktop", "terminal", "term", "stats"]);
+/** Closed stream-label set, named once: every `streamEnd`/`streamRefused` caller passes one of these, so a typo folds at tsc, not silently to `other` on `/metrics`. `term` is not a stream kind (it is the `TermData` discriminant in `server.ts`); terminal streams label `terminal`. */
+export type StreamKind = "telemetry" | "desktop" | "terminal" | "stats";
+const STREAM_KINDS: ReadonlySet<StreamKind> = new Set<StreamKind>(["telemetry", "desktop", "terminal", "stats"]);
 const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused", "websocket_upgrade"]);
 
 function folded(set: ReadonlySet<string>, v: string): string {
@@ -187,7 +189,7 @@ export class Registry {
     this.streamingLive++;
   }
 
-  streamEnd(kind = "other", outcome = "ended"): void {
+  streamEnd(kind: StreamKind = "telemetry", outcome = "ended"): void {
     // A spawn failure never claimed the gauge (streamStart runs only on a successful
     // spawn), so ending it would steal another stream's live count; the clamp only
     // hid the theft at zero. Every other outcome ends a stream that did start.
@@ -199,7 +201,7 @@ export class Registry {
   }
 
   /* A refused stream never started: count it without touching the live gauge. Both series move: the cap-refusal counter and streams_total refused. */
-  streamRefused(kind = "other"): void {
+  streamRefused(kind: StreamKind): void {
     const k = folded(STREAM_KINDS, kind);
     this.streamingRefused.set(k, (this.streamingRefused.get(k) ?? 0) + 1);
     const key = `${k}\x00refused`;

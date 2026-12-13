@@ -247,7 +247,11 @@ type HistoryQuery = { ids: string[]; range: number; field: string; workload: str
 
 export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
   const ids = [...new Set(q.get("ids")?.split(",") ?? [])];
-  const range = RANGE_MS[(q.get("range") ?? "1h") as keyof typeof RANGE_MS];
+  // Own-key membership via `Object.hasOwn` first: a bare `RANGE_MS[range]`
+  // read resolves `toString`/`constructor`/`__proto__` through the prototype
+  // to a function/object, naming a range no caller chose instead of refusing.
+  const rangeKey = q.get("range") ?? "1h";
+  const range = Object.hasOwn(RANGE_MS, rangeKey) ? RANGE_MS[rangeKey as keyof typeof RANGE_MS] : null;
   const metric = q.get("metric") ?? "cpu";
   // Stored names are `label()` output: NFC, controls stripped, redacted, cut to 80 UTF-8 bytes.
   // Fold the lookup term the same way (minus the cut, kept as the length gate below) so an NFD
@@ -255,9 +259,9 @@ export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
   const rawWorkload = q.get("workload") || null;
   const workload = rawWorkload ? foldedLabel(rawWorkload) || null : null;
   const fields = workload ? WORK_FIELDS : HOST_FIELDS;
-  if (!Object.hasOwn(RANGE_MS, q.get("range") ?? "1h") || !Object.hasOwn(fields, metric) ||
+  if (range === null || !Object.hasOwn(fields, metric) ||
       ids.length > 8 || ids.some((id) => !SESSION_ID.test(id)) || (workload && utf8ByteLengthCapped(workload, 80) > 80)) return null;
-  const field = defined(Object.entries(fields).find(([key]) => key === metric))[1];
+  const field = fields[metric as keyof typeof fields];
   return { ids, range, field, workload, alerts: q.get("alerts") === "1" };
 }
 

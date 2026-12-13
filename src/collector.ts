@@ -11,6 +11,7 @@ import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP } from "./spawn.ts";
+import type { StreamKind } from "./registry.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample, type StatsMode } from "./stats.ts";
 import { requireSessionId } from "./session.ts";
@@ -81,7 +82,7 @@ export class Collector {
   private readonly onRelease: ((c: Collector) => void) | null;
   // Declared here, not as a parameter property: parameter properties are not erasable
   // syntax (tsconfig erasableSyntaxOnly). Optional on the metrics seam for bare test use.
-  private readonly metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void; streamRefused(kind: string): void } | undefined;
+  private readonly metrics?: { streamStart(): void; streamEnd(kind: StreamKind, outcome: string): void; streamRefused(kind: StreamKind): void } | undefined;
   private readonly observe: ((metrics: Metrics | null) => void) | undefined;
   readonly id: string;
 
@@ -89,7 +90,7 @@ export class Collector {
     cfg: CollectorConfig,
     id: string,
     onRelease?: (c: Collector) => void,
-    metrics?: { streamStart(): void; streamEnd(kind: string, outcome: string): void; streamRefused(kind: string): void },
+    metrics?: { streamStart(): void; streamEnd(kind: StreamKind, outcome: string): void; streamRefused(kind: StreamKind): void },
     observe?: (metrics: Metrics | null) => void,
     onClaim?: () => boolean,
   ) {
