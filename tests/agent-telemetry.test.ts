@@ -208,6 +208,31 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
   }
 });
 
+test("OTLP ingest still serves when the ingest bearer equals the session token string", async () => {
+  // The two credentials are distinct principals (bearer: trace submission only,
+  // cookie: full cockpit). Setting the same string for both must not collapse
+  // the ingest digest to null: ingest stays on, a cookie-only POST still 401s,
+  // and the shared string still authorises the cockpit as a session.
+  const shared = "e".repeat(43);
+  const cfg = { otlpToken: shared, port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
+  const schema = await sortieJSON(cfg, ["schema"]);
+  if (!schema.ok) throw new Error(schema.message);
+  const probe = startServer(cfg, parseSchema(schema.data), shared);
+  const port = defined(probe.port);
+  await probe.stop(true);
+  const server = startServer({ ...cfg, port }, parseSchema(schema.data), shared);
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const ingest = { "content-type": "application/json", authorization: `Bearer ${shared}` };
+    expect((await fetch(`${base}/api/otlp/v1/traces`, { method: "POST", headers: ingest, body: JSON.stringify(exportTrace(session, "gauntlet", review)) })).status).toBe(200);
+    expect((await fetch(`${base}/api/otlp/v1/traces`, { method: "POST", headers: { "content-type": "application/json", cookie: `sortie_manager=${shared}`, origin: base }, body: JSON.stringify(exportTrace(session, "gauntlet", review)) })).status).toBe(401);
+    expect((await fetch(`${base}/api/sessions`, { headers: { cookie: `sortie_manager=${shared}` } })).status).toBe(200);
+    expect((await fetch(`${base}/api/meta`, { headers: { cookie: `sortie_manager=${shared}` } })).status).toBe(200);
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("OTLP spans past the resource/scope caps count dropped, like spans past the span cap", () => {
   // THREAT_MODEL T5: the walk is capped at 64 resources / 64 scopes / 1,024 spans and
   // over-cap spans count dropped. Spans are the counted unit: a skipped resource or

@@ -279,7 +279,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // re-hashing the token on every authed request (denied/hasSession/login all compare
   // against it). The candidate still hashes per request, so the compare stays constant-time.
   const tokenDigest = digestOf(token);
-  const otlpDigest = cfg.otlpToken && cfg.otlpToken !== token ? digestOf(cfg.otlpToken) : null;
+  // The ingest bearer is a narrower principal than the session (trace submission
+  // only, never cockpit reads or controls), so its digest stays its own even when
+  // the operator sets the same string for both: collapsing them would silently
+  // disable ingest (`otlpDigest` null) while `/api/meta` still reports it on.
+  const otlpDigest = cfg.otlpToken ? digestOf(cfg.otlpToken) : null;
   const logSearch = new LogSearch();
   const reg = regIn ?? new Registry(now);
   // A caller-supplied registry with no clock of its own reads this server's clock too:
