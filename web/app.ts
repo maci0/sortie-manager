@@ -1936,7 +1936,9 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     case "update":
       if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { if (selected === i.id) setStatus("action-status", `Update cancelled — nothing sent to ${shortName(i)}. Press Update to install the latest gauntlet and microagent.`); return; }
       if (selected !== i.id) return; // confirm awaited: the machine the user confirmed on may no longer be selected
-      void term("components", { mode: "update" }).then(() => refreshFleet());
+      // One key per clicked update, held across a lost-socket reopen (like the HTTP
+      // twin): a retried socket replays the settled outcome instead of installing twice.
+      void term("components", { mode: "update", idem: submitKey(updateSubmits, i.id, JSON.stringify({ mode: "update" })) }).then((code) => { if (code === 0) clearSubmitKey(updateSubmits, i.id); refreshFleet(); });
       return;
     case "pull": {
       if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }

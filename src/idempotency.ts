@@ -69,6 +69,29 @@ export class DedupLedger<T> {
     }
   }
 
+  /**
+   * Seeds a settled replay entry under a client key (no run): an operation that ran
+   * outside this ledger (a spawned terminal install) records its finished outcome so a
+   * retry under the same key replays it instead of executing a second copy. Refuses
+   * (false) when a live entry already stands under the key: the holder's operation is
+   * still the authority, and seeding over it would hand a retry an outcome for a run
+   * that has not finished. The caller releases its own claim twin first.
+   */
+  seedReplay(key: string, hash: string, value: T): boolean {
+    const t = this.now();
+    this.prune(t);
+    const hit = this.entries.get(key);
+    if (hit) {
+      if (hit.hash !== hash) return false;
+      if (hit.claim && !pastMs(t, hit.at, this.ttlMs)) return false;
+      if (!hit.claim) return false;
+      this.entries.delete(key);
+    }
+    this.cap();
+    this.entries.set(key, { hash, at: t, settled: true, promise: Promise.resolve(value) });
+    return true;
+  }
+
   /** Runs `run` once per (key, hash); a concurrent or later duplicate within the window joins it. */
   async once(key: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     return this.every(key, hash, run, false);
@@ -264,17 +287,29 @@ export class DedupLedger<T> {
    * `release`/`refresh` on either key with the returned token govern the pair, so freeing the
    * operation never strands the client's key (or the guard) behind the other's TTL.
    */
-  claimScoped(clientKey: string | null, opKey: string, hash: string): { verdict: "claimed"; token: object } | { verdict: "hit" | "mismatch" } {
+  claimScoped(clientKey: string | null, opKey: string, hash: string): { verdict: "claimed"; token: object } | { verdict: "hit" | "mismatch" } | { verdict: "replay"; value: Promise<T> } {
     const t = this.now();
     this.prune(t);
     const opHit = this.entries.get(opKey);
     if (opHit && !(opHit.claim && opHit.settled && opHit.promise)) {
       if (opHit.hash !== hash) return { verdict: "mismatch" };
-      if (!pastMs(t, opHit.at, this.ttlMs)) return { verdict: "hit" };
+      if (!pastMs(t, opHit.at, this.ttlMs)) {
+        // Held by a sibling without this caller's client key: that outcome cannot
+        // replay for this caller, so the duplicate is refused like any overlap. Held
+        // by the same key, the client check below replays it instead of refusing.
+        const scoped = clientKey ? this.entries.get(clientKey) : undefined;
+        if (scoped && !scoped.claim) return scoped.hash !== hash ? { verdict: "mismatch" } : { verdict: "replay", value: defined(scoped.promise) };
+        return { verdict: "hit" };
+      }
       this.entries.delete(opKey);
     }
     if (clientKey && clientKey !== opKey) {
       const hit = this.entries.get(clientKey);
+      // A settled replay entry under the client's own key (a finished `guarded` run by
+      // either transport) replays instead of re-running: the client's lost-response
+      // retry of one logical operation must not execute a second copy. A settled
+      // *claim* twin carries no outcome to replay, so it falls through to take over.
+      if (hit && !hit.claim) return hit.hash !== hash ? { verdict: "mismatch" } : { verdict: "replay", value: defined(hit.promise) };
       if (hit && !(hit.claim && hit.settled && hit.promise)) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
     }
     this.cap();

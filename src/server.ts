@@ -148,7 +148,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -1835,9 +1835,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // terminal, two tabs) would race the same renames. Claim it until the terminal
           // exits: a duplicate is refused, a later deliberate update runs again.
           const coalesceKey = kind === "components" ? `components:${id}:${url.searchParams.get("mode") === "check" ? "check" : "update"}` : undefined;
-          const cc = coalesceKey ? componentUpdates.claim(coalesceKey, coalesceKey) : undefined;
-          if (cc && cc.verdict !== "claimed") return finish(bad("component update already in progress for this machine", 409));
-          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey, coalesceToken: cc?.verdict === "claimed" ? cc.token : undefined, id };
+          // An update's client key (the page's `idem`, like a launch's) makes a lost-socket
+          // retry replay the settled outcome instead of installing twice; the outcome is
+          // seeded into the same ledger, so a keyed HTTP retry replays a terminal run too.
+          const componentsKey = kind === "components" && url.searchParams.get("mode") !== "check" ? validIdempotencyKey(url.searchParams.get("idem")) : null;
+          const cc = coalesceKey ? componentUpdates.claimScoped(componentsKey, coalesceKey, coalesceKey) : undefined;
+          if (cc?.verdict === "hit" || cc?.verdict === "mismatch") return finish(bad("component update already in progress for this machine", 409));
+          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey, coalesceToken: cc?.verdict === "claimed" ? cc.token : undefined, ...(componentsKey ? { componentsKey } : {}), ...(cc?.verdict === "replay" ? { componentsValue: cc.value } : {}), id };
         } else {
           return finish(bad("no such endpoint", 404));
         }
@@ -1848,6 +1852,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           data.provisionSlot?.();
           if (data.launchScopeKey) wsLaunches.release(data.launchScopeKey, data.claimToken);
           if (data.coalesceKey) componentUpdates.release(data.coalesceKey, data.coalesceToken);
+          if (data.componentsKey) componentUpdates.release(data.componentsKey, data.coalesceToken);
         }
         logLine("warn", "websocket upgrade failed", { rid, route, kind: data.kind }, undefined, ts);
         reg.pageFailure("websocket_upgrade");
@@ -2114,11 +2119,24 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.provisionSlot?.();
           if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
+          if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
           logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
             ws.close(1011, "too many live streams");
           }
+          return;
+        }
+        // A keyed components retry whose outcome already settled replays it as the
+        // exit frame instead of spawning a second install; the claim twins were never
+        // taken on this path, so nothing frees here.
+        if (d.componentsValue) {
+          void d.componentsValue.then((value) => {
+            const ok = (JSON.parse(value) as { ok?: unknown }).ok === true;
+            if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ t: "exit", code: ok ? 0 : 1 })); ws.close(1000, "process exited"); }
+          }, () => {
+            if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ t: "exit", code: 1 })); ws.close(1000, "process exited"); }
+          });
           return;
         }
         let proc: Subprocess;
@@ -2207,6 +2225,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // The launch never started, so its key is free for the caller's retry.
           if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
+          if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
           logLine("error", "terminal spawn failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ t: "exit", code: -1 }));
@@ -2276,6 +2295,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
               if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
               if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
+              // A keyed update's outcome replaces its client twin (like a guarded replay):
+              // the window runs from exit, so a lost-socket retry under the same key replays
+              // the outcome instead of installing again, while the op guard frees above so a
+              // later deliberate update runs again. A failed outcome frees the key instead,
+              // like the HTTP twin, so the holder's retry re-runs.
+              if (d.componentsKey && d.id) {
+                if (code === 0) { componentUpdates.release(d.componentsKey, d.coalesceToken); componentUpdates.seedReplay(d.componentsKey, `components:${d.id}:update`, JSON.stringify({ ok: true, output: "" })); }
+                else componentUpdates.release(d.componentsKey, d.coalesceToken);
+              }
             }
           }
         });

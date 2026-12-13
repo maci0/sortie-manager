@@ -627,6 +627,46 @@ test("keyed component update replays a settled outcome: a lost-response retry do
   expect(((await f2.json()) as { ok: boolean }).ok).toBe(false);
 });
 
+test("a keyed terminal components update replays on a lost-socket retry: no second install, an HTTP retry replays too", async () => {
+  rmSync(updateFile, { force: true });
+  const termUpdate = (key: string) => new Promise<{ code: number | null; opened: boolean }>((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update&idem=${key}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+    let code: number | null = null;
+    s.onmessage = (e) => { try { const m = JSON.parse(String(e.data)) as { t?: string; code?: number }; if (m.t === "exit") code = m.code ?? null; } catch { /* binary output */ } };
+    let openedNow = false;
+    let settled = false;
+    s.onopen = () => { openedNow = true; };
+    s.onerror = () => { if (!settled) { settled = true; resolve({ code, opened: openedNow }); } };
+    s.onclose = () => { if (!settled) { settled = true; resolve({ code, opened: openedNow }); } };
+  });
+  const first = await termUpdate("comp-term-1");
+  expect(first.opened).toBe(true);
+  expect(first.code).toBe(0);
+  expect(updates()).toBe(1);
+  // Lost socket, same key: the settled outcome replays as the exit frame; no second install.
+  const redo = await termUpdate("comp-term-1");
+  expect(redo.opened).toBe(true);
+  expect(redo.code).toBe(0);
+  expect(updates()).toBe(1);
+  // Same key, different machine: conflicts, never runs.
+  const clash = await new Promise<boolean>((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-130000&kind=components&mode=update&idem=comp-term-1`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+    s.onopen = () => { s.close(); resolve(true); };
+    s.onerror = () => resolve(false);
+  });
+  expect(clash).toBe(false);
+  expect(updates()).toBe(1);
+  // A keyed HTTP retry of the terminal run replays the same outcome: both transports share the ledger.
+  const httpRedo = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-term-1" }, body: JSON.stringify({ mode: "update" }) });
+  expect(httpRedo.status).toBe(200);
+  expect(((await httpRedo.json()) as { ok: boolean }).ok).toBe(true);
+  expect(updates()).toBe(1);
+  // A new key is a new logical update and runs again.
+  const again = await termUpdate("comp-term-2");
+  expect(again.code).toBe(0);
+  expect(updates()).toBe(2);
+});
+
 test("component updates coalesce: concurrent duplicates run once, a later update runs again", async () => {
   const post = (mode: string) =>
     fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ mode }) });
