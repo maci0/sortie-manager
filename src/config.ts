@@ -109,6 +109,16 @@ function ensureUsableDir(name: string, dir: string): string {
       throw new ConfigError(`${name} is not a usable directory, got ${JSON.stringify(dir)}: ${errMessage(e)}`);
     }
     if (!st.isDirectory()) throw new ConfigError(`${name} is not a directory, got ${JSON.stringify(dir)}`);
+    // The mode is the dir's confidentiality authority, not just the 0700
+    // files inside it: a pre-existing world-traversable dir (0755 is common
+    // when hand-created or restored) left every 0700 profile readable by
+    // other local users despite the pinned file modes, and the same gap made
+    // the whole dir a one-command off-host backup of secrets (`docs/recovery.md`).
+    // Refuse at startup naming the variable like the inline-Nomad-token and
+    // history gates, instead of serving readable scripts. A dir that does
+    // not exist yet is created 0700 by `saveProfile` (`mkdir` mode), so only
+    // an existing dir is judged.
+    if ((st.mode & 0o077) !== 0) throw new ConfigError(`${name} is not a private directory, got ${JSON.stringify(dir)}: mode must have no group/other access`);
     return candidate;
   }
   return dir;

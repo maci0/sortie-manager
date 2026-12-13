@@ -64,6 +64,19 @@ test("a BOM-led catalog parses, an unknown key or a world-readable inline token 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a symlinked catalog refuses, like every credential file it names", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-nomad-symlink-"));
+  const real = join(dir, "real.json");
+  const link = join(dir, "nomad.json");
+  try {
+    writeFileSync(real, JSON.stringify(cfg), { mode: 0o600 });
+    symlinkSync(real, link);
+    blankThrow(() => readNomad(link));
+    // The real file under its own path still loads (refusal is the link, not the bytes).
+    expect(readNomad(real)).toMatchObject(cfg);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a lone surrogate anywhere in the catalog (value, key, or nested) is refused, valid astral text is not", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-nomad-surrogate-"));
   const catalog = join(dir, "nomad.json");

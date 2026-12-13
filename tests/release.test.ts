@@ -181,7 +181,7 @@ test("staged deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking
   expect(unreleased).not.toContain("a second `make sbom` over an existing `sbom.cdx.json` now exits 1");
   expect(read("src/server.ts")).toContain("deploy_key: _drop");
   expect(read("src/launch.ts")).toContain("must be a boolean");
-  expect(read("scripts/sbom.ts")).toContain('flag: "wx"');
+  expect(read("scripts/sbom.ts")).toContain("O_EXCL");
   expect(read("Makefile")).toContain("rm -f sbom.cdx.json");
   const sbomScript = (JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts.sbom ?? "";
   expect(sbomScript).toContain("rm -f sbom.cdx.json");
@@ -583,11 +583,11 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(sbomGen).toContain("pkgLines");
   expect(sbomGen).toContain("refusing to emit a partial inventory");
   expect(sbomGen).not.toContain(".localeCompare(");
-  // The output write refuses to clobber (`wx`): regeneration over an
+  // The output write refuses to clobber (`O_EXCL`, the `wx` spelling): regeneration over an
   // existing inventory is a labelled breaking change, and the remedy
   // (remove the old file first) is named where a reader lands — the
   // changelog entry, the CLI help, and the Makefile target comment.
-  expect(sbomGen).toContain('flag: "wx"');
+  expect(sbomGen).toContain("O_EXCL");
   expect(sbomGen).toContain("never overwritten: remove it first");
   expect(read("CHANGELOG.md")).toContain("**Breaking (SBOM regeneration):**");
   // The generator keeps the refuse-clobber `wx` write for a direct

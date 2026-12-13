@@ -18,6 +18,7 @@ restored once, treat an instance loss as total loss of the stores below.
 | Operator config | Environment / `.env` beside the checkout (`config.example`) | Operator | No — includes `SORTIE_MANAGER_OTLP_TOKEN`; the per-start session token is never stored |
 | Launch presets | Browser `localStorage` (`sortie-manager.presets`, plus the `sortie-manager.presets.trash` soft-delete copy, `web/presets.ts`) | Browser (`web/app.ts`) | No — full launch forms exist only in that browser until exported; export downloads `sortie-manager-presets.json`, import merges it back by name |
 | Launch draft + remembered launch | Browser `localStorage` (`sortie-manager.launch`, `sortie-manager.launch-draft`, `web/app.ts`) | Browser (`web/app.ts`) | Convenience only — a half-typed form and the last launch's backend/profile/dir/host/env/image choices; losing them costs retyping, nothing is launched from them without review |
+| Browser-only preferences | Browser `localStorage` (`sortie-manager.graphics`, `.group`, `.sort`, `sortie-manager.notify`, `sortie-manager.Machines`, `sortie-manager.Topology`, `web/app.ts`/`web/alerts.ts`/`web/panes.ts`) | Browser | Regenerable — renderer mode, grouping/sort, notification opt-in and panel sizes; clearing site data resets them to defaults, no backup needed |
 | In-memory only | Dedup/provisioning ledgers, TTL probe caches, log ring, collector/incident state (`src/server.ts`) | Server process | Yes — empty after restart; a retried launch after a restart may duplicate remote work (see [fleet operations](operations.md)) |
 
 Everything else is derived at read time: fleet state from `sortie -o json`,
@@ -41,6 +42,7 @@ it loses the profiles used to launch new ones and the local history record.
 - **Config/catalog: RPO = last synced copy.** Both are plain files an
   operator already edits; keep them under whatever backs up the checkout and
   the profiles directory.
+- **Profiles dir privacy (restore gate):** an existing profiles directory with any group/other access refuses at startup naming `SORTIE_MANAGER_PROFILES_DIR` (`src/config.ts` `ensureUsableDir`), like the history and Nomad-token gates — restore it `chmod 700` before restarting rather than serving readable secrets from a loose restored dir. A not-yet-existing dir is still created `0700` on first save.
 - **Presets: RPO = last exported file, RTO = minutes.** Browser storage is
   per-browser, per-origin, and cleared with site data; until exported the
   presets have no off-browser copy at all. Export from the Launch dialog
@@ -139,7 +141,11 @@ it loses the profiles used to launch new ones and the local history record.
    snapshot instant, and samples after it are gone (bounded by the 7-day
    retention above).
 3. **Config/catalog:** restore the files and restart; invalid values abort
-   startup naming the variable, which doubles as the restore check. A
+   startup naming the variable, which doubles as the restore check.
+   The Nomad catalog itself is opened `O_NOFOLLOW` from one fd (`src/nomad.ts`
+   `readNomad`), so a catalog restored as a symlink refuses (`ELOOP`) like
+   its credential files — replace the link with the regular file (mode
+   `0600` when it carries an inline token) before restarting. A
    managed Nomad catalog refuses to load without its `tlsDir` files
    (validated and pinned at startup, `src/nomad.ts`) or a 0600 `tokenFile`,
    so restore those beside the catalog and fix modes before restarting —

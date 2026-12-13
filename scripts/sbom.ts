@@ -25,7 +25,7 @@
  * as a license `name`, never an `id`: `id` must be a valid SPDX
  * identifier or strict validators reject the whole BOM.
  */
-import { readFileSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, constants, fsyncSync, openSync, readFileSync, utimesSync, writeSync } from "node:fs";
 import { codepoint } from "../codepoint.ts";
 import { expandSeparator, rawArgv } from "../src/cli.ts";
 import { dirname, join } from "node:path";
@@ -332,7 +332,21 @@ const out = sbomArgs[0] ?? join(root, "sbom.cdx.json");
 // stderr message plus exit 1, never a Bun stack trace: scripts key on the
 // declared 0/1/2 map, and the trace leaks host paths and source layout.
 try {
-  writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+  // Fsync file and parent dir before reporting success, like `MetricHistory.backup()`:
+  // `writeFileSync` returned to the OS buffer cache, so a power loss right after a
+  // successful `make sbom` could leave a torn/zero-length inventory that CI then
+  // uploaded as the artifact of record. `wx` stays refuse-overwrite.
+  const fd = openSync(out, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  try {
+    writeSync(fd, `${JSON.stringify(sbom, null, 2)}\n`);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    const dfd = openSync(dirname(out), constants.O_RDONLY);
+    try { fsyncSync(dfd); } finally { closeSync(dfd); }
+  } catch { /* directory fsync unsupported here; the file fsync stands, like history backup */ }
   // Normalize mtime to SOURCE_DATE_EPOCH (unset/empty defaults to 0, matching
   // the `${SOURCE_DATE_EPOCH:-0}` wrappers): file bytes are already time-free,
   // but CI uploads this file as an artifact zip whose entry mtime is read from

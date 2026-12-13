@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig } from "../src/config.ts";
@@ -246,13 +246,31 @@ test("loadConfig finds the profiles dir under its other normalization spelling",
   try {
     const nfcDir = join(d, "Café-profiles");
     const nfdDir = join(d, "Café2-profiles").normalize("NFD");
-    mkdirSync(nfcDir);
-    mkdirSync(nfdDir);
+    mkdirSync(nfcDir, { mode: 0o700 });
+    mkdirSync(nfdDir, { mode: 0o700 });
     expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfcDir.normalize("NFD") }).profilesDir).toBe(nfcDir);
     expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfdDir.normalize("NFC") }).profilesDir).toBe(nfdDir);
     // Neither spelling on disk keeps the given spelling for first-save creation.
     const missing = join(d, "Café-missing").normalize("NFD");
     expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: missing }).profilesDir).toBe(missing);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("loadConfig rejects a group/other-traversable profiles dir, naming the variable at startup", () => {
+  // The 0700 files inside a 0755 dir are still readable by every local user:
+  // the directory mode is the confidentiality authority, so a hand-created
+  // or restored loose dir must refuse like the inline Nomad token and
+  // history privacy gates instead of serving readable secret-bearing scripts.
+  const d = mkdtempSync(join(resolve(tmpdir()), "sortie-config-test-"));
+  try {
+    const loose = join(d, "profiles");
+    mkdirSync(loose, { mode: 0o755 });
+    chmodSync(loose, 0o755);
+    expect(() => loadConfig({ SORTIE_MANAGER_PROFILES_DIR: loose })).toThrow("SORTIE_MANAGER_PROFILES_DIR is not a private directory");
+    chmodSync(loose, 0o700);
+    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: loose }).profilesDir).toBe(loose);
   } finally {
     rmSync(d, { recursive: true, force: true });
   }

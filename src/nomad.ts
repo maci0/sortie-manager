@@ -1,7 +1,7 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { X509Certificate } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createSecureContext } from "node:tls";
 import { bounded } from "./concurrency.ts";
@@ -40,14 +40,39 @@ function localCredential(path: string, limit = MAX_NOMAD_FILE_BYTES, secret = fa
 
 export function readNomad(path: string): Nomad {
   if (!isAbsolute(path)) throw Error();
-  const file = statSync(path);
-  if (!file.isFile() || file.size > MAX_NOMAD_FILE_BYTES) throw Error();
+  // Open once with O_NOFOLLOW and judge/read the fd, like `localCredential`:
+  // the previous `statSync`-then-`readFileSync` pair followed a symlink (so a
+  // catalog path restored as a link to a loose target read through the link's
+  // mode verdict is moot — the target's mode is what counts, and a link swaps
+  // it without touching the named path) and raced a same-instant rewrite
+  // between the size/mode check and the read. One fd means the file whose
+  // mode/size is judged is the file whose bytes are parsed, and a symlink
+  // catalog refuses as ELOOP under the operator's own path, like every
+  // credential file it names (`docs/recovery.md` backup unit).
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let file: ReturnType<typeof fstatSync>;
+  let bytes: Buffer | undefined;
+  try {
+    file = fstatSync(fd);
+    if (!file.isFile() || file.size > MAX_NOMAD_FILE_BYTES) throw Error();
+    const data = Buffer.alloc(file.size + 1);
+    let size = 0;
+    while (size < data.length) {
+      const read = readSync(fd, data, size, data.length - size, null);
+      if (read === 0) { bytes = data.subarray(0, size); break; }
+      size += read;
+      if (size >= data.length) throw Error();
+    }
+  } finally {
+    closeSync(fd);
+  }
+  if (bytes === undefined) throw Error();
   // Explicit encoding, fatal and BOM-tolerant: `readFileSync(path, "utf8")` silently replaced
   // invalid bytes with U+FFFD and kept a BOM, so both a corrupt catalog and a valid BOM-led
   // one failed as an opaque JSON error. The decoder strips one leading BOM (the WHATWG
   // default) and throws on invalid UTF-8; either way `readNomad` still throws.
   const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } =
-    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)));
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   // Unknown top-level keys fail like a misspelled SORTIE_MANAGER_* aborts startup: a
   // `tlsdir` typo read as absent and silently downgraded a managed catalog the
   // operator believes is HTTPS+pinning to plaintext HTTP on the same port, and a

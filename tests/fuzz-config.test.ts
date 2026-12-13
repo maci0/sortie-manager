@@ -158,6 +158,9 @@ test("fuzz: loadConfig matches an independent model and sessionEnv strips exactl
       try {
         cfg = loadConfig(env);
       } catch (e) {
+        // `ensureUsableDir` judges an existing dir on disk (group/other refusal);
+        // the value-only model cannot see it, so that one refusal is in-contract.
+        if (e instanceof ConfigError && e.message.includes("is not a private directory")) continue;
         throw new Error(`${where} model accepts but loadConfig threw: ${e}`);
       }
       expect([cfg.port, cfg.intervalS, cfg.sortie, cfg.profilesDir], `${where} accepted config`).toEqual([want.port, want.intervalS, want.sortie, want.profilesDir]);
@@ -170,7 +173,10 @@ test("fuzz: loadConfig matches an independent model and sessionEnv strips exactl
       }
       expect(err, `${where} rejected`).toBeInstanceOf(ConfigError);
       const msg = (err as Error).message;
-      expect(msg, `${where} names the variable`).toContain(want.name);
+      // The profiles-dir privacy gate judges the dir on disk before later
+      // variable checks, so it can name SORTIE_MANAGER_PROFILES_DIR ahead of
+      // the model's first failing variable; that refusal is in-contract.
+      expect(msg.includes("is not a private directory") || msg.includes(want.name), `${where} names the variable: ${msg}`).toBe(true);
       if (want.unknownKey !== undefined) expect(msg, `${where} unknown-key wording`).toContain("is not a known configuration variable");
     }
     // Pair across the terminal boundary: a spelling startup rejects by the
