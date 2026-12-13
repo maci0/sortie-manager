@@ -99,7 +99,10 @@ export class TelemetryHistory {
     const active = troubles(health, this.oomKills, this.health);
     const alerts = [...active].filter(([key]) => !this.health.has(key)).map(([, message]) => message);
     this.health = new Set(active.keys());
-    this.oomKills = health.oomKills;
+    // A null oom read is unknown, not a reset: keep the last count, like the
+    // psi carry above and `MetricHistory.sample` (`src/history.ts`), so a kill
+    // counted across a missing vmstat frame still toasts.
+    if (health.oomKills !== null) this.oomKills = health.oomKills;
     return alerts;
   }
 

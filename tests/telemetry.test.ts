@@ -67,6 +67,13 @@ test("health toasts fire once per ongoing condition and when OOM count increases
   // clear: it does not re-toast the same incident (server twin: history.ts).
   expect(history.record({ ...sample, uptimeS: 20 }, { ...stressed, psiMemory: null })).toEqual([]);
   expect(history.record({ ...sample, uptimeS: 22 }, stressed)).toEqual([]);
+  // A missing oom read (null) is unknown, not a reset either: the baseline
+  // survives it (server twin: `MetricHistory.sample`), so a kill counted
+  // across the gap still toasts.
+  expect(history.record({ ...sample, uptimeS: 24 }, { ...stressed, oomKills: null })).toEqual([]);
+  expect(history.record({ ...sample, uptimeS: 26 }, { ...stressed, oomKills: 2 })).toEqual([
+    "the kernel killed a process for memory (2 since boot)",
+  ]);
 });
 test("summary mean stays finite for opposite-signed extremes instead of overflowing to missing", () => {
   const history = new TelemetryHistory();
