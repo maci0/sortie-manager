@@ -355,8 +355,16 @@ export class MetricHistory {
   sample(session: string, now: number, m: Metrics): void {
     const state = this.incident(session, now);
     const active = new Set<string>();
-    if (m.uptimeS < state.uptime) { state.active.clear(); state.oom = null; }
-    state.uptime = m.uptimeS;
+    // A malformed uptime (negative or non-finite) is missing
+    // telemetry like every stored column (`finiteOrNull`/`percent` below): it must not
+    // read as a reboot (a negative stamp clears the incident guards and re-alerts the
+    // same conditions this sample) nor poison the reboot baseline (NaN/Infinity made
+    // every later `m.uptimeS < state.uptime` false forever, suppressing the genuine
+    // next reboot). Only a finite non-negative reading moves the baseline.
+    if (Number.isFinite(m.uptimeS) && m.uptimeS >= 0) {
+      if (m.uptimeS < state.uptime) { state.active.clear(); state.oom = null; }
+      state.uptime = m.uptimeS;
+    }
     state.down = false;
     for (const disk of m.fs.slice(0, 32)) {
       const fill = percent(disk.usedKiB, disk.sizeKiB);
@@ -365,17 +373,23 @@ export class MetricHistory {
       active.add(key);
       if (!state.active.has(key)) this.alert(session, now, "disk-full", `${key.slice(5)} is ${Math.floor(fill)}% full`);
     }
-    // A missing PSI read (null) is unknown, not cleared: keep a live guard so the
-    // next pressured sample does not re-alert the same incident (mirrors the OOM
-    // guard below, which a null count likewise leaves untouched). Only a finite
-    // reading below threshold clears it, via the rebuilt `active` set.
-    if (m.psi.memory !== null && m.psi.memory !== undefined) {
+    // A missing PSI read (null, or a malformed non-finite/negative/out-of-range reading
+    // `parseSample` would never emit but a crafted `Metrics` can) is unknown, not
+    // cleared: keep a live guard so the next pressured sample does not re-alert the
+    // same incident (mirrors the OOM guard below, which a null count likewise leaves
+    // untouched). Only a finite reading in the PSI percentage range below threshold
+    // clears it, via the rebuilt `active` set; `>= 10` alone read NaN/negative as
+    // below-threshold (cleared, then re-alerted) and Infinity as pressured.
+    if (m.psi.memory !== null && m.psi.memory !== undefined && Number.isFinite(m.psi.memory) && m.psi.memory >= 0 && m.psi.memory <= 100) {
       if (m.psi.memory >= 10) {
         active.add("memory");
         if (!state.active.has("memory")) this.alert(session, now, "memory-pressure", "Memory pressure reached 10%");
       }
     } else if (state.active.has("memory")) active.add("memory");
-    if (m.oomKills !== null) {
+    // A kill count is a whole non-negative number (the `parseSample` rule): a fractional,
+    // negative or non-finite reading is missing, never an increase to alert on nor a
+    // baseline to compare the next whole count against.
+    if (m.oomKills !== null && Number.isSafeInteger(m.oomKills) && m.oomKills >= 0) {
       if (state.oom !== null && m.oomKills > state.oom) this.alert(session, now, "oom", `Kernel OOM kills increased to ${m.oomKills}`);
       state.oom = m.oomKills;
     }

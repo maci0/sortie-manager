@@ -281,6 +281,46 @@ test("alert destinations receive deduplicated incidents and recover on fresh sam
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("malformed incident readings are missing telemetry, never a cleared guard or a reboot", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-alerts-malformed-"));
+  const logged: string[] = [];
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
+  const store = new MetricHistory(cfg, (_id, kind) => logged.push(kind));
+  try {
+    const m = { ...metrics(), psi: { memory: 20 }, oomKills: 0 };
+    store.sample(a, t, m);
+    expect(logged).toEqual(["disk-full", "memory-pressure"]);
+    logged.length = 0;
+    // Every malformed spelling of the three incident inputs (`parseSample`
+    // never emits these, a crafted `Metrics` can): NaN/negative PSI read as
+    // below-threshold cleared, Infinity as pressured, a fractional OOM count
+    // as an increase, and a negative/NaN/Infinity uptime as a reboot or a
+    // poisoned reboot baseline. None may alert, clear, or re-baseline: the
+    // next well-formed pressured sample still dedups as the same incident.
+    for (const bad of [
+      { ...m, psi: { memory: Number.NaN } },
+      { ...m, psi: { memory: Number.POSITIVE_INFINITY } },
+      { ...m, psi: { memory: -5 } },
+      { ...m, psi: { memory: 101 } },
+      { ...m, oomKills: 1.5 },
+      { ...m, oomKills: Number.NaN },
+      { ...m, oomKills: -1 },
+      { ...m, uptimeS: -1 },
+      { ...m, uptimeS: Number.NaN },
+      { ...m, uptimeS: Number.POSITIVE_INFINITY },
+    ]) store.sample(a, t + 1000, bad);
+    expect(logged).toEqual([]);
+    store.sample(a, t + 2000, m);
+    expect(logged).toEqual([]);
+    // A genuine reboot (a well-formed smaller uptime) still resets the guards.
+    store.sample(a, t + 3000, { ...m, uptimeS: 1 });
+    expect(logged).toEqual(["disk-full", "memory-pressure"]);
+    expect(store.read(query({ alerts: "1" }), t + 4000).events.map((e) => e.kind)).toEqual([
+      "memory-pressure", "disk-full", "memory-pressure", "disk-full",
+    ]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("history alerts are not re-notified when a sample replays after a restart", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-alerts-replay-"));
   const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
