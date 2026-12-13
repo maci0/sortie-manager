@@ -14,9 +14,6 @@ const read = (p: string) => readFileSync(join(root, p), "utf8");
 // the source; SECURITY.md, the threat model, and CHANGELOG.md repeat it in
 // prose and drifted once already (0.3.0 shipped with no changelog at all).
 test("version declarations agree: package.json, SECURITY, threat model, changelog", () => {
-  // Every [Unreleased] scrape in this suite keys on the blank line after
-  // the heading; without it the staged-Breaking pins read "" and fail (or,
-  // worse, a future loose parse would pass over an empty section).
   expect(read("CHANGELOG.md")).toContain("## [Unreleased]\n\n");
   const pkg = JSON.parse(read("package.json")) as { version: string };
   expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
@@ -39,20 +36,20 @@ test("the docs that restate the version name the single source", () => {
   expect(read("CHANGELOG.md")).toContain("a test fails when they drift");
 });
 
-// Wire breaks staged in [Unreleased] must be labelled Breaking with
+const notes011 = /^## \[0\.11\.0\] - 2026-12-13\n\n([\s\S]*?)\n## \[/m.exec(read("CHANGELOG.md"))?.[1] ?? "";
+
+// Wire breaks in 0.11.0 must be labelled Breaking with
 // before/after (the CHANGELOG header promises it), and the threat
 // model's entry-point table must not re-publish a removed field as
 // served. The staged break: spawn errors collapse to the bare
 // `cannot run sortie` and /api/meta drops `profilesDir` (edbf006),
 // which the prose entry alone hid from a consumer matching on the
 // message text or the meta field.
-test("staged wire breaks are labelled Breaking and the threat model stops serving the removed field", () => {
-  const md = read("CHANGELOG.md");
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased).toContain("### Breaking changes");
-  expect(unreleased).toContain("**Breaking:");
-  expect(unreleased).toMatch(/cannot run sortie/);
-  expect(unreleased).toContain("profilesDir");
+test("0.11.0 wire breaks are labelled Breaking and the threat model stops serving the removed field", () => {
+  expect(notes011).toContain("### Breaking changes");
+  expect(notes011).toContain("**Breaking:");
+  expect(notes011).toMatch(/cannot run sortie/);
+  expect(notes011).toContain("profilesDir");
   const threat = read("docs/THREAT_MODEL.md");
   expect(threat).not.toContain("**profiles directory path**");
   expect(threat).not.toContain("`/api/meta` reveals\nthe profiles path");
@@ -68,12 +65,10 @@ test("staged wire breaks are labelled Breaking and the threat model stops servin
 // Breaking; a consumer keying on `stack` or on the timeout text would
 // upgrade surprised. Pin the label, the before/after, both security
 // docs, and the code side so neither claim can drift back.
-test("staged stack-field and timeout-message breaks are labelled Breaking", () => {
-  const md = read("CHANGELOG.md");
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased).toContain("**Breaking: error log rows no longer carry a `stack` field");
-  expect(unreleased).toContain("names only the command");
-  expect(unreleased).toContain("parse the command, not the argv");
+test("0.11.0 stack-field and timeout-message breaks are labelled Breaking", () => {
+  expect(notes011).toContain("**Breaking: error log rows no longer carry a `stack` field");
+  expect(notes011).toContain("names only the command");
+  expect(notes011).toContain("parse the command, not the argv");
   for (const doc of [read("SECURITY.md"), read("docs/THREAT_MODEL.md")]) {
     expect(doc).not.toContain("error messages/stacks");
     expect(doc).not.toContain("error message/stack");
@@ -96,15 +91,13 @@ test("staged stack-field and timeout-message breaks are labelled Breaking", () =
 // a relative SORTIE_MANAGER_NOMAD 0.10.0 loaded. Each sat in prose (Fixed)
 // while the header promises every break is labelled Breaking with
 // before/after; the pin compat window is pinned on both sides.
-test("staged history-pin, Paseo-stop and profile-save breaks are labelled Breaking", () => {
-  const md = read("CHANGELOG.md");
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased).toContain("history databases are schema-pinned, with a one-release compat window");
-  expect(unreleased).toContain("is adopted and restamped on first open");
-  expect(unreleased).toContain("now requires a paseo session in the fleet");
-  expect(unreleased).toContain("answers 409 before any tunnel lookup");
-  expect(unreleased).toContain("preservation copy fails now refuses (400)");
-  expect(unreleased).toContain("must be absolute");
+test("0.11.0 history-pin, Paseo-stop and profile-save breaks are labelled Breaking", () => {
+  expect(notes011).toContain("history databases are schema-pinned, with a one-release compat window");
+  expect(notes011).toContain("is adopted and restamped on first open");
+  expect(notes011).toContain("now requires a paseo session in the fleet");
+  expect(notes011).toContain("answers 409 before any tunnel lookup");
+  expect(notes011).toContain("preservation copy fails now refuses (400)");
+  expect(notes011).toContain("must be absolute");
   expect(read("src/history.ts")).toContain("PRE_PIN_TABLES");
   expect(read("src/profiles.ts")).toContain("profile overwrite preservation failed, save refused");
 });
@@ -118,17 +111,15 @@ test("staged history-pin, Paseo-stop and profile-save breaks are labelled Breaki
 // XDG_CONFIG_HOME/HOME spellings (plus invisible-INFESTED config values)
 // loaded or silently defaulted in 0.10.0 and now abort startup. Pin the
 // labels and the code sides so none can drift back to prose.
-test("staged OTLP-minute, Nomad-catalog and inexact-config breaks are labelled Breaking", () => {
-  const md = read("CHANGELOG.md");
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased).toContain(
+test("0.11.0 OTLP-minute, Nomad-catalog and inexact-config breaks are labelled Breaking", () => {
+  expect(notes011).toContain(
     "**Breaking: OTLP ingest past the per-minute accepted-span budget now drops spans instead of evicting stored spans to admit them.** Before: 0.10.0 capped one request's walk but put no bound on accepted spans across requests",
   );
-  expect(unreleased).toContain("**Breaking: a Nomad catalog with an unknown top-level key, or an inline");
-  expect(unreleased).toContain("**Breaking: inexact `XDG_CONFIG_HOME`/`HOME` spellings with a value now abort startup.** Before: 0.10.0 read only the exact");
-  expect(unreleased).toContain("**Breaking: config keys and free-text values carrying invisible/control characters now refuse at startup.** Before: 0.10.0 silently ran on defaults");
+  expect(notes011).toContain("**Breaking: a Nomad catalog with an unknown top-level key, or an inline");
+  expect(notes011).toContain("**Breaking: inexact `XDG_CONFIG_HOME`/`HOME` spellings with a value now abort startup.** Before: 0.10.0 read only the exact");
+  expect(notes011).toContain("**Breaking: config keys and free-text values carrying invisible/control characters now refuse at startup.** Before: 0.10.0 silently ran on defaults");
   expect(read("src/agent-telemetry.ts")).toContain("MAX_MINUTE_SCOPED_SPANS");
-  expect(unreleased).toContain("**Breaking: an inline Nomad `token` that is not a non-empty string free");
+  expect(notes011).toContain("**Breaking: an inline Nomad `token` that is not a non-empty string free");
   expect(read("src/nomad.ts")).toContain("CATALOG_KEYS");
   // The token-shape side of the same break: a non-string, empty,
   // control-bearing or lone-surrogate inline token refuses like every
@@ -137,7 +128,7 @@ test("staged OTLP-minute, Nomad-catalog and inexact-config breaks are labelled B
   expect(read("src/config.ts")).toContain("contains control or invisible characters");
 });
 
-// [Unreleased] is grouped by impact (Keep a Changelog): everything staged
+// 0.11.0 is grouped by impact (Keep a Changelog): everything staged
 // must sit under one breaking group — a primary `### Breaking changes` and,
 // because the long Fixed block already sits between the two staged groups,
 // an explicitly continued second group — never two identically named
@@ -145,15 +136,13 @@ test("staged OTLP-minute, Nomad-catalog and inexact-config breaks are labelled B
 // Nomad/CLI claims too: POST never accepted a read action and the 0.10.0
 // server parsed no CLI arguments, so neither may read as a released-version
 // break that never happened.
-test("Unreleased groups breaks under one continued heading and Nomad/CLI claims match the code", () => {
-  const md = read("CHANGELOG.md");
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  const breakingHeads = [...unreleased.matchAll(/^### Breaking changes.*$/gm)].map((m) => m[0]);
+test("0.11.0 groups breaks under one continued heading and Nomad/CLI claims match the code", () => {
+  const breakingHeads = [...notes011.matchAll(/^### Breaking changes.*$/gm)].map((m) => m[0]);
   expect(breakingHeads).toEqual(["### Breaking changes", "### Breaking changes (continued)"]);
-  expect(unreleased).not.toContain("allocs`/`logs` answered 202");
-  expect(unreleased).not.toContain("answered help/version exit 0 ignoring trailing arguments");
-  expect(unreleased).toContain("POST /api/nomad` never accepted a read action");
-  expect(unreleased).toContain("parsed no CLI arguments");
+  expect(notes011).not.toContain("allocs`/`logs` answered 202");
+  expect(notes011).not.toContain("answered help/version exit 0 ignoring trailing arguments");
+  expect(notes011).toContain("POST /api/nomad` never accepted a read action");
+  expect(notes011).toContain("parsed no CLI arguments");
   // Code side: POST still accepts only run/stop, reads stay GET-only, and the
   // log branch answers 200 while the write branch alone answers 202.
   const server = read("src/server.ts");
@@ -170,15 +159,13 @@ test("Unreleased groups breaks under one continued heading and Nomad/CLI claims 
 // `make sbom`/`bun run sbom` wrappers keep regenerating by removing the
 // fixed output first. Each sat in prose — the SBOM entry even claimed the
 // wrappers now exited 1 — so pin labels, before/after and code sides.
-test("staged deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking", () => {
-  const md = read("CHANGELOG.md");
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased).toContain("**Breaking: `GET /api/sessions` no longer carries `deploy_key` per item.**");
-  expect(unreleased).toContain("passed each machine's sortie `deploy_key` through untouched");
-  expect(unreleased).toContain("**Breaking: a launch spec with a present non-boolean `keep`, or a");
-  expect(unreleased).toContain("read only `keep === true`");
-  expect(unreleased).toContain("direct `bun scripts/sbom.ts <path>` over an existing file now exits 1");
-  expect(unreleased).not.toContain("a second `make sbom` over an existing `sbom.cdx.json` now exits 1");
+test("0.11.0 deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking", () => {
+  expect(notes011).toContain("**Breaking: `GET /api/sessions` no longer carries `deploy_key` per item.**");
+  expect(notes011).toContain("passed each machine's sortie `deploy_key` through untouched");
+  expect(notes011).toContain("**Breaking: a launch spec with a present non-boolean `keep`, or a");
+  expect(notes011).toContain("read only `keep === true`");
+  expect(notes011).toContain("direct `bun scripts/sbom.ts <path>` over an existing file now exits 1");
+  expect(notes011).not.toContain("a second `make sbom` over an existing `sbom.cdx.json` now exits 1");
   expect(read("src/server.ts")).toContain("deploy_key: _drop");
   expect(read("src/launch.ts")).toContain("must be a boolean");
   expect(read("scripts/sbom.ts")).toContain("O_EXCL");
@@ -195,15 +182,13 @@ test("staged deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking
 // promises every break is labelled Breaking with before/after; 10bf70c
 // had no changelog entry at all. Pin the labels, before/after and code
 // sides so none can drift back to prose.
-test("staged Origin-gate, config-separator, OTLP-throttle and backup breaks are labelled Breaking", () => {
-  const md = read("CHANGELOG.md");
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased).toContain("**Breaking: cookie routes now refuse a present foreign `Origin`");
-  expect(unreleased).toContain("the session cookie expires server-side after 7");
-  expect(unreleased).toContain("`GET /metrics` needs");
-  expect(unreleased).toContain("**Breaking: separator-variant `SORTIE_MANAGER_*` keys");
-  expect(unreleased).toContain("**Breaking: the OTLP ingest bearer throttles like sign-in");
-  expect(unreleased).toContain("**Breaking: `--backup-history` refuses a zero-byte history source");
+test("0.11.0 Origin-gate, config-separator, OTLP-throttle and backup breaks are labelled Breaking", () => {
+  expect(notes011).toContain("**Breaking: cookie routes now refuse a present foreign `Origin`");
+  expect(notes011).toContain("the session cookie expires server-side after 7");
+  expect(notes011).toContain("`GET /metrics` needs");
+  expect(notes011).toContain("**Breaking: separator-variant `SORTIE_MANAGER_*` keys");
+  expect(notes011).toContain("**Breaking: the OTLP ingest bearer throttles like sign-in");
+  expect(notes011).toContain("**Breaking: `--backup-history` refuses a zero-byte history source");
   // Code side: the gate, the fold, the throttle and the backup guard are
   // what the prose claims, or the prose lies.
   const server = read("src/server.ts");
@@ -226,13 +211,11 @@ test("staged Origin-gate, config-separator, OTLP-throttle and backup breaks are 
 // now fails parsing (e9de0b5) where 0.10.0 required only string/empty.
 // Each sat in prose while the header promises every break is labelled
 // Breaking with before/after. Pin labels, before/after and code sides.
-test("staged Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled Breaking", () => {
-  const md = read("CHANGELOG.md");
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased).toContain("**Breaking: a Nomad catalog carrying a lone surrogate anywhere now");
-  expect(unreleased).toContain("validated only the exact `Stop`/`Namespace`/`Region` fields");
-  expect(unreleased).toContain("**Breaking: a `sortie schema` with a blank `version` or a");
-  expect(unreleased).toContain("refused only an empty member");
+test("0.11.0 Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled Breaking", () => {
+  expect(notes011).toContain("**Breaking: a Nomad catalog carrying a lone surrogate anywhere now");
+  expect(notes011).toContain("validated only the exact `Stop`/`Namespace`/`Region` fields");
+  expect(notes011).toContain("**Breaking: a `sortie schema` with a blank `version` or a");
+  expect(notes011).toContain("refused only an empty member");
   const nomad = read("src/nomad.ts");
   expect(nomad).toContain("hasLoneSurrogate");
   expect(nomad).toContain('folded === "stop"');
@@ -240,7 +223,7 @@ test("staged Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled
   expect(read("src/sortie.ts")).toContain('v.trim() === ""');
 });
 
-// [Unreleased] is grouped by impact (Keep a Changelog): everything staged
+// 0.11.0 is grouped by impact (Keep a Changelog): everything staged
 // must sit under one breaking group — a primary `### Breaking changes` and,
 // because the long Fixed block already sits between the two staged groups,
 // an explicitly continued second group — never two identically named
@@ -298,8 +281,8 @@ test("current version is the newest released heading; a tagged HEAD carries no U
     console.error("SKIP tagged-HEAD Unreleased guard: HEAD is not tagged (staged [Unreleased] entries are expected)");
     return;
   }
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
-  expect(unreleased, "[Unreleased] must be empty at a tagged HEAD").not.toContain("###");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)^## \[/m.exec(md)?.[1];
+  expect(unreleased?.trim(), "[Unreleased] must be empty at a tagged HEAD").toBe("");
 });
 
 // Every consumer-visible commit since the last changelog reconciliation

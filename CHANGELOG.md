@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-13
+
 - [Fixed] Show telemetry traces through the chart rows in both graphics modes.
 
 - [Fixed] Skip provisioning refresh calls on hidden tabs when using the injected timer.

@@ -337,3 +337,4 @@ Append-only. One row per change to a deliverable.
 | 2026-12-13 | Keep hidden provisioning polls idle and isolate test paths and ports | Avoid redundant work and host-dependent checks | `web/provisioning.ts`, config, Paseo and UX tests | Release preparation | make verify |
 | 2026-12-13 | Expose telemetry traces behind transparent rows in both renderers | Keep the shared canvas visible | `web/style.css`, `tests/viz.test.ts` | Screenshot | Scope regression test |
 | 2026-12-13 | Merge the checkout action update | Keep the CI pin, test and threat model aligned | `.github/workflows/ci.yml`, `tests/release.test.ts`, `docs/THREAT_MODEL.md` | Release preparation | make verify |
+| 2026-12-13 | Release 0.11.0 | Preserve checks for the published breaking changes | `package.json`, `CHANGELOG.md`, `SECURITY.md`, `docs/THREAT_MODEL.md`, `tests/release.test.ts` | User | make verify |
