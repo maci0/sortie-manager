@@ -116,7 +116,8 @@
         "useSimpleNumberKeys": "warn",
         "noExcessiveNestedCallbacks": "warn",
         "noExcessiveNestedTestSuites": "warn",
-        "noExcessiveSelectorClasses": "warn"
+        "noExcessiveSelectorClasses": "warn",
+        "noImportantStyles": "error"
       },
       "performance": {
         "noNamespaceImport": "warn",
@@ -186,7 +187,8 @@
         "useExportType": "warn",
         "noRestrictedGlobals": "warn",
         "noRestrictedImports": "warn",
-        "noRestrictedTypes": "warn"
+        "noRestrictedTypes": "warn",
+        "useConsistentCurlyBraces": "error"
       },
       "suspicious": {
         "noImportCycles": "warn",
@@ -406,7 +408,11 @@
         "noNonScalableViewport": "warn",
         "noShortTimeValues": "warn",
         "noOuterScopeInIsolatedFunctions": "warn",
-        "noRestrictedDependencies": "warn"
+        "noRestrictedDependencies": "warn",
+        "noUselessReExportAll": "error",
+        "useBlockStatementOverIife": "error",
+        "useNamedLayer": "error",
+        "useWhileLoopCondition": "error"
       },
       "a11y": {
         "noNoninteractiveElementInteractions": "warn",

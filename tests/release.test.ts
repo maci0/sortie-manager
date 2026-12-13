@@ -929,6 +929,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
     },
     complexity: {
       noAdjacentSpacesInRegex: "error",
+      noImportantStyles: "error",
       noArguments: "warn",
       noBannedTypes: "warn",
       noCommaOperator: "warn",
@@ -1043,6 +1044,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useTrimStartEnd: "warn",
       useUnifiedTypeSignatures: "warn",
       useVarsOnTop: "warn",
+      useConsistentCurlyBraces: "error",
     },
     suspicious: {
       noAlert: "warn",
@@ -1263,6 +1265,10 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useSetMethods: "warn",
       useSetSize: "warn",
       useSimplifiedBooleanReturn: "warn",
+      noUselessReExportAll: "error",
+      useBlockStatementOverIife: "error",
+      useNamedLayer: "error",
+      useWhileLoopCondition: "error",
     },
     a11y: {
       noAccessKey: "error",
