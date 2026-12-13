@@ -274,7 +274,10 @@ test("a11y round 5: GPU labels hidden, login viewport, no title-only state/rende
   // Decorative lamps stay out of the tree; separator values carry units (WCAG 4.1.2).
   expect(readFileSync("web/lanes.ts", "utf8")).toContain('"aria-hidden": "true"');
   expect(readFileSync("web/profile-views.ts", "utf8")).toContain('"aria-hidden": "true"');
-  expect(readFileSync("web/panes.ts", "utf8")).toContain("pixels");
+  // Exact valuetext, not the bare word "pixels" (a comment satisfies that):
+  // the separator announces "… panel N pixels wide|tall" (WCAG 4.1.2).
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the valuetext template verbatim
+  expect(readFileSync("web/panes.ts", "utf8")).toContain('`${name} panel ${now} pixels ${side ? "wide" : "tall"}`');
 });
 
 test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension, login focus, slow blink", () => {

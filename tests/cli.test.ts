@@ -464,7 +464,9 @@ test("tests/browser/sortie resolves the demo fleet however it is invoked, never 
     expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.16.0");
     const bare = await run(["sortie", "-o", "json", "ls"], { PATH: `${join(root, "tests", "browser")}:${process.env.PATH ?? ""}` });
     expect(bare.code).toBe(0);
-    expect((JSON.parse(bare.out) as { items?: unknown[] }).items?.length).toBeGreaterThan(0);
+    // Exact demo fleet: a bare >0 passed while the fixture exec'd a shrinking
+    // or substituted fleet; these six ids are the contract the browser tests read.
+    expect((JSON.parse(bare.out) as { items?: { id?: unknown }[] }).items?.map((i) => i.id)).toEqual(["20261101-090000", "20261101-091500", "20261101-093000", "20261101-094500", "20261101-100000", "20261101-101500"]);
     const relative = await run(["./tests/browser/sortie", "-o", "json", "history", "20261101-090000"]);
     expect(relative.code).toBe(0);
     expect((JSON.parse(relative.out) as { items?: unknown[] }).items?.length).toBe(1);
@@ -475,7 +477,7 @@ test("tests/browser/sortie resolves the demo fleet however it is invoked, never 
     const viaLink = await run([link, "-o", "json", "ls"]);
     expect(viaLink.code).toBe(0);
     expect(viaLink.err).toBe("");
-    expect((JSON.parse(viaLink.out) as { items?: unknown[] }).items?.length).toBeGreaterThan(0);
+    expect((JSON.parse(viaLink.out) as { items?: { id?: unknown }[] }).items?.map((i) => i.id)).toEqual((JSON.parse(bare.out) as { items?: { id?: unknown }[] }).items?.map((i) => i.id));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
