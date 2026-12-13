@@ -26,7 +26,7 @@ const MAX_CANVAS_SCALE = 2;
  * its ratio per frame the same way (`appliedRatio` in gpu.ts); this is the potato counterpart, so
  * the two paths cannot disagree on when a scale change repaints. Returns the unsubscribe.
  */
-function watchScale(draw: () => void): () => void {
+export function watchScale(draw: () => void): () => void {
   if (typeof matchMedia !== "function") return () => {};
   let disposed = false;
   let query: MediaQueryList | null = null;

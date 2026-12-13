@@ -3,6 +3,7 @@ import { meanStep } from "./bytes.ts";
 import { dateOf } from "./time.ts";
 import { showDialogRestoringFocus } from "./dom.ts";
 import { COLORS } from "./viz/model.ts";
+import { watchScale } from "./viz/potato.ts";
 import { SERIES } from "./series.ts";
 type Result = {
   sessions: { id: string }[];
@@ -115,8 +116,11 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
   const observer = new ResizeObserver(() => paint?.());
   // Disconnect on close, re-observe on open (the opener below): a disconnected
   // observer never revives on its own, so a second open without re-observing
-  // would silently lose graph repaints on resize.
-  dialog.addEventListener("close", () => { revision++; observer.disconnect(); });
+  // would silently lose graph repaints on resize. The scale watcher follows the
+  // same span: a display-scale change fires no ResizeObserver, so without it the
+  // bitmap kept the old scale (stretched soft) until the next load or resize.
+  let unwatch: (() => void) | undefined;
+  dialog.addEventListener("close", () => { revision++; observer.disconnect(); unwatch?.(); unwatch = undefined; });
 
   async function load(initial = false) {
     const generation = ++revision;
@@ -216,6 +220,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
   return (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
     observer.observe(graph);
+    unwatch ??= watchScale(() => paint?.());
     void load(true);
   };
 }

@@ -26,6 +26,28 @@ test("the history canvas caps its device-pixel scale like the viz canvases", () 
   expect(history).toContain("if (!Number.isFinite(width) || width <= 0) return;");
 });
 
+test("both topology paths draw unselected wires in the one rule colour, selected in route", () => {
+  // The model promises one picture across renderers; the GPU path painted unselected
+  // wires cyan while potato used the rule grey, so the same fleet read blue-green on
+  // Full and grey on Plain. One token owner (COLORS) feeds both paths.
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  expect(gpu).toContain("sel ? COLORS.route : COLORS.rule");
+  expect(potato).toContain("sel ? COLORS.route : COLORS.rule");
+  expect(gpu).not.toContain("sel ? COLORS.route : COLORS.cyan");
+});
+
+test("the history canvas repaints on a display-scale change, like the potato views", () => {
+  const history = readFileSync("web/history.ts", "utf8");
+  // Moving the window across displays fires no ResizeObserver: the bitmap kept the
+  // old scale stretched until the next load, unlike the viz canvases' watcher.
+  expect(history).toContain('import { watchScale } from "./viz/potato.ts";');
+  expect(history).toContain("unwatch ??= watchScale(() => paint?.());");
+  expect(history).toContain("unwatch?.(); unwatch = undefined;");
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  expect(potato).toContain("export function watchScale(");
+});
+
 test("the GPU scope draw and topology rebuild drop to potato on any failure, not only render()", () => {
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   // Scope: geometry build and render share one try whose catch falls back (the old inner try left

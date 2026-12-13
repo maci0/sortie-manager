@@ -179,6 +179,14 @@ def assert_presented_canvas(page: Page, host_name: str) -> None:
     if host_name == "topology":
         assert ch_lit[0] >= 20, f"presented topology canvas R lit {ch_lit[0]}: route/amber drew nothing"
     assert centre > 0.002, f"presented #{host_name} canvas centre lit fraction {centre:.4f}: picture missing in middle (stale/cropped frame?)"
+    if host_name == "topology":
+        # Per-cell, not the summed centre: one lit quadrant (a stale half-frame) must
+        # not carry three dead ones over the summed threshold.
+        for cx, cy in ((1, 1), (2, 1), (1, 2), (2, 2)):
+            assert frac_in_cell(cx, cy) > 0.0005, (
+                f"presented #{host_name} canvas centre cell ({cx},{cy}) lit fraction "
+                f"{frac_in_cell(cx, cy):.4f}: picture missing in one quadrant (stale/cropped frame?)"
+            )
     print(f"Presented {host_name} canvas: {len(lit)} lit pixels, {distinct} colours ({width}x{height}) ch={ch_lit} centre={centre:.4f}", flush=True)
 
 
