@@ -133,7 +133,7 @@ jobs:
         timeout-minutes: 5
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version') }}
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', 'Makefile') }}
       # Name the Bun install-cache outcome in the gate-step vocabulary:
       # the restore action's own hit/miss line scrolls away and shows no
       # key, so a cache that silently never hits looked like a cache at
@@ -189,6 +189,18 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: ${{ steps.bun-cache-restore.outputs.cache-primary-key }}
+      # Name a skipped cache save in the log (the save step's `if:` would
+      # otherwise vanish): an exact hit stores nothing new, a miss saves
+      # after install; the restore outcome line above already named the hit.
+      - name: Name the cache-save outcome
+        if: ${{ !cancelled() && steps.install-deps.outputs.exit-code == '0' }}
+        shell: bash
+        run: |
+          if [ "${{ steps.bun-cache-restore.outputs.cache-hit }}" = "true" ]; then
+            echo "SKIP bun install cache save: exact cache hit restored (nothing new to store)"
+          else
+            echo "bun install cache save: miss restored, saving after install"
+          fi
       - name: Check (typecheck, test, audit, shell lint)
         timeout-minutes: 10
         run: |

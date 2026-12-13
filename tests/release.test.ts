@@ -1620,6 +1620,12 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   }
   expect(pkg.scripts?.test).toContain("NODE_ENV=test BUN_ENV=test");
   expect(pkg.scripts?.check).toContain("NODE_ENV=test BUN_ENV=test");
+  // Standalone gate legs print their own gate-step time like CI's named
+  // steps: a grown `bun run test`/`make test` otherwise shows only inside
+  // a CI aggregate line, never in the bare local log that named it.
+  expect(pkg.scripts?.typecheck, "typecheck times itself").toContain("gate-step: typecheck");
+  expect(pkg.scripts?.test, "test times itself").toContain("gate-step: test");
+  expect(make, "make test times itself").toContain("gate-step: test");
   // Runtime entry points build and serve the page too, so they carry the
   // pinned-bun refusal like check-bun instead of floating on whatever `bun`
   // a bare `bun start`/`bun run demo` resolves.
@@ -1799,8 +1805,9 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // Cache key hashes .bun-version too: a Bun bump changes the cache layout
   // while bun.lock may stay identical, and the old key restored a cache
   // written by the previous Bun.
-  expect(ci).toContain("hashFiles('bun.lock', '.bun-version')");
+  expect(ci).toContain("hashFiles('bun.lock', '.bun-version', 'Makefile')");
   expect(ci).not.toContain("hashFiles('bun.lock') }}");
+  expect(ci).not.toContain("hashFiles('bun.lock', '.bun-version') }}");
   // No restore-keys fallback: a prefix restore on the bun-version hash key
   // would match the previous Bun's cache after a `.bun-version` bump,
   // restoring the old layout under the new Bun — the misread the hash
@@ -1849,6 +1856,11 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("exact hit");
   expect(ci).toContain("cold miss");
   expect(ci).toContain("cache-matched-key");
+  // A skipped cache save names itself too: the save step's `if:` guard
+  // (exact hit) otherwise vanishes from the log, so a cache that never
+  // needs saving reads the same as one that never hits.
+  expect(ci).toContain("- name: Name the cache-save outcome");
+  expect(ci).toContain("SKIP bun install cache save: exact cache hit restored");
   // The gate itself must still be what CI runs: same commands as `make verify`,
   // through make so check-bun/check-deps cannot be skipped by drift.
   expect(ci).toContain("make install");
@@ -1975,7 +1987,7 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/cli.test.ts", "test prerequisite missing from PATH: python3"],
     ["tests/metrics.test.ts", "posix scrape loop ran over no shell"],
     ["tests/stats.test.ts", "SKIP collector live-/proc: no /proc"],
-    ["tests/stats.test.ts", "SKIP collector empty-inputs stdin: sh not on PATH"],
+    ["tests/stats.test.ts", "test prerequisite missing from PATH: sh"],
     ["tests/spawn.test.ts", "SKIP collectOutput grandchild: neither setsid nor perl"],
     ["tests/profiles.test.ts", "SKIP listProfiles EACCES: running as root"],
     ["tests/release.test.ts", "SKIP changelog-touch guard:"],

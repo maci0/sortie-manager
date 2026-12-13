@@ -241,7 +241,9 @@ test("collector awk legs never read the ssh stdin when no input file is readable
   }
   // Behavior, not just spelling: the brief leg's inputs-filter + awk, run under sh with stdin
   // held open and no readable file, must exit at once instead of blocking on the pipe.
-  if (!Bun.which("sh")) { console.error("SKIP collector empty-inputs stdin: sh not on PATH"); return; }
+  // `sh` is a hard prerequisite here (every gate names it in check-tools), so
+  // a missing sh fails this test instead of passing over the leg unrun.
+  if (!Bun.which("sh")) throw new Error("test prerequisite missing from PATH: sh");
   const script = collectorScript(1, "summary");
   const at = script.indexOf("set --; for f in /proc/uptime");
   expect(at).toBeGreaterThanOrEqual(0);

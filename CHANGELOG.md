@@ -784,6 +784,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
   — fix the installed `sortie` whose schema offers blanks, or
   upgrade it. Pinned in `tests/sortie.test.ts`.
 
+- Gate timing and cache key completed: standalone `bun run typecheck`/`test` and `make test` print their own `gate-step:` time like CI's named steps, CI's Bun install-cache key also hashes `Makefile` (its registry pin lives there, so a pin bump no longer restores the old tarballs under the new recipe), and a skipped CI cache save names its exact-hit reason instead of vanishing behind its `if:` guard; the collector empty-inputs test now fails on a missing `sh` instead of passing over the leg unrun (every gate already names `sh` a prerequisite).
 ## [0.10.0] - 2026-12-12
 
 - Validate HTML and CSS with lockfile-pinned Biome. No separate Java or checker download is required.

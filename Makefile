@@ -111,7 +111,8 @@ verify: check-bun check-deps check-tools
 	$(MAKE) check && $(MAKE) validate && $(MAKE) sbom
 
 test: check-bun check-deps check-tools
-	NODE_ENV=test BUN_ENV=test bun --no-env-file test $(TEST_ARGS)
+	# Timed like the package.json legs so a grown suite shows in a bare `make test` log.
+	@_t0=$$(date +%s); NODE_ENV=test BUN_ENV=test bun --no-env-file test $(TEST_ARGS) || _rc=$$?; echo "gate-step: test $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 test-one: check-bun
 	@test -n "$(FILE)" || { echo 'test-one: usage: make test-one FILE=tests/text.test.ts  (or FILE=tests/text, FILE=text, FILE=text.test, FILE=text.test.ts)' >&2; exit 2; }

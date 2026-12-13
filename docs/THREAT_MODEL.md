@@ -227,7 +227,7 @@ alerts when enabled.
    outright — never a self-repair that installs versions the committed lock
    never pinned, discards the regenerated lock with the runner, or caches
    those tarballs under the frozen key (`install-deps` exit-code output
-   gates the cache save; locally the frozen failure above is already the
+   gates the cache save, its key hashing `bun.lock`, `.bun-version` and `Makefile` — the registry pin lives in `Makefile`, so a pin bump busts the cache instead of restoring tarballs fetched under the old registry — and a skipped save names its exact-hit reason in the log; locally the frozen failure above is already the
    refusal, naming the deliberate regen instead);
    registry pinned in `bunfig.toml` with a 7-day fresh-release age floor (`minimumReleaseAge = 604800`, new resolves only; frozen locked set unaffected), `trustedDependencies: []` so no package runs install lifecycle scripts implicitly, and the installed tree is detector-pinned to the locked set (a package in `node_modules` absent from `bun.lock` fails `tests/release.test.ts` — detection only; the `rm -rf` rebuild in `make install` prevents it, `b8d55ca` — an undeclared extra carries no sha512 record, SBOM component, NOTICE entry or Dependabot bump, yet ships and scans as nothing, `cb4f24d`; other-platform lock entries legitimately stay uninstalled, so the pin is installed ⊆ locked; no package
    runs install lifecycle scripts implicitly, and `make check`
