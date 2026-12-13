@@ -1114,6 +1114,11 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   expect(make).toContain("check-tools: python3 not found on PATH");
   expect(make).toContain("check-tools: curl not found on PATH");
   expect(make).toContain("check-tools: openssl not found on PATH");
+  // bash is spawned the same way (probe/journal/scrape/component sections
+  // under `bash -c`, stand-ins via `#!/usr/bin/env bash`, the shell-lint
+  // leg's `bash -n`), so a bash-less host must name it at the gate instead
+  // of a bare ENOENT from the first spawn.
+  expect(make).toContain("check-tools: bash not found on PATH");
   // The CI shellcheck install lands under RUNNER_TEMP, never the home dir,
   // so a stale home-bin binary cannot shadow the pinned one (or vice versa).
   expect(read(".github/workflows/ci.yml")).toContain('install -m 0755 "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" "$RUNNER_TEMP/bin/shellcheck"');
@@ -1268,6 +1273,20 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
     const script = pkg.scripts?.[name] ?? "";
     expect(script, `${name} refuses a floating bun`).toContain("need bun $p (.bun-version)");
     expect(script, `${name} guards the pin file`).toContain(".bun-version missing or empty; refusing to float the bun version");
+  }
+  // The gate scripts carried the same float: `make check` refuses a
+  // non-pinned bun via check-bun, but a bare `bun run check` (the
+  // AGENTS.md pre-commit gate) ran tsc/tests/audit under whatever bun was
+  // on PATH, so a wrong-version local pass could still fail CI. Every
+  // package.json gate script now carries the start/demo guard, and the
+  // test-bearing ones name missing bash like check-tools does.
+  for (const name of ["typecheck", "test", "check", "validate", "sbom"] as const) {
+    const gate = pkg.scripts?.[name] ?? "";
+    expect(gate, `${name} refuses a floating bun`).toContain("need bun $p (.bun-version)");
+    expect(gate, `${name} guards the pin file`).toContain(".bun-version missing or empty; refusing to float the bun version");
+  }
+  for (const name of ["test", "check"] as const) {
+    expect(pkg.scripts?.[name], `${name} names missing bash`).toContain("bash not found on PATH; install bash");
   }
   expect(pkg.scripts?.validate).toContain("LC_ALL=C TZ=UTC");
   // Bare-clone bun run scripts name make install instead of Script not found.
