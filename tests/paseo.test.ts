@@ -43,6 +43,10 @@ test("Paseo pid read accepts LF-less and CRLF pid files under sh", async () => {
 
 test("Paseo probe accepts only the native release and a valid loopback port", () => {
   expect(parsePaseoProbe(`${build} 7680\n`)).toEqual({ version: "1.2.3-bun.4", port: 7680 });
+  // CRLF line ending (a CRLF-translating ssh/pty layer) reads the same; a
+  // lone trailing CR with no LF does not (no complete line arrived).
+  expect(parsePaseoProbe(`${build} 7680\r\n`)).toEqual({ version: "1.2.3-bun.4", port: 7680 });
+  expect(parsePaseoProbe(`${build} 7680\r`)).toBeNull();
   for (const out of [`${build} 0\n`, `${build} 65536\n`, `${build} localhost:6767\n`, `log ${build} 6767\n`, `${build} 6767\nextra`]) {
     expect(parsePaseoProbe(out)).toBeNull();
   }
@@ -101,7 +105,8 @@ const fs = require("node:fs");
 fs.appendFileSync(import.meta.dir + "/calls", "x");
 const [local, remote] = spec.split(":");
 Bun.serve({ hostname: "127.0.0.1", port: Number(local), fetch: () => new Response("forward") });
-process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
+// CRLF startup line: a CRLF-translating pty/ssh layer must still read as ready.
+process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\r\\n");
 await new Promise(() => {});
 `, { mode: 0o700 });
   const tunnels = new PaseoTunnels(sortie);

@@ -355,10 +355,12 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
     expect({ code: leakCode, out: leakOut }).toEqual({ code: 0, out: page });
     expect(readdirSync(leakDir)).toEqual([]);
     expect(scrapeScript(id)).toContain(`trap 'rm -f "$f"' 0`);
-    // The temp path carries a template: BSD `mktemp` refuses a bare call
-    // (it needs XXXXXX), BusyBox accepts the same form, and GNU accepts it
-    // too, so the template is the one spelling that runs on all three.
+    // The temp path carries a template first: BSD `mktemp` refuses a bare
+    // call (it needs XXXXXX) and GNU accepts the templated form, so the
+    // template leads — and a BusyBox `mktemp` that rejects the template
+    // falls back to the bare call only after that refusal.
     expect(scrapeScript(id)).toContain(`mktemp "\${TMPDIR:-/tmp}/scrape.XXXXXXXX"`);
+    expect(scrapeScript(id)).toContain(`|| f=$(mktemp 2>/dev/null) || exit 1`);
   } finally {
     await srv.stop(true);
     await big.stop(true);

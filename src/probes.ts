@@ -46,7 +46,7 @@ const PSLIST =
  * neither, one plain line names the missing tool where the answer would have been.
  */
 const fetchCmd = (url: string): string =>
-  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; elif command -v wget >/dev/null 2>&1; then wget -qO- -T 3 ${url}; else echo 'curl or wget required'; fi) 2>&1`;
+  `(if command -v curl >/dev/null 2>&1; then curl -fsS --max-time 3 ${url}; elif command -v wget >/dev/null 2>&1; then wget -q -O - -T 3 ${url}; else echo 'curl or wget required'; fi) 2>&1`;
 /**
  * `tailscale status --json`, on one line, from the tailscaled that is running, if one is: its
  * binary sits beside tailscaled and its socket is tailscaled's --socket (the k0s lab runs both

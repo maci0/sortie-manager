@@ -119,7 +119,11 @@ test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox 
       if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
       await Bun.spawn(["ln", "-s", real, join(bin, tool)]).exited;
     }
-    const stub = ["#!/bin/sh", 'for a in "$@"; do last=$a; done', `exec "${curlBin}" -fsS "$last"`, ""].join("\n");
+    // The stub rejects the combined `-qO-` spelling and reads only the
+    // separate `-O -` form: the one spelling every wget (GNU and BusyBox)
+    // documents, so a re-combining regression fails here instead of on a
+    // musl machine whose wget parses only the separate form.
+    const stub = ["#!/bin/sh", 'for a in "$@"; do case "$a" in -qO-*) echo "combined -O refused" >&2; exit 2;; esac; last=$a; done', `exec "${curlBin}" -fsS "$last"`, ""].join("\n");
     writeFileSync(join(bin, "wget"), stub);
     await Bun.spawn(["chmod", "+x", join(bin, "wget")]).exited;
     const emptyBin = join(root, "bin-empty");

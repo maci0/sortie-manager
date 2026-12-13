@@ -223,7 +223,7 @@ test("fuzz: Paseo probe line and agent rows degrade to null, never throw or inve
 		const line = `${version}-${hex} ${portText}${suffix}`;
 		const got = parsePaseoProbe(line);
 		const expectOk =
-			suffix === "\n" &&
+			(suffix === "\n" || suffix === "\r\n") &&
 			/^[0-9]+\.[0-9]+\.[0-9]+-bun\.[0-9]+$/.test(version) &&
 			hex === HEX64 &&
 			/^\d{1,5}$/.test(portText) &&

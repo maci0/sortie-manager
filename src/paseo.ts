@@ -56,7 +56,10 @@ export function validPort(port: unknown): port is number {
 }
 
 export function parsePaseoProbe(out: string): { version: string; port: number } | null {
-  const m = /^([0-9]+\.[0-9]+\.[0-9]+-bun\.[0-9]+)-[a-f0-9]{64} ([0-9]{1,5})\n$/.exec(out);
+  // Optional CR before LF: a CRLF-translating ssh/pty layer (or a `sortie`
+  // shim on a Windows-edited checkout) must not read as "no daemon" here —
+  // the same lone-CR-is-content / CRLF-pair rule `splitFrames` applies.
+  const m = /^([0-9]+\.[0-9]+\.[0-9]+-bun\.[0-9]+)-[a-f0-9]{64} ([0-9]{1,5})\r?\n$/.exec(out);
   const port = Number(m?.[2]);
   return m && validPort(port) ? { version: defined(m[1]), port } : null;
 }
@@ -176,6 +179,10 @@ export class PaseoTunnels {
             // character (or this 256-byte cut) must hold its bytes, not emit U+FFFD
             // halves that no prefix match could ever reassemble.
               line += decoder.decode(value.subarray(0, end === -1 ? 256 : Math.min(end, 256)), { stream: true });
+              // A CRLF startup line (pty/ssh translation) carries one CR before
+              // the LF: fold that pair out before the prefix/equality check,
+              // as `splitFrames` does, or every forward reads as a mismatch.
+              if (end !== -1 && line.endsWith("\r")) line = line.slice(0, -1);
               if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
                 // Name the mismatch (line capped to the 256 already read): a
                 // silent stop here left a failed start with only the caller's 502.
