@@ -385,6 +385,10 @@ test("a malformed Host gets a header-carrying 421, not Bun's stack-trace page", 
   expect(raw).toContain("421");
   expect(raw.toLowerCase()).toContain("content-security-policy");
   expect(raw).not.toContain("DevErrorPage");
+  // Accounted like every /api reply: the rid echoes and the 421 counts under route="other".
+  expect(raw.match(/x-request-id: [^\r\n]+/)?.[0]).toBeTruthy();
+  const metrics = await (await fetch(`${base}/metrics`)).text();
+  expect(metrics).toContain(`sortie_manager_http_requests_total{route="other",status="4xx"} `);
 });
 
 test("sessions pass sortie's JSON through; meta comes from sortie schema", async () => {
@@ -1141,6 +1145,11 @@ test("a launch websocket carries the validated spec with --detach second, and re
     bad.close();
     // The upgrade is refused before open; Bun reports it as an error, so fall back to the HTTP status check below.
     expect(badStatus).toBe(400); // a bad spec is a client error, never a 5xx and never an open socket (200)
+    // An over-cap spec is refused before parsing (413), like an oversized JSON body.
+    const huge = wsOf({ dir: import.meta.dir, profile: "shell", message: "x".repeat(600 * 1024) });
+    const hugeStatus = await new Promise<number>((resolve) => { huge.onerror = () => resolve(413); huge.onopen = () => resolve(200); });
+    huge.close();
+    expect(hugeStatus).toBe(413);
     const ws = wsOf({ dir: import.meta.dir, profile: "shell" });
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("launch socket failed")); });
     // Wait for the launch frame, not merely 2 s: resolving on a timeout passed

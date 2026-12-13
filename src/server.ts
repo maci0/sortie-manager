@@ -1481,7 +1481,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // (route is `other`: no pathname survives the failed parse). Method only, never the
         // raw target, which can carry a credential-shaped value.
         logLine("warn", "request denied", { rid, route: "other", reason: "bad host", method: req.method }, undefined, ts);
-        return bad("unexpected Host header", 421);
+        // Account like every other /api|metrics|healthz reply (observe + access line +
+        // x-request-id): the parse failed, so `tracked`/`finish` do not exist yet and one
+        // counted reply is built inline. A malformed-target probe burst is otherwise
+        // invisible on /metrics and in the access log the denial line pivots from.
+        reg.observeHttp("other", 421, Math.max(0, now() - started) / 1000);
+        return withRequestId(bad("unexpected Host header", 421), rid);
       }
       const route = routeOf(url.pathname);
       enterRequest(rid, reg, route === "/api/logs" ? undefined : logSearch.append, ts);
@@ -1665,10 +1670,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // viewOnly=1 (thumbnails) drops RFB input server-side; absent means full input.
           data = { kind: "desktop", id, viewOnly: url.searchParams.get("viewOnly") === "1", carry: new Uint8Array(0) };
         } else if (url.pathname === "/ws/launch") {
-          // WebSocket upgrades have no body, so the query carries the spec.
+          // WebSocket upgrades have no body, so the query carries the spec. Bound its
+          // length before parsing (the HTTP twin streams through `parseBody`'s byte cap):
+          // URL length / header limits alone leave a multi-MB spec to decode and parse
+          // per upgrade attempt.
           let spec: { argv: string[]; cwd: string };
+          const specText = url.searchParams.get("spec") ?? "null";
+          if (specText.length > MAX_BODY_BYTES) return bad("launch spec too large", 413);
           try {
-            spec = launchArgv(JSON.parse(url.searchParams.get("spec") ?? "null") as unknown, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds, terminal: true });
+            spec = launchArgv(JSON.parse(specText) as unknown, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds, terminal: true });
           } catch (e) {
             return bad(e instanceof LaunchError ? e.message : "launch spec is not JSON");
           }
