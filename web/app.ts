@@ -1780,7 +1780,8 @@ function term(kind: string, extra: Record<string, string> = {}) {
   const i = current();
   if (!i) return Promise.resolve(null);
   const name = i.repo ? shortName(i) : i.id;
-  const titles: Record<string, string> = { attach: "attach", logs: "logs", shell: "shell", "session-shell": "session shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" };
+  // Null prototype: a stray kind (`constructor`, `toString`) must fall through to the kind itself, never an inherited member stringified into the terminal title.
+  const titles: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, { attach: "attach", logs: "logs", shell: "shell", "session-shell": "session shell", dmesg: "kernel log", show: `commit ${extra.mode?.slice(0, 7)}`, components: extra.mode === "check" ? "update check" : "update" });
   return dock().then(
     (d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra }),
     () => {

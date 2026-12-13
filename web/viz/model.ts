@@ -63,13 +63,15 @@ export const LAMP_COLOR: Record<Lamp, string> = {
   idle: COLORS.idle,
 };
 
-/** Sortie transport per backend. Module-private: `hubCaption` is the only reader. */
-const LINK_OF: Record<string, string> = {
+/** Sortie transport per backend. Module-private: `hubCaption` is the only reader.
+ * Null prototype: a backend named `constructor`/`toString`/`__proto__` must read
+ * as the plain `link` fallback, never an inherited `Object.prototype` member. */
+const LINK_OF: Record<string, string> = Object.assign(Object.create(null) as Record<string, string>, {
   grok: "tailcat relay",
   agy: "tailcat relay",
   ssh: "SSH",
   provider: "SSH",
-};
+});
 
 export type MachineNode = { id: string; label: string; detail: string; lamp: Lamp; backend: string };
 
@@ -347,6 +349,32 @@ export function link(a: Point, b: Point, steps: number): Point[] {
       x: u * u * u * ax + 3 * u * u * t * mx + 3 * u * t * t * mx + t * t * t * bx,
       y: u * u * u * ay + 3 * u * u * t * ay + 3 * u * t * t * by + t * t * t * by,
     };
+  }
+  // The verbatim form above still overflows for endpoints near the double limit:
+  // `3 * u * u * t * mx` multiplies the coordinate before the sub-unit coefficient
+  // can shrink it (MAX at t=1/3 is `3 * (4/9) * (1/3) * MAX` evaluated left-to-right
+  // past the limit). Resample coefficient-first — every Bernstein weight is in
+  // [0, 1] and they sum to 1, so each term stays within its endpoint's magnitude —
+  // but only when a sample actually overflowed, keeping the bit-exact form above
+  // for every pixel-scale link the renderers draw.
+  const finiteEnds = Number.isFinite(ax) && Number.isFinite(ay) && Number.isFinite(bx) && Number.isFinite(by);
+  if (finiteEnds && pts.some((p) => !Number.isFinite(p.x) || !Number.isFinite(p.y))) {
+    // Saturate at the double limit: at MAX-to-MAX endpoints the computed weights
+    // can sum a hair past 1 and tip a same-sign partial sum to Infinity, where the
+    // true sample sits within ulps of the limit itself.
+    const sat = (v: number): number => (Number.isFinite(v) ? v : v < 0 ? -Number.MAX_VALUE : Number.MAX_VALUE);
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const u = 1 - t;
+      const w0 = u * u * u;
+      const w1 = 3 * u * u * t;
+      const w2 = 3 * u * t * t;
+      const w3 = t * t * t;
+      pts[i] = {
+        x: sat(w0 * ax + w1 * mx + w2 * mx + w3 * bx),
+        y: sat(w0 * ay + w1 * ay + w2 * by + w3 * by),
+      };
+    }
   }
   return pts;
 }

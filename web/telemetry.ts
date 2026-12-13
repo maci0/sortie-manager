@@ -81,9 +81,14 @@ export class TelemetryHistory {
     const mem = m.memTotalKiB !== null && Number.isFinite(m.memTotalKiB) && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB)
       ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100))
       : null;
+    // A non-finite reading is missing, never a charted sample: `summary()` and
+    // `networkActivity()` already skip/guard these, but `charts()` hands the raw
+    // values to the renderers, which would have to guess. Null here keeps the
+    // invariant at the store, like `mem`/`vram` below.
+    const finite = (v: number | null | undefined): number | null => (v != null && Number.isFinite(v) ? v : null);
     const point = { at: m.uptimeS, values: {
-      cpu: m.cpuPct, iowait: m.iowaitPct, mem, rx: m.netRxBps, tx: m.netTxBps,
-      rd: m.diskReadBps, wr: m.diskWriteBps, gpu: m.gpuPct ?? null,
+      cpu: finite(m.cpuPct), iowait: finite(m.iowaitPct), mem, rx: finite(m.netRxBps), tx: finite(m.netTxBps),
+      rd: finite(m.diskReadBps), wr: finite(m.diskWriteBps), gpu: finite(m.gpuPct),
       // Clamp like `mem` above: used past total (a stale/counter-reset read) or a
       // negative used reading must not chart as 150%/-50% VRAM on a 0-100 axis.
       vram: m.gpuMemoryUsedMiB != null && Number.isFinite(m.gpuMemoryUsedMiB) && m.gpuMemoryTotalMiB && Number.isFinite(m.gpuMemoryTotalMiB) ? Math.min(100, Math.max(0, (m.gpuMemoryUsedMiB / m.gpuMemoryTotalMiB) * 100)) : null,
