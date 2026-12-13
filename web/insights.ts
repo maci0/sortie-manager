@@ -44,7 +44,9 @@ function breakdownRow(r: Breakdown, filterText: string, max: number, setFilter: 
   bar.style.width = `${100 * r.total / max}%`;
   bar.setAttribute("role", "img");
   bar.setAttribute("aria-label", LAMP_ORDER.filter((l) => r.lamps[l]).map((l) => `${LAMP_NAME[l]} ${r.lamps[l]}`).join(", "));
-  const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "name" }, r.key), el("span", { className: "track" }, bar), el("span", { className: "num" }, String(r.total)));
+  const nameSpan = el("span", { className: "name" }, r.key);
+  nameSpan.title = r.key;
+  const b = el("button", { type: "button", className: "dash-row" }, nameSpan, el("span", { className: "track" }, bar), el("span", { className: "num" }, String(r.total)));
   b.setAttribute("aria-label", `${r.key}, ${r.total} machines, filter the fleet to ${filterText}`);
   b.dataset.focusKey = `dash:${filterText}`;
   b.addEventListener("click", () => setFilter(filterText));
@@ -183,6 +185,7 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
     const name = document.createElement("span");
     name.className = "name";
     name.textContent = key;
+    name.title = key;
     name.style.color = color;
     button.append(name, String(total));
     // Share as visible text, not title-only: keyboard/AT users never see title (WCAG 1.1.1/1.4.13).
@@ -233,7 +236,11 @@ export function overview(items: Item[], ctx: Context): HTMLElement[] {
   const { view, now, duration, since, setFilter, changeView, select, shortName, hubOf, runs, tokRate, tok, sorters } = ctx;
   /** Start-page machine row with lamp, name, figure and location. Click to open. */
   function machineRow(i: Item, figure: string): HTMLElement {
-    const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "name" }, shortName(i)), el("span", { className: "where" }, hubOf(i)), el("span", { className: "num" }, figure));
+    const nameSpan = el("span", { className: "name" }, shortName(i));
+    nameSpan.title = shortName(i);
+    const whereSpan = el("span", { className: "where" }, hubOf(i));
+    whereSpan.title = hubOf(i);
+    const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), nameSpan, whereSpan, el("span", { className: "num" }, figure));
     b.dataset.focusKey = `machine:${i.id}`;
     b.addEventListener("click", (e) => select(i.id, e.detail === 0));
     return el("li", {}, b);

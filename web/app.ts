@@ -817,12 +817,22 @@ function fleetRow(i: Item): HTMLLIElement {
   b.dataset.focusKey = `pick:${i.id}`;
   if (i.id === selected) b.setAttribute("aria-current", "true");
   const state = el("span", { className: "visually-hidden" }, ` (${i.machine})`);
+  // A clipped .repo/.profile/.rate span hid more than the row tooltip (hover-only,
+  // unreachable by touch/keyboard): the full line rides `title` on the clipped
+  // element itself, like the resources row label (resources.ts).
+  const repoSpan = el("span", { className: "repo" }, shortName(i));
+  repoSpan.title = shortName(i);
+  const rateSpan = el("span", { className: `rate ${lamp}` }, lamp !== "running" ? i.machine :
+      rate !== null ? `${tok(rate)} tok/s` : i.profile === "gauntlet" ? na : i.id);
+  if (lamp !== "running") rateSpan.title = i.machine;
+  else if (rate === null && i.profile !== "gauntlet") rateSpan.title = i.id;
+  const profileSpan = el("span", { className: "profile" }, `${i.profile} · ${hubOf(i)}${i.branch ? ` · ${i.branch}` : ""}`);
+  profileSpan.title = profileSpan.textContent ?? "";
   b.append(state,
     el("span", { className: `lamp ${lamp}`, "aria-hidden": "true" }),
-    el("span", { className: "repo" }, shortName(i)),
-    el("span", { className: `rate ${lamp}` }, lamp !== "running" ? i.machine :
-      rate !== null ? `${tok(rate)} tok/s` : i.profile === "gauntlet" ? na : i.id),
-    el("span", { className: "profile" }, `${i.profile} · ${hubOf(i)}${i.branch ? ` · ${i.branch}` : ""}`),
+    repoSpan,
+    rateSpan,
+    profileSpan,
     el("span", { className: "age" }, since(i.created)),
   );
   b.addEventListener("click", (e) => select(i.id, e.detail === 0));
@@ -853,7 +863,9 @@ function renderFleet() {
     for (const name of names) {
       const ms = byGroup.get(name) ?? [];
       const failed = ms.filter((i) => lampOf(i.machine) === "failed").length;
-      const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), el("span", { className: "group-name" }, name), el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
+      const groupName = el("span", { className: "group-name" }, name);
+      groupName.title = name;
+      const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), groupName, el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
       head.dataset.group = name;
       head.setAttribute("aria-expanded", String(!collapsed.has(name)));
       head.addEventListener("click", () => {
@@ -1230,7 +1242,9 @@ async function refreshGauntlet() {
   const top = agents[0]?.[1].tokens || 1;
   $("agent-tokens").replaceChildren(
     ...agents.map(([name, a]) => {
-      const row = el("li", {}, el("span", { className: "agent" }, name), share(a.tokens / top), el("span", { className: "num" }, tok(a.tokens)));
+      const agentSpan = el("span", { className: "agent" }, name);
+      agentSpan.title = name;
+      const row = el("li", {}, agentSpan, share(a.tokens / top), el("span", { className: "num" }, tok(a.tokens)));
       // The bar is decorative (aria-hidden in share()); the token count is the
       // text alternative, named per agent so AT need not rely on layout (WCAG 1.1.1/1.4.1).
       row.setAttribute("aria-label", `${name}: ${tok(a.tokens)} tokens`);
@@ -2373,7 +2387,12 @@ async function deleteChosenPreset() {
 function exportPresets() {
   const { serializePresets } = launchPresets;
   if (refuseCorruptPresets()) return;
-  const blob = new Blob([serializePresets(storedPresets().list)], { type: "application/json" });
+  // Exporting an empty list downloads `[]`, which import reads as a no-op merge:
+  // the "Exported presets" line looked like a completed backup with nothing in it.
+  // Name the empty state instead, like every other empty surface in the dialog.
+  const list = storedPresets().list;
+  if (!list.length) { setStatus("launch-status", "No presets to export — save a preset first, then Export presets."); return; }
+  const blob = new Blob([serializePresets(list)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

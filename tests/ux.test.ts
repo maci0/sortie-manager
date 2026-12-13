@@ -650,3 +650,28 @@ test("profile and stored-choice identities fold to NFC at every select/path comp
   // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
   expect(app).not.toContain("`custom:${c.name}` === profile");
 });
+
+test("empty preset export and bare sign-in link name the next step, clipped labels carry their full text", () => {
+  // Moments: pressing Export presets with none saved downloaded `[]` behind an
+  // "Exported presets" line that read as a completed backup (import reads it as
+  // a no-op); landing on /login with no token said only "printed at startup"
+  // with no shape for the link to paste; a clipped fleet/dashboard label
+  // (ellipsis in style.css) hid its tail behind a hover-only row tooltip on
+  // touch/keyboard, where the resources row label already named itself.
+  const exportFn = app.slice(app.indexOf("function exportPresets"), app.indexOf("// Presets live only"));
+  expect(exportFn).toContain('if (!list.length) { setStatus("launch-status", "No presets to export — save a preset first, then Export presets."); return; }');
+  expect(exportFn).toContain("serializePresets(list)");
+  expect(exportFn).not.toContain("serializePresets(storedPresets().list)");
+  const login = readFileSync("src/loginpage.ts", "utf8");
+  expect(login).toContain("append its token after #, e.g. /login#…token…, then press Try again");
+  const insights = readFileSync("web/insights.ts", "utf8");
+  const alerts = readFileSync("web/alerts.ts", "utf8");
+  expect(app).toContain("repoSpan.title = shortName(i)");
+  expect(app).toContain('profileSpan.title = profileSpan.textContent ?? ""');
+  expect(app).toContain("groupName.title = name");
+  expect(app).toContain("agentSpan.title = name");
+  expect(insights).toContain("nameSpan.title = shortName(i)");
+  expect(insights).toContain("whereSpan.title = hubOf(i)");
+  expect(alerts).toContain("name.title = event.name");
+  expect(alerts).toContain("head.title = newest");
+});

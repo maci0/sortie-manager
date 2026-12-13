@@ -162,6 +162,10 @@ export class Activity {
     const head = defined(this.toggle.querySelector<HTMLElement>(".activity-newest"));
     const count = defined(this.toggle.querySelector<HTMLElement>(".activity-unseen"));
     head.replaceChildren(...(newest ? entry(newest) : ["no changes since this page loaded"]));
+    // The head line is one clipped span (.activity-newest): its full text rides
+    // the head itself, like the activity-name span in entry() and every other
+    // clipped fleet/dashboard label now carrying a tooltip.
+    head.title = newest ? `${newest.event.name}: ${describe(newest.event)}` : "";
     count.textContent = `${this.unseen} new`;
     count.hidden = this.unseen === 0;
   }
@@ -240,6 +244,7 @@ function entry({ at, event }: Logged): Node[] {
   const name = document.createElement("span");
   name.className = "activity-name";
   name.textContent = event.name;
+  name.title = event.name;
   const what = document.createElement("span");
   what.className = "activity-what";
   what.textContent = describe(event);
