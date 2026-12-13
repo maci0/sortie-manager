@@ -4,7 +4,9 @@ sortie-manager is a single-operator, loopback-only web app. It binds
 `127.0.0.1` only, requires a per-start session token for `/ws/*`,
 `/novnc/*`, the app shell (`/` and its chunks), and `/api/*` except
 `POST /api/otlp/v1/traces` (Host plus a dedicated ingest bearer, never
-the session cookie; `src/server.ts`; generate the bearer with
+the session cookie — its digest stays its own even when the operator
+sets the same string for both, so ingest stays on while a cookie-only
+POST still 401s, `src/server.ts`; generate the bearer with
 `openssl rand -hex 32` and rotate it by setting a new value and
 restarting — no hot reload or revocation list, `docs/agents.md`),
 cookie-free `GET /metrics`
@@ -105,7 +107,11 @@ moving to a current release. There is no backport promise.
   `web/nomad.ts`, `web/paseo.ts`, `web/operations.ts`, `web/presets.ts`).
   Terminal bytes to xterm and desktop pixels to RFB remain the deliberate
   exceptions (threat-model T3).
-- "Remote output is bounded before it reaches the page" — probe output is
+- "Remote output is bounded before it reaches the page" — request bodies are
+  capped at the Bun serve layer (`maxRequestBodySize: MAX_BODY_BYTES`,
+  512 KiB, `src/server.ts` `Bun.serve`) before any handler runs, so a route
+  that never reads its body or a fall-through 404 cannot buffer up to Bun's
+  128 MiB default; probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
   2 KiB (`src/collector.ts`); the desktop pipe pauses on socket
