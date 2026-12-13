@@ -231,9 +231,10 @@ export class MetricHistory {
           net_rx=excluded.net_rx, net_tx=excluded.net_tx, gpu=excluded.gpu, gpu_mem=excluded.gpu_mem, gpu_temp=excluded.gpu_temp
         WHERE history_host.cpu IS NULL AND excluded.cpu IS NOT NULL`);
     this.deleteWorkload = this.db.query("DELETE FROM history_workload WHERE session = ? AND at = ?");
+    // Plain upsert, not an accumulation: `sample()` deletes the bucket's rows
+    // before inserting, so a repeat of the same bucket replaces, never adds.
     this.insertWorkload = this.db.query(`INSERT INTO history_workload VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET
-          cpu = CASE WHEN cpu + excluded.cpu IS NOT NULL AND ABS(cpu + excluded.cpu) < 1e308 THEN cpu + excluded.cpu ELSE cpu END,
-          memory = CASE WHEN memory IS NULL OR excluded.memory IS NULL THEN NULL WHEN ABS(memory + excluded.memory) < 1e308 THEN memory + excluded.memory ELSE memory END`);
+          cpu = excluded.cpu, memory = excluded.memory`);
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
     // Re-running a sample after a crash-restart (or a long drop) must not
@@ -392,6 +393,11 @@ export class MetricHistory {
       );
       if (!saved.changes) return;
       this.deleteWorkload.run(session, at);
+      // Aggregate one frame's pids by workload name first (two `worker` pids
+      // are one workload reading, 80+40), then store that sum once: a repeat
+      // of the same frame in this bucket replaces the row instead of adding
+      // to it again.
+      const workload = new Map<string, { cpu: number; mem: number | null }>();
       for (const p of m.top) {
         const name = label(p.comm);
         if (!name) continue;
@@ -401,8 +407,15 @@ export class MetricHistory {
         // constraint; the server's try/catch then dropped every sample).
         const cpu = finiteOrNull(p.cpu);
         if (cpu === null) continue;
-        this.insertWorkload.run(session, at, name, cpu, finiteOrNull(p.mem));
+        const mem = finiteOrNull(p.mem);
+        const held = workload.get(name);
+        if (!held) workload.set(name, { cpu, mem });
+        else {
+          held.cpu = Number.isFinite(held.cpu + cpu) && Math.abs(held.cpu + cpu) < 1e308 ? held.cpu + cpu : held.cpu;
+          held.mem = held.mem === null || mem === null ? null : Math.abs(held.mem + mem) < 1e308 ? held.mem + mem : held.mem;
+        }
       }
+      for (const [name, held] of workload) this.insertWorkload.run(session, at, name, held.cpu, held.mem);
     })();
     this.prune(now);
   }

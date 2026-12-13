@@ -54,8 +54,14 @@ test("history persists downsampled host and workload data across restarts and ex
     expect(store.read(query({ metric: "gpuMemory" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 50], [a, 50], [b, null]]);
     expect(store.read(query({ metric: "gpu" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, null], [a, null], [b, 0]]);
     expect(store.read(query({ metric: "gpuTemperature" }), t + 40_000).points.map(({ id, value }) => [id, value])).toEqual([[a, 63], [a, 63], [b, 50]]);
+    // 80+40 for the one `worker` name in the bucket's frame: the t+3000
+    // same-bucket sample replaces the t+2000 frame, never adds to it.
     expect(defined(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]).value).toBe(120);
     expect(defined(store.read(query({ metric: "workloadMemory", workload: "worker" }), t + 40_000).points[0]).value).toBe(10);
+    // Replaying the identical frame in the same bucket is a no-op for the
+    // stored row (idempotent re-delivery), not a second accumulation.
+    store.sample(a, t + 3000, { ...m, cpuPct: 99 });
+    expect(defined(store.read(query({ metric: "workloadCpu", workload: "worker" }), t + 40_000).points[0]).value).toBe(120);
     // Stored names are NFC (`label()`); an NFD lookup term folds to the same NFC row.
     store.sample(a, t + 60_000, { ...m, top: [{ pid: 4, started: 1, comm: "café", cpu: 7, mem: 1, elapsedS: 1 }] });
     expect(defined(store.read(query({ metric: "workloadCpu", workload: "cafe\u0301" }), t + 90_000).points[0]).value).toBe(7);
