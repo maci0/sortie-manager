@@ -84,7 +84,7 @@ moving to a current release. There is no backport promise.
   `/metrics` and `/healthz` request (`src/log.ts`) logging route/status/duration under
   `x-request-id`, plus startup, sortie-launch and SSH/telemetry/desktop
   failure lines (including failed Nomad actions, `artifact probe failed`,
-  live-socket `terminal pipe read failed`, compression-fallback lines (`brotli compression failed`, falling back to identity), the history-open `history database adopted` line and profile preservation-copy fsync refusals (all stamped from the server's injected wall clock like the other failure lines, `src/assets.ts`, `src/history.ts`, `src/profiles.ts`); work with no request
+  live-socket `terminal pipe read failed`, compression-fallback lines (`brotli compression failed`/`asset compression failed`/`response compression failed`, falling back to identity -- these and the desktop-stall delivery lines run on the server's real clock, not the injected wall clock, `src/assets.ts`, `src/desktopws.ts`), the history-open `history database adopted` line and profile preservation-copy fsync refusals (stamped from the server's injected wall clock like the other failure lines, `src/history.ts`, `src/profiles.ts`); work with no request
   context — collector/terminal/desktop stream callbacks, provisioning retries,
   process escapes — likewise counts its `sortie` calls and unhandled escapes on
   the serving registry and lands in the `/api/logs` ring through a process
@@ -92,7 +92,7 @@ moving to a current release. There is no backport promise.
   (`bindProcessContext`/`clearProcessContext`, `src/requestctx.ts`,
   `src/server.ts`, `src/log-search.ts`; an explicit request store still
   suppresses it, so `/api/logs` never self-matches, and a `ts: null` line is
-  kept whole), a `stopAll` throw on SIGTERM/SIGINT logs `shutdown cleanup failed` and exits 1 instead of a swallowed clean exit 0 (`src/server.ts` `main`); refusal lines for
+  kept whole), a `stopAll` throw on SIGTERM/SIGINT logs `shutdown cleanup failed` and exits 1 instead of a swallowed clean exit 0, and every teardown step still runs after a predecessor throws -- each failure logs `shutdown cleanup step failed` (`0ec5383`, `src/server.ts` `main`); refusal lines for
   fall-through/asset/WebSocket/login/`/metrics`/`/healthz` denials and the
   OTLP route's bad-Host/bad-bearer refusals (`request denied`, reasons
   `bad host`/`bad OTLP bearer`, beside the tracked access line), and the
@@ -206,3 +206,10 @@ moving to a current release. There is no backport promise.
   depth only, never the mechanism. A var
   set after a spawn starts is not retroactively stripped from that live
   child. See the threat model, §2 secrets flow.
+- "History snapshots are restore-proven offline" --
+  `bun src/server.ts --verify-history </abs/path>` opens a snapshot
+  read-only and proves the committed store restores (`quick_check` +
+  `foreign_key_check` + a `samples` row-count read, `verifyHistoryFile`
+  in `src/history.ts`) before it is relied on after a disaster -- exit 1
+  on any failure, 2 when history is unconfigured, and it never serves
+  (`src/cli.ts` `parseCliArgs`, `src/server.ts` `main`).
