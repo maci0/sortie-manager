@@ -1464,11 +1464,19 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // `pyproject.toml`, and `--python 3.12.3` stops a host `UV_PYTHON` or a
   // newer system interpreter from resolving the driver under a different
   // Python than `make test-browser` pinned.
-  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(browser).toContain("uv 0.13.15");
   expect(browser).not.toContain("uvx playwright install chromium");
+  // The uvx installer resolves playwright's ranges (pyee/greenlet/
+  // typing-extensions) fresh unless the PEP 723 exact pins ride along:
+  // the bare driver-only form floated those transitives to unreviewed
+  // releases on the one-time Chromium install, unlike the `uv run`
+  // resolve the docs claim it matches.
+  expect(browser).not.toContain("playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).not.toContain("playwright==1.61.0 install chromium");
+  expect(read("Makefile")).not.toContain("playwright==1.61.0 install chromium");
   expect(browser).not.toContain("uvx --no-config");
-  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(read("docs/browser-e2e.md")).not.toContain("uvx --no-config");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
@@ -1555,7 +1563,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // or unfenced form here floats the browser the suite launches.
   expect(make).toContain("test-browser: no Chromium under .scratch/ms-playwright and CHROMIUM unset");
   expect(make).toContain("-name 'chrome' -o -name 'headless_shell'");
-  expect(make).toContain("uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(make).toContain("uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(make).toContain("test-browser: bundled Chromium install failed");
   expect(make).not.toContain("uvx playwright install");
   expect(read("tests/browser/run.py")).toContain('"SOURCE_DATE_EPOCH": "0"');
