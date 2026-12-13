@@ -110,6 +110,9 @@ test("pctOf is the one percent rule: null for missing/non-finite operands, clamp
   expect(pctOf(Number.NaN, 100)).toBeNull();
   expect(pctOf(50, Number.POSITIVE_INFINITY)).toBeNull();
   expect(pctOf(1e308, 1e308)).toBe(100);
+  // A ratio past the float range is over-full, not missing: `(1e308 / 1) * 100` is Infinity.
+  expect(pctOf(1e308, 1)).toBe(100);
+  expect(pctOf(-1e308, 1)).toBe(0);
 });
 
 test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {
