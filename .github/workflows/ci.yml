@@ -76,7 +76,11 @@ jobs:
         run: |
           _t0=$(date +%s); test "$(bun --version)" = "$(cat .bun-version)" || { echo "setup-bun installed '$(bun --version)', expected pin '$(cat .bun-version)'; refusing to float the bun version" >&2; _rc=1; }; echo "gate-step: verify bun $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
       - name: Install shellcheck
-        if: runner.os != 'Windows'
+        # Fail closed on the matrix legs (Linux/macOS) and skip only an
+        # explicit Windows leg: a future non-Windows OS/arch pairing must
+        # fail here (unsupported-runner exit below), not silently skip the
+        # blocking shell lint and merge green on `make check`'s SKIP.
+        if: ${{ runner.os != 'Windows' }}
         timeout-minutes: 5
         # Pin shellcheck 0.10.0 tarballs by sha256 on both legs. Noble apt
         # 0.10.0-2 disappears on pocket rotation and Homebrew floats, risking mismatched

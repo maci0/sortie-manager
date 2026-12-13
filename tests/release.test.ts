@@ -1521,6 +1521,20 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("bun --no-env-file run check");
   expect(make).toContain("bun --no-env-file run typecheck");
   expect(make).toContain("bun --no-env-file run validate");
+  // `make test-browser` installs the bundled Chromium itself on a clean
+  // clone (CHROMIUM unset and no copy under .scratch/ms-playwright): the
+  // driver pin alone left the first run to die at launch naming a manual
+  // uvx command the contributor had to run by hand. The install arm runs
+  // only when neither the env nor a prior install covers it (a set
+  // CHROMIUM, even to a bad path the harness then names, or an existing
+  // `chrome`/`headless_shell` binary, skips it), with the same hermetic
+  // flags and checkout-local caches as the `uv run` below; an unpinned
+  // or unfenced form here floats the browser the suite launches.
+  expect(make).toContain("test-browser: no Chromium under .scratch/ms-playwright and CHROMIUM unset");
+  expect(make).toContain("-name 'chrome' -o -name 'headless_shell'");
+  expect(make).toContain("uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(make).toContain("test-browser: bundled Chromium install failed");
+  expect(make).not.toContain("uvx playwright install");
   expect(read("tests/browser/run.py")).toContain('"SOURCE_DATE_EPOCH": "0"');
   // The fixture server is torn down as a process group: it spawns the demo
   // fleet children, and a bare `terminate()`/`kill()` on the leader alone
@@ -1794,6 +1808,13 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("runner.os == 'macOS' && runner.arch == 'ARM64' && 'darwin.aarch64'");
   expect(ci).not.toContain("SHELLCHECK_ARCH");
   expect(ci).not.toContain("SHELLCHECK_HOSTOS");
+  // The install step runs on every non-Windows leg (explicit `${{ }}` form,
+  // like every sibling step): a bare `if: runner.os != 'Windows'` is parsed
+  // as a command-or-action string by YAML/GitHub and can silently skip this
+  // blocking lint. Dropping the expression wrapper (or gating to one OS)
+  // must fail here, so the unsupported-runner exit below stays reachable.
+  expect(ci).toMatch(/- name: Install shellcheck\n\s+#.*\n\s+#.*\n\s+#.*\n\s+#.*\n\s+if: \$\{\{ runner\.os != 'Windows' \}\}/);
+  expect(ci).not.toMatch(/^\s+if: runner\.os != 'Windows'\s*$/m);
   // The install step's own version print must name the just-installed
   // binary by full path: GITHUB_PATH takes effect in later steps only, so
   // a bare `shellcheck --version` there resolves the runner image's own

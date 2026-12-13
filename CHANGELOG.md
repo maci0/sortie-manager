@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Internal] `make test-browser` now installs the bundled Chromium itself on a clean clone (when `CHROMIUM` is unset and no copy sits under `.scratch/ms-playwright`) with the pinned `uvx … playwright==1.61.0 install chromium` form, instead of dying at launch and naming a manual uvx command to run by hand; `CHROMIUM=/path` skips the install as before. Pinned in `tests/release.test.ts`.
+- [Fixed] CI's pinned-shellcheck install now carries the explicit `${{ runner.os != 'Windows' }}` condition like every sibling step, so a bare `if:` form cannot silently skip the blocking shell lint on a future leg.
 - [Fixed] A duplicated `Sec-Fetch-Site` stamp pair no longer slips the cross-site refusal: `crossSiteFetch` (`src/server.ts`) now judges every comma-separated element of the header, so `same-site, cross-site` refuses on every cookie route like the lone spellings (a single-element value compared whole passed beside the dangerous element). Pinned in `tests/server.test.ts`.
 - [Fixed] Flagged-launch failures now name their command in the failure log like the metric already did: `logSortieFailure` in `src/sortie.ts` read `args[0]`, so a `--backend=…`-fronted `run` logged the flag instead of `run`, while `metricKind` (the sibling in the same file) already took the first non-flag element for the counter.
 - [Internal] Agent-rules audit: `AGENTS.md` names `cancelReader` in the spawn module and its direct importers, `sortie.ts` among `hasInvisible` importers, `foldedManagerKey` (`foldedKey` under it) shared with `loadConfig`, and the kill route as `POST /api/sessions/<id>/kill`; boot-failure anecdotes and duplicated probe-eviction wording cut. No behavior change.
