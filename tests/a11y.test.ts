@@ -628,3 +628,18 @@ test("a11y round 17b: worker-row button names its destination", () => {
   expect(profileViews).toContain("Open machine");
   expect(profileViews).toContain("aria-label");
 });
+
+test("a11y round 18: profile name validated on click, end-process status names its control", () => {
+  // Save/Delete are button clicks: the profile-name pattern never ran
+  // natively, so a bad name round-tripped a server reject (marked only on save).
+  const saveProfile = app.slice(app.indexOf("async function saveProfile"), app.indexOf("async function boot"));
+  expect(saveProfile).toContain("!nameEl.checkValidity()");
+  expect(saveProfile).toContain("nameEl.validity.patternMismatch");
+  expect(saveProfile).toContain("Profile name");
+  expect(saveProfile).toContain('describeByStatus(nameEl, "profile-status")');
+  expect(saveProfile).toContain("nameEl.focus();");
+  // The end-process status names the control by its accessible name, never its
+  // multiplication glyph, which AT never announces (4.1.2).
+  expect(app).toContain("to end it.");
+  expect(app).not.toContain("Press its ×");
+});

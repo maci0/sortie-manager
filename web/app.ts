@@ -1622,8 +1622,11 @@ async function endProcess(pid: number, started: number, comm: string) {
   const i = current();
   if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) {
     // Like every other declined confirm, name what did not happen; silence here
-    // read as if the × press had been lost (the process panel stays put either way).
-    if (i && selected === i.id) setStatus("action-status", `End cancelled — ${comm} (pid ${pid}) keeps running on ${shortName(i)}. Press its × button to end it.`);
+    // read as if the press had been lost (the process panel stays put either way).
+    // Name the control by its accessible name, not its × glyph: AT announces
+    // "End <comm>, pid <pid>", so "its × button" sends a screen-reader user
+    // hunting for a control that never says × (WCAG 2.4.6, 4.1.2).
+    if (i && selected === i.id) setStatus("action-status", `End cancelled — ${comm} (pid ${pid}) keeps running on ${shortName(i)}. Press End ${comm}, pid ${pid} to end it.`);
     return;
   }
   // The confirm awaited: if the user switched machines meanwhile, the kill must not land on the new one.
@@ -1642,7 +1645,7 @@ async function endProcess(pid: number, started: number, comm: string) {
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
     releaseSubmitKey(pullSubmits, `kill:${i.id}`, e);
-    setStatus("action-status", `Could not end ${comm} (pid ${pid}) — ${errMessage(e)}. Press its × button to try again.`, "bad");
+    setStatus("action-status", `Could not end ${comm} (pid ${pid}) — ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
   } finally {
     btn?.removeAttribute("aria-busy");
     btn?.removeAttribute("disabled");
@@ -2624,6 +2627,23 @@ async function saveProfile(remove: boolean) {
   busyBtn.setAttribute("aria-busy", "true");
   busyBtn.textContent = remove ? "Deleting…" : "Saving…";
   const unbusy = () => { busyBtn.removeAttribute("aria-busy"); busyBtn.textContent = busyLabel; };
+  // Save/Delete are button clicks, so the name pattern never runs natively (unlike the
+  // launch submit path): name the first validity failure in the live status, mark the
+  // field invalid, and focus it instead of round-tripping a server reject (WCAG 3.3.1/3.3.3).
+  // Delete with no name keeps its pick-a-profile wording below, so only these gates run here.
+  if ((remove ? name : name || script) && !nameEl.checkValidity()) {
+    const why = nameEl.validity.valueMissing ? "is required"
+      : nameEl.validity.patternMismatch ? "must be lowercase letters, digits and hyphens, up to 40 characters, starting with a letter or digit"
+      : "is not valid yet";
+    setStatus("profile-status", `Profile name ${why} — fix it, then ${remove ? "delete" : "save"} again.`, "bad");
+    nameEl.setAttribute("aria-invalid", "true");
+    describeByStatus(nameEl, "profile-status");
+    nameEl.focus();
+    unbusy();
+    saveBtn.disabled = false;
+    delBtn.disabled = !name;
+    return;
+  }
   try {
     if (remove) {
       if (!name) {
@@ -2657,6 +2677,8 @@ async function saveProfile(remove: boolean) {
     releaseSubmitKey(profileSubmits, remove ? `profile-delete:${name}` : `profile-put:${name}`, e);
     setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile — ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
     // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
+    // Delete: focus was on the clicked Delete button, which the catch re-enables
+    // below; leaving it there keeps the retry one press away, so only save moves.
     if (!remove) {
       const nameEl = form.elements.namedItem("name") as HTMLInputElement;
       nameEl.setAttribute("aria-invalid", "true");

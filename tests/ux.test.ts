@@ -551,7 +551,8 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   expect(app).toContain("Could not read the " + "${" + "profile} profile —");
   expect(app).toContain("It retries automatically; pick the machine again to retry now");
   expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}) —");
-  expect(app).toContain("Press its × button to try again");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching source verbatim
+  expect(app).toContain('Press End ${comm}, pid ${pid} to try again');
   expect(app).toContain("Could not load preflight —");
   expect(app).toContain("Press Run checks to try again");
   expect(app).toContain("Gauntlet totals unavailable —");
