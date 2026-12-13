@@ -60,6 +60,8 @@ const MAX_FLEET_IDS = 512;
 const SSH_PARALLEL = 16;
 /** Probes queued behind SSH_PARALLEL. Past this a probe is refused at once (a spawn-shaped failure, so TTL caches evict it) instead of queueing without bound: queued probes hold HTTP handlers, and a wedged fleet would pile them up for the server's lifetime. */
 const SSH_MAX_WAITING = 512;
+/** How long a queued probe waits for a free ssh slot before it is refused (spawn-shaped, like the full-queue refusal). The queue is FIFO, so a waiter behind 512 probes at the 60 s probe bound could otherwise wait ~32 probe-times holding its HTTP handler; the bound turns that into a prompt spawn-shaped answer the TTL caches evict, and the slot accounting below removes the timed-out waiter from the queue so no slot is ever handed to a dead waiter. */
+const SSH_WAIT_TIMEOUT_MS = 60_000;
 /** Output tail shown for non-interactive component updates. */
 const COMPONENTS_LINES = 20;
 const COMPONENTS_BYTES = 4096;
@@ -376,8 +378,43 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
       reg.sshQueued(kind);
-      await new Promise<void>((go) => sshWaiting.push(go));
+      // The wait is bounded (`SSH_WAIT_TIMEOUT_MS`, off the injected timer seam like every
+      // other deadline): a waiter whose slot never frees (every running probe wedged to
+      // its own 60 s bound, back to back) would otherwise hold its HTTP handler for the
+      // queue's drain time. A timed-out waiter removes itself from the queue before
+      // answering spawn-shaped, so the finally below can never hand it a slot it no
+      // longer owns and strand that slot on a probe that already answered.
+      const timersImpl = cfg.timers ?? { setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (t: ReturnType<typeof setTimeout>) => clearTimeout(t) };
+      const granted = await new Promise<boolean>((go) => {
+        let settled = false;
+        const waiter = () => {
+          if (settled) return;
+          settled = true;
+          if (timer !== undefined) timersImpl.clearTimeout(timer);
+          go(true);
+        };
+        sshWaiting.push(waiter);
+        const timer = timersImpl.setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          const at = sshWaiting.indexOf(waiter);
+          if (at >= 0) {
+            // Removing a queued waiter compacts the consumed prefix: indices before
+            // `sshHead` are already-dequeued slots, so splice only at/after the head
+            // and drop the prefix when a removal empties the consumed run.
+            if (at >= sshHead) sshWaiting.splice(at, 1);
+            else sshWaiting[at] = () => {};
+          }
+          if (sshHead > 0 && sshHead >= sshWaiting.length) { sshWaiting.length = 0; sshHead = 0; }
+          go(false);
+        }, SSH_WAIT_TIMEOUT_MS);
+      });
       reg.sshDequeued(kind);
+      if (!granted) {
+        reg.sshRefused(kind);
+        logLine("warn", "ssh probe refused: queue wait timed out", { ...ridField, id, kind, waiting: sshWaitingCount() }, undefined, ts);
+        return { out: "", err: "cannot run sortie: ssh probe queue full", code: -1, spawn: true };
+      }
     }
     const started = now();
     reg.sshStart(kind);

@@ -117,6 +117,44 @@ await new Promise(() => {});
   }
 });
 
+test("stopping a Paseo forward releases its stderr read even when a grandchild holds the pipe", async () => {
+  // The fake forward spawns a grandchild in a new session (setsid sleep) that
+  // inherits stderr, so the group kill in stop() cannot close the pipe: a
+  // pipeTo read left pending on it would pin the stream and the tunnel closure
+  // for the grandchild's life (one per stopped forward). stop() must cancel
+  // the read; the spawned grandchild is reaped by pid below so the test leaves
+  // no process behind.
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-stderr-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/usr/bin/env bun
+let a = process.argv.slice(2); if (a[0] === "-o") a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id, spec] = a;
+if (cmd !== "port") process.exit(2);
+const [local, remote] = spec.split(":");
+const grandchild = Bun.spawn(["setsid", "sleep", "30"], { stdout: "ignore", stderr: "inherit" });
+require("node:fs").writeFileSync(import.meta.dir + "/grandchild.pid", String(grandchild.pid));
+process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
+await new Promise(() => {});
+`, { mode: 0o700 });
+  const tunnels = new PaseoTunnels(sortie);
+  try {
+    expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
+    tunnels.stop(id);
+    expect(tunnels.port(id)).toBeNull();
+    // The reader's finally releases the lock once the cancel lands; give the
+    // cancelled read a tick to settle, then the tunnel must already be gone
+    // from the map (no closure retained).
+    await Bun.sleep(50);
+    expect(tunnels.port(id)).toBeNull();
+  } finally {
+    tunnels.stopAll();
+    try {
+      const pid = Number(readFileSync(join(dir, "grandchild.pid"), "utf8").trim());
+      if (Number.isInteger(pid) && pid > 1) process.kill(pid, "SIGKILL");
+    } catch { /* already gone */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a Paseo forward whose exited promise rejects is stopped and logged", async () => {
   // A real subprocess's `exited` settles with its code, so the rejection arm is
   // pinned by racing that promise with a rejection through the module's own

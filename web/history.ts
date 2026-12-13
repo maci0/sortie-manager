@@ -112,6 +112,9 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
   let revision = 0;
   let paint: (() => void) | undefined;
   const observer = new ResizeObserver(() => paint?.());
+  // Disconnect on close, re-observe on open (the opener below): a disconnected
+  // observer never revives on its own, so a second open without re-observing
+  // would silently lose graph repaints on resize.
   dialog.addEventListener("close", () => { revision++; observer.disconnect(); });
 
   async function load(initial = false) {

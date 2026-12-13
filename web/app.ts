@@ -2471,12 +2471,16 @@ async function boot() {
       meta = await api<Meta>("meta");
       if (meta.metricHistory) {
         const button = el("button", { type: "button" }, "History");
+        // Mount once, like Nomad/Resources/Provisioning: a remount per first
+        // click would append a fresh dialog (and its ResizeObserver, which
+        // disconnects only on close) to the body on every reopen cycle the
+        // button reset survived, accumulating one orphan dialog per mount.
+        let openHistory: ((opener?: HTMLElement | null) => void) | undefined;
         button.onclick = async () => {
           button.disabled = true;
           try {
-            const open = (await import("./history.ts")).mountHistory(api);
-            button.onclick = () => open(button);
-            open(button);
+            openHistory ??= (await import("./history.ts")).mountHistory(api);
+            openHistory(button);
           } catch (error) {
             activity.toast(`Could not open History — ${errMessage(error)}. Press History to try again.`, "failed");
           } finally { button.disabled = false; }

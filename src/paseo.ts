@@ -4,7 +4,7 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./childenv.ts";
-import { GROUP_SPAWN, killGroup } from "./spawn.ts";
+import { GROUP_SPAWN, killGroup, releaseReader } from "./spawn.ts";
 import { headChars } from "./text.ts";
 
 /**
@@ -79,6 +79,8 @@ type Tunnel = {
   ready: boolean;
   readyPromise: Promise<boolean>;
   cancel: () => void;
+  /** Cancels the stderr pipe read: a grandchild that escaped the group kill (new session) can hold the pipe open past `stop()`, and a read left pending on it pins the stream, its lock, and this closure for that grandchild's life. */
+  stopStderr?: () => void;
 };
 
 export class PaseoTunnels {
@@ -153,25 +155,37 @@ export class PaseoTunnels {
         const expected = `==> 127.0.0.1:${local} -> 127.0.0.1:${port} on ${id}`;
         let line = "";
         const decoder = new TextDecoder("utf-8"); // CLI diagnostics are UTF-8; explicit like `spawn.ts`
-        await proc.stderr.pipeTo(new WritableStream<Uint8Array>({
-          write: (chunk) => {
-            if (tunnel.ready || this.tunnels.get(id) !== tunnel) return;
-            const end = chunk.indexOf(10);
+        // Read through an explicit reader so `stop()` can cancel it: `pipeTo` has no
+        // cancel handle, and a grandchild that escaped the group kill holding the
+        // stderr pipe would otherwise keep this read (stream + lock + closure)
+        // pending for its lifetime, one per stopped forward.
+        const stderrReader = proc.stderr.getReader();
+        tunnel.stopStderr = () => { void stderrReader.cancel().catch(() => {}); };
+        await (async () => {
+          try {
+            for (;;) {
+              const { done, value } = await stderrReader.read();
+              if (done) break;
+              if (tunnel.ready || this.tunnels.get(id) !== tunnel) continue;
+              const end = value.indexOf(10);
             // Streamed like every other decoder here: a chunk cut inside a multi-byte
             // character (or this 256-byte cut) must hold its bytes, not emit U+FFFD
             // halves that no prefix match could ever reassemble.
-            line += decoder.decode(chunk.subarray(0, end === -1 ? 256 : Math.min(end, 256)), { stream: true });
-            if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
-              // Name the mismatch (line capped to the 256 already read): a
-              // silent stop here left a failed start with only the caller's 502.
-              logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, port: local, line: headChars(line, 256) }, undefined, this.ts);
-              this.stop(id);
-            } else if (end !== -1) {
-              tunnel.ready = true;
-              ready.resolve(true);
+              line += decoder.decode(value.subarray(0, end === -1 ? 256 : Math.min(end, 256)), { stream: true });
+              if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
+                // Name the mismatch (line capped to the 256 already read): a
+                // silent stop here left a failed start with only the caller's 502.
+                logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, port: local, line: headChars(line, 256) }, undefined, this.ts);
+                this.stop(id);
+              } else if (end !== -1) {
+                tunnel.ready = true;
+                ready.resolve(true);
+              }
             }
-          },
-        }));
+          } finally {
+            releaseReader(stderrReader);
+          }
+        })();
       } catch (e) {
         // A failed forward is the caller's 502 answer, but its cause must not vanish:
         // name the session and the error so a refused probe or spawn failure pivots here.
@@ -191,6 +205,10 @@ export class PaseoTunnels {
     if (!tunnel) return;
     this.tunnels.delete(id);
     tunnel.cancel();
+    // Cancel the stderr read first: the group kill below may not close the pipe
+    // (a grandchild in a new session can hold it), and a read left pending on it
+    // pins the stream and the tunnel closure for that grandchild's life.
+    tunnel.stopStderr?.();
     if (tunnel.proc && tunnel.proc.exitCode === null) killGroup(tunnel.proc);
   }
 
