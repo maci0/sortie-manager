@@ -297,8 +297,9 @@ let telemetryMod: TelemetryModule | null = null;
 let telemetryPromise: Promise<void> | null = null;
 let telemetry: InstanceType<TelemetryModule["TelemetryHistory"]> | null = null;
 let telemetryView: ReturnType<TelemetryModule["mountTelemetry"]> | null = null;
-/** Samples that arrived while the telemetry chunk was loading: replayed in order once it lands, so deferring the chunk loses no sample (the first paint is the fleet list, never telemetry). */
+/** Samples that arrived while the telemetry chunk was loading: replayed in order once it lands, so deferring the chunk loses no sample (the first paint is the fleet list, never telemetry). Bounded to the chart's own window (`HISTORY`, `viz/model.ts`): a chunk that never lands (offline, failed load) must not buffer one sample per tick for the page's life, and replaying more than the window would only be shifted out of `TelemetryHistory` anyway. */
 let telemetryBuffer: Metrics[] = [];
+const TELEMETRY_BUFFER_MAX = 150;
 let telemetryFailed = false;
 function telemetryMissing(): void {
   if (telemetryFailed) return;
@@ -1537,7 +1538,10 @@ function refocus(before: HTMLElement | null, container: HTMLElement): void {
 
 function renderMetrics(m: Metrics, counted = false) {
   if (!telemetry || !telemetryView || !telemetryMod) {
-    if (!counted) telemetryBuffer.push(m);
+    if (!counted) {
+      telemetryBuffer.push(m);
+      if (telemetryBuffer.length > TELEMETRY_BUFFER_MAX) telemetryBuffer.splice(0, telemetryBuffer.length - TELEMETRY_BUFFER_MAX);
+    }
     return;
   }
   if (!counted) {
