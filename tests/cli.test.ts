@@ -66,6 +66,10 @@ test("parseCliArgs: help/version and --backup-history are the only flags; anythi
   expect(parseCliArgs(["-v"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: -v (did you mean -V?)" });
   expect(parseCliArgs(["--HELP"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --HELP (did you mean --help?)" });
   expect(parseCliArgs(["--backup-histori"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --backup-histori (did you mean --backup-history?)" });
+  // Distance counts code points: an astral character is one edit, not two UTF-16 units,
+  // so these spellings stay within the limit their ASCII twins meet.
+  expect(parseCliArgs(["--hep\ud83d\ude00"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --hep\ud83d\ude00 (did you mean --help?)" });
+  expect(parseCliArgs(["--versoin\ud83d\ude00"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --versoin\ud83d\ude00 (did you mean --version?)" });
   expect(parseCliArgs([""])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: (empty)" });
   expect(parseCliArgs(["--bogus"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --bogus" });
 });

@@ -37,7 +37,7 @@ function pathOk(p: unknown): p is string {
 	if (hasLoneSurrogate(p)) return false;
 	for (let i = 0; i < p.length; i++) {
 		const c = p.charCodeAt(i);
-		if (c <= 0x1f || c === 0x7f || c === 0xfffd) return false;
+		if (c <= 0x1f || c === 0x7f) return false; // a literal U+FFFD is a genuine filename character; only unpaired halves (hasLoneSurrogate above) are refused
 	}
 	return p.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
@@ -114,9 +114,11 @@ test("fuzz: artifact list keeps only valid entries, capped, and never throws rem
 				query,
 				probe,
 			);
+			// The selector judges the path as URL-decoded, not as constructed: URLSearchParams
+			// mangles a lone surrogate to U+FFFD before `readArtifacts` reads it back.
 			const selectorOk =
 				(mode === "list" && queryPath === undefined) ||
-				(mode !== "list" && pathOk(queryPath));
+				(mode !== "list" && pathOk(query.get("path")));
 			const idOk = /^\d{8}-\d{6}$/.test(ID); // ID is the valid pick; bad picks fail below
 			// Recompute with the actual id pick: simpler to branch on probed.
 			if (!probed) {

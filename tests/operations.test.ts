@@ -54,6 +54,16 @@ test("log search folds a lone-surrogate query to the U+FFFD its stored row carri
   expect(defined(logQuery(new URLSearchParams({ q: "a\ud800b" }))).q).toBe("a�b");
 });
 
+test("log search drops U+200B zero-width spaces on both sides: a pasted query still matches", () => {
+  // trim() does not remove U+200B (not White_Space), so a query copied from a page that
+  // uses it as a word-break separator stranded as a spelling no plain row carries.
+  const search = new LogSearch();
+  search.append({ ts: "", level: "info", msg: "hello world" });
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "\u200bhello\u200b" }))))).toHaveLength(1);
+  expect(search.search(defined(logQuery(new URLSearchParams({ q: "hel\u200blo" }))))).toHaveLength(1);
+  expect(defined(logQuery(new URLSearchParams({ q: "\u200bhello" }))).q).toBe("hello");
+});
+
 test("the log ring never serves a stack field to the page", () => {
   const search = new LogSearch();
   search.append({ ts: "", level: "error", msg: "x", error: "boom", stack: "at f (/home/op/.sortie/internal.ts:1:1)" });

@@ -18,8 +18,11 @@ function validPath(path: unknown): path is string {
   // A lone surrogate (a `\udcXX` JSON escape for a non-UTF-8 filename byte) is not U+FFFD, so
   // the regex alone would pass it to the wire, where `encodeURIComponent` throws and
   // `URLSearchParams` silently mangles it to U+FFFD: reject unpaired halves explicitly.
+  // A literal U+FFFD stays admissible: it is a genuine filename character (bytes EF BF BD,
+  // which the python reader lists and `os.fsdecode` round-trips), distinct from the
+  // surrogateescape halves rejected above, and dropping it would silently hide a legal file.
   // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
-  return typeof path === "string" && utf8ByteLengthCapped(path, 512) <= 512 && !hasLoneSurrogate(path) && !/[\u0000-\u001f\u007f\ufffd]/.test(path) &&
+  return typeof path === "string" && utf8ByteLengthCapped(path, 512) <= 512 && !hasLoneSurrogate(path) && !/[\u0000-\u001f\u007f]/.test(path) &&
     path.split("/").every(part => part && part !== "." && part !== "..");
 }
 

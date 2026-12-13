@@ -15,8 +15,10 @@ type LogQuery = { q: string; level: string; rid: string };
  * The round runs twice: capital ẞ (U+1E9E) lowers to ß, which only a second upper+lower
  * expands to ss, so a one-round fold leaves ẞ and ß/SS in different buckets. Lone surrogates
  * clean to U+FFFD first, like the stored side (`truncateUtf8` above), so a query still
- * carrying one matches the stored replacement char instead of stranding. */
-const fold = (s: string): string => replaceLoneSurrogates(s).normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
+ * carrying one matches the stored replacement char instead of stranding. U+200B (zero-width
+ * space, a copy-paste word-break separator `trim()` does not remove) is dropped on both
+ * sides: a pasted query carrying one would otherwise never match the plain text. */
+const fold = (s: string): string => replaceLoneSurrogates(s).normalize("NFC").replaceAll("\u200B", "").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
 
 export function logQuery(params: URLSearchParams): LogQuery | null {
   const q = fold(params.get("q")?.trim() ?? "");

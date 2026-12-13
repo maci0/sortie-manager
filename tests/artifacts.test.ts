@@ -46,8 +46,12 @@ process.exit(await child.exited);
     expect(await (await get("preview", name)).json()).toEqual({ text: "TOKEN=[redacted]\n", truncated: true });
     for (const bad of ["../env", "/etc/passwd", "nested/../blob"]) expect((await get("download", bad)).status).toBe(400);
     for (const missing of ["symlink", "escape/env", "hardlink"]) expect((await get("download", missing)).status).toBe(404);
-    // A lone surrogate in the requested path is rejected like any invalid path, never echoed.
-    expect((await get("download", "bad\udcff-name")).status).toBe(400);
+    // A lone surrogate in the requested path never reaches the remote reader as a half:
+    // URLSearchParams mangles it to U+FFFD on the wire, so over HTTP it resolves as the
+    // literal replacement-character filename (missing here, hence 404 — a genuine file
+    // with that name would open, like the python reader admits). The unpaired half itself
+    // is still refused before any probe when a caller hands it over in-process.
+    expect((await get("download", "bad\udcff-name")).status).toBe(404);
     expect((await get("preview", "blob")).status).toBe(415);
     expect((await get("download", "large")).status).toBe(413);
     const raw = await get("download", "blob");
@@ -104,6 +108,18 @@ test("a bad session id is refused before any probe runs, never spliced into the 
   // The valid twin reaches the probe exactly once.
   expect(await readArtifacts("20261212-120000", new URLSearchParams("mode=list"), probe)).toEqual({ entries: [], truncated: false });
   expect(calls).toBe(1);
+});
+
+test("artifact listings keep a literal U+FFFD filename: a genuine character, not a mangled byte", async () => {
+  // Bytes EF BF BD on disk decode to U+FFFD and round-trip through the reader's fsencode;
+  // only the surrogateescape halves for invalid bytes are unrepresentable. Dropping the
+  // literal hid a legal file from the list and 400ed its preview/download.
+  const probe = async () => ({ out: JSON.stringify({ entries: [
+    { path: "repl\ufffd.txt", size: 3 }, { path: "good.txt", size: 3 },
+  ], truncated: false }), code: 0 });
+  const result = await readArtifacts("20261212-120000", new URLSearchParams("mode=list"), probe);
+  if (!("entries" in result)) throw new Error("expected a listing");
+  expect(result.entries).toEqual([{ path: "repl\ufffd.txt", size: 3 }, { path: "good.txt", size: 3 }]);
 });
 
 test("artifact listings drop lone-surrogate paths instead of echoing them to the wire", async () => {

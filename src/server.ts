@@ -2407,17 +2407,22 @@ export function suggestedFlag(arg: string): string | null {
   const known = ["--help", "--version", "--backup-history", "-h", "-V"];
   const fold = (s: string): string => s.toLowerCase();
   if (fold(arg) === "-v") return "-V";
+  // Edit distance over code points, not UTF-16 units: an astral typo (`--hep\u{1F600}`,
+  // `--versoin\u{1F600}`) is within the limit in code points, but each astral character
+  // counts twice in units and pushed the distance past it, so the suggestion vanished.
   const distance = (a: string, b: string): number => {
-    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-    for (let i = 1; i <= a.length; i++) {
+    const ac = [...a];
+    const bc = [...b];
+    let prev = Array.from({ length: bc.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= ac.length; i++) {
       const cur = [i];
-      for (let j = 1; j <= b.length; j++) {
-        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      for (let j = 1; j <= bc.length; j++) {
+        const cost = ac[i - 1] === bc[j - 1] ? 0 : 1;
         cur.push(Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost));
       }
       prev = cur;
     }
-    return prev[b.length] ?? 99;
+    return prev[bc.length] ?? 99;
   };
   let best: string | null = null;
   let bestD = 99;
