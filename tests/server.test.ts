@@ -613,6 +613,60 @@ test("launch copies run the validated spec detached N times and report each resu
   expect(failed.results).toEqual(Array(2).fill({ ok: false, kind: "internal", message: "backend refused the machine", exitCode: 1 }));
 });
 
+test("an NFD retry of an in-flight launch joins it instead of provisioning a second machine", async () => {
+  // One logical launch spelled NFC then NFD (a macOS-pasted retry): the dedup hash
+  // folds NFC (`launchHash`, src/server.ts), so the second submit joins the running
+  // job and replays its result rather than running a second copy. The dir is the
+  // test dir itself (exists under either spelling on this host); the message carries
+  // the differing spellings, since cwd already canonicalizes through `existing()`.
+  const slowDir = join(import.meta.dir, "..", ".scratch", "launch-nfc-slow");
+  rmSync(slowDir, { recursive: true, force: true });
+  mkdirSync(slowDir, { recursive: true });
+  const slowSortie = join(slowDir, "sortie");
+  const runCount = join(slowDir, "runs");
+  // Count each `run` invocation (the fake answers identically every time, so only
+  // the count separates a replayed join from a second provisioning run), and sleep
+  // so the retry arrives while the first copy is still in flight. `$3` is the
+  // command (`run`) after `-o json`; the argv the server spawns is
+  // `sortie -o json run --detach ...` (`launchCopy`/`detachedArgv`).
+  writeFileSync(
+    slowSortie,
+    `#!/bin/sh\nif [ "$3" = run ]; then echo x >> "${runCount}"; sleep 2; fi\nexec "${fake}" "$@"\n`,
+    { mode: 0o755 },
+  );
+  const slowProbe = startServer({ ...cfg, port: 0, sortie: slowSortie }, parseSchema(schemaDoc.data), token);
+  const slowPort = slowProbe.port;
+  if (slowPort === undefined) throw new Error("slow launch test server has no port");
+  await slowProbe.stop(true);
+  const slowServer = startServer({ ...cfg, port: slowPort, sortie: slowSortie }, parseSchema(schemaDoc.data), token);
+  const slowBase = `http://127.0.0.1:${slowPort}`;
+  try {
+    const post = (message: string) =>
+      fetch(`${slowBase}/api/launch`, {
+        method: "POST",
+        headers: { ...authed, origin: slowBase, "content-type": "application/json" },
+        body: JSON.stringify({ spec: { dir: import.meta.dir, profile: "shell", message }, count: 1 }),
+      });
+    const first = post("caf\u00e9 task");
+    // Let the first claim its hash and start its copy before the retry arrives.
+    await new Promise((r) => setTimeout(r, 300));
+    const second = await post("cafe\u0301 task");
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as { results: unknown[] };
+    const firstRes = await first;
+    expect(firstRes.status).toBe(200);
+    const firstBody = (await firstRes.json()) as { results: unknown[] };
+    // One run, replayed: both replies carry the identical single result, and the
+    // wrapper saw exactly one `run` (a second provisioning would append again).
+    expect(secondBody.results).toEqual(firstBody.results);
+    expect(firstBody.results).toEqual([{ ok: true, data: { id: "20261212-000000", cwd: "/fake-cwd", detached: true } }]);
+    expect(readFileSync(runCount, "utf8")).toBe("x\n");
+  } finally {
+    await slowServer.stop(true);
+    rmSync(slowDir, { recursive: true, force: true });
+  }
+});
+
 test("desktop socket carries raw bytes both ways and refuses a bad id or a missing cookie", async () => {
   expect((await fetch(`${base}/ws/desktop?id=x`, { headers: { ...authed, origin: base } })).status).toBe(400);
   expect((await fetch(`${base}/ws/desktop?id=20261211-122115`, { headers: { origin: base } })).status).toBe(401);

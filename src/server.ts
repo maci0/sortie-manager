@@ -198,6 +198,18 @@ function digestOf(a: string): Buffer {
   return createHash("sha256").update(a).digest();
 }
 
+/** Dedup hash over one logical launch (`{argv, cwd, count}`): NFC-normalized, so the NFC
+ * and NFD spellings of one message, argument or directory hash alike and a retry under the
+ * other spelling dedups instead of provisioning a second machine. The spawned argv stays
+ * byte-verbatim; only this identity digest folds. Both transports (POST /api/launch and
+ * the /ws/launch terminal) hash through here so the cross-transport guard compares like
+ * with like. */
+function launchHash(argv: string[], cwd: string, count: number): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ argv: argv.map((a) => a.normalize("NFC")), cwd: cwd.normalize("NFC"), count }))
+    .digest("hex");
+}
+
 /** Bounded route label for a request target, or "other" when it does not parse. */
 function requestRoute(req: Request): string {
   try { return routeOf(new URL(req.url).pathname); } catch { return "other"; }
@@ -1509,7 +1521,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const b = ((await body(req)) ?? {}) as { spec?: unknown; count?: unknown };
       const count = copyCount(b.count);
       const { argv, cwd } = launchArgv(b.spec, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds });
-      const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
+      const hash = launchHash(argv, cwd, count);
       // Cross-transport guard (count 1 only, the shape a terminal launch carries): an
       // attached launch of this spec already running owns the logical launch, so this
       // submit refuses instead of provisioning a second machine. Checked before any
@@ -1848,7 +1860,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
           // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
           const argv = detachedArgv(spec.argv);
-          const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
+          const hash = launchHash(spec.argv, spec.cwd, 1);
           const launchScopeKey = `launch:${hash}`;
           // Claim the hash synchronously before the reserveLaunch await, so a concurrent HTTP provisioning submit cannot slip past the in-flight job check during it (the HTTP peer claims the same hash the same way). Held until exit via provisionSlot below.
           const hashClaim = provisioning.claimHash(hash);
