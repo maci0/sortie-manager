@@ -11,12 +11,12 @@ import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { drainStderr, GROUP_SPAWN, killGroup, MAX_TIMER_MS, REAL_TIMERS, STDERR_KEEP, type CollectTimers } from "./spawn.ts";
-import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample } from "./stats.ts";
+import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample, type StatsMode } from "./stats.ts";
 import { requireSessionId } from "./session.ts";
 import { lastLines, tailChars } from "./text.ts";
 
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. `collector` pins the subscribed collector at open so `close` detaches from it (never a successor installed by a release) even after it leaves the server's map. */
-export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch"; collector?: Collector };
+export type StatsData = { kind: "stats"; id: string; mode: StatsMode; collector?: Collector };
 
 /** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock, timer queue (`CollectTimers`, `src/spawn.ts`) — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
 type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
@@ -193,7 +193,7 @@ export class Collector {
     }
   }
 
-  start(summary: StatsData["summary"] = false): void {
+  start(mode: StatsMode = "full"): void {
     // One live stream per machine: a retry must not overlap a running proc, or two
     // readers race on prev/info/last and the orphaned proc is never tracked or killed.
     if (this.proc) return;
@@ -202,7 +202,7 @@ export class Collector {
       this.retry = null;
     }
     this.stopped = false;
-    this.interactive = summary === "watch";
+    this.interactive = mode === "watch";
     this.waiting = false;
     if (!this.takeSlot()) {
       // The room check at construction (`streamRoom` in server.ts) passed when this collector
@@ -219,7 +219,7 @@ export class Collector {
     }
     let proc: Subprocess<"ignore" | "pipe", "pipe", "pipe">;
     try {
-      proc = Bun.spawn([this.cfg.sortie, "ssh", "--", this.id, collectorScript(this.cfg.intervalS, summary)], {
+      proc = Bun.spawn([this.cfg.sortie, "ssh", "--", this.id, collectorScript(this.cfg.intervalS, mode)], {
         stdin: this.interactive ? "pipe" : "ignore",
         stdout: "pipe",
         stderr: "pipe",

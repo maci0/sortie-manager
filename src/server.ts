@@ -1655,8 +1655,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         let data: WSData;
         if (url.pathname === "/ws/stats") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
-          const mode = url.searchParams.get("summary");
-          data = { kind: "stats", id, summary: mode === "watch" ? "watch" : mode === "1" };
+          // Wire spellings stay `summary=watch`/`summary=1`; the mode is named
+          // (`StatsMode`) once, from here in: watch watcher, summary one-shot
+          // snapshot, anything else (incl. absent) the full detail stream.
+          const wire = url.searchParams.get("summary");
+          data = { kind: "stats", id, mode: wire === "watch" ? "watch" : wire === "1" ? "summary" : "full" };
         } else if (url.pathname === "/ws/desktop") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
           // viewOnly=1 (thumbnails) drops RFB input server-side; absent means full input.
@@ -1856,10 +1859,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           d.collector = c;
           const first = c.subs.size === 0;
           c.subs.add(ws);
-          if (first && !idle.has(c)) c.start(history ? false : d.summary);
+          if (first && !idle.has(c)) c.start(history ? "full" : d.mode);
           else {
             unpark(c);
-            c.resume(!d.summary);
+            c.resume(d.mode === "full");
           }
           // A socket can go non-OPEN between upgrade and this replay: sending then
           // throws out of open(), and the subscriber would stay registered to a

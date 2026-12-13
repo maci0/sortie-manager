@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { collectorScript, parseInfo, parseSample, toMetrics } from "../src/stats.ts";
+import { collectorScript, parseInfo, parseSample, toMetrics, type StatsMode } from "../src/stats.ts";
 import { splitFrames } from "../src/frames.ts";
 
 // Captured from a Grok VM (2026-12-11), trimmed; the second frame advances the counters.
@@ -199,10 +199,35 @@ test("collector script refuses a non-integer interval", () => {
   expect(collectorScript(2)).toContain("if [ $n -lt 2 ] || [ $((n % 5)) -eq 0 ]");
   // Portable timeout: BusyBox timeout rejects `-s`/`-k` on some builds, which
   // would silently disable the nvidia leg; plain `timeout 1` (TERM) is universal.
-  for (const s of [collectorScript(1), collectorScript(1, true), collectorScript(1, "watch")]) {
+  for (const s of [collectorScript(1), collectorScript(1, "summary"), collectorScript(1, "watch")]) {
     expect(s).not.toContain("timeout -s");
     expect(s).not.toContain("timeout -k");
     expect(s).toContain("timeout 1 nvidia-smi");
+  }
+});
+
+test("collector modes are one closed set: full is the default, summary/watch carry the brief leg", async () => {
+  const modes: StatsMode[] = ["full", "summary", "watch"];
+  expect(collectorScript(1)).toBe(collectorScript(1, "full"));
+  const [full, summary, watch] = modes.map((m) => collectorScript(1, m));
+  // The brief leg (and its stdin `</dev/null` legs) exists only in summary/watch;
+  // the read loop that waits for `next` exists only in watch. The old
+  // boolean|"watch" encoding let a truthiness slip pick the wrong leg silently.
+  for (const brief of [summary, watch]) {
+    expect(brief).toContain("brief() {");
+    expect(brief?.match(/"\$@" <\/dev\/null/g)?.length).toBe(3);
+  }
+  expect(full).not.toContain("brief() {");
+  expect(full).toContain("while :; do");
+  expect(watch?.match(/while :; do/g)?.length).toBe(2);
+  expect(watch).toContain("read -r mode");
+  expect(summary).not.toContain("read -r mode");
+  // No caller may reintroduce the boolean encoding: the shipped sources name
+  // the mode once (`StatsMode` in stats.ts) and never truthiness-switch it.
+  const { readFileSync } = await import("node:fs");
+  for (const f of ["src/stats.ts", "src/collector.ts", "src/server.ts"]) {
+    const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
+    expect(src, f).not.toMatch(/summary:\s*boolean|d\.summary/);
   }
 });
 
@@ -211,13 +236,13 @@ test("collector awk legs never read the ssh stdin when no input file is readable
   // (detailed loop) or eats the watch-mode `next` control lines. Every `awk ... "$@"` leg
   // therefore redirects `</dev/null`; pin the shipped spellings, since the live-/proc legs
   // below always have operands and would never notice a missing redirect.
-  for (const s of [collectorScript(1), collectorScript(1, true), collectorScript(1, "watch")]) {
+  for (const s of [collectorScript(1), collectorScript(1, "summary"), collectorScript(1, "watch")]) {
     expect(s.match(/"\$@" <\/dev\/null/g)?.length).toBe(s.includes("brief()") ? 3 : 2);
   }
   // Behavior, not just spelling: the brief leg's inputs-filter + awk, run under sh with stdin
   // held open and no readable file, must exit at once instead of blocking on the pipe.
   if (!Bun.which("sh")) { console.error("SKIP collector empty-inputs stdin: sh not on PATH"); return; }
-  const script = collectorScript(1, true);
+  const script = collectorScript(1, "summary");
   const at = script.indexOf("set --; for f in /proc/uptime");
   expect(at).toBeGreaterThanOrEqual(0);
   const leg = script.slice(at, script.indexOf("2>/dev/null; };", at) + "2>/dev/null; };".length).replace("brief() { ", "").replace(/; \};$/, ";");
@@ -509,7 +534,7 @@ test("collector df leg requires a data row before accepting a fallback (header-o
   // `||` chain did; a partial-then-fail leg likewise never stacks tables.
   // The leg text is extracted from collectorScript and run under POSIX sh
   // against a stub df on PATH, so the pin covers the shipped string, not a copy.
-  const script = collectorScript(1, true);
+  const script = collectorScript(1, "summary");
   const at = script.indexOf("echo @@df;");
   const marker = "printf '%s\\n' \"$_df\";";
   const leg = script.slice(at, script.indexOf(marker) + marker.length);

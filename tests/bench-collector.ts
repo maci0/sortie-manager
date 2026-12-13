@@ -8,7 +8,7 @@ const samples = { full: [] as number[], summary: [] as number[] };
 const bytes = { full: [] as number[], summary: [] as number[] };
 for (let i = 0; i < 11; i++) {
   for (const mode of ["full", "summary"] as const) {
-    const script = `frames=0; ${collectorScript(1, mode === "summary")
+    const script = `frames=0; ${collectorScript(1, mode === "summary" ? "summary" : "full")
       .replaceAll("sleep 1;", "frames=$((frames + 1)); [ $frames -lt 2 ] || exit 0;")}`;
     const proc = Bun.spawn(["sh", "-c", script], { ...GROUP_SPAWN, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
     const { code, out } = await collectOutput(proc, { maxBytes: 8388608, timeoutMs: 15000 });

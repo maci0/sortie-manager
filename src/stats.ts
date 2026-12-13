@@ -52,14 +52,18 @@ const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 
 /**
- * Remote loop; `sortie ssh` runs it in the machine user's login shell, so it stays POSIX.
- * `summary=false` runs the continuous detailed loop. `summary=true` emits two brief
- * frames (plus `df` and GPU on the second), then the detailed loop. `summary="watch"`
- * wraps the two brief frames in a `read` loop that waits for a `next` line on stdin
- * before repeating, so a recurring profile scan holds the SSH connection idle between
- * scans instead of polling.
+ * Telemetry stream modes, named once: `full` runs the continuous detailed loop;
+ * `summary` emits two brief frames (plus `df` and GPU on the second), then the
+ * detailed loop; `watch` wraps the two brief frames in a `read` loop that waits
+ * for a `next` line on stdin before repeating, so a recurring profile scan holds
+ * the SSH connection idle between scans instead of polling.
  */
-export function collectorScript(intervalS: number, summary: boolean | "watch" = false): string {
+export type StatsMode = "full" | "summary" | "watch";
+
+/**
+ * Remote loop; `sortie ssh` runs it in the machine user's login shell, so it stays POSIX.
+ */
+export function collectorScript(intervalS: number, mode: StatsMode = "full"): string {
   // Safe-integer, like every sibling splice/numeric guard (`workloadTTL`, pid): `2**53` is an
   // integer whose decimal spelling no longer names the value the caller passed, and splicing
   // it into `sleep N` would pace the remote loop on a number the caller never chose.
@@ -118,12 +122,12 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
   return [
     `read_gpu() { ${gpu} };`,
     'gpu=0; if command -v timeout >/dev/null 2>&1 && command -v nvidia-smi >/dev/null 2>&1; then gpu=1; fi;',
-    ...(summary ? [
+    ...(mode === "summary" || mode === "watch" ? [
       inputs(["/proc/uptime", "/proc/loadavg", "/proc/stat", "/proc/meminfo", "/proc/net/dev", "/proc/diskstats"]),
       `brief() { ${brief} };`,
-      ...(summary === "watch" ? ["while :; do"] : []),
+      ...(mode === "watch" ? ["while :; do"] : []),
       'brief "$@";', tick, 'brief "$@";', df("/"), "read_gpu;",
-      summary === "watch"
+      mode === "watch"
         ? 'echo @@ready; echo @@end; read -r mode || exit 0; [ "$mode" = next ] || break; done;'
         : tick,
     ] : []),
