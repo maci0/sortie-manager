@@ -335,7 +335,10 @@ export function link(a: Point, b: Point, steps: number): Point[] {
   const ay = a.y;
   const bx = b.x;
   const by = b.y;
-  const mx = (ax + bx) / 2;
+  // Overflow-safe midpoint: `(ax + bx) / 2` overflows to Infinity for same-sign
+  // huge endpoints (1e308, 1e308), and `0 * Infinity` then poisoned every sample
+  // incl. the endpoints. `ax / 2 + bx / 2` stays finite for finite endpoints.
+  const mx = ax / 2 + bx / 2;
   const pts: Point[] = new Array(n + 1);
   for (let i = 0; i <= n; i++) {
     const t = i / n;

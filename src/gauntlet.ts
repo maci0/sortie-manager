@@ -151,6 +151,12 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   let recent = 0;
   let agentSeconds = 0;
   let tokensTimed = 0;
+  // Running means of the timed reviews' tokens/elapsed, folded alongside the
+  // sums: when a sum overflows (two 1e308 elapsed values) the means stay
+  // finite per review, so their quotient still names the rate (see below).
+  let timedCount = 0;
+  let meanTokens = 0;
+  let meanElapsed = 0;
   for (const line of lines) {
     let e: Event;
     try {
@@ -191,6 +197,9 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       if (t > 0 && elapsed > 0) {
         tokensTimed += t;
         agentSeconds += elapsed;
+        timedCount++;
+        meanTokens += (t - meanTokens) / timedCount;
+        meanElapsed += (elapsed - meanElapsed) / timedCount;
       }
       if (typeof e.ins === "number" && Number.isFinite(e.ins)) st.linesAdded = (st.linesAdded ?? 0) + Math.floor(Math.max(0, e.ins));
       if (typeof e.del === "number" && Number.isFinite(e.del)) st.linesRemoved = (st.linesRemoved ?? 0) + Math.floor(Math.max(0, e.del));
@@ -224,7 +233,12 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   st.byAgent = sortedByAgent(st.byAgent);
   st.tokPerS = fin(recent / RATE_WINDOW_S);
   // Both sums must be finite: an overflowing agentSeconds (two 1e308 elapsed values) would otherwise read as a false 0 rate.
-  st.tokPerAgentS = Number.isFinite(agentSeconds) && agentSeconds > 0 && Number.isFinite(tokensTimed) ? tokensTimed / agentSeconds : null;
+  // When a sum overflows but the rate itself is representable (two reviews of
+  // 1e308 tokens in 1e308 s each rate 1 tok/s; two of 10 tokens in 1e308 s
+  // each rate 1e-307), the per-review running means recover it: the rate is
+  // meanTokens/meanElapsed, and neither mean overflows for finite reviews
+  // (scaling an already-Infinity sum by its count cannot).
+  st.tokPerAgentS = Number.isFinite(agentSeconds) && agentSeconds > 0 && Number.isFinite(tokensTimed) ? tokensTimed / agentSeconds : timedCount > 0 && Number.isFinite(meanTokens) && Number.isFinite(meanElapsed) && meanElapsed > 0 ? meanTokens / meanElapsed : null;
   if (st.tokPerAgentS !== null && !Number.isFinite(st.tokPerAgentS)) st.tokPerAgentS = null;
   return st;
 }

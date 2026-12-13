@@ -77,7 +77,7 @@ export class PotatoTopology implements TopologyView {
     const curve = (a: Point, b: Point) => {
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
-      const mx = (a.x + b.x) / 2;
+      const mx = a.x / 2 + b.x / 2;
       ctx.bezierCurveTo(mx, a.y, mx, b.y, b.x, b.y);
       ctx.stroke();
     };

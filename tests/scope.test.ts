@@ -40,7 +40,7 @@ test("autoscale floors at min, ignores nulls, and takes the peak across series",
 test("link stays bit-exact against the unhoisted expression", () => {
   const ref = (a: { x: number; y: number }, b: { x: number; y: number }, steps: number) => {
     const n = Number.isFinite(steps) ? Math.max(1, Math.floor(steps)) : 1;
-    const mx = (a.x + b.x) / 2;
+    const mx = a.x / 2 + b.x / 2;
     const pts: { x: number; y: number }[] = [];
     for (let i = 0; i <= n; i++) {
       const t = i / n;
@@ -90,6 +90,12 @@ test("autoscale and link survive non-finite samples and steps", async () => {
   const pts = link({ x: 0, y: 0 }, { x: 10, y: 10 }, 0);
   expect(pts).toHaveLength(2);
   expect(pts.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
+  // The `(ax + bx) / 2` midpoint overflowed to Infinity for same-sign huge
+  // endpoints, and `0 * Infinity` poisoned even the endpoints with NaN.
+  const huge = link({ x: 1e308, y: 0 }, { x: 1e308, y: 0 }, 2);
+  expect(huge[0]).toEqual({ x: 1e308, y: 0 });
+  expect(huge[2]).toEqual({ x: 1e308, y: 0 });
+  expect(huge.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))).toBe(true);
 });
 
 test("warpRow is bit-exact against warpX per sample", async () => {

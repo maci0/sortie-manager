@@ -241,11 +241,16 @@ test("a string in a numeric journal field cannot corrupt the totals", () => {
   expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved, s.tokPerAgentS]).toEqual([0, 0, null, 1, null]);
 });
 
-test("overflowing summed elapsed reads as no agent rate, not a false zero", () => {
+test("overflowing summed elapsed still rates from the per-review means, not a false zero or null", () => {
   const mk = (review: string) => ev({ ev: "review_end", ts: iso(0), review, agent: "a", attempt: 1, status: "ok", tokens: 10, elapsed_s: 1e308 });
   const o = parseJournal(`@@now\n${now}\n@@journal\n${mk("r1")}\n${mk("r2")}\n@@end\n`) as RunStats;
   expect(o.tokens).toBe(20);
-  expect(o.tokPerAgentS).toBeNull();
+  // 20 tokens over 2e308 s is 1e-307 tok/s: the sums overflow to Infinity, but
+  // the rate itself is representable and the running-mean fallback recovers it.
+  expect(o.tokPerAgentS).toBe(1e-307);
+  const huge = (review: string) => ev({ ev: "review_end", ts: iso(0), review, agent: "a", attempt: 1, status: "ok", tokens: 1e308, elapsed_s: 1e308 });
+  const both = parseJournal(`@@now\n${now}\n@@journal\n${huge("r1")}\n${huge("r2")}\n@@end\n`) as RunStats;
+  expect(both.tokPerAgentS).toBe(1);
 });
 
 test("journal fields that are strings, negative or overflowing never reach totals", () => {
