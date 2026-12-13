@@ -136,7 +136,12 @@ it loses the profiles used to launch new ones and the local history record.
    preserved the same way: saving over a preset first trashes its prior
    form (a failed trash write refuses the save with the prior preset
    still listed; an identical re-save trashes nothing), so a bad edit
-   restores through the same import gate. The trash shares the browser
+   restores through the same import gate. An import that overwrites a
+   live preset by name does the same: each replaced live form is
+   trashed before the merge lands (a failed trash write refuses the
+   import whole with nothing changed; an identical form trashes
+   nothing), so a stale backup restored over a newer preset is itself
+   recoverable from the trash. The trash shares the browser
    storage it protects against a fat finger, not against cleared site
    data; the exported file remains the off-browser copy.
 5. **Whole host:** reinstall the pinned Bun (`make install`), restore the
@@ -168,8 +173,9 @@ open, a wrong schema version refused at open),
 plus `tests/cli.test.ts` (the `--backup-history` offline snapshot reopened
 and read, refuse-overwrite exit 1), and `tests/presets.test.ts` /
 `tests/ux.test.ts` (export/import round-trip, corrupt backup refused,
-deleted preset restored from the trash, an overwrite trashing its prior
-form through the same gate and refusing the save when that write fails),
+deleted preset restored from the trash, a save overwrite and an import
+overwrite each trashing the prior form through the same gate and
+refusing the write when that write fails),
 exercise all restores above on
 every run. The tests prove the primitives; the restore you have not run
 against your own off-host copy is still a hypothesis (see Backup step 4).

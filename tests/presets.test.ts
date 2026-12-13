@@ -189,6 +189,28 @@ test("an overwritten preset restores its prior form from the same trash (docs/re
   expect(JSON.stringify(same?.form)).toBe(JSON.stringify(prior.form));
 });
 
+test("an import overwriting a live preset restores its prior form from the same trash (docs/recovery.md)", () => {
+  // The ordering that makes this true is `web/app.ts` `importPresets` (source-pinned in
+  // tests/ux.test.ts): it trashes each overwritten live form through `trashPreset` before
+  // the live write, refuses the import whole when that write fails, and trashes nothing
+  // for identical forms. Here the pure pieces that ordering composes: an import wins by
+  // name, so the replaced live form is the prior the trash must keep.
+  const live = savePreset([], "a", form);
+  const prior = live[0];
+  if (!prior) throw new Error("preset a missing");
+  const incoming = savePreset([], "a", { ...form, dir: "/stale-backup" });
+  const merged = mergePresets(live, JSON.stringify(incoming));
+  expect(merged?.[0]?.form.dir).toBe("/stale-backup");
+  const trash = trashPreset([], prior);
+  const restored = [...parseTrash(JSON.stringify(trash))].reverse().find((p) => presetName(p.name) === "a");
+  expect(restored?.form).toEqual(form);
+  expect(mergePresets(merged ?? [], JSON.stringify([restored]))).toEqual([{ name: "a", form }]);
+  // An identical import replaces nothing: same form, so the app's byte-compare gate
+  // trashes nothing at all.
+  const same = mergePresets(live, JSON.stringify(live));
+  expect(same).toEqual(live);
+});
+
 test("preset import bytes decode as fatal UTF-8, never lossy File.text()", () => {
   const bytes = new Uint8Array([...new TextEncoder().encode("[{\"name\":\"caf"), 0xe9, ...new TextEncoder().encode("\",\"form\":{}}")]);
   expect(decodePresetBytes(bytes)).toBeNull();

@@ -2257,7 +2257,7 @@ function exportPresets() {
 // same parse gate as stored data, so a corrupt file refuses loudly instead
 // of silently restoring nothing.
 async function importPresets(file: File) {
-  const { decodePresetBytes, mergePresets, parseTrash } = launchPresets;
+  const { decodePresetBytes, mergePresets, parseTrash, trashPreset, presetName } = launchPresets;
   if (refuseCorruptPresets()) return;
   let merged: ReturnType<typeof mergePresets>;
   try {
@@ -2286,6 +2286,22 @@ async function importPresets(file: File) {
     }
     setStatus("launch-status", "Could not import presets — that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");
     return;
+  }
+  // Preserve the live form an import overwrites, like a save (savePresetAs above):
+  // import wins by name, so a stale or wrong backup silently replaced the current
+  // preset with no other copy. A failed trash write refuses the import whole
+  // (docs/recovery.md); identical forms trash nothing.
+  const overwritten = storedPresets().list.filter((p) => {
+    const incoming = merged.find((q) => presetName(q.name) === presetName(p.name));
+    return incoming && JSON.stringify(incoming.form) !== JSON.stringify(p.form);
+  });
+  if (overwritten.length) {
+    let trash = parseTrash(storeGet(PRESET_TRASH_KEY));
+    for (const p of overwritten) trash = trashPreset(trash, p);
+    if (!storeSet(PRESET_TRASH_KEY, JSON.stringify(trash))) {
+      setStatus("launch-status", "Could not import presets — browser storage is unavailable, so no restore copy of the presets being replaced could be kept. Nothing was changed; allow this site to store data, then Import again.", "bad");
+      return;
+    }
   }
   if (!storeSet(PRESETS_KEY, JSON.stringify(merged))) {
     setStatus("launch-status", "Could not import presets — browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");

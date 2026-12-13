@@ -374,6 +374,11 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).toContain('JSON.stringify(prior.form) !== JSON.stringify(replacement.form)');
   expect(app).toContain("trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), prior)");
   expect(app).toContain("is still kept in the browser trash");
+  // A preset import preserves the live form it overwrites in the same trash before
+  // the live write (docs/recovery.md), and refuses the import whole when that
+  // write fails — the save/delete preservation rule on the import path.
+  expect(app).toContain("no restore copy of the presets being replaced could be kept. Nothing was changed");
+  expect(app).toContain('JSON.stringify(incoming.form) !== JSON.stringify(p.form)');
   expect(app).not.toContain('"could not import presets:');
   expect(app).not.toContain('"could not delete the preset:');
   expect(app).toContain(["status check failed: $", "{status.machine_error}", ". The fleet state above is still listed; reload the page to re-check."].join(""));
