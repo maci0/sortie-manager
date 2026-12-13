@@ -87,7 +87,9 @@ moving to a current release. There is no backport promise.
   OTLP route's bad-Host/bad-bearer refusals (`request denied`, reasons
   `bad host`/`bad OTLP bearer`, beside the tracked access line), and the
   malformed-request-target 421 `new URL` rejects (`request denied`
-  `route=other`, method only, never the raw target)); WebSocket opens
+  `route=other`, method only, never the raw target — and the reply now
+  also counts under `other` on `/metrics` with its `x-request-id`, so a
+  malformed-target burst is visible, `src/server.ts` `d688b2f`)); WebSocket opens
   and the *intent* of acting routes are not logged. No actor identity exists and no shipped rotation: the shared
   token makes actions unattributable. No rate limiting on authenticated
   actions and no per-user authorisation: one token authorises everything
@@ -111,7 +113,8 @@ moving to a current release. There is no backport promise.
   capped at the Bun serve layer (`maxRequestBodySize: MAX_BODY_BYTES`,
   512 KiB, `src/server.ts` `Bun.serve`) before any handler runs, so a route
   that never reads its body or a fall-through 404 cannot buffer up to Bun's
-  128 MiB default; probe output is
+  128 MiB default (the query-carried `/ws/launch` spec refuses past the
+  same cap before parse, 413 `launch spec too large`, `src/server.ts`); probe output is
   capped per spawn (8 MiB kept, `src/server.ts`; 16 MiB for `sortieJSON`,
   `src/sortie.ts`), telemetry unframed tails at 2 MiB and stderr tails at
   2 KiB (`src/collector.ts`); the desktop pipe pauses on socket
