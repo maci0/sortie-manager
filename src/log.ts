@@ -78,9 +78,8 @@ export function logUnhandled(kind: "unhandledRejection" | "uncaughtException", e
 
 /** `err` as log fields: the redacted message only (never a bare String(err)). Redacted like every other field: an error message can carry a remote stderr tail. No stack: the same rows feed the `/api/logs` ring served to the page, and a stack carries absolute install paths and any value the constructor captured beyond the redactor's shapes. Lone surrogates take the same `replaceLoneSurrogates` as the log sink (an Error can be built from parsed JSON text carrying a `"\ud800"` escape, and the ring serves the value without the sink's clean), and a non-Error whose `String()` throws (a throwing `toString`/`Symbol.toPrimitive`) reads as an unnameable error instead of propagating: `logUnhandled`'s catch would otherwise drop the escape line whole. */
 export function errFields(e: unknown): { error: string } {
-  if (e instanceof Error) return { error: redact(replaceLoneSurrogates(e.message)) };
   try {
-    return { error: redact(replaceLoneSurrogates(String(e))) };
+    return { error: redact(replaceLoneSurrogates(errMessage(e))) };
   } catch {
     return { error: "unnameable error" };
   }
@@ -97,9 +96,13 @@ export function requestId(headers: Headers, mint: () => string = () => crypto.ra
   return /^[A-Za-z0-9._-]{1,64}$/.test(inbound) ? inbound : mint();
 }
 
-/** `e` as a displayable message without trusting its shape: Error message, else String(e). */
+/** `e` as a displayable message without trusting its shape: Error message, else String(e). Total like `errFields`: a hostile non-Error (throwing `toString`/`Symbol.toPrimitive`) or an `Error` with a throwing `message` getter reads as `unnameable error` instead of propagating into a failure path (provisioning's worker catch formats its cause here; a throw leaked the slot). */
 export function errMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  try {
+    return e instanceof Error ? e.message : String(e);
+  } catch {
+    return "unnameable error";
+  }
 }
 
 export function withRequestId(res: Response, id: string): Response {

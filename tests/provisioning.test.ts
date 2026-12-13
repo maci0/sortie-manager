@@ -226,6 +226,28 @@ test("a thrown provisioning worker error keeps its cause in the copy message and
   }
 });
 
+test("a worker throwing a hostile non-Error still settles its copy and frees the slot", async () => {
+  // errMessage formatting the cause must not throw out of the catch: a throwing
+  // toString used to reject the chain before the slot decrement, stranding the
+  // copy running and leaking the parallel slot.
+  const queue = new Provisioning(1);
+  try {
+    const hostile = { toString() { throw new Error("hostile"); } };
+    const job = queue.submit("spec-hostile", undefined, 1, async () => {
+      throw hostile;
+    });
+    if (job.kind !== "ok") throw new Error(job.kind);
+    const results = await job.done;
+    expect(results[0]).toMatchObject({ ok: false, kind: "internal", message: "Provisioning worker failed: unnameable error" });
+    expect(queue.list().find((j) => j.id === job.id)?.copies[0]?.state).toBe("failed");
+    const release = queue.terminalSlot();
+    expect(release).not.toBeNull();
+    release?.();
+  } finally {
+    queue.stop();
+  }
+});
+
 test("provisioning copy failure stamps the injected wall clock, not the retention clock", async () => {
   // DST: `now` measures retention monotonically and must never stamp a log line; the copy-
   // failure line stamps `ts`, so a seeded run replays the line byte-for-byte outside a request.

@@ -122,6 +122,16 @@ test("errMessage renders Errors by message and everything else by String()", () 
   expect(errMessage(null)).toBe("null");
   expect(errMessage(undefined)).toBe("undefined");
   expect(errMessage({ toString: () => "custom" })).toBe("custom");
+  // A hostile non-Error (throwing toString/Symbol.toPrimitive) or an Error with a
+  // throwing message getter reads as the unnameable error errFields names, never a
+  // throw: provisioning's worker catch formats its cause through errMessage, and a
+  // throw there leaked the copy's slot and stranded the job running.
+  expect(errMessage({ toString() { throw new Error("hostile"); } })).toBe("unnameable error");
+  expect(errMessage({ [Symbol.toPrimitive]() { throw new Error("hostile"); } })).toBe("unnameable error");
+  const evil = new Error("x");
+  Object.defineProperty(evil, "message", { get() { throw new Error("evil getter"); } });
+  expect(errMessage(evil)).toBe("unnameable error");
+  expect(errFields(evil).error).toBe("unnameable error");
 });
 
 test("requestId accepts a bounded inbound id and mints otherwise", () => {
