@@ -24,7 +24,7 @@ type ModelEntry =
   | { form: "inflight"; hash: string; at: number }
   | { form: "claim"; hash: string; at: number; token: object };
 
-test("fuzz: DedupLedger honours once/coalesce/claim against an independent model over random sequences", async () => {
+test("fuzz: DedupLedger honours once/claimScoped against an independent model over random sequences", async () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const ttlMs = pick(rand, [0, 1, 100, 1000] as const);
@@ -54,11 +54,10 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
         if (e.form !== "inflight" && t - e.at >= ttlMs) model.delete(k);
       }
     };
-    const settle = (key: string, value: string, coalesce: boolean) => {
+    const settle = (key: string, value: string) => {
       const e = model.get(key);
       if (e?.form !== "inflight") return;
-      if (coalesce) model.delete(key);
-      else model.set(key, { form: "result", hash: e.hash, value, at: e.at });
+      model.set(key, { form: "result", hash: e.hash, value, at: e.at });
     };
 
     const ops = 1 + Math.floor(rand() * 14);
@@ -67,7 +66,7 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
         Promise.race([p, new Promise<U>((_, reject) => setTimeout(() => reject(new Error(`${label} hung past 2s\n${trace.join("\n")}`)), 2_000))]);
       const key = pick(rand, KEYS);
       const hash = pick(rand, HASHES);
-      const op = pick(rand, ["once", "once", "coalesce", "claim", "release", "tick"] as const);
+      const op = pick(rand, ["once", "once", "once", "claim", "release", "tick"] as const);
       expire();
       const pre = model.get(key);
       trace.push(`step ${step}: ${op} key=${JSON.stringify(key)} hash=${hash} t=${t} model=${pre ? `${pre.form}/${pre.hash}${pre.form === "result" ? `=${pre.value}` : ""}@${pre.at}` : "absent"} size=${model.size}`);
@@ -76,9 +75,8 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
           t += pick(rand, [0, 1, 50, 500, 2000] as const);
           continue;
         }
-        if (op === "once" || op === "coalesce") {
-          const coalesce = op === "coalesce";
-          const known = model.get(key);
+        const known = model.get(key);
+        if (op === "once") {
           const shouldRun = known === undefined;
           const shouldMismatch = known !== undefined && (known.form === "claim" || known.hash !== hash);
           const tag = `effect-${++effectCount}`;
@@ -88,7 +86,7 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
             releaseRun = resolve;
             failRun = reject;
           });
-          const p = (coalesce ? ledger.coalesce(key, hash, () => gate) : ledger.once(key, hash, () => gate)) as Promise<DedupResult<string>>;
+          const p = ledger.once(key, hash, () => gate) as Promise<DedupResult<string>>;
           void p.catch(() => {});
           if (shouldRun) {
             capEvict();
@@ -96,11 +94,11 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
             effects.set(tag, (effects.get(tag) ?? 0) + 1);
             // A duplicate issued while this run is still in flight must join it, never run again.
             const dupTag = `dup-${++effectCount}`;
-            const dupPromise = (coalesce ? ledger.coalesce(key, hash, async () => dupTag) : ledger.once(key, hash, async () => dupTag)) as Promise<DedupResult<string>>;
+            const dupPromise = ledger.once(key, hash, async () => dupTag) as Promise<DedupResult<string>>;
             const fail = rand() < 0.25;
             if (fail) failRun(new Error("boom"));
             else releaseRun(tag);
-            const first = await guard("once/coalesce first", p).then(
+            const first = await guard("once first", p).then(
               (r) => ({ ok: true as const, r }),
               (e: unknown) => ({ ok: false as const, e }),
             );
@@ -115,7 +113,7 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
             } else {
               expect(first, `${trace.join("\n")}\nfirst`).toEqual({ ok: true, r: { kind: "ran", value: tag } });
               expect(dup, `${trace.join("\n")}\nduplicate joins in-flight`).toEqual({ ok: true, r: { kind: "ran", value: tag } });
-              settle(key, tag, coalesce);
+              settle(key, tag);
             }
             expect(effects.get(dupTag) ?? 0, `${trace.join("\n")}\nduplicate effect never ran`).toBe(0);
           } else if (shouldMismatch) {
@@ -131,7 +129,7 @@ test("fuzz: DedupLedger honours once/coalesce/claim against an independent model
           }
         } else if (op === "claim") {
           const known = model.get(key);
-          const r = ledger.claim(key, hash);
+          const r = ledger.claimScoped(null, key, hash);
           if (known === undefined) {
             expect(r.verdict, `${trace.join("\n")}\nclaim fresh`).toBe("claimed");
             if (r.verdict === "claimed") { capEvict(); model.set(key, { form: "claim", hash, at: t, token: r.token }); }

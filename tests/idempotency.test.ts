@@ -159,16 +159,16 @@ test("a stale claim holder cannot free its successor's claim, and the cap never 
   // Stale release: holder 1's claim expires by TTL, holder 2 takes over, holder 1 exits last.
   let t = 0;
   const claims = new DedupLedger<string>(100, 8, () => t);
-  const claim1 = claims.claim("k", "h");
+  const claim1 = claims.claimScoped(null, "k", "h");
   expect(claim1.verdict).toBe("claimed");
   t = 200;
-  const second = claims.claim("k", "h");
+  const second = claims.claimScoped(null, "k", "h");
   expect(second.verdict).toBe("claimed");
   // Holder 1 exits last with its own token: the successor's same-payload claim must survive.
   claims.release("k", claim1.verdict === "claimed" ? claim1.token : undefined);
-  expect(claims.claim("k", "h").verdict).toBe("hit");
+  expect(claims.claimScoped(null, "k", "h").verdict).toBe("hit");
   claims.release("k", second.verdict === "claimed" ? second.token : undefined);
-  expect(claims.claim("k", "h").verdict).toBe("claimed");
+  expect(claims.claimScoped(null, "k", "h").verdict).toBe("claimed");
 
   // Cap of 1: filling the ledger with another key while a run is in flight must not evict it,
   // or a duplicate would run the side effect a second time under the same key.
@@ -197,27 +197,6 @@ test("a stale claim holder cannot free its successor's claim, and the cap never 
   expect(runs).toBe(2);
 });
 
-test("DedupLedger.coalesce joins only overlapping duplicates and runs again after the first settles", async () => {
-  let runs = 0;
-  const ledger = new DedupLedger<string>(60_000, 8, () => 0);
-  const run = async () => {
-    runs++;
-    await new Promise((r) => setTimeout(r, 5));
-    return `run-${runs}`;
-  };
-  const [a, b] = await Promise.all([ledger.coalesce("k", "h", run), ledger.coalesce("k", "h", run)]);
-  expect(a).toEqual({ kind: "ran", value: "run-1" });
-  expect(b).toEqual({ kind: "ran", value: "run-1" });
-  expect(await ledger.coalesce("k", "h", run)).toEqual({ kind: "ran", value: "run-2" });
-  expect(runs).toBe(2);
-  let release!: (v: string) => void;
-  const slow = new Promise<string>((r) => (release = r));
-  const pending = ledger.coalesce("slow", "h1", () => slow);
-  expect(await ledger.coalesce("slow", "h2", run)).toEqual({ kind: "mismatch" });
-  release("done");
-  expect(await pending).toEqual({ kind: "ran", value: "done" });
-});
-
 test("DedupLedger.guarded runs once per operation across keys: an unkeyed or other-keyed duplicate joins the in-flight run, a settled claim never blocks a later deliberate run", async () => {
   let runs = 0;
   let release!: (v: string) => void;
@@ -242,25 +221,25 @@ test("DedupLedger.guarded runs once per operation across keys: an unkeyed or oth
   expect(await ledger.guarded("client-b", "op", "h", run)).toEqual({ kind: "ran", value: "done" });
   expect(runs).toBe(1);
   // A settled op claim is spent: a later deliberate call under a fresh key runs again,
-  // and a terminal-style claim() takes over instead of reading a stale hit.
+  // and a terminal-style claimScoped takes over instead of reading a stale hit.
   expect(await ledger.guarded("client-d", "op", "h", async () => {
     runs++;
     return "again";
   })).toEqual({ kind: "ran", value: "again" });
   expect(runs).toBe(2);
-  expect(ledger.claim("op", "h").verdict).toBe("claimed");
+  expect(ledger.claimScoped(null, "op", "h").verdict).toBe("claimed");
 });
 
-test("DedupLedger claim holds until release or TTL, mismatches on a different payload", () => {
+test("DedupLedger claimScoped holds until release or TTL, mismatches on a different payload", () => {
   let t = 0;
   const ledger = new DedupLedger<string>(100, 8, () => t);
-  expect(ledger.claim("k", "h1").verdict).toBe("claimed");
-  expect(ledger.claim("k", "h1").verdict).toBe("hit");
-  expect(ledger.claim("k", "h2").verdict).toBe("mismatch");
+  expect(ledger.claimScoped(null, "k", "h1").verdict).toBe("claimed");
+  expect(ledger.claimScoped(null, "k", "h1").verdict).toBe("hit");
+  expect(ledger.claimScoped(null, "k", "h2").verdict).toBe("mismatch");
   ledger.release("k");
-  expect(ledger.claim("k", "h2").verdict).toBe("claimed");
+  expect(ledger.claimScoped(null, "k", "h2").verdict).toBe("claimed");
   t = 200;
-  expect(ledger.claim("k", "h2").verdict).toBe("claimed");
+  expect(ledger.claimScoped(null, "k", "h2").verdict).toBe("claimed");
 });
 
 test("a refreshed claim outlives its original TTL, and a stale holder cannot refresh a successor", () => {
@@ -270,22 +249,22 @@ test("a refreshed claim outlives its original TTL, and a stale holder cannot ref
   // second machine provisions or two installers race the same renames.
   let t = 0;
   const ledger = new DedupLedger<string>(100, 8, () => t);
-  const held = ledger.claim("k", "h");
+  const held = ledger.claimScoped(null, "k", "h");
   expect(held.verdict).toBe("claimed");
   const token = held.verdict === "claimed" ? held.token : undefined;
   t = 90;
   ledger.refresh("k", token);
   t = 150; // past the original TTL, inside the refreshed one: still held
-  expect(ledger.claim("k", "h").verdict).toBe("hit");
-  expect(ledger.claim("k", "other").verdict).toBe("mismatch");
+  expect(ledger.claimScoped(null, "k", "h").verdict).toBe("hit");
+  expect(ledger.claimScoped(null, "k", "other").verdict).toBe("mismatch");
   // An unrefreshed claim still expires (a vanished holder cannot block the key for good).
   t = 300;
-  expect(ledger.claim("k", "h").verdict).toBe("claimed");
+  expect(ledger.claimScoped(null, "k", "h").verdict).toBe("claimed");
   // The stale holder's late refresh (its exit path) must not extend the successor's claim:
   // the successor, refreshed by nobody, still expires on its own clock.
   ledger.refresh("k", token);
   t = 500;
-  expect(ledger.claim("k", "h").verdict).toBe("claimed");
+  expect(ledger.claimScoped(null, "k", "h").verdict).toBe("claimed");
   // Wiring: the launch claim refreshes at terminal exit (window from exit, not claim) and
   // the components claim heartbeats while its terminal runs.
   const server = readFileSync("src/server.ts", "utf8");

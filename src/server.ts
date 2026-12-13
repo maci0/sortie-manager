@@ -1806,7 +1806,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const argv = detachedArgv(spec.argv);
           const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
           const launchScopeKey = `launch:${hash}`;
-          // Claim the hash synchronously before the reserveLaunch await, so a concurrent HTTP provisioning submit cannot slip past hasInFlight during it (the HTTP peer claims the same hash the same way). Held until exit via provisionSlot below.
+          // Claim the hash synchronously before the reserveLaunch await, so a concurrent HTTP provisioning submit cannot slip past the in-flight job check during it (the HTTP peer claims the same hash the same way). Held until exit via provisionSlot below.
           const hashClaim = provisioning.claimHash(hash);
           if (!hashClaim) return finish(bad("launch already in progress", 409));
           let admission: Awaited<ReturnType<typeof reserveLaunch>>;
@@ -1837,7 +1837,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // exit (re-stamped in the exited path), so its lost-socket retry under that key is
           // refused too; the hash guard frees at exit, so a later deliberate relaunch runs again.
           const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
-          // Cross-transport guard: hashClaim (taken synchronously before reserveLaunch) already refused a concurrent HTTP job for this hash; re-checking hasInFlight needs no second claim.
+          // Cross-transport guard: hashClaim (taken synchronously before reserveLaunch) already refused a concurrent HTTP job for this hash; re-checking the in-flight job needs no second claim.
           const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
           if (c.verdict !== "claimed") {
             provisionSlot();

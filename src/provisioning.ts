@@ -132,19 +132,12 @@ export class Provisioning {
     return true;
   }
 
-  /** A job with this spec hash is still running (not settled): the cross-transport
-   * launch guard peeks it before an attached terminal starts a second machine for
-   * a launch HTTP provisioning is already running. Read-only: joining/replaying a
-   * terminal stream is impossible, so the caller refuses instead. */
-  hasInFlight(hash: string): boolean {
-    for (const job of this.jobs.values()) if (job.hash === hash && job.settled === undefined) return true;
-    return false;
-  }
-
   /** Claim `hash` in flight synchronously, before any await, so a concurrent duplicate on another transport cannot also pass its guard during the claimant's awaits. `release` is idempotent; a hash is claimable again once released. */
   claimHash(hash: string, joinable = false): (() => void) | null {
-    // An in-flight job is joinable via submit()'s replay, not a duplicate: handing back a no-op release for it lets the HTTP caller join instead of 409ing. Only a bare claim (a claimant still in reserveLaunch, no job yet) refuses. A terminal launch cannot join a job, so its caller passes joinable=false and an in-flight job refuses.
-    if (this.hasInFlight(hash)) return joinable ? () => {} : null;
+    // An in-flight job (same spec still running) is joinable via submit()'s replay, not a duplicate: handing back a no-op release for it lets the HTTP caller join instead of 409ing. Only a bare claim (a claimant still in reserveLaunch, no job yet) refuses. A terminal launch cannot join a job, so its caller passes joinable=false and an in-flight job refuses.
+    let inFlight = false;
+    for (const job of this.jobs.values()) if (job.hash === hash && job.settled === undefined) { inFlight = true; break; }
+    if (inFlight) return joinable ? () => {} : null;
     if (this.claims.has(hash)) return null;
     this.claims.add(hash);
     let released = false;

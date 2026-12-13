@@ -12,7 +12,7 @@ import { ridField } from "./requestctx.ts";
 export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 
 // A claim entry (`claim: true`) owns no result: `promise` stays absent until
-// `once`/`every` stores a real one, so awaiting a claim never yields a fabricated value.
+// `once` stores a real one, so awaiting a claim never yields a fabricated value.
 type Entry<T> = { hash: string; at: number; promise?: Promise<T>; claim?: boolean; settled?: boolean; token?: object; scopedClient?: boolean };
 
 export class DedupLedger<T> {
@@ -94,16 +94,59 @@ export class DedupLedger<T> {
 
   /** Runs `run` once per (key, hash); a concurrent or later duplicate within the window joins it. */
   async once(key: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
-    return this.every(key, hash, run, false);
-  }
-
-  /**
-   * Like `once`, but the entry is dropped as soon as the run settles: concurrent duplicates
-   * join the in-flight execution, while a later call runs again. For operations a caller may
-   * legitimately repeat (an update check, a re-install), where only the overlap is harmful.
-   */
-  async coalesce(key: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
-    return this.every(key, hash, run, true);
+    const t = this.now();
+    this.prune(t);
+    const hit = this.entries.get(key);
+    // An in-flight hit joins even past the retention TTL (`prune` keeps it until it settles);
+    // a settled hit past the TTL was pruned above, so only in-flight hits reach here expired.
+    if (hit) {
+      // A claim stands for an operation running outside this ledger (a spawned process):
+      // joining it would replay a placeholder, so a duplicate reports a conflict instead.
+      // Exception: an expired claim (past TTL, kept only because prune() spares unsettled
+      // claims) must not swallow a fresh run as a replay: reporting it would hand the
+      // duplicate the operation's outcome without the operation ever running.
+      if (hit.claim && !pastMs(t, hit.at, this.ttlMs)) return { kind: "mismatch" };
+      // Hash before deleting: an expired claim is taken over only by its own payload
+      // (the claim takeover rule). Deleting first would let a different-payload
+      // duplicate kill the holder's guard and install its own entry while the
+      // holder's operation still runs, admitting a second copy of the side effect.
+      if (hit.hash !== hash) return { kind: "mismatch" };
+      // An expired claim (only reachable past TTL, the branch above having let it
+      // through) holds no promise to join: take over the key and fall through to run.
+      if (hit.claim) this.entries.delete(key);
+      else return { kind: "ran", value: await defined(hit.promise) };
+    }
+    this.cap();
+    // Claim the key before running, so a duplicate arriving while `run` is still in its
+    // synchronous prefix (before its first await) joins this entry instead of re-running.
+    // The entry's promise is a deferred settled once `run` does: a duplicate joining during
+    // that prefix (only reachable if `run` synchronously re-enters the ledger) reads this
+    // promise, never a placeholder value.
+    const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();
+    // A run nobody joined must not surface as an unhandled rejection on this branch.
+    void entryPromise.catch(() => {});
+    const entry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise };
+    this.entries.set(key, entry);
+    let promise: Promise<T>;
+    try {
+      promise = run();
+    } catch (e) {
+      promise = Promise.reject(e);
+    }
+    entry.promise = promise;
+    void promise.then(settleEntry, failEntry);
+    // A rejected execution frees its key at once: the retry may run again.
+    const cleanup = () => {
+      entry.settled = true;
+      if (this.entries.get(key) === entry) this.entries.delete(key);
+    };
+    void promise.then(
+      () => {
+        entry.settled = true;
+      },
+      cleanup,
+    );
+    return { kind: "ran", value: await promise };
   }
 
   /**
@@ -197,89 +240,8 @@ export class DedupLedger<T> {
     return { kind: "ran", value: await promise };
   }
 
-  private async every(key: string, hash: string, run: () => Promise<T>, evictOnSettle: boolean): Promise<DedupResult<T>> {
-    const t = this.now();
-    this.prune(t);
-    const hit = this.entries.get(key);
-    // An in-flight hit joins even past the retention TTL (`prune` keeps it until it settles);
-    // a settled hit past the TTL was pruned above, so only in-flight hits reach here expired.
-    if (hit) {
-      // A claim stands for an operation running outside this ledger (a spawned process):
-      // joining it would replay a placeholder, so a duplicate reports a conflict instead.
-      // Exception: an expired claim (past TTL, kept only because prune() spares unsettled
-      // claims) must not swallow a fresh run as a replay: reporting it would hand the
-      // duplicate the operation's outcome without the operation ever running.
-      if (hit.claim && !pastMs(t, hit.at, this.ttlMs)) return { kind: "mismatch" };
-      // Hash before deleting: an expired claim is taken over only by its own payload
-      // (the claim() takeover rule). Deleting first would let a different-payload
-      // duplicate kill the holder's guard and install its own entry while the
-      // holder's operation still runs, admitting a second copy of the side effect.
-      if (hit.hash !== hash) return { kind: "mismatch" };
-      // An expired claim (only reachable past TTL, the branch above having let it
-      // through) holds no promise to join: take over the key and fall through to run.
-      if (hit.claim) this.entries.delete(key);
-      else return { kind: "ran", value: await defined(hit.promise) };
-    }
-    this.cap();
-    // Claim the key before running, so a duplicate arriving while `run` is still in its
-    // synchronous prefix (before its first await) joins this entry instead of re-running.
-    // The entry's promise is a deferred settled once `run` does: a duplicate joining during
-    // that prefix (only reachable if `run` synchronously re-enters the ledger) reads this
-    // promise, never a placeholder value.
-    const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();
-    // A run nobody joined must not surface as an unhandled rejection on this branch.
-    void entryPromise.catch(() => {});
-    const entry: Entry<T> = { hash, at: Math.min(t, this.now()), promise: entryPromise };
-    this.entries.set(key, entry);
-    let promise: Promise<T>;
-    try {
-      promise = run();
-    } catch (e) {
-      promise = Promise.reject(e);
-    }
-    entry.promise = promise;
-    void promise.then(settleEntry, failEntry);
-    // A rejected execution frees its key at once: the retry may run again. With evictOnSettle
-    // success frees it too, so only duplicates overlapping the run itself join it.
-    const cleanup = () => {
-      entry.settled = true;
-      if (this.entries.get(key) === entry) this.entries.delete(key);
-    };
-    if (evictOnSettle) {
-      void promise.then(cleanup, cleanup);
-    } else {
-      void promise.then(
-        () => {
-          entry.settled = true;
-        },
-        cleanup,
-      );
-    }
-    return { kind: "ran", value: await promise };
-  }
-
   /**
-   * Claims `key` for a caller that runs its operation outside this ledger (a spawned process):
-   * `claimed` for the first caller, `hit` while a claim stands, `mismatch` when the key was
-   * claimed for a different payload. The claim stands until `release` or the TTL sweep on a
-   * later call, whichever comes first, so a vanished holder cannot block the key for good.
-   */
-  claim(key: string, hash: string): { verdict: "claimed"; token: object } | { verdict: "hit" | "mismatch" } {
-    const t = this.now();
-    this.prune(t);
-    const hit = this.entries.get(key);
-    // A settled claim whose promise exists is a finished `guarded` run, not a holder:
-    // take over so a later deliberate terminal runs again. A placeholder claim (no
-    // promise) still stands, and a settled non-claim entry still reads as a hit.
-    if (hit && !(hit.claim && hit.settled && hit.promise)) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
-    this.cap();
-    const token = {};
-    this.entries.set(key, { hash, at: t, claim: true, token });
-    return { verdict: "claimed", token };
-  }
-
-  /**
-   * Like `claim`, but one logical operation named by `opKey` (hash-keyed) is guarded for
+   * One logical operation named by `opKey` (hash-keyed) is guarded for
    * every caller, keyed or not: the first caller claims both `opKey` and its own `clientKey`
    * (when it bears one) under one token, so a concurrent duplicate — unkeyed, or bearing a
    * different key — reports `hit` instead of registering under its own key and executing a
@@ -335,9 +297,9 @@ export class DedupLedger<T> {
   }
 
   /**
-   * Frees a claim taken with `claim`, only if it is still that claim: a holder whose claim
+   * Frees a claim taken with `claimScoped`, only if it is still that claim: a holder whose claim
    * expired (TTL) and was taken over, even by the same payload, must not free its successor's
-   * claim on exit, so identity is the token `claim` returned, never the hash alone. With no
+   * claim on exit, so identity is the token `claimScoped` returned, never the hash alone. With no
    * `token` argument the key is freed unconditionally (tests).
    */
   release(key: string, token?: object): void {
