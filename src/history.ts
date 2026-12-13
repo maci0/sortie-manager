@@ -82,6 +82,52 @@ export function historyConfig(file: string | undefined, watch: string | undefine
   return { file, watch: ids, routes: destinations };
 }
 
+/**
+ * Prove a history file (live DB or off-host snapshot) restorable WITHOUT
+ * opening it for write: quick_check, foreign_key_check, and the schema
+ * pin (PRAGMA user_version vs HISTORY_SCHEMA_VERSION, with the same
+ * pre-pin adoption window as privateDatabase -- version 0 carrying
+ * exactly the current tables counts restorable, since the next real
+ * open restamps it) must all pass, and the file must itself pass the
+ * privacy gate (regular, single-link, user-owned, 0600-masked), so a
+ * snapshot copied loose-mode, hardlinked, or elsewhere-owned fails
+ * here, at verify time, instead of at restore. Readonly SQLite open:
+ * nothing is created (no WAL sidecars), no tables are laid down, and a
+ * live file verified while the manager runs is never restamped or
+ * checkpointed under it. Throws naming the first failure; returns void.
+ * This is the recurring-restore-proof primitive behind --verify-history
+ * (docs/recovery.md): what the scheduled job checks is exactly what the
+ * restore open (privateDatabase) checks, minus the restamp/migrate
+ * writes a verify must never make.
+ */
+export function verifyHistoryFile(path: string): void {
+  if (!isAbsolute(path) || path.includes("\0")) throw new Error("history verify source must be an absolute path");
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.uid !== process.getuid?.() || (stat.mode & 0o077) !== 0) {
+      throw new Error("SORTIE_MANAGER_HISTORY needs a private, user-owned database file");
+    }
+    if (stat.size === 0) throw new Error("history verify source is empty");
+  } finally { closeSync(fd); }
+  const db = new Database(path, { readonly: true });
+  try {
+    const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
+      .map((r) => Object.values(r)[0])
+      .filter((v) => v !== "ok");
+    if (bad.length) throw new Error(`history verify failed integrity check: ${String(bad[0])}`);
+    const fk = db.query("PRAGMA foreign_key_check").get();
+    if (fk) throw new Error(`history verify failed foreign key check: ${String(Object.values(fk)[0])}`);
+    const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+    const prePin = version === 0
+      && db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all()
+        .map((row) => row.name).join(",") === PRE_PIN_TABLES.join(",");
+    if (version !== HISTORY_SCHEMA_VERSION && !prePin) {
+      throw new Error(`history verify schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}; restore a snapshot written by this build`);
+    }
+  } finally { db.close(); }
+}
+
 /** `ts` stamps the open-path adoption line (the server passes its wall clock, so a seeded run replays it byte-for-byte); omitted, `logLine` falls back to the real wall clock. */
 function privateDatabase(path: string, ts?: () => number): Database {
   const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
@@ -104,6 +150,13 @@ function privateDatabase(path: string, ts?: () => number): Database {
           .map((r) => Object.values(r)[0])
           .filter((v) => v !== "ok");
         if (bad.length) throw new Error(`SORTIE_MANAGER_HISTORY database failed integrity check: ${String(bad[0])}`);
+        // `quick_check` proves pages/indexes, not referential integrity: an
+        // orphan `history_workload` row (a partial restore, or a writer that
+        // ran with FKs off) passes it while mis-joining later. Refuse it at
+        // open here, and at `backup()` below — a snapshot is only
+        // restorable if this open would accept it.
+        const fk = db.query("PRAGMA foreign_key_check").get();
+        if (fk) throw new Error(`SORTIE_MANAGER_HISTORY database failed foreign key check: ${String(Object.values(fk)[0])}`);
         // Schema-version pin: a file from another build (or a future
         // incompatible schema) must not be silently adopted by the
         // `CREATE TABLE IF NOT EXISTS` below and read as this build's
@@ -312,6 +365,12 @@ export class MetricHistory {
           .map((r) => Object.values(r)[0])
           .filter((v) => v !== "ok");
         if (bad.length) throw new Error(`history backup failed integrity check: ${String(bad[0])}`);
+        // FK violations pass `quick_check` but refuse at `privateDatabase`
+        // open, so a snapshot carrying one is unrestorable by construction:
+        // fail the backup here instead (the catch below unlinks the
+        // partial destination, so no good-looking copy survives).
+        const fk = verify.query("PRAGMA foreign_key_check").get();
+        if (fk) throw new Error(`history backup failed foreign key check: ${String(Object.values(fk)[0])}`);
         // Same schema pin as the open path: a snapshot whose version does
         // not match this build could not be restored by it, so the backup
         // must fail here (and unlink its partial destination below)

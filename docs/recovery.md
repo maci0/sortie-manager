@@ -71,17 +71,32 @@ it loses the profiles used to launch new ones and the local history record.
    and is written `0600`. If you must copy files instead, stop the manager
    first so SQLite checkpoints and removes the `-wal`, then copy the `.db`
    alone; copy the whole private directory (`-shm` included) only as a
-   cold-stop fallback. Snapshots are verified (`quick_check` on the written
-   bytes), fsynced (file, plus a parent-directory fsync that is attempted and only warns — logged as `history backup directory fsync failed` — where it fails, so the snapshot is not claimed durable against directory-entry loss; `53e849d`, `src/history.ts` `backup`) before the backup returns,
+   cold-stop fallback. Snapshots are verified (`quick_check`, `foreign_key_check`, and the
+   schema pin on the written bytes — an orphan `history_workload` row
+   passes `quick_check` but refuses at restore open, so it fails the
+   backup here and unlinks the partial destination instead of landing as
+   a good-looking copy), fsynced (file, plus a parent-directory fsync that is attempted and only warns — logged as `history backup directory fsync failed` — where it fails, so the snapshot is not claimed durable against directory-entry loss; `53e849d`, `src/history.ts` `backup`) before the backup returns,
    and a failed snapshot unlinks its partial destination, so a torn copy
    cannot masquerade as a good one to an age/size check.
 3. **Presets:** from the Launch dialog, `Export presets` downloads
    `sortie-manager-presets.json` — the backup unit, the exact stored JSON.
    Keep it under different credentials than the live browser profile.
-4. **Alerts on missed backups:** none ships. A backup that silently stops is
-   indistinguishable from no backup; alert on the copy's age or size in your
-   scheduler, not on exit code alone. Verify by restoring (below) — a
-   backup never restored is a hypothesis, not a backup.
+4. **Verify the restore, on a schedule:** none ships automated. A backup
+   that silently stops is indistinguishable from no backup; alert on the
+   copy's age or size in your scheduler, not on exit code alone. And run
+   the offline restore proof against the newest off-host copy (or the
+   live DB): `bun src/server.ts --verify-history /path/to/snapshot.db`
+   exits 0 iff a restore open of this build would accept that file —
+   privacy gate (regular, single-link, user-owned, `0600`-masked),
+   `quick_check`, `foreign_key_check`, schema pin — and exits 1 naming
+   the first failure, without modifying the file (readonly SQLite open;
+   no config consulted, no sortie spawned, so it works with a broken
+   serving env). Schedule it after every copy and alert on a non-zero
+   exit: a snapshot that copied loose-mode, hardlinked, or with a torn
+   page then fails at verify time, not at the next disaster.
+   `verifyHistoryFile` (`src/history.ts`) is the same check library
+   callers use. A backup never restored — or never verified by this
+   proof — is a hypothesis, not a backup.
 
 ## Restore
 
@@ -104,9 +119,10 @@ it loses the profiles used to launch new ones and the local history record.
    directory, and restart. The snapshot must pass the same private,
    user-owned checks as a fresh file (`src/history.ts`); fix ownership/mode
    before restarting rather than loosening them. Opening verifies the file
-   (`quick_check`, `src/history.ts`), so a damaged snapshot fails at startup
-   naming the integrity check rather than serving silently corrupted
-   samples. The same open refuses a file whose SQLite schema version
+   (`quick_check` and `foreign_key_check`, `src/history.ts`), so a damaged
+   snapshot fails at startup naming the failed check rather than serving
+   silently corrupted samples; `--verify-history` (Backup step 4) runs
+   the identical gate read-only, ahead of the disaster. The same open refuses a file whose SQLite schema version
    (`PRAGMA user_version`, `HISTORY_SCHEMA_VERSION` in `src/history.ts`)
    does not match this build: a snapshot from another build (or a future
    incompatible schema) is never silently adopted, and a backup whose
@@ -176,10 +192,14 @@ delete and overwrite; a failed preservation copy refuses the save; a
 preservation copy of a loose-mode live script is pinned private) and
 `tests/history.test.ts` (`backup()` snapshot reopened and read, a failed
 backup leaves no partial destination, a corrupted snapshot fails to
-open, a wrong schema version refused at open),
+open, a wrong schema version refused at open, a foreign-key orphan
+refused at open, inside `backup()` (partial destination unlinked), and
+in read-only verify; verify leaves a passing file's bytes unchanged and
+creates nothing for a missing path),
 plus `tests/cli.test.ts` (the `--backup-history` offline snapshot reopened
 and read, refuse-overwrite exit 1, a missing source exits 1 writing
-nothing), and `tests/presets.test.ts` /
+nothing; `--verify-history` exit 0 on a snapshot with its env broken,
+exit 1 naming a loose-mode or orphaned file without touching it), and `tests/presets.test.ts` /
 `tests/ux.test.ts` (export/import round-trip, corrupt backup refused,
 deleted preset restored from the trash, a save overwrite and an import
 overwrite each trashing the prior form through the same gate and

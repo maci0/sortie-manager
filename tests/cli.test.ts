@@ -31,7 +31,7 @@ async function run(argv: string[], env: Record<string, string> = {}): Promise<Ru
 
 const bun = process.execPath;
 
-test("parseCliArgs: help/version and --backup-history are the only flags; anything else is a named usage error", () => {
+test("parseCliArgs: help/version, --backup-history and --verify-history are the only flags; anything else is a named usage error", () => {
   expect(parseCliArgs([])).toEqual({ kind: "run" });
   expect(parseCliArgs(["--help"])).toEqual({ kind: "help" });
   expect(parseCliArgs(["-h"])).toEqual({ kind: "help" });
@@ -49,6 +49,13 @@ test("parseCliArgs: help/version and --backup-history are the only flags; anythi
   expect(parseCliArgs(["--backup-history", "relative.db"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
   expect(parseCliArgs(["--backup-history", "/tmp/a.db\u0000x"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
   expect(parseCliArgs(["--backup-history", "/tmp/a.db", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history takes exactly one destination path" });
+  expect(parseCliArgs(["--verify-history", "/tmp/snapshot.db"])).toEqual({ kind: "verify-history", source: "/tmp/snapshot.db" });
+  expect(parseCliArgs(["--verify-history"])).toEqual({ kind: "usage", message: "sortie-manager: --verify-history requires an absolute source path" });
+  expect(parseCliArgs(["--verify-history", "relative.db"])).toEqual({ kind: "usage", message: "sortie-manager: --verify-history requires an absolute source path" });
+  expect(parseCliArgs(["--verify-history", "/tmp/a.db\u0000x"])).toEqual({ kind: "usage", message: "sortie-manager: --verify-history requires an absolute source path" });
+  expect(parseCliArgs(["--verify-history", "/tmp/a.db", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --verify-history takes exactly one source path" });
+  expect(parseCliArgs(["--verify-history=/tmp/snapshot.db"])).toEqual({ kind: "usage", message: "sortie-manager: --verify-history takes a separate source argument (not --verify-history=<source>)" });
+  expect(parseCliArgs(["--verify-histori"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --verify-histori (did you mean --verify-history?)" });
   // Trailing garbage after help/version is usage exit 2, never silent help/version exit 0.
   expect(parseCliArgs(["--help", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --help takes no other arguments" });
   expect(parseCliArgs(["--version", "extra"])).toEqual({ kind: "usage", message: "sortie-manager: --version takes no other arguments" });
@@ -615,6 +622,69 @@ test("server --backup-history writes a restorable snapshot without serving or sp
     const unset = await run([bun, serverTs, "--backup-history", join(dir, "other.db")], { ...process.env, SORTIE_MANAGER_HISTORY: "" });
     expect(unset.code).toBe(2);
     expect(unset.err).toContain("SORTIE_MANAGER_HISTORY is not set");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("server --verify-history proves a snapshot restorable read-only, and refuses unrestorable ones without touching them", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-verify-cli-"));
+  try {
+    const dbPath = join(dir, "metrics.db");
+    const dest = join(dir, "snapshot.db");
+    const cfg = historyConfig(dbPath, undefined, undefined);
+    if (!cfg) throw new Error("history config missing");
+    const store = new MetricHistory(cfg, () => {});
+    store.backup(dest);
+    store.close();
+    const before = readFileSync(dest);
+    // A broken env must not matter: verify runs before loadConfig and
+    // spawns no sortie, so even a bogus SORTIE_MANAGER_HISTORY cannot
+    // turn a passing proof into a config exit.
+    const ok = await run([bun, serverTs, "--verify-history", dest], {
+      ...process.env, SORTIE_MANAGER_HISTORY: join(dir, "nope.db"), SORTIE_MANAGER_SORTIE: join(dir, "no-such-sortie"),
+    });
+    expect(ok.code).toBe(0);
+    expect(ok.out).toBe("");
+    expect(ok.err).toContain("history verify ok");
+    // Read-only proof: main-file bytes untouched. SQLite may still mint
+    // empty WAL sidecars on a readonly open of a WAL-mode file (SQLite
+    // needs -shm to read a hot WAL); a zero-byte pair carrying no frames
+    // is not a write, and the restore open would checkpoint them anyway.
+    expect(readFileSync(dest).equals(before)).toBe(true);
+    if (existsSync(`${dest}-wal`)) expect(statSync(`${dest}-wal`).size).toBe(0);
+    // Missing source: exit 1 naming it, creating nothing (unlike a real
+    // open, which would initialize a fresh empty database there).
+    const missing = join(dir, "nope.db");
+    const miss = await run([bun, serverTs, "--verify-history", missing]);
+    expect(miss.code).toBe(1);
+    expect(miss.out).toBe("");
+    expect(miss.err).toContain("history verify failed");
+    expect(miss.err).toContain(missing);
+    expect(existsSync(missing)).toBe(false);
+    // Loose mode fails the privacy gate at verify time, not at restore.
+    const loose = join(dir, "loose.db");
+    const looseStore = new MetricHistory(cfg, () => {});
+    looseStore.backup(loose);
+    looseStore.close();
+    chmodSync(loose, 0o644);
+    const looseRun = await run([bun, serverTs, "--verify-history", loose]);
+    expect(looseRun.code).toBe(1);
+    expect(looseRun.err).toContain("private, user-owned");
+    chmodSync(loose, 0o600);
+    // A foreign-key orphan passes quick_check but is unrestorable: the
+    // proof must refuse it (exit 1) and leave the bytes alone.
+    const { Database } = await import("bun:sqlite");
+    const raw = new Database(loose);
+    raw.exec("PRAGMA foreign_keys = OFF");
+    raw.query("INSERT INTO history_workload VALUES ('20261211-122115', 1800000000000, 'orphan', 1, 1)").run();
+    raw.close();
+    const orphanBytes = readFileSync(loose);
+    const orphan = await run([bun, serverTs, "--verify-history", loose]);
+    expect(orphan.code).toBe(1);
+    expect(orphan.err).toContain("foreign key");
+    expect(readFileSync(loose).equals(orphanBytes)).toBe(true);
+    // And the open path refuses the same file (a snapshot this build
+    // would not open must never verify).
+    expect(() => new MetricHistory({ ...cfg, file: loose }, () => {})).toThrow("foreign key");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

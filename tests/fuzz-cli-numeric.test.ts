@@ -35,7 +35,7 @@ const ITERS = fuzzIters(600);
 
 // --- CLI model ---
 
-const KNOWN = ["--help", "--version", "--backup-history", "-h", "-V"] as const;
+const KNOWN = ["--help", "--version", "--backup-history", "--verify-history", "-h", "-V"] as const;
 
 function modelDistance(a: string, b: string): number {
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -70,6 +70,7 @@ function modelCli(args: string[]): CliParse {
   if ((arg === "-V" || arg === "--version") && args.length === 1) return { kind: "version" };
   if (arg === "-h" || arg === "--help" || arg === "-V" || arg === "--version") return { kind: "usage", message: `sortie-manager: ${arg} takes no other arguments` };
   if (arg.startsWith("--backup-history=")) return { kind: "usage", message: "sortie-manager: --backup-history takes a separate destination argument (not --backup-history=<dest>)" };
+  if (arg.startsWith("--verify-history=")) return { kind: "usage", message: "sortie-manager: --verify-history takes a separate source argument (not --verify-history=<source>)" };
   if (arg.startsWith("--help=") || arg.startsWith("--version=")) return { kind: "usage", message: `sortie-manager: ${arg.slice(0, arg.indexOf("="))} takes no value` };
   if (arg === "--backup-history") {
     const dest = args[1];
@@ -77,14 +78,20 @@ function modelCli(args: string[]): CliParse {
     if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --backup-history takes exactly one destination path" };
     return { kind: "backup-history", dest };
   }
+  if (arg === "--verify-history") {
+    const source = args[1];
+    if (source === undefined || !isAbsolute(source) || source.includes("\u0000")) return { kind: "usage", message: "sortie-manager: --verify-history requires an absolute source path" };
+    if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --verify-history takes exactly one source path" };
+    return { kind: "verify-history", source };
+  }
   if (arg === "") return { kind: "usage", message: "sortie-manager: unknown argument: (empty)" };
   const hint = modelSuggested(arg);
   return { kind: "usage", message: hint ? `sortie-manager: unknown argument: ${arg} (did you mean ${hint}?)` : `sortie-manager: unknown argument: ${arg}` };
 }
 
 const FLAG_POOL = [
-  "--help", "--version", "--backup-history", "-h", "-V", "-v", "--hlep", "--verson", "--HELP",
-  "--backup-histori", "--backup-history=", "--backup-history=/tmp/x", "--help=foo", "--help=",
+  "--help", "--version", "--backup-history", "--verify-history", "-h", "-V", "-v", "--hlep", "--verson", "--HELP",
+  "--backup-histori", "--backup-history=", "--backup-history=/tmp/x", "--verify-histori", "--verify-history=", "--verify-history=/tmp/x", "--help=foo", "--help=",
   "--version=", "--version=x", "--he", "--h", "--", "-", "", "serve", "--port=9999", "--bogus",
   "--BACKUP-HISTORY", "--backup-historyx", "---help", "--helpp", "-H", "-x", "--help ", " --help",
   "--versio", "--backup", "-hv", "help", "x".repeat(50), "é--help", "--héllo",
@@ -100,7 +107,7 @@ function fuzzArgs(rand: () => number): string[] {
   if (roll < 0.12) return [];
   const first = pick(rand, FLAG_POOL);
   const args: string[] = [first];
-  if (first === "--backup-history") {
+  if (first === "--backup-history" || first === "--verify-history") {
     const dest = pick(rand, DEST_POOL);
     if (dest !== undefined) args.push(dest);
   } else if (rand() < 0.4) {
@@ -134,6 +141,12 @@ test("fuzz: parseCliArgs and suggestedFlag match the independent model on genera
     kinds.add(got.kind);
     const firstArg = args[0];
     if (firstArg !== undefined) expect(suggestedFlag(firstArg), `${where} suggestion`).toBe(modelSuggested(firstArg));
+    // A verify-history verdict carries its source verbatim, and only
+    // ever names an absolute, NUL-free path (model and parser agree).
+    if (got.kind === "verify-history") {
+      expect(isAbsolute(got.source)).toBe(true);
+      expect(got.source.includes("\u0000")).toBe(false);
+    }
     // A backup-history verdict carries its destination verbatim, and only
     // as the single absolute, NUL-free second argument.
     if (got.kind === "backup-history") {
@@ -155,7 +168,7 @@ test("fuzz: parseCliArgs and suggestedFlag match the independent model on genera
   }
   // Guard against a generator collapse that never reaches the real modes.
   expect(longChecked, "long argv exercised").toBeGreaterThan(0);
-  for (const k of ["run", "help", "version", "backup-history", "usage"]) expect(kinds.has(k), `kind ${k} exercised`).toBe(true);
+  for (const k of ["run", "help", "version", "backup-history", "verify-history", "usage"]) expect(kinds.has(k), `kind ${k} exercised`).toBe(true);
 });
 
 // --- Numeric splice / watchdog / count model ---

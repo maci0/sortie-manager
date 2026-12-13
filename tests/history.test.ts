@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HISTORY_SCHEMA_VERSION, historyConfig, MetricHistory, parseHistoryQuery, type HistoryResult } from "../src/history.ts";
+import { HISTORY_SCHEMA_VERSION, historyConfig, MetricHistory, parseHistoryQuery, verifyHistoryFile, type HistoryResult } from "../src/history.ts";
 import { loadConfig } from "../src/config.ts";
 import { splitFrames } from "../src/frames.ts";
 import { parseSample, toMetrics, type Metrics } from "../src/stats.ts";
@@ -184,6 +184,59 @@ test("history backup() leaves no partial destination on failure, and a corrupted
     writeFileSync(copy, bytes, { mode: 0o600 });
     expect(() => new MetricHistory({ ...cfg, file: copy }, () => {})).toThrow(/integrity check|malformed/);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("history verification: foreign-key orphans refuse at open, backup, and verify — and verify never opens for write", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-fk-"));
+  const file = join(dir, "metrics.db");
+  const cfg = defined(historyConfig(file, undefined, undefined));
+  try {
+    const store = new MetricHistory(cfg, () => {});
+    store.sample(a, t, metrics());
+    // An orphan workload row (FKs off, as a partial restore or a stray
+    // writer would leave) passes quick_check but must refuse everywhere:
+    // at open, inside backup()'s snapshot verification (unlinking the
+    // partial destination), and in the read-only verify path. Insert it
+    // through a second connection while the healthy store stays open:
+    // backup() serializes the live DB, orphan included, so its verify
+    // leg — not the open leg — is what must refuse, and the partial
+    // destination must be gone afterwards.
+    const { Database: Sqlite } = require("bun:sqlite") as typeof import("bun:sqlite");
+    const raw = new Sqlite(file);
+    raw.exec("PRAGMA foreign_keys = OFF; PRAGMA busy_timeout = 5000");
+    raw.query("INSERT INTO history_workload VALUES ('20261211-122115', 1800000999999, 'orphan', 1, 1)").run();
+    raw.close();
+    const orphanDest = join(dir, "orphan-snap.db");
+    expect(() => store.backup(orphanDest)).toThrow(/foreign key/);
+    expect(existsSync(orphanDest)).toBe(false);
+    store.close();
+    expect(() => new MetricHistory(cfg, () => {})).toThrow(/foreign key/);
+    expect(() => verifyHistoryFile(file)).toThrow(/foreign key/);
+    const good = join(dir, "good.db");
+    const healthy = new MetricHistory({ ...cfg, file: good }, () => {});
+    healthy.sample(a, t, metrics());
+    const snap = join(dir, "snap.db");
+    healthy.backup(snap);
+    healthy.close();
+    expect(() => verifyHistoryFile(snap)).not.toThrow();
+    // Wrong schema pin still refuses in verify mode, naming the versions.
+    const wrong = join(dir, "wrong.db");
+    const w = new MetricHistory({ ...cfg, file: wrong }, () => {});
+    w.close();
+    const wdb = new Sqlite(wrong);
+    wdb.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION + 1}`);
+    wdb.close();
+    expect(() => verifyHistoryFile(wrong)).toThrow(/schema version/);
+    // Verify is read-only in effect: a passing file's bytes are unchanged
+    // and a missing path is refused without being created.
+    const before = readFileSync(snap);
+    verifyHistoryFile(snap);
+    expect(readFileSync(snap).equals(before)).toBe(true);
+    const absent = join(dir, "absent.db");
+    expect(() => verifyHistoryFile(absent)).toThrow();
+    expect(existsSync(absent)).toBe(false);
+    expect(() => verifyHistoryFile("relative.db")).toThrow(/absolute/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("history schema pin: a wrong-version file refuses to open, and a fresh file adopts the pin", () => {

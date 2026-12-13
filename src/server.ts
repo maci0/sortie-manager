@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { CLI_HELP, installGlobalErrorCapture, packageVersion, parseCliArgs, readyFields } from "./cli.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
-import { MetricHistory, parseHistoryQuery } from "./history.ts";
+import { MetricHistory, parseHistoryQuery, verifyHistoryFile } from "./history.ts";
 import { readArtifacts } from "./artifacts.ts";
 import { nomad, nomadLog } from "./nomad.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -2533,6 +2533,23 @@ async function main() {
     cliWrite(2, `${cli.message}\n`);
     cliWrite(2, CLI_HELP(packageVersion()));
     process.exit(2);
+  }
+  // Offline restore proof (docs/recovery.md): before loadConfig, like
+  // help/version — a broken serving env (unknown key, bogus history
+  // path) must not be able to make the proof itself fail, and sortie is
+  // never spawned. Read-only: `verifyHistoryFile` opens the source
+  // readonly, creates nothing, writes nothing. Exit 0 iff a real
+  // restore open would accept the file; exit 1 naming the first failure
+  // (privacy gate, integrity, foreign keys, schema pin, missing/empty).
+  if (cli.kind === "verify-history") {
+    try {
+      verifyHistoryFile(cli.source);
+    } catch (e) {
+      logLine("error", "history verify failed", { source: cli.source, ...errFields(e) });
+      process.exit(1);
+    }
+    logLine("info", "history verify ok", { source: cli.source });
+    return;
   }
   let cfg: Config;
   try {

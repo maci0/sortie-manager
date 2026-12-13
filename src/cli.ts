@@ -20,8 +20,8 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
 
 /**
  * CLI surface of the one executable entry point (`bun src/server.ts` / `bun start`):
- * no subcommands, one flag beyond `--help`/`--version` (`--backup-history
- * <dest>`, below); every setting is a
+ * no subcommands, two flags beyond `--help`/`--version` (`--backup-history
+ * <dest>` and `--verify-history <source>`, below); every setting is a
  * `SORTIE_MANAGER_*` environment variable (see `loadConfig`, `config.example`).
  *
  * Exit codes (declared map): 0 success (help, version, graceful SIGINT/SIGTERM
@@ -33,7 +33,7 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
  * that bears the token; stdout stays clean of it). `--help` and `--version` read no configuration and spawn
  * no `sortie`: they work with a broken env and no sortie installed.
  *
- * Effects: read-only for `--help`/`--version`; `--backup-history` writes one
+ * Effects: read-only for `--help`/`--version`/`--verify-history`; `--backup-history` writes one
  * snapshot file and exits; serving is long-running and
  * idempotent to start (a second start refuses the taken port, exit 1).
  * `package.json` is the version source; it is read at runtime so `--version`
@@ -67,7 +67,7 @@ export const CLI_HELP = (version: string): string =>
     "       bun start [OPTIONS]        (same entry point, via package.json)",
     "",
     "The server binds 127.0.0.1 only. It takes no positional arguments; its sole",
-    "subcommand-like mode is --backup-history below. Configuration is by environment variable only (no --config flag;",
+    "subcommand-like modes are --backup-history/--verify-history below. Configuration is by environment variable only (no --config flag;",
     "Bun auto-loads .env files from the working directory, real environment wins).",
     "",
     "Options:",
@@ -78,6 +78,11 @@ export const CLI_HELP = (version: string): string =>
     "                   database to <dest> (must not exist, mode 0600) and exit",
     "                   0 without serving or spawning sortie; needs",
     "                   SORTIE_MANAGER_HISTORY. See docs/recovery.md.",
+    "  --verify-history <source>",
+    "                   Read-only restore proof: exit 0 iff the history file",
+    "                   at <source> would open on restore (integrity, foreign",
+    "                   keys, schema pin, privacy gate); exit 1 naming the first",
+    "                   failure, without modifying it. No config consulted.",
     "",
     "Environment (SORTIE_MANAGER_*; unknown names abort startup, exit 2):",
     "  SORTIE_MANAGER_PORT            Port on 127.0.0.1 (default 7777, range 1..65535)",
@@ -112,6 +117,7 @@ export type CliParse =
   | { kind: "help" }
   | { kind: "version" }
   | { kind: "backup-history"; dest: string }
+  | { kind: "verify-history"; source: string }
   | { kind: "usage"; message: string };
 
 /**
@@ -121,7 +127,7 @@ export type CliParse =
  * in the usage line instead of leaving a bare "unknown argument".
  */
 export function suggestedFlag(arg: string): string | null {
-  const known = ["--help", "--version", "--backup-history", "-h", "-V"];
+  const known = ["--help", "--version", "--backup-history", "--verify-history", "-h", "-V"];
   const fold = (s: string): string => s.toLowerCase();
   if (fold(arg) === "-v") return "-V";
   // Edit distance over code points, not UTF-16 units: an astral typo (`--hep\u{1F600}`,
@@ -166,6 +172,7 @@ export function parseCliArgs(args: string[]): CliParse {
   // `--backup-history=<dest>` is one known flag in the wrong form, and
   // `--help=`/`--version=` are known boolean flags handed a value.
   if (arg.startsWith("--backup-history=")) return { kind: "usage", message: "sortie-manager: --backup-history takes a separate destination argument (not --backup-history=<dest>)" };
+  if (arg.startsWith("--verify-history=")) return { kind: "usage", message: "sortie-manager: --verify-history takes a separate source argument (not --verify-history=<source>)" };
   if (arg.startsWith("--help=") || arg.startsWith("--version=")) return { kind: "usage", message: `sortie-manager: ${arg.slice(0, arg.indexOf("="))} takes no value` };
   if (arg === "--backup-history") {
     // Offline operator snapshot of the configured history database (see
@@ -176,6 +183,19 @@ export function parseCliArgs(args: string[]): CliParse {
     if (dest === undefined || !isAbsolute(dest) || dest.includes("\u0000")) return { kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" };
     if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --backup-history takes exactly one destination path" };
     return { kind: "backup-history", dest };
+  }
+  if (arg === "--verify-history") {
+    // Offline restore proof (docs/recovery.md): read-only check that a
+    // snapshot (or the live DB) is exactly as restorable as the open
+    // path would demand, without touching it. The scheduled job runs
+    // this against the newest off-host copy so a copy that landed
+    // unopenable alerts there, not at the next disaster. Exactly one
+    // absolute source, nothing after it; no config is consulted, so the
+    // proof runs even when the serving env is broken.
+    const source = args[1];
+    if (source === undefined || !isAbsolute(source) || source.includes("\u0000")) return { kind: "usage", message: "sortie-manager: --verify-history requires an absolute source path" };
+    if (args.length !== 2) return { kind: "usage", message: "sortie-manager: --verify-history takes exactly one source path" };
+    return { kind: "verify-history", source };
   }
   // `--` alone is not a separator here: the server takes no positional
   // arguments, so it is an unknown argument like any other, never a
