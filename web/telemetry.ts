@@ -29,9 +29,9 @@ export function gpuReadout(m: TelemetrySample): string {
   // Non-finite readings are missing, never literal "NaN%"/"Infinity °C" text: the
   // JSON wire can only carry finite numbers, but a nullish-only check let a
   // computed NaN (for example, an overflowing upstream average) through verbatim.
-  const busy = m.gpuPct == null || !Number.isFinite(m.gpuPct) ? "n/a" : `${m.gpuPct.toFixed(0)}% busy`;
-  const memory = m.gpuMemoryUsedMiB == null || m.gpuMemoryTotalMiB == null || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${m.gpuMemoryUsedMiB}/${m.gpuMemoryTotalMiB} MiB`;
-  const heat = m.gpuTemperatureC == null || !Number.isFinite(m.gpuTemperatureC) ? "n/a" : `${m.gpuTemperatureC} °C`;
+  const busy = m.gpuPct === null || m.gpuPct === undefined || !Number.isFinite(m.gpuPct) ? "n/a" : `${m.gpuPct.toFixed(0)}% busy`;
+  const memory = m.gpuMemoryUsedMiB === null || m.gpuMemoryUsedMiB === undefined || m.gpuMemoryTotalMiB === null || m.gpuMemoryTotalMiB === undefined || !Number.isFinite(m.gpuMemoryUsedMiB) || !Number.isFinite(m.gpuMemoryTotalMiB) ? "n/a" : `${m.gpuMemoryUsedMiB}/${m.gpuMemoryTotalMiB} MiB`;
+  const heat = m.gpuTemperatureC === null || m.gpuTemperatureC === undefined || !Number.isFinite(m.gpuTemperatureC) ? "n/a" : `${m.gpuTemperatureC} °C`;
   return `${busy} · VRAM ${memory} · ${heat}`;
 }
 
@@ -85,7 +85,7 @@ export class TelemetryHistory {
     // `networkActivity()` already skip/guard these, but `charts()` hands the raw
     // values to the renderers, which would have to guess. Null here keeps the
     // invariant at the store, like `mem`/`vram` below.
-    const finite = (v: number | null | undefined): number | null => (v != null && Number.isFinite(v) ? v : null);
+    const finite = (v: number | null | undefined): number | null => (v !== null && v !== undefined && Number.isFinite(v) ? v : null);
     const point = { at: m.uptimeS, values: {
       cpu: finite(m.cpuPct), iowait: finite(m.iowaitPct), mem, rx: finite(m.netRxBps), tx: finite(m.netTxBps),
       rd: finite(m.diskReadBps), wr: finite(m.diskWriteBps), gpu: finite(m.gpuPct),

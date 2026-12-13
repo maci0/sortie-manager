@@ -31,9 +31,9 @@
         "noUnreachable": "error",
         "noUnsafeFinally": "error",
         "noUnsafeOptionalChaining": "error",
-        "noUnusedFunctionParameters": "warn",
-        "noUnusedImports": "warn",
-        "noUnusedVariables": "warn",
+        "noUnusedFunctionParameters": "error",
+        "noUnusedImports": "error",
+        "noUnusedVariables": "error",
         "useIsNan": "error",
         "useValidTypeof": "error",
         "noEmptyCharacterClassInRegex": "error",
@@ -291,7 +291,8 @@
         "useAdjacentOverloadSignatures": "warn",
         "useBiomeIgnoreFolder": "warn",
         "noArrayIndexKey": "warn",
-        "noDuplicateFontNames": "warn"
+        "noDuplicateFontNames": "warn",
+        "noEqualsToNull": "error"
       },
       "nursery": {
         "noAccidentalBitwiseOperators": "warn",
@@ -412,7 +413,11 @@
         "noUselessReExportAll": "error",
         "useBlockStatementOverIife": "error",
         "useNamedLayer": "error",
-        "useWhileLoopCondition": "error"
+        "useWhileLoopCondition": "error",
+        "noMeaninglessVoidOperator": "error",
+        "noUselessTypeConversion": "error",
+        "noZeroFractions": "error",
+        "useSetHas": "error"
       },
       "a11y": {
         "noNoninteractiveElementInteractions": "warn",

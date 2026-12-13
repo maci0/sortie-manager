@@ -343,7 +343,7 @@ test("fuzz: diffFleet names only real changes, NFC-folded ids count once, no eve
       expect(typeof needsAttention(e), `${where} attention flag`).toBe("boolean");
     }
     // describe/needsAttention only ever read the event's own fields.
-    void describe;
+
   }
 });
 

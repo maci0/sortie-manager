@@ -122,7 +122,7 @@ function meter(label: string, fraction: number, color: string): HTMLElement {
 
 function metric(key: Metric, value: number | null | undefined): HTMLElement | string {
   // An overflowing fleet average (sums near 1e308) is missing, never "Infinity%".
-  if (value == null || !Number.isFinite(value)) return "n/a";
+  if (value === null || value === undefined || !Number.isFinite(value)) return "n/a";
   if (key === "temperature") return `${value.toFixed(1)} °C`;
   if (["read", "write", "receive", "send"].includes(key)) return formatRate(value);
   return meter(`${value.toFixed(0)}%`, value / 100, key === "gpu" || key === "cpu" ? "var(--cyan)" : "var(--route)");
@@ -131,8 +131,8 @@ function metric(key: Metric, value: number | null | undefined): HTMLElement | st
 export function compareReading(a: number | null | undefined, b: number | null | undefined, ascending: boolean): number {
   // A non-finite reading is a missing reading (`metric` renders it "n/a"): last in
   // both directions, like null. `a - b` on NaN would poison the comparator.
-  const am = a == null || !Number.isFinite(a);
-  const bm = b == null || !Number.isFinite(b);
+  const am = a === null || a === undefined || !Number.isFinite(a);
+  const bm = b === null || b === undefined || !Number.isFinite(b);
   if (am || bm) return Number(am) - Number(bm);
   return ascending ? a - b : b - a;
 }
@@ -141,9 +141,9 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
   const rates = ["read", "write", "receive", "send"].includes(key);
   // A non-finite scan average names no peak (it would make every height NaN);
   // it labels n/a below like a missing scan.
-  const finite = values.map(v => v !== null && v !== undefined && Number.isFinite(v) ? v : null);
+  const finite = values.map(v => v !== null && Number.isFinite(v) ? v : null);
   const peak = Math.max(rates || key === "temperature" ? 1 : 100, ...finite.map(v => v ?? 0));
-  const labels = finite.map(v => v == null ? "n/a" : rates ? formatRate(v) : v.toFixed(1) + (key === "temperature" ? " °C" : "%"));
+  const labels = finite.map(v => v === null ? "n/a" : rates ? formatRate(v) : v.toFixed(1) + (key === "temperature" ? " °C" : "%"));
   const description = `${metrics[key]} averages by scan, oldest first: ${labels.join(", ")}`;
   const chart = svg("svg", { viewBox: "0 0 120 28", width: 120, height: 28, role: "img", "aria-label": description });
   const title = svg("title", {});
@@ -157,7 +157,7 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
   }
   const step = Math.min(12, 120 / values.length);
   finite.forEach((value, index) => {
-    if (value == null) return;
+    if (value === null) return;
     // Ratio first: `26 * value` overflows to Infinity for a finite rate past ~7e306 (the peak
     // itself), which drew an infinite rect instead of a full-height one.
     const height = Math.max(1, 26 * (value / peak));
@@ -180,7 +180,7 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
       if (run.truncated) line("Recent reviews only");
       line(`${run.inFlight} active · ${run.reviews} completed`);
       line(`${run.ok} passed · ${run.failed} failed · ${run.timeouts} timed out`);
-      line(`${(run.live ?? run.tokPerS).toFixed(1)} tok/s${run.live == null ? " (10 min)" : ""}`);
+      line(`${(run.live ?? run.tokPerS).toFixed(1)} tok/s${run.live === null || run.live === undefined ? " (10 min)" : ""}`);
     } else line("Review data n/a");
   } else if (daemon) {
     line(daemon.agents ? `${daemon.agents.running} running / ${daemon.agents.total} agents` : "Agents n/a");
@@ -549,7 +549,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       focus.metrics.forEach((k, n) => {
         const value = sample?.[k];
         defined(cells[n]).replaceChildren(metric(k, value));
-        if (value != null) {
+        if (value !== null && value !== undefined) {
           const total = defined(sums[n]);
           total.count++;
           total.mean = meanStep(total.mean, total.count, value);

@@ -137,7 +137,7 @@ function licenseFor(name: string): string {
     ? "@biomejs/biome"
     : name.startsWith("@typescript/typescript-")
       ? "typescript"
-      : aliased.includes(name)
+      : new Set(aliased).has(name)
         ? "@types/stats.js"
         : name;
   let j: { license?: unknown };

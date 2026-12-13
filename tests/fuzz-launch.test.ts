@@ -114,7 +114,7 @@ test("fuzz: launchArgv accepts only specs whose argv keeps every value in one el
       expect(cwd, `iter ${i} cwd`).toBe((spec as Record<string, unknown>).dir as string);
       assertArgv(spec as Record<string, unknown>, argv, schema, `iter ${i} (${schema.launch})`);
     } catch (e) {
-      expect(e, `iter ${i} error type: ${String(JSON.stringify(spec)).slice(0, 200)}`).toBeInstanceOf(LaunchError);
+      expect(e, `iter ${i} error type: ${JSON.stringify(spec).slice(0, 200)}`).toBeInstanceOf(LaunchError);
     }
   }
   // Guard against a generator collapse that only ever produces refusals.

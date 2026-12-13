@@ -166,7 +166,7 @@ function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNo
   // `flow` carries the CPU-accumulated pulse phase (cycles), wrapped in JS so its float32 step stays bounded for long sessions.
   const phase = fract(uv().x.mul(PULSES_PER_LINK).sub(flow));
   // smoothstep needs low < high (WGSL and GLSL leave low >= high undefined): 1 minus the ramp reads the same way round.
-  const pulse = smoothstep(0.62, 0.92, phase).mul(float(1).sub(smoothstep(0.94, 1.0, phase))); // short head, sharp tail
+  const pulse = smoothstep(0.62, 0.92, phase).mul(float(1).sub(smoothstep(0.94, 1, phase))); // short head, sharp tail
   m.opacityNode = line.mul(float(base).add(pulse.mul(1.4)));
   return m;
 }
@@ -592,7 +592,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
         // Divisor expressions stay verbatim; only the per-series constants are hoisted.
         for (let j = 0; j < n; j++) {
           const v = s.values[j];
-          if (v == null || !Number.isFinite(v)) {
+          if (v === null || v === undefined || !Number.isFinite(v)) {
             flush(); // a gap stays a gap; a non-finite sample would poison the ribbon vertices
             continue;
           }

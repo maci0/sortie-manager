@@ -205,7 +205,7 @@ export class PotatoScope implements ScopeView {
         // fresh stream with nulls, so judging by the whole array length lost the first plate.
         for (let j = 0; j < n; j++) {
           const v = s.values[j];
-          if (v == null || !Number.isFinite(v)) continue;
+          if (v === null || v === undefined || !Number.isFinite(v)) continue;
           const prev = j > 0 ? s.values[j - 1] : null;
           const next = j + 1 < n ? s.values[j + 1] : null;
           if ((prev === null || prev === undefined || !Number.isFinite(prev)) && (next === null || next === undefined || !Number.isFinite(next))) {
@@ -226,7 +226,7 @@ export class PotatoScope implements ScopeView {
         // x/y expressions stay verbatim; only the frame-constant chart.max load is hoisted.
         for (let j = 0; j < n; j++) {
           const v = s.values[j];
-          if (v == null || !Number.isFinite(v)) {
+          if (v === null || v === undefined || !Number.isFinite(v)) {
             pen = false; // a gap stays a gap; a non-finite sample would put the pen at NaN and vanish the rest of the stroke
             continue;
           }

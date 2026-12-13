@@ -304,7 +304,6 @@ test("fuzz: artifact preview/download round-trips base64 and fails closed on jun
 
 // nomad catalog
 
-const UUID_RE = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const JOB_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 function catalogOk(doc: unknown): boolean {
@@ -428,7 +427,6 @@ test("fuzz: Nomad catalog accepts only documented shapes and never trusts fuzz c
 				// yields the same catalog (no torn/partial trust), and a rewrite of a
 				// refused shape stays refused (checked next iterations via model).
 				expect(readNomad(catalog), `${where} reread stable`).toEqual(cfg);
-				void UUID_RE;
 			} else {
 				expect(threw, `${where} refused threw`).toBe(true);
 				// Refusal must be justified: either the model refuses, the text is not
