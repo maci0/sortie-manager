@@ -192,3 +192,27 @@ test("nomad per-read timeout, paseo tunnel probe log, and components bound name 
   expect(server).toContain("const COMPONENTS_TIMEOUT_MS = 10 * 60_000");
   expect(server).toContain('"components", false, undefined, COMPONENTS_TIMEOUT_MS');
 });
+
+// A tmp-handle finally close used to replace a failed profile write/sync
+// with the close error (ENOSPC read as EBADF), a db.close() in history's
+// open catch could mask the schema/integrity cause, a bare void dialog
+// open and a swallowed dock-warm/desktop-open rejection left no trace, and a
+// GPU partial dispose both swallowed its failure and stranded the canvas
+// (makeRenderer's dispose never removed it). Each cleanup failure now names
+// itself beside the primary cause; the canvas removal rides finally.
+test("cleanup failures on error paths name themselves beside the primary cause", () => {
+  const profiles = readFileSync("src/profiles.ts", "utf8");
+  expect(profiles).toContain("profile tmp handle close failed after save failure");
+  const history = readFileSync("src/history.ts", "utf8");
+  expect(history).not.toContain("catch (error) { db.close(); throw error; }");
+  expect(history).toContain("history database close failed after open failure");
+  expect(readFileSync("web/dom.ts", "utf8")).toContain("cannot open dialog");
+  const app = readFileSync("web/app.ts", "utf8");
+  expect(app).toContain("terminal chunk warm failed, will retry on next intent");
+  expect(app).toContain("desktop open failed");
+  expect(app).toContain("desktop dock import failed");
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).not.toContain("await partial.dispose?.().catch(() => {});");
+  expect(gpu).toContain("GPU topology partial dispose failed");
+  expect(gpu).toContain("GPU scope partial dispose failed");
+});

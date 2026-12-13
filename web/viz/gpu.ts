@@ -127,8 +127,15 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   // canvases, the dead one still presenting its clear colour over potato's strokes.
   const dispose = async () => {
     disposed = true;
-    await r.dispose();
-    r.domElement.remove();
+    // Remove the canvas even if renderer teardown rejects: the view-level
+    // disposers do `domElement.remove()` after this await, but the partial
+    // (half-built) path reaches only this fn, so a reject here stranded the
+    // canvas in the host on every failed mount retry.
+    try {
+      await r.dispose();
+    } finally {
+      r.domElement.remove();
+    }
   };
   // Hand the live half-built renderer to the caller the moment it exists: a
   // throw anywhere after `r.init()` (label layer, geometry, observer) used to
@@ -170,7 +177,11 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   } catch (e) {
     // A construction throw after the renderer exists must not strand it:
     // the caller never receives the view, so no `dispose()` can ever run.
-    await partial.dispose?.().catch(() => {});
+    // A dispose failure is secondary: name it beside the build cause instead
+    // of swallowing it into a bare rethrow of the build error.
+    await partial.dispose?.().catch((disposeErr: unknown) => {
+      console.warn("sortie-manager: GPU topology partial dispose failed", disposeErr, "after build failure", e);
+    });
     throw e;
   }
 }
@@ -476,7 +487,10 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
   } catch (e) {
     // Same strand as the topology factory: dispose the half-built renderer
     // (and, for scope, its canvas) rather than leaking a context per retry.
-    await partial.dispose?.().catch(() => {});
+    // A dispose failure is secondary: name it beside the build cause.
+    await partial.dispose?.().catch((disposeErr: unknown) => {
+      console.warn("sortie-manager: GPU scope partial dispose failed", disposeErr, "after build failure", e);
+    });
     throw e;
   }
 }

@@ -47,10 +47,15 @@ export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => 
 /** Guarded showModal: captures the opener before opening, restores it on close (WCAG 2.4.3). */
 export function showDialogRestoringFocus(dialog: HTMLDialogElement, openerArg?: HTMLElement | null): void {
   if (dialog.open) return;
+  // A showModal throw (already open in another top layer, invalid state) must
+  // name itself: bare `void` made it an unhandled rejection with no trace of
+  // which dialog never opened.
   void withRestoredFocus(dialog, () => {
     dialog.showModal();
     focusDialogFirstControl(dialog);
-  }, openerArg);
+  }, openerArg).catch((e: unknown) => {
+    console.warn("sortie-manager: cannot open dialog", e);
+  });
 }
 
 /**

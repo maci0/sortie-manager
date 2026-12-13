@@ -318,7 +318,7 @@ test("a GPU factory throw after renderer creation disposes the half-built render
   // geometry, observer) cannot strand a live context/canvas per retry — the
   // caller never receives the view, so no later `dispose()` could ever run.
   expect(gpu).toContain("if (partial) partial.dispose = dispose;");
-  expect(gpu.match(/partial\.dispose\?\.\(\)\.catch\(\(\) => \{\}\)/g)?.length).toBe(2); // topology + scope factories, awaited so teardown finishes before rethrow
+  expect(gpu.match(/await partial\.dispose\?\.\(\)\.catch/g)?.length).toBe(2); // topology + scope factories, awaited so teardown finishes before rethrow; failure named beside build cause, never bare-swallowed
   expect(gpu).toContain("createGpuTopologyLive");
   expect(gpu).toContain("createGpuScopeLive");
 });
@@ -361,7 +361,7 @@ test("the shared renderer dispose removes its canvas, so a half-built mount stra
   // the fallback paint, still presenting its clear colour over potato's strokes, one per retry.
   // The removal now lives in makeRenderer's dispose (both views' own removes deleted as redundant).
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
-  expect(gpu).toContain("await r.dispose();\n    r.domElement.remove();");
+  expect(gpu).toContain("try {\n      await r.dispose();\n    } finally {\n      r.domElement.remove();\n    }");
   expect(gpu.match(/r\.domElement\.remove\(\)/g)?.length).toBe(1);
 });
 

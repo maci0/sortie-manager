@@ -282,12 +282,27 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   const tmp = `${path}.tmp-${mintTmp ? mintTmp() : `${process.pid}-${crypto.randomUUID()}`}`;
   try {
     const handle = await open(tmp, "w", 0o700);
+    // Close in its own catch, not `finally`: a close failure after a failed
+    // write/sync would replace the primary cause in the `finally` (the caller
+    // then sees EBADF-on-close, never the ENOSPC write that broke the save),
+    // and a close failure after a good write/sync must still fail the save
+    // (unflushed bytes may be lost) rather than rename a torn tmp into place.
+    // A primary failure stands; its close failure is named beside it.
+    let primary: unknown;
     try {
       await handle.writeFile(lf);
       await handle.sync();
-    } finally {
-      await handle.close();
+    } catch (e) {
+      primary = e;
     }
+    await handle.close().catch((closeErr: unknown) => {
+      if (primary !== undefined) {
+        logLine("warn", "profile tmp handle close failed after save failure", { ...ridField(), file: name, ...errFields(closeErr), cause: errFields(primary).error }, undefined, now);
+      } else {
+        primary = closeErr;
+      }
+    });
+    if (primary !== undefined) throw primary;
     await rename(tmp, path);
     await fsyncDir(dir, now);
   } catch (e) {

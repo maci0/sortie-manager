@@ -1821,7 +1821,10 @@ function warmDock(): void {
     link.addEventListener("error", () => { link.dataset.xtermCssFailed = "true"; });
     document.head.append(link);
   }
-  void dock().catch(() => { dockWarmed = false; document.querySelector('link[href$="xterm.css"]')?.remove(); });
+  void dock().catch((e: unknown) => {
+    console.warn("sortie-manager: terminal chunk warm failed, will retry on next intent", e);
+    dockWarmed = false; document.querySelector('link[href$="xterm.css"]')?.remove();
+  });
 }
 /* Bind hover/focus warming to every terminal/desktop action button (machine actions + dock toggle): the first pointer dwell or keyboard focus on any of them starts the chunk fetch behind the click. */
 function warmDockOnIntent(): void {
@@ -1845,8 +1848,16 @@ function dock(): Promise<Dock> {
 function openDesktop(title: string, id: string) {
   void dock().then(
     (d) => d.desktop(title, id),
-    () => setStatus("action-status", "The desktop import failed. Reload the page to try again.", "bad"),
-  );
+    (e: unknown) => {
+      console.warn("sortie-manager: desktop dock import failed", e);
+      setStatus("action-status", "The desktop import failed. Reload the page to try again.", "bad");
+    },
+  ).catch((e: unknown) => {
+    // A throw inside the success arm (`d.desktop(...)`) otherwise becomes an
+    // unhandled rejection past the two-arg `then` above.
+    console.warn("sortie-manager: desktop open failed", e);
+    setStatus("action-status", "The desktop view failed to open. Reload the page to try again.", "bad");
+  });
 }
 async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boolean): Promise<() => void> {
   try {

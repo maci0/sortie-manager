@@ -150,7 +150,16 @@ function privateDatabase(path: string, ts?: () => number): Database {
         CREATE INDEX IF NOT EXISTS history_alert_at ON history_alert(at);
       `);
       return db;
-    } catch (error) { db.close(); throw error; }
+    } catch (error) {
+      // `db.close()` must not mask the open failure: a close throw here would
+      // replace the schema/integrity cause the operator needs (and strand the
+      // fd the outer `finally` then closes unconditionally). Close best-effort
+      // and name a secondary failure beside the primary.
+      try { db.close(); } catch (closeErr) {
+        logLine("warn", "history database close failed after open failure", { file: path, ...errFields(closeErr), cause: errFields(error).error }, undefined, ts);
+      }
+      throw error;
+    }
   } finally { closeSync(fd); }
 }
 
