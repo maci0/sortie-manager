@@ -11,7 +11,7 @@ import { isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
-import { childEnv, sessionEnv } from "./childenv.ts";
+import { childEnv, scrubOtlpEnv, sessionEnv } from "./childenv.ts";
 import { ageOf, monoClock, pastMs, wallClock } from "./clock.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "./desktopws.ts";
@@ -188,9 +188,10 @@ export type ManagerServer = Server<WSData> & { stopAll(): void };
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
   // The ingest bearer lives in cfg, never in a child env: every non-terminal spawn
   // passes `childEnv(process.env)`, which strips every folded `SORTIE_MANAGER_*`
-  // spelling, and terminals pass `sessionEnv` (the same strip plus TERM). Deleting
-  // the one exact spelling here is defense in depth only, never the mechanism.
-  delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
+  // spelling, and terminals pass `sessionEnv` (the same strip plus TERM). Scrubbing
+  // every folded token spelling from the process env here is defense in depth
+  // only, never the mechanism.
+  scrubOtlpEnv(process.env);
   // Cache lifetimes, token-rate spans, probe/HTTP durations and uptime all measure elapsed
   // time, so they share this one clock: the default is monotonic (a wall-clock step would
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
@@ -2519,7 +2520,7 @@ async function main() {
   let cfg: Config;
   try {
     cfg = loadConfig(process.env);
-    delete process.env.SORTIE_MANAGER_OTLP_TOKEN;
+    scrubOtlpEnv(process.env);
   } catch (e) {
     if (e instanceof ConfigError) {
       // ConfigError messages name the variable and (for paths/ports) the offending

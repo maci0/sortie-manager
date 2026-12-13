@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -1655,7 +1655,11 @@ test("config.example matches the documented defaults and loads", async () => {
   expect(cfg.port).toBe(7777);
   expect(cfg.sortie).toBe("sortie");
   expect(cfg.intervalS).toBe(2);
-  expect(cfg.profilesDir).toBe("/home/you/.config/sortie-manager/profiles");
+  // The profiles-dir placeholder stays commented: copying config.example
+  // verbatim must load the homedir default, never create and use the
+  // placeholder path under another user's home.
+  expect(template).not.toMatch(/^SORTIE_MANAGER_PROFILES_DIR=/m);
+  expect(cfg.profilesDir).toBe(join(homedir(), ".config", "sortie-manager", "profiles"));
   // The template names every runtime key loadConfig accepts, and no other
   // SORTIE_MANAGER_* key: a key added to the validator without the template
   // (or the reverse) is exactly the drift the README table guards against.

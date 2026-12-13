@@ -77,3 +77,16 @@ export function sessionEnv(env: Record<string, string | undefined>): Record<stri
   // lowercase `sortie_manager_port` must not ride in), plus the pinned TERM only terminals get.
   return { ...childEnv(env), TERM: "xterm-256color" };
 }
+
+/**
+ * Delete every folded OTLP token spelling from a live env record (the process
+ * env at startup). loadConfig refuses case/padded/invisible variants carrying
+ * a value, so only the exact spelling can hold the ingest bearer in a serving
+ * process; scrubbing by the same fold keeps any other spelling out of a future
+ * raw-env spawn or proc-environ read. Defense in depth only, never the
+ * mechanism: every spawn passes childEnv/sessionEnv at spawn.
+ */
+export function scrubOtlpEnv(env: Record<string, string | undefined>): void {
+  // biome-ignore lint/nursery/noDynamicDelete: the folded spelling is the point; the exact name cannot be enumerated
+  for (const k of Object.keys(env)) if (foldedKey(k) === "SORTIE_MANAGER_OTLP_TOKEN") delete env[k];
+}

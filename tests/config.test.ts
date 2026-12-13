@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig } from "../src/config.ts";
-import { childEnv, sessionEnv } from "../src/childenv.ts";
+import { childEnv, scrubOtlpEnv, sessionEnv } from "../src/childenv.ts";
 import { ageOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
@@ -39,6 +39,18 @@ test("childEnv strips every folded SORTIE_MANAGER_* spelling and XDG_CONFIG_HOME
   });
   expect(env).toEqual({ PATH: "/usr/bin", TERM: "dumb" });
   expect(Object.keys(env).some((k) => k.includes("TOKEN"))).toBe(false);
+});
+
+test("scrubOtlpEnv removes every folded token spelling and keeps other settings", () => {
+  const env: Record<string, string | undefined> = {
+    SORTIE_MANAGER_OTLP_TOKEN: "bearer-value",
+    sortie_manager_otlp_token: "stale",
+    " SORTIE_MANAGER_OTLP_TOKEN\u200b": "stale",
+    SORTIE_MANAGER_PORT: "7777",
+    PATH: "/usr/bin",
+  };
+  scrubOtlpEnv(env);
+  expect(env).toEqual({ SORTIE_MANAGER_PORT: "7777", PATH: "/usr/bin" });
 });
 
 test("loadConfig defaults to port 7777, a 2 s interval, PATH sortie and the XDG profiles dir", () => {

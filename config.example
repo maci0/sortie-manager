@@ -17,7 +17,10 @@ SORTIE_MANAGER_INTERVAL=2
 # $XDG_CONFIG_HOME/sortie-manager/profiles (absolute path required; an
 # existing file there stops startup naming this variable). Deleted profiles
 # land in <dir>/.trash; back the whole directory up off-host (docs/recovery.md).
-SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
+# Left commented so the default above applies: an active line here relocates
+# profiles verbatim, so a copied `/home/you/...` placeholder would create and
+# use that other path instead of your own default profiles dir.
+#SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 
 # Only relocates the default profiles dir above; validated only when
 # SORTIE_MANAGER_PROFILES_DIR is unset. Default $HOME/.config. HOME is
