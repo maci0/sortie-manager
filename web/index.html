@@ -8,7 +8,9 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="sortie manager">
 <meta property="og:description" content="Browser cockpit for a sortie fleet: machines, topology, kernel telemetry, terminals and profiles.">
-<meta property="og:image" content="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2030'%3E%3Crect%20width='30'%20height='30'%20fill='%230c100d'/%3E%3Cpath%20fill='%23ff8a3d'%20d='M2%2014%2028%203%2017%2029l-3-11%208-9-10%208z'/%3E%3C/svg%3E">
+<meta property="og:image" content="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%201200%20630'%3E%3Crect%20width='1200'%20height='630'%20fill='%230c100d'/%3E%3Cpath%20fill='%23ff8a3d'%20d='M80%20356%201120%20120l-440%20390-120-440%20320-360-400%20320z'/%3E%3C/svg%3E">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <title>sortie manager</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2030'%3E%3Cpath%20fill='%23ff8a3d'%20d='M2%2014%2028%203%2017%2029l-3-11%208-9-10%208z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./style.css">
@@ -263,8 +265,8 @@
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
     <label data-script-only>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
     <label data-script-only>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>
-    <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="What should the agent do?"></textarea><span class="hint">The provider reads this — do not put secrets here.</span></label>
-    <label>Profile arguments, one per line <textarea name="args" rows="3" placeholder="one argument per line"></textarea></label>
+    <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="e.g. run the review and leave the tree clean"></textarea><span class="hint">The provider reads this — do not put secrets here.</span></label>
+    <label>Profile arguments, one per line <textarea name="args" rows="3" placeholder="--flag=value"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
       <span class="attach-group">

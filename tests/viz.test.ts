@@ -533,6 +533,11 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   expect(readFileSync("web/profile-views.ts", "utf8")).not.toMatch(/\brx:/);
   expect(css).toContain(".js-progress-skin::-webkit-progress-value { background: var(--route); }");
   expect(html).toContain('id="bulk-progress" class="js-progress-skin"');
+  // Selects drop the UA rounded chevron for a square dim triangle quoting --dim (%23a8b3a6);
+  // the fleet search clear is a square dim x (clip-path), not the rounded native button.
+  expect(css).toContain("%23a8b3a6");
+  expect(css).toContain('input[type="search"]::-webkit-search-cancel-button {');
+  expect(css).toContain("clip-path: polygon(20% 0, 50% 30%, 80% 0");
   // Canvas and inline captions quote the same scale: potato labels sit on --step--1
   // (13px) in the pinned mono like the GPU DOM labels, and dashboard captions name
   // the token instead of its raw rem spelling.
@@ -569,6 +574,17 @@ test("head and confirm copy name this cockpit, not a template: og plate quotes t
   expect(html).toContain("%230c100d");
   expect(html).toContain("%23ff8a3d");
   expect(html).toContain('name="description" content="sortie manager: browser cockpit');
+  // The og plate is a 1200x630 share plate (viewBox 0 0 1200 630 + width/height meta),
+  // not the 30px favicon glyph scaled up: a 30-unit plate strobes at share size.
+  expect(html).toContain("viewBox='0%200%201200%20630'");
+  expect(html).toContain('property="og:image:width" content="1200"');
+  expect(html).toContain('property="og:image:height" content="630"');
+  // Launch placeholders name this cockpit's work, not a template prompt: the cloud-agent
+  // textarea shows a concrete instruction, the args box shows a flag shape.
+  expect(html).toContain('placeholder="e.g. run the review and leave the tree clean"');
+  expect(html).toContain('placeholder="--flag=value"');
+  expect(html).not.toContain('placeholder="What should the agent do?"');
+  expect(html).not.toContain('placeholder="one argument per line"');
   // The shared confirm submit names the caller verb (Release, Update); the pre-JS
   // and empty-label default is "Confirm", never the bare library "OK".
   expect(html).toContain('id="confirm-ok" class="primary">Confirm</button>');

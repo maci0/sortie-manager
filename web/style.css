@@ -124,6 +124,24 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .required-marker { color: var(--red); font-weight: 700; }
 [aria-invalid="true"] { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
 textarea { font-family: var(--num); font-size: var(--step--1); resize: vertical; }
+/* Selects take the cockpit plate like the WebKit scrollbars: appearance:none drops the UA
+   rounded chevron (and square WebKit search clear is restyled below). Paint is dim, never
+   route — route is reserved to selection — and state is named by the control, not paint. */
+select {
+  appearance: none; padding-right: 1.75rem;
+  /* Square dim triangle (the --dim hex, URL-quoted like the favicon's route hex): route stays reserved to selection. */
+  background-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='10'%20height='6'%20viewBox='0%200%2010%206'%3E%3Cpath%20d='M0%200h10L5%206z'%20fill='%23a8b3a6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+}
+select::-ms-expand { display: none; }
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none; appearance: none;
+  width: 1rem; height: 1rem; margin-left: 0.25rem; cursor: pointer;
+  background: var(--dim);
+  clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
+}
+input[type="search"]::-webkit-search-cancel-button:hover { background: var(--text); }
 input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--route); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }
 input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 
