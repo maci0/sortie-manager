@@ -1,7 +1,8 @@
 import { defined } from "../../defined.ts";
 /**
- * three.js WebGPURenderer automatically falls back from WebGPU to WebGL2. TSL materials
- * compile for both. If neither initialises, the caller selects potato renderers.
+ * The three.js `WebGPURenderer` falls back from WebGPU to WebGL2 automatically.
+ * TSL materials compile for both. If neither initializes, the caller selects
+ * the potato renderers.
  */
 import {
   AdditiveBlending,

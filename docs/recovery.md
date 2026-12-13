@@ -59,25 +59,27 @@ it loses the profiles used to launch new ones and the local history record.
    fsynced in the trash before the live rename lands, so a copied profile
    is never a torn write; still, prefer copying while the manager is idle.
 2. **History:** take a consistent snapshot with `MetricHistory.backup()`
-   (`src/history.ts`) — from a cron job, the offline CLI
-   `SORTIE_MANAGER_HISTORY=/path/to/metrics.db bun src/server.ts --backup-history /path/to/snapshot.db`
-   (no sortie spawn, no listener; refuses to overwrite its destination and
-   exits 1 on failure, so a scheduler can alert on it; a missing source file
-   also exits 1 by name instead of creating and snapshotting a fresh empty
-   database, which would mask a wrong-path cron job until restore, as does a
-   zero-byte source (a `touch`ed or truncated file)) — rather than copying the live files — a copy of the
-   `.db` without its `-wal` is a stale database, and a copy taken mid-write
-   can be torn. The snapshot refuses to overwrite an existing destination
-   and is written `0600`. If you must copy files instead, stop the manager
-   first so SQLite checkpoints and removes the `-wal`, then copy the `.db`
-   alone; copy the whole private directory (`-shm` included) only as a
-   cold-stop fallback. Snapshots are verified (`quick_check`, `foreign_key_check`, and the
-   schema pin on the written bytes — an orphan `history_workload` row
-   passes `quick_check` but refuses at restore open, so it fails the
-   backup here and unlinks the partial destination instead of landing as
-   a good-looking copy), fsynced (file, plus a parent-directory fsync that is attempted and only warns — logged as `history backup directory fsync failed` — where it fails, so the snapshot is not claimed durable against directory-entry loss; `53e849d`, `src/history.ts` `backup`) before the backup returns,
-   and a failed snapshot unlinks its partial destination, so a torn copy
-   cannot masquerade as a good one to an age/size check.
+   (`src/history.ts`) rather than copying the live files. A copy of the
+   `.db` without its `-wal` is stale, and a mid-write copy can be torn.
+   From cron, run the offline CLI
+   `SORTIE_MANAGER_HISTORY=/path/to/metrics.db bun src/server.ts --backup-history /path/to/snapshot.db`.
+   It spawns no sortie and opens no listener. It refuses to overwrite its
+   destination and exits 1 on failure, so a scheduler can alert on it.
+   It also exits 1 by name on a missing or zero-byte source (`touch`ed or
+   truncated file), instead of snapshotting a fresh empty database that
+   masks a wrong-path cron job until restore. The snapshot is written
+   `0600`, verified (`quick_check`, `foreign_key_check`, schema pin on the
+   written bytes; an orphan `history_workload` row passes `quick_check`
+   but refuses at restore open, so it fails here and unlinks the partial
+   destination), and fsynced (file, plus a parent-directory fsync that
+   only warns where it fails, logged as `history backup directory fsync
+   failed`, so the snapshot is not claimed durable against directory-entry
+   loss; `53e849d`, `src/history.ts` `backup`) before the backup returns.
+   A failed snapshot unlinks its partial destination, so a torn copy
+   cannot masquerade as a good one to an age/size check. If you must copy
+   files instead, stop the manager first so SQLite checkpoints and removes
+   the `-wal`, then copy the `.db` alone. Copy the whole private directory
+   (`-shm` included) only as a cold-stop fallback.
 3. **Presets:** from the Launch dialog, `Export presets` downloads
    `sortie-manager-presets.json` — the backup unit, the exact stored JSON.
    Keep it under different credentials than the live browser profile.

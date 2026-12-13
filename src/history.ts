@@ -91,22 +91,21 @@ export function historyConfig(file: string | undefined, watch: string | undefine
 }
 
 /**
- * Prove a history file (live DB or off-host snapshot) restorable WITHOUT
- * opening it for write: quick_check, foreign_key_check, and the schema
- * pin (PRAGMA user_version vs HISTORY_SCHEMA_VERSION, with the same
- * pre-pin adoption window as privateDatabase -- version 0 carrying
- * exactly the current tables counts restorable, since the next real
- * open restamps it) must all pass, and the file must itself pass the
- * privacy gate (regular, single-link, user-owned, 0600-masked), so a
- * snapshot copied loose-mode, hardlinked, or elsewhere-owned fails
- * here, at verify time, instead of at restore. Readonly SQLite open:
- * nothing is created (no WAL sidecars), no tables are laid down, and a
- * live file verified while the manager runs is never restamped or
- * checkpointed under it. Throws naming the first failure; returns void.
- * This is the recurring-restore-proof primitive behind --verify-history
- * (docs/recovery.md): what the scheduled job checks is exactly what the
- * restore open (privateDatabase) checks, minus the restamp/migrate
- * writes a verify must never make.
+ * Prove a history file restorable without opening it for write.
+ * `quick_check`, `foreign_key_check`, and the schema pin (`PRAGMA
+ * user_version` vs `HISTORY_SCHEMA_VERSION`, with the same pre-pin
+ * adoption window as `privateDatabase`: version 0 carrying exactly the
+ * current tables counts restorable, since the next real open restamps
+ * it) must all pass. The file must also pass the privacy gate (regular,
+ * single-link, user-owned, 0600-masked), so a snapshot copied loose-mode,
+ * hardlinked, or elsewhere-owned fails here, at verify time, instead of
+ * at restore. The readonly SQLite open creates nothing (no WAL sidecars,
+ * no tables laid down), so a live file verified while the manager runs
+ * is never restamped or checkpointed under it. Throws naming the first
+ * failure; returns void. This is the recurring restore-proof primitive
+ * behind `--verify-history` (`docs/recovery.md`): the scheduled job
+ * checks exactly what the restore open (`privateDatabase`) checks,
+ * minus the restamp/migrate writes a verify must never make.
  */
 export function verifyHistoryFile(path: string): void {
   if (!isAbsolute(path) || path.includes("\0")) throw new Error("history verify source must be an absolute path");

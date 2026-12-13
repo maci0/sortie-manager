@@ -118,7 +118,7 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
   return found.filter((p): p is CustomProfile => p !== null);
 }
 
-/** fsync a directory so a rename inside it survives power loss; filesystems that refuse directory fsync (some network mounts) keep the rename but lose only that guarantee. A failed open/sync/close is logged with the dir: the rename stands, durability does not, and the operator (not just a comment) should know. */
+/** Fsync a directory so a rename inside it survives power loss. Filesystems that refuse a directory fsync (some network mounts) keep the rename but lose only that guarantee. A failed open, sync, or close is logged with the dir. The rename stands, durability does not, and the operator must know. */
 async function fsyncDir(dir: string, now?: () => number): Promise<void> {
   let handle: Awaited<ReturnType<typeof open>>;
   try {

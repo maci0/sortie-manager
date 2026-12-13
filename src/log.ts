@@ -1,12 +1,13 @@
 /**
- * Write one JSON line per event to stderr. Every tracked response (`/api/*`, `/metrics`,
- * `/healthz`) carries `x-request-id`; untracked page/login/WebSocket replies do not,
- * but a failure there (status >= 400) still logs a `request` line with that rid.
- * Access, error and dependency-failure logs share that ID to correlate metrics and
- * sortie failures. `src/server.ts` binds `enterRequest` from `requestctx.ts` across
- * the request, including probes. Skip tracing: spans per `sortie ssh` cost too much
- * for one loopback process. Levels are `debug` (perf samples, repeat telemetry
- * deaths), `info`, `warn` and `error`.
+ * Write one JSON line per event to stderr. Every tracked response (`/api/*`,
+ * `/metrics`, `/healthz`) carries `x-request-id`. Untracked page, login, and
+ * WebSocket replies do not, but a failure there (status >= 400) still logs a
+ * `request` line with that rid. Access, error, and dependency-failure logs
+ * share that ID to correlate metrics and sortie failures. `src/server.ts`
+ * binds `enterRequest` from `requestctx.ts` across the request, including
+ * probes. There is no tracing: spans per `sortie ssh` cost too much for one
+ * loopback process. Levels are `debug` (perf samples, repeat telemetry
+ * deaths), `info`, `warn`, and `error`.
  */
 
 import { DATE_MAX_MS } from "../instant.ts";

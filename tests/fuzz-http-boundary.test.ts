@@ -18,8 +18,8 @@
  * segment's value by an independent scan; a dimension is admitted only as
  * decimal digits naming 1..1000, else the caller's fallback. Seed shapes
  * come from the committed cases in `tests/server.test.ts` (oversized,
- * invalid UTF-8, BOM, `null`, scalars) — never captured traffic. Set
- * FUZZ_SEED / FUZZ_ITERS to replay.
+ * invalid UTF-8, BOM, `null`, scalars; cookie cases in the same file) —
+ * never captured traffic. Set FUZZ_SEED / FUZZ_ITERS to replay.
  */
 import { expect, test } from "bun:test";
 import {
