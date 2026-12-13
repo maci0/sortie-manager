@@ -38,7 +38,12 @@ function pathOf(dir: string, name: string): string {
 const profileChains = new Map<string, Promise<unknown>>();
 function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const prev = profileChains.get(key) ?? Promise.resolve();
-  const run = prev.catch(() => {}).then(fn);
+  // The tail below swallows the prior run's failure so the chain keeps moving;
+  // name that failure here (it was already reported to its own caller) instead
+  // of silently discarding it: a prior save/delete failure pivots here.
+  const run = prev.catch((e: unknown) => {
+    logLine("warn", "profile operation predecessor failed", { ...ridField(), ...errFields(e) });
+  }).then(fn);
   const tail = run.catch(() => {});
   profileChains.set(key, tail);
   void tail.then(() => {

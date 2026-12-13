@@ -92,13 +92,13 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   bar.append(
     tool("Fullscreen", () => {
       if (document.fullscreenEnabled === false) { refused.textContent = "Fullscreen is disabled in this browser. Use the browser window instead — nothing was sent."; return; }
-      target.requestFullscreen().catch(() => (refused.textContent = "The browser refused fullscreen — the desktop stays in its pane. Press Fullscreen to try again."));
+      target.requestFullscreen().catch((e: unknown) => { console.warn("sortie-manager: desktop fullscreen refused", e); refused.textContent = "The browser refused fullscreen — the desktop stays in its pane. Press Fullscreen to try again."; });
     }),
     tool("Ctrl+Alt+Del", (c) => c.sendCtrlAltDel()),
     tool("Send clipboard", (c) => {
       navigator.clipboard.readText().then(
         (text) => { c.clipboardPasteFrom(text); refused.textContent = "Clipboard text sent to the machine."; },
-        () => (refused.textContent = "The browser refused to read the clipboard — nothing was sent. Allow clipboard access, then press Send clipboard to try again."),
+        (e: unknown) => { console.warn("sortie-manager: desktop clipboard read refused", e); refused.textContent = "The browser refused to read the clipboard — nothing was sent. Allow clipboard access, then press Send clipboard to try again."; },
       );
     }),
     tool("Screenshot", (c) =>
@@ -108,7 +108,10 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         a.href = URL.createObjectURL(blob);
         a.download = `desktop-${id}.png`;
         a.click();
-        URL.revokeObjectURL(a.href);
+        // Revoke on the next tick, not inline: the download fetch may read the
+        // blob URL after click() returns, and an inline revoke can abort the
+        // save the status line below then claims succeeded.
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
         refused.textContent = `Screenshot saved as desktop-${id}.png.`;
       }, "image/png"),
     ),

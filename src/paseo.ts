@@ -168,7 +168,11 @@ export class PaseoTunnels {
         // stderr pipe would otherwise keep this read (stream + lock + closure)
         // pending for its lifetime, one per stopped forward.
         const stderrReader = proc.stderr.getReader();
-        tunnel.stopStderr = () => { void stderrReader.cancel().catch(() => {}); };
+        // Release the lock the reader holds once the read loop ends, however it
+        // ends (cancel included): a bare cancel leaves the lock held and the
+        // stream pinned for the proc's life. A cancel rejection is the
+        // already-ended stream, not a failure; the loop's finally releases.
+        tunnel.stopStderr = () => { void stderrReader.cancel().catch(() => {}).then(() => releaseReader(stderrReader)); };
         await (async () => {
           try {
             for (;;) {
