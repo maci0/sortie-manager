@@ -160,11 +160,16 @@ function trashStamp(now: () => number, dir?: string, name?: string): string {
 
 /** Next trash destination for `name` at `stamp`, one past the largest same-stamp suffix present (bare stamp = first copy, then zero-padded `_000001`, `_000002`, …; legacy `-2`/`-3` suffixes count as their number). The delete path allocates the same way (`deleteProfileLocked`): never the lowest free slot, or a copy made after the prune evicted older ones would sort oldest and be pruned immediately, losing the very version this preservation copy exists to keep. */
 async function trashDest(trash: string, name: string, stamp: string): Promise<string> {
-  const sameStamp = new RegExp(`^${name}\\.${stamp}(?:[-_](\\d+))?${EXT}$`);
+  // `name` passed `pathOf` (`PROFILE_NAME`: [a-z0-9-] only) before any caller reaches
+  // here, so the prefix/suffix compare below is the old regex's match without compiling
+  // it per delete.
+  const prefix = `${name}.${stamp}`;
   let seq = -1;
   for (const f of await readdir(trash)) {
-    const m = sameStamp.exec(f);
-    if (m) seq = Math.max(seq, m[1] === undefined ? 0 : Number(m[1]));
+    if (!f.startsWith(prefix) || !f.endsWith(EXT)) continue;
+    const tail = f.slice(prefix.length, -EXT.length);
+    if (tail === "") seq = Math.max(seq, 0);
+    else if ((tail.startsWith("-") || tail.startsWith("_")) && /^\d+$/.test(tail.slice(1))) seq = Math.max(seq, Number(tail.slice(1)));
   }
   return seq < 0 ? join(trash, `${name}.${stamp}${EXT}`) : join(trash, `${name}.${stamp}_${String(seq + 1).padStart(6, "0")}${EXT}`);
 }

@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Internal] Profile trash numbering (`src/profiles.ts` `trashDest`) no longer compiles a `RegExp` per delete/save: the profile name is already `PROFILE_NAME`-validated (`[a-z0-9-]`), so a prefix/suffix compare names the same stamp family without the compile. Behavior unchanged; pinned in `tests/profiles.test.ts`.
+
 - Untracked-route failures now count in RED: a denied page, login probe (including the `?t=` query-token refusal, now also counted as a refused login), or WebSocket upgrade answered >= 400 is observed under its bounded route (`/ws/term`/`/ws/stats`/`/ws/launch`/`/ws/desktop`, else `other`) with a `request` access line, so a denial burst there is visible on `/metrics` instead of log-only; successes stay uncounted. A stats socket refused at the streaming cap counts `kind="stats"` like the collector deferral, not `telemetry`. Pinned in `tests/server.test.ts` and `tests/log.test.ts`.
 
 - Wildcard `Accept-Encoding: *` now compresses like an explicit `br, zstd, gzip` offer (RFC 9110 §12.5.3) on cached assets, the document and polled JSON, instead of serving identity for every client that sends a bare `*`; an explicit coding (including `q=0`) still wins over the wildcard for its coding, and an absent/`identity`-only header still serves identity. Pinned in `tests/assets.test.ts` and `tests/fuzz-assets.test.ts`.
