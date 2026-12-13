@@ -21,7 +21,9 @@ test("desktop script probes python under either name", () => {
   // Vanishing /proc entries are expected on a live fleet: stderr must be
   // redirected BEFORE the input redirect, or dash/bash print `cannot open`
   // for the raced entry (redirections apply left to right).
-  expect(DESKTOP_SCRIPT).toContain('tr "\\0" " " 2>/dev/null < $f');
+  // Three-digit octal, like the Paseo environ read: BSD `tr` wants `\ooo`;
+  // the one-digit `\0` spelling is a GNU convenience the remote may not take.
+  expect(DESKTOP_SCRIPT).toContain('tr "\\000" " " 2>/dev/null < $f');
 });
 
 test("view-only filter drops keys, pointer and clipboard, passes display requests", () => {

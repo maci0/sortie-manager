@@ -96,11 +96,14 @@ export function collectorScript(intervalS: number, summary: boolean | "watch" = 
     'if [ -d /sys/class/drm ]; then for card in /sys/class/drm/*; do',
     'case "$card" in *-*) continue;; */card[0-9]*) ;; *) continue;; esac;',
     'dev=$card/device; [ -r "$dev/gpu_busy_percent" ] || continue;',
+    // `|| [ -n "$v" ]` keeps a sysfs value a driver wrote without a trailing
+    // newline: POSIX `read` assigns it, then returns nonzero at EOF, so the
+    // plain `|| v=` erased a good reading (same guard as the Paseo pid read).
     'if read -r state < "$dev/power/runtime_status" && [ "$state" = suspended ]; then continue; fi;',
-    'read -r busy < "$dev/gpu_busy_percent" || busy=;',
-    'read -r used < "$dev/mem_info_vram_used" || used=;',
-    'read -r total < "$dev/mem_info_vram_total" || total=;',
-    'temp=; if [ -d "$dev/hwmon" ]; then for hw in "$dev"/hwmon/*; do read -r temp < "$hw/temp1_input" && break; done; fi;',
+    'read -r busy < "$dev/gpu_busy_percent" || [ -n "$busy" ] || busy=;',
+    'read -r used < "$dev/mem_info_vram_used" || [ -n "$used" ] || used=;',
+    'read -r total < "$dev/mem_info_vram_total" || [ -n "$total" ] || total=;',
+    'temp=; if [ -d "$dev/hwmon" ]; then for hw in "$dev"/hwmon/*; do read -r temp < "$hw/temp1_input" && break; [ -n "$temp" ] && break; done; fi;',
     'printf "sysfs,%s,%s,%s,%s\\n" "$busy" "$used" "$total" "$temp";',
     'done 2>/dev/null; fi;',
   ].join(" ");

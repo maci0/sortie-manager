@@ -189,6 +189,11 @@ test("collector script refuses a non-integer interval", () => {
     expect(() => collectorScript(bad), String(bad)).toThrow("interval must be a positive integer");
   }
   expect(collectorScript(2)).toContain("sleep 2");
+  // LF-less sysfs values: POSIX `read` assigns then returns nonzero at EOF,
+  // so each GPU read keeps a non-empty assignment (`|| [ -n "$v" ]`) instead
+  // of the plain `|| v=` erasing it; the hwmon leg breaks on the value too.
+  for (const v of ["busy", "used", "total"]) expect(collectorScript(1)).toContain(`|| [ -n "$${v}" ] || ${v}=`);
+  expect(collectorScript(1)).toContain('[ -n "$temp" ] && break');
   expect(collectorScript(1)).toContain("sleep 1;");
   // SLOW_EVERY cadence: df/pids refresh on the 1st, 2nd and every SLOW_EVERY-th sample.
   expect(collectorScript(2)).toContain("if [ $n -lt 2 ] || [ $((n % 5)) -eq 0 ]");

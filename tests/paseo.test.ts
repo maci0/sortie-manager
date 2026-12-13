@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePaseoProbe, paseoProbe, PaseoTunnels } from "../src/paseo.ts";
@@ -9,6 +9,37 @@ import { startServer } from "../src/server.ts";
 const id = "20261212-140000";
 const second = "20261212-140001";
 const build = `1.2.3-bun.4-${"a".repeat(64)}`;
+
+// The pid-read prefix under a real sh against a stub HOME: LF, LF-less and
+// CRLF pid files all resolve to the pid (the digit check is the gate after
+// it, run here as the probe's own next line); empty/garbage/missing still exit 1.
+test("Paseo pid read accepts LF-less and CRLF pid files under sh", async () => {
+  const sh = Bun.which("sh");
+  if (!sh) throw new Error("test prerequisite missing from PATH: sh");
+  const home = mkdtempSync(join(tmpdir(), "sortie-paseo-pidfile-"));
+  const sess = join(home, ".sortie", id);
+  mkdirSync(sess, { recursive: true });
+  try {
+    const prefix = `${paseoProbe(id).split("\n").slice(0, 2).join("\n")}; echo ok-$pid`;
+    const run = async () => {
+      const proc = Bun.spawn([sh, "-c", prefix], { env: { HOME: home }, stdout: "pipe", stderr: "pipe" });
+      const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      return { code, out };
+    };
+    for (const bytes of ["4242\n", "4242", "4242\r\n", "4242\r"]) {
+      writeFileSync(join(sess, "profile.pid"), bytes);
+      expect(await run(), JSON.stringify(bytes)).toEqual({ code: 0, out: "ok-4242\n" });
+    }
+    for (const bytes of ["", "abc\n", " 4242\n"]) {
+      writeFileSync(join(sess, "profile.pid"), bytes);
+      expect((await run()).code, JSON.stringify(bytes)).toBe(1);
+    }
+    rmSync(join(sess, "profile.pid"));
+    expect((await run()).code).toBe(1);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
 
 test("Paseo probe accepts only the native release and a valid loopback port", () => {
   expect(parsePaseoProbe(`${build} 7680\n`)).toEqual({ version: "1.2.3-bun.4", port: 7680 });
@@ -24,8 +55,12 @@ test("Paseo probe accepts only the native release and a valid loopback port", ()
   // A session whose pid file is gone is an expected answer (exit 1), so the
   // read is grouped with stderr redirected after `<` — on a bare `read` that
   // order still prints `cannot open` in dash/bash (left-to-right redirects).
+  // `|| [ -n "$pid" ]` keeps a pid file written without a trailing newline
+  // (POSIX `read` assigns, then returns nonzero at EOF); the CR strip keeps a
+  // CRLF pid file. Both run under sh below so the shapes are pinned, not text.
   expect(paseoProbe(id)).toContain('{ IFS= read -r pid < "$HOME/.sortie/');
-  expect(paseoProbe(id)).toContain("} 2>/dev/null || exit 1");
+  expect(paseoProbe(id)).toContain('|| [ -n "$pid" ]; } 2>/dev/null || exit 1');
+  expect(paseoProbe(id)).toContain("pid=$" + "{pid%\"$cr\"}");
   expect(paseoProbe(id)).toContain('tr "\\000" "\\n" 2>/dev/null < "/proc/$pid/environ"');
 });
 

@@ -23,7 +23,13 @@ export function paseoProbe(id: string, agents = false): string {
     // Grouped so a missing pid file's redirection error is silenced (stderr
     // redirect placed after `<` on a bare `read` still prints in dash/bash);
     // a vanished pid file is an expected answer (exit 1), never diagnostics.
-    `{ IFS= read -r pid < "$HOME/.sortie/${id}/profile.pid"; } 2>/dev/null || exit 1`,
+    // `|| [ -n "$pid" ]`: POSIX `read` returns nonzero at EOF even when it
+    // assigned `pid` (a pid file written without a trailing newline), so the
+    // bare `|| exit 1` refused every such daemon; an empty assignment (empty
+    // file, or no file — the redirection fails before `read` runs) still exits.
+    // The trailing CR strip covers a CRLF pid file (Windows-edited profile),
+    // which otherwise leaves `4242\r` for the digit check below to refuse.
+    `cr=$(printf '\\r'); { IFS= read -r pid < "$HOME/.sortie/${id}/profile.pid" || [ -n "$pid" ]; } 2>/dev/null || exit 1; pid=\${pid%"$cr"}`,
     'case "$pid" in ""|*[!0-9]*) exit 1;; esac',
     'exe=$(readlink "/proc/$pid/exe" 2>/dev/null || ls -l "/proc/$pid/exe" 2>/dev/null | sed -n "s/.* -> //p") || exit 1',
     `exe=\${exe%" (deleted)"}`,
