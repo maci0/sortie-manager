@@ -79,7 +79,10 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
 
   async function refreshTimeline(): Promise<void> {
     const id = selected();
-    if (!id) return;
+    if (!id) {
+      timelineStatus.textContent = "No machine selected — pick a machine in the fleet list, then press Refresh.";
+      return;
+    }
     const version = ++timelineVersion;
     const current = () => timeline.open && selected() === id && version === timelineVersion;
     timelineStatus.textContent = "Reading job timeline…";

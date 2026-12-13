@@ -25,6 +25,8 @@ export async function runDoctor(
   // checked for the next one before Run checks is pressed again.
   const markStale = () => {
     if (doctorRunning || !list.querySelector("li")) return;
+    // `input` fires per keystroke: announce once until a run clears the rows, not per character.
+    if (list.querySelector("li.stale")) return;
     announce.textContent = "";
     announce.textContent = "Checks are stale — press Run checks to check the current choices.";
     for (const row of list.querySelectorAll("li")) row.classList.add("stale");
@@ -34,6 +36,10 @@ export async function runDoctor(
     if (staleBound.has(ctl)) continue;
     staleBound.add(ctl);
     ctl.addEventListener("change", markStale);
+    // The directory is typed text: `change` fires only on blur/Enter, so rows
+    // still read current while the user edits a different checkout. `input`
+    // marks them stale as soon as the value diverges from what was checked.
+    if (id === "doctor-dir") ctl.addEventListener("input", markStale);
   }
   // Clear then set: an identical repeated result still announces (WCAG 4.1.3).
   announce.textContent = "";

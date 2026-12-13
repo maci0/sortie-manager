@@ -11,6 +11,7 @@ const ops = readFileSync("web/operations.ts", "utf8");
 const prov = readFileSync("web/provisioning.ts", "utf8");
 const paseoWeb = readFileSync("web/paseo.ts", "utf8");
 const artifacts = readFileSync("web/artifacts.ts", "utf8");
+const wall = readFileSync("web/wall.ts", "utf8");
 
 test("byte sizes name PiB past TiB and huge KiB counters never overflow through v * 1024", () => {
   // The formatter lives in web/bytes.ts (shared with resources `formatRate`);
@@ -258,6 +259,18 @@ test("boot failure and refused attach launches name the recovery instead of read
   // Changing a preflight choice after a run marks the rows stale, not silently current.
   expect(doctor).toContain('"Checks are stale — press Run checks to check the current choices."');
   expect(doctor).toContain('row.classList.add("stale")');
+});
+
+test("typing a new doctor directory, a deselected timeline and a failed wall thumbnail name the next step", () => {
+  // change on the doctor directory fires only on blur/Enter: typing a different
+  // checkout left rows reading current. input marks stale once (not per keystroke).
+  expect(doctor).toContain('if (id === "doctor-dir") ctl.addEventListener("input", markStale);');
+  expect(doctor).toContain('if (list.querySelector("li.stale")) return;');
+  // Refresh on the job timeline with nothing selected was a silent no-op.
+  expect(ops).toContain("No machine selected — pick a machine in the fleet list, then press Refresh.");
+  // A wall tile whose thumbnail stream failed stayed a black box; it now says so and names the open button.
+  expect(wall).toContain("Desktop preview unavailable — press");
+  expect(wall).toContain('screen.replaceChildren(el("p", { className: "hint" }');
 });
 
 test("Nomad busy disables every action and failures name the retry", () => {
