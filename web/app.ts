@@ -393,6 +393,8 @@ async function mountGraphics() {
         else setTimeout(done, 0);
       });
       if (gen !== graphicsGen) return;
+      // Data-saver connections keep the potato paint: the GPU chunk is a ~259 KB gz (1 MB raw) upgrade for a map potato already drew, and the user asked the browser to save data. Switching the Graphics radios to Full remounts and fetches it then.
+      if ((navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData) return;
       // No WebGL2 and no WebGPU means the GPU chunk (~209 KB brotli) can only fall
       // back to the potato paint already on screen: probe before paying for it.
       // A probe context is cheap and its failure is the same answer the chunk's

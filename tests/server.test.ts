@@ -393,7 +393,10 @@ test("sessions pass sortie's JSON through; meta comes from sortie schema", async
   // A GET that negotiated no encoding (identity) still carries Vary, so a
   // shared cache keys the fleet answer per encoding either way.
   expect(r.headers.get("vary")).toBe("Accept-Encoding");
-  expect(((await r.json()) as { items: { id: string }[] }).items[0]?.id).toBe("20261211-122115");
+  const sessionsBody = (await r.json()) as { items: { id: string }[] };
+  expect(sessionsBody.items[0]?.id).toBe("20261211-122115");
+  // `deploy_key` ships in fake-sortie's ls but no web/ reader names it (Item has no such field): the polled wire payload drops it per machine.
+  expect(sessionsBody.items[0]).not.toHaveProperty("deploy_key");
   const meta = (await (await fetch(`${base}/api/meta`, { headers: authed })).json()) as { version: string; launch: string; profiles: string[] };
   expect(meta.version).toBe("9.9.9");
   expect(meta.launch).toBe("run");
@@ -1294,8 +1297,8 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
     expect(f).toMatch(/^\/fonts\/b612-(?:mono-)?latin-(?:400|700)-normal\.woff2$/);
     const fr = await fetch(`${base}${f}`, { headers: authed });
     expect(fr.status).toBe(200);
-    // Canonical font names are unhashed: max-age=0 + must-revalidate (ETag 304 on every use), never immutable across an upgrade.
-    expect(fr.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    // Canonical font names never change bytes within a checkout (release tests pin the woff2 files byte-exact), so they ride immutable like hashed chunks instead of a revalidation round trip per visit.
+    expect(fr.headers.get("cache-control")).toContain("immutable");
     // Byte-exact against the vendored face, not merely non-empty: a route serving an
     // empty or wrong-face body under a preloaded name passes >0 only if non-empty, and
     // the byte-exact href/src sweep below covers only refs it can see in this document.

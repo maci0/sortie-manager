@@ -529,3 +529,11 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   expect(term).toContain("fontSize: 13");
   expect(term).toContain("--step--1 (0.8125rem)");
 });
+
+test("data-saver connections keep the potato paint instead of eagerly downloading the GPU chunk", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  // The GPU chunk is ~259 KB gz for an upgrade of an already-painted map; a saveData
+  // connection must skip the import (the Full radio remounts and fetches it on demand).
+  expect(app).toContain('connection?.saveData) return;');
+  expect(app.indexOf("saveData")).toBeLessThan(app.indexOf('import("./viz/gpu.ts")'));
+});

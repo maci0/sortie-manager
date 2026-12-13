@@ -128,8 +128,10 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
 
 // Unhashed URLs must revalidate on every use: a long max-age would make
 // must-revalidate dormant while fresh, serving stale bytes for up to a year
-// after an upgrade changes the file under the same URL (webperf §4).
-test("unhashed-URL cache policy revalidates every use; hashed chunks stay immutable", () => {
+// after an upgrade changes the file under the same URL (webperf §4). The
+// canonical font names are the exception: their bytes are pinned to the
+// checked-in woff2 files, so they share the immutable policy with hashed chunks.
+test("unhashed-URL cache policy revalidates every use; hashed chunks and pinned fonts stay immutable", () => {
   expect(REVALIDATE_CC).toBe("public, max-age=0, must-revalidate");
   expect(IMMUTABLE_CC).toContain("immutable");
 });

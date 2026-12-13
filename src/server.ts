@@ -1062,7 +1062,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       logLine("debug", "perf sample", { rid, ttfb, domContentLoaded, load: loadMs, transfer, encoded, decoded, type, saveData }, undefined, ts);
       return json({ ok: true });
     }
-    if (m === "GET" && p.length === 1 && p[0] === "sessions") return fromSortie(await lsCached(), req);
+    if (m === "GET" && p.length === 1 && p[0] === "sessions") {
+      const ls = await lsCached();
+      if (!ls.ok) return fromSortie(ls, req);
+      // `deploy_key` is sortie's install fact (whether the session holds a deploy key), read nowhere in web/ (Item, web/types.ts, has no such field): strip it from the polled wire payload so every 15 s fleet poll stops re-sending it per machine. Other fields pass through untouched; the ls cache and /metrics fleet reads keep the raw data.
+      const data = ls.data;
+      const items = typeof data === "object" && data !== null && Array.isArray((data as { items?: unknown }).items)
+        ? (data as { items: Record<string, unknown>[] }).items.map(({ deploy_key: _drop, ...rest }) => rest)
+        : undefined;
+      return fromSortie({ ok: true, data: items === undefined ? data : { ...(data as Record<string, unknown>), items } }, req);
+    }
     if (m === "GET" && p.length === 2 && p[0] === "sessions") return fromSortie(await sortieJSON(cfg, ["status", "--", id], undefined, { logFailure: true }), req);
     if (m === "GET" && p.length === 3 && p[0] === "sessions" && p[2] === "artifacts") {
       const result = await readArtifacts(id, url.searchParams, (script, input) => sshProbe(id, script, "artifacts", true, input), ts);
@@ -1575,8 +1584,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
-        // Content-hashed chunk names are immutable; canonical font names are not (the same /fonts/<file> URL serves new bytes after an upgrade), so fonts revalidate.
-        const cc = name.endsWith(".woff2") ? REVALIDATE_CC : IMMUTABLE_CC;
+        // Content-hashed chunk names and canonical font names never change bytes within a checkout (font bytes are pinned to the checked-in woff2 files in tests/release.test.ts), so both ride immutable; a font bump lands as a new checkout, not new bytes under a live name.
+        const cc = IMMUTABLE_CC;
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
         return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name, ts), "page_build");
       }
@@ -1592,7 +1601,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", REVALIDATE_CC, 9, `/fonts/${file}`, ts), "font_file");
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, `/fonts/${file}`, ts), "font_file");
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);

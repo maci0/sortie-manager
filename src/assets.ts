@@ -9,7 +9,7 @@ import { errFields, logLine } from "./log.ts";
 
 /** Cached assets and the document compress at level 9 (gzip 9, zstd 19 — built once, served forever). The document's bytes are fixed per server, so its variants join the same cached path: zstd 19 on the ~19 KB document costs ~5 ms once and saves ~250 B on every first navigation. */
 export const IMMUTABLE_CC = "public, max-age=31536000, immutable";
-/** Unhashed URLs (xterm.css, canonical font names, noVNC modules): revalidate on every use (`max-age=0` + `must-revalidate`), answered 304 by ETag when bytes are unchanged, so changed bytes under the same URL are never served stale after an upgrade. `immutable` is only for content-hashed chunk names. */
+/** Unhashed URLs (xterm.css, noVNC modules): revalidate on every use (`max-age=0` + `must-revalidate`), answered 304 by ETag when bytes are unchanged, so changed bytes under the same URL are never served stale after an upgrade. `immutable` is only for content-hashed chunk names and the canonical font names, whose bytes are pinned by `tests/release.test.ts` to the checked-in woff2 files and never change under a name within a checkout. */
 export const REVALIDATE_CC = "public, max-age=0, must-revalidate";
 
 /** Precompressed variants of one asset, built once and served per encoding. */
