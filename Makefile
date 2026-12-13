@@ -88,8 +88,15 @@ install: check-bun
 # drift from the committed lock or poison CI's install cache under its
 # key. Any value other than unset/empty or "1" refuses outright instead
 # of silently reading as unfrozen: a typo'd CI value must not reopen the
-# drift path the guard exists to close.
+# drift path the guard exists to close. `rm -rf node_modules` first: a
+# frozen install over an existing tree never prunes undeclared extras
+# (verified: a stray `@webgpu/types` survives `--frozen-lockfile` and
+# even `--force`), so the installed tree could ship a package the lock
+# never named while every gate but the installed-set test stayed green.
+# The install cache (`~/.bun`) makes the rebuild a cache hit, not a
+# re-download; CI starts from an empty tree, so the rm is a no-op there.
 	@case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1) ;; *) echo "install: MAKE_INSTALL_FROZEN_ONLY must be unset or 1, found '$$MAKE_INSTALL_FROZEN_ONLY'; refusing to guess unfrozen" >&2; exit 2 ;; esac
+	@rm -rf node_modules
 	@bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit 1; }
 
 run: check-bun check-deps

@@ -1,3 +1,4 @@
+import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { CLI_HELP, expandSeparator, installGlobalErrorCapture, packageVersion, parseCliArgs, rawArgv, readyFields } from "./cli.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
@@ -928,23 +929,31 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (bytes) lazyTexts.set(lazy, decoder.decode(bytes));
         }
         const preloadLow = (name: string): string => `<link rel="modulepreload" href="/${name}" fetchpriority="low">`;
-        let hints = "";
-        for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hints += preloadLow(lazy);
+        // Hint names collected set-wise, emitted in codepoint order at the
+        // tag below: `lazyTexts` discovery order is Bun.build's chunk
+        // enumeration order, so the served page bytes (and the page-build
+        // reproducibility test's two-build diff) otherwise ride on the
+        // bundler's internal ordering instead of an explicit sort. The
+        // high-priority entry tag still leads; every low hint follows in
+        // name order, closure deps included.
+        const hintNames: string[] = [];
+        const hint = (name: string): void => { hintNames.push(name); };
+        for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hint(lazy);
         // The telemetry chunk (web/telemetry.ts, is mountTelemetry) is lazy-imported
         // on first pick: modulepreload it low beside the entry (3.8 KB, ~1.4 KB br).
-        for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hints += preloadLow(lazy);
+        for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hint(lazy);
         // The desktops wall (web/wall.ts) is lazy-imported at the first dashboard paint
         // (paintDashboard appends it without awaiting, so the insights cards paint
         // first): modulepreload it low beside the entry (~2 KB) so the card lands
         // with the dashboard instead of waterfalling a hop behind the entry parse.
         // No wall stream connects until "Show desktops" is pressed.
-        for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hints += preloadLow(lazy);
+        for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hint(lazy);
         // The plain-graphics chunk (web/viz/potato.ts, the Canvas 2D renderer string)
         // is lazy-imported by mountPotato on the first graphics mount: modulepreload
         // it low beside the entry (~4.4 KB) so the interim/fallback paint lands with
         // the fleet instead of waterfalling a hop behind the entry parse. A missing
         // or renamed chunk simply skips its hint, like the lanes marker above.
-        for (const [lazy, text] of lazyTexts) if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hints += preloadLow(lazy);
+        for (const [lazy, text] of lazyTexts) if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hint(lazy);
         // The distro-mark chunk (web/distro.ts, distroIcon) is deliberately not
         // preloaded: it is ~23 KB raw / ~9 KB br on every load, but only a machine
         // pick (renderFacts) ever reads it, and the OS name paints without it
@@ -953,12 +962,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // bytes most visits never use.
         for (const [lazy, text] of lazyTexts) {
           if (!text.includes("Needs attention")) continue;
-          hints += preloadLow(lazy);
+          hint(lazy);
           // Walk the static closure breadth-first over built bytes only (no fetch):
           // `from"./chunk-…"` and side-effect `import"./chunk-…"` edges alike,
           // transitively, so depth-2 chunks (profile-views' bulk/resources) are
           // hinted beside their parent instead of discovered a hop later.
-          const seen = new Set<string>([entryChunk, ...hints.matchAll(/href="\/(chunk-[A-Za-z0-9_-]+\.js)"/g).map((m) => defined(m[1]))]);
+          const seen = new Set<string>([entryChunk, ...hintNames]);
           const queue = [lazy];
           while (queue.length) {
             const cur = defined(queue.shift());
@@ -966,12 +975,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             for (const dep of new Set([...curText.matchAll(/(?:from|import)"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
               if (seen.has(dep) || !built.assets.has(dep)) continue;
               seen.add(dep);
-              hints += preloadLow(dep);
+              hint(dep);
               queue.push(dep);
             }
           }
           break;
         }
+        const hints = [...new Set(hintNames)].sort(codepoint).map(preloadLow).join("");
         const tag = `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${hints}`;
         pageHtmlCache = pageHtmlCache.replace(/<script type="module"[^>]*>/, `${tag}$&`);
       }

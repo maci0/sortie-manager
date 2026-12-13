@@ -1,3 +1,4 @@
+import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -1607,7 +1608,11 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.test).toContain("run 'make install' first");
   // bun-run mirrors for the make-only targets: verify chains the guarded
   // check/validate/sbom scripts, sbom/demo name a bare clone like the rest.
-  expect(pkg.scripts?.verify).toBe("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file run check && bun --no-env-file run validate && bun --no-env-file run sbom");
+  // Each leg carries its own prefix: a leading `LC_ALL=C ... cmd && cmd2`
+  // binds the assignments to the first command only, so validate/sbom
+  // floated on the host locale/TZ/epoch under a bare `bun run verify`
+  // (their own scripts re-pin internally, but the chain must state it).
+  expect(pkg.scripts?.verify).toBe("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file run check && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file run validate && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file run sbom");
   expect(pkg.scripts?.sbom).toContain("run 'make install' first");
   expect(pkg.scripts?.sbom).toContain("rm -f sbom.cdx.json; LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
   // The SBOM leg is the one artifact-producing build step the epoch pin missed:
@@ -1625,6 +1630,13 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org");
   expect(make).toContain("refusing to drift from bun.lock");
   expect(make).not.toContain("retrying once without --frozen-lockfile");
+  // The install rebuilds the tree from empty: a frozen install over an
+  // existing `node_modules` never prunes undeclared extras (a stray
+  // `@webgpu/types` survived both `--frozen-lockfile` and `--force` in
+  // a scratch copy), so without the rm the tree ships a package the
+  // lock never named and only the installed-set test above notices.
+  expect(make).toContain("\t@rm -rf node_modules\n\t@bun --no-env-file install --frozen-lockfile");
+  expect(make).toContain("never prunes undeclared extras");
   expect(pkg.scripts?.sbom).toContain("bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.demo).toContain("run 'make install' first");
   expect(pkg.scripts?.demo).toContain('SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie"');
@@ -2207,14 +2219,18 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
         if (altBuilt.assets[lazy]) lazyTexts.set(lazy, textOf(lazy));
       }
       const preloadLow = (name: string): string => `<link rel="modulepreload" href="/${name}" fetchpriority="low">`;
-      for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hints += preloadLow(lazy);
-      for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hints += preloadLow(lazy);
-      for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hints += preloadLow(lazy);
-      for (const [lazy, text] of lazyTexts) if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hints += preloadLow(lazy);
+      // Mirror src/server.ts: hints are emitted in codepoint order, not
+      // Bun.build chunk-discovery order (see the server comment).
+      const hintNames: string[] = [];
+      const hint = (name: string): void => { hintNames.push(name); };
+      for (const [lazy, text] of lazyTexts) if (text.includes("#map-view")) hint(lazy);
+      for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hint(lazy);
+      for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hint(lazy);
+      for (const [lazy, text] of lazyTexts) if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hint(lazy);
       for (const [lazy, text] of lazyTexts) {
         if (!text.includes("Needs attention")) continue;
-        hints += preloadLow(lazy);
-        const seen = new Set<string>([entryChunk, ...hints.matchAll(/href="\/(chunk-[A-Za-z0-9_-]+\.js)"/g).map((m) => defined(m[1]))]);
+        hint(lazy);
+        const seen = new Set<string>([entryChunk, ...hintNames]);
         const queue = [lazy];
         while (queue.length) {
           const cur = defined(queue.shift());
@@ -2222,12 +2238,13 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
           for (const dep of new Set([...curText.matchAll(/(?:from|import)"\.\/(chunk-[A-Za-z0-9_-]+\.js)"/g)].map((m) => defined(m[1])))) {
             if (seen.has(dep) || !altBuilt.assets[dep]) continue;
             seen.add(dep);
-            hints += preloadLow(dep);
+            hint(dep);
             queue.push(dep);
           }
         }
         break;
       }
+      hints = [...new Set(hintNames)].sort(codepoint).map(preloadLow).join("");
     }
     const altNormalized = entryChunk
       ? altServed.replace(/<script type="module"[^>]*>/, `<link rel="modulepreload" href="/${entryChunk}" fetchpriority="high">${hints}$&`)
