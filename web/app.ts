@@ -637,7 +637,7 @@ const stored = <T extends string>(key: string, allowed: readonly T[]): T => (all
 const view = $<HTMLSelectElement>("fleet-view");
 
 function changeView(profile: string) {
-  if (bulking) return;
+  if (bulking) { view.value = profile; setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad"); return; }
   view.value = profile;
   visibleMemo = null;
   stateFilter = null;
@@ -996,6 +996,17 @@ function renderDashboard() {
   return guard(insightsModule().then(paintDashboard), "action-status");
 }
 
+function emptyDashboard(): HTMLElement {
+  const clear = el("button", { type: "button", className: "mini" }, "Clear filters");
+  clear.addEventListener("click", () => {
+    stateFilter = null;
+    view.value = "";
+    setFilter("");
+    $<HTMLInputElement>("fleet-filter").focus();
+  });
+  return el("p", { className: "hint" }, "No machines match the current filter, profile view or state. ", clear);
+}
+
 async function paintDashboard({ overview }: typeof import("./insights.ts")) {
   const box = $("dashboard");
   if (box.hidden) return;
@@ -1028,7 +1039,7 @@ async function paintDashboard({ overview }: typeof import("./insights.ts")) {
     setFilter, select, shortName, hubOf, runs, tokRate, tok, sorters: SORTERS, changeView, api, interval: meta?.intervalS ?? 2,
     nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono()),
     monoMs: browserClocks.mono,
-  }) : [el("p", { className: "hint" }, "No machines match the current filter, profile view or state. Clear the fleet search (/) and the state chips to see the full fleet.")]));
+  }) : [emptyDashboard()]));
 
   refocus(dashFocus, box);
   void wallCardDeps().then((wall) => {
@@ -2228,7 +2239,7 @@ function releaseSubmitKey(map: Map<string, { key: string; payload: string }> | {
 }
 
 async function launch(f: HTMLFormElement) {
-  if (launching) return;
+  if (launching) { setStatus("launch-status", "A launch is already running — wait for it to finish, then press Launch again.", "bad"); return; }
   launching = true;
   const go = $<HTMLButtonElement>("launch-go");
   const label = go.textContent;

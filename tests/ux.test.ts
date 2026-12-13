@@ -720,3 +720,14 @@ test("empty preset export and bare sign-in link name the next step, clipped labe
   expect(alerts).toContain("name.title = event.name");
   expect(alerts).toContain("head.title = newest");
 });
+
+
+test("dashboard empty state and busy guards name the wait instead of dead-ending", () => {
+  const empty = app.slice(app.indexOf("function emptyDashboard"), app.indexOf("async function paintDashboard"));
+  expect(empty).toContain('"Clear filters"');
+  expect(empty).toContain('view.value = "";');
+  expect(app).toContain("emptyDashboard()");
+  expect(app).not.toContain("Clear the fleet search (/) and the state chips to see the full fleet.");
+  expect(app).toContain('A launch is already running');
+  expect(app).toContain('a bulk action is already running; wait for it to finish');
+});
