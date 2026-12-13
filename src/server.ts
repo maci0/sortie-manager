@@ -1385,8 +1385,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // submit refuses instead of provisioning a second machine. Checked before any
       // admission is taken; the hash scope frees at terminal exit, so a later
       // deliberate launch runs again.
-      if (count === 1 && wsLaunches.peek(`launch:${hash}`, hash)) return bad("launch already in progress", 409);
-      const admission = await reserveLaunch(count);
+      // Claim the hash synchronously (no await between claim and the wsLaunches peek) so a concurrent terminal open cannot slip past during reserveLaunch: the claim covers both an in-flight provisioning job and a claimant still awaiting reserveLaunch.
+      const hashClaim = count === 1 ? provisioning.claimHash(hash, true) : null;
+      if (count === 1 && (!hashClaim || wsLaunches.peek(`launch:${hash}`, hash))) { hashClaim?.(); return bad("launch already in progress", 409); }
+      let admission: Awaited<ReturnType<typeof reserveLaunch>>;
+      try { admission = await reserveLaunch(count); } catch (e) { hashClaim?.(); throw e; }
       const inRequest = AsyncLocalStorage.snapshot();
       const job = provisioning.submit(hash, idempotencyKey(req.headers) ?? undefined, count, (index, signal) => inRequest(async (): Promise<SortieResult> => {
         const result = cleanLaunchResult(await launchCopy(cfg, argv, cwd, index, { signal, timeoutMs: PROVISION_RUNTIME_MS }));
@@ -1395,9 +1398,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return { ok: false, kind: result.kind, exitCode: result.exitCode, message: tailChars(result.message, 2048) };
       }), "release" in admission);
       if ("release" in admission) {
-        if (job.kind === "ok" && !job.replay) void job.done.then(admission.release);
-        else admission.release();
-      } else if (job.kind === "budget") return bad(admission.message, admission.status);
+        if (job.kind === "ok" && !job.replay) void job.done.then(() => { admission.release(); hashClaim?.(); });
+        else { admission.release(); hashClaim?.(); }
+      } else { hashClaim?.(); if (job.kind === "budget") return bad(admission.message, admission.status); }
       if (job.kind !== "ok") {
         if (job.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
         logLine("warn", "provisioning refused", { rid, reason: "queue full" }, undefined, ts);
@@ -1665,11 +1668,18 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
           // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
           const argv = detachedArgv(spec.argv);
-          const admission = await reserveLaunch(1);
-          if (!("release" in admission)) return bad(admission.message, admission.status);
+          const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
+          const launchScopeKey = `launch:${hash}`;
+          // Claim the hash synchronously before the reserveLaunch await, so a concurrent HTTP provisioning submit cannot slip past hasInFlight during it (the HTTP peer claims the same hash the same way). Held until exit via provisionSlot below.
+          const hashClaim = provisioning.claimHash(hash);
+          if (!hashClaim) return bad("launch already in progress", 409);
+          let admission: Awaited<ReturnType<typeof reserveLaunch>>;
+          try { admission = await reserveLaunch(1); } catch (e) { hashClaim(); throw e; }
+          if (!("release" in admission)) { hashClaim(); return bad(admission.message, admission.status); }
           const slot = provisioning.terminalSlot();
           if (!slot) {
             admission.release();
+            hashClaim();
             logLine("warn", "provisioning refused", { rid, route, reason: "terminal slot full" }, undefined, ts);
             return bad("Provisioning is at capacity. Submit a detached launch to the queue.", 429);
           }
@@ -1682,6 +1692,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             provisionFreed = true;
             admission.release();
             slot();
+            hashClaim();
           };
           // One logical launch, guarded for every caller (keyed, unkeyed, or a second tab's
           // different key): the first provisions, a concurrent duplicate of the same spec is
@@ -1690,15 +1701,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // exit (re-stamped in the exited path), so its lost-socket retry under that key is
           // refused too; the hash guard frees at exit, so a later deliberate relaunch runs again.
           const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
-          const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
-          const launchScopeKey = `launch:${hash}`;
-          // Cross-transport guard: HTTP provisioning already running this spec owns the
-          // logical launch; refuse before claiming so no second machine starts. The
-          // job hash scope frees when it settles, so a later deliberate relaunch runs.
-          if (provisioning.hasInFlight(hash)) {
-            provisionSlot();
-            return bad("launch already in progress", 409);
-          }
+          // Cross-transport guard: hashClaim (taken synchronously before reserveLaunch) already refused a concurrent HTTP job for this hash; re-checking hasInFlight needs no second claim.
           const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
           if (c.verdict !== "claimed") {
             provisionSlot();

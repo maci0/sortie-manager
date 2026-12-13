@@ -50,6 +50,7 @@ export class Provisioning {
   private readonly mintId: () => string;
   private readonly timers: ProvisionTimers;
   private active = 0;
+  private readonly claims = new Set<string>();
 
   // `now`/`mintId` are the injectable seams (mirroring `Config.now`/`Config.jobId`): production
   // defaults keep real monotonic time and crypto UUIDs; a test or simulation passes its clock
@@ -142,7 +143,22 @@ export class Provisioning {
     return false;
   }
 
+  /** Claim `hash` in flight synchronously, before any await, so a concurrent duplicate on another transport cannot also pass its guard during the claimant's awaits. `release` is idempotent; a hash is claimable again once released. */
+  claimHash(hash: string, joinable = false): (() => void) | null {
+    // An in-flight job is joinable via submit()'s replay, not a duplicate: handing back a no-op release for it lets the HTTP caller join instead of 409ing. Only a bare claim (a claimant still in reserveLaunch, no job yet) refuses. A terminal launch cannot join a job, so its caller passes joinable=false and an in-flight job refuses.
+    if (this.hasInFlight(hash)) return joinable ? () => {} : null;
+    if (this.claims.has(hash)) return null;
+    this.claims.add(hash);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.claims.delete(hash);
+    };
+  }
+
   terminalSlot(): (() => void) | null {
+    // Checked and claimed in this synchronous turn (see claimHash).
     if (this.active >= this.parallel || this.controller.signal.aborted) return null;
     this.active++;
     let released = false;

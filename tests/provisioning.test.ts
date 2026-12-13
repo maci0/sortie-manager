@@ -30,6 +30,32 @@ test("provisioning refuses a non-integer slot cap or queue wait at construction"
   for (const s of slots) s?.();
 });
 
+test("claimHash refuses a concurrent duplicate in the same synchronous turn and frees on release", () => {
+  const queue = new Provisioning(2);
+  const claim = defined(queue.claimHash("spec"));
+  expect(queue.claimHash("spec")).toBeNull();
+  expect(queue.claimHash("spec", true)).toBeNull();
+  expect(queue.claimHash("other")).not.toBeNull();
+  claim();
+  claim();
+  expect(queue.claimHash("spec")).not.toBeNull();
+});
+
+test("claimHash joins an in-flight job only when joinable (HTTP), never for a terminal", async () => {
+  const queue = new Provisioning(1);
+  const gate = Promise.withResolvers<void>();
+  const job = queue.submit("spec", undefined, 1, async () => {
+    await gate.promise;
+    return { ok: true as const, data: { id: "20261212-140000" } };
+  });
+  if (job.kind !== "ok") throw new Error(job.kind);
+  expect(queue.claimHash("spec")).toBeNull();
+  const join = defined(queue.claimHash("spec", true));
+  join();
+  gate.resolve();
+  await job.done;
+});
+
 test("queue shares slots with terminals, deduplicates, and cancels only queued copies", async () => {
   const queue = new Provisioning(2);
   const terminal = defined(queue.terminalSlot());
