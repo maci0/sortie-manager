@@ -15,7 +15,7 @@ import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount } from "./bytes.ts";
-import { browserClocks, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
+import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
 import type { Card, Item, Run } from "./types.ts";
 
 const FLEET_POLL_MS = 15_000;
@@ -242,7 +242,8 @@ function since(iso: string): string {
  * (EDT then EST) and without it two different instants render identically. */
 function localTime(iso: string): string {
   const at = parseInstantMs(iso);
-  return at === null ? na : new Date(at).toLocaleString(undefined, { timeZoneName: "short" });
+  const d = at === null ? null : dateOf(at);
+  return d === null ? na : d.toLocaleString(undefined, { timeZoneName: "short" });
 }
 const age = (iso: string): string => { const s = since(iso); return s === na ? na : `${s} ago`; };
 

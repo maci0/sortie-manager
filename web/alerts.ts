@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
 /** Fleet change events: what moved between two `sortie ls` polls, the activity strip, toasts and notifications. */
+import { dateOf } from "./time.ts";
 import { lampOf, type Lamp } from "./viz/model.ts";
 
 export type FleetEntry = { id: string; name: string; machine: string };
@@ -53,7 +54,7 @@ export function toastLines(events: FleetEvent[]): { text: string; severity: "fai
   return [{ text: `${hits.length} machines need attention, ${failed} failed`, severity: failed ? "failed" : "caution" }];
 }
 
-type Logged = { at: Date; event: FleetEvent };
+type Logged = { at: Date | null; event: FleetEvent };
 
 /** Owns #activity and #toasts; `select` is called with an id still in the fleet. */
 const DISK_FULL_PCT = 90;
@@ -124,7 +125,7 @@ export class Activity {
     const failed = fleet.filter((m) => lampOf(m.machine) === "failed").length;
     document.title = failed ? `(${failed} failed) ${TITLE}` : TITLE;
     if (!events.length) return;
-    const at = new Date(this.atMs());
+    const at = dateOf(this.atMs());
     this.log = [...events.map((event) => ({ at, event })), ...this.log].slice(0, LOG_MAX);
     if (this.list.hidden) this.unseen += events.length;
     this.renderHead();
@@ -230,13 +231,15 @@ function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return el as T;
 }
 
-/** Time, a lamp in the new state's color (plain when gone), name and change; all text via textContent. */
+/** Time, a lamp in the new state's color (plain when gone), name and change; all text via textContent. An unnameable clock reading (`at` null) shows no time instead of throwing on `toISOString()` mid-render. */
 function entry({ at, event }: Logged): Node[] {
   const time = document.createElement("time");
-  time.dateTime = at.toISOString();
-  // Zone abbreviation: on the fall-back night the same wall time occurs twice (EDT then
-  // EST), and the bare wall time would name two different instants identically.
-  time.textContent = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+  if (at !== null) {
+    time.dateTime = at.toISOString();
+    // Zone abbreviation: on the fall-back night the same wall time occurs twice (EDT then
+    // EST), and the bare wall time would name two different instants identically.
+    time.textContent = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+  }
   const lamp = document.createElement("span");
   lamp.className = event.kind === "disappeared" ? "lamp" : `lamp ${event.to}`;
   lamp.setAttribute("aria-hidden", "true");

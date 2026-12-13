@@ -5,6 +5,11 @@ export { DATE_MAX_MS, parseInstantMs } from "../instant.ts";
 /** Production browser clocks: the wall and monotonic sources, read at call time. A seeded harness constructs `ServerClock` with its own pair instead, so one seed replays every age and stamp. */
 export const browserClocks = { wall: (): number => Date.now(), mono: (): number => performance.now() } as const;
 
+/** The `Date` naming `ms`, or `null` when `ms` names no instant a `Date` can hold (non-finite, or past ±`DATE_MAX_MS`, where `toISOString()` throws RangeError). The one guard every browser stamp formats through, like `logLine`'s on the server (`src/log.ts`): a skewed/stepped clock reading must degrade to "no time", never throw mid-render. */
+export function dateOf(ms: number): Date | null {
+  return Number.isFinite(ms) && Math.abs(ms) <= DATE_MAX_MS ? new Date(ms) : null;
+}
+
 const HTTP_MONTHS = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 } as const;
 // RFC 9110 HTTP-date, the only three forms a `Date` header may carry (IMF-fixdate, RFC 850,
 // asctime). `Date.parse` is not used for it: engines accept zone-less and ISO spellings there,

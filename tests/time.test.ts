@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { parseInstantMs } from "../src/time.ts";
+import { dateOf } from "../web/time.ts";
 import { parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
 
 test("parseInstantMs accepts zone-bearing stamps at their instant", () => {
@@ -143,6 +144,15 @@ test("ServerClock ages remote stamps by the server clock, not the skewed browser
   expect(clock.now(wall, Number.NaN)).toBe(wall);
   clock.observe(null, 9_000);
   expect(clock.now(wall, 70_000)).toBe(header + 65_000);
+});
+
+test("dateOf names only instants a Date can hold, so a broken clock reading degrades instead of throwing", () => {
+  // `new Date(NaN).toISOString()` throws RangeError; a stepped/skewed clock must not crash a render.
+  expect(dateOf(Number.NaN)).toBeNull();
+  expect(dateOf(Number.POSITIVE_INFINITY)).toBeNull();
+  expect(dateOf(8640000000000001)).toBeNull();
+  expect(dateOf(0)?.toISOString()).toBe("1970-01-01T00:00:00.000Z");
+  expect(dateOf(8640000000000000)).not.toBeNull();
 });
 
 test("ServerClock falls back to the wall reading when anchor plus elapsed overflows", () => {

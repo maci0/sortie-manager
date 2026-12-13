@@ -1,5 +1,6 @@
 import { defined } from "../defined.ts";
 import { meanStep } from "./bytes.ts";
+import { dateOf } from "./time.ts";
 import { showDialogRestoringFocus } from "./dom.ts";
 import { COLORS } from "./viz/model.ts";
 import { SERIES } from "./series.ts";
@@ -160,7 +161,8 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       for (const { value } of points) if (value !== null && value > max) max = value;
       // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST),
       // as `localTime` in app.ts already does; a bare `toLocaleString()` renders both instants alike.
-      const time = (at: number) => new Date(at).toLocaleString(undefined, { timeZoneName: "short" });
+      // An unnameable stored instant reads as no time (`dateOf` null), never "Invalid Date".
+      const time = (at: number) => dateOf(at)?.toLocaleString(undefined, { timeZoneName: "short" }) ?? "n/a";
       status.textContent = points.length
         ? `${time(result.start)} to ${time(result.start + (result.buckets - 1) * result.step)} · ${metric.selectedOptions[0]?.text}, scale 0–${max.toPrecision(3)}`
         : choices.length ? "No readings for the selected sessions, metric and range. Pick another session, metric or range, then Refresh." : "No sessions have recorded telemetry yet. Launch a machine and wait for it to report, then Refresh.";

@@ -305,7 +305,8 @@ test("profile probe failure and stats-frame parse failure name their cause, not 
 test("profile panel stamps its Checked time on the server-anchored clock, not the browser wall clock", () => {
   const pv = readFileSync("web/profile-views.ts", "utf8");
   // The browser wall clock (`new Date()`) would stamp the scan by the device's skew/step, hours away from the ages `since` computes on the same panel; `context.nowMs` is `ServerClock` (HTTP Date + monotonic elapsed) from app.ts, evaluated at report time.
-  expect(pv).toContain("new Date(context.nowMs())");
+  expect(pv).toContain("dateOf(context.nowMs())");
+  expect(pv).not.toContain("new Date(context.nowMs())");
   expect(pv).not.toContain("Checked ${new Date()");
   expect(app).toContain("nowMs: () => serverClock.now(browserClocks.wall(), browserClocks.mono())");
   expect(app).toContain("monoMs: browserClocks.mono");

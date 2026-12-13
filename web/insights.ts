@@ -7,7 +7,7 @@ import { lampOf, LAMP_COLOR } from "./viz/model.ts";
 import { SERIES } from "./series.ts";
 import { el, svg } from "./dom.ts";
 import { breakdown, head, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
-import { parseInstantMs } from "./time.ts";
+import { dateOf, parseInstantMs } from "./time.ts";
 
 type Session = { machine: string; created: string; profile: string };
 
@@ -93,7 +93,7 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   const span = Math.max(60, defined(ages[0]) - latest);
   // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST);
   // without it two instants an hour apart label identically on the axis that night.
-  const label = (age: number) => new Date(now - age * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" });
+  const label = (age: number) => dateOf(now - age * 1000)?.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }) ?? "n/a";
   const detail = caption(`Median age ${duration(median)} · ${count} starts${count === items.length ? "" : ` · ${items.length - count} undated`}`);
   const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img",
     "aria-label": `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}.` });

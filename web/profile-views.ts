@@ -7,6 +7,7 @@ import { el, svg } from "./dom.ts";
 import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
 import { meanStep } from "./bytes.ts";
+import { dateOf } from "./time.ts";
 
 const metrics = {
   cpu: "CPU", memory: "RAM", gpu: "GPU", vram: "VRAM", temperature: "GPU temp",
@@ -449,7 +450,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     // intermediate overflows; a non-finite reading still folds to a non-finite mean.
     const sums = focus.metrics.map(() => ({ mean: 0, count: 0 }));
     function report() {
-      status.textContent = count === workers.length ? `Checked ${new Date(context.nowMs()).toLocaleTimeString(undefined, { timeZoneName: "short" })}` : `Checking ${count} / ${workers.length}`;
+      const checked = count === workers.length ? dateOf(context.nowMs()) : null;
+      status.textContent = count !== workers.length ? `Checking ${count} / ${workers.length}` : checked === null ? "Checked" : `Checked ${checked.toLocaleTimeString(undefined, { timeZoneName: "short" })}`;
       if (count !== workers.length && history[0]?.length) return;
       summary.replaceChildren();
       if (profile === "blender") {

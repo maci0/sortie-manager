@@ -116,7 +116,8 @@ test("activity stamps come from the injected (server-anchored) clock, not the br
   const alerts = readFileSync("web/alerts.ts", "utf8");
   const app = readFileSync("web/app.ts", "utf8");
   expect(alerts).toContain("atMs: () => number = () => Date.now()");
-  expect(alerts).toContain("new Date(this.atMs())");
+  expect(alerts).toContain("const at = dateOf(this.atMs())");
+  expect(alerts).not.toContain("new Date(this.atMs())");
   expect(alerts).not.toContain("const at = new Date();");
   expect(app).toContain("new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()))");
 });
