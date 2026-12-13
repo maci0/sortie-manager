@@ -188,6 +188,10 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   // Profile names are 1-40 chars (PROFILE_NAME in profiles.ts); a 41-char name is a
   // validation failure the server still answers on this route, so it labels the same.
   expect(routeOf(`/api/profiles/${"a".repeat(41)}`)).toBe("/api/profiles/:name");
+  // Any over-long name labels the same, not only up to a length cap: a 65-char name is
+  // answered by the same validation failure, and "other" would hide it from the series.
+  expect(routeOf(`/api/profiles/${"a".repeat(65)}`)).toBe("/api/profiles/:name");
+  expect(routeOf(`/api/profiles/${"a".repeat(5000)}`)).toBe("/api/profiles/:name");
   expect(routeOf("/metrics")).toBe("/metrics");
   expect(routeOf("/healthz")).toBe("/healthz");
   expect(routeOf("/ws/term")).toBe("/ws/term");

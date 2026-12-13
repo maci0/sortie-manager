@@ -7,10 +7,11 @@
 const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill|paseo|artifacts|timeline))?$/;
 // One fixed provisioning shape: the list and create paths above, plus a job id.
 const PROVISIONING_ROUTE = /^\/api\/provisioning\/[a-f0-9-]{36}$/;
-// Bounded length, not PROFILE_NAME's exact length: an over-long name is answered by the
+// No length bound, not PROFILE_NAME's exact length: an over-long name is answered by the
 // route's own validation failure (400), and labelling it "other" would hide that failure
-// from the route's series. The cap keeps cardinality bounded however malformed the path.
-const PROFILE_ROUTE = /^\/api\/profiles\/([a-z0-9][a-z0-9-]{0,63})$/;
+// from the route's series. The label is one constant, so cardinality stays bounded at any
+// length; the scan is linear in the segment the server already split.
+const PROFILE_ROUTE = /^\/api\/profiles\/[a-z0-9][a-z0-9-]*$/;
 // Fixed single-segment routes: the label is the path itself, one `Set` lookup
 // instead of testing every pattern against every request path.
 const FIXED_ROUTES = new Set(["/api/history", "/api/logs", "/api/nomad", "/api/meta", "/api/perf", "/api/sessions", "/api/prune", "/api/gauntlet", "/api/otlp/v1/traces", "/api/doctor", "/api/launch", "/api/provisioning", "/api/profiles"]);

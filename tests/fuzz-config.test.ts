@@ -203,7 +203,7 @@ test("fuzz: loadConfig matches an independent model and sessionEnv strips exactl
 const FIXED_ROUTES = new Set(["/api/history", "/api/logs", "/api/nomad", "/api/meta", "/api/perf", "/api/sessions", "/api/prune", "/api/gauntlet", "/api/otlp/v1/traces", "/api/doctor", "/api/launch", "/api/provisioning", "/api/profiles"]);
 const SESSION_ROUTE = /^\/api\/sessions\/(?:\d{8}|\d{4})-\d{6}(?:\/(probe|pull|release|components|kill|paseo|artifacts|timeline))?$/;
 const PROVISIONING_ROUTE = /^\/api\/provisioning\/[a-f0-9-]{36}$/;
-const PROFILE_ROUTE = /^\/api\/profiles\/([a-z0-9][a-z0-9-]{0,63})$/;
+const PROFILE_ROUTE = /^\/api\/profiles\/[a-z0-9][a-z0-9-]*$/;
 const ROUTE_LABELS = new Set([...FIXED_ROUTES, "/metrics", "/api/sessions/:id", "/api/profiles/:name", "/api/sessions/:id/probe", "/api/sessions/:id/pull", "/api/sessions/:id/release", "/api/sessions/:id/components", "/api/sessions/:id/kill", "/api/sessions/:id/paseo", "/api/sessions/:id/artifacts", "/api/sessions/:id/timeline", "/api/provisioning/:id", "other"]);
 const MAX_LABEL_LEN = Math.max(...[...ROUTE_LABELS].map((l) => l.length));
 
