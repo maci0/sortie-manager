@@ -40,7 +40,7 @@ import { PID_MAX } from "./pid.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { PaseoTunnels, parsePaseoAgents, parsePaseoProbe, paseoProbe, validPort } from "./paseo.ts";
 import { componentsScript } from "./components.ts";
-import { headChars, lastLines, tailChars, truncateUtf8 } from "./text.ts";
+import { headChars, lastLines, tailChars, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 import { errMessage } from "./error.ts";
 import { errFields, logLine } from "./log.ts";
 import { requestId, withRequestId } from "./requestid.ts";
@@ -1774,10 +1774,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // WebSocket upgrades have no body, so the query carries the spec. Bound its
           // length before parsing (the HTTP twin streams through `parseBody`'s byte cap):
           // URL length / header limits alone leave a multi-MB spec to decode and parse
-          // per upgrade attempt.
+          // per upgrade attempt. The cap is bytes, like `parseBody`: `specText.length`
+          // counts UTF-16 units, so an astral-heavy spec slipped up to 4 bytes per unit
+          // (2 MiB of text) past a "512 KiB" gate.
           let spec: { argv: string[]; cwd: string };
           const specText = url.searchParams.get("spec") ?? "null";
-          if (specText.length > MAX_BODY_BYTES) return finish(bad("launch spec too large", 413));
+          if (utf8ByteLengthCapped(specText, MAX_BODY_BYTES) > MAX_BODY_BYTES) return finish(bad("launch spec too large", 413));
           try {
             spec = launchArgv(JSON.parse(specText) as unknown, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds, terminal: true });
           } catch (e) {

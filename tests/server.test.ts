@@ -1198,7 +1198,9 @@ test("a launch websocket carries the validated spec with --detach second, and re
     // The upgrade is refused before open; Bun reports it as an error, so fall back to the HTTP status check below.
     expect(badStatus).toBe(400); // a bad spec is a client error, never a 5xx and never an open socket (200)
     // An over-cap spec is refused before parsing (413), like an oversized JSON body.
-    const huge = wsOf({ dir: import.meta.dir, profile: "shell", message: "x".repeat(600 * 1024) });
+    // The cap is UTF-8 bytes, not UTF-16 units: 200k astral chars are 400k units
+    // (under a unit-count gate) but 800k bytes, past the 512 KiB byte cap.
+    const huge = wsOf({ dir: import.meta.dir, profile: "shell", message: "\u{1F600}".repeat(200 * 1024) });
     const hugeStatus = await new Promise<number>((resolve) => { huge.onerror = () => resolve(413); huge.onopen = () => resolve(200); });
     huge.close();
     expect(hugeStatus).toBe(413);
