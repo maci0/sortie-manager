@@ -71,7 +71,7 @@ help:
 	  'make test-one FILE=tests/text.test.ts   one test file (also FILE=tests/text, FILE=text, FILE=text.test, FILE=text.test.ts; a name matching several files refuses naming them; TEST_ARGS=-t <regex> filters within it)' \
 	  'make test-browser  Chromium E2E against local fixtures (see docs/browser-e2e.md)' \
 	  'make typecheck   tsc --noEmit' \
-	  'make check       tsc --noEmit, bun test, bash -n on the shell scripts' \
+	  'make check       tsc --noEmit, bun test, bun audit, bash/shellcheck lint (see AGENTS.md Gates)' \
 	  'make verify      make check + make validate + make sbom (full pre-commit gate; mirrors CI)' \
 	  'make validate    Biome lint on TypeScript, HTML, CSS and JSON' \
 	  'make shellcheck  bash -n plus shellcheck when installed' \

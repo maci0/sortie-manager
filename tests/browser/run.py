@@ -646,6 +646,7 @@ def main() -> None:
         with (output / "server.log").open("w", encoding="utf-8") as log, subprocess.Popen(
             ["bun", "--no-env-file", str(HERE / "server.ts")],
             cwd=home, env=env, stdout=subprocess.PIPE, stderr=log, text=True, encoding="utf-8",
+            start_new_session=True,
         ) as server:
             try:
                 assert server.stdout is not None
@@ -712,11 +713,20 @@ def main() -> None:
                     finally:
                         browser.close()
             finally:
-                server.terminate()
+                # The fixture server runs in its own session (start_new_session):
+                # terminate the group, so the timeout/kill companions spawned
+                # for the demo fleet cannot outlive a failed or interrupted run.
+                try:
+                    os.killpg(server.pid, 15)
+                except ProcessLookupError:
+                    pass
                 try:
                     server.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    server.kill()
+                    try:
+                        os.killpg(server.pid, 9)
+                    except ProcessLookupError:
+                        pass
                     server.wait()
     print("Chromium browser scenarios passed")
 

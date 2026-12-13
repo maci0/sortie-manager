@@ -1363,6 +1363,12 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // test-one must not hand the browser harness to `bun test`: name make test-browser.
   expect(make).toContain("test-one: FILE=");
   expect(make).toContain("make test-browser");
+  // `make help` names every leg `make check` runs: the old line omitted
+  // `bun audit`, the shellcheck lint and the harness `ast.parse`, so a
+  // contributor budgeting the gate read it as tsc+tests+`bash -n` only.
+  const helpCheck = /make check\s+([^']*)/.exec(make)?.[1] ?? "";
+  expect(helpCheck, "help names the audit leg").toContain("audit");
+  expect(helpCheck, "help names the shellcheck leg").toContain("shellcheck");
   // One shell-script list feeds both gates: Makefile SHELL_SCRIPTS and the
   // package.json check script must name the same files, or a script added to
   // one silently drops out of the other gate.
@@ -1471,6 +1477,14 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("bun --no-env-file run typecheck");
   expect(make).toContain("bun --no-env-file run validate");
   expect(read("tests/browser/run.py")).toContain('"SOURCE_DATE_EPOCH": "0"');
+  // The fixture server is torn down as a process group: it spawns the demo
+  // fleet children, and a bare `terminate()`/`kill()` on the leader alone
+  // leaves them running (holding the port, profiles and fleet state) past
+  // a failed harness run.
+  expect(browser).toContain("start_new_session=True");
+  expect(browser).toContain("os.killpg(server.pid, 15)");
+  expect(browser).toContain("os.killpg(server.pid, 9)");
+  expect(browser).not.toContain("server.terminate()");
   // One timestamp base everywhere: Makefile defaults SOURCE_DATE_EPOCH to 0,
   // matching the `${SOURCE_DATE_EPOCH:-0}` package.json default. A git-derived
   // make default made `make test`/`make run` differ from `bun run test`/`bun start`.
@@ -1914,6 +1928,13 @@ test(".gitignore covers .env variants and exempts the committed config template"
   expect(ignore).toContain(".env*");
   expect(ignore).toContain("!config.example");
   expect(ignore).not.toContain(".env.example");
+  // No stray-file ignore entries: `rejected.` (and its sibling `n`) were
+  // empty files created by accident in caa715d, and ignoring the name hid
+  // a repeat instead of surfacing the typo that made it. A new ignore line
+  // must name a tool's known output (cf. `sbom.cdx.json`), never a bare
+  // one-off filename.
+  expect(ignore).not.toContain("rejected.");
+  expect(ignore).not.toMatch(/^n$/m);
   expect(read("config.example")).toContain("SORTIE_MANAGER_PORT=");
 });
 

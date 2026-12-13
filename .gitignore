@@ -29,7 +29,6 @@ sbom.cdx.json
 *.tsbuildinfo
 __pycache__/
 *.pyc
-rejected.
 
 # IntelliJ based IDEs
 .idea
