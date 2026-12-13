@@ -153,6 +153,8 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   const pairs: [string, string][] = [
     ["--night", COLORS.night],
     ["--panel", COLORS.panel],
+    ["--panel-raised", COLORS.raised],
+    ["--hair", COLORS.hair],
     ["--rule", COLORS.rule],
     ["--text", COLORS.text],
     ["--dim", COLORS.dim],
@@ -516,9 +518,11 @@ test("one palette carries every view: login, dashboard series and history quote 
   const series = readFileSync("web/series.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
   // Login carries the app tokens verbatim (night plate, panel, hair rule, signal-orange route, selection).
-  for (const hex of [COLORS.night, COLORS.panel, "#7d9084", COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
+  for (const hex of [COLORS.night, COLORS.panel, COLORS.hair, COLORS.raised, COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
     expect(login.toLowerCase()).toContain(hex.toLowerCase());
   }
+  expect(login).toContain("border: 1px solid #7d9084");
+  expect(login).not.toContain("#62766a");
   expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);
   expect(css).toContain("--route-hover: #ffa14d;");
   expect(css).toContain("background: var(--route-hover)");

@@ -42,6 +42,8 @@ export function lampOf(machine: string): Lamp {
 export const COLORS = {
   night: "#0c100d",
   panel: "#171c18",
+  raised: "#232a24",
+  hair: "#7d9084",
   selection: "#333d33",
   grid: "#8a9c8f",
   rule: "#8fa294",

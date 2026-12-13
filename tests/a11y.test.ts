@@ -562,6 +562,7 @@ test("a11y round 14: hair/grid 3:1, forced-colors topology ring, GPU canvas hidd
   expect(css).toContain(".js-progress-skin { border: 1px solid CanvasText; }");
   const loginpage = readFileSync("src/loginpage.ts", "utf8");
   expect(loginpage).toContain("border: 1px solid #7d9084");
+  expect(loginpage).not.toContain("#62766a");
   expect(loginpage).not.toContain("#2c3830");
   // The GPU bitmap is visual-only from mount, not only after publishViews sweeps (WCAG 1.1.1/4.1.2).
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
