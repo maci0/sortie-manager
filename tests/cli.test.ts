@@ -196,6 +196,10 @@ test("server --help exits 0 on stdout with empty stderr, reading no config", asy
   expect(r.out).toContain("--version");
   expect(r.out).toContain("SORTIE_MANAGER_PORT");
   expect(r.out).toContain("Exit codes");
+  // The history flags require absolute paths, so help must say so in prose,
+  // not only in the (exit 2) rejection the wrong spelling earns.
+  expect(r.out).toContain("absolute <dest>");
+  expect(r.out).toContain("absolute <source>");
   // A broken env must not change help: no config load, no sortie spawn.
   const bad = await run([bun, serverTs, "--help"], { SORTIE_MANAGER_PORT: "notanint", SORTIE_MANAGER_PROT: "9999" });
   expect(bad.code).toBe(0);

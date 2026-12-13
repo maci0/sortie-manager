@@ -1657,9 +1657,14 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // binds the assignments to the first command only, so validate/sbom
   // floated on the host locale/TZ/epoch under a bare `bun run verify`
   // (their own scripts re-pin internally, but the chain must state it).
-  expect(pkg.scripts?.verify).toBe("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file run check && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file run validate && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file run sbom");
+  // The chain now ends in the `_verify` call so Bun-appended arguments
+  // (`bun run verify --help`) attach to the call, not to a closing paren.
+  expect(pkg.scripts?.verify).toContain('bun --no-env-file run check "$@"');
+  expect(pkg.scripts?.verify).toContain("bun --no-env-file run validate");
+  expect(pkg.scripts?.verify).toContain("bun --no-env-file run sbom");
+  expect(pkg.scripts?.verify).toContain('_verify "$@"');
   expect(pkg.scripts?.sbom).toContain("run 'make install' first");
-  expect(pkg.scripts?.sbom).toContain("rm -f sbom.cdx.json; LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
+  expect(pkg.scripts?.sbom).toContain("rm -f sbom.cdx.json; LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts \"$@\"");
   // The SBOM leg is the one artifact-producing build step the epoch pin missed:
   // bare `bun run sbom` (and `make sbom` outside the exported default) floated on
   // the host epoch, so the uploaded inventory differed per runner clock. Both
@@ -1699,6 +1704,32 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // node_modules it started and answered every page 503 Bundle failed
   // naming no install, while `make run` refused via check-deps.
   expect(pkg.scripts?.start).toContain("start: node_modules missing; run 'make install' first");
+  // Every package script is a bash command line Bun runs verbatim: an
+  // unbalanced brace in `start` shipped green (no gate runs it) and made
+  // `bun start`/`make run`/`make demo` die with a bash syntax error, exit 2,
+  // before any server code ran. Parse every script, not only the three
+  // SHELL_SCRIPTS files the shellcheck leg already covers.
+  for (const [name, script] of Object.entries(pkg.scripts ?? {})) {
+    const parsed = spawnSync("bash", ["-n"], { input: script, encoding: "utf8" });
+    expect(parsed.status, `package.json script ${name} parses under bash -n: ${parsed.stderr}`).toBe(0);
+  }
+  // `bun start [OPTIONS]` is documented as the same entry point, so it must
+  // forward its arguments (`"$@"`): without it `--help`/`--version` and the
+  // history modes are silently swallowed and the server serves instead.
+  for (const name of ["start", "demo"] as const) {
+    expect(pkg.scripts?.[name], `${name} forwards its arguments`).toContain('bun src/server.ts "$@"');
+  }
+  // The gate scripts share the tail-append hazard: Bun appends
+  // `bun run <gate> <arg>` verbatim, so an argument after a closing subshell
+  // was a bash syntax error (exit 2) instead of help, and after a plain
+  // command it was silently swallowed. Each gate must end in a plain command
+  // or a function call with `"$@"` forwarded to the tool owning the flag.
+  expect(pkg.scripts?.test, "test forwards its arguments").toContain('bun --no-env-file test "$@"');
+  expect(pkg.scripts?.validate, "validate forwards its arguments").toContain('biome lint --error-on-warnings . "$@"');
+  expect(pkg.scripts?.validate, "validate ends in a call").toContain('_validate "$@"');
+  expect(pkg.scripts?.sbom, "sbom forwards its arguments").toContain('scripts/sbom.ts "$@"');
+  expect(pkg.scripts?.sbom, "sbom ends in a call").toContain('_sbom "$@"');
+  expect(pkg.scripts?.check, "check forwards its arguments").toContain('_check "$@"');
   // make-only targets mirrored for the `bun run` instinct: test-one and
   // shellcheck delegate to the Makefile (FILE=/TEST_ARGS= normalization and
   // the SHELL_SCRIPTS list stay single-sourced there), not Script not found.
