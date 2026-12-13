@@ -169,7 +169,8 @@ moving to a current release. There is no backport promise.
   padded name) plus `XDG_CONFIG_HOME`, terminals additionally pin `TERM`.
   The OTLP ingest bearer therefore never reaches a `sortie`/`ssh` child
   from the parent env, and the per-start session token is never stamped
-  into any child env. The exact-spelling delete in `startServer`
-  (`src/server.ts`) is defence in depth only, never the mechanism. A var
+  into any child env. The folded `scrubOtlpEnv` process-env scrub in
+  `startServer`/`main` (`src/childenv.ts`, `src/server.ts`) is defence in
+  depth only, never the mechanism. A var
   set after a spawn starts is not retroactively stripped from that live
   child. See the threat model, §2 secrets flow.
