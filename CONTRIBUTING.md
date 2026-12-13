@@ -5,7 +5,7 @@
 Install `make` and the exact `bun` in `.bun-version` (mise/asdf read `.tool-versions`). `make install` rejects other versions and gives installation instructions if missing. Biome comes from the frozen lockfile. Development and tests need no `sortie`. Tests use `tests/fixtures/fake-sortie` and need `python3`, `curl`, `openssl` and `bash` on `PATH` (`make check`/`test`/`verify` name all four through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, without `openssl` the Nomad mTLS suite fails naming it, without `bash` the probe/journal/scrape sections die with a bare ENOENT, and every remaining premise skip prints a `SKIP …` line to stderr). `make test-browser` also needs `uv` and a Chromium executable (see [docs/browser-e2e.md](docs/browser-e2e.md)); it is not part of `make verify`.
 
 ```sh
-make install     # bun install --frozen-lockfile (one unfrozen retry on mismatch, locally only; CI refuses it via MAKE_INSTALL_FROZEN_ONLY=1), after the bun version check
+make install     # bun install --frozen-lockfile only (a mismatch fails naming the deliberate lock regen; CI sets MAKE_INSTALL_FROZEN_ONLY=1), after the bun version check
 ```
 
 `make` lists all tasks (`make help`).

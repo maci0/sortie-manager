@@ -11,7 +11,7 @@ sortie-manager runs locally and calls the `sortie` CLI with server-built argumen
 Needs `bun` 1.4.5 ([bun](https://bun.sh); `packageManager` in package.json, `.tool-versions` for mise/asdf, `make install` refuses any other version) and `sortie` on `PATH`. The server host is Linux or macOS (POSIX process groups, POSIX `sh` scripts); Windows is not supported. Watched machines are Linux (`/proc` telemetry).
 
 ```sh
-make install         # bun install --frozen-lockfile (one unfrozen retry on mismatch, locally only; CI refuses it), after the version check
+make install         # bun install --frozen-lockfile only (a mismatch fails naming the deliberate lock regen; CI sets MAKE_INSTALL_FROZEN_ONLY=1), after the version check
 make run             # bun start, after the same version check
 ```
 
@@ -100,7 +100,7 @@ Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH h
 Install make and Bun 1.4.5, then `make install`. Tests also need `python3`, `curl`, `openssl`, and `bash` on `PATH` (`make check`/`test`/`verify` name all four through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, without `openssl` the Nomad mTLS suite fails naming it, without `bash` the probe/journal/scrape sections die with a bare ENOENT, and every remaining premise skip (no `/proc`, root, missing `setsid` or `perl`) prints a `SKIP …` line to stderr saying what did not run and why). The Chromium suite (`make test-browser`, not part of `make verify`) also needs `uv` and a Chromium executable. See [docs/browser-e2e.md](docs/browser-e2e.md). Tests use a fake Sortie executable. The frozen lockfile pins Biome for TypeScript, HTML, CSS and JSON linting. Full HTML parsing is experimental. The stylesheet uses shared state and responsive selectors across components, so selector specificity order is outside this check.
 
 ```sh
-make install       # bun install --frozen-lockfile (one unfrozen retry on mismatch, locally only; CI refuses it)
+make install       # bun install --frozen-lockfile only (a mismatch fails naming the deliberate lock regen)
 make check         # tsc --noEmit, bun test, bun audit, bash -n and shellcheck (when installed) on the shell scripts; CI runs pinned shellcheck 0.10.0 blocking
 make verify        # make check + make validate + make sbom (everything CI runs)
 make test-one FILE=tests/text.test.ts   # one test file; FILE=tests/text, FILE=text, FILE=text.test or FILE=text.test.ts also matches (works before make install for pure suites; a name matching several files refuses naming them, a no-match names itself; TEST_ARGS="-t <regex>" filters within the file; `bun run check`/`test` also name missing `python3`/`curl`/`openssl`/`bash`, every `bun run` gate refuses a non-pinned bun like `make`, and `bun run verify`/`demo`/`sbom` mirror the make targets)

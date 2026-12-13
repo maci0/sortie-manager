@@ -14,6 +14,10 @@ const read = (p: string) => readFileSync(join(root, p), "utf8");
 // the source; SECURITY.md, the threat model, and CHANGELOG.md repeat it in
 // prose and drifted once already (0.3.0 shipped with no changelog at all).
 test("version declarations agree: package.json, SECURITY, threat model, changelog", () => {
+  // Every [Unreleased] scrape in this suite keys on the blank line after
+  // the heading; without it the staged-Breaking pins read "" and fail (or,
+  // worse, a future loose parse would pass over an empty section).
+  expect(read("CHANGELOG.md")).toContain("## [Unreleased]\n\n");
   const pkg = JSON.parse(read("package.json")) as { version: string };
   expect(pkg.version).toMatch(/^\d+\.\d+\.\d+$/);
   const heading = new RegExp(`^## \\[${pkg.version.replaceAll(".", "\\.")}\\] - \\d{4}-\\d{2}-\\d{2}$`, "m");
