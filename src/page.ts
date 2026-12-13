@@ -1,3 +1,4 @@
+import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 /**
  * Building the browser page (`buildPage`): Bun bundling of `web/`, content-hash chunk renaming,
@@ -95,8 +96,10 @@ export async function buildPage(): Promise<BuiltPage> {
     // Longest names first, as in `rewrite` below: a shorter chunk name that is
     // a substring of a longer one must not be replaced inside it first, or the
     // canonical form (hence the content-hash name) depends on Bun output order.
-    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length)) t = t.split(name).join(REF);
-    for (const name of raw.keys()) {
+    // Length ties break by codepoint: JS sort is stable, so a length-only key
+    // leaves the order to Bun's output sequence, which no spec pins.
+    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length || codepoint(a, b))) t = t.split(name).join(REF);
+    for (const name of [...raw.keys()].sort(codepoint)) {
       const h = bareHash(name);
       if (h) t = t.split(`"${h}"`).join(`"${REF}"`);
     }
@@ -140,8 +143,9 @@ export async function buildPage(): Promise<BuiltPage> {
   const rewrite = (text: string): string => {
     let t = text;
     // Longest names first, so a shorter name can never be a prefix the split eats first.
-    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length)) t = t.split(name).join(defined(names.get(name)));
-    for (const name of raw.keys()) {
+    // Length ties break by codepoint, as in `canonical` above: never Bun output order.
+    for (const name of [...raw.keys()].sort((a, b) => b.length - a.length || codepoint(a, b))) t = t.split(name).join(defined(names.get(name)));
+    for (const name of [...raw.keys()].sort(codepoint)) {
       const from = bareHash(name);
       const to = names.get(name) === name ? undefined : bareHash(defined(names.get(name)));
       if (from && to && from !== to) t = t.split(`"${from}"`).join(`"${to}"`);

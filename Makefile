@@ -64,7 +64,7 @@ check-tools:
 help:
 	@printf '%s\n' \
 	  'Usage: make [target]   (no target runs this help; exit 0)' \
-	  'make install     bun install --frozen-lockfile, one unfrozen retry naming a lock regen (bun pinned in .bun-version)' \
+	  'make install     bun install --frozen-lockfile only (bun pinned in .bun-version; a lock mismatch fails naming the regen)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
@@ -79,7 +79,7 @@ help:
 	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
 
 install: check-bun
-	@bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed; retrying once without --frozen-lockfile (a lockfile/package.json mismatch, e.g. a hand-edited version, is repaired by regenerating the lock — review the bun.lock diff before committing it)" >&2; bun --no-env-file install --registry=https://registry.npmjs.org; }
+	@bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit 1; }
 
 run: check-bun check-deps
 	bun start

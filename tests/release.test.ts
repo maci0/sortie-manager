@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -583,6 +583,11 @@ test("sbom builds byte-identical twice, hostile locale/time/epoch included", () 
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), a], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "C", TZ: "UTC", SOURCE_DATE_EPOCH: "0" } });
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), b], { cwd: root, encoding: "utf8", timeout: 60_000, env: { ...process.env, LC_ALL: "en_US.UTF-8", TZ: "Pacific/Kiritimati", SOURCE_DATE_EPOCH: "999999999" } });
     expect(readFileSync(b, "utf8"), "sbom double-build bytes").toBe(readFileSync(a, "utf8"));
+    // mtime follows SOURCE_DATE_EPOCH too: the CI artifact zip reads entry
+    // times from the filesystem, so wall-clock mtimes would package the
+    // same bytes differently per runner clock.
+    expect(statSync(a).mtime.getTime(), "sbom a mtime from epoch").toBe(0);
+    expect(statSync(b).mtime.getTime(), "sbom b mtime from epoch").toBe(999999999000);
   } finally {
     rmSync(a, { force: true });
     rmSync(b, { force: true });
@@ -1243,7 +1248,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // Chunk-reference canonicalization replaces longest names first (like
   // rewrite): a shorter name inside a longer one must not depend on Bun
   // output order for the content-hash name.
-  expect(read("src/page.ts")).toContain("[...raw.keys()].sort((a, b) => b.length - a.length)");
+  expect(read("src/page.ts")).toContain("[...raw.keys()].sort((a, b) => b.length - a.length || codepoint(a, b))");
   // Ordering is load-bearing: plain prerequisites carry no order under -j, so
   expect(make).toContain("verify: check-bun check-deps check-tools\n\t$(MAKE) check && $(MAKE) validate && $(MAKE) sbom");
   // test-one names a no-match name pattern itself instead of Bun's filter dump,
@@ -1312,14 +1317,14 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // the generator itself stamps no wall time, so the pin is belt-and-braces.
   expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.sbom).toContain("SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0}");
-  // `make install` tries the frozen lockfile first and, on failure only, retries
-  // once unfrozen naming the repair: a hand-edited package.json/version bump
-  // otherwise dead-ends at "lockfile had changes, but lockfile is frozen" with
-  // no onward step. The retry names the lock regeneration for review and keeps
-  // the registry pin; a clean tree never reaches the second command.
+  // `make install` is frozen-only: a frozen failure (lock/`package.json`
+  // mismatch or registry error) fails naming the deliberate regen instead
+  // of retrying unfrozen, which would exit 0 on drifted packages, rewrite
+  // bun.lock unreviewed, and poison CI's install cache (saved under the
+  // committed lock's key, filled with the drifted tarballs).
   expect(make).toContain("bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org");
-  expect(make).toContain("retrying once without --frozen-lockfile");
-  expect(make).toContain("bun --no-env-file install --registry=https://registry.npmjs.org");
+  expect(make).toContain("refusing to drift from bun.lock");
+  expect(make).not.toContain("retrying once without --frozen-lockfile");
   expect(pkg.scripts?.sbom).toContain("bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.demo).toContain("run 'make install' first");
   expect(pkg.scripts?.demo).toContain('SORTIE_MANAGER_SORTIE="$PWD/scripts/demo-sortie"');

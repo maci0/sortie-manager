@@ -25,7 +25,7 @@
  * as a license `name`, never an `id`: `id` must be a valid SPDX
  * identifier or strict validators reject the whole BOM.
  */
-import { readFileSync, writeFileSync, writeSync } from "node:fs";
+import { readFileSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { codepoint } from "../codepoint.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -320,6 +320,19 @@ const out = sbomArgs[0] ?? join(root, "sbom.cdx.json");
 // declared 0/1/2 map, and the trace leaks host paths and source layout.
 try {
   writeFileSync(out, `${JSON.stringify(sbom, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+  // Normalize mtime to SOURCE_DATE_EPOCH (default 0, matching the wrappers):
+  // file bytes are already time-free, but CI uploads this file as an
+  // artifact zip whose entry mtime is read from the filesystem, so two
+  // builds of the same lockfile packaged different zip bytes per runner
+  // clock. An invalid/negative epoch leaves the write time untouched
+  // rather than failing an otherwise valid inventory, like the wrappers'
+  // belt-and-braces pin.
+  const epochRaw = process.env.SOURCE_DATE_EPOCH;
+  const epoch = epochRaw !== undefined && /^\d+$/.test(epochRaw) ? Number(epochRaw) : Number.NaN;
+  if (Number.isSafeInteger(epoch) && epoch >= 0) {
+    const stamp = new Date(epoch * 1000);
+    utimesSync(out, stamp, stamp);
+  }
 } catch (e) {
   const detail = e instanceof Error ? e.message : String(e);
   cliWrite(2, `sbom: cannot write ${out}: ${detail}\n`);
