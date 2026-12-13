@@ -1,9 +1,75 @@
 import { expect, test } from "bun:test";
-import { GROUP_SPAWN, collectOutput, drainStderr, killGroup } from "../src/spawn.ts";
+import { endStdin, everyMs, GROUP_SPAWN, collectOutput, drainStderr, killGroup, type CollectTimers } from "../src/spawn.ts";
 import { bounded } from "../src/concurrency.ts";
 
 const sh = (script: string) =>
   Bun.spawn(["sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
+
+test("endStdin ends the pipe once and swallows an already-closed one", () => {
+  // The terminal/desktop teardown paths call this on children that may have
+  // exited already: a throw here would mask the exit it reports. Pin both
+  // halves: a live stdin is ended exactly once, a closed one never throws.
+  let ends = 0;
+  endStdin({ stdin: { end: () => { ends++; } } });
+  expect(ends).toBe(1);
+  expect(() => endStdin({ stdin: { end: () => { throw new Error("EPIPE: stdin closed"); } } })).not.toThrow();
+});
+
+test("everyMs repeats on the seam it armed, disarms through the same seam, and stops after disarm", () => {
+  // everyMs heartbeats the components dedup claim (src/server.ts) over the
+  // injected timer seam: a seam with no setInterval (the committed simulated
+  // queues) must still repeat, and a NativeInterval seam must clear through
+  // clearInterval, never clearTimeout (a mismatched clear leaks the heartbeat).
+  type Timer = { at: number; fn: () => void; cleared: boolean };
+  const makeFake = (withInterval: boolean) => {
+    const timers: Timer[] = [];
+    let now = 0;
+    const fake: CollectTimers & { timers: Timer[]; advance: (ms: number) => void; clearedBy: string[] } = {
+      timers,
+      clearedBy: [],
+      setTimeout: (fn, ms) => { const t: Timer = { at: now + ms, fn, cleared: false }; timers.push(t); return t as unknown as ReturnType<typeof setTimeout>; },
+      clearTimeout: (timer) => { fake.clearedBy.push("timeout"); (timer as unknown as Timer).cleared = true; },
+      advance: (ms) => {
+        now += ms;
+        for (const t of [...timers].sort((a, b) => a.at - b.at)) if (!t.cleared && t.at <= now) { t.cleared = true; t.fn(); }
+      },
+    };
+    if (withInterval) {
+      fake.setInterval = (fn, ms) => { const t: Timer = { at: now + ms, fn, cleared: false }; timers.push(t); return t as unknown as ReturnType<typeof setInterval>; };
+      fake.clearInterval = (timer) => { fake.clearedBy.push("interval"); (timer as unknown as Timer).cleared = true; };
+    }
+    return fake;
+  };
+  // Timeout-only seam: self-re-arming; disarm stops future ticks and clears the armed handle.
+  const timeoutOnly = makeFake(false);
+  let ticks = 0;
+  const stopTimeout = everyMs(timeoutOnly, () => { ticks++; }, 100);
+  timeoutOnly.advance(100);
+  expect(ticks).toBe(1);
+  timeoutOnly.advance(100);
+  expect(ticks).toBe(2);
+  stopTimeout();
+  expect(timeoutOnly.clearedBy).toEqual(["timeout"]);
+  timeoutOnly.advance(500);
+  expect(ticks).toBe(2);
+  // Disarming from inside the tick must not re-arm.
+  const selfStop = makeFake(false);
+  let selfTicks = 0;
+  let stopSelf: () => void = () => {};
+  stopSelf = everyMs(selfStop, () => { selfTicks++; stopSelf(); }, 100);
+  selfStop.advance(100);
+  selfStop.advance(500);
+  expect(selfTicks).toBe(1);
+  // Interval seam: one native interval, disarmed through clearInterval only.
+  const interval = makeFake(true);
+  let intervalTicks = 0;
+  const stopInterval = everyMs(interval, () => { intervalTicks++; }, 100);
+  expect(interval.timers).toHaveLength(1);
+  interval.advance(100);
+  expect(intervalTicks).toBe(1);
+  stopInterval();
+  expect(interval.clearedBy).toEqual(["interval"]);
+});
 
 test("bounded validates count and parallel instead of hanging or running unbounded", async () => {
   await expect(bounded(-1, 1, async (): Promise<number> => 0)).rejects.toThrow("count must be a non-negative integer");

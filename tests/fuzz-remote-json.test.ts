@@ -386,10 +386,16 @@ test("fuzz: timeline items keep only matching valid events, redacted and truncat
 					e.action.includes("supersecretvalue"),
 				`${where} secret`,
 			).toBe(false);
+			// Re-encoding the action must round-trip: no lone surrogate may
+			// survive to the wire, where UTF-8 encoding would manufacture
+			// U+FFFD. `toBeDefined()` on this boolean passed for false too.
+			expect(e.action.isWellFormed(), `${where} action re-encoded ${k}`).toBe(true);
 			expect(
-				e.action.includes("\uFFFD"),
-				`${where} action re-encoded ${k}`,
-			).toBeDefined();
+				new TextDecoder("utf-8", { fatal: true }).decode(
+					new TextEncoder().encode(e.action),
+				),
+				`${where} action wire round-trip ${k}`,
+			).toBe(e.action);
 		});
 		// Non-array items / missing doc degrade to null, never throw.
 		expect(

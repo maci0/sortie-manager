@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanDoctorReport, cleanLoneSurrogates, MAX_JSON_DEPTH, parseSortieError, sortieJSON } from "../src/sortie.ts";
+import { cleanDoctorReport, cleanLaunchResult, cleanLoneSurrogates, MAX_JSON_DEPTH, parseSortieError, sortieJSON, type SortieResult } from "../src/sortie.ts";
 import { Registry } from "../src/registry.ts";
 import { enterRequest, runInRequest } from "../src/requestctx.ts";
 import { SESSION_ID } from "../src/session.ts";
@@ -79,6 +79,29 @@ test("sortieJSON replaces lone surrogates from JSON escapes before they reach th
   // The cleaned value re-encodes as valid UTF-8 with no lone half left.
   expect(new TextDecoder("utf-8", { fatal: true }).decode(new TextEncoder().encode(JSON.stringify(r.data)))).toBe(JSON.stringify({ repo: "\ufffdx", "\u00e9": ["ok", "\ufffd"] }));
   expect(parseSortieError('{"error":{"kind":"\\ud800","message":"bad \\ud800"}}\n', 1)).toEqual({ ok: false, kind: "\ufffd", message: "bad \ufffd", exitCode: 1 });
+});
+
+test("cleanLaunchResult collapses a spawn path and redacts credentials, leaving success and shape intact", () => {
+  // The browser/provisioning views must never carry the local install path
+  // (cannot run /opt/private/bin/sortie: ...) nor a credential value from the
+  // failure text: the server.test doctor/launch redact fixture reaches this
+  // only through a live launch, so pin the pure boundary directly.
+  const spawnErr: SortieResult = { ok: false, kind: "spawn", message: "cannot run /opt/private/bin/sortie: ENOENT --token hunter2supersecret", exitCode: -1 };
+  expect(cleanLaunchResult(spawnErr)).toEqual({ ok: false, kind: "spawn", message: "cannot run sortie", exitCode: -1 });
+  const remoteErr: SortieResult = { ok: false, kind: "remote", message: "failed --token hunter2supersecret while dialing", exitCode: 255, stdout: "kept" };
+  const cleaned = cleanLaunchResult(remoteErr);
+  expect(cleaned).toEqual({ ok: false, kind: "remote", message: "failed --token [redacted] while dialing", exitCode: 255, stdout: "kept" });
+  expect(JSON.stringify(cleaned)).not.toContain("hunter2supersecret");
+  // Success passes through by identity (no rebuild, no redaction of data).
+  const ok: SortieResult = { ok: true, data: { token: "hunter2supersecret" } };
+  expect(cleanLaunchResult(ok)).toBe(ok);
+  // A non-spawn failure merely starting with the same words keeps its text (redacted only).
+  expect(cleanLaunchResult({ ok: false, kind: "error", message: "cannot run --token hunter2supersecret", exitCode: 1 })).toEqual({
+    ok: false,
+    kind: "error",
+    message: "cannot run --token [redacted]",
+    exitCode: 1,
+  });
 });
 
 test("cleanLoneSurrogates replaces lone halves in keys and values at any depth, scalars untouched", () => {

@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "../src/log.ts";
-import { bindProcessContext, clearProcessContext, currentLogCapture, currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
+import { bindProcessContext, clearProcessContext, currentLogCapture, currentLogClock, currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
 import { LogSearch, logQuery } from "../src/log-search.ts";
 import { routeOf } from "../src/route.ts";
 import { Registry } from "../src/registry.ts";
@@ -514,6 +514,36 @@ test("enterRequest's captureLog feeds logLine to the log ring, and runInRequest 
   });
   expect(captured).toHaveLength(2);
   enterRequest("", null);
+});
+
+test("currentLogClock is the bound request clock only inside a request that bound one", async () => {
+  // logLine stamps through currentLogClock when no explicit now is passed
+  // (src/log.ts): a replayed request must stamp its injected instant on every
+  // deep call, and a request that bound no clock must fall back to wall time,
+  // never to another request's clock (or the previous test's lingering store).
+  const at = Date.parse("2026-12-11T13:40:00Z");
+  const clock = () => at;
+  const reg = new Registry();
+  await runInRequest("clock-1", reg, async () => {
+    expect(currentLogClock()).toBeUndefined();
+  });
+  await runInRequest("clock-2", reg, async () => {
+    expect(currentLogClock()).toBe(clock);
+    const lines: string[] = [];
+    logLine("info", "deep call", {}, (l) => lines.push(l), undefined);
+    expect((JSON.parse(lines[0] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T13:40:00.000Z");
+    // An explicit now still wins over the bound clock.
+    const other = Date.parse("2026-12-11T14:00:00Z");
+    logLine("info", "explicit", {}, (l) => lines.push(l), () => other);
+    expect((JSON.parse(lines[1] ?? "{}") as Record<string, unknown>).ts).toBe("2026-12-11T14:00:00.000Z");
+  }, clock);
+  // enterRequest's clock (the fetch-handler lane) binds the same way.
+  await (async () => {
+    enterRequest("clock-3", null, undefined, clock);
+    expect(currentLogClock()).toBe(clock);
+    enterRequest("", null);
+    expect(currentLogClock()).toBeUndefined();
+  })();
 });
 
 test("withRequestId stamps the header on the same response and overwrites a stale one", () => {

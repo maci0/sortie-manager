@@ -456,9 +456,15 @@ test("a non-object terminal frame is logged redacted, never verbatim", async () 
   } finally {
     restoreStderr();
   }
-  const frame = seen.find((l) => l.includes("terminal input frame is not an object"));
-  expect(frame).toBeDefined();
-  expect(frame).not.toContain("TOPSECRETVALUE99");
+  // Pin the whole line shape, not only non-containment: a frame logged
+  // verbatim (secret intact) or under a different msg both fail here, while
+  // the old toBeDefined + not.toContain let a differently-worded or
+  // differently-shaped log line pass so long as the secret was absent.
+  const frameRow = JSON.parse(defined(seen.find((l) => l.includes("terminal input frame is not an object")))) as Record<string, unknown>;
+  expect(frameRow.msg).toBe("terminal input frame is not an object, dropped");
+  expect(frameRow.id).toBe("20261211-122115");
+  expect(String(frameRow.frame ?? "")).not.toContain("TOPSECRETVALUE99");
+  expect(String(frameRow.frame ?? "")).toContain("[redacted]");
 });
 
 test("gauntlet totals cover the machines that answered and name the ones that did not", async () => {
@@ -730,6 +736,8 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
   expect(logs.items.some((i) => i.rid === token)).toBe(false);
 });
 
+let probeSeq = 0;
+
 test("a failed /api request pivots by rid to its sortie failure line, and counts the sortie call", async () => {
   // One inbox for stderr, installed only for this test and always restored.
   const { lines: seen, restore: restoreStderr } = captureStderr();
@@ -738,7 +746,12 @@ test("a failed /api request pivots by rid to its sortie failure line, and counts
     // its ssh probe lines must carry the response's x-request-id.
     // A fresh id each run: the journal/scrape answers are TTL-cached per machine, so a
     // repeat id would join the cached promise and log no new probe line.
-    const probeId = `20261211-1300${String(Date.now() % 100).padStart(2, "0")}`;
+    // Unique per run without relying on wall-clock modulo: Date.now() % 100
+    // cycles every 100 ids, so two runs landing on the same residue joined
+    // the TTL-cached probe and logged no new failure line (flaky). A
+    // process-unique counter plus the pid keeps runs apart; SESSION_ID
+    // admits only MMDDHHMMSS-shaped seconds, so vary the seconds field.
+    const probeId = `20261211-13${String((process.pid + (++probeSeq)) % 100).padStart(2, "0")}${String((process.pid * 7 + probeSeq) % 60).padStart(2, "0")}`;
     const r = await fetch(`${base}/api/gauntlet?ids=${probeId}`, { headers: { ...authed, "x-request-id": "rid-pivot-http" } });
     expect(r.status).toBe(200);
     expect(r.headers.get("x-request-id")).toBe("rid-pivot-http");
@@ -1540,7 +1553,11 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     expect((await get.arrayBuffer()).byteLength).toBeGreaterThan(0);
   }
   const chunk = /chunk-[A-Za-z0-9_-]+\.js/.exec((await (await fetch(`${base}/`, { headers: authed })).text()))?.[0];
-  expect(chunk).toBeTruthy();
+  // defined(), not toBeTruthy(): a chunk name is a non-empty string, so both
+  // pass on the happy path; defined() names the missing-match bug ("page
+  // built without a chunk reference") instead of a generic falsy failure.
+  expect(chunk, "document references a hashed chunk").toBeDefined();
+  expect(chunk).toMatch(/^chunk-[A-Za-z0-9_-]+\.js$/);
   const chunkHead = await fetch(`${base}/${chunk}`, { method: "HEAD", headers: { ...authed, "accept-encoding": "gzip" } });
   const chunkGet = await fetch(`${base}/${chunk}`, { headers: { ...authed, "accept-encoding": "gzip" } });
   expect(chunkHead.status).toBe(200);
