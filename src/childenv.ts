@@ -69,7 +69,21 @@ export function foldedManagerKey(k: string): string {
  * names) never take effect, but a child reads `env` literally: strip by the same fold,
  * not only the exact prefix, or a lowercase `sortie_manager_port` would ride along.
  */
+/**
+ * Memo of the last stripped env by reference: every spawn passes the same
+ * `process.env` object, so re-folding every name per spawn re-did the same
+ * entry order and folds. A WeakMap keyed on the env object returns the cached
+ * strip only while the object's key count is unchanged — a key added or
+ * deleted busts the memo; a value mutated in place would ride stale, so
+ * callers must not mutate a memoized env (none does: `process.env` writes go
+ * through `scrubOtlpEnv` at startup, before the first spawn). `sessionEnv`
+ * spreads the result, so a caller mutating its copy cannot poison the cache.
+ */
+const childEnvMemo = new WeakMap<Record<string, string | undefined>, { keys: number; out: Record<string, string> }>();
+
 export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
+  const hit = childEnvMemo.get(env);
+  if (hit && Object.keys(env).length === hit.keys) return hit.out;
   // Null prototype: an env name spelled "__proto__" is data, not a prototype to mutate.
   const out: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [k, v] of Object.entries(env)) {
@@ -78,6 +92,7 @@ export function childEnv(env: Record<string, string | undefined>): Record<string
     if (folded === "XDG_CONFIG_HOME" || folded.startsWith("SORTIE_MANAGER_")) continue;
     out[k] = v;
   }
+  childEnvMemo.set(env, { keys: Object.keys(env).length, out });
   return out;
 }
 

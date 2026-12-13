@@ -234,12 +234,18 @@ const escapeOwnLabel = (name: string, rawValue: string): string => {
  * stands in for an escaped backslash while the other escapes resolve; a literal NUL in the source
  * value is indistinguishable from it, so it reads back as a backslash (exposition cannot carry a
  * literal NUL in a label value anyway: parseSample's label pattern accepts it, but no writer emits one). */
-const unescapeLabel = (v: string): string => v
-  .replaceAll("\\\\", "\u0000")
-  .replaceAll('\\"', '"')
-  .replaceAll("\\n", "\n")
-  .replaceAll("\\r", "\r")
-  .replaceAll("\u0000", "\\");
+const unescapeLabel = (v: string): string => {
+  // Plain values (no escape, no literal NUL) are their own unescape: skip the
+  // five replaceAll scans. A literal NUL still takes the full path, where it
+  // reads back as a backslash like the placeholder does.
+  if (!v.includes("\\") && !v.includes("\u0000")) return v;
+  return v
+    .replaceAll("\\\\", "\u0000")
+    .replaceAll('\\"', '"')
+    .replaceAll("\\n", "\n")
+    .replaceAll("\\r", "\r")
+    .replaceAll("\u0000", "\\");
+};
 
 /**
  * Merge one machine's page into `into`. Drop invalid exposition lines and rename existing
@@ -355,7 +361,9 @@ export function render(page: Page): string {
  *  value could never match the page it names. */
 export function counterSum(text: string, name: string, where: Record<string, string>): number | null {
   let sum: number | null = null;
-  const pairs = Object.entries(where);
+  // Fold the `where` values once: the per-candidate test below used to re-fold
+  // every `where` value for every matching label of every candidate line.
+  const pairs = Object.entries(where).map((pair): [string, string] => [pair[0], replaceLoneSurrogates(pair[1]).normalize("NFC")]);
   // One forward pass, line by line: a per-candidate needle search rescans the page from every
   // candidate (two indexOf calls each), so a page dense in this counter costs O(candidates x page).
   // parseSample on a line only starts when the line opens with the name followed by `{` or space,
@@ -367,7 +375,7 @@ export function counterSum(text: string, name: string, where: Record<string, str
     const end = end0 > pos && text[end0 - 1] === "\r" ? end0 - 1 : end0;
     if (text.startsWith(name, pos) && (text[pos + n] === "{" || text[pos + n] === " ")) {
       const s = parseSample(text.slice(pos, end));
-      if (s && s.name === name && pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && replaceLoneSurrogates(unescapeLabel(lv)).normalize("NFC") === replaceLoneSurrogates(v).normalize("NFC")))) {
+      if (s && s.name === name && pairs.every(([k, v]) => s.labels.some(([lk, lv]) => lk === k && replaceLoneSurrogates(unescapeLabel(lv)).normalize("NFC") === v))) {
         const v = Number(s.value);
         // A counter is never negative or infinite: a page saying so has no usable total.
         if (!Number.isFinite(v) || v < 0) return null;

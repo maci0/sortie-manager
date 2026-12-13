@@ -84,3 +84,18 @@ test("childEnv stores a __proto__ name as data, not a prototype mutation", () =>
   expect(Object.getPrototypeOf(out)).toBe(null);
   expect(({} as Record<string, unknown>).polluted).toBeUndefined();
 });
+
+test("childEnv memo serves the same env object by reference and busts on a key-count change", () => {
+  const env: Record<string, string | undefined> = { PATH: "/bin", SORTIE_MANAGER_PORT: "7777" };
+  const first = childEnv(env);
+  expect(childEnv(env)).toBe(first);
+  env.NEW_VAR = "v";
+  const added = childEnv(env);
+  expect(added).not.toBe(first);
+  expect(added.NEW_VAR).toBe("v");
+  delete env.PATH;
+  const removed = childEnv(env);
+  expect(removed.PATH).toBeUndefined();
+  expect(Object.keys(removed)).toEqual(["NEW_VAR"]);
+  expect(childEnv({ PATH: "/bin" })).toEqual({ PATH: "/bin" });
+});
