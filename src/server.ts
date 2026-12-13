@@ -1008,6 +1008,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
 
   let allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`, `[::1]:${cfg.port}`]);
   let allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
+  // Host names and origin hosts are ASCII case-insensitive (RFC 9110 §4.2, RFC 6454
+  // §7.1): a client that preserves typed case (`LOCALHOST:7777`, `LocalHost:7777`)
+  // resolves to the same loopback authority a browser would lowercase, so the
+  // allowlist compare lowercases. Fail-closed elsewhere: a trailing dot
+  // (`localhost.:7777`), whitespace or any non-loopback host still misses the
+  // allowlist (421/403), and the port stays part of the exact compare.
+  const hostAllowed = (h: string | null): boolean => h !== null && allowedHosts.has(h.toLowerCase());
+  const originAllowed = (o: string): boolean => allowedOrigins.has(o.toLowerCase());
 
   /** Browsers stamp fetch metadata on every request they make; a cross-site
    * stamp names a request a foreign page initiated, a `same-site` fetch still
@@ -1042,10 +1050,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
    */
   function denied(req: Request, acts: boolean): Response | null {
     const deny = (res: Response, reason: string): Response => { logLine("warn", "request denied", { ...ridField(), route: requestRoute(req), reason }, undefined, ts); return res; };
-    if (!allowedHosts.has(req.headers.get("host") ?? "")) return deny(bad("unexpected Host header", 421), "bad host");
+    if (!hostAllowed(req.headers.get("host"))) return deny(bad("unexpected Host header", 421), "bad host");
     const origin = req.headers.get("origin");
-    if (acts && (origin === null || !allowedOrigins.has(origin))) return deny(bad("cross-origin request refused", 403), "bad origin");
-    if (!acts && origin !== null && !allowedOrigins.has(origin)) return deny(bad("cross-origin request refused", 403), "bad origin");
+    if (acts && (origin === null || !originAllowed(origin))) return deny(bad("cross-origin request refused", 403), "bad origin");
+    if (!acts && origin !== null && !originAllowed(origin)) return deny(bad("cross-origin request refused", 403), "bad origin");
     if (crossSiteFetch(req)) return deny(bad("cross-origin request refused", 403), "bad origin");
     if (sessionExpired()) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
     const c = cookieOf(req.headers.get("cookie"), COOKIE);
@@ -1688,14 +1696,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
       };
       if (url.pathname === "/login") {
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
+        if (!hostAllowed(req.headers.get("host"))) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         // The printed link carries the token in the fragment, which browsers never send to the
         // server (no query log, no Referer, no proxy line). This small page reads it and posts
         // it back; the POST reply sets the cookie and redirects to /. A query `?t=` is refused
         // outright: accepting the bearer token in the query puts it in server/proxy logs,
         // browser history and Referer headers, for no gain — the fragment POST is the login.
         if (req.method === "POST") {
-          if (!allowedOrigins.has(req.headers.get("origin") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
+          if (!originAllowed(req.headers.get("origin") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
           // Throttle first, no await in between: prune, then refuse while the window is full.
           // The full-window refusal is the same 401 as a wrong token, so a guesser learns nothing
           // (not even that the throttle tripped); a success clears the window. Claiming before
@@ -1940,7 +1948,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // cookie-free page is this process's own series only: fleet pages (machine/repo labels, token
       // counts) and the SSH fan-out that fetches them require the session cookie.
       if (url.pathname === "/metrics" && req.method === "GET") {
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
+        if (!hostAllowed(req.headers.get("host"))) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         // Prometheus ignores these; nosniff keeps a scraper or proxy from reinterpreting the text page. No CSP: /metrics is not a document.
         const metricsHeaders = new Headers({ "content-type": "text/plain; version=0.0.4; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()" });
         // The text page is rebuilt per scrape and grows with the fleet, so it
@@ -1963,7 +1971,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // Absent headers (a real scraper/clients) pass, on the loopback Host check.
         const fleetOrigin = req.headers.get("origin");
         const fleetGranted = hasSession(req)
-          && (fleetOrigin === null || allowedOrigins.has(fleetOrigin))
+          && (fleetOrigin === null || originAllowed(fleetOrigin))
           && !crossSiteFetch(req);
         if (!fleetGranted) {
           return finish(await metricsReply(selfMetrics()));
@@ -1980,7 +1988,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // /metrics self series). Answers whether the event loop turns; readiness (fleet
         // reachable) is deliberately not folded in so a dead machine cannot false-negative
         // the probe. Tracked like /metrics so a probe loop is visible in RED/access logs.
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) {
+        if (!hostAllowed(req.headers.get("host"))) {
           logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts);
           return finish(bad("unexpected Host header", 421));
         }
@@ -1991,7 +1999,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return finish(new Response(body, { headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()" } }));
       }
       if (url.pathname === "/api/otlp/v1/traces" && req.method === "POST") {
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
+        if (!hostAllowed(req.headers.get("host"))) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
         // Throttle like /login: prune, refuse while the window is full (same
         // 401 as a bad bearer), else claim this attempt before the compare so

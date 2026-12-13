@@ -364,6 +364,18 @@ test("a port-0 server admits the Host bearing its bound port", async () => {
   }
 });
 
+test("a case-variant loopback Host and Origin pass the allowlist; every other variant still refuses", async () => {
+  // Host names and origin hosts are ASCII case-insensitive (RFC 9110 §4.2): a client that
+  // preserves typed case (`LOCALHOST:<port>`) names the same authority a browser lowercases,
+  // so `hostAllowed`/`originAllowed` fold case before the allowlist compare. Fold is the only
+  // relaxation: a trailing dot, a foreign host or a foreign origin still refuse (421/403).
+  expect((await fetch(`${base}/api/meta`, { headers: { ...authed, host: `LOCALHOST:${port}` } })).status).toBe(200);
+  expect((await fetch(`${base}/api/meta`, { headers: { ...authed, host: `LocalHost:${port}` } })).status).toBe(200);
+  expect((await fetch(`${base}/api/meta`, { headers: { ...authed, host: `localhost.:${port}` } })).status).toBe(421);
+  expect((await fetch(`${base}/api/sessions/20261211-122115/release`, { method: "POST", headers: { ...authed, origin: `http://LOCALHOST:${port}` }, body: "{}" })).status).not.toBe(403);
+  expect((await fetch(`${base}/api/meta`, { headers: { ...authed, origin: "http://EVIL.example" } })).status).toBe(403);
+});
+
 test("the API refuses a missing cookie, a foreign Host and a cross-origin write", async () => {
   expect((await fetch(`${base}/api/sessions`)).status).toBe(401);
   expect((await fetch(`${base}/api/sessions`, { headers: { ...authed, host: "evil.example:80" } })).status).toBe(421);
