@@ -154,17 +154,25 @@ export type Card =
   | { kind: "progress"; title: string; done: number; total: number; label: string };
 
 type NomadSelf = {
-  member?: { Name?: string; Status?: string };
-  config?: { Datacenter?: string; Client?: { NodeClass?: string } };
-  stats?: { client?: Record<string, string> };
+  member?: { Name?: unknown; Status?: unknown };
+  config?: { Datacenter?: unknown; Client?: { NodeClass?: unknown } };
+  stats?: { client?: Record<string, unknown> };
 };
+
+/** One remote-JSON document as a record, or `null` when it parses to anything else: a cast alone would let `null`/`"x"` through as an object. */
+function jsonRecord(text: string): Record<string, unknown> | null {
+  const v: unknown = JSON.parse(text);
+  return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+}
 
 function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
   const cards: Card[] = [{ kind: "lines", title: "Client health", lines: health.length ? health : ["no answer from the client API"] }];
   if (!agentJSON) return cards;
   try {
-    const a = JSON.parse(agentJSON) as NomadSelf;
-    const c = a.stats?.client ?? {};
+    const parsed = jsonRecord(agentJSON);
+    if (!parsed) throw new Error("agent JSON is not an object");
+    const a = parsed as NomadSelf;
+    const c = (typeof a.stats?.client === "object" && a.stats.client !== null ? a.stats.client : {}) as Record<string, unknown>;
     // Remote JSON fields are untrusted types; only strings render, the rest say n/a.
     // A field can carry a lone surrogate via "\ud800" inside the JSON text, which the
     // line-level clean in parseProbe cannot see (the escape is six ASCII chars there):
@@ -211,11 +219,13 @@ function peerPath(p: TailscalePeer): [kind: string, label: string] {
 function tailscaleCard(statusJSON: string | undefined): Card | null {
   if (!statusJSON) return null; // no tailscaled on the machine
   try {
-    const doc = JSON.parse(statusJSON) as { Peer?: Record<string, TailscalePeer> | null };
+    const doc = jsonRecord(statusJSON);
+    if (!doc) throw new Error("tailscale status JSON is not an object");
     // A null or non-object peer is one bad entry, not a reason to drop the card.
     // HostName is parsed JSON text: a "\ud800" escape inside it is a lone surrogate the
     // line-level clean cannot see, so clean the parsed value (see nomadCards).
-    const peers = Object.values(doc.Peer ?? {}).filter((p): p is TailscalePeer => typeof p === "object" && p !== null);
+    const peerMap = typeof doc.Peer === "object" && doc.Peer !== null ? (doc.Peer as Record<string, unknown>) : {};
+    const peers = Object.values(peerMap).filter((p): p is TailscalePeer => typeof p === "object" && p !== null && !Array.isArray(p));
     // Codepoint order, not localeCompare: this card is server-rendered, so its row order must not vary with the host locale/ICU.
     if (!peers.length) return { kind: "lines", title: "Tailscale paths", lines: ["no peers"] };
     const entries = peers.map(p => ({

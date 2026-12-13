@@ -2264,6 +2264,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
     cpSync(join(root, "invisible.ts"), join(alt, "invisible.ts"));
     cpSync(join(root, "grapheme.ts"), join(alt, "grapheme.ts"));
     cpSync(join(root, "launchlimits.ts"), join(alt, "launchlimits.ts"));
+    cpSync(join(root, "pct.ts"), join(alt, "pct.ts"));
     cpSync(join(root, "src"), join(alt, "src"), { recursive: true });
     cpSync(join(root, "web"), join(alt, "web"), { recursive: true });
     symlinkSync(join(root, "node_modules"), join(alt, "node_modules"), "dir");

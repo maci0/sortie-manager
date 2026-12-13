@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { pctOf } from "../pct.ts";
 /**
  * Stream kernel telemetry over one persistent `sortie ssh ID SCRIPT` per machine.
  * A new Grok VM connection costs ~4 s, ruling out per-sample SSH. Each sample
@@ -601,13 +602,6 @@ export type Metrics = {
   top: Sample["top"];
 };
 
-function pct(part: number, whole: number): number | null {
-  if (!(whole > 0) || !Number.isFinite(part) || !Number.isFinite(whole) || part < 0) return null;
-  // Ratio first: `100 * part` overflows to Infinity for counters near 1e308, which would read as missing instead of full.
-  const v = (part / whole) * 100;
-  return Number.isFinite(v) ? Math.min(100, v) : null;
-}
-
 function rate(cur: number, prev: number | undefined, dt: number): number | null {
   // A falling counter (interface reset or wrap) invalidates this window's rate.
   if (prev === undefined || !(dt > 0) || !Number.isFinite(cur) || !Number.isFinite(prev) || !Number.isFinite(dt) || cur < prev) return null;
@@ -650,16 +644,16 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     load: cur.load,
     procsRunning: cur.procsRunning,
     procsTotal: cur.procsTotal,
-    cpuPct: d ? pct(d.busy, d.total) : null,
+    cpuPct: d ? pctOf(d.busy, d.total) : null,
     gpuPct: cur.gpuPct,
     gpuMemoryUsedMiB: cur.gpuMemoryUsedMiB,
     gpuMemoryTotalMiB: cur.gpuMemoryTotalMiB,
     gpuTemperatureC: cur.gpuTemperatureC,
-    iowaitPct: d ? pct(d.iowait, d.total) : null,
-    stealPct: d ? pct(d.steal, d.total) : null,
+    iowaitPct: d ? pctOf(d.iowait, d.total) : null,
+    stealPct: d ? pctOf(d.steal, d.total) : null,
     corePct: cur.cores.map((c, i) => {
       const cd = cpuDelta(c, prev?.cores[i]);
-      return cd ? pct(cd.busy, cd.total) : null;
+      return cd ? pctOf(cd.busy, cd.total) : null;
     }),
     ctxtPerS: prev && cur.ctxt !== null && prev.ctxt !== null ? rate(cur.ctxt, prev.ctxt, dt) : null,
     memTotalKiB: total,

@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { troubles, type Health } from "./alerts.ts";
 import { autoscale, COLORS, HISTORY, type Chart, type Series } from "./viz/model.ts";
+import { pctOf } from "../pct.ts";
 import { meanStep } from "./mean.ts";
 
 const NET_FLOOR_BPS = 64 * 1024;
@@ -78,9 +79,8 @@ export class TelemetryHistory {
       this.oomKills = null;
     }
     this.offline = false;
-    const mem = m.memTotalKiB !== null && Number.isFinite(m.memTotalKiB) && m.memTotalKiB > 0 && m.memUsedKiB !== null && Number.isFinite(m.memUsedKiB)
-      ? Math.min(100, Math.max(0, (m.memUsedKiB / m.memTotalKiB) * 100))
-      : null;
+    // One percent rule (`pctOf`, root leaf): a non-finite or missing operand is missing, never a false 0%.
+    const mem = pctOf(m.memUsedKiB, m.memTotalKiB);
     // A non-finite reading is missing, never a charted sample: `summary()` and
     // `networkActivity()` already skip/guard these, but `charts()` hands the raw
     // values to the renderers, which would have to guess. Null here keeps the
@@ -91,7 +91,7 @@ export class TelemetryHistory {
       rd: finite(m.diskReadBps), wr: finite(m.diskWriteBps), gpu: finite(m.gpuPct),
       // Clamp like `mem` above: used past total (a stale/counter-reset read) or a
       // negative used reading must not chart as 150%/-50% VRAM on a 0-100 axis.
-      vram: m.gpuMemoryUsedMiB != null && Number.isFinite(m.gpuMemoryUsedMiB) && m.gpuMemoryTotalMiB && Number.isFinite(m.gpuMemoryTotalMiB) ? Math.min(100, Math.max(0, (m.gpuMemoryUsedMiB / m.gpuMemoryTotalMiB) * 100)) : null,
+      vram: pctOf(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB),
     } };
     if (last?.at === m.uptimeS) this.points[this.points.length - 1] = point;
     else this.append(point);

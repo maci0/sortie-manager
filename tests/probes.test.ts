@@ -57,6 +57,15 @@ test("nomad agent JSON becomes a client card; missing fields say n/a", () => {
   });
 });
 
+test("a non-object agent/tailscale JSON document falls back to its raw-text card, never a cast", () => {
+  for (const doc of ["null", '"x"', "[1]", "42"]) {
+    const nomad = parseProbe("nomad", `@@agent\n${doc}\n@@end\n`).find((c) => c.title === "Nomad client");
+    expect(nomad).toEqual({ kind: "lines", title: "Nomad client", lines: [doc] });
+    const ts = parseProbe("k0s", `@@tailscale\n${doc}\n@@end\n`).find((c) => c.title === "Tailscale paths");
+    expect(ts).toEqual({ kind: "lines", title: "Tailscale paths", lines: [doc] });
+  }
+});
+
 test("a CRLF error line still parses", () => { const r = parseSortieError('progress 1\r\n{"error":{"kind":"spawn","message":"boom"}}\r\n', 3); expect(r).toEqual({ ok: false, kind: "spawn", message: "boom", exitCode: 3 }); });
 
 test("error tails and card cuts never end in a lone surrogate", () => {

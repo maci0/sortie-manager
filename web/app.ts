@@ -14,6 +14,7 @@ import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount } from "./bytes.ts";
+import { pctOf } from "../pct.ts";
 import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
 import type { Card, Item, Run } from "./types.ts";
 
@@ -1600,7 +1601,7 @@ function pctText(v: number): string {
 function share(fraction: number, tone = ""): HTMLElement {
   const m = el("span", { className: `bar-meter ${tone}`, "aria-hidden": "true" });
   const fill = el("span");
-  const f = Number.isFinite(fraction) ? Math.min(100, Math.max(0, fraction * 100)) : 0;
+  const f = pctOf(fraction, 1) ?? 0;
   fill.style.width = `${f.toFixed(1)}%`;
   m.append(fill);
   return m;

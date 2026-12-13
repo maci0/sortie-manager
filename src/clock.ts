@@ -33,3 +33,8 @@ export function ageOf(now: number, since: number): number {
   const span = now - since;
   return Number.isFinite(span) && span > 0 ? span : 0;
 }
+
+/** Elapsed whole ms from `since` to `now` for a duration log/metric: `ageOf` rounded. A backwards or non-finite reading names no age, so it reads 0 like every other duration here — never a negative or NaN duration. */
+export function durationMsOf(now: number, since: number): number {
+  return Math.round(ageOf(now, since));
+}

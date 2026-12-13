@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import { childEnv, foldedKey, foldedManagerKey, scrubOtlpEnv, sessionEnv } from "../src/childenv.ts";
-import { ageOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
+import { ageOf, durationMsOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
   const env = sessionEnv({
@@ -359,6 +359,10 @@ test("ageOf and pastMs read a stepped-back clock as no age, never a negative dur
   expect(pastMs(159_999, 100_000, 60_000)).toBe(false);
   expect(pastMs(160_000, 100_000, 60_000)).toBe(true);
   expect(pastMs(Number.NaN, 0, 60_000)).toBe(false);
+  // The duration spelling (`durationMsOf`) reads the same hostile clock as 0 ms, never NaN/negative.
+  expect(durationMsOf(10_000, 100_000)).toBe(0);
+  expect(durationMsOf(Number.NaN, 0)).toBe(0);
+  expect(durationMsOf(160_000, 100_000)).toBe(60_000);
 });
 
 test("Nomad catalog is optional and rejects ambiguous IDs, path segments and invalid ports", () => {

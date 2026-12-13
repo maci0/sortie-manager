@@ -7,6 +7,7 @@ import { el, svg } from "./dom.ts";
 import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
 import { meanStep } from "./mean.ts";
+import { pctOf } from "../pct.ts";
 import { dateOf } from "./time.ts";
 
 const metrics = {
@@ -112,7 +113,7 @@ function meter(label: string, fraction: number, color: string): HTMLElement {
   const fill = el("span");
   // Clamp like `share` in app.ts: an out-of-range or non-finite fraction (an
   // overflowing average upstream) must not emit an invalid width.
-  fill.style.width = `${Number.isFinite(fraction) ? Math.min(100, Math.max(0, fraction * 100)) : 0}%`;
+  fill.style.width = `${pctOf(fraction, 1) ?? 0}%`;
   fill.style.background = color;
   bar.style.marginTop = "0.25rem";
   bar.append(fill);

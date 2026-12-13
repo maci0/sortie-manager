@@ -2,7 +2,7 @@
  * Launch copies: one validated launch argv run N times without a terminal, a few at a time.
  * Each copy is its own `sortie -o json ... --detach`, so one failure never stops the others.
  */
-import { monoClock, wallClock } from "./clock.ts";
+import { durationMsOf, monoClock, wallClock } from "./clock.ts";
 import { LaunchError } from "./launcherror.ts";
 import { errFields, logLine } from "./log.ts";
 import type { LogField } from "./logtypes.ts";
@@ -33,7 +33,7 @@ export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string,
   const started = now();
   const rid = ridField();
   const failLog = (kind: string, exitCode: number, extra: Record<string, LogField>): void =>
-    logLine("warn", "launch copy failed", { ...rid, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: Math.max(0, Math.round(now() - started)), ...extra }, undefined, ts);
+    logLine("warn", "launch copy failed", { ...rid, copy: i, cmd: detached[0] ?? null, kind, exitCode, durationMs: durationMsOf(now(), started), ...extra }, undefined, ts);
   try {
     const r = await sortieJSON(cfg, detached, cwd, opts && { ...opts, maxBytes: 8192 });
     // `cancelled` is a shutdown abort, not a copy failure (see logSortieFailure).

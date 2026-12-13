@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { splitFrames } from "../src/frames.ts";
 import { parseSample, toMetrics } from "../src/stats.ts";
 import { gpuReadout, TelemetryHistory, type TelemetrySample } from "../web/telemetry.ts";
+import { pctOf } from "../pct.ts";
 import { HISTORY } from "../web/viz/model.ts";
 
 const sample: TelemetrySample = {
@@ -97,6 +98,18 @@ test("a non-finite memory total or VRAM reading is missing, never a false 0% sha
   history.record({ ...sample, uptimeS: 12, memTotalKiB: Number.NaN, gpuMemoryUsedMiB: Number.NaN, gpuMemoryTotalMiB: 100 }, health);
   expect(history.summary().means).toMatchObject({ mem: null, vram: null });
   expect(history.charts().find((chart) => chart.key === "gpu")?.series.map((series) => series.values.at(-1))).toEqual([null, null]);
+});
+
+test("pctOf is the one percent rule: null for missing/non-finite operands, clamped to 0-100", () => {
+  expect(pctOf(50, 100)).toBe(50);
+  expect(pctOf(150, 100)).toBe(100);
+  expect(pctOf(-50, 100)).toBe(0);
+  expect(pctOf(null, 100)).toBeNull();
+  expect(pctOf(50, null)).toBeNull();
+  expect(pctOf(50, 0)).toBeNull();
+  expect(pctOf(Number.NaN, 100)).toBeNull();
+  expect(pctOf(50, Number.POSITIVE_INFINITY)).toBeNull();
+  expect(pctOf(1e308, 1e308)).toBe(100);
 });
 
 test("gpuReadout names non-finite readings n/a, and VRAM share clamps to the 0-100 axis", () => {

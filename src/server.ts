@@ -14,7 +14,7 @@ import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, nego
 import { buildPage, type BuiltPage } from "./page.ts";
 import { BIND_HOST, ConfigError, loadConfig, type Config } from "./config.ts";
 import { childEnv, scrubOtlpEnv, sessionEnv } from "./childenv.ts";
-import { ageOf, monoClock, pastMs, wallClock } from "./clock.ts";
+import { ageOf, durationMsOf, monoClock, pastMs, wallClock } from "./clock.ts";
 import { DESKTOP_SCRIPT, NOVNC_MODULE, NOVNC_ROOT, viewOnlyFilter } from "./desktop.ts";
 import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "./desktopws.ts";
 import { LOGIN_PAGE } from "./loginpage.ts";
@@ -490,7 +490,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // A missing sortie binary is an answer, not a crash: callers already render a failed probe.
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
         // cached per-machine errors, and a TTL-evicted answer retries on every poll with no trace.
-        reg.sshEnd("spawn", Math.max(0, now() - started) / 1000, kind);
+        reg.sshEnd("spawn", ageOf(now(), started) / 1000, kind);
         logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
         // The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
         // machine that is down from a binary that is missing (see the /api/gauntlet handler).
@@ -500,14 +500,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: probeTimeoutMs, maxBytes: SSH_STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
-      const secs = Math.max(0, now() - started) / 1000;
+      const secs = ageOf(now(), started) / 1000;
       reg.sshEnd(outcome, secs, kind);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: code, outcome, durationMs: durationMsOf(now(), started), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${probeTimeoutMs} ms`, code: -1 } : { out, err, code };
     } catch (e) {
-      const secs = Math.max(0, now() - started) / 1000;
+      const secs = ageOf(now(), started) / 1000;
       reg.sshEnd("error", secs, kind);
-      logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
+      logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: -1, outcome: "error", durationMs: durationMsOf(now(), started), ...errFields(e) }, undefined, ts);
       return { out: "", err: `ssh probe for ${id} failed: ${errMessage(e)}`, code: -1 };
     } finally {
       // Hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale.
@@ -1633,7 +1633,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // x-request-id): the parse failed, so `tracked`/`finish` do not exist yet and one
         // counted reply is built inline. A malformed-target probe burst is otherwise
         // invisible on /metrics and in the access log the denial line pivots from.
-        reg.observeHttp("other", 421, Math.max(0, now() - started) / 1000);
+        reg.observeHttp("other", 421, ageOf(now(), started) / 1000);
         return withRequestId(bad("unexpected Host header", 421), rid);
       }
       const route = routeOf(url.pathname);
@@ -1652,16 +1652,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (res === undefined) return undefined;
         if (finished) return res;
         finished = true;
-        const seconds = Math.max(0, now() - started) / 1000;
+        const seconds = ageOf(now(), started) / 1000;
+        const durationMs = Math.round(seconds * 1000);
         if (!tracked) {
           if (res.status >= 400) {
             reg.observeHttp(route, res.status, seconds);
-            logLine("warn", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) }, undefined, ts);
+            logLine("warn", "request", { rid, method: req.method, route, status: res.status, durationMs }, undefined, ts);
           }
           return res;
         }
         reg.observeHttp(route, res.status, seconds);
-        logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) }, undefined, ts);
+        logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs }, undefined, ts);
         return withRequestId(res, rid);
       }) as (res: Response | undefined) => Response | undefined;
       const fail500 = (what: string, e: unknown, label = "other"): Response => {
