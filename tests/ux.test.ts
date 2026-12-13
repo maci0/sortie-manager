@@ -208,6 +208,24 @@ const history = readFileSync("web/history.ts", "utf8");
 const doctor = readFileSync("web/doctor.ts", "utf8");
 const resources = readFileSync("web/resources.ts", "utf8");
 
+test("boot failure and refused attach launches name the recovery instead of reading forever", () => {
+  // A boot failure stops the polls that would retry: the fleet list must stop
+  // claiming "Reading…" and name Retry/reload, and the attached-launch failure
+  // must name itself on the fleet page once the dialog has closed.
+  expect(app).toContain("let fleetFailed = false");
+  expect(app).toContain('fleetFailed = bootFailed || !fleetLoaded');
+  expect(app).toContain('"Could not read the fleet — the startup failed above; press Retry in the header, or reload the page."');
+  expect(app).toContain('"Launch outcome unknown — the terminal closed without reporting.');
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the launch template verbatim
+  expect(app).toContain('`Launch failed (exit ${code}) — see the terminal output.');
+  // Declining the process-kill confirm names what did not happen, like Prune and Nomad.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
+  expect(app).toContain('`End cancelled — ${comm} (pid ${pid}) keeps running on ${shortName(i)}');
+  // Changing a preflight choice after a run marks the rows stale, not silently current.
+  expect(doctor).toContain('"Checks are stale — press Run checks to check the current choices."');
+  expect(doctor).toContain('row.classList.add("stale")');
+});
+
 test("Nomad busy disables every action and failures name the retry", () => {
   expect(nomad).toContain('runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true');
   expect(nomad).toContain("Reading Nomad jobs…");

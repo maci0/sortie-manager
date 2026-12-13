@@ -422,6 +422,7 @@ dialog label[hidden] { display: none; }
 .checks-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 0.375rem; }
 .checks-list li { display: grid; grid-template-columns: auto 1fr; gap: 0.125rem 0.5rem; }
 .checks-list .message { grid-column: 2; color: var(--dim); font-family: var(--num); font-size: var(--step--1); overflow-wrap: anywhere; }
+.checks-list li.stale { color: var(--dim); }
 
 /* Start page: fleet summary cards in the detail panel while no machine is picked. */
 .dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(max(15rem, 30%), 100%), 1fr)); gap: var(--gap); padding-top: 0.75rem; }

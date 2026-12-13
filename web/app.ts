@@ -309,6 +309,8 @@ let meta: Meta | undefined;
 let items: Item[] = [];
 /** False until the first successful fleet poll: an empty list before that means "not loaded yet", not "no machines". */
 let fleetLoaded = false;
+/** True once the first fleet poll has failed: the empty state names the retry, never "Reading…" forever. */
+let fleetFailed = false;
 let selected: string | null = null;
 /** Last `status` answer for the selected machine; kept across fleet refreshes. */
 let lastStatus: Status | undefined;
@@ -726,8 +728,14 @@ async function refreshFleet() {
     view.replaceChildren(new Option("All profiles", ""), ...[...profiles].sort(natural).map((name) => new Option(name, name)));
     view.value = active;
     fleetLoaded = true;
+    fleetFailed = false;
   } catch (e) {
     if (gen !== fleetGen) return;
+    // A boot failure stops the polls that would retry, so the list must stop
+    // claiming it is still reading: say so and name the reload. A live poll
+    // keeps retrying on its own, so "Reading…" there means in-flight.
+    fleetFailed = bootFailed || !fleetLoaded;
+    if (fleetFailed) renderFleet();
     if (!bootFailed) $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)} (retrying automatically)`;
     return;
   }
@@ -839,7 +847,7 @@ function renderFleet() {
   const focusIsCheckbox = focusEl?.getAttribute("type") === "checkbox";
   const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id ?? (focusIsCheckbox ? focusEl?.parentElement?.querySelector<HTMLElement>(".pick")?.dataset.id : undefined);
   const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
-  const emptyNote = el("li", { className: "fleet-empty" }, !fleetLoaded ? "Reading the fleet…" : items.length ? "No machines match the filter or state." : "sortie ls returned no machines. Launch one to start.");
+  const emptyNote = el("li", { className: "fleet-empty" }, !fleetLoaded ? (fleetFailed ? "Could not read the fleet — the startup failed above; press Retry in the header, or reload the page." : "Reading the fleet…") : items.length ? "No machines match the filter or state." : "sortie ls returned no machines. Launch one to start.");
   if (fleetLoaded && !items.length) {
     const launchBtn = el("button", { type: "button", className: "mini" }, "Launch a machine");
     launchBtn.addEventListener("click", () => void guard(openLaunch(), "action-status"));
@@ -1528,7 +1536,12 @@ function share(fraction: number, tone = ""): HTMLElement {
 
 async function endProcess(pid: number, started: number, comm: string) {
   const i = current();
-  if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) return;
+  if (!i || !(await ask(`End ${comm} (pid ${pid}) on ${shortName(i)}?`, "Sends SIGTERM. The process may ignore it; nothing is restarted.", "End process", true))) {
+    // Like every other declined confirm, name what did not happen; silence here
+    // read as if the × press had been lost (the process panel stays put either way).
+    if (i && selected === i.id) setStatus("action-status", `End cancelled — ${comm} (pid ${pid}) keeps running on ${shortName(i)}. Press its × button to end it.`);
+    return;
+  }
   // The confirm awaited: if the user switched machines meanwhile, the kill must not land on the new one.
   if (selected !== i.id) return;
   const btn = document.querySelector<HTMLElement>(`[data-focus-key="end-${pid}"]`);
@@ -2147,6 +2160,9 @@ async function launchOnce(f: HTMLFormElement) {
   if (code !== 0) {
     // No exit frame (null: the socket closed mid-launch) or a nonzero one may still have
     // launched server-side: keep the key so a resubmit replays instead of re-provisioning.
+    // The terminal tab already shows the launch output; name it here too, or a refused
+    // launch reads as nothing happened once the dialog closes.
+    setStatus("fleet-action-status", code === null ? "Launch outcome unknown — the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : `Launch failed (exit ${code}) — see the terminal output. Fix the problem, then press Launch to try again.`, "bad");
     return;
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
@@ -2544,6 +2560,8 @@ async function boot() {
       return true;
     } catch (e) {
       bootFailed = true;
+      fleetFailed = true;
+      renderFleet();
       // A failed boot never installs the poll timers, so this is a dead end unless the page says how onward: reload (the startup link's cookie, if still valid, signs straight back in).
       const retry = el("button", { type: "button", className: "mini" }, "Retry");
       retry.addEventListener("click", () => location.reload());

@@ -1,4 +1,7 @@
 let doctorRunning = false;
+/** Controls already carrying the stale listener: runDoctor re-registers on every
+ * Run click, and a second binding would announce the same stale line twice. */
+const staleBound = new WeakSet<HTMLElement>();
 export async function runDoctor(
   $: <T extends HTMLElement = HTMLElement>(id: string) => T,
   el: <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> & Record<`aria-${string}`, string>, ...kids: (Node | string)[]) => HTMLElementTagNameMap[K],
@@ -17,6 +20,21 @@ export async function runDoctor(
   });
   const list = $("doctor-checks");
   const announce = $("doctor-status");
+  // The selects/directory name what was checked; changing any of them makes the
+  // rows on screen stale — say so, or a passing row for one backend reads as
+  // checked for the next one before Run checks is pressed again.
+  const markStale = () => {
+    if (doctorRunning || !list.querySelector("li")) return;
+    announce.textContent = "";
+    announce.textContent = "Checks are stale — press Run checks to check the current choices.";
+    for (const row of list.querySelectorAll("li")) row.classList.add("stale");
+  };
+  for (const id of ["doctor-backend", "doctor-profile", "doctor-dir" as const]) {
+    const ctl = $(id);
+    if (staleBound.has(ctl)) continue;
+    staleBound.add(ctl);
+    ctl.addEventListener("change", markStale);
+  }
   // Clear then set: an identical repeated result still announces (WCAG 4.1.3).
   announce.textContent = "";
   announce.textContent = "checking";
