@@ -79,12 +79,14 @@ help:
 	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
 
 install: check-bun
-# Frozen-only: CI sets MAKE_INSTALL_FROZEN_ONLY=1 (see the Install dependencies
-# step) — with it set the line below fails on any mismatch, and without it a
-# frozen failure still fails (next line) instead of retrying unfrozen, which
-# would exit 0 on drifted packages, rewrite bun.lock unreviewed, and poison
-# CI's install cache saved under the committed lock's key.
-	@test "$$MAKE_INSTALL_FROZEN_ONLY" != "1" || { bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit 1; }; exit $$?; }
+# Frozen-only once: CI sets MAKE_INSTALL_FROZEN_ONLY=1 (see the Install
+# dependencies step) and a mismatch fails naming the deliberate regen. The
+# same frozen command serves every caller — there is no unfrozen retry to
+# drift from the committed lock or poison CI's install cache under its
+# key. Any value other than unset/empty or "1" refuses outright instead
+# of silently reading as unfrozen: a typo'd CI value must not reopen the
+# drift path the guard exists to close.
+	@case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1) ;; *) echo "install: MAKE_INSTALL_FROZEN_ONLY must be unset or 1, found '$$MAKE_INSTALL_FROZEN_ONLY'; refusing to guess unfrozen" >&2; exit 2 ;; esac
 	@bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit 1; }
 
 run: check-bun check-deps
@@ -149,12 +151,16 @@ sbom: check-bun check-deps
 	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts
 
 # Generated artifacts a gate run leaves behind: the untracked SBOM, the
-# browser walkthrough per-run screenshot dirs, and the gate suites'
-# checkout-pinned `.scratch/` state (test profiles, repro profiles,
-# server-clock shards, fake-sortie dirs, copies-* shards).
-# node_modules stays: removing it is a full reset (rm -rf node_modules),
-# after which make install is required - the other gates name that.
+# browser walkthrough per-run screenshot dirs, the harness-parse bytecode
+# cache, and every gate suite's checkout-pinned `.scratch/` shard. The
+# shard list is one glob set, not a name list: suites add dirs under
+# `.scratch/` (collector-*, scrape-*, journal-*, *-home, test-*, ts-probe*,
+# desktop-*, fetch-*, ps-*, counting-*) and a name list silently stopped
+# covering them. `.scratch/` itself is gitignored operator state, so
+# removing its contents is the whole reset; node_modules stays: removing
+# it is a full reset (rm -rf node_modules), after which make install is
+# required - the other gates name that.
 clean:
 	rm -f sbom.cdx.json
-	@rm -rf .scratch/browser-e2e-*/ .scratch/uv-cache .scratch/ms-playwright .scratch/test-profiles .scratch/repro-profiles .scratch/server-clock .scratch/sortie-fake .scratch/copies-*
-	@echo "clean: removed sbom.cdx.json, browser-e2e dirs, uv/playwright caches and gate .scratch state (node_modules stays; rm -rf node_modules for a full reset)"
+	@rm -rf .scratch/browser-e2e-* .scratch/uv-cache .scratch/ms-playwright .scratch/pycache .scratch/collector-* .scratch/copies-* .scratch/desktop-* .scratch/fetch-* .scratch/journal-home* .scratch/native-telemetry-* .scratch/ps-* .scratch/scrape-* .scratch/test-* .scratch/ts-probe* .scratch/counting-* .scratch/*-home .scratch/server-clock .scratch/sortie-fake .scratch/repro-profiles
+	@echo "clean: removed sbom.cdx.json, browser-e2e dirs, uv/playwright caches, harness bytecode and gate .scratch state (node_modules stays; rm -rf node_modules for a full reset)"

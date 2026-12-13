@@ -1360,7 +1360,14 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // `.scratch` state), never node_modules.
   expect(make).toContain('test -f "tests/$$f.test.ts"');
   expect(make).toContain("rm -f sbom.cdx.json");
-  expect(make).toContain(".scratch/test-profiles .scratch/repro-profiles .scratch/server-clock .scratch/sortie-fake .scratch/copies-*");
+  // Clean removes the whole gate `.scratch/` glob set (suites add shards
+  // under names the old name-list never covered: collector-*, scrape-*,
+  // test-*, native-telemetry-*, the harness bytecode cache), so a stale
+  // shard from a dead suite cannot survive a documented reset.
+  expect(make).toContain(".scratch/collector-* .scratch/copies-*");
+  expect(make).toContain(".scratch/pycache .scratch/collector-*");
+  expect(make).toContain(".scratch/native-telemetry-*");
+  expect(make).toContain(".scratch/test-* .scratch/ts-probe*");
   const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
   // tsc runs via bun (pinned runtime), not its `#!/usr/bin/env node` shebang:
   // Node is undeclared in README/engines, so a bun-only clean clone must not
@@ -1520,14 +1527,19 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
   expect(ci).toContain("steps.install-deps.outputs.exit-code == '0'");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-hit != 'true'");
-  // CI installs frozen-only: `make install`'s local unfrozen retry (pinned
-  // below) would otherwise repair a package.json/bun.lock mismatch inside
-  // the leg and discard the regenerated lock, leaving a green gate on an
-  // unreviewed tree. The step sets MAKE_INSTALL_FROZEN_ONLY and records
-  // its exit code; the Makefile guard refuses any value but "1".
+  // CI installs frozen-only (the single frozen recipe below): a
+  // package.json/bun.lock mismatch must fail the leg, never self-repair
+  // inside it and discard the regenerated lock, leaving a green gate on
+  // an unreviewed tree. The step sets MAKE_INSTALL_FROZEN_ONLY and records
+  // its exit code; any other value refuses in the Makefile guard.
   expect(ci).toContain('MAKE_INSTALL_FROZEN_ONLY: "1"');
   expect(ci).toContain('echo "exit-code=$' + "{_rc:-0}\" >> \"$GITHUB_OUTPUT\"");
-  expect(make).toContain('test "$$MAKE_INSTALL_FROZEN_ONLY" != "1"');
+  // The frozen-only guard is one case, not a duplicated recipe: unset/"1"
+  // proceed to the single frozen install, any other value refuses instead
+  // of silently reading as unfrozen (a typo'd CI value must not reopen drift).
+  expect(make).toContain('case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1)');
+  expect(make).toContain("refusing to guess unfrozen");
+  expect(make).not.toContain('test "$$MAKE_INSTALL_FROZEN_ONLY" != "1" || { bun --no-env-file install');
   expect(make).toContain("MAKE_INSTALL_FROZEN_ONLY=1 to refuse it");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-primary-key");
   expect(ci).not.toContain("uses: actions/cache@");
