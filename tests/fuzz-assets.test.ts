@@ -7,8 +7,8 @@
  * path. Inventories before this file: `tests/assets.test.ts` pinned fixed
  * cases (q=0, ties, clamping, one weak/list revalidation) but no generated
  * header soup. The invariants under fuzz, against an independent model of
- * the documented rules (parse offered encodings, clamp finite q into 0..1,
- * drop q<=0/NaN, rank br>zstd>gzip, then serve the best whose compressed
+ * the documented rules (parse offered encodings, `*` offers unlisted codings,
+ * clamp finite q into 0..1, drop q<=0/NaN, rank br>zstd>gzip, then serve the best whose compressed
  * form actually round-trips to the input bytes):
  *  - served encoding is the model's winner whenever a compressed variant
  *    exists, else identity with no `content-encoding`;
@@ -66,22 +66,30 @@ function fuzzIfNoneMatch(rand: () => number, etag: string): string {
   return pick(rand, NAMES) + (rand() < 0.5 ? `, ${etag}` : "");
 }
 
-/** Independent model of `acceptedEncodings`: best-first offered list under the documented clamp/drop rules. */
+/** Independent model of `acceptedEncodings`: best-first offered list under the documented clamp/drop rules, with `*` offering every unlisted coding at its q (explicit entries, incl. `q=0`, win over the wildcard). */
 function modelOffered(header: string): string[] {
   const offered: [string, number][] = [];
+  let starQ: number | null = null;
   for (const part of header.split(",")) {
     const [name, ...params] = part.trim().split(";");
     const n = (name ?? "").trim().toLowerCase();
-    if (n !== "zstd" && n !== "br" && n !== "gzip") continue;
+    if (n !== "zstd" && n !== "br" && n !== "gzip" && n !== "*") continue;
     let q = 1;
     for (const param of params) {
       const [k, v] = param.split("=").map((s) => s.trim());
       if (k?.toLowerCase() === "q") q = Number(v);
     }
-    if (Number.isFinite(q) && q > 0) offered.push([n, Math.min(1, Math.max(0, q))]);
+    if (!Number.isFinite(q)) continue;
+    const clamped = Math.min(1, Math.max(0, q));
+    if (n === "*") starQ = clamped;
+    else offered.push([n, clamped]);
+  }
+  if (starQ !== null && starQ > 0) {
+    const listed = new Set(offered.map(([n]) => n));
+    for (const n of ["br", "zstd", "gzip"]) if (!listed.has(n)) offered.push([n, starQ]);
   }
   const rank: Record<string, number> = { br: 3, zstd: 2, gzip: 1 };
-  return offered.sort((a, b) => b[1] - a[1] || (rank[b[0]] ?? 0) - (rank[a[0]] ?? 0)).map(([n]) => n);
+  return offered.filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1] || (rank[b[0]] ?? 0) - (rank[a[0]] ?? 0)).map(([n]) => n);
 }
 
 function modelHit(header: string | null, etag: string): boolean {

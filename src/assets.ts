@@ -35,14 +35,15 @@ function etagOf(bytes: Uint8Array): string {
   return etag;
 }
 
-/** The encodings the client accepts, best first: br, then zstd, then gzip. Measured on the built page (2026-12-12): brotli beats zstd 19 on every asset (entry 25,350 B vs 27,080 B; all assets 367,077 B vs 389,198 B), so br outranks zstd at equal q. Width and quality defaults apply. */
+/** The encodings the client accepts, best first: br, then zstd, then gzip. Measured on the built page (2026-12-12): brotli beats zstd 19 on every asset (entry 25,350 B vs 27,080 B; all assets 367,077 B vs 389,198 B), so br outranks zstd at equal q. Width and quality defaults apply. A `*` token (RFC 9110 §12.5.3: any coding not explicitly listed) offers every unlisted coding at its q, so `Accept-Encoding: *` compresses like an explicit `br, zstd, gzip` instead of serving identity; an explicit entry (including `q=0`) still wins over the wildcard for its coding. `identity` is never offered (it is the fallback caller, not a variant to build). */
 function acceptedEncodings(req: Request): string[] {
   const header = req.headers.get("accept-encoding") ?? "";
   const offered: [string, number][] = [];
+  let starQ: number | null = null;
   for (const part of header.split(",")) {
     const [name, ...params] = part.trim().split(";");
     const n = (name ?? "").trim().toLowerCase();
-    if (n !== "zstd" && n !== "br" && n !== "gzip") continue;
+    if (n !== "zstd" && n !== "br" && n !== "gzip" && n !== "*") continue;
     let q = 1;
     for (const param of params) {
       const [k, v] = param.split("=").map((s) => s.trim());
@@ -50,10 +51,17 @@ function acceptedEncodings(req: Request): string[] {
     }
     // RFC 9110: qvalue is 0..1. Out-of-range spellings (`q=2`) must not outrank a legitimate
     // `q=1`, so clamp finite values into range; non-numeric (NaN) stays excluded below.
-    if (Number.isFinite(q) && q > 0) offered.push([n, Math.min(1, Math.max(0, q))]);
+    if (!Number.isFinite(q)) continue;
+    const clamped = Math.min(1, Math.max(0, q));
+    if (n === "*") starQ = clamped;
+    else offered.push([n, clamped]);
+  }
+  if (starQ !== null && starQ > 0) {
+    const listed = new Set(offered.map(([n]) => n));
+    for (const n of ["br", "zstd", "gzip"]) if (!listed.has(n)) offered.push([n, starQ]);
   }
   const rank: Record<string, number> = { br: 3, zstd: 2, gzip: 1 };
-  return offered.sort((a, b) => b[1] - a[1] || (rank[b[0]] ?? 0) - (rank[a[0]] ?? 0)).map(([n]) => n);
+  return offered.filter(([, q]) => q > 0).sort((a, b) => b[1] - a[1] || (rank[b[0]] ?? 0) - (rank[a[0]] ?? 0)).map(([n]) => n);
 }
 
 function compress(bytes: Uint8Array, encoding: string, level: number): Uint8Array {

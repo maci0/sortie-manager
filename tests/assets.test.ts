@@ -131,6 +131,26 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
 // after an upgrade changes the file under the same URL (webperf §4). The
 // canonical font names are the exception: their bytes are pinned to the
 // checked-in woff2 files, so they share the immutable policy with hashed chunks.
+// RFC 9110 §12.5.3: `*` matches any coding not explicitly listed, so a bare
+// `Accept-Encoding: *` must compress (br by rank) instead of serving identity;
+// an explicit `q=0` still refuses its coding under the wildcard, and `*;q=0`
+// with one explicit offer serves only that offer. Assets and polled JSON share
+// the one negotiation, so both arms pin the same winner.
+test("a wildcard Accept-Encoding offers the unlisted codings; an explicit refusal still wins", async () => {
+  const star = await call(new Request("http://x/", { headers: { "accept-encoding": "*" } }), big, CT, CC, 9, key());
+  expect(star.headers.get("content-encoding")).toBe("br");
+  expect(await unbrotli(new Uint8Array(await star.arrayBuffer()))).toBe(new TextDecoder().decode(big));
+  const starJson = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "*;q=0.8" } }), big);
+  expect(starJson.encoding).toBe("br");
+  expect(await unbrotli(starJson.body)).toBe(new TextDecoder().decode(big));
+  const refused = await call(new Request("http://x/", { headers: { "accept-encoding": "br;q=0, *;q=1" } }), big, CT, CC, 9, key());
+  expect(refused.headers.get("content-encoding")).toBe("zstd");
+  await refused.arrayBuffer();
+  const starZero = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=0.5, *;q=0" } }), big, CT, CC, 9, key());
+  expect(starZero.headers.get("content-encoding")).toBe("gzip");
+  await starZero.arrayBuffer();
+});
+
 test("unhashed-URL cache policy revalidates every use; hashed chunks and pinned fonts stay immutable", () => {
   expect(REVALIDATE_CC).toBe("public, max-age=0, must-revalidate");
   expect(IMMUTABLE_CC).toContain("immutable");
