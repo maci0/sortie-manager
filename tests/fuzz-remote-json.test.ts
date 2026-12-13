@@ -14,7 +14,7 @@
  * restated from the documented limits. A malformed answer must degrade to
  * null / empty counts / refusal — never throw, pollute, exceed its caps, or
  * lie about a linked run. Byte-cap note: HTTP bodies are capped upstream
- * (`MAX_BODY_BYTES` in `src/server.ts`); the in-process sizes here stay
+ * (`MAX_BODY_BYTES` in `src/httpbody.ts`); the in-process sizes here stay
  * inside what that cap admits once parsed, plus oversized-count shapes the
  * parsers themselves must bound. Set FUZZ_SEED / FUZZ_ITERS to replay.
  */
