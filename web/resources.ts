@@ -76,16 +76,35 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
     let count = 0;
     let malformed = 0;
     let opened = false;
+    let settled = false;
     const finish = () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
       ws.close();
       resolve(sample);
     };
-    const timer = setTimeout(finish, timeout);
+    // A window that closes on no usable frame (stall before the server's first
+    // sample, or only malformed frames) is a failure the caller must name, not
+    // an all-missing machine: resolving `empty` here made a wedged stream read
+    // exactly like a machine with no telemetry (n/a, no warning). Abort is the
+    // caller cancelling and keeps the last-good settle above; timeout with a
+    // partial sample keeps it too (a slow first frame still sampled).
+    const expire = () => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", finish);
+      ws.close();
+      if (count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} timed out after ${timeout} ms with no sample`));
+      else resolve(sample);
+    };
+    const timer = setTimeout(expire, timeout);
     signal.addEventListener("abort", finish, { once: true });
     ws.addEventListener("open", () => { opened = true; });
     ws.addEventListener("close", () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
       // A socket that closed before it ever opened never ran a sample: resolving
@@ -101,8 +120,24 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
     }, { once: true });
     ws.addEventListener("message", (event) => {
       try {
-        const frame = JSON.parse(String(event.data)) as { t?: string; m?: unknown } | null;
-        if (frame?.t === "down") finish();
+        const frame = JSON.parse(String(event.data)) as { t?: string; m?: unknown; message?: unknown } | null;
+        if (frame?.t === "down") {
+          // The server's `down` names why the stream failed (spawn failure,
+          // stall, streaming cap). Resolving the empty snapshot here discarded
+          // that cause and read as a machine with no telemetry (n/a). Reject
+          // with it when no sample arrived yet; a sample already in hand stays
+          // the answer (same partial rule as the timeout above). Abort wins:
+          // a caller-cancelled scan settles, never rejects into its catch.
+          if (!settled && count === 0 && !signal.aborted) {
+            settled = true;
+            clearTimeout(timer);
+            signal.removeEventListener("abort", finish);
+            ws.close();
+            const why = typeof frame.message === "string" && frame.message !== "" ? frame.message : "telemetry stream down";
+            reject(new Error(`stats stream for ${id} down: ${why}`));
+          } else finish();
+          return;
+        }
         if (frame?.t !== "m") return;
         const m = frame.m as { gpuMemoryUsedMiB?: number; gpuMemoryTotalMiB?: number; gpuTemperatureC?: number } | undefined;
         sample = { ...resourceSample(m) };

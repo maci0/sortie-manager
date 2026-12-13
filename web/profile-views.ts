@@ -530,9 +530,17 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       if (frame) frames.push(frame);
       complete(i.id);
     });
+    // Failed samples name themselves in the status line, like the probe queue
+    // above and resources.ts's scan: a console-only warning left the cells
+    // reading n/a-indistinguishable from an idle machine, and the averages
+    // below quietly excluded the dead machine as if it reported nothing.
+    const failedSamples: string[] = [];
     const samples = runBulk(workers, focus.probe ? 4 : 8, signal, async ({ i, cells }) => {
       const sample = await sampleMachine(i.id, (context.interval * 2 + 10) * 1000, signal, true).catch((e: unknown) => {
-        if (!signal.aborted) console.warn(`sortie-manager: resource sample failed for ${i.id}`, e);
+        if (!signal.aborted) {
+          console.warn(`sortie-manager: resource sample failed for ${i.id}`, e);
+          failedSamples.push(`${i.id} (${e instanceof Error ? e.message : String(e)})`);
+        }
         return undefined;
       });
       if (signal.aborted) return;
@@ -549,6 +557,11 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       complete(i.id);
     });
     await Promise.all([probes, samples]);
+    // Name after the queues settle: report() above overwrites status on every
+    // completion ("Checked …"), so a failure note written per-worker would be
+    // clobbered by the last completion. The abort re-entry below reschedules
+    // unsettled work only when not aborted; a settled failure stays named here.
+    if (!signal.aborted && failedSamples.length) status.textContent = `Could not sample ${failedSamples.join(", ")} — shown as n/a. Press Refresh readings to try again.`;
     if (!signal.aborted && (cluster || profile === "blender")) updateFilters();
     if (!signal.aborted && sort) reorder(fleetOrder);
     current = undefined;

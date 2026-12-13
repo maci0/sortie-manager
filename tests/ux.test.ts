@@ -364,6 +364,12 @@ test("profile probe failure and stats-frame parse failure name their cause, not 
   const idPin = ["console.warn(", "{backtick}sortie-manager: probe failed for ", "$" + "{i.id}{backtick}, e)"].join("");
   const fixed = idPin.replaceAll("{backtick}", "`");
   expect(pv).toContain(fixed);
+  // A failed stats sample also reaches the status line (not console-only):
+  // cells reading n/a must not pass for an idle machine.
+  const samplePin = ["failedSamples.push(", "{backtick}$" + "{i.id} ($" + "{e instanceof Error ? e.message : String(e)}){backtick})"].join("");
+  expect(pv).toContain(samplePin.replaceAll("{backtick}", "`"));
+  const statusPin = "Could not sample " + "$" + "{failedSamples.join(\", \")} — shown as n/a. Press Refresh readings to try again.";
+  expect(pv).toContain(statusPin);
   expect(app).toContain('console.warn("sortie-manager: bad telemetry frame", err)');
 });
 

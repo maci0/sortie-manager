@@ -141,11 +141,20 @@ test("sampleMachine reads a fully-used huge VRAM share as 100, not Infinity", as
 });
 
 test("sampleMachine ignores malformed frames until the window, and down/abort settle with the last good sample", async () => {
+  // A `down` before any sample rejects naming the server's cause: resolving
+  // the empty snapshot read as a machine with no telemetry (silent n/a),
+  // discarding the spawn/stall/cap reason the collector sent.
   const down = sampleMachine("m", 5_000, noAbort());
   FakeSocket.last?.emit("message", "not json");
-  FakeSocket.last?.emit("message", frame(null));
-  FakeSocket.last?.emit("message", JSON.stringify({ t: "down" }));
-  expect(await down).toEqual(resourceSample(null));
+  FakeSocket.last?.emit("message", JSON.stringify({ t: "down", message: "cannot run sortie ssh m", retryMs: 5000 }));
+  await expect(down).rejects.toThrow("stats stream for m down: cannot run sortie ssh m");
+  expect(FakeSocket.last?.closed).toBe(true);
+
+  // A `down` after a sample keeps that sample (partial settle, like timeout).
+  const downLate = sampleMachine("m", 5_000, noAbort());
+  FakeSocket.last?.emit("message", frame({ cpuPct: 9 }));
+  FakeSocket.last?.emit("message", JSON.stringify({ t: "down", message: "telemetry stream exited 1" }));
+  expect((await downLate).cpu).toBe(9);
 
   const ctl = new AbortController();
   const aborted = sampleMachine("m", 5_000, ctl.signal);
@@ -158,6 +167,19 @@ test("sampleMachine ignores malformed frames until the window, and down/abort se
   FakeSocket.last = undefined;
   expect(await sampleMachine("m", 5_000, ctl.signal)).toEqual(resourceSample(null));
   expect(FakeSocket.last).toBeUndefined();
+});
+
+test("sampleMachine rejects a window that closes with no usable frame instead of resolving all-missing", async () => {
+  // Timeout with no frame: a wedged stream must reject (callers name it as a
+  // failed sample), not resolve the empty snapshot that reads as n/a.
+  const timedOut = sampleMachine("m", 20, noAbort());
+  await expect(timedOut).rejects.toThrow("stats stream for m timed out after 20 ms with no sample");
+  expect(FakeSocket.last?.closed).toBe(true);
+
+  // Timeout after one partial frame keeps that frame's sample.
+  const partial = sampleMachine("m", 20, noAbort());
+  FakeSocket.last?.emit("message", frame({ cpuPct: 3 }));
+  expect((await partial).cpu).toBe(3);
 });
 
 test("formatBytes promotes at every unit, ceilings at EiB, keeps negative deltas signed, and starts at KiB on request", () => {
