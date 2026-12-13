@@ -253,8 +253,12 @@ export class MetricHistory {
     // `seenMono` keeps the alert's monotonic reading so the 512-incident eviction and the
     // orphan prune order this entry by its last real evidence, not startup; `seenWall` keeps
     // the stored stamp (its only cross-restart meaning) until a fresh sample refreshes both.
+    // `ORDER BY seq`: the OOM baseline below is last-write-wins over the
+    // newest-per-detail rows, so iteration order must be alert order — an
+    // unordered scan seeds whichever count the scan reaches last, and a
+    // replayed frame at the true latest count re-alerts after restart.
     for (const row of this.db.query<{ session: string; kind: AlertKind; detail: string; at: number }, []>(
-      "SELECT session, kind, detail, at FROM history_alert WHERE seq IN (SELECT MAX(seq) FROM history_alert GROUP BY session, kind, detail)",
+      "SELECT session, kind, detail, at FROM history_alert WHERE seq IN (SELECT MAX(seq) FROM history_alert GROUP BY session, kind, detail) ORDER BY seq",
     ).all()) {
       const state = this.incident(row.session, row.at);
       if (row.kind === "disconnect") state.down = true;

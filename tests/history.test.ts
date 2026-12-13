@@ -364,6 +364,39 @@ test("history alerts are not re-notified when a sample replays after a restart",
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("an OOM baseline replayed after restart seeds from the newest alert, not scan order", () => {
+  // The priming query returns the newest row per (session, kind, detail); the
+  // OOM baseline is last-write-wins over those rows, so without ORDER BY seq
+  // the baseline is whichever count the unordered scan reaches last. Counts
+  // 9 -> 10 -> 100 spell in that scan order as 10, 100, 9, seeding 9: a
+  // replayed frame at the true latest count (100) then reads as a fresh
+  // increase and re-notifies a duplicate OOM alert after every restart.
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-oom-order-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
+  const m = metrics();
+  let logged: string[] = [];
+  let store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
+  try {
+    store.sample(a, t, { ...m, fs: [], oomKills: 1 });
+    store.sample(a, t + 15000, { ...m, fs: [], oomKills: 9 });
+    store.sample(a, t + 30000, { ...m, fs: [], oomKills: 10 });
+    store.sample(a, t + 45000, { ...m, fs: [], oomKills: 100 });
+    expect(logged).toEqual([
+      "oom:Kernel OOM kills increased to 9",
+      "oom:Kernel OOM kills increased to 10",
+      "oom:Kernel OOM kills increased to 100",
+    ]);
+    store.close();
+    logged = [];
+    store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
+    // Replaying the latest frame after restart runs the operation a second
+    // time: it must end in the one-run state — no new emit, no new row.
+    store.sample(a, t + 60000, { ...m, fs: [], oomKills: 100 });
+    expect(logged).toEqual([]);
+    expect(store.read(query({ alerts: "1" }), t + 75000).events.filter((e) => e.kind === "oom")).toHaveLength(3);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("a disk-full guard replayed after restart matches a mount whose path contains the text ' is '", () => {
   // The stored detail is `${mount} is ${pct}% full`: restoring the guard key by
   // splitting at the FIRST " is " truncated a mount like "/media/My is Disk" to
