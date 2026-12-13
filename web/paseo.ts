@@ -49,7 +49,21 @@ export function mountPaseo(
     const i = current();
     if (i?.profile !== "paseo" || (start && i.machine !== "running") || paseoPending.has(i.id)) return;
     const input = $<HTMLInputElement>("paseo-port");
-    if (start && !input.reportValidity()) return;
+    if (start && !input.checkValidity()) {
+      // reportValidity()'s bubble is visual-only and invisible to AT; name the field in the
+      // live status, mark it invalid, and focus it (WCAG 3.3.1/3.3.3/4.1.3), keeping the hint.
+      const why = input.validity.valueMissing ? "is required" : input.validity.rangeOverflow ? `must be at most ${input.max || "65535"}` : input.validity.rangeUnderflow ? `must be at least ${input.min || "1"}` : "needs a whole number";
+      setStatus("paseo-status", `Local Paseo port ${why} — fix it, then start the forward again.`, "bad");
+      input.setAttribute("aria-invalid", "true");
+      const ids = new Set((input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
+      ids.add("paseo-status");
+      input.setAttribute("aria-describedby", [...ids].join(" "));
+      input.focus();
+      return;
+    }
+    input.removeAttribute("aria-invalid");
+    const kept = (input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "paseo-status");
+    if (kept.length) input.setAttribute("aria-describedby", kept.join(" "));
     paseoPending.add(i.id);
     invalidateProbe();
     connection(null, start ? "Starting Paseo forward…" : "Stopping Paseo forward…");

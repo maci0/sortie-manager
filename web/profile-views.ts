@@ -349,7 +349,8 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     }
   }
   const workers = items.map(i => {
-    const button = el("button", { type: "button", className: "mini" }, i.name || i.id);
+    const label = i.name?.trim() ? `${i.name}, ${i.id}` : i.id;
+    const button = el("button", { type: "button", className: "mini", "aria-label": `Open machine ${label}` }, i.name || i.id);
     button.dataset.focusKey = `session:${i.id}`;
     button.onclick = () => select(i.id, true);
     const identity = el("td", {}, button, el("div", { className: "hint" },

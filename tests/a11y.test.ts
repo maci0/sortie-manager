@@ -137,7 +137,8 @@ test("doctor and profile errors re-announce and mark the field invalid", () => {
   expect(app).toContain('nameEl.setAttribute("aria-invalid", "true")');
   expect(app).toContain('describeByStatus(nameEl, "profile-status")');
   // Launch errors tie the status text to the field without clobbering an existing hint (WCAG 3.3.1).
-  expect(app).toContain('"aria-describedby"), "launch-status"');
+  expect(app).toContain('describeByStatus(first, "launch-status")');
+  expect(app).not.toContain('first.setAttribute("aria-describedby", [first.getAttribute("aria-describedby")');
   expect(app).toContain('"launch-status"');
 });
 
@@ -608,4 +609,21 @@ test("a11y round 16: scroll regions focusable, actions skip link, hint kept on e
   expect(app).toContain('describeByStatus(nameEl, "profile-status")');
   expect(app).toContain('className: "commits", tabIndex: 0, role: "region"');
   expect(app).not.toContain('title: "Show this commit');
+});
+
+test("a11y round 17: launch error clears with hint kept, paseo error announced, end-process title removed", () => {
+  const paseo = readFileSync("web/paseo.ts", "utf8");
+  expect(paseo).not.toContain("input.reportValidity()");
+  expect(paseo).toContain('input.setAttribute("aria-invalid", "true")');
+  expect(paseo).toContain('ids.add("paseo-status")');
+  expect(paseo).toContain("input.focus()");
+  expect(app).toContain('id !== "launch-status"');
+  expect(app).not.toContain("with SIGTERM");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching source verbatim
+  expect(app).toContain('End ${comm}, pid ${pid}');
+});
+
+test("a11y round 17b: worker-row button names its destination", () => {
+  expect(profileViews).toContain("Open machine");
+  expect(profileViews).toContain("aria-label");
 });

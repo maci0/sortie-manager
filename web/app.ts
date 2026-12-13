@@ -1638,7 +1638,8 @@ async function endProcess(pid: number, started: number, comm: string) {
 }
 
 function endButton(pid: number, started: number, comm: string): HTMLElement {
-  const b = el("button", { type: "button", className: "close", title: `End ${comm} (pid ${pid}) with SIGTERM` }, "×");
+  // No title: it duplicated the aria-label on hover and is invisible to keyboard/touch (WCAG 4.1.2).
+  const b = el("button", { type: "button", className: "close" }, "×");
   b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
   b.dataset.focusKey = `end-${pid}`;
   b.addEventListener("click", () => void endProcess(pid, started, comm));
@@ -2394,7 +2395,9 @@ function savePresetAs() {
     return;
   }
   nameEl.removeAttribute("aria-invalid");
-  nameEl.removeAttribute("aria-describedby");
+  const ids = (nameEl.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "launch-status");
+  if (ids.length) nameEl.setAttribute("aria-describedby", ids.join(" "));
+  else nameEl.removeAttribute("aria-describedby");
   fillPresets(name);
   setStatus("launch-status", `Saved preset ${name}`, "good");
 }
@@ -2938,11 +2941,20 @@ async function boot() {
         : "is not valid yet";
       setStatus("launch-status", `${label} ${why} — fix it, then launch again.`, "bad");
       first.setAttribute("aria-invalid", "true");
-      first.setAttribute("aria-describedby", [first.getAttribute("aria-describedby"), "launch-status"].filter(Boolean).join(" "));
+      // describeByStatus preserves the static hint (launch-dir-hint/count-hint) beside the error (WCAG 1.3.1);
+      // the naive join duplicated launch-status on a repeat submit, which AT read twice.
+      describeByStatus(first, "launch-status");
       first.focus();
       return;
     }
-    for (const el of f.querySelectorAll("[aria-invalid]")) el.removeAttribute("aria-invalid");
+    // Clear the previous submit's error marking with launch-status removed, static hint kept (WCAG 3.3.1):
+    // a fixed field otherwise still announced invalid with a stale error description.
+    for (const el of f.querySelectorAll("[aria-invalid]")) {
+      el.removeAttribute("aria-invalid");
+      const ids = (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter((id) => id && id !== "launch-status");
+      if (ids.length) el.setAttribute("aria-describedby", ids.join(" "));
+      else el.removeAttribute("aria-describedby");
+    }
     void guard(launch(f), "launch-status");
   });
   $("open-profiles").addEventListener("click", () => void guard(openProfiles(), "action-status"));
