@@ -119,6 +119,15 @@ moving to a current release. There is no backport promise.
   (`SORTIE_MANAGER_MAX_TTL_SECONDS`) but not cumulative spend, see
   `docs/THREAT_MODEL.md` §8). Named gaps in
   `docs/THREAT_MODEL.md` (T11, T4), not features.
+- "A `sortie schema` a launch can never submit is refused before it is
+  offered" — `parseSchema`/`enumOf` (`src/sortie.ts`) refuse a blank
+  `version` and a profile/backend enum holding a whitespace-only,
+  space-padded, invisible-carrying, past-4096-grapheme, non-string, or
+  NFC-colliding member (the launchability rule of `text()` in
+  `src/launch.ts`, incl. `hasInvisible` in root `invisible.ts`): such a
+  member would launch as a silently defaulted blank (`--backend= `), a
+  distinct padded identity beside its trimmed twin, or an option that
+  always answers 400. See threat-model T3/§5.
 - "Remote output renders as text, not HTML" — sampled/probe text renders
   via `textContent`; the only `insertAdjacentHTML` calls insert fixed
   bundled markup constants with no remote interpolation
