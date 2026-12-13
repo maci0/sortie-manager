@@ -46,6 +46,20 @@ test("unknown enum values, relative paths and cross-backend fields are refused",
     expect(launchArgv({ dir, backend: "ssh", host: "bo\u200dx.example", profile: "shell" }, s).argv.join(" ")).toContain("bo\u200dx.example");
     expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");
     expect(() => launchArgv(null, s)).toThrow("JSON object");
+    // A present non-boolean keep is refused, never read as "do not keep": `1`/`"true"` from a
+    // JSON client asks to preserve the VM, and silently dropping it launches an ephemeral
+    // machine whose checkout is destroyed on exit. Null counts as present-and-wrong, like a
+    // null list item below, not as absent.
+    for (const keep of [1, 0, "true", "yes", null, {}, []] as const) {
+      expect(() => launchArgv({ dir, profile: "k0s", keep }, s)).toThrow("keep must be a boolean");
+    }
+    // A null/number/object list item is no argument: folding it to "" would forward an
+    // empty-string argv element the caller never named. An explicit "" stays an argument.
+    for (const bad of [[null], [1], [true], [{}], [[]]] as const) {
+      expect(() => launchArgv({ dir, profile: "k0s", args: bad }, s)).toThrow("args[0] must be text");
+      expect(() => launchArgv({ dir, profile: "k0s", providerOpts: bad }, s)).toThrow("providerOpts[0] must be text");
+    }
+    expect(launchArgv({ dir, profile: "k0s", args: [""] }, runSchema).argv).toEqual(["run", "k0s", ""]);
   }
 });
 

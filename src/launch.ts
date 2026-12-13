@@ -60,13 +60,24 @@ function existing(name: string, path: string | undefined, kind: "dir" | "file"):
 }
 
 function list(name: string, v: unknown, re?: RegExp): string[] {
-  if (v === undefined || v === null) return [];
+  if (v === undefined) return [];
   if (!Array.isArray(v) || v.length > MAX_ARGS) throw new LaunchError(`${name} must be a list of at most ${MAX_ARGS} items`);
   return v.map((x, i) => {
+    // A null/number/object item is no argument: `text` with allowEmpty folds null to ""
+    // (its absent-value spelling for scalar fields), which would forward an empty-string
+    // argv element the caller never named (sortie reads it as an empty profile argument).
+    if (typeof x !== "string") throw new LaunchError(`${name}[${i}] must be text`);
     const s = text(`${name}[${i}]`, x, true) ?? "";
     if (re && !re.test(s)) throw new LaunchError(`${name}[${i}] is malformed`);
     return s;
   });
+}
+
+/** A boolean form field (`keep`): absent is no; a present non-boolean is refused, never read as no. `keep: 1`/`"true"` from a JSON client asks to keep the VM: reading it as false launches an ephemeral machine and destroys the checkout the operator asked to preserve, the same silent-drop every other field here refuses (`text`/`list`/`copyCount`). Presence with null counts as present-and-wrong, like a null list item. */
+function flag(name: string, v: unknown): boolean {
+  if (v === undefined) return false;
+  if (typeof v !== "boolean") throw new LaunchError(`${name} must be a boolean`);
+  return v;
 }
 
 function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: number | undefined, terminal: boolean): number | undefined {
@@ -86,7 +97,7 @@ function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: numbe
   if (terminal) throw new LaunchError("Workload TTL requires a detached submission through the provisioning queue");
   if (schema.launch !== "run" || !schema.workloadTTL) throw new LaunchError("Workload TTL requires a sortie build advertising run --ttl");
   if (spec.profile === "shell") throw new LaunchError("Workload TTL requires a runnable profile; shell has no workload");
-  if (spec.keep === true) throw new LaunchError("Workload TTL cannot be combined with keeping the machine");
+  if (flag("keep", spec.keep)) throw new LaunchError("Workload TTL cannot be combined with keeping the machine");
   return effective;
 }
 
@@ -148,7 +159,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   if (image !== undefined) argv.push(`--image=${image}`);
   const message = text("message", r.message);
   if (message !== undefined) argv.push(`--message=${message}`);
-  if (r.keep === true) argv.push("--keep");
+  if (flag("keep", r.keep)) argv.push("--keep");
   if (ttlSeconds !== undefined) argv.push(`--ttl=${ttlSeconds}s`);
   // No detach here: every caller launches detached already (`/ws/launch` and the copies runner
   // insert --detach after the command), so a spec flag would only duplicate it.
