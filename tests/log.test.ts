@@ -1,6 +1,8 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "../src/log.ts";
+import { errMessage } from "../src/error.ts";
+import { errFields, logLine, logUnhandled } from "../src/log.ts";
+import { requestId, withRequestId } from "../src/requestid.ts";
 import { bindProcessContext, clearProcessContext, currentLogCapture, currentLogClock, currentRegistry, currentRequestId, enterRequest, ridField, runInRequest } from "../src/requestctx.ts";
 import { LogSearch, logQuery } from "../src/log-search.ts";
 import { routeOf } from "../src/route.ts";

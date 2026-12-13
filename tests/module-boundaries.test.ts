@@ -107,3 +107,30 @@ test("canvas scale is owned by viz/model, not re-grown per renderer", () => {
   expect(history).toContain('from "./viz/model.ts"');
   expect(history).toContain("canvasScale()");
 });
+
+// Error text, request ids and the CLI entry surface are leaves/owning
+// modules, not log/server facades: errMessage lives in src/error.ts so
+// config.ts/httpbody.ts never import the log sink for one helper,
+// requestId/withRequestId live in src/requestid.ts, and argv parsing
+// lives in src/cli.ts so CLI tests import it without booting server.ts.
+test("errMessage/requestId/CLI ownership stays in leaves", () => {
+  const root = join(import.meta.dir, "..");
+  const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+  expect(read("src/error.ts")).toContain("export function errMessage(");
+  expect(read("src/log.ts")).not.toContain("export function errMessage(");
+  expect(read("src/config.ts")).toContain('from "./error.ts"');
+  expect(read("src/config.ts")).not.toContain('from "./log.ts"');
+  expect(read("src/httpbody.ts")).toContain('from "./error.ts"');
+  expect(read("src/httpbody.ts")).not.toContain('from "./log.ts"');
+  expect(read("src/requestid.ts")).toContain("export function requestId(");
+  expect(read("src/requestid.ts")).toContain("export function withRequestId(");
+  expect(read("src/log.ts")).not.toContain("export function requestId(");
+  expect(read("src/server.ts")).toContain('from "./requestid.ts"');
+  expect(read("src/cli.ts")).toContain("export function parseCliArgs(");
+  expect(read("src/cli.ts")).toContain("export function suggestedFlag(");
+  expect(read("src/cli.ts")).toContain("export function readyFields(");
+  expect(read("src/cli.ts")).toContain("export function installGlobalErrorCapture(");
+  expect(read("src/server.ts")).not.toContain("export function parseCliArgs(");
+  expect(read("src/server.ts")).not.toContain("export function suggestedFlag(");
+  expect(read("src/server.ts")).toContain('from "./cli.ts"');
+});

@@ -4,7 +4,7 @@ import { codepoint } from "../codepoint.ts";
 import { MAX_TTL_SECONDS, type LaunchLimits } from "../launchlimits.ts";
 import { historyConfig, type HistoryConfig } from "./history.ts";
 import { errnoCode } from "./errno.ts";
-import { errMessage } from "./log.ts";
+import { errMessage } from "./error.ts";
 import { readNomad, type Nomad } from "./nomad.ts";
 import type { CollectTimers } from "./spawn.ts";
 import { statSync } from "node:fs";

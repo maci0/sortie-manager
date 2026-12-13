@@ -144,7 +144,7 @@ test("telemetry chunk failure retries on next pick and names its cause", () => {
 // telling the operator nothing about which read broke. Both failure shapes
 // now log the path (and, for a read failure, the cause) before answering.
 test("package version failures name the manifest read that broke", () => {
-  const server = readFileSync("src/server.ts", "utf8");
+  const server = readFileSync("src/cli.ts", "utf8");
   expect(server).toContain('logLine("error", "cannot read package.json version"');
   expect(server).toContain('logLine("error", "package.json carries no usable version"');
 });

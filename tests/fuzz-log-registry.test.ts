@@ -11,7 +11,9 @@
  * FUZZ_ITERS to replay or extend; failures print the iteration.
  */
 import { expect, test } from "bun:test";
-import { errFields, errMessage, logLine, requestId } from "../src/log.ts";
+import { errMessage } from "../src/error.ts";
+import { errFields, logLine } from "../src/log.ts";
+import { requestId } from "../src/requestid.ts";
 import { LogSearch, logQuery } from "../src/log-search.ts";
 import type { LogEntry } from "../src/logtypes.ts";
 import { Registry } from "../src/registry.ts";

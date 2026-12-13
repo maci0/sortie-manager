@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { defined } from "../defined.ts";
 import { loadConfig } from "../src/config.ts";
 import { MetricHistory, historyConfig } from "../src/history.ts";
-import { installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/server.ts";
+import { installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";

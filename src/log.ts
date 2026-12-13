@@ -8,10 +8,11 @@
  * deaths), `info`, `warn` and `error`.
  */
 
+import { DATE_MAX_MS } from "../instant.ts";
+import { errMessage } from "./error.ts";
 import type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
 import { redact } from "./redact.ts";
 import { currentLogCapture, currentLogClock, currentRegistry, currentRequestId } from "./requestctx.ts";
-import { DATE_MAX_MS } from "../instant.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now?: () => number): void {
@@ -85,27 +86,4 @@ export function errFields(e: unknown): { error: string } {
   }
 }
 
-/**
- * The request's id: a valid inbound `x-request-id`, else a fresh one. Bounded so a header cannot flood the log.
- * `mint` is the fresh-id source: production defaults to `crypto.randomUUID` (an id is only a
- * log pivot, never a credential — the session token stays on `crypto.getRandomValues`), and a
- * test or simulation passes a counter so a replayed run carries the same ids byte-for-byte.
- */
-export function requestId(headers: Headers, mint: () => string = () => crypto.randomUUID()): string {
-  const inbound = headers.get("x-request-id") ?? "";
-  return /^[A-Za-z0-9._-]{1,64}$/.test(inbound) ? inbound : mint();
-}
-
-/** `e` as a displayable message without trusting its shape: Error message, else String(e). Total like `errFields`: a hostile non-Error (throwing `toString`/`Symbol.toPrimitive`) or an `Error` with a throwing `message` getter reads as `unnameable error` instead of propagating into a failure path (provisioning's worker catch formats its cause here; a throw leaked the slot). */
-export function errMessage(e: unknown): string {
-  try {
-    return e instanceof Error ? e.message : String(e);
-  } catch {
-    return "unnameable error";
-  }
-}
-
-export function withRequestId(res: Response, id: string): Response {
-  res.headers.set("x-request-id", id);
-  return res;
-}
+/* `errMessage` lives in the `src/error.ts` leaf; `requestId`/`withRequestId` in `src/requestid.ts`. */
