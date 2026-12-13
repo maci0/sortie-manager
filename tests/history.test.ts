@@ -143,7 +143,12 @@ test("history backup() snapshots a restorable copy and refuses to clobber", () =
     const copy = join(dir, "metrics-backup.db");
     store.backup(copy);
     expect(statSync(copy).mode & 0o777).toBe(0o600);
-    expect(() => store.backup(copy)).toThrow(); // wx: never clobber an existing snapshot
+    // wx: never clobber an existing snapshot. The refusal must surface the verbatim
+    // EEXIST (not an ENOENT-style failure) so a scheduler can tell "already taken"
+    // apart; the bare toThrow() it replaces passed for any error at all.
+    let clobber: unknown;
+    try { store.backup(copy); } catch (e) { clobber = e; }
+    expect((clobber as { code?: string }).code).toBe("EEXIST");
     expect(() => store.backup("relative.db")).toThrow(/absolute/);
     // Restore proof: the snapshot alone opens and answers, with no -wal beside it.
     const restored = new MetricHistory({ ...cfg, file: copy }, () => {});
@@ -164,7 +169,11 @@ test("history backup() leaves no partial destination on failure, and a corrupted
     // A destination whose parent does not exist never creates a file: no
     // torn snapshot can masquerade as a good backup to an age/size check.
     const missing = join(dir, "nope", "snap.db");
-    expect(() => store.backup(missing)).toThrow();
+    // ENOENT, not a blanket refusal: the directory does not exist, so this
+    // failure cannot be the clobber path above wearing a different cause.
+    let gone: unknown;
+    try { store.backup(missing); } catch (e) { gone = e; }
+    expect((gone as { code?: string }).code).toBe("ENOENT");
     expect(existsSync(missing)).toBe(false);
     // A corrupted snapshot is refused at open, not silently appended to.
     const copy = join(dir, "corrupt.db");
@@ -404,7 +413,11 @@ test("history rejects invalid filters and private file violations", () => {
     expect(loneWorkload("a\u0085b\u009fc")).toBe("abc");
     writeFileSync(file, "", { mode: 0o600 });
     symlinkSync(file, `${file}.link`);
-    expect(() => new MetricHistory({ ...defined(load({}).history), file: `${file}.link` }, () => {})).toThrow();
+    // ELOOP from the O_NOFOLLOW open: a symlink must refuse as not-a-regular-file,
+    // not open through to the target as if it were the private DB itself.
+    let linked: unknown;
+    try { new MetricHistory({ ...defined(load({}).history), file: `${file}.link` }, () => {}); } catch (e) { linked = e; }
+    expect((linked as { code?: string }).code).toBe("ELOOP");
     chmodSync(file, 0o644);
     expect(() => new MetricHistory(defined(load({}).history), () => {})).toThrow(/private/);
   } finally { rmSync(dir, { recursive: true, force: true }); }

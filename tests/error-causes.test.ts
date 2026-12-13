@@ -57,9 +57,15 @@ test("history backup failure leaves no destination and success refuses to clobbe
   const store = new MetricHistory(cfg, () => {});
   try {
     const dest = join(dir, "backup.db");
-    expect(() => store.backup(join(dir, "missing", "backup.db"))).toThrow();
+    // Same split as history.test.ts: missing parent is ENOENT, clobber is
+    // EEXIST — the bare toThrow() pair here passed for either cause swapped.
+    let gone: unknown;
+    try { store.backup(join(dir, "missing", "backup.db")); } catch (e) { gone = e; }
+    expect((gone as { code?: string }).code).toBe("ENOENT");
     store.backup(dest);
-    expect(() => store.backup(dest)).toThrow();
+    let clobber: unknown;
+    try { store.backup(dest); } catch (e) { clobber = e; }
+    expect((clobber as { code?: string }).code).toBe("EEXIST");
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

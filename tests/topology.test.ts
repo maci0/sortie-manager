@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { dotRadius, groupByBackend, hubCaption, routeCaption, lampOf, layout, link, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
+import { dotRadius, groupByBackend, hubCaption, isMachineState, routeCaption, lampOf, layout, link, pickMachine, stepMachine, type Graph, type MachineNode } from "../web/viz/model.ts";
 
 function fleet(n: number): Graph {
   const machines: MachineNode[] = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: "running", backend: i % 3 ? "grok" : "ssh host" }));
@@ -48,6 +48,36 @@ test("many hubs in a short panel stay inside it", () => {
   }
 });
 
+test("pickMachine hits exactly the half-cell square in the grid branch (inclusive edge)", () => {
+  // The grid arm admits |d| <= cell/2 on both axes: a click on the shared edge
+  // belongs to the first machine in map order, and one pixel past it belongs
+  // to the next. Exact-centre picks alone pass even with the edge flipped.
+  const L = layout(fleet(200), W, H);
+  const cell = defined(L.cell);
+  const p = defined(L.machines.get("m0"));
+  expect(pickMachine(L, p.x + cell / 2 - 1, p.y)).toBe("m0");
+  expect(pickMachine(L, p.x + cell / 2, p.y)).toBe("m0");
+  expect(pickMachine(L, p.x + cell / 2 + 1, p.y)).not.toBe("m0");
+  expect(pickMachine(L, p.x, p.y + cell / 2 - 1)).toBe("m0");
+  expect(pickMachine(L, p.x, p.y + cell / 2)).toBe("m0");
+  expect(pickMachine(L, p.x, p.y + cell / 2 + 1)).not.toBe("m0");
+});
+
+test("pickMachine in the label branch admits 13px and the 280px label reach, not 14", () => {
+  // The label arm is strict on purpose: |dy| < 14 and x-open (-14, +280) about
+  // the dot. Pinning only the dot centre would pass with every bound widened.
+  const L = layout(fleet(3), W, H);
+  expect(L.cell).toBeNull();
+  const p = defined(L.machines.get("m0"));
+  expect(pickMachine(L, p.x, p.y - 13)).toBe("m0");
+  expect(pickMachine(L, p.x, p.y - 14)).toBeNull();
+  expect(pickMachine(L, p.x, p.y + 14)).toBeNull();
+  expect(pickMachine(L, p.x - 13, p.y)).toBe("m0");
+  expect(pickMachine(L, p.x - 14, p.y)).toBeNull();
+  expect(pickMachine(L, p.x + 279, p.y)).toBe("m0");
+  expect(pickMachine(L, p.x + 280, p.y)).toBeNull();
+});
+
 test("a narrow panel keeps the packed grid on-canvas instead of past its right edge", () => {
   // Short and narrow: rows no longer fit, so the grid branch runs. At the fixed gx=470 every dot
   // sat outside a 200px panel and nothing drew; the grid now pulls left until one cell fits.
@@ -90,6 +120,18 @@ test("dotRadius, hubCaption and lampOf state the diagram constants", () => {
   expect(lampOf("refused")).toBe("failed");
   expect(lampOf("stopped")).toBe("idle");
   expect(lampOf("anything-else")).toBe("caution");
+  // The guard lampOf reads through: exactly the six known states pass,
+  // near-miss spellings (case, whitespace, prototype names) never do — a
+  // looser membership check would let a stranger wire string pick a lamp.
+  for (const known of ["running", "finished", "unknown", "failed", "refused", "stopped"]) {
+    expect(isMachineState(known), known).toBe(true);
+  }
+  for (const stranger of ["Running", " running", "running ", "", "idle", "caution", "constructor", "toString", "__proto__"] as unknown[]) {
+    expect(isMachineState(stranger), JSON.stringify(stranger)).toBe(false);
+  }
+  expect(isMachineState(null)).toBe(false);
+  expect(isMachineState(42)).toBe(false);
+  expect(isMachineState(undefined)).toBe(false);
 });
 
 test("a grid with empty backends lays out no NaN hubs", () => {
