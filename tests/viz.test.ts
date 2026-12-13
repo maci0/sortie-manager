@@ -86,7 +86,7 @@ test("the browser full-graphics leg asserts presented pixels, not only the backe
   // Turning Full on must change presented pixels against the captured Plain frame (section 7):
   // the backend label alone would pass a silent potato fallback drawing both frames.
   expect(run).toContain('page.get_by_role("radio", name="Plain").check()');
-  expect(run).toContain("def presented_pixels(page: Page, host_name: str):");
+  expect(run).toContain("def presented_pixels(page: Page, host_name: str) -> tuple[int, int, list[tuple[int, int, int]]]:");
   expect(run).toContain("differing > 0.001 * len(full_pixels)");
   expect(run).toContain("Full-vs-Plain topology pixels differ in");
   // A display-scale change alone fires no ResizeObserver: the GPU loop must re-read the

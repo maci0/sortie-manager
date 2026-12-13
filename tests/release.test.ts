@@ -678,6 +678,21 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   // the harness as ASCII and dies on its first non-ASCII byte, so the same
   // tree parsed on one host and failed the gate on another.
   expect(pkg.scripts?.check).toContain("python3 -c \"import ast; ast.parse(open('tests/browser/run.py', encoding='utf-8').read())\"");
+  // The harness is then fully annotated (every function: params + return),
+  // so the one untyped remainder cannot silently grow: a checker would
+  // verify these signatures against their callers, and there is no
+  // type-checker gate for Python in this tree to lean on instead.
+  const browserSrc = read("tests/browser/run.py");
+  const browserFuncs = [...browserSrc.matchAll(/^def (\w+)\(([^)]*)\)\s*(?:->\s*([^:]+))?:/gmu)];
+  expect(browserFuncs.length, "browser harness functions found").toBeGreaterThan(0);
+  for (const [, name, params = "", ret] of browserFuncs) {
+    expect(ret, `browser ${name} return annotation`).toBeTruthy();
+    if (params.trim()) {
+      for (const arg of params.split(",").map((a) => a.trim()).filter(Boolean)) {
+        expect(arg, `browser ${name} argument ${arg} annotated`).toMatch(/:\s*\S/);
+      }
+    }
+  }
   // The parse leg must not write bytecode into the tree even if a future
   // edit imports the harness instead of parsing it: a tracked `__pycache__`
   // .pyc shipped once, so the leg pins PYTHONDONTWRITEBYTECODE + scratch.
@@ -794,6 +809,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useSingleJsDocAsterisk: "warn",
       useUniqueElementIds: "error",
       useValidTypeof: "error",
+      useYield: "warn",
     },
     complexity: {
       noAdjacentSpacesInRegex: "error",
@@ -825,6 +841,9 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noUselessThisAlias: "warn",
       noUselessTypeConstraint: "warn",
       noUselessUndefinedInitialization: "warn",
+      noExcessiveNestedCallbacks: "warn",
+      noExcessiveNestedTestSuites: "warn",
+      noExcessiveSelectorClasses: "warn",
       useArrayFind: "warn",
       useArraySome: "warn",
       useArrowFunction: "warn",
@@ -848,6 +867,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noSyncScripts: "warn",
       noUnwantedPolyfillio: "warn",
       useDomNodeTextContent: "warn",
+      useGoogleFontPreconnect: "warn",
     },
     security: {
       noBlankTarget: "error",
@@ -890,6 +910,9 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useEnumInitializers: "warn",
       useExponentiationOperator: "warn",
       useExportType: "warn",
+      noRestrictedGlobals: "warn",
+      noRestrictedImports: "warn",
+      noRestrictedTypes: "warn",
       useGroupedAccessorPairs: "warn",
       useImportType: "warn",
       useNodeAssertStrict: "warn",
@@ -995,6 +1018,8 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noWith: "error",
       useAdjacentOverloadSignatures: "warn",
       useBiomeIgnoreFolder: "warn",
+      noArrayIndexKey: "warn",
+      noDuplicateFontNames: "warn",
       useDefaultSwitchClauseLast: "warn",
       useDeprecatedDate: "warn",
       useGetterReturn: "error",
@@ -1105,6 +1130,23 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useUnaryMinus: "warn",
       useValidCharacterComparison: "error",
       useValidNamespaceImports: "error",
+      noCanvasToImage: "warn",
+      noExpectToHaveBeenCalledOnce: "warn",
+      noJsRestrictedProperties: "warn",
+      noMutableExports: "warn",
+      noNonScalableViewport: "warn",
+      noOuterScopeInIsolatedFunctions: "warn",
+      noRestrictedDependencies: "warn",
+      noShortTimeValues: "warn",
+      noTestGlobals: "warn",
+      noUnreadableIife: "warn",
+      useFlatMathMinMax: "warn",
+      useModernMathApis: "warn",
+      useNamedFunction: "warn",
+      usePromiseRejectErrors: "warn",
+      useSetMethods: "warn",
+      useSetSize: "warn",
+      useSimplifiedBooleanReturn: "warn",
     },
     a11y: {
       noAccessKey: "error",

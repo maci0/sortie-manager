@@ -68,7 +68,8 @@
         "noRestrictedElements": "warn",
         "noUnknownMediaFeatureName": "error",
         "noUnknownTypeSelector": "error",
-        "useSingleJsDocAsterisk": "warn"
+        "useSingleJsDocAsterisk": "warn",
+        "useYield": "warn"
       },
       "complexity": {
         "noDivRegex": "warn",
@@ -112,7 +113,10 @@
         "useNumericLiterals": "warn",
         "useOptionalChain": "warn",
         "useRegexLiterals": "warn",
-        "useSimpleNumberKeys": "warn"
+        "useSimpleNumberKeys": "warn",
+        "noExcessiveNestedCallbacks": "warn",
+        "noExcessiveNestedTestSuites": "warn",
+        "noExcessiveSelectorClasses": "warn"
       },
       "performance": {
         "noNamespaceImport": "warn",
@@ -122,7 +126,8 @@
         "noImgElement": "warn",
         "noAccumulatingSpread": "warn",
         "noDynamicNamespaceImportAccess": "warn",
-        "useDomNodeTextContent": "warn"
+        "useDomNodeTextContent": "warn",
+        "useGoogleFontPreconnect": "warn"
       },
       "security": {
         "useIframeSandbox": "error",
@@ -178,7 +183,10 @@
         "useNodejsImportProtocol": "warn",
         "useTemplate": "warn",
         "useDeprecatedReason": "warn",
-        "useExportType": "warn"
+        "useExportType": "warn",
+        "noRestrictedGlobals": "warn",
+        "noRestrictedImports": "warn",
+        "noRestrictedTypes": "warn"
       },
       "suspicious": {
         "noImportCycles": "warn",
@@ -279,7 +287,9 @@
         "noImportantInKeyframe": "error",
         "noQuickfixBiome": "warn",
         "useAdjacentOverloadSignatures": "warn",
-        "useBiomeIgnoreFolder": "warn"
+        "useBiomeIgnoreFolder": "warn",
+        "noArrayIndexKey": "warn",
+        "noDuplicateFontNames": "warn"
       },
       "nursery": {
         "noAccidentalBitwiseOperators": "warn",
@@ -379,7 +389,24 @@
         "usePackageJsonValidOs": "warn",
         "useStringStartsEndsWith": "warn",
         "useUnaryMinus": "warn",
-        "useValidNamespaceImports": "error"
+        "useValidNamespaceImports": "error",
+        "noCanvasToImage": "warn",
+        "noExpectToHaveBeenCalledOnce": "warn",
+        "noMutableExports": "warn",
+        "noTestGlobals": "warn",
+        "noUnreadableIife": "warn",
+        "useFlatMathMinMax": "warn",
+        "useModernMathApis": "warn",
+        "useNamedFunction": "warn",
+        "usePromiseRejectErrors": "warn",
+        "useSetMethods": "warn",
+        "useSetSize": "warn",
+        "useSimplifiedBooleanReturn": "warn",
+        "noJsRestrictedProperties": "warn",
+        "noNonScalableViewport": "warn",
+        "noShortTimeValues": "warn",
+        "noOuterScopeInIsolatedFunctions": "warn",
+        "noRestrictedDependencies": "warn"
       },
       "a11y": {
         "noNoninteractiveElementInteractions": "warn",

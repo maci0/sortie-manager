@@ -139,7 +139,7 @@ def _png_pixels(data: bytes) -> tuple[int, int, list[tuple[int, int, int]]]:
     return width, height, rows
 
 
-def presented_pixels(page: Page, host_name: str):
+def presented_pixels(page: Page, host_name: str) -> tuple[int, int, list[tuple[int, int, int]]]:
     """Decoded presented pixels of one host's canvas (the screenshot reads the element's own
     presented bitmap, so this is the window-path evidence, not a readback of an offscreen target)."""
     shot = page.locator(f"#{host_name} canvas").first.screenshot()
@@ -159,7 +159,7 @@ def assert_presented_canvas(page: Page, host_name: str) -> None:
     lit = [p for p in pixels if max(p) > 60]
     distinct = len(set(lit))
     ch_lit = [sum(1 for p in pixels if p[c] > 60) for c in range(3)]
-    def frac_in_cell(cx, cy):
+    def frac_in_cell(cx: int, cy: int) -> float:
         x0, x1 = int(width*cx/4), int(width*(cx+1)/4)
         y0, y1 = int(height*cy/4), int(height*(cy+1)/4)
         cell=[pixels[y*width+x] for y in range(y0,y1) for x in range(x0,x1)]
