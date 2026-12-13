@@ -382,7 +382,10 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       const paused = still || pulsesPaused(host);
       const routeSpeed = paused ? 0 : IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW;
       routePhase = advancePhase(routePhase, dt, routeSpeed, PULSES_PER_LINK);
-      routeFlow.value = paused ? 0 : routePhase;
+      // Hold the accumulated phase while paused (routeSpeed is 0 there, so routePhase has not moved):
+      // forcing 0 teleported every pulse on resume — the phase jump read as a frame of double-bright
+      // pulses scattered along the route instead of the frozen picture starting to flow again.
+      routeFlow.value = routePhase;
       // A still or paused picture with an unchanged scene has nothing new to present:
       // re-rendering submits the same frame at up to 30 fps for no visible change. A rebuild
       // (fleet, focus, or resize) sets sceneDirty so the new picture still presents once.

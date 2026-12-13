@@ -415,10 +415,24 @@ async function mountGraphics() {
   const gen = ++graphicsGen;
   // Awaited: GPU dispose is async three.js teardown — a successor mounts on the same
   // hosts only after the old context is freed and its canvas listener dropped.
-  await topo?.dispose();
-  await scope?.dispose();
+  // Both disposes run even when the first rejects (a WebGPU device already lost can throw):
+  // an unguarded await stranded the second view's live context/canvas in the host and,
+  // with the gen already bumped, left no mounted view at all — the first failure is named
+  // after both frees ran, never substituted for the remount below.
+  let disposeFailure: unknown;
+  const disposeStep = async (run: (() => void | Promise<void>) | null | undefined) => {
+    try {
+      await run?.();
+    } catch (e) {
+      disposeFailure ??= e;
+      console.warn("sortie-manager: graphics view dispose failed during remount", e);
+    }
+  };
+  await disposeStep(topo?.dispose.bind(topo));
+  await disposeStep(scope?.dispose.bind(scope));
   topo = null;
   scope = null;
+  if (disposeFailure !== undefined) console.warn("sortie-manager: graphics remount continued after a failed view dispose", disposeFailure);
   document.body.classList.toggle("potato", mode() === "potato");
   const topoHost = $("topology");
   const scopeHost = $("scope");

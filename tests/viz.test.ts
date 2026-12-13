@@ -405,8 +405,9 @@ test("mountGraphics awaits view dispose before remounting on the same hosts", ()
   const app = readFileSync("web/app.ts", "utf8");
   // A successor canvas/context mounts on hosts the old GPU view still owns until its
   // async teardown finishes; an unawaited dispose leaked a live context + listener per remount.
-  expect(app).toContain("await topo?.dispose();");
-  expect(app).toContain("await scope?.dispose();");
+  // Guarded per view (disposeStep): both frees run even when the first rejects, still awaited.
+  expect(app).toContain("await disposeStep(topo?.dispose.bind(topo));");
+  expect(app).toContain("await disposeStep(scope?.dispose.bind(scope));");
   expect(app).toContain("await oldTopo?.dispose();");
   expect(app).toContain("await oldScope?.dispose();");
   expect(app).toContain("await newTopo.dispose();");
@@ -463,6 +464,29 @@ test("GPU topology loop routes every failure to the potato fallback, not only re
   const loop = gpu.slice(start, gpu.indexOf("return {", start));
   expect(loop.indexOf("try {")).toBeLessThan(loop.indexOf("if (now - lastFrame < FRAME_MS) return;"));
   expect(loop).toContain("fireLost()");
+});
+
+test("GPU route pulses hold their phase while paused instead of teleporting on resume", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  // Pausing set the flow uniform to 0 while routePhase kept its accumulated value: on resume the
+  // first presented frame jumped every pulse to the phase-0 positions (up to full pulse brightness
+  // at the wrong u) instead of continuing from the frozen picture. The phase is held, not zeroed.
+  expect(gpu).not.toContain("routeFlow.value = paused ? 0 : routePhase;");
+  expect(gpu).toContain("routeFlow.value = routePhase;");
+});
+
+test("a remount disposes both GPU views even when the first dispose rejects", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  // mountGraphics awaited topo.dispose() then scope.dispose() unguarded: a topology dispose
+  // rejecting on an already-lost device skipped the scope teardown (stranding its live
+  // context/canvas) and aborted the remount with the gen already bumped, so no view mounted.
+  const start = app.indexOf("await disposeStep(topo?.dispose.bind(topo));");
+  expect(start).toBeGreaterThan(-1);
+  const end = app.indexOf("topo = null;", start);
+  const leg = app.slice(start, end);
+  expect(leg.indexOf("topo?.dispose.bind(topo)")).toBeLessThan(leg.indexOf("scope?.dispose.bind(scope)"));
+  expect(app).not.toContain("await topo?.dispose();\n  await scope?.dispose();");
+  expect(app).toContain("graphics view dispose failed during remount");
 });
 
 test("the idle GPU import is probed first, so a browser with no WebGL2/WebGPU never downloads the three.js chunk", () => {

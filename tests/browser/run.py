@@ -306,6 +306,18 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         # also while the still/reduced-motion picture is paused.
         grip.press("Home")
         assert_presented_canvas(page, "topology")
+        # The resize-away-and-back check above only proves pixels return if this capture is
+        # compared to the pre-resize frame: a stale-size target stretched back to the box
+        # still holds lit pixels and passes assert_presented_canvas. Compare byte-for-byte
+        # (PNG-encoded, so the comparison is of decoded presented pixels, not file bytes).
+        resized_width, resized_height, resized_pixels = presented_pixels(page, "topology")
+        assert (resized_width, resized_height) == (full_width, full_height), (
+            f"topology canvas size changed across resize {(full_width, full_height)} -> {(resized_width, resized_height)}"
+        )
+        assert resized_pixels == full_pixels, (
+            "resizing away and back did not restore the same presented topology pixels: "
+            "a stale-size/stretched GPU target or a half-drawn restore (section 7)"
+        )
         page.get_by_role("radio", name="Plain").check()
         expect(page.locator("#renderer")).to_have_text("Canvas 2D")
         expect(host.locator("canvas")).to_have_count(1)
