@@ -1,7 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1303,11 +1302,11 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // PYTHONHASHSEED=0) plus the pinned uv version named: without them this
   // one-time install floats the interpreter/config/cache the pinned driver
   // runs under, even though the driver pin itself is exact.
-  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   expect(browser).toContain("uv 0.13.15");
   expect(browser).not.toContain("uvx playwright install chromium");
   expect(browser).not.toContain("uvx --no-config");
-  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --no-managed-python --python-preference only-system --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   expect(read("docs/browser-e2e.md")).not.toContain("uvx --no-config");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
@@ -2065,9 +2064,19 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       expect(altBuilt.assets[name], `alt-checkout ${name}`).toBe(identity.toString("base64"));
     }
     for (const name of Object.keys(altBuilt.assets)) expect(name, `alt chunk ${name}`).toMatch(/^chunk-[0-9a-f]{8}\.(js|css)$/);
-    // No absolute checkout path may leak into any built byte.
-    const hashOf = (b64: string) => createHash("sha256").update(Buffer.from(b64, "base64")).digest("hex");
-    for (const b64 of Object.values(altBuilt.assets)) expect(hashOf(b64)).toMatch(/^[0-9a-f]{64}$/);
+    // No absolute checkout path may leak into any built byte: decode every
+    // asset and font and scan the bytes (a hash-shape check over the base64
+    // would pass any content). Latin-1 keeps binary fonts byte-aligned.
+    for (const [name, b64] of Object.entries(altBuilt.assets)) {
+      const text = Buffer.from(b64, "base64").toString("latin1");
+      expect(text, `alt asset ${name}`).not.toContain(alt);
+      expect(text, `alt asset ${name}`).not.toContain(root);
+    }
+    for (const [name, b64] of Object.entries(altBuilt.fonts)) {
+      const text = Buffer.from(b64, "base64").toString("latin1");
+      expect(text, `alt font ${name}`).not.toContain(alt);
+      expect(text, `alt font ${name}`).not.toContain(root);
+    }
     expect(altBuilt.html).not.toContain(alt);
     expect(altBuilt.html).not.toContain(root);
   } finally {
