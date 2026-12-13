@@ -19,6 +19,11 @@ const panes = readFileSync("web/panes.ts", "utf8");
 const doctor = readFileSync("web/doctor.ts", "utf8");
 const profileViews = readFileSync("web/profile-views.ts", "utf8");
 const nomad = readFileSync("web/nomad.ts", "utf8");
+const dom = readFileSync("web/dom.ts", "utf8");
+const operations = readFileSync("web/operations.ts", "utf8");
+const artifacts = readFileSync("web/artifacts.ts", "utf8");
+const lanes = readFileSync("web/lanes.ts", "utf8");
+const potato = readFileSync("web/viz/potato.ts", "utf8");
 
 test("every id the page script dereferences exists in index.html (launch dialog opened)", () => {
   expect(html).toContain('id="launch-attach-hint"');
@@ -456,4 +461,27 @@ test("a11y round 10: title help to describedby, select-all step, scroll rings, t
   expect(css).toContain(".agent-tokens:focus-visible");
   expect(html).toContain('id="terminal-hint"');
   expect(html).toContain("Shift plus Tab in a terminal to leave it");
+});
+
+test("a11y round 12: remote lang, no hover-only help, blink pause, canvas hidden", () => {
+  // Remote/log text carries lang und + dir auto via the shared helper (WCAG 3.1.2, 1.3.2).
+  expect(dom).toContain('e.setAttribute("lang", "und")');
+  expect(dom).toContain('e.setAttribute("dir", "auto")');
+  expect(operations).toContain('remoteText(document.createElement("pre"), "Log entry fields")');
+  expect(operations).toContain("log-search-results");
+  expect(artifacts).toContain('id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview" lang="und" dir="auto"');
+  expect(nomad).toContain('id="nomad-rows" lang="und" dir="auto" tabindex="0" role="region" aria-label="Nomad jobs"');
+  expect(nomad).toContain('id="nomad-log-text" lang="und" dir="auto" tabindex="0" role="region" aria-label="Allocation log"');
+  expect(doctor).toContain('lang: "und", dir: "auto"');
+  expect(lanes).toContain('el("strong", { lang: "und", dir: "auto" }, name)');
+  // Hover-only help removed: disabled reasons ride describedby, state rides the name (WCAG 3.3.1, 4.1.2).
+  expect(desktop).not.toContain("b.title");
+  expect(panes).not.toContain("Drag or use arrow keys");
+  expect(app).not.toContain("pull.title =");
+  expect(app).not.toContain("check.title =");
+  expect(app).not.toContain("update.title =");
+  expect(app).not.toContain("release.title =");
+  // Caution blink pauses on hover/focus (WCAG 2.2.2); potato canvases hidden from AT at creation (WCAG 1.1.1).
+  expect(css).toContain(".lamp.caution:hover, .lamp.caution:focus-visible { animation-play-state: paused; }");
+  expect(potato).toContain('c.setAttribute("aria-hidden", "true")');
 });

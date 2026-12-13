@@ -27,7 +27,7 @@
  * FUZZ_ITERS to replay; failures print both.
  */
 import { expect, test } from "bun:test";
-import { fuzzEnv, pick, rng } from "./fixtures/fuzz-harness.ts";
+import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { LocalLaunchBudget } from "../src/launch-budget.ts";
 import { Provisioning } from "../src/provisioning.ts";
 import type { SortieResult } from "../src/sortie.ts";
@@ -35,7 +35,7 @@ import { hasLoneSurrogate } from "../src/text.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
-const ITERS = fuzzEnv("FUZZ_ITERS", 300);
+const ITERS = fuzzIters(300);
 
 const PARALLELS = [1, 2, 3, 4] as const;
 const HASHES = ["hash-a", "hash-b", "hash-c"] as const;

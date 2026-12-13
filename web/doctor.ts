@@ -32,7 +32,7 @@ export async function runDoctor(
           {},
           el("span", { className: `lamp ${c.status === "ok" ? "running" : c.status === "fail" ? "failed" : "caution"}`, "aria-hidden": "true" }),
           el("span", {}, `${c.status}: ${c.name}`),
-          ...(c.message ? [el("span", { className: "message" }, c.message)] : []),
+          ...(c.message ? [el("span", { className: "message", lang: "und", dir: "auto" }, c.message)] : []),
         ),
       ),
     );

@@ -1,4 +1,3 @@
-import { defined } from "../defined.ts";
 /** A machine's desktop: noVNC speaking RFB to `/ws/desktop`, which the server pipes to the machine's VNC server. */
 import type { RFB } from "./novnc.d.ts";
 import { COLORS } from "./viz/model.ts";
@@ -58,20 +57,16 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   const setToolsEnabled = (on: boolean) => {
     for (const b of tools) {
       b.disabled = !on;
-      b.title = on ? defined(b.dataset.title) : "Connect the desktop first, then use this tool";
     }
   };
-  const tool = (label: string, title: string, run: (client: RFB) => void, needsClient = true) => {
+  const tool = (label: string, run: (client: RFB) => void, needsClient = true) => {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = label;
     // Disabled-tools reason lives in the visible status note, not title alone (WCAG 3.3.1).
     b.setAttribute("aria-describedby", note.id);
-    b.title = title;
-    b.dataset.title = title;
     if (needsClient) {
       b.disabled = true;
-      b.title = "Connect the desktop first, then use this tool";
       tools.push(b);
     }
     b.addEventListener("click", () => rfb && run(rfb));
@@ -81,7 +76,6 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   reconnect.type = "button";
   reconnect.textContent = "Reconnect";
   reconnect.setAttribute("aria-describedby", note.id);
-  reconnect.title = "Connect again after the desktop stream ended";
   // Reconnect is only actionable once an attempt has ended; while Connecting…
   // shows it reads as a second way to start the same connection.
   reconnect.disabled = true;
@@ -96,18 +90,18 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     if (!disposed && !rfb) connect();
   });
   bar.append(
-    tool("Fullscreen", "Fill the screen with this desktop; Escape leaves", () => {
+    tool("Fullscreen", () => {
       if (document.fullscreenEnabled === false) { refused.textContent = "Fullscreen is disabled in this browser. Use the browser window instead — nothing was sent."; return; }
       target.requestFullscreen().catch(() => (refused.textContent = "The browser refused fullscreen — the desktop stays in its pane. Press Fullscreen to try again."));
     }),
-    tool("Ctrl+Alt+Del", "Send Ctrl+Alt+Del to the machine", (c) => c.sendCtrlAltDel()),
-    tool("Send clipboard", "Copy this computer's clipboard text to the machine's clipboard", (c) => {
+    tool("Ctrl+Alt+Del", (c) => c.sendCtrlAltDel()),
+    tool("Send clipboard", (c) => {
       navigator.clipboard.readText().then(
         (text) => { c.clipboardPasteFrom(text); refused.textContent = "Clipboard text sent to the machine."; },
         () => (refused.textContent = "The browser refused to read the clipboard — nothing was sent. Allow clipboard access, then press Send clipboard to try again."),
       );
     }),
-    tool("Screenshot", "Save the desktop as a PNG", (c) =>
+    tool("Screenshot", (c) =>
       c.toBlob((blob) => {
         if (!blob) { refused.textContent = "No screenshot: the desktop gave no image. Press Screenshot to try again once connected."; return; }
         const a = document.createElement("a");

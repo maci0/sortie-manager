@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { graphemeSegmenter } from "../grapheme.ts";
-import { showDialogRestoringFocus } from "./dom.ts";
+import { remoteText, showDialogRestoringFocus } from "./dom.ts";
 
 /** First 8 graphemes: `slice(0, 8)` counts UTF-16 units and can cut an astral
  * character in half, leaving a lone surrogate in the display; counting code
@@ -27,7 +27,7 @@ const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
     <button type="button" id="nomad-refresh">Refresh</button>
     <button type="button" id="nomad-close">Close</button>
     <p role="status" id="nomad-status"></p>
-    <pre id="nomad-rows"></pre>
+    <pre id="nomad-rows" lang="und" dir="auto" tabindex="0" role="region" aria-label="Nomad jobs"></pre>
     <details id="nomad-logs" hidden>
       <summary>Allocation logs</summary>
       <label>Allocation task <select id="nomad-task"></select></label>
@@ -36,7 +36,7 @@ const markup = `<dialog id="nomad" aria-labelledby="nomad-title">
         <option value="stderr">stderr</option>
       </select></label>
       <button type="button" id="nomad-read-log" disabled>Read log</button>
-      <pre id="nomad-log-text" aria-live="polite"></pre>
+      <pre id="nomad-log-text" lang="und" dir="auto" tabindex="0" role="region" aria-label="Allocation log" aria-live="polite"></pre>
     </details>
   </form>
 </dialog>`;
@@ -57,10 +57,10 @@ export function mountNomad(
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => defined(document.getElementById(id)) as T;
   const dialog = $<HTMLDialogElement>("nomad");
   const select = $<HTMLSelectElement>("nomad-job");
-  const rows = $("nomad-rows");
+  const rows = remoteText($<HTMLPreElement>("nomad-rows"), "Nomad jobs");
   const status = $("nomad-status");
   const logs = $("nomad-logs");
-  const logText = $("nomad-log-text");
+  const logText = remoteText($<HTMLPreElement>("nomad-log-text"), "Allocation log");
   const task = $<HTMLSelectElement>("nomad-task");
   const stream = $<HTMLSelectElement>("nomad-stream");
   const readLog = $<HTMLButtonElement>("nomad-read-log");

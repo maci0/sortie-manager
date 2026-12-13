@@ -20,7 +20,7 @@ export function mountPanes(): void {
     tools.append(toggle);
     const grip = el("div", { role: "separator", tabIndex: 0, "aria-label": `${name} panel resize`,
       "aria-orientation": side ? "vertical" : "horizontal", "aria-controls": target.id,
-      title: "Drag or use arrow keys to resize. Double-click or press Home to reset." });
+      });
     // Window splitter pattern (WCAG 4.1.2): announce keys in the label, not only in a
     // hover title a keyboard/SR user never reaches; aria-valuenow/text below carry the value.
     grip.setAttribute("aria-label", `${name} panel resize. Arrow keys resize, Home resets, End maximizes.`);
@@ -63,7 +63,6 @@ export function mountPanes(): void {
       // State in the accessible name, not title+color alone: title is hover-only and
       // color alone fails WCAG 1.4.1; aria-expanded already carries it for AT.
       toggle.setAttribute("aria-label", `${hidden ? "Show" : "Hide"} ${name} panel`);
-      toggle.title = (hidden ? "Show " : "Hide ") + name;
       target.style.display = hidden ? "none" : "";
       grip.style.display = hidden || compact.matches ? "none" : "grid";
       if (!side) fleet.style.gridRow = hidden && !compact.matches ? "1" : "";

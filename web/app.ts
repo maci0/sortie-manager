@@ -986,18 +986,14 @@ function syncBulk() {
   retry.hidden = !bulkRetry;
   retry.disabled = bulking || !bulkRetry || bulkTargets(bulkRetry.verb, bulkRetry.targets).length === 0;
   // Only selected machines expose the bulk buttons. The dynamic gate reason goes
-  // in the aria-describedby hint (read by AT + touch), not `title` alone (WCAG 3.3.1);
-  // the title stays in step for hover parity. Gate reasons also live in
+  // in the aria-describedby hint (read by AT + touch), never `title` alone
+  // (WCAG 3.3.1); mouse hover gets the same hint text. Gate reasons also live in
   // #bulk-status when a button is activated while gated (bulkOnce names the
   // missing selection there).
   const wait = bulking ? "Wait for the running bulk action to finish." : "";
   const needsRunning = runningGauntlet.length ? "" : "Check and Update need a ticked, running gauntlet machine.";
   const pullReason = wait || (gauntlet.length ? "" : ticked.length ? "Pull needs a ticked gauntlet machine." : "Tick machines first, then Pull.");
   const releaseReason = wait || (ticked.length ? "" : "Tick machines first, then Release.");
-  pull.title = wait || (gauntlet.length ? "Pull selected work" : pullReason);
-  check.title = wait || (runningGauntlet.length ? "Check gauntlet and microagent for updates" : needsRunning);
-  update.title = wait || (runningGauntlet.length ? "Update gauntlet and microagent" : needsRunning);
-  release.title = wait || "Release selected machines";
   // Name the exact missing step in the hint itself while gated, so a screen-reader
   // user who lands on an aria-disabled button hears its reason without activating it.
   const dynamic = [wait, needsRunning, pullReason, releaseReason].filter(Boolean).join(" ");

@@ -69,7 +69,7 @@ function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: num
 
 export class PotatoTopology implements TopologyView {
   readonly renderer = "Canvas 2D";
-  private readonly canvas = document.createElement("canvas");
+  private readonly canvas = (() => { const c = document.createElement("canvas"); c.setAttribute("aria-hidden", "true"); c.setAttribute("focusable", "false"); c.tabIndex = -1; return c; })();
   private readonly ro: ResizeObserver;
   private readonly unwatchScale: () => void;
   private graph: Graph | null = null;
@@ -187,7 +187,7 @@ export class PotatoTopology implements TopologyView {
 
 export class PotatoScope implements ScopeView {
   readonly renderer = "Canvas 2D";
-  private readonly canvas = document.createElement("canvas");
+  private readonly canvas = (() => { const c = document.createElement("canvas"); c.setAttribute("aria-hidden", "true"); c.setAttribute("focusable", "false"); c.tabIndex = -1; return c; })();
   private readonly ro: ResizeObserver;
   private readonly unwatchScale: () => void;
   private last: { charts: Chart[]; rows: HTMLElement[] } | null = null;

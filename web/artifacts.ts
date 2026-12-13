@@ -1,5 +1,5 @@
 import { defined } from "../defined.ts";
-import { showDialogRestoringFocus } from "./dom.ts";
+import { remoteText, showDialogRestoringFocus } from "./dom.ts";
 const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
   <form method="dialog">
     <div class="map-head"><h2 id="artifact-title">Session artifacts</h2><button>Close</button></div>
@@ -13,7 +13,7 @@ const markup = `<dialog id="artifacts" aria-labelledby="artifact-title">
       <button type="button" id="artifact-retry" class="mini" hidden>Retry listing</button>
     </div>
     <p class="status-line" id="artifact-status" role="status"></p>
-    <div class="card" hidden><pre id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview"></pre></div>
+    <div class="card" hidden><pre id="artifact-preview" tabindex="0" role="region" aria-label="Artifact preview" lang="und" dir="auto"></pre></div>
   </form>
 </dialog>`;
 
@@ -26,7 +26,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
   const dialog = defined(document.querySelector<HTMLDialogElement>("#artifacts"));
   if (dialog.open) return;
   const files = defined(dialog.querySelector<HTMLSelectElement>("#artifact-file"));
-  const preview = defined(dialog.querySelector<HTMLElement>("#artifact-preview"));
+  const preview = remoteText(defined(dialog.querySelector<HTMLElement>("#artifact-preview")), "Artifact preview");
   const status = defined(dialog.querySelector<HTMLElement>("#artifact-status"));
   const show = defined(dialog.querySelector<HTMLButtonElement>("#artifact-read"));
   const download = defined(dialog.querySelector<HTMLButtonElement>("#artifact-download"));

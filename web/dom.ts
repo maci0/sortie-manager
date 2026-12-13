@@ -48,3 +48,18 @@ export function svg(tag: string, attrs: Record<string, string | number>): SVGEle
   for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
   return node;
 }
+
+// Marks remote/log text (lang und + dir auto, WCAG 3.1.2 / 1.3.2): the page
+// voice must not read machine output in the page language, and a line in
+// another script or an RTL log must not flow into the surrounding page order.
+// One helper so every module that renders remote text spells it identically.
+export function remoteText<E extends HTMLElement>(e: E, label?: string): E {
+  e.setAttribute("lang", "und");
+  e.setAttribute("dir", "auto");
+  if (label) {
+    e.setAttribute("role", "region");
+    e.setAttribute("aria-label", label);
+    if (!e.hasAttribute("tabindex")) e.tabIndex = 0;
+  }
+  return e;
+}

@@ -73,7 +73,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     }
     const first = defined(machines[0]);
     const backend = mode === "profile" && machines.every(m => m.backend === first.backend) ? first.backend : "";
-    const heading = el("div", {}, el("strong", {}, name),
+    const heading = el("div", {}, el("strong", { lang: "und", dir: "auto" }, name),
       backend ? el("span", { className: "hint" }, ` · ${backend}`) : "", bar,
       el("div", { className: "hint" }, mode === "state" ? `${machines.length} of ${items.length}` : summary.join(" · ")));
     heading.style.flex = "1 1 10rem";

@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { el, remoteText } from "./dom.ts";
 const timelineMarkup = `<button type="button" id="job-timeline-refresh">Refresh</button>
 <p id="job-timeline-status" class="status-line" role="status"></p>
 <ol id="job-timeline-results"></ol>`;
@@ -33,7 +34,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
   timeline.insertAdjacentHTML("beforeend", timelineMarkup);
   const form = defined(document.querySelector<HTMLFormElement>("#log-search-form"));
   const logStatus = defined(document.getElementById("log-search-status"));
-  const logResults = defined(document.getElementById("log-search-results"));
+  const logResults = remoteText(defined(document.getElementById("log-search-results")) as HTMLUListElement, "Log search results");
   const timelineStatus = defined(document.getElementById("job-timeline-status"));
   const timelineResults = defined(document.getElementById("job-timeline-results"));
   let searchVersion = 0;
@@ -58,9 +59,8 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
       logStatus.textContent = items.length ? `${items.length} matching log entries` : "No matching log entries. Adjust the filters and search again.";
       logResults.replaceChildren(...items.map(({ ts, level, msg, ...fields }) => {
         const li = document.createElement("li");
-        const title = document.createElement("strong");
-        title.textContent = `${localTime(ts ?? "")} · ${level} · ${msg}`;
-        const detail = document.createElement("pre");
+        const title = el("strong", {}, `${localTime(ts ?? "")} · ${level} · ${msg}`);
+        const detail = remoteText(document.createElement("pre"), "Log entry fields");
         detail.textContent = JSON.stringify(fields, null, 2);
         li.className = "card";
         li.append(title, detail);
