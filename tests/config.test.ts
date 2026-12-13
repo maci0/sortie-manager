@@ -1,10 +1,13 @@
-import { expect, test } from "bun:test";
+import { afterAll, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig } from "../src/config.ts";
 import { childEnv, foldedKey, foldedManagerKey, scrubOtlpEnv, sessionEnv } from "../src/childenv.ts";
 import { ageOf, durationMsOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
+
+const profilesDir = mkdtempSync(join(import.meta.dir, "config-profiles-"));
+afterAll(() => rmSync(profilesDir, { recursive: true }));
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
   const env = sessionEnv({
@@ -173,7 +176,7 @@ test("loadConfig rejects inexact XDG_CONFIG_HOME and HOME spellings instead of s
   for (const k of ["xdg_config_home", " XDG_CONFIG_HOME", "XDG_CONFIG_HOME ", "XDG\u200b_CONFIG_HOME", "xdg_conf\u0131g_home", "home", " HOME", "HOM\u200bE"]) {
     expect(() => loadConfig({ [k]: "/somewhere" }), k).toThrow("is not a known configuration variable");
   }
-  expect(loadConfig({ xdg_config_home: "  ", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).profilesDir).toBe("/tmp/x");
+  expect(loadConfig({ xdg_config_home: "  ", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).profilesDir).toBe(profilesDir);
   expect(loadConfig({ XDG_CONFIG_HOME: "/cfg" }).profilesDir).toBe(join("/cfg", "sortie-manager", "profiles"));
 });
 
@@ -196,15 +199,15 @@ test("loadConfig rejects separator-variant known keys and strips them from child
   // port at 7777 while the operator believed they set 9999 — and the same
   // spelling rode into spawn children. foldedKey itself stays separator-exact.
   for (const k of ["SORTIE__MANAGER_PORT", "SORTIE-MANAGER-PORT", "SORTIE.MANAGER.PORT", "SORTIE__MANAGER__PORT"]) {
-    expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }), k).toThrow("is not a known configuration variable");
+    expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir }), k).toThrow("is not a known configuration variable");
     expect(foldedManagerKey(k), k).toBe("SORTIE_MANAGER_PORT");
   }
   for (const k of ["XDG__CONFIG__HOME", "XDG-CONFIG-HOME", "xdg.config.home"]) {
-    expect(() => loadConfig({ [k]: "/cfg", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }), k).toThrow("is not a known configuration variable");
+    expect(() => loadConfig({ [k]: "/cfg", SORTIE_MANAGER_PROFILES_DIR: profilesDir }), k).toThrow("is not a known configuration variable");
   }
   expect(foldedKey("SORTIE__MANAGER_PORT")).toBe("SORTIE__MANAGER_PORT");
   expect(foldedKey("MY-VAR")).toBe("MY-VAR");
-  expect(loadConfig({ SORTIE__MANAGER_PORT: "  ", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).port).toBe(7777);
+  expect(loadConfig({ SORTIE__MANAGER_PORT: "  ", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).port).toBe(7777);
   const env = childEnv({ SORTIE__MANAGER_PORT: "9999", "SORTIE-MANAGER-HISTORY": "/tmp/h.db", "XDG--CONFIG--HOME": "/cfg", "MY-VAR": "keep", PATH: "/bin" });
   expect(env).toEqual({ PATH: "/bin", "MY-VAR": "keep" });
   const scrubbed: Record<string, string | undefined> = { "SORTIE--MANAGER--OTLP-TOKEN": "bearer", PATH: "/bin" };
@@ -297,25 +300,25 @@ test("loadConfig rejects an invisible-infested key instead of silently ignoring 
   // children. The fold drops invisibles, so these now fail naming the key like every
   // other misspelling, and childEnv/sessionEnv strip them by the same fold.
   for (const k of ["SORTIE\u200b_MANAGER_PORT", "\ufeffSORTIE_MANAGER_PORT", "SORTIE_MANAGER_PORT\u200b", "SORTIE\u00ad_MANAGER_PORT", "SORTIE\u00a0_MANAGER_PORT", "SORTIE_MANAGER_\tPORT"]) {
-    expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" })).toThrow("is not a known configuration variable");
+    expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir })).toThrow("is not a known configuration variable");
     expect(childEnv({ [k]: "9999", PATH: "/bin" })).toEqual({ PATH: "/bin" });
   }
   // XDG_CONFIG_HOME/HOME are config keys too (the default profiles dir's sources),
   // so their inexact spellings fail naming the key like every SORTIE_MANAGER_* variant,
   // even with an explicit profiles dir; an empty/whitespace value still counts as unset.
-  expect(() => loadConfig({ "XDG\u200b_CONFIG_HOME": "/cfg", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" })).toThrow("is not a known configuration variable");
+  expect(() => loadConfig({ "XDG\u200b_CONFIG_HOME": "/cfg", SORTIE_MANAGER_PROFILES_DIR: profilesDir })).toThrow("is not a known configuration variable");
   expect(childEnv({ "XDG\u200b_CONFIG_HOME": "/cfg", PATH: "/bin" })).toEqual({ PATH: "/bin" });
-  expect(loadConfig({ "XDG\u200b_CONFIG_HOME": "  ", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).profilesDir).toBe("/tmp/x");
+  expect(loadConfig({ "XDG\u200b_CONFIG_HOME": "  ", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).profilesDir).toBe(profilesDir);
   for (const k of ["SORTIE\u200b_MANAGER_PORT", "\ufeffsortie_manager_otlp_token"]) {
     expect(sessionEnv({ [k]: "x", PATH: "/bin" })).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
   }
   // Empty invisible-infested keys count as unset, like every other variable.
-  expect(loadConfig({ "SORTIE\u200b_MANAGER_PORT": "  ", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).port).toBe(7777);
+  expect(loadConfig({ "SORTIE\u200b_MANAGER_PORT": "  ", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).port).toBe(7777);
   // Whitespace-joined non-keys stay inert near-misses (fold drops the space, no prefix match).
-  expect(loadConfig({ "SORTIE MANAGER PORT": "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).port).toBe(7777);
+  expect(loadConfig({ "SORTIE MANAGER PORT": "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).port).toBe(7777);
   // ZWJ/ZWNJ are kept (hasInvisible keeps them): those spellings stay near-misses that
   // neither take effect nor are stripped, like any other operator variable.
-  expect(loadConfig({ "SORTIE\u200d_MANAGER_PORT": "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).port).toBe(7777);
+  expect(loadConfig({ "SORTIE\u200d_MANAGER_PORT": "9999", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).port).toBe(7777);
   expect(childEnv({ "SORTIE\u200d_MANAGER_PORT": "9999", PATH: "/bin" })).toEqual({ "SORTIE\u200d_MANAGER_PORT": "9999", PATH: "/bin" });
 });
 
@@ -331,7 +334,7 @@ test("loadConfig rejects an invisible character in a free-text value instead of 
     ["SORTIE_MANAGER_SORTIE", { SORTIE_MANAGER_SORTIE: `sortie${zwsp}` }],
     ["SORTIE_MANAGER_SORTIE", { SORTIE_MANAGER_SORTIE: `${zwsp}sortie` }],
     ["SORTIE_MANAGER_NOMAD", { SORTIE_MANAGER_NOMAD: `/tmp/n${zwsp}.json` }],
-    ["SORTIE_MANAGER_HISTORY", { SORTIE_MANAGER_HISTORY: `/tmp/h${zwsp}.db`, SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }],
+    ["SORTIE_MANAGER_HISTORY", { SORTIE_MANAGER_HISTORY: `/tmp/h${zwsp}.db`, SORTIE_MANAGER_PROFILES_DIR: profilesDir }],
     ["XDG_CONFIG_HOME", { XDG_CONFIG_HOME: `/cfg${zwsp}` }],
     ["HOME", { HOME: `/home${zwsp}` }],
   ] as const) {

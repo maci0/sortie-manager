@@ -153,7 +153,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
   document.addEventListener("visibilitychange", onVisible);
   return (opener?: HTMLElement | null) => {
     showDialogRestoringFocus(dialog, opener);
-    if (stopPoll === undefined) stopPoll = everyMs(timers, () => void refresh(), 1_000);
+    if (stopPoll === undefined) stopPoll = everyMs(timers, () => { if (!document.hidden) void refresh(); }, 1_000);
     void refresh();
   };
 }

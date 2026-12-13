@@ -373,12 +373,12 @@ input[type="checkbox"]:hover:not(:disabled), input[type="radio"]:hover:not(:disa
 .distro { width: 1em; height: 1em; vertical-align: -0.125em; margin-right: 0.375rem; }
 .facts.wide { grid-template-columns: repeat(auto-fit, minmax(max-content, 5rem) minmax(12rem, 1fr)); }
 
-.scope { position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(max(16rem, 40%), 1fr)); gap: 0.375rem; }
+.scope { background: var(--night); position: relative; display: grid; grid-template-columns: repeat(auto-fit, minmax(max(16rem, 40%), 1fr)); gap: 0.375rem; }
 .scope > canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .scope-row {
   position: relative; min-height: 4.75rem;
   border: 1px solid var(--rule);
-  background: var(--night);
+  background: transparent;
   display: flex; justify-content: space-between; align-items: flex-start; gap: 0.5rem;
   padding: 0.25rem 0.5rem;
 }

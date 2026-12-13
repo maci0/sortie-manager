@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "organic-clip-path",
+        "value": "*",
+        "files": [
+          "web/index.html"
+        ],
+        "createdAt": "2026-12-13T03:51:21.297Z",
+        "reason": "Reviewer: the linked stylesheet uses a symmetric geometric X with straight edges. No organic contour appears in this page."
+      }
+    ]
+  }
+}

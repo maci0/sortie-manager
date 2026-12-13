@@ -30,12 +30,12 @@ cli_out() { printf '%s\n' "$@" 2>/dev/null || true; }
 # cannot break the object the server parses as a launch result. Bash 3.2-safe:
 # no ${var//} patterns over control ranges; read each byte via printf '%d'.
 json_cwd() {
-  local s=${1:-} out= c i b
+  local s=${1:-} out='' c i b
   for ((i = 0; i < ${#s}; i++)); do
     c=${s:i:1}
     case $c in
       '"') out+='\"' ;;
-      '\') out+='\\' ;;
+      \\) out+="$c$c" ;;
       *)
         printf -v b '%d' "'$c" 2>/dev/null || b=63
         if ((b < 32)); then printf -v c '\\u%04x' "$b"; fi
@@ -64,7 +64,7 @@ near_miss() {
     prev=()
     for ((j = 0; j <= cl; j++)); do prev[j]=$j; done
     for ((i = 1; i <= bl; i++)); do
-      cur=($i)
+      cur=("$i")
       for ((j = 1; j <= cl; j++)); do
         ins=$((cur[j - 1] + 1))
         if [[ ${lower:i-1:1} == "${lc:j-1:1}" ]]; then sub=${prev[j - 1]}; else sub=$((prev[j - 1] + 1)); fi
@@ -90,7 +90,7 @@ demo_usage() {
     '       demo-sortie --help | --version' \
     '' \
     'Commands: schema ls status <id> pull <id> history <id> up|run rm <id> prune doctor ssh <id> <script>' \
-    'Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed), DEMO_CWD (launch cwd echo, default $PWD)' \
+    "Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed), DEMO_CWD (launch cwd echo, default \$PWD)" \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
@@ -144,7 +144,7 @@ now_epoch() {
   local out
   out=$(date -u +%s 2>/dev/null) && [[ $out =~ ^[0-9]+$ ]] && { printf '%s' "$out"; return; }
   command -v perl >/dev/null 2>&1 && out=$(perl -e 'print time' 2>/dev/null) && [[ $out =~ ^[0-9]+$ ]] && { printf '%s' "$out"; return; }
-  printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable clock (need `date +%s` or perl)"}}' >&2 2>/dev/null || true
+  printf '%s\n' '{"error":{"kind":"remote","message":"demo-sortie: no usable clock (need date +%s or perl)"}}' >&2 2>/dev/null || true
   return 1
 }
 

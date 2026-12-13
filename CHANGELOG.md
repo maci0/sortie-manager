@@ -4,6 +4,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Fixed] Show telemetry traces through the chart rows in both graphics modes.
+
+- [Fixed] Skip provisioning refresh calls on hidden tabs when using the injected timer.
+
 - [Internal] Threat model reconciled to HEAD `8ad723b` (41 commits past `bf3b4ad`): Host/Origin case-fold, components-replay streaming-slot release, remote `LC_ALL=C` awk pins, profiles-dir privacy gate and Nomad one-fd verdict, bare-clone SBOM refusal, OTLP expired-head sweep and invalid-envelope log, Paseo port-named warns, `pctOf` overflow saturation, history-alert ledger-first delivery, RFB byte-6 framing, and the `src/argv.ts` leaf recorded in `docs/THREAT_MODEL.md` (header/T1/T3/T5/T8/T10/T11/boundaries/§5/§7/§8) and `SECURITY.md`. No code change.
 - [Fixed] A missing OOM count no longer drops the browser health-alert baseline: `TelemetryHistory.record` (`web/telemetry.ts`) stored a `null` `oomKills` reading over the last count, so a kill counted across a missing vmstat frame never toasted — the psi carry in the same call and the server twin (`MetricHistory.sample`, `src/history.ts`) both keep the last value on `null`. Pinned in `tests/telemetry.test.ts`.
 - [Fixed] The entry stylesheet now names `fetchpriority="high"` (`buildPage` in `src/page.ts` stamps the Bun-emitted link): it is render-blocking on every paint, but Bun emits it at default priority, so on a contended connection it could queue behind the low-priority `/api/meta` preload and the lazy modulepreloads inserted beside the entry script, delaying first paint while nothing waited on those bytes. Unsupported browsers ignore the attribute and keep discovery order. Pinned in `tests/assets.test.ts` and `tests/server.test.ts`.

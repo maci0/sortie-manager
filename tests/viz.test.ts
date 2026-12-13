@@ -753,3 +753,8 @@ test("terminal chunk warms on intent, GPU chunk stays idle-gated", () => {
   expect(app).toContain('link.dataset.xtermCssFailed = "true"');
   expect(app).toContain('import("./viz/gpu.ts")');
 });
+
+test("scope rows leave the shared canvas visible behind their labels", () => {
+  const css = readFileSync("web/style.css", "utf8");
+  expect(css).toMatch(/\.scope-row\s*\{[^}]*background: transparent;/);
+});

@@ -114,12 +114,13 @@ Bun.serve({ hostname: "127.0.0.1", port: Number(local), fetch: () => new Respons
 process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\r\\n");
 await new Promise(() => {});
 `, { mode: 0o700 });
+  const local = await reservePort();
   const tunnels = new PaseoTunnels(sortie);
   try {
-    expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
-    expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
+    expect(await tunnels.start(id, local, async () => 7680)).toBe(true);
+    expect(await tunnels.start(id, local, async () => 7680)).toBe(true);
     expect(readFileSync(join(dir, "calls"), "utf8")).toBe("x");
-    expect(await tunnels.start(id, 6768, async () => 7680)).toBe(false);
+    expect(await tunnels.start(id, local === 6768 ? 6767 : 6768, async () => 7680)).toBe(false);
     expect(readFileSync(join(dir, "calls"), "utf8")).toBe("x");
   } finally {
     tunnels.stopAll();
