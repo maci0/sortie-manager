@@ -146,6 +146,13 @@ test("loadConfig rejects a Turkish-İ case-variant of a known key instead of sil
   expect(loadConfig({ "SORT\u0130E_MANAGER_PORT": "  " }).port).toBe(7777);
 });
 
+test("loadConfig refuses a present-but-empty HISTORY_WATCH without HISTORY, like ALERT_ROUTES", () => {
+  for (const v of ["", "   ", ","]) {
+    expect(() => loadConfig({ SORTIE_MANAGER_HISTORY_WATCH: v }), JSON.stringify(v)).toThrow("SORTIE_MANAGER_HISTORY must be set to configure history collection or alert routes");
+  }
+  expect(loadConfig({}).history).toBeUndefined();
+});
+
 test("loadConfig validates XDG_CONFIG_HOME only when the default profiles dir uses it", () => {
   expect(loadConfig({ XDG_CONFIG_HOME: "relative", SORTIE_MANAGER_PROFILES_DIR: "/abs/profiles" }).profilesDir).toBe("/abs/profiles");
   expect(() => loadConfig({ XDG_CONFIG_HOME: "relative" })).toThrow("XDG_CONFIG_HOME must be an absolute path");

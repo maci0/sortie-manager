@@ -32,10 +32,18 @@ type AlertKind = "disk-full" | "memory-pressure" | "oom" | "disconnect";
 export function historyConfig(file: string | undefined, watch: string | undefined, routes: string | undefined): HistoryConfig | undefined {
   if (!file) {
     // An explicitly empty routes/watch value is still a configured dependent:
-    // loadConfig trims whitespace-only values to empty, and passing "" here
-    // must refuse like a named route without HISTORY, not read as unset.
-    if (watch || routes !== undefined) throw new Error("SORTIE_MANAGER_HISTORY must be set to configure history collection or alert routes");
+    // loadConfig passes a present-but-blank watch/routes through as "" (its
+    // trim would otherwise collapse it to unset), and "" here must refuse
+    // like a named value without HISTORY, not read as unset.
+    if (watch !== undefined || routes !== undefined) throw new Error("SORTIE_MANAGER_HISTORY must be set to configure history collection or alert routes");
     return undefined;
+  }
+  // Present-but-empty watch ("" from loadConfig's blank pass-through, or a
+  // separators-only list) names no session to collect: refuse like the
+  // alert-routes twin below instead of silently collecting nothing with
+  // history on. Absent (undefined) keeps the documented no-watch default.
+  if (watch?.split(",").map((id) => id.trim()).every((id) => id === "")) {
+    throw new Error("SORTIE_MANAGER_HISTORY_WATCH must list up to 16 valid session IDs");
   }
   if (!isAbsolute(file) || file.includes("\0")) throw new Error("SORTIE_MANAGER_HISTORY must be an absolute database path");
   // An invisible in the path names a byte-distinct file from the documented spelling
@@ -70,11 +78,11 @@ export function historyConfig(file: string | undefined, watch: string | undefine
     throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a directory");
   }
   // Drop empty segments before validating and capping, like the trimmed
-  // whole value above: a trailing comma or a blank segment is not a session
-  // id, and a duplicated id must not spend a slot of the 16-id cap (the cap
-  // is on distinct sessions collected, the deduped watch list is what runs).
-  // A list of only empty segments reads as unset (no watch), matching the
-  // empty-value rule loadConfig applies to every other variable.
+  // whole value above: a trailing comma or a blank segment beside a real id
+  // is not a session id, and a duplicated id must not spend a slot of the
+  // 16-id cap (the cap is on distinct sessions collected, the deduped watch
+  // list is what runs). A present list of only empty segments refused
+  // above; absent (undefined) keeps the documented no-watch default.
   const ids = [...new Set((watch?.split(",").map((id) => id.trim()).filter((id) => id !== "") ?? []))];
   if (ids.length > 16 || ids.some((id) => !SESSION_ID.test(id))) throw new Error("SORTIE_MANAGER_HISTORY_WATCH must list up to 16 valid session IDs");
   const destinations = new Set<"history" | "log">();

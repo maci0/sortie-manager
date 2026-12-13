@@ -37,6 +37,9 @@ SORTIE_MANAGER_INTERVAL=2
 # the manager and every exporter that sends it (no hot-reload). See docs/agents.md.
 #SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>
 #SORTIE_MANAGER_HISTORY=/home/you/.local/state/sortie-manager/metrics.sqlite
+# Background collection watch list (up to 16 comma-separated session IDs).
+# Requires SORTIE_MANAGER_HISTORY above; a present but empty value stops
+# startup naming the variable — leave commented for no background collection.
 #SORTIE_MANAGER_HISTORY_WATCH=20261211-122115
 # Alert destinations when alerts fire: history, log, or both. With history on,
 # an explicitly empty value stops startup (it selects no destination); leave

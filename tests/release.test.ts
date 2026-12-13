@@ -2065,6 +2065,16 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
   }
 });
 
+test("browser harness refuses a typoed TEST_FULL_GRAPHICS and demo-sortie refuses wrapping numerics", () => {
+  const browser = read("tests/browser/run.py");
+  expect(browser).toContain("TEST_FULL_GRAPHICS={os.environ.get('TEST_FULL_GRAPHICS')!r} is not 1");
+  expect(browser).toContain("chromium = os.environ.get(\"CHROMIUM\") or None");
+  const demo = read("scripts/demo-sortie");
+  expect(demo).toContain(("$".concat("{#DEMO_SEED} <= 19")));
+  expect(demo).toContain("#now} <= 12");
+  expect(demo).toContain("#size} <= 4");
+});
+
 test("fuzzIters refuses FUZZ_ITERS=0 instead of passing every fuzz test vacuously", async () => {
   const { fuzzEnv, fuzzIters } = await import("./fixtures/fuzz-harness.ts");
   const saved = process.env.FUZZ_ITERS;

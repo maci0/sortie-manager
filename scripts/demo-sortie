@@ -159,6 +159,10 @@ now_epoch() {
 rnd_state=1
 if [[ -n ${DEMO_SEED:-} ]]; then
   [[ $DEMO_SEED =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}' >&2 2>/dev/null || true; exit 2; }
+  # Range-check by length before arithmetic: bash wraps past 2^63 (a 2^64+8
+  # seed read as 8, exit 0), so a digit string longer than the ceiling can
+  # ever be is refused here instead of wrapping into a different seed.
+  (( ${#DEMO_SEED} <= 19 )) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_SEED must be a non-negative integer"}}' >&2 2>/dev/null || true; exit 2; }
   rnd_state=$(( (10#$DEMO_SEED & 2147483647) | 1 ))
 else
   _seed_clock=$(now_epoch) || exit 1
@@ -166,6 +170,9 @@ else
 fi
 if [[ -n ${DEMO_NOW:-} ]]; then now=$DEMO_NOW; else now=$(now_epoch) || exit 1; fi
 [[ $now =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2 2>/dev/null || true; exit 2; }
+# Length-check before arithmetic like DEMO_SEED above: the range check below
+# never sees a wrapped value (2^64+1796996400 read as a valid small epoch).
+(( ${#now} <= 12 )) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2 2>/dev/null || true; exit 2; }
 now=$((10#$now))
 # Reject values date cannot stamp instead of emitting empty timestamps downstream.
 ((now >= 0 && now <= 253402300799)) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_NOW must be epoch seconds"}}' >&2 2>/dev/null || true; exit 2; }
@@ -177,6 +184,9 @@ _probe=$(iso "$now") || { printf '%s\n' '{"error":{"kind":"remote","message":"de
 
 size=${DEMO_FLEET_SIZE:-6}
 [[ $size =~ ^[0-9]+$ ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2 2>/dev/null || true; exit 2; }
+# Length-check before arithmetic like DEMO_SEED above: bash wraps past 2^63,
+# so 2^64+8 read as an in-range 8 instead of refusing.
+(( ${#size} <= 4 )) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2 2>/dev/null || true; exit 2; }
 size=$((10#$size))
 ((size >= 1 && size <= 1000)) || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: DEMO_FLEET_SIZE must be 1 to 1000"}}' >&2 2>/dev/null || true; exit 2; }
 if ((size != 6)); then

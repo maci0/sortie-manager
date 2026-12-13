@@ -249,6 +249,17 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         # omits it must not read as one that passed it (the Bun suites print
         # SKIP premises on stderr; this harness branches on env before asserts).
         print("SKIP full-graphics connections scenario: TEST_FULL_GRAPHICS is not 1 (set it to require WebGPU/WebGL2; see docs/browser-e2e.md)", flush=True)
+    if os.environ.get("TEST_FULL_GRAPHICS") not in (None, "", "1"):
+        # A present-but-other value (``true``, ``yes``, `` 1``) is a typo'd
+        # opt-in, not an opt-out: it selected neither leg above nor the
+        # full leg here, so the run passed having checked neither — refuse
+        # naming the variable instead of silently skipping. Unset/empty
+        # stays the documented opt-out (SKIP line above); ``1`` runs it.
+        raise RuntimeError(
+            f"TEST_FULL_GRAPHICS={os.environ.get('TEST_FULL_GRAPHICS')!r} is not 1; "
+            "set TEST_FULL_GRAPHICS=1 to require WebGPU/WebGL2, or unset it "
+            "for the default Plain walkthrough (see docs/browser-e2e.md)"
+        )
     if os.environ.get("TEST_FULL_GRAPHICS") == "1":
         # Turning Full on must change the presented pixels, not only the backend label
         # (section 7): capture the forced-Plain frame first (so the potato path is
@@ -675,7 +686,10 @@ def main() -> None:
                     # CHROMIUM is an explicit operator choice (see
                     # docs/browser-e2e.md); name a path that does not exist
                     # instead of Playwright's generic launch failure.
-                    chromium = os.environ.get("CHROMIUM")
+                    # Empty counts as unset (like every other knob here):
+                    # ``CHROMIUM=`` is the Makefile's own ``$${CHROMIUM:-}``
+                    # empty spelling, not a path to a file named "".
+                    chromium = os.environ.get("CHROMIUM") or None
                     if chromium is not None and not Path(chromium).is_file():
                         raise RuntimeError(
                             f"CHROMIUM={chromium!r} is not an existing file; "

@@ -1,4 +1,5 @@
 # Provenance
+| empty HISTORY_WATCH fails fast; harness/demo numeric wraps refused | `src/config.ts`, `src/history.ts`, `tests/browser/run.py`, `scripts/demo-sortie`, `tests/config.test.ts`, `tests/history.test.ts`, `tests/release.test.ts`, `README.md`, `docs/browser-e2e.md`, `config.example` | yes | `bun run check` + `bun run validate` | docs/configuration-audit row |
 
 Append-only. One row per change to a deliverable.
 

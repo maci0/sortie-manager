@@ -566,7 +566,15 @@ test("history rejects invalid filters and private file violations", () => {
     // while a routes list of only separators selects no destination and
     // fails instead of silently recording alerts nowhere.
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: `${a},,${b},` }).history?.watch).toEqual([a, b]);
-    expect(load({ SORTIE_MANAGER_HISTORY_WATCH: "," }).history?.watch).toEqual([]);
+    // A present watch list naming no session (empty, whitespace-only, or
+    // separators-only) refuses naming the variable like the alert-routes
+    // twin below: a blanked `.env` line used to collect nothing with
+    // history still on. Absent keeps the documented no-watch default.
+    expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "," })).toThrow(/HISTORY_WATCH must list/);
+    expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "" })).toThrow(/HISTORY_WATCH must list/);
+    expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "   " })).toThrow(/HISTORY_WATCH must list/);
+    expect(load({}).history?.watch).toEqual([]);
+    expect(() => historyConfig(undefined, "", undefined)).toThrow(/SORTIE_MANAGER_HISTORY must be set/);
     const sixteen = Array.from({ length: 16 }, (_, i) => `20261211-1221${String(i).padStart(2, "0")}`);
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: [...sixteen, sixteen[0] as string].join(",") }).history?.watch).toEqual(sixteen);
     expect(load({ SORTIE_MANAGER_ALERT_ROUTES: "log,,history," }).history?.routes).toEqual(new Set(["history", "log"]));

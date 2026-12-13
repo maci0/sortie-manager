@@ -226,7 +226,15 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // string historyConfig refuses, so both spellings name the variable.
     const routesRaw = env.SORTIE_MANAGER_ALERT_ROUTES;
     const routes = routesRaw !== undefined && trimmed(routesRaw) === undefined ? "" : trimmed(routesRaw);
-    history = historyConfig(trimmed(env.SORTIE_MANAGER_HISTORY), trimmed(env.SORTIE_MANAGER_HISTORY_WATCH), routes);
+    // HISTORY_WATCH gets the same present-but-empty/whitespace-only refusal
+    // ALERT_ROUTES does below: trimmed() would collapse it to unset, so a
+    // blanked watch line in `.env` used to collect nothing at startup with
+    // history still on — silently, naming no variable. The raw spelling
+    // passes through untrimmed when present (historyConfig trims each id);
+    // an absent value stays undefined.
+    const watchRaw = env.SORTIE_MANAGER_HISTORY_WATCH;
+    const watch = watchRaw !== undefined && trimmed(watchRaw) === undefined ? "" : watchRaw;
+    history = historyConfig(trimmed(env.SORTIE_MANAGER_HISTORY), watch, routes);
   } catch (error) {
     if (error instanceof Error) throw new ConfigError(error.message);
     throw error;
