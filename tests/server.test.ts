@@ -512,6 +512,21 @@ test("/metrics without the cookie serves only this process's series; with it, th
   expect(anonBody).not.toContain("sortie_manager_machine_info");
   expect(anonBody).toContain("sortie_manager_ssh_probes_in_flight");
   expect(anonBody).toContain("sortie_manager_process_uptime_seconds ");
+  // Deny side: a valid cookie presented cross-origin or with a cross-site/
+  // same-site fetch stamp downgrades to the self series, never fleet.
+  for (const headers of [
+    { ...authed, origin: "http://evil.example" },
+    { ...authed, "sec-fetch-site": "cross-site" },
+    { ...authed, "sec-fetch-site": "same-site" },
+  ]) {
+    const deniedFleet = await fetch(`${base}/metrics`, { headers });
+    expect(deniedFleet.status).toBe(200);
+    const deniedBody = await deniedFleet.text();
+    expect(deniedBody).not.toContain("sortie_manager_machine_info");
+    expect(deniedBody).not.toContain("sortie_manager_scrape_up");
+    expect(deniedBody).not.toContain("gauntlet_tokens_total");
+    expect(deniedBody).toContain("sortie_manager_process_uptime_seconds ");
+  }
   const r = await fetch(`${base}/metrics`, { headers: { host: new URL(base).host, ...authed } });
   expect(r.status).toBe(200);
   expect(r.headers.get("content-type")).toStartWith("text/plain; version=0.0.4");
