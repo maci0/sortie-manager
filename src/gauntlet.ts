@@ -110,8 +110,7 @@ function count(v: unknown): number {
 
 /** Non-negative integer count (tokens, lines): a fractional read is malformed, never a fraction of a token. */
 function intCount(v: unknown): number {
-  const n = count(v);
-  return n > 0 ? Math.floor(n) : 0;
+  return Math.floor(count(v));
 }
 
 /** Null when the probe answered no frame. */

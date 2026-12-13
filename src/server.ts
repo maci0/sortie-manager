@@ -45,7 +45,7 @@ import { headChars, lastLines, tailChars, truncateUtf8, utf8ByteLengthCapped } f
 import { errMessage } from "./error.ts";
 import { errFields, logLine } from "./log.ts";
 import { requestId, withRequestId } from "./requestid.ts";
-import { bindProcessContext, clearProcessContext, currentRequestId, enterRequest, ridField } from "./requestctx.ts";
+import { bindProcessContext, clearProcessContext, enterRequest, ridField } from "./requestctx.ts";
 import { routeOf } from "./route.ts";
 import { Registry, type SshKind } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
@@ -417,17 +417,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const sshWaitingCount = (): number => sshWaiting.length - sshHead;
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
   async function sshProbe(id: string, script: string, kind: SshKind = "probe", requireSession = false, input?: string, probeTimeoutMs: number = SSH_PROBE_TIMEOUT_MS): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
-    // The bound request id (log.ts): the failure line pivots on the response's `x-request-id`.
-    // Null outside a request (a WebSocket-driven probe, a test), where the id is the pivot.
-    const effRid = currentRequestId();
-    const ridField = effRid !== null && effRid !== "" ? { rid: effRid } : {};
+    // Captured here, not re-read per log line: the probe may outlive the wait below.
+    const probeRid = ridField();
     if (sshFree > 0 && sshWaitingCount() === 0) sshFree--;
     else if (sshWaitingCount() >= SSH_MAX_WAITING) {
       // Refused, not queued: the caller still gets a prompt answer (callers render a failed probe),
       // and no handler is held for a wedged fleet's backlog. Spawn-shaped so TTL caches evict it
       // and the next ask retries promptly instead of caching the refusal.
       reg.sshRefused(kind);
-      logLine("warn", "ssh probe refused: queue full", { ...ridField, id, kind, waiting: sshWaitingCount() }, undefined, ts);
+      logLine("warn", "ssh probe refused: queue full", { ...probeRid, id, kind, waiting: sshWaitingCount() }, undefined, ts);
       return { out: "", err: "cannot run sortie: ssh probe queue full", code: -1, spawn: true };
     } else {
       // FIFO: a caller arriving while waiters exist queues behind them instead of stealing a freed slot.
@@ -466,7 +464,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       reg.sshDequeued(kind);
       if (!granted) {
         reg.sshRefused(kind);
-        logLine("warn", "ssh probe refused: queue wait timed out", { ...ridField, id, kind, waiting: sshWaitingCount() }, undefined, ts);
+        logLine("warn", "ssh probe refused: queue wait timed out", { ...probeRid, id, kind, waiting: sshWaitingCount() }, undefined, ts);
         return { out: "", err: "cannot run sortie: ssh probe queue full", code: -1, spawn: true };
       }
     }
@@ -481,7 +479,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // Log it like every other probe failure: a fleet-wide spawn outage otherwise shows only as
         // cached per-machine errors, and a TTL-evicted answer retries on every poll with no trace.
         reg.sshEnd("spawn", Math.max(0, now() - started) / 1000, kind);
-        logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
+        logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: -1, outcome: "spawn", ...errFields(e) }, undefined, ts);
         // The `cannot run` prefix matches sortieJSON's spawn errors, so callers can tell a
         // machine that is down from a binary that is missing (see the /api/gauntlet handler).
         // Bare form only: the detail repeats the configured binary path (`posix_spawn '<path>'`),
@@ -492,12 +490,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       const secs = Math.max(0, now() - started) / 1000;
       reg.sshEnd(outcome, secs, kind);
-      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
+      if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
       return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${probeTimeoutMs} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       const secs = Math.max(0, now() - started) / 1000;
       reg.sshEnd("error", secs, kind);
-      logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
+      logLine("warn", "ssh probe failed", { ...probeRid, id, kind, exitCode: -1, outcome: "error", durationMs: Math.round(secs * 1000), ...errFields(e) }, undefined, ts);
       return { out: "", err: `ssh probe for ${id} failed: ${errMessage(e)}`, code: -1 };
     } finally {
       // Hand the slot straight to the next waiter; it stays dequeued, so the queue never grows stale.
@@ -698,8 +696,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // A cached non-spawn failure (remote/internal/protocol) replays for LS_TTL_MS with no fresh probe and no fresh sortie line: each replay re-logs under the asking request's rid so its 502 pivots to the cause (the fresh serve already logged inside sortieJSON under the probing request's rid; a falsy replay joins that flight and adds nothing). Spawn failures evict at once and never replay.
     return answer.then((r) => {
       if (replay && !r.ok && r.kind !== "spawn") {
-        const rid2 = currentRequestId();
-        logLine("warn", "sortie command failed", { ...(rid2 !== null && rid2 !== "" ? { rid: rid2 } : {}), cmd: "ls", kind: r.kind, exitCode: r.exitCode, durationMs: 0, error: tailChars(r.message, 1000) || null, cached: true }, undefined, ts);
+        logLine("warn", "sortie command failed", { ...ridField(), cmd: "ls", kind: r.kind, exitCode: r.exitCode, durationMs: 0, error: tailChars(r.message, 1000) || null, cached: true }, undefined, ts);
       }
       return r;
     });
@@ -728,8 +725,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // line cannot pivot to which dependency failed (ls spawn/protocol) or on
       // which request the cached failure replayed, so the scrape reads as a
       // server fault with no cause in the log beside the rid.
-      const effRid = currentRequestId();
-      logLine("warn", "fleet metrics inventory failed", { ...(effRid !== null && effRid !== "" ? { rid: effRid } : {}), cmd: "ls", kind: ls.kind, exitCode: ls.exitCode, error: tailChars(ls.message, 1000) || null }, undefined, ts);
+      logLine("warn", "fleet metrics inventory failed", { ...ridField(), cmd: "ls", kind: ls.kind, exitCode: ls.exitCode, error: tailChars(ls.message, 1000) || null }, undefined, ts);
       throw new Error(`sortie ls: ${ls.message}`);
     }
     const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
@@ -740,13 +736,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // ssh line: name each dead machine's replayed answer under this scrape's rid — the
     // gauntlet journal answers and lsCached replays do the same, and scrape_up 0
     // otherwise pivots to nothing. sshProbe already warned on the fresh probe.
-    {
-      const effRid = currentRequestId();
-      items.forEach((i, n) => {
-        const p = pages[n];
-        if (p && !p.ok) logLine("warn", "gauntlet scrape probe failed", { ...(effRid !== null && effRid !== "" ? { rid: effRid } : {}), id: i.id, error: p.spawn ? "spawn" : tailChars(p.error, 1000) || null }, undefined, ts);
-      });
-    }
+    items.forEach((i, n) => {
+      const p = pages[n];
+      if (p && !p.ok) logLine("warn", "gauntlet scrape probe failed", { ...ridField(), id: i.id, error: p.spawn ? "spawn" : tailChars(p.error, 1000) || null }, undefined, ts);
+    });
     const texts = pages.map((p) => (p?.ok ? p.text : ""));
     const up = pages.map((p) => (p?.ok ? 1 : 0));
     const ids = items.map((i) => i.id);

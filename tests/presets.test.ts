@@ -6,6 +6,9 @@ import { MAX_TTL_SECONDS } from "../launchlimits.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
 
+/** Newest trash copy of `name`, as the app's reverse-find restore picks it. */
+const newestTrash = (trash: ReturnType<typeof parseTrash>, name: string) => [...trash].reverse().find((p) => presetName(p.name) === presetName(name));
+
 test("presets round-trip through their stored JSON, sorted by name", () => {
   const all = savePreset(savePreset([], "zeta", form), "alpha", { ...form, keep: false });
   expect(parsePresets(JSON.stringify(all))).toEqual([
@@ -155,16 +158,14 @@ test("a deleted preset stays restorable from the browser trash (docs/recovery.md
   let trash = trashPreset([], victim);
   all = deletePreset(all, "a");
   expect(all.map((p) => p.name)).toEqual(["b"]);
-  // Newest copy wins, as app.ts's reverse-find restore picks it.
-  const newest = (list: typeof trash, name: string) => [...list].reverse().find((p) => presetName(p.name) === presetName(name));
-  const restored = newest(parseTrash(JSON.stringify(trash)), "a");
+  const restored = newestTrash(parseTrash(JSON.stringify(trash)), "a");
   expect(restored?.form).toEqual(form);
   expect(mergePresets(all, JSON.stringify([restored]))?.map((p) => p.name)).toEqual(["a", "b"]);
   trash = trashPreset(trash, { name: "a", form: { ...form, dir: "/newer" } });
-  expect(newest(trash, "a")?.form.dir).toBe("/newer");
+  expect(newestTrash(trash, "a")?.form.dir).toBe("/newer");
   for (let i = 0; i < PRESET_TRASH_KEEP + 2; i++) trash = trashPreset(trash, { name: "a", form: { ...form, dir: `/v${i}` } });
   expect(trash.filter((p) => p.name === "a")).toHaveLength(PRESET_TRASH_KEEP);
-  expect(newest(trash, "a")?.form.dir).toBe(`/v${PRESET_TRASH_KEEP + 1}`);
+  expect(newestTrash(trash, "a")?.form.dir).toBe(`/v${PRESET_TRASH_KEEP + 1}`);
   expect(parseTrash("{not json")).toEqual([]);
   expect(parseTrash(JSON.stringify([{ name: "x" }]))).toEqual([]);
 });
@@ -181,7 +182,7 @@ test("an overwritten preset restores its prior form from the same trash (docs/re
   const all = savePreset([], "a", { ...form, dir: "/bad-edit" });
   expect(all[0]?.form.dir).toBe("/bad-edit");
   const trash = trashPreset([], prior);
-  const restored = [...parseTrash(JSON.stringify(trash))].reverse().find((p) => presetName(p.name) === "a");
+  const restored = newestTrash(parseTrash(JSON.stringify(trash)), "a");
   expect(restored?.form).toEqual(form);
   expect(mergePresets(all, JSON.stringify([restored]))).toEqual([{ name: "a", form }]);
   // An identical re-save replaces nothing: prior and replacement forms serialize
@@ -203,7 +204,7 @@ test("an import overwriting a live preset restores its prior form from the same 
   const merged = mergePresets(live, JSON.stringify(incoming));
   expect(merged?.[0]?.form.dir).toBe("/stale-backup");
   const trash = trashPreset([], prior);
-  const restored = [...parseTrash(JSON.stringify(trash))].reverse().find((p) => presetName(p.name) === "a");
+  const restored = newestTrash(parseTrash(JSON.stringify(trash)), "a");
   expect(restored?.form).toEqual(form);
   expect(mergePresets(merged ?? [], JSON.stringify([restored]))).toEqual([{ name: "a", form }]);
   // An identical import replaces nothing: same form, so the app's byte-compare gate
