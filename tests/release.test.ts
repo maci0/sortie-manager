@@ -2114,7 +2114,7 @@ test("CI pins every action to a full commit SHA", () => {
   }
   expect(ci).not.toMatch(/uses:\s*\S+@v\d+\b/);
   // The actions this workflow uses, at the versions the comments name.
-  expect(ci).toContain("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2");
+  expect(ci).toContain("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1");
   expect(ci).toContain("oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0");
   // setup-bun reads `.bun-version` verbatim, so `latest`/`canary` there
   // would float the gate to upstream's current build with no commit

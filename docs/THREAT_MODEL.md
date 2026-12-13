@@ -281,7 +281,7 @@ pinning Bun via `.bun-version` and the
    bump coverage while never opening a PR — the pin is bumped by hand
    in `run.py`, pinned in `tests/release.test.ts`). Every action
    is pinned to a full commit SHA with its version named beside it
-   (`actions/checkout` v4.2.2, `oven-sh/setup-bun` v2.2.0,
+   (`actions/checkout` v7.0.1, `oven-sh/setup-bun` v2.2.0,
    `actions/cache/restore` + `actions/cache/save` v4.2.3 for the
    lockfile-keyed bun install cache (save runs mid-job under
    `!cancelled()` after a successful frozen-only install — `MAKE_INSTALL_FROZEN_ONLY=1`, so a lock mismatch
