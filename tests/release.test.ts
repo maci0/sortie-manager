@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -428,6 +428,38 @@ test("floating transitive ranges are overridden to exact versions", () => {
     expect(notice, `${name} in NOTICE`).toContain(base);
   }
   expect(notice).toContain("playwright 1.61.0");
+});
+
+// What is installed must be what the lockfile names: a package present in
+// node_modules but absent from bun.lock carries no sha512 integrity record,
+// no SBOM component, no NOTICE entry and no Dependabot bump — it ships
+// (and is scanned by nobody) while the manifest claims an exact-pinned
+// tree. A frozen install produces exactly the locked set (`bun install
+// --frozen-lockfile` in a scratch copy resolved all 18 top-level packages
+// and no `@webgpu/types`), so an undeclared extra is local drift, not a
+// needed transitive: `@types/three` carries no `webgpu` type-ref (only
+// `webxr`) and tsc passes with it removed. Lock entries for other
+// platforms (`@biomejs/cli-*`, `@typescript/typescript-*`) legitimately
+// stay uninstalled, so the check is installed ⊆ locked, never equality.
+test("installed packages are exactly the lockfile set (no undeclared extras)", () => {
+  const lockPkgs = new Set([...read("bun.lock").matchAll(/^ {4}"([^"]+)": \[/gm)].flatMap((m) => (m[1] === undefined ? [] : [m[1]])));
+  expect(lockPkgs.size, "locked packages found").toBeGreaterThan(0);
+  const nm = join(root, "node_modules");
+  const installed: string[] = [];
+  for (const entry of readdirSync(nm)) {
+    if (entry === ".bin" || entry.startsWith(".")) continue;
+    if (entry.startsWith("@") && statSync(join(nm, entry)).isDirectory()) {
+      for (const sub of readdirSync(join(nm, entry))) {
+        if (existsSync(join(nm, entry, sub, "package.json"))) installed.push(`${entry}/${sub}`);
+      }
+    } else if (existsSync(join(nm, entry, "package.json"))) {
+      installed.push(entry);
+    }
+  }
+  expect(installed.length, "installed packages found").toBeGreaterThan(0);
+  for (const name of installed) {
+    expect(lockPkgs.has(name), `${name} installed but not in bun.lock`).toBe(true);
+  }
 });
 
 // A checkout redistributes the B612 woff2 bytes (web/fonts/) without
