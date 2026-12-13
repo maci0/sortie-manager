@@ -1594,7 +1594,7 @@ function renderMetrics(m: Metrics, counted = false) {
   $("v-disk").textContent = `read ${formatBytes(m.diskReadBps, "/s")}, write ${formatBytes(m.diskWriteBps, "/s")}`;
   $("cores").replaceChildren(
     ...m.corePct.map((c, i) => {
-      const box = el("div", { className: `core${c === null ? " missing" : ""}`, role: "meter", "aria-label": `core ${i}`, "aria-valuemin": "0", "aria-valuemax": "100" });
+      const box = el("div", { className: `core${c === null ? " missing" : ""}`, role: "meter", "aria-label": `core ${i} CPU`, "aria-valuemin": "0", "aria-valuemax": "100" });
       if (c === null || !Number.isFinite(c)) box.setAttribute("aria-valuetext", na);
       else {
         box.setAttribute("aria-valuenow", String(Math.round(Math.min(100, Math.max(0, c)))));
@@ -1713,6 +1713,7 @@ async function probe(id: string, profile: string) {
               bar.setAttribute("aria-valuemax", String(c.total));
               bar.setAttribute("aria-valuenow", String(Math.min(Math.max(c.done, 0), Math.max(c.total, 0))));
               bar.setAttribute("aria-label", c.label);
+              bar.setAttribute("aria-valuetext", `${bar.getAttribute("aria-valuenow")} of ${bar.getAttribute("aria-valuemax")}`);
               const fill = el("span", { "aria-hidden": "true" });
               // Clamp the fill to the bar: done past total (or a negative read) would overflow/hide it.
               fill.style.width = `${Math.min(100, Math.max(0, (c.done / Math.max(c.total, 1)) * 100)).toFixed(1)}%`;

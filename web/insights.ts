@@ -56,6 +56,7 @@ function breakdownRow(r: Breakdown, filterText: string, max: number, setFilter: 
 // clearing filters and scanning the fleet list by eye. The choice is kept across poll
 // rebuilds, like the disclosure folded-memory in `disclosure.ts`.
 const dashExpanded = new Set<string>();
+let overflowSeq = 0;
 
 function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTMLElement {
   const more = el("button", { type: "button", className: "mini dash-more" });
@@ -65,6 +66,7 @@ function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTM
     if (open) dashExpanded.add(title);
     else dashExpanded.delete(title);
     more.setAttribute("aria-expanded", String(open));
+    more.setAttribute("aria-controls", rest.map((r) => { if (!r.id) r.id = `dash-overflow-${overflowSeq++}`; return r.id; }).join(" "));
     more.textContent = open ? `Fold ${title} to ${rest.length} rows` : collapsed;
     more.setAttribute("aria-label", `${more.textContent} in ${title}`);
   }

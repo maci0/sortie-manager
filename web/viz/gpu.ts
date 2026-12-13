@@ -56,6 +56,14 @@ function hostSize(host: HTMLElement): { w: number; h: number } | null {
  */
 const reducedMotionQuery: MediaQueryList | null = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 const reducedMotion = () => reducedMotionQuery?.matches ?? false;
+/**
+ * Pulses auto-start and loop past 5 s with no stop: WCAG 2.2.2 requires a way to pause
+ * motion that is not essential, started alongside other content. Pausing on hover or
+ * host focus (the topology host is the keyboard stop) gives that way without a control.
+ */
+function pulsesPaused(host: HTMLElement): boolean {
+  return host.matches(":hover") || host.contains(document.activeElement);
+}
 const flowUniform = (v: number) => uniform(v);
 type Flow = ReturnType<typeof flowUniform>;
 
@@ -329,13 +337,14 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
       const dt = lastFrame === 0 ? 0 : now - lastFrame;
       lastFrame = now;
       const still = reducedMotion();
-      const routeSpeed = still ? 0 : IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW;
+      const paused = still || pulsesPaused(host);
+      const routeSpeed = paused ? 0 : IDLE_FLOW + (Number.isFinite(graph?.activity) ? (graph?.activity ?? 0) : 0) * BUSY_FLOW;
       routePhase = advancePhase(routePhase, dt, routeSpeed, PULSES_PER_LINK);
-      routeFlow.value = still ? 0 : routePhase;
-      // A still picture (reduced motion) with an unchanged scene has nothing new to present:
+      routeFlow.value = paused ? 0 : routePhase;
+      // A still or paused picture with an unchanged scene has nothing new to present:
       // re-rendering submits the same frame at up to 30 fps for no visible change. A rebuild
       // (fleet, focus, or resize) sets sceneDirty so the new picture still presents once.
-      if (still && !sceneDirty) return;
+      if (paused && !sceneDirty) return;
       if (!hostSize(host)) return; // minimized or detached: hold the last frame instead of sizing targets to zero
       r.render(scene, camera);
       sceneDirty = false;

@@ -15,6 +15,8 @@ const titleOf = (lamp: (typeof LAMP_ORDER)[number]): string => {
   return first.toUpperCase() + name.slice(first.length);
 };
 
+let laneSeq = 0;
+
 export function lanes(graph: Graph, items: Item[], select: (id: string, focus: boolean) => void, redraw: () => void): void {
   const picker = defined(document.querySelector<HTMLSelectElement>("#map-view"));
   const panel = defined(document.getElementById("lanes"));
@@ -112,6 +114,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       function show(open: boolean) {
         for (const tile of extra) tile.hidden = !open;
         more.setAttribute("aria-expanded", String(open));
+        more.setAttribute("aria-controls", extra.map((t) => { if (!t.id) t.id = `lane-tile-${laneSeq++}`; return t.id; }).join(" "));
         more.textContent = open ? `Fold ${name} to ${extra.length} tiles` : `+${extra.length} more tiles`;
         more.setAttribute("aria-label", `${more.textContent} in ${name}`);
       }

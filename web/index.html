@@ -247,14 +247,14 @@
       <button type="button" id="preset-name-save" class="primary">Save preset</button>
       <button type="button" id="preset-name-cancel">Cancel</button>
     </div>
-    <label>Checkout on this computer <input name="dir" required placeholder="/home/you/src/project" autocomplete="off"></label>
-    <p class="hint">Absolute path to the checkout this computer shares with the new machine.</p>
+    <label>Checkout on this computer <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input name="dir" required aria-describedby="launch-dir-hint" placeholder="/home/you/src/project" autocomplete="off"></label>
+    <p class="hint" id="launch-dir-hint">Required. Absolute path to the checkout this computer shares with the new machine.</p>
     <div class="row">
       <label>Backend <select name="backend" id="launch-backend"></select></label>
       <label>Profile <select name="profile" id="launch-profile"></select></label>
-      <label>Machines <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required aria-describedby="launch-count-hint"></label>
+      <label>Machines <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input type="number" name="count" id="launch-count" min="1" max="20" value="1" required aria-describedby="launch-count-hint"></label>
     </div>
-    <label data-for-backend="ssh">SSH host <input name="host" placeholder="user@host:22" autocomplete="off" required></label>
+    <label data-for-backend="ssh">SSH host <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span> <input name="host" placeholder="user@host:22" autocomplete="off" required></label>
     <label data-for-backend="provider">Provider <input name="provider" placeholder="name of sortie-provider-NAME" autocomplete="off"></label>
     <label data-script-only>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
     <label data-script-only>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>
@@ -268,7 +268,7 @@
       </span>
     </div>
     <p class="status-line" id="launch-status" role="status"></p>
-    <p class="visually-hidden" id="launch-count-hint">Machines: 1 to 20.</p>
+    <p class="visually-hidden" id="launch-count-hint">Required. Machines: 1 to 20.</p>
     <div class="row end">
       <button type="button" id="launch-close">Close</button>
       <button type="submit" value="cancel" formnovalidate hidden>Cancel</button>

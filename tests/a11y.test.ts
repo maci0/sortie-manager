@@ -500,3 +500,33 @@ test("a11y round 13: hidden grip leaves tab order, blink pauses on row focus, to
   expect(alerts).not.toContain('t.title = "Dismiss notification"');
   expect(alerts).toContain("Dismiss notification.");
 });
+
+test("a11y round 13: required marked in text, invalid marked on the field, progress valuetext, pulses pause", () => {
+  // Required fields (checkout always; host only while ssh, whose label hides with it)
+  // carry a named required word and a visible * (WCAG 3.3.2/1.4.1): native required
+  // alone is announced by some AT but never shown, so required read as optional.
+  expect(html).toContain('Checkout on this computer <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span>');
+  expect(html).toContain('SSH host <span class="required-marker" aria-hidden="true">*</span><span class="visually-hidden">required</span>');
+  expect(html).toContain('id="launch-dir-hint">Required. Absolute path');
+  expect(html).toContain('name="dir" required aria-describedby="launch-dir-hint"');
+  expect(html).toContain('Required. Machines: 1 to 20.');
+  // Invalid fields carry a structural mark (WCAG 1.4.1/3.3.1), not colour alone: the
+  // submit handler already sets aria-invalid + describedby; the ring makes it visible.
+  expect(css).toContain('[aria-invalid="true"] { border-color: var(--red);');
+  expect(css).toContain(".required-marker { color: var(--red);");
+  // Profile progress bars spell "done of total" like the bulk meter (WCAG 4.1.2).
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the valuetext template verbatim
+  expect(app).toContain('bar.setAttribute("aria-valuetext", `${bar.getAttribute("aria-valuenow")} of ${bar.getAttribute("aria-valuemax")}`)');
+  // The injected TTL hint is tied to its input (WCAG 3.3.2/4.1.2).
+  const presets = readFileSync("web/presets.ts", "utf8");
+  expect(presets).toContain('id="launch-ttl-hint"');
+  expect(presets).toContain('aria-describedby="launch-ttl-hint"');
+  // GPU route pulses pause on hover/focus, reduced-motion still (WCAG 2.2.2/2.3.3).
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("function pulsesPaused(host: HTMLElement)");
+  expect(gpu).toContain("host.matches(\":hover\")");
+  expect(gpu).toContain("const paused = still || pulsesPaused(host);");
+  // Overflow buttons name what they control (WCAG 4.1.2).
+  expect(insights).toContain("aria-controls");
+  expect(lanes).toContain("aria-controls");
+});

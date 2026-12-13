@@ -118,6 +118,11 @@ input, select, textarea {
 input:focus, select:focus, textarea:focus { border-color: var(--cyan); }
 /* Keep the amber focus-visible ring. A 1px cyan border and input modality heuristics alone cannot ensure clear focus (WCAG 2.4.7/1.4.11). */
 input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+/* Required is text, not colour alone (WCAG 1.4.1/3.3.2): the * rides beside the label,
+   and the visually-hidden "required" word carries it for AT. Invalid fields get a
+   structural mark (thick red edge) as well as the status line (WCAG 1.4.1). */
+.required-marker { color: var(--red); font-weight: 700; }
+[aria-invalid="true"] { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
 textarea { font-family: var(--num); font-size: var(--step--1); resize: vertical; }
 input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--route); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }
 input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
