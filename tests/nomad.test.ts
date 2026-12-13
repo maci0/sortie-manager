@@ -340,6 +340,47 @@ test("a stalled Nomad read times out off the injected timers, so one seed replay
   }
 });
 
+test("a Nomad body that stalls after headers times out on the idle deadline instead of pinning its socket", async () => {
+  // Headers arrive, then no byte ever does: a deadline cleared at headers
+  // leaves this read (and its socket) parked forever, one per poll. The
+  // injected queue advances the idle deadline; the abort must reject the read.
+  type Timer = { at: number; fn: () => void; cleared: boolean };
+  let now = 0;
+  const timers: Timer[] = [];
+  const fake = {
+    setTimeout: (fn: () => void, ms: number) => { const t: Timer = { at: now + ms, fn, cleared: false }; timers.push(t); return t as unknown as ReturnType<typeof setTimeout>; },
+    clearTimeout: (t: ReturnType<typeof setTimeout>) => { (t as unknown as Timer).cleared = true; },
+  };
+  const advance = (ms: number) => { now += ms; for (const t of [...timers].sort((a, b) => a.at - b.at)) if (!t.cleared && t.at <= now) { t.cleared = true; t.fn(); } };
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
+    const signal = defined(init?.signal);
+    // A body that never yields: pull never enqueues, so only the abort ends it.
+    // A real fetch errors the body stream on abort; mirror that with `error()`
+    // (a bare cancel would leave the pending reader read unresolved in Bun).
+    let failBody: (e: unknown) => void = () => {};
+    const body = new ReadableStream<Uint8Array>({
+      pull() { /* stall: headers sent, no chunk ever arrives */ },
+      start(c) { failBody = (e) => c.error(e); },
+    });
+    signal.addEventListener("abort", () => failBody(Error("The operation was aborted")), { once: true });
+    return new Response(body, { headers: { "content-type": "application/json" } });
+  }, { preconnect: fetch.preconnect }));
+  try {
+    let settled = false;
+    const pending = nomad(cfg, job, "status", new Set(), undefined, fake).then((r) => { settled = true; return r; }, (e) => { settled = true; throw e; });
+    // Give the fetch time to resolve headers and park on the first read.
+    await Bun.sleep(50);
+    advance(7999);
+    await Bun.sleep(20);
+    expect(settled).toBe(false);
+    advance(1);
+    await expect(pending).rejects.toThrow();
+    expect(settled).toBe(true);
+  } finally {
+    get.mockRestore();
+  }
+});
+
 test("Nomad optional status reads log their failure instead of vanishing silently", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {

@@ -310,6 +310,19 @@ test("the GPU device-loss handlers stay bound to three's prototype methods", () 
   expect(gpu).not.toContain("const threeError = r.onError;\n");
 });
 
+test("a GPU factory throw after renderer creation disposes the half-built renderer instead of leaking its context", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  // `makeRenderer` hands its disposer to the caller's `partial` slot the moment
+  // the renderer exists; both factories wrap construction in try/catch and
+  // dispose through it before rethrowing, so a post-init throw (label layer,
+  // geometry, observer) cannot strand a live context/canvas per retry — the
+  // caller never receives the view, so no later `dispose()` could ever run.
+  expect(gpu).toContain("if (partial) partial.dispose = dispose;");
+  expect(gpu.match(/partial\.dispose\?\.\(\);/g)?.length).toBe(2); // topology + scope factories
+  expect(gpu).toContain("createGpuTopologyLive");
+  expect(gpu).toContain("createGpuScopeLive");
+});
+
 test("the WebGL capability probe frees its context instead of leaking one against the quota", () => {
   const app = readFileSync("web/app.ts", "utf8");
   expect(app).toContain('getExtension("WEBGL_lose_context")');

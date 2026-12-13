@@ -210,9 +210,18 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   async function read(path: string, limit: number, method = "GET", body?: string) {
     // Fresh controller + injected-timer deadline per read (see the `nomad` doc):
     // the timer is cleared in `finally` below once this read settles, so a fast
-    // read leaves no stray abort armed on a simulated queue.
+    // read leaves no stray abort armed on a simulated queue. The deadline stays
+    // armed through the body read, not only until headers: a stalled body (peer
+    // sends headers, then nothing) otherwise pins the reader's socket forever,
+    // one per status poll, with no exit path. It is an idle deadline, re-armed
+    // on every chunk, so a slow-but-progressing large reply is not cut at 8 s
+    // total; only 8 s without a byte aborts.
     const ctl = new AbortController();
-    const deadline = timers.setTimeout(() => ctl.abort(), 8000);
+    let deadline = timers.setTimeout(() => ctl.abort(), 8000);
+    const rearm = () => {
+      timers.clearTimeout(deadline);
+      deadline = timers.setTimeout(() => ctl.abort(), 8000);
+    };
     let res: Response;
     try {
       res = await fetch(`${origin}/v1/${path}`, {
@@ -220,41 +229,42 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
           "Content-Type": "application/json", ...(cfg.token ? { "X-Nomad-Token": cfg.token } : {}),
         }, ...(body ? { body } : {}),
       });
+      if (!res.ok || !res.body) {
+        await res.body?.cancel();
+        throw Error(`Nomad ${method} ${path} failed: HTTP ${res.status}`);
+      }
+      const decoder = new TextDecoder("utf-8"); // Nomad API text is UTF-8 by contract; explicit like `spawn.ts`
+      let data = "", size = 0;
+      // Reader (not for-await) so the oversized-reply bail can cancel the unread
+      // tail: abandoning an async iterator alone leaves the stream locked and
+      // its connection pinned until the fetch timeout, one socket per reply.
+      const reader = res.body.getReader();
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          rearm();
+          if (value.length > limit - size) {
+            data += decoder.decode(value.subarray(0, limit - size), { stream: true });
+            await reader.cancel();
+            return { data: data.slice(0, data.lastIndexOf("\n") + 1), truncated: true };
+          }
+          size += value.length;
+          data += decoder.decode(value, { stream: true });
+        }
+      } catch (e) {
+        // A read error or the 8 s idle abort must not leave the body stream
+        // locked with its socket pinned until GC: cancel the unread tail, then
+        // rethrow the original cause (a cancel failure is secondary).
+        await reader.cancel().catch(() => {});
+        throw e;
+      } finally {
+        releaseReader(reader);
+      }
+      return { data: data + decoder.decode(), truncated: false };
     } finally {
       timers.clearTimeout(deadline);
     }
-    if (!res.ok || !res.body) {
-      await res.body?.cancel();
-      throw Error(`Nomad ${method} ${path} failed: HTTP ${res.status}`);
-    }
-    const decoder = new TextDecoder("utf-8"); // Nomad API text is UTF-8 by contract; explicit like `spawn.ts`
-    let data = "", size = 0;
-    // Reader (not for-await) so the oversized-reply bail can cancel the unread
-    // tail: abandoning an async iterator alone leaves the stream locked and
-    // its connection pinned until the fetch timeout, one socket per reply.
-    const reader = res.body.getReader();
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value.length > limit - size) {
-          data += decoder.decode(value.subarray(0, limit - size), { stream: true });
-          await reader.cancel();
-          return { data: data.slice(0, data.lastIndexOf("\n") + 1), truncated: true };
-        }
-        size += value.length;
-        data += decoder.decode(value, { stream: true });
-      }
-    } catch (e) {
-      // A read error or the 8 s timeout abort must not leave the body stream
-      // locked with its socket pinned until GC: cancel the unread tail, then
-      // rethrow the original cause (a cancel failure is secondary).
-      await reader.cancel().catch(() => {});
-      throw e;
-    } finally {
-      releaseReader(reader);
-    }
-    return { data: data + decoder.decode(), truncated: false };
   }
   async function call<T>(path: string, method = "GET", body?: string): Promise<T> {
     const { data, truncated } = await read(path, 2 * MAX_NOMAD_FILE_BYTES, method, body);

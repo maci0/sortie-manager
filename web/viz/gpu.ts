@@ -67,7 +67,7 @@ function pulsesPaused(host: HTMLElement): boolean {
 const flowUniform = (v: number) => uniform(v);
 type Flow = ReturnType<typeof flowUniform>;
 
-async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promise<{ r: WebGPURenderer; name: string; dispose: () => void; fireLost: () => void }> {
+async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial: { dispose: (() => void) | null } | null = null): Promise<{ r: WebGPURenderer; name: string; dispose: () => void; fireLost: () => void }> {
   // Alpha stays off: the hosts are opaque panels, and an alpha:true canvas composites premultiplied by
   // default, which would double-blend an AdditiveBlending frame whose alpha channel is never written.
   const r = new WebGPURenderer({ antialias: true, alpha: false });
@@ -122,6 +122,11 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
     disposed = true;
     r.dispose();
   };
+  // Hand the live half-built renderer to the caller the moment it exists: a
+  // throw anywhere after `r.init()` (label layer, geometry, observer) used to
+  // propagate with the renderer unreachable, leaking its WebGL/WebGPU context
+  // against the browser quota and its canvas in the host on every retry.
+  if (partial) partial.dispose = dispose;
   return { r, name, dispose, fireLost };
 }
 
@@ -151,7 +156,19 @@ function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNo
 }
 
 export async function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
-  const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost);
+  const partial: { dispose: (() => void) | null } = { dispose: null };
+  try {
+    return await createGpuTopologyLive(host, onLost, partial);
+  } catch (e) {
+    // A construction throw after the renderer exists must not strand it:
+    // the caller never receives the view, so no `dispose()` can ever run.
+    partial.dispose?.();
+    throw e;
+  }
+}
+
+async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => void) | null }): Promise<TopologyView> {
+  const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
   const labels = new CSS2DRenderer();
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", "pointer-events": "none" })) labels.domElement.style.setProperty(k, v);
   // Visual-only text layer (WCAG 1.1.1/4.1.2): the focusable host already names the
@@ -444,7 +461,19 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
 }
 
 export async function createGpuScope(host: HTMLElement, onLost: () => void): Promise<ScopeView> {
-  const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost);
+  const partial: { dispose: (() => void) | null } = { dispose: null };
+  try {
+    return await createGpuScopeLive(host, onLost, partial);
+  } catch (e) {
+    // Same strand as the topology factory: dispose the half-built renderer
+    // (and, for scope, its canvas) rather than leaking a context per retry.
+    partial.dispose?.();
+    throw e;
+  }
+}
+
+async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => void) | null }): Promise<ScopeView> {
+  const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
   r.domElement.style.position = "absolute";
   r.domElement.style.inset = "0";
   r.domElement.style.width = "100%";
