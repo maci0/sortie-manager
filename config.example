@@ -38,6 +38,9 @@ SORTIE_MANAGER_INTERVAL=2
 #SORTIE_MANAGER_OTLP_TOKEN=<43-to-128-base64url-characters>
 #SORTIE_MANAGER_HISTORY=/home/you/.local/state/sortie-manager/metrics.sqlite
 #SORTIE_MANAGER_HISTORY_WATCH=20261211-122115
+# Alert destinations when alerts fire: history, log, or both. With history on,
+# an explicitly empty value stops startup (it selects no destination); leave
+# the line commented for the `history` default.
 #SORTIE_MANAGER_ALERT_ROUTES=history
 #SORTIE_MANAGER_MAX_MACHINES=100
 #SORTIE_MANAGER_MAX_TTL_SECONDS=86400

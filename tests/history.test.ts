@@ -432,6 +432,14 @@ test("history rejects invalid filters and private file violations", () => {
     expect(load({ SORTIE_MANAGER_HISTORY_WATCH: [...sixteen, sixteen[0] as string].join(",") }).history?.watch).toEqual(sixteen);
     expect(load({ SORTIE_MANAGER_ALERT_ROUTES: "log,,history," }).history?.routes).toEqual(new Set(["history", "log"]));
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "," })).toThrow(/history and log/);
+    // An explicitly present but empty/whitespace-only routes value selects no
+    // destination either: it must refuse like `,`, not silently default to
+    // `history` through loadConfig's trim seam. Absent still defaults.
+    expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "   " })).toThrow(/history and log/);
+    expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "" })).toThrow(/history and log/);
+    expect(load({}).history?.routes).toEqual(new Set(["history"]));
+    expect(() => historyConfig(file, undefined, "")).toThrow(/history and log/);
+    expect(() => historyConfig(undefined, undefined, "")).toThrow(/SORTIE_MANAGER_HISTORY must be set/);
     expect(() => load({ SORTIE_MANAGER_HISTORY: "relative.db" })).toThrow(/absolute/);
     expect(() => load({ SORTIE_MANAGER_HISTORY_WATCH: "not-an-id" })).toThrow(/session IDs/);
     expect(() => load({ SORTIE_MANAGER_ALERT_ROUTES: "remote" })).toThrow(/history and log/);

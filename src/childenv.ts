@@ -44,6 +44,20 @@ export function foldedKey(k: string): string {
 }
 
 /**
+ * Separator-folded key for the manager namespace only: `_`/`-`/`.` runs collapse
+ * to one `_`, so `SORTIE__MANAGER_PORT`, `SORTIE-MANAGER-PORT` and
+ * `SORTIE.MANAGER.PORT` fold onto `SORTIE_MANAGER_PORT` beside the
+ * case/invisible fold above. Env names are taken literally by children and by
+ * `loadConfig`'s exact-spelling match, so a separator variant previously ran
+ * on defaults at startup AND rode into spawn children. `foldedKey` itself
+ * stays separator-exact (`PATH`, `TERM`): folding separators there would
+ * rename an operator's own `MY-VAR`.
+ */
+export function foldedManagerKey(k: string): string {
+  return foldedKey(k).replace(/[-.]+/g, "_").replace(/_+/g, "_");
+}
+
+/**
  * Inherited env for non-interactive sortie children (`sortieJSON`, `sshProbe`, the
  * collector, Paseo forwards, desktop): the operator's environment minus every
  * `SORTIE_MANAGER_*` setting (folded spellings included) and `XDG_CONFIG_HOME`. The
@@ -60,7 +74,7 @@ export function childEnv(env: Record<string, string | undefined>): Record<string
   const out: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
-    const folded = foldedKey(k);
+    const folded = foldedManagerKey(k);
     if (folded === "XDG_CONFIG_HOME" || folded.startsWith("SORTIE_MANAGER_")) continue;
     out[k] = v;
   }
@@ -89,5 +103,5 @@ export function sessionEnv(env: Record<string, string | undefined>): Record<stri
  */
 export function scrubOtlpEnv(env: Record<string, string | undefined>): void {
   // biome-ignore lint/nursery/noDynamicDelete: the folded spelling is the point; the exact name cannot be enumerated
-  for (const k of Object.keys(env)) if (foldedKey(k) === "SORTIE_MANAGER_OTLP_TOKEN") delete env[k];
+  for (const k of Object.keys(env)) if (foldedManagerKey(k) === "SORTIE_MANAGER_OTLP_TOKEN") delete env[k];
 }

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig } from "../src/config.ts";
-import { childEnv, scrubOtlpEnv, sessionEnv } from "../src/childenv.ts";
+import { childEnv, foldedKey, foldedManagerKey, scrubOtlpEnv, sessionEnv } from "../src/childenv.ts";
 import { ageOf, monoClock, pastMs, wallClock } from "../src/clock.ts";
 
 test("sessionEnv strips the manager's own settings and never carries the session token", () => {
@@ -180,6 +180,29 @@ test("loadConfig rejects relative directories and a sortie that is neither PATH 
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin\\sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "my sortie" })).toThrow("SORTIE_MANAGER_SORTIE");
   expect(loadConfig({ SORTIE_MANAGER_SORTIE: "/opt/my-sortie/bin/sortie" }).sortie).toBe("/opt/my-sortie/bin/sortie");
+});
+
+test("loadConfig rejects separator-variant known keys and strips them from children", () => {
+  // A doubled underscore, hyphen, or dot separator (`SORTIE__MANAGER_PORT`,
+  // `SORTIE-MANAGER-PORT`) folds onto the canonical key only through the
+  // manager fold: the exact spelling matches no key, so it used to leave the
+  // port at 7777 while the operator believed they set 9999 — and the same
+  // spelling rode into spawn children. foldedKey itself stays separator-exact.
+  for (const k of ["SORTIE__MANAGER_PORT", "SORTIE-MANAGER-PORT", "SORTIE.MANAGER.PORT", "SORTIE__MANAGER__PORT"]) {
+    expect(() => loadConfig({ [k]: "9999", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }), k).toThrow("is not a known configuration variable");
+    expect(foldedManagerKey(k), k).toBe("SORTIE_MANAGER_PORT");
+  }
+  for (const k of ["XDG__CONFIG__HOME", "XDG-CONFIG-HOME", "xdg.config.home"]) {
+    expect(() => loadConfig({ [k]: "/cfg", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }), k).toThrow("is not a known configuration variable");
+  }
+  expect(foldedKey("SORTIE__MANAGER_PORT")).toBe("SORTIE__MANAGER_PORT");
+  expect(foldedKey("MY-VAR")).toBe("MY-VAR");
+  expect(loadConfig({ SORTIE__MANAGER_PORT: "  ", SORTIE_MANAGER_PROFILES_DIR: "/tmp/x" }).port).toBe(7777);
+  const env = childEnv({ SORTIE__MANAGER_PORT: "9999", "SORTIE-MANAGER-HISTORY": "/tmp/h.db", "XDG--CONFIG--HOME": "/cfg", "MY-VAR": "keep", PATH: "/bin" });
+  expect(env).toEqual({ PATH: "/bin", "MY-VAR": "keep" });
+  const scrubbed: Record<string, string | undefined> = { "SORTIE--MANAGER--OTLP-TOKEN": "bearer", PATH: "/bin" };
+  scrubOtlpEnv(scrubbed);
+  expect(scrubbed).toEqual({ PATH: "/bin" });
 });
 
 test("loadConfig rejects a padded known key instead of silently ignoring it, and sessionEnv strips it", () => {

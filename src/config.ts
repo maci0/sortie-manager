@@ -1,4 +1,4 @@
-import { foldedKey } from "./childenv.ts";
+import { foldedManagerKey } from "./childenv.ts";
 import { hasInvisible } from "../invisible.ts";
 import { codepoint } from "../codepoint.ts";
 import { MAX_TTL_SECONDS, type LaunchLimits } from "../launchlimits.ts";
@@ -136,12 +136,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // `SORTİE_MANAGER_PORT=9999`, `" SORTIE_MANAGER_PORT"=9999` in a hand-written
     // .env) matches no known key at its exact spelling and would otherwise be
     // silently ignored while the server runs on defaults the operator thinks
-    // they overrode. One fold (foldedKey) covers all three — and invisible
+    // they overrode. One fold (foldedManagerKey) covers all three — and invisible
     // characters anywhere in the name (a U+200B inside the prefix, a leading
-    // BOM), which the same fold drops here and in the child-env strips. The
+    // BOM), plus separator variants (`SORTIE__MANAGER_PORT`, `SORTIE-MANAGER-PORT`),
+    // which the same fold drops here and in the child-env strips. The
     // exact known spellings are the only ones that take effect.
     if (KNOWN_KEYS.has(k) || trimmed(env[k]) === undefined) continue;
-    const folded = foldedKey(k);
+    const folded = foldedManagerKey(k);
     if (folded.startsWith("SORTIE_MANAGER_") || folded === "XDG_CONFIG_HOME" || folded === "HOME") {
       throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort(codepoint).join(", ")}; variable names are case-sensitive)`);
     }
@@ -204,7 +205,18 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   let history: HistoryConfig | undefined;
   try {
-    history = historyConfig(trimmed(env.SORTIE_MANAGER_HISTORY), trimmed(env.SORTIE_MANAGER_HISTORY_WATCH), trimmed(env.SORTIE_MANAGER_ALERT_ROUTES));
+    // ALERT_ROUTES reaches historyConfig untrimmed-value-wise: loadConfig trim
+    // already makes a whitespace-only value empty, and historyConfig names a
+    // separators-only list (`,`/` , `) as no destination. Passing the raw
+    // value when trimmed() collapses it to undefined would default a
+    // spaces-only routes value to `history` — alerts recorded at a destination
+    // the operator never selected — while `,` refused. Pass the trimmed value
+    // only when the raw value is non-empty after trim; an explicitly present
+    // but empty/whitespace routes value passes through as the trimmed-empty
+    // string historyConfig refuses, so both spellings name the variable.
+    const routesRaw = env.SORTIE_MANAGER_ALERT_ROUTES;
+    const routes = routesRaw !== undefined && trimmed(routesRaw) === undefined ? "" : trimmed(routesRaw);
+    history = historyConfig(trimmed(env.SORTIE_MANAGER_HISTORY), trimmed(env.SORTIE_MANAGER_HISTORY_WATCH), routes);
   } catch (error) {
     if (error instanceof Error) throw new ConfigError(error.message);
     throw error;

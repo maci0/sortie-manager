@@ -31,7 +31,10 @@ type AlertKind = "disk-full" | "memory-pressure" | "oom" | "disconnect";
 
 export function historyConfig(file: string | undefined, watch: string | undefined, routes: string | undefined): HistoryConfig | undefined {
   if (!file) {
-    if (watch || routes) throw new Error("SORTIE_MANAGER_HISTORY must be set to configure history collection or alert routes");
+    // An explicitly empty routes/watch value is still a configured dependent:
+    // loadConfig trims whitespace-only values to empty, and passing "" here
+    // must refuse like a named route without HISTORY, not read as unset.
+    if (watch || routes !== undefined) throw new Error("SORTIE_MANAGER_HISTORY must be set to configure history collection or alert routes");
     return undefined;
   }
   if (!isAbsolute(file) || file.includes("\0")) throw new Error("SORTIE_MANAGER_HISTORY must be an absolute database path");
@@ -71,9 +74,11 @@ export function historyConfig(file: string | undefined, watch: string | undefine
     if (route !== "history" && route !== "log") throw new Error("SORTIE_MANAGER_ALERT_ROUTES accepts history and log");
     destinations.add(route);
   }
-  // A routes value of only separators/spaces selects nothing, not the
-  // default: name it instead of silently recording alerts nowhere.
-  if (destinations.size === 0) throw new Error("SORTIE_MANAGER_ALERT_ROUTES accepts history and log");
+  // A routes value present but selecting nothing (empty, whitespace-only, or
+  // separators-only) is not the default: name it instead of silently
+  // recording alerts nowhere — or, symmetrically, at the default destination.
+  // Absent (undefined) keeps the documented `history` default.
+  if (routes !== undefined && destinations.size === 0) throw new Error("SORTIE_MANAGER_ALERT_ROUTES accepts history and log");
   return { file, watch: ids, routes: destinations };
 }
 
