@@ -292,6 +292,24 @@ test("secure managed catalog requires private local credentials and verifies mut
   }
 }, 15_000);
 
+test("Nomad reads mint a fresh timeout signal per fetch instead of sharing one deadline", async () => {
+  const signals: AbortSignal[] = [];
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
+    signals.push(defined(init?.signal));
+    return Response.json([]);
+  }, { preconnect: fetch.preconnect }));
+  try {
+    // Status runs a primary list read plus optional node/evaluation/stats reads;
+    // a single shared AbortSignal.timeout(8000) would abort reads started after
+    // 8 s from the first fetch even when each read is fast on its own.
+    await nomad(cfg, job, "status", new Set([session])).catch(() => {});
+    expect(signals.length).toBeGreaterThan(1);
+    expect(new Set(signals).size).toBe(signals.length);
+  } finally {
+    get.mockRestore();
+  }
+});
+
 test("Nomad optional status reads log their failure instead of vanishing silently", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {

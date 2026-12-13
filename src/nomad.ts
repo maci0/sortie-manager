@@ -186,7 +186,11 @@ export function nomadLog(query: URLSearchParams): Log | null {
 
 /** `ts` stamps failure log lines with the server's injected wall clock (ALS-bound per-request clock still wins inside a request via logLine); default is the real clock. */
 export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "status" | Log, sessions: ReadonlySet<string> = new Set<string>(), ts: () => number = () => Date.now()): Promise<Status | { evaluation: string | null } | { text: string; truncated: boolean } | null> {
-  const signal = AbortSignal.timeout(8000);
+  // Per-read deadline, not one signal shared by every fetch in this call: status
+  // runs its primary read and then three optionals sequentially (and a log read
+  // resolves an allocation first), so a single 8 s signal aborted later reads
+  // at 8 s from the first call even when each read is fast — slow-but-healthy
+  // tails read as a dead endpoint. Each `read` mints its own timeout signal.
   const origin = `${cfg.tls ? "https" : "http"}://127.0.0.1:${cfg.port}`;
   function clean(value: string): string {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: match control bytes explicitly at the input boundary
@@ -205,7 +209,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   }
   async function read(path: string, limit: number, method = "GET", body?: string) {
     const res = await fetch(`${origin}/v1/${path}`, {
-      ...(cfg.tls ? { tls: cfg.tls } : {}), method, signal, redirect: "error", proxy: "", headers: {
+      ...(cfg.tls ? { tls: cfg.tls } : {}), method, signal: AbortSignal.timeout(8000), redirect: "error", proxy: "", headers: {
         "Content-Type": "application/json", ...(cfg.token ? { "X-Nomad-Token": cfg.token } : {}),
       }, ...(body ? { body } : {}),
     });

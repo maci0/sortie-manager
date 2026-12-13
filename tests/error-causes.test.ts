@@ -167,3 +167,19 @@ test("pane preference storage failures warn instead of vanishing silently", () =
   expect(panes).toContain("cannot load ");
   expect(panes).toContain("cannot save ");
 });
+
+// Nomad fetches shared one AbortSignal per nomad() call, so reads started
+// after 8 s from the first fetch aborted on an already-fired signal exactly
+// like a dead endpoint; the Paseo forward-start probe folded a code-0
+// unparseable line into a bare 502 with no log line; and a components
+// update/check ran under no deadline, pinning its dedup claim, fleet slot
+// and ssh slot on a hung remote download. Each now bounds/names its failure.
+test("nomad per-read timeout, paseo tunnel probe log, and components bound name their cause", () => {
+  const nomadSrc = readFileSync("src/nomad.ts", "utf8");
+  expect(nomadSrc).not.toContain("const signal = AbortSignal.timeout(8000)");
+  expect(nomadSrc).toContain("signal: AbortSignal.timeout(8000)");
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).toContain('"paseo tunnel probe unparseable"');
+  expect(server).toContain("const COMPONENTS_TIMEOUT_MS = 10 * 60_000");
+  expect(server).toContain('"components", false, undefined, COMPONENTS_TIMEOUT_MS');
+});

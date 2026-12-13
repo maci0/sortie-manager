@@ -49,6 +49,8 @@ const COOKIE = "sortie_manager";
 const TOKEN_BYTES = 32;
 /** Upper bound on one ssh probe; the remote scripts' own curls carry shorter deadlines. */
 const SSH_PROBE_TIMEOUT_MS = 60_000;
+/** Bound on one components check/update run (two binary downloads remote-side). The 60 s probe bound would cut a slow-but-healthy download mid-rename; no bound at all pins the dedup claim (refreshed for its life), the fleet slot and an ssh slot on a hung remote curl. */
+const COMPONENTS_TIMEOUT_MS = 10 * 60_000;
 /** Kept output per probe. The scrape script caps its page at 2 MB remotely; a journal's 5,000 tail events are the largest answer. */
 const SSH_STDOUT_KEEP_BYTES = 8 * 1024 * 1024;
 const DEFAULT_COLS = 120;
@@ -373,7 +375,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let sshHead = 0;
   const sshWaitingCount = (): number => sshWaiting.length - sshHead;
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
-  async function sshProbe(id: string, script: string, kind = "probe", requireSession = false, input?: string): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
+  async function sshProbe(id: string, script: string, kind = "probe", requireSession = false, input?: string, probeTimeoutMs: number = SSH_PROBE_TIMEOUT_MS): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
     // The bound request id (log.ts): the failure line pivots on the response's `x-request-id`.
     // Null outside a request (a WebSocket-driven probe, a test), where the id is the pivot.
     const effRid = currentRequestId();
@@ -445,12 +447,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // a local install fact the page never needs; the log line above keeps it via errFields.
         return { out: "", err: "cannot run sortie", code: -1, spawn: true };
       }
-      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: SSH_PROBE_TIMEOUT_MS, maxBytes: SSH_STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) });
+      const { out, err, code, timedOut } = await collectOutput(proc, { timeoutMs: probeTimeoutMs, maxBytes: SSH_STDOUT_KEEP_BYTES, ...(cfg.timers ? { timers: cfg.timers } : {}) });
       const outcome = timedOut ? "timeout" : code === 0 ? "ok" : `exit_${code}`;
       const secs = Math.max(0, now() - started) / 1000;
       reg.sshEnd(outcome, secs, kind);
       if (timedOut || code !== 0) logLine("warn", "ssh probe failed", { ...ridField, id, kind, exitCode: code, outcome, durationMs: Math.round(secs * 1000), stderr: tailChars(lastLines(err, 1), 500) || null }, undefined, ts);
-      return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${SSH_PROBE_TIMEOUT_MS} ms`, code: -1 } : { out, err, code };
+      return timedOut ? { out, err: err || `ssh probe for ${id} timed out after ${probeTimeoutMs} ms`, code: -1 } : { out, err, code };
     } catch (e) {
       const secs = Math.max(0, now() - started) / 1000;
       reg.sshEnd("error", secs, kind);
@@ -635,7 +637,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const paseoTunnels = new PaseoTunnels(cfg.sortie, undefined, ts, timers);
   const readPaseo = async (id: string) => {
     const r = await sshProbe(id, paseoProbe(id), "paseo", true);
-    return r.code === 0 ? parsePaseoProbe(r.out) : null;
+    const info = r.code === 0 ? parsePaseoProbe(r.out) : null;
+    // The forward-start path folds every probe failure (non-zero exit, timeout,
+    // unparseable line when the daemon is up) into its bare 502; name the cause
+    // here like the GET paseo handler does, or a wedged daemon start reads
+    // identically to a refused port. `sshProbe` already logged spawn/timeout/
+    // non-zero exits; this arm reaches only a code-0 answer that did not parse.
+    if (r.code === 0 && !info) {
+      logLine("warn", "paseo tunnel probe unparseable", { ...ridField(), id, exitCode: r.code, stdoutTail: tailChars(r.out, 500) || null }, undefined, ts);
+    }
+    return info;
   };
 
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
@@ -1205,7 +1216,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const mode = ((await body(req)) as { mode?: unknown }).mode;
       if (mode !== "check" && mode !== "update") return bad('mode must be "check" or "update"');
       const run = async () => {
-        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components");
+        const { out, err, code } = await sshProbe(id, componentsScript(id, mode === "check"), "components", false, undefined, COMPONENTS_TIMEOUT_MS);
         // Bytes, not code units, and never a split character at the cut.
         const output = truncateUtf8(redact(lastLines(`${out}${err}`, COMPONENTS_LINES)), COMPONENTS_BYTES);
         return JSON.stringify({ ok: code === 0, output });

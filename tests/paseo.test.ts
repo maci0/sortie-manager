@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parsePaseoProbe, paseoProbe, PaseoTunnels } from "../src/paseo.ts";
 import { startServer } from "../src/server.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 
 const id = "20261212-140000";
 const second = "20261212-140001";
@@ -336,4 +337,41 @@ process.exit(7);
     tunnels.stopAll();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a Paseo forward start against an unparseable tunnel probe is refused and logged", async () => {
+  // The forward-start read (readPaseo) answers a code-0 unparseable line with
+  // null, which the tunnel start folds into its bare 502; the cause must be
+  // named in the log, like the GET handler's twin, or a garbled probe reads
+  // identically to a refused port.
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-badprobe-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/usr/bin/env bun
+let a = process.argv.slice(2); const viaJson = a[0] === "-o"; if (viaJson) a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id] = a;
+if (viaJson) {
+  console.log(cmd === "ls" ? ${JSON.stringify(JSON.stringify({ items: [{ id: "20261212-140003", profile: "paseo", machine: "running" }] }))} : "{}");
+} else if (cmd === "ssh") {
+  console.log("not-a-paseo-build 7680");
+} else if (cmd === "port") {
+  process.stderr.write("forward should never start\\n");
+}
+`, { mode: 0o700 });
+  const cfg = { port: 0, sortie, intervalS: 2, profilesDir: dir };
+  const server = startServer(cfg, { version: "test", launch: "run", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const auth = { cookie: "sortie_manager=test-token", origin: base, "content-type": "application/json" };
+  const local = await reservePort();
+  try {
+    const res = await fetch(`${base}/api/sessions/20261212-140003/paseo`, { method: "POST", headers: auth, body: JSON.stringify({ localPort: local }) });
+    expect(res.status).toBe(502);
+  } finally {
+    restoreStderr();
+    server.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const hits = seen.map((l) => { try { return JSON.parse(l.trim()) as Record<string, unknown>; } catch { return {}; } }).filter((o) => o.msg === "paseo tunnel probe unparseable");
+  expect(hits).toHaveLength(1);
+  expect(hits[0]).toMatchObject({ id: "20261212-140003", exitCode: 0 });
+  expect(String(hits[0]?.stdoutTail)).toContain("not-a-paseo-build");
 });
