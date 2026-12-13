@@ -1369,6 +1369,7 @@ test("changelog release dates descend with the versions (same-day releases share
 // the `git log`/`git tag` walks below silently skip in CI.
 test("CI pins its runner, bounds its job, and never persists the checkout token", () => {
   const ci = read(".github/workflows/ci.yml");
+  const make = read("Makefile");
   expect(ci).toContain("runs-on: ubuntu-24.04");
   expect(ci).not.toMatch(/runs-on:\s*ubuntu-latest\b/);
   expect(ci).toContain("runs-on: macos-26");
@@ -1406,14 +1407,28 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   // The install cache saves mid-job via `actions/cache/save`, not the
   // combined action's post-job step (`post-if: success()`): a red gate on a
   // lockfile bump would discard the freshly installed tarballs, so every
-  // retry re-downloaded them. The save runs after install regardless of
-  // gate outcome, guarded on the restore's cache-hit and keyed on its
-  // primary key; going back to the combined `actions/cache` uses-step (or
-  // dropping the save) must fail here.
+  // retry re-downloaded them. The save runs after a successful install
+  // (install-deps exit-code output), guarded on the restore's cache-hit
+  // and keyed on its primary key; going back to the combined
+  // `actions/cache` uses-step (or dropping the save) must fail here. A
+  // failed (frozen) install must not save: its blobs include any tarball
+  // a mismatch fetch touched, and saving them under the frozen key would
+  // poison later exact hits with tarballs the lock never pinned.
   expect(ci).toContain("- name: Save Bun install cache");
   expect(ci).toContain("id: bun-cache-restore");
+  expect(ci).toContain("id: install-deps");
   expect(ci).toContain("actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
+  expect(ci).toContain("steps.install-deps.outputs.exit-code == '0'");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-hit != 'true'");
+  // CI installs frozen-only: `make install`'s local unfrozen retry (pinned
+  // below) would otherwise repair a package.json/bun.lock mismatch inside
+  // the leg and discard the regenerated lock, leaving a green gate on an
+  // unreviewed tree. The step sets MAKE_INSTALL_FROZEN_ONLY and records
+  // its exit code; the Makefile guard refuses any value but "1".
+  expect(ci).toContain('MAKE_INSTALL_FROZEN_ONLY: "1"');
+  expect(ci).toContain('echo "exit-code=$' + "{_rc:-0}\" >> \"$GITHUB_OUTPUT\"");
+  expect(make).toContain('test "$$MAKE_INSTALL_FROZEN_ONLY" != "1"');
+  expect(make).toContain("MAKE_INSTALL_FROZEN_ONLY=1 to refuse it");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-primary-key");
   expect(ci).not.toContain("uses: actions/cache@");
   // The cache outcome is named in the gate-step vocabulary, key included:

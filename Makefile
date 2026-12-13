@@ -64,7 +64,7 @@ check-tools:
 help:
 	@printf '%s\n' \
 	  'Usage: make [target]   (no target runs this help; exit 0)' \
-	  'make install     bun install --frozen-lockfile only (bun pinned in .bun-version; a lock mismatch fails naming the regen)' \
+	  'make install     bun install --frozen-lockfile only (CI sets MAKE_INSTALL_FROZEN_ONLY=1 to refuse it; bun pinned in .bun-version; a lock mismatch fails naming the regen)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
 	  'make test        bun test (all tests; needs make install first; TEST_ARGS=-t <name-regex> runs matching tests only)' \
@@ -79,6 +79,12 @@ help:
 	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
 
 install: check-bun
+# Frozen-only: CI sets MAKE_INSTALL_FROZEN_ONLY=1 (see the Install dependencies
+# step) — with it set the line below fails on any mismatch, and without it a
+# frozen failure still fails (next line) instead of retrying unfrozen, which
+# would exit 0 on drifted packages, rewrite bun.lock unreviewed, and poison
+# CI's install cache saved under the committed lock's key.
+	@test "$$MAKE_INSTALL_FROZEN_ONLY" != "1" || { bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit 1; }; exit $$?; }
 	@bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit 1; }
 
 run: check-bun check-deps

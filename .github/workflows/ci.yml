@@ -155,19 +155,33 @@ jobs:
       # wall time (`gate-step: <step> <seconds>s`) so a grown step shows in the
       # log itself; `date +%s` only, no new tool.
       - name: Install dependencies
+        id: install-deps
         timeout-minutes: 5
+        # Frozen-only: a package.json/bun.lock mismatch must fail this leg,
+        # not repair itself. `make install`'s local unfrozen retry would
+        # resolve and install unpinned-in-tree versions, then discard the
+        # regenerated lockfile with the runner — a green check on a tree
+        # nobody reviewed. The exit code lands in an output so the cache
+        # save below can stay off a failed install (see there) instead of
+        # caching tarballs the frozen tree never named.
+        env:
+          MAKE_INSTALL_FROZEN_ONLY: "1"
         run: |
-          _t0=$(date +%s); make install || _rc=$?; echo "gate-step: install dependencies $(( $(date +%s) - _t0 ))s"; exit ${_rc:-0}
+          _t0=$(date +%s); make install || _rc=$?; echo "gate-step: install dependencies $(( $(date +%s) - _t0 ))s"; echo "exit-code=${_rc:-0}" >> "$GITHUB_OUTPUT"; exit ${_rc:-0}
       # Save the install cache mid-job, not in the post-job step: the
       # combined `actions/cache` post step carries `post-if: success()`, so
       # a red gate (a lockfile bump failing `make check`, a flaky suite)
       # discarded the freshly installed tarballs and every retry
-      # re-downloaded them. `actions/cache/save` with `always()` runs after
-      # install regardless of gate outcome, unless cancelled; the
-      # `cache-hit` guard avoids re-saving an exact hit, and the primary key
-      # from restore pins the entry to the key the restore computed.
+      # re-downloaded them. `actions/cache/save` runs after a successful
+      # install (`steps.install-deps.outputs.exit-code == '0'`), unless
+      # cancelled; a failed install leaves the cache blobs it fetched
+      # without a saved entry (they are re-fetched), because saving them
+      # under the frozen lockfile key would poison later exact hits with
+      # tarballs the committed lock never pinned. The `cache-hit` guard
+      # avoids re-saving an exact hit, and the primary key from restore
+      # pins the entry to the key the restore computed.
       - name: Save Bun install cache
-        if: ${{ !cancelled() && steps.bun-cache-restore.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.install-deps.outputs.exit-code == '0' && steps.bun-cache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         timeout-minutes: 5
         with:
