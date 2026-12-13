@@ -221,7 +221,7 @@ const escapeOwnLabel = (name: string, rawValue: string): string => {
   // spaced value's tail past redact's \S+ run; stripping to "[redacted]" loses nothing
   // a credential label legitimately publishes.)
   const value = isCredentialLabel(name) ? "[redacted]" : clean;
-  return escLabel(replaceLoneSurrogates(redact(value).normalize("NFC")));
+  return escapeLabel(value);
 };
 
 /** Undo exposition escaping so a value can fold to NFC as text: normalizing the escaped form would

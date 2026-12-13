@@ -247,7 +247,7 @@ function sameBoard(prev: readonly Item[], items: readonly Item[]): boolean {
     if (!inPlace) break;
   }
   if (inPlace) return true;
-  const texts = (rows: readonly Item[]) => rows.map((i) => JSON.stringify(boardKey(i))).sort();
+  const texts = (rows: readonly Item[]) => rows.map((i) => JSON.stringify(boardKey(i))).sort(codepoint);
   const a = texts(prev);
   const b = texts(items);
   return a.every((t, n) => t === b[n]);
