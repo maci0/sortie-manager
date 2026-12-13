@@ -129,12 +129,20 @@ test("errMessage/requestId/CLI ownership stays in leaves", () => {
   expect(read("src/log.ts")).not.toContain("export function requestId(");
   expect(read("src/server.ts")).toContain('from "./requestid.ts"');
   expect(read("src/cli.ts")).toContain("export function parseCliArgs(");
-  expect(read("src/cli.ts")).toContain("export function suggestedFlag(");
+  expect(read("src/argv.ts")).toContain("export function suggestedFlag(");
+  expect(read("src/cli.ts")).not.toContain("export function suggestedFlag(");
+  expect(read("scripts/sbom.ts")).toContain('from "../src/argv.ts"');
+  expect(read("scripts/sbom.ts")).not.toContain('from "../src/cli.ts"');
   expect(read("src/cli.ts")).toContain("export function readyFields(");
   expect(read("src/cli.ts")).toContain("export function installGlobalErrorCapture(");
   expect(read("src/server.ts")).not.toContain("export function parseCliArgs(");
   expect(read("src/server.ts")).not.toContain("export function suggestedFlag(");
   expect(read("src/server.ts")).toContain('from "./cli.ts"');
+  // The request store's AsyncLocalStorage stays private to requestctx.ts:
+  // server.ts snapshots through the leaf, never the raw primitive.
+  expect(read("src/requestctx.ts")).toContain("export function snapshotRequestContext(");
+  expect(read("src/server.ts")).not.toContain('from "node:async_hooks"');
+  expect(read("src/server.ts")).toContain('from "./requestctx.ts"');
 });
 
 // The timer seam is owned by `src/timers.ts`, not the spawn module: non-spawn

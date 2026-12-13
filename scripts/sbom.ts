@@ -27,7 +27,7 @@
  */
 import { closeSync, constants, fsyncSync, openSync, readFileSync, utimesSync, writeSync } from "node:fs";
 import { codepoint } from "../codepoint.ts";
-import { expandSeparator, rawArgv } from "../src/cli.ts";
+import { expandSeparator, rawArgv, suggestedFlag } from "../src/argv.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -93,19 +93,7 @@ if (sbomArgs[0]?.startsWith("-") && !(sbomArgs[0] === "-h" || sbomArgs[0] === "-
   // server parser's `suggestedFlag`.
   const eq = (sbomArgs[0].startsWith("--help=") || sbomArgs[0].startsWith("--version=")) ? sbomArgs[0].slice(0, sbomArgs[0].indexOf("=")) : null;
   const first = sbomArgs[0] ?? "";
-  const near = first.toLowerCase() === "-v" ? "-V" : ["--help", "--version"].find((k) => {
-    const a = first.toLowerCase();
-    const d = (x: string, y: string): number => {
-      let prev = Array.from({ length: y.length + 1 }, (_, i) => i);
-      for (let i = 1; i <= x.length; i++) {
-        const cur = [i];
-        for (let j = 1; j <= y.length; j++) cur.push(Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (x[i - 1] === y[j - 1] ? 0 : 1)));
-        prev = cur;
-      }
-      return prev[y.length] ?? 99;
-    };
-    return d(a, k) <= Math.max(1, Math.floor(k.length / 3));
-  });
+  const near = suggestedFlag(first, ["--help", "--version", "-h", "-V"]);
   cliWrite(2, eq ? `sbom: ${eq} takes no value\n${SBOM_HELP}` : `sbom: unknown argument: ${sbomArgs[0]}${near ? ` (did you mean ${near}?)` : ""}\n${SBOM_HELP}`);
   process.exit(2);
 }

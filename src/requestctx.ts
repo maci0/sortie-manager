@@ -62,6 +62,13 @@ export function currentLogCapture(): CaptureLog | undefined {
   return store ? store.captureLog : processCapture;
 }
 
+/** Snapshot of the current request store as a callback that re-enters it (`AsyncLocalStorage.snapshot`), for work handed to a queue from inside a request (`provisioning.submit` in `src/server.ts`): the job body then logs/counts under the asking request, not the process default. The store itself stays private to this leaf; callers name only the snapshot. */
+export function snapshotRequestContext(): <T>(fn: () => T) => T {
+  // Static `AsyncLocalStorage.snapshot()` (Bun/Node expose no instance method):
+  // it captures the current store for every ALS instance, this leaf's included.
+  return AsyncLocalStorage.snapshot();
+}
+
 export function runInRequest<T>(rid: string, reg: SortieCounter | null, fn: () => T, now?: () => number): T {
   return requestContext.run({ rid, reg, ...(now ? { now } : {}) }, fn);
 }

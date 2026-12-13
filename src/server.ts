@@ -1,11 +1,11 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
-import { CLI_HELP, expandSeparator, installGlobalErrorCapture, packageVersion, parseCliArgs, rawArgv, readyFields } from "./cli.ts";
+import { CLI_HELP, installGlobalErrorCapture, packageVersion, parseCliArgs, readyFields } from "./cli.ts";
+import { expandSeparator, rawArgv } from "./argv.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
 import { MetricHistory, parseHistoryQuery, verifyHistoryFile } from "./history.ts";
 import { readArtifacts } from "./artifacts.ts";
 import { nomad, nomadLog } from "./nomad.ts";
-import { AsyncLocalStorage } from "node:async_hooks";
 import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeSync } from "node:fs";
@@ -45,7 +45,7 @@ import { headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8, u
 import { errMessage } from "./error.ts";
 import { errFields, logLine } from "./log.ts";
 import { requestId, withRequestId } from "./requestid.ts";
-import { bindProcessContext, clearProcessContext, enterRequest, ridField } from "./requestctx.ts";
+import { bindProcessContext, clearProcessContext, enterRequest, ridField, snapshotRequestContext } from "./requestctx.ts";
 import { routeOf } from "./route.ts";
 import { Registry, type SshKind } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
@@ -1543,7 +1543,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (count === 1 && (!hashClaim || wsLaunches.peek(`launch:${hash}`, hash))) { hashClaim?.(); return bad("launch already in progress", 409); }
       let admission: Awaited<ReturnType<typeof reserveLaunch>>;
       try { admission = await reserveLaunch(count); } catch (e) { hashClaim?.(); throw e; }
-      const inRequest = AsyncLocalStorage.snapshot();
+      const inRequest = snapshotRequestContext();
       const job = provisioning.submit(hash, idempotencyKey(req.headers) ?? undefined, count, (index, signal) => inRequest(async (): Promise<SortieResult> => {
         const result = cleanLaunchResult(await launchCopy(cfg, argv, cwd, index, { signal, timeoutMs: PROVISION_RUNTIME_MS }));
         lsBust();

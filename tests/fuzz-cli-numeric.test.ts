@@ -27,7 +27,8 @@ import { ageOf, pastMs } from "../src/clock.ts";
 import { copyCount, detachedArgv } from "../src/copies.ts";
 import { LaunchError } from "../src/launcherror.ts";
 import { addReading, ratePerS, type Reading } from "../src/metrics.ts";
-import { parseCliArgs, suggestedFlag, type CliParse } from "../src/cli.ts";
+import { parseCliArgs, type CliParse } from "../src/cli.ts";
+import { suggestedFlag } from "../src/argv.ts";
 import { collectorScript } from "../src/stats.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
