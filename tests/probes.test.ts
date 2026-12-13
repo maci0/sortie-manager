@@ -325,6 +325,10 @@ test("the tailscale probe trusts a beside-daemon client only when owned by this 
   expect(section).toContain('cown" = "$me"');
   expect(section).toContain('cown" = "0"');
   expect(section).toContain("grep -Eq");
+  // Daemon pick is a POSIX awk word scan: `grep -o` is absent from stripped
+  // BusyBox grep (musl remotes), where it would silently empty the pick.
+  expect(section).not.toContain("grep -o");
+  expect(section).toContain("for(i=1;i<=NF;i++)");
   const dir = join(import.meta.dir, "..", ".scratch", "ts-probe-owner");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "ps"), "#!/bin/sh\nprintf '%s\\n' \"tailscaled --socket=/tmp/s;id\"\n", { mode: 0o755 });
