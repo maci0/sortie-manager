@@ -748,6 +748,29 @@ test("sbom falls back to epoch 0 for a SOURCE_DATE_EPOCH past the Date range ins
   }
 });
 
+test("sbom refuses a bare clone instead of emitting NOASSERTION licenses", () => {
+  // `make sbom` gates on check-deps, but the generator is itself a
+  // documented direct entry point (`bun scripts/sbom.ts`): on a bare
+  // clone it read no installed license and exited 0 with a plausible
+  // inventory stamping NOASSERTION on every locked component (50 of
+  // 54 here). It must exit 1 naming `make install` and write nothing.
+  const alt = mkdtempSync(join(tmpdir(), "sortie-manager-sbom-bare-"));
+  try {
+    cpSync(join(root, "scripts"), join(alt, "scripts"), { recursive: true });
+    cpSync(join(root, "src"), join(alt, "src"), { recursive: true });
+    for (const f of ["package.json", "bun.lock", "codepoint.ts", "defined.ts", "instant.ts", "invisible.ts", "grapheme.ts", "launchlimits.ts"]) cpSync(join(root, f), join(alt, f));
+    cpSync(join(root, "tests", "browser"), join(alt, "tests", "browser"), { recursive: true });
+    const out = join(alt, "sbom.cdx.json");
+    const res = spawnSync(process.execPath, [join(alt, "scripts", "sbom.ts"), out], { cwd: alt, encoding: "utf8", timeout: 60_000 });
+    expect(res.status, "bare-clone sbom exit").toBe(1);
+    expect(res.stderr).toContain("make install");
+    expect(existsSync(out), "bare-clone sbom writes nothing").toBe(false);
+  } finally {
+    rmSync(alt, { recursive: true, force: true });
+  }
+  expect(read("scripts/sbom.ts")).toContain("run 'make install' first");
+});
+
 test("changelog dependency claims match package.json", () => {
   const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
   const md = read("CHANGELOG.md");

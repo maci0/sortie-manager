@@ -36,7 +36,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // (`src/nomad.ts`, `src/server.ts` version reads): `readFileSync(..., "utf8")` kept a
 // BOM as U+FEFF so `JSON.parse` died on an editor-saved package.json, and silently
 // replaced invalid bytes in the lockfile instead of refusing it. The per-package
-// license read below still falls back to NOASSERTION on a throw.
+// license read below refuses an unreadable installed package (naming
+// `make install`) instead of falling back to NOASSERTION on a throw.
 const read = (...parts: string[]) => new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(root, ...parts)));
 
 // Same CLI map as the server and the sortie stand-ins: help/version to
@@ -139,13 +140,24 @@ function licenseFor(name: string): string {
       : aliased.includes(name)
         ? "@types/stats.js"
         : name;
+  let j: { license?: unknown };
   try {
-    const j = JSON.parse(read("node_modules", base, "package.json")) as { license?: unknown };
-    if (typeof j.license === "string" && j.license) return j.license;
+    j = JSON.parse(read("node_modules", base, "package.json")) as { license?: unknown };
   } catch {
-    // No install yet: NOASSERTION beats inventing a license id.
+    // A direct `bun scripts/sbom.ts` on a bare clone (no `make install`)
+    // must not exit 0 with a plausible inventory stamping NOASSERTION on
+    // every locked component: `make sbom` gates this with check-deps, but
+    // the generator is the documented direct entry point too, so it names
+    // the missing install itself instead of shipping a wrong artifact.
+    cliWrite(2, `sbom: cannot read node_modules/${base}/package.json; run 'make install' first\n`);
+    process.exit(1);
   }
-  return "NOASSERTION";
+  if (typeof j.license === "string" && j.license) return j.license;
+  // An installed package with no license field is also an unreadable
+  // inventory input (a pruned or partial install): refusing beats
+  // inventing NOASSERTION for a package the lockfile names.
+  cliWrite(2, `sbom: node_modules/${base}/package.json carries no license; refusing to emit a partial-read inventory (re-run 'make install' from a clean tree)\n`);
+  process.exit(1);
 }
 
 const purl = (name: string, version: string) => `pkg:npm/${name.replace("@", "%40")}@${version}`;
