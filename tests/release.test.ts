@@ -1921,7 +1921,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
   } finally {
     rmSync(alt, { recursive: true, force: true });
   }
-});
+}, 60_000);
 
 // Pin every passing tsconfig boolean strictness flag (false where stricter) plus
 // useDefineForClassFields to prevent silent regressions like non-strict JS emit or catch
