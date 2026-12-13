@@ -149,7 +149,7 @@ moving to a current release. There is no backport promise.
   net/disk/filesystem counters, TCP retransmits), torn netdev lines, torn
   pid rows (a process-walk line cut mid-fields is dropped, never shown with
   its own numbers as its `comm`) and pids outside 2..`PID_MAX` (4194304,
-  `src/pid.ts`, the kill endpoint's shared bound), normalizes remote epoch readings by unit window (journal `now` in s/ms/µs/ns and fleet-page stamps in s/µs, each window ending at 2100, nanoseconds past the safe-integer guard dropped, so a `%s%6N` remote cannot age every stamp out or pin it fresh, `src/gauntlet.ts` `epochSeconds`, `src/metrics.ts` `promTs`), and psi `avg10` over 100, negative, or not a whole strict decimal (`1e308`, `0x32`, `50abc` — captured whole and held to the `numField` rule, so a partial prefix cannot fabricate a stall share, `src/stats.ts` `psiAvg10`) as missing, and counters that
+  `src/pid.ts`, the kill endpoint's shared bound), normalizes remote epoch readings by unit window (journal `now` in s/ms/µs/ns and fleet-page stamps in s/µs, windows ending at 2100, nanoseconds past the safe-integer guard dropped, and the ambiguous fleet-page window — seconds past 2100 vs milliseconds before 2001-09-09, `TS_MS_MIN` — dropped instead of rendering as a 1970 instant, so a `%s%6N` remote cannot age every stamp out or pin it fresh, `src/gauntlet.ts` `epochSeconds`, `src/metrics.ts` `promTs`), and psi `avg10` over 100, negative, or not a whole strict decimal (`1e308`, `0x32`, `50abc` — captured whole and held to the `numField` rule, so a partial prefix cannot fabricate a stall share, `src/stats.ts` `psiAvg10`) as missing, and counters that
   overflow on sum or scaling and over-range meminfo/TCP counts likewise read
   as missing with percentages saturating (`src/stats.ts`; the browser
   `/ws/stats` consumer `sampleMachine` likewise requires both VRAM
@@ -203,7 +203,10 @@ moving to a current release. There is no backport promise.
   plus `XDG_CONFIG_HOME`, terminals additionally pin `TERM`.
   The OTLP ingest bearer therefore never reaches a `sortie`/`ssh` child
   from the parent env, and the per-start session token is never stamped
-  into any child env. The folded `scrubOtlpEnv` process-env scrub in
+  into any child env (the parent-env strip memoizes by env-object
+  reference, busted on a key-count change — a value mutated in place on
+  a memoized env would ride stale until a key is added or removed, so
+  no caller mutates one, `childEnvMemo` in `src/childenv.ts`). The folded `scrubOtlpEnv` process-env scrub in
   `startServer`/`main` (`src/childenv.ts`, `src/server.ts`) is defence in
   depth only, never the mechanism. A var
   set after a spawn starts is not retroactively stripped from that live
