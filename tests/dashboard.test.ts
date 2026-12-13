@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { sessionAges } from "../web/insights.ts";
 import { compareReading, profileFocus, renderTotals } from "../web/profile-views.ts";
-import { meanStep } from "../web/bytes.ts";
+import { meanStep } from "../web/mean.ts";
 import { breakdown, head, compareCreated } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
 

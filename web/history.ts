@@ -1,5 +1,5 @@
 import { defined } from "../defined.ts";
-import { meanStep } from "./bytes.ts";
+import { meanStep } from "./mean.ts";
 import { dateOf } from "./time.ts";
 import { showDialogRestoringFocus } from "./dom.ts";
 import { COLORS, canvasScale, watchScale } from "./viz/model.ts";

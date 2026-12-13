@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { endStdin, everyMs, GROUP_SPAWN, collectOutput, drainStderr, killGroup, type CollectTimers } from "../src/spawn.ts";
+import { endStdin, GROUP_SPAWN, collectOutput, drainStderr, killGroup } from "../src/spawn.ts";
+import { everyMs, type CollectTimers } from "../src/timers.ts";
 import { bounded } from "../src/concurrency.ts";
 
 const sh = (script: string) =>

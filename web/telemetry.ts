@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { troubles, type Health } from "./alerts.ts";
 import { autoscale, COLORS, HISTORY, type Chart, type Series } from "./viz/model.ts";
-import { meanStep } from "./bytes.ts";
+import { meanStep } from "./mean.ts";
 
 const NET_FLOOR_BPS = 64 * 1024;
 const DISK_FLOOR_BPS = 1024 * 1024;

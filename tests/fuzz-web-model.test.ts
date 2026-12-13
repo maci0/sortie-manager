@@ -3,7 +3,7 @@
  * target: the stats-frame measures (`resourceSample`/`sortResources`/
  * `formatRate`, `web/resources.ts` — fed by every `/ws/stats` frame), the
  * byte/count formatters and running mean (`formatBytes`/`formatCount`/
- * `meanStep`, `web/bytes.ts` — fed by remote counters), the HTTP `Date`
+ * `meanStep`, `web/mean.ts` — fed by remote counters), the HTTP `Date`
  * header parser (`parseHttpDateMs`/`dateOf`, `web/time.ts` — fed by every
  * reply header), and the selected-machine telemetry history
  * (`TelemetryHistory`/`gpuReadout`, `web/telemetry.ts` — fed by every
@@ -18,7 +18,8 @@
  * the recorded points. Set FUZZ_SEED / FUZZ_ITERS to replay.
  */
 import { expect, test } from "bun:test";
-import { formatBytes, formatCount, meanStep } from "../web/bytes.ts";
+import { formatBytes, formatCount } from "../web/bytes.ts";
+import { meanStep } from "../web/mean.ts";
 import { formatRate, resourceSample, sortResources, type Measure } from "../web/resources.ts";
 import { TelemetryHistory, gpuReadout, type TelemetrySample } from "../web/telemetry.ts";
 import { dateOf, parseHttpDateMs } from "../web/time.ts";

@@ -1,4 +1,4 @@
-import type { CollectTimers } from "../../src/spawn.ts";
+import type { CollectTimers } from "../../src/timers.ts";
 
 /**
  * Simulated timer queue for the `CollectTimers` seam: `advance(ms)` moves

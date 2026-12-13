@@ -5,7 +5,8 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, stat
 import { isAbsolute, join } from "node:path";
 import { createSecureContext } from "node:tls";
 import { bounded } from "./concurrency.ts";
-import { REAL_TIMERS, releaseReader, type CollectTimers } from "./spawn.ts";
+import { releaseReader } from "./spawn.ts";
+import { REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { redact } from "./redact.ts";
 import { SESSION_ID } from "./session.ts";
 import { hasLoneSurrogate, truncateUtf8 } from "./text.ts";

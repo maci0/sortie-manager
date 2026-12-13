@@ -5,27 +5,14 @@
  * One promotion rule owns both: a value that rounds to the top of its unit
  * (1024 bytes, 1000 count) is promoted to `1.0` of the next unit, never
  * printed at the top number (the last unit excepted: EiB/T).
+ *
+ * The running mean (`meanStep`) is a statistic, not a format: it lives in
+ * `web/mean.ts`, so formatting consumers never import it through here.
  */
 
 // Ceiling: the last byte unit (EiB) has no promotion target, so a value rounding to
 // 1024 EiB (~2^70 bytes, past any real counter) prints in full; add ZiB/YiB to extend.
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
-
-/**
- * One running-mean step (`count` already includes this reading) for every web
- * average: divide before subtracting, so two finite 1e308 readings average to
- * 1e308 instead of summing to Infinity, and opposite-signed extremes average
- * to 0 instead of poisoning through an infinite difference. The plain form
- * still overflows when `mean` itself sits near the double limit (`MAX +
- * MAX/2`, or a rounding tip past it against an opposite extreme), so an
- * infinite step falls back to subtracting first (`mean` shrinks toward zero
- * before the reading's share is added), which stays finite for every pair of
- * finite extremes.
- */
-export function meanStep(mean: number, count: number, value: number): number {
-  const next = mean + value / count - mean / count;
-  return Number.isFinite(next) ? next : mean - mean / count + value / count;
-}
 
 /**
  * Format `value` bytes with `suffix` appended after the unit. `startUnit`

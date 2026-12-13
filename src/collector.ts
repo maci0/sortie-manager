@@ -10,7 +10,8 @@ import { childEnv } from "./childenv.ts";
 import { splitFrames } from "./frames.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
-import { drainStderr, GROUP_SPAWN, killGroup, MAX_TIMER_MS, REAL_TIMERS, STDERR_KEEP, type CollectTimers } from "./spawn.ts";
+import { drainStderr, GROUP_SPAWN, killGroup, STDERR_KEEP } from "./spawn.ts";
+import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample, type StatsMode } from "./stats.ts";
 import { requireSessionId } from "./session.ts";
 import { lastLines, tailChars } from "./text.ts";
@@ -18,7 +19,7 @@ import { lastLines, tailChars } from "./text.ts";
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. `collector` pins the subscribed collector at open so `close` detaches from it (never a successor installed by a release) even after it leaves the server's map. */
 export type StatsData = { kind: "stats"; id: string; mode: StatsMode; collector?: Collector };
 
-/** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock, timer queue (`CollectTimers`, `src/spawn.ts`) — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
+/** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock, timer queue (`CollectTimers`, `src/timers.ts`) — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
 type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
 
 const STATS_RETRY_MS = 5_000;

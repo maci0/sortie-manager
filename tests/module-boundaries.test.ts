@@ -67,7 +67,7 @@ test("termargv and stopSampling ownership stay direct", () => {
   expect(read("web/app.ts")).toContain("import(\"./profile-views.ts\")");
 });
 
-// `releaseReader` is owned by `src/spawn.ts` and `meanStep` by `web/bytes.ts`;
+// `releaseReader` is owned by `src/spawn.ts` and `meanStep` by `web/mean.ts`;
 // neither is re-exported through a neighbour (`httpbody.ts`/`profile-views.ts`).
 // `LaunchError` is owned by the `src/launcherror.ts` leaf, so the HTTP boundary
 // (`httpbody.ts`) throws it without importing the launch-form builder.
@@ -80,7 +80,9 @@ test("releaseReader/meanStep facades and LaunchError ownership stay direct", () 
   expect(read2("src/server.ts")).toContain("releaseReader } from \"./spawn.ts\"");
   expect(read2("src/launch.ts")).not.toContain("export class LaunchError");
   expect(read2("web/profile-views.ts")).not.toContain("export { meanStep");
-  expect(read2("tests/dashboard.test.ts")).toContain("from \"../web/bytes.ts\"");
+  expect(read2("tests/dashboard.test.ts")).toContain("from \"../web/mean.ts\"");
+  expect(read2("web/bytes.ts")).not.toContain("export function meanStep(");
+  expect(read2("web/mean.ts")).toContain("export function meanStep(");
 });
 
 // Canvas scale is owned by the renderer-shared model, not a renderer:
@@ -133,4 +135,25 @@ test("errMessage/requestId/CLI ownership stays in leaves", () => {
   expect(read("src/server.ts")).not.toContain("export function parseCliArgs(");
   expect(read("src/server.ts")).not.toContain("export function suggestedFlag(");
   expect(read("src/server.ts")).toContain('from "./cli.ts"');
+});
+
+// The timer seam is owned by `src/timers.ts`, not the spawn module: non-spawn
+// consumers (`config.ts`, `desktopws.ts`, `provisioning.ts`, the test fake)
+// name `CollectTimers`/`REAL_TIMERS` there without importing `spawn.ts`
+// (and its Bun `Subprocess` type) for a deadline shape.
+test("timer seam ownership stays in timers.ts", () => {
+  const root = join(import.meta.dir, "..");
+  const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+  expect(read("src/timers.ts")).toContain("export interface CollectTimers");
+  expect(read("src/timers.ts")).toContain("export const REAL_TIMERS");
+  expect(read("src/timers.ts")).toContain("export const MAX_TIMER_MS");
+  expect(read("src/timers.ts")).toContain("export function everyMs(");
+  expect(read("src/spawn.ts")).not.toContain("export interface CollectTimers");
+  expect(read("src/spawn.ts")).not.toContain("export const REAL_TIMERS");
+  expect(read("src/spawn.ts")).not.toContain("export function everyMs(");
+  expect(read("src/config.ts")).toContain('from "./timers.ts"');
+  expect(read("src/config.ts")).not.toContain('from "./spawn.ts"');
+  expect(read("src/desktopws.ts")).toContain('from "./timers.ts"');
+  expect(read("src/provisioning.ts")).toContain('from "./timers.ts"');
+  expect(read("tests/fixtures/fake-timers.ts")).toContain('from "../../src/timers.ts"');
 });

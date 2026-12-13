@@ -9,7 +9,7 @@
  */
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
-import { REAL_TIMERS, type CollectTimers } from "./spawn.ts";
+import { REAL_TIMERS, type CollectTimers } from "./timers.ts";
 
 /** Parked-waiter queue holder on the desktop socket's data (`DesktopData.resumeDesktop` in `server.ts`). */
 interface DesktopWsData {

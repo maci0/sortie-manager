@@ -6,7 +6,7 @@ import { historyConfig, type HistoryConfig } from "./history.ts";
 import { errnoCode } from "./errno.ts";
 import { errMessage } from "./error.ts";
 import { readNomad, type Nomad } from "./nomad.ts";
-import type { CollectTimers } from "./spawn.ts";
+import type { CollectTimers } from "./timers.ts";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";

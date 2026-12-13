@@ -6,7 +6,7 @@ import { disclosure as dashCard } from "./disclosure.ts";
 import { el, svg } from "./dom.ts";
 import { formatRate, sampleMachine, type Snapshot } from "./resources.ts";
 import { lampOf } from "./viz/model.ts";
-import { meanStep } from "./bytes.ts";
+import { meanStep } from "./mean.ts";
 import { dateOf } from "./time.ts";
 
 const metrics = {

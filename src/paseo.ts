@@ -4,7 +4,8 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./childenv.ts";
-import { GROUP_SPAWN, killGroup, MAX_TIMER_MS, REAL_TIMERS, releaseReader, type CollectTimers } from "./spawn.ts";
+import { GROUP_SPAWN, killGroup, releaseReader } from "./spawn.ts";
+import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { headChars } from "./text.ts";
 
 /**

@@ -1,6 +1,7 @@
 import { monoClock, wallClock } from "./clock.ts";
 import { childEnv } from "./childenv.ts";
-import { GROUP_SPAWN, collectOutput, killGroup, type CollectTimers } from "./spawn.ts";
+import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
+import type { CollectTimers } from "./timers.ts";
 import { logLine } from "./log.ts";
 import type { LogField } from "./logtypes.ts";
 import { currentRegistry, ridField } from "./requestctx.ts";

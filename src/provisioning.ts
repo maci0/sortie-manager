@@ -6,7 +6,7 @@ import { errMessage } from "./error.ts";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { redact } from "./redact.ts";
-import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./spawn.ts";
+import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { tailChars } from "./text.ts";
 
 export const PROVISION_RUNTIME_MS: number = 10 * 60_000;
