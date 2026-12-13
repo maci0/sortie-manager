@@ -721,7 +721,6 @@ test("empty preset export and bare sign-in link name the next step, clipped labe
   expect(alerts).toContain("head.title = newest");
 });
 
-
 test("dashboard empty state and busy guards name the wait instead of dead-ending", () => {
   const empty = app.slice(app.indexOf("function emptyDashboard"), app.indexOf("async function paintDashboard"));
   expect(empty).toContain('"Clear filters"');
@@ -730,4 +729,36 @@ test("dashboard empty state and busy guards name the wait instead of dead-ending
   expect(app).not.toContain("Clear the fleet search (/) and the state chips to see the full fleet.");
   expect(app).toContain('A launch is already running');
   expect(app).toContain('a bulk action is already running; wait for it to finish');
+});
+
+test("second Save as preset folds the name row, preset cancel returns focus, double Launch names the wait", () => {
+  // Moments: pressing Save as preset again in the Launch dialog (name row open)
+  // re-showed the row, overwrote the typed name with the select value and kept
+  // focus in the field, reading as a no-op instead of a fold; pressing the row's
+  // Cancel hid the focused control and cleared the last outcome, stranding focus
+  // and naming nothing (every sibling cancel names what did not happen and the
+  // way back); pressing Launch again while a launch ran returned silently from
+  // the guard, while the bulk sibling names its wait in bulk-status.
+  const toggle = app.slice(app.indexOf('  $("preset-save").addEventListener'), app.indexOf('  $("preset-name-save")'));
+  expect(toggle).toContain("if (!row.hidden) {");
+  expect(toggle).toContain("row.hidden = true;");
+  expect(toggle).toContain('"Preset save cancelled — nothing saved. Press Save as preset to save again."');
+  const cancel = app.slice(app.indexOf('document.getElementById("preset-name-cancel")'), app.indexOf('  for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#profiles-form'));
+  expect(cancel).toContain('"Preset save cancelled — nothing saved. Press Save as preset to save again."');
+  expect(cancel).toContain('$<HTMLButtonElement>("preset-save").focus()');
+  const launch = app.slice(app.indexOf("async function launch("), app.indexOf("async function launchOnce"));
+  expect(launch).toContain('setStatus("launch-status", "A launch is already running — wait for it to finish, then press Launch again.", "bad")');
+});
+
+test("shift-click range ticking is named in the hint and Escape filter-clear names itself", () => {
+  // Moments: ticking a range of machines meant ticking each box (or Select-all),
+  // because the shift-click range in the tick handler had no visible affordance
+  // anywhere (no hint, no title: a gesture-only path); pressing Escape in the
+  // fleet filter cleared the query the hint promises it clears, but nothing said
+  // the list now showed everything, so the restored rows read as the filter
+  // silently failing.
+  expect(html).toContain("Shift-click a tick box to tick the rows between it and the last ticked row.");
+  const esc = app.slice(app.indexOf("const hadQuery"), app.indexOf("showing all machines."));
+  expect(esc).toContain("const hadQuery = Boolean(fleetQuery);");
+  expect(app).toContain('if (hadQuery) $("fleet-live").textContent = "Filter cleared — showing all machines.";');
 });

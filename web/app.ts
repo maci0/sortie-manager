@@ -2862,8 +2862,13 @@ async function boot() {
       e.preventDefault();
       filter.select();
     } else if (e.key === "Escape" && t === filter) {
+      const hadQuery = Boolean(fleetQuery);
       filter.value = fleetQuery = "";
       renderFleet();
+      // The hint promises Escape clears (index.html fleet-filter-hint): name the clear
+      // when it removed a query, so a cleared filter reads as an action, not a vanished
+      // list with no reason in its live line (fleet-live already speaks for renderFleet).
+      if (hadQuery) $("fleet-live").textContent = "Filter cleared — showing all machines.";
     } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (t === filter || t.classList.contains("pick"))) {
       const picks = [...$("fleet").querySelectorAll<HTMLButtonElement>(".pick")];
       const at = picks.indexOf(t as HTMLButtonElement);
@@ -2902,14 +2907,25 @@ async function boot() {
     const el = document.querySelector<HTMLElement>(`#launch-form [name="${k}"]`);
     el?.addEventListener("input", syncLaunchStale);
   }
+  // Toggle like the dashboard overflow/wall siblings: pressing Save as preset with the
+  // name row already open folded it instead of silently discarding the typed name and
+  // kidnapping focus back to the (now stale) preset select value. Cancel names the
+  // fold and returns focus to that opener (disclosure.ts restore pattern), instead of
+  // stranding focus on a control the hide just removed from the tab order.
   $("preset-save").addEventListener("click", () => {
-    $("preset-name-row").hidden = false;
+    const row = $("preset-name-row");
+    if (!row.hidden) {
+      row.hidden = true;
+      setStatus("launch-status", "Preset save cancelled — nothing saved. Press Save as preset to save again.");
+      return;
+    }
+    row.hidden = false;
     const input = $<HTMLInputElement>("preset-name");
     input.value = $<HTMLSelectElement>("launch-preset").value;
     input.focus();
   });
   $("preset-name-save").addEventListener("click", savePresetAs);
-  document.getElementById("preset-name-cancel")?.addEventListener("click", () => { $("preset-name-row").hidden = true; setStatus("launch-status", ""); });
+  document.getElementById("preset-name-cancel")?.addEventListener("click", () => { $("preset-name-row").hidden = true; setStatus("launch-status", "Preset save cancelled — nothing saved. Press Save as preset to save again."); $<HTMLButtonElement>("preset-save").focus(); });
   for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#profiles-form input, #profiles-form textarea")) {
     el.addEventListener("input", syncProfileUnsaved);
     el.addEventListener("change", syncProfileUnsaved);
