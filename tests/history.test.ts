@@ -417,6 +417,36 @@ test("history alerts are not re-notified when a sample replays after a restart",
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a failed history write neither notifies nor suppresses the alert on redelivery", () => {
+  // Ledger-first ordering: a write failure (here a closed DB standing in for
+  // SQLITE_FULL) must leave no notification and no advanced dedup guard, so
+  // the redelivered frame after restart notifies exactly once. Emitting
+  // before the insert duplicated the notification; advancing the guard
+  // before the insert would lose it.
+  const dir = mkdtempSync(join(tmpdir(), "manager-alerts-writefail-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
+  const m = metrics();
+  const logged: string[] = [];
+  let store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
+  try {
+    store.close();
+    expect(() => store.sample(a, t, m)).toThrow();
+    expect(() => store.disconnect(a, t + 1000)).toThrow();
+    expect(logged).toEqual([]);
+    store = new MetricHistory(cfg, (_id, kind, detail) => logged.push(`${kind}:${detail}`));
+    store.sample(a, t, m);
+    store.disconnect(a, t + 1000);
+    expect(logged).toEqual(["disk-full:/ is 91% full", "disconnect:Telemetry disconnected"]);
+    expect(store.read(query({ alerts: "1" }), t + 2000).events.map((e) => e.kind)).toEqual(["disconnect", "disk-full"]);
+    // Redelivery stays silent while the committed ledger guards the incident:
+    // the sample replay derives no new alert, and the disconnect replay finds
+    // `down` already set. (A sample after the disconnect would legitimately
+    // clear `down` — a flap, not a duplicate.)
+    store.disconnect(a, t + 1000);
+    expect(logged).toHaveLength(2);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("an OOM baseline replayed after restart seeds from the newest alert, not scan order", () => {
   // The priming query returns the newest row per (session, kind, detail); the
   // OOM baseline is last-write-wins over those rows, so without ORDER BY seq

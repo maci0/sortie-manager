@@ -429,21 +429,30 @@ export class MetricHistory {
     return state;
   }
 
-  private alert(session: string, at: number, kind: AlertKind, detail: string): void {
-    if (this.routes.has("log")) this.emit(session, kind, detail);
-    if (this.routes.has("history")) this.insertAlert.run(at, session, kind, detail);
-  }
-
   disconnect(session: string, now: number): void {
     const state = this.incident(session, now);
     if (state.down) return;
+    // Ledger first, notification second: the history row is the dedup proof a
+    // restart seeds `down` from, so the log emit runs only once that row is
+    // durable. Emitting first (the old order) notified, then failed the insert,
+    // and a redelivery after restart — no row to seed from — notified again.
+    // A failed insert leaves `down` false, so the redelivered disconnect
+    // retries the pair exactly once.
+    if (this.routes.has("history")) this.insertAlert.run(now, session, "disconnect", "Telemetry disconnected");
     state.down = true;
-    this.alert(session, now, "disconnect", "Telemetry disconnected");
+    if (this.routes.has("log")) this.emit(session, "disconnect", "Telemetry disconnected");
     this.prune(now);
   }
 
   sample(session: string, now: number, m: Metrics): void {
     const state = this.incident(session, now);
+    // Snapshot the dedup guard before this sample mutates it: alerts are queued
+    // below and emitted only after the transaction commits (ledger-first, like
+    // `disconnect`), so a failed write must restore the guard — otherwise the
+    // advanced guard suppresses the alert on redelivery (lost notification),
+    // while emitting before the write (the old order) duplicated it.
+    const prior = { uptime: state.uptime, oom: state.oom, active: new Set(state.active), down: state.down };
+    const pending: { kind: AlertKind; detail: string }[] = [];
     const active = new Set<string>();
     // A malformed uptime (negative or non-finite) is missing
     // telemetry like every stored column (`finiteOrNull`/`percent` below): it must not
@@ -461,7 +470,7 @@ export class MetricHistory {
       if (fill === null || fill < 90) continue;
       const key = `disk:${label(disk.mount)}`;
       active.add(key);
-      if (!state.active.has(key)) this.alert(session, now, "disk-full", `${key.slice(5)} is ${Math.floor(fill)}% full`);
+      if (!state.active.has(key)) pending.push({ kind: "disk-full", detail: `${key.slice(5)} is ${Math.floor(fill)}% full` });
     }
     // A missing PSI read (null, or a malformed non-finite/negative/out-of-range reading
     // `parseSample` would never emit but a crafted `Metrics` can) is unknown, not
@@ -473,14 +482,14 @@ export class MetricHistory {
     if (m.psi.memory !== null && m.psi.memory !== undefined && Number.isFinite(m.psi.memory) && m.psi.memory >= 0 && m.psi.memory <= 100) {
       if (m.psi.memory >= 10) {
         active.add("memory");
-        if (!state.active.has("memory")) this.alert(session, now, "memory-pressure", "Memory pressure reached 10%");
+        if (!state.active.has("memory")) pending.push({ kind: "memory-pressure", detail: "Memory pressure reached 10%" });
       }
     } else if (state.active.has("memory")) active.add("memory");
     // A kill count is a whole non-negative number (the `parseSample` rule): a fractional,
     // negative or non-finite reading is missing, never an increase to alert on nor a
     // baseline to compare the next whole count against.
     if (m.oomKills !== null && Number.isSafeInteger(m.oomKills) && m.oomKills >= 0) {
-      if (state.oom !== null && m.oomKills > state.oom) this.alert(session, now, "oom", `Kernel OOM kills increased to ${m.oomKills}`);
+      if (state.oom !== null && m.oomKills > state.oom) pending.push({ kind: "oom", detail: `Kernel OOM kills increased to ${m.oomKills}` });
       state.oom = m.oomKills;
     }
     state.active = active;
@@ -490,7 +499,13 @@ export class MetricHistory {
     // A step back therefore reuses an earlier bucket; the ON CONFLICT guard below keeps a
     // valued row from being overwritten by the stepped-back sample.
     const at = Math.floor(now / SAMPLE_MS) * SAMPLE_MS;
+    try {
     this.db.transaction(() => {
+      // Alerts join the host transaction: either the ledger rows and the sample
+      // land together, or neither does — the emit below then runs only for a
+      // committed incident, and a failed write restores the guard snapshot so
+      // the redelivered frame re-derives the same pending alerts once.
+      if (this.routes.has("history")) for (const p of pending) this.insertAlert.run(now, session, p.kind, p.detail);
       const saved = this.insertHost.run(
         session, at, finiteOrNull(m.cpuPct), percent(m.memUsedKiB, m.memTotalKiB), finiteOrNull(m.diskReadBps), finiteOrNull(m.diskWriteBps),
         finiteOrNull(m.netRxBps), finiteOrNull(m.netTxBps), finiteOrNull(m.gpuPct), percent(m.gpuMemoryUsedMiB, m.gpuMemoryTotalMiB), finiteOrNull(m.gpuTemperatureC),
@@ -521,6 +536,14 @@ export class MetricHistory {
       }
       for (const [name, held] of workload) this.insertWorkload.run(session, at, name, held.cpu, held.mem);
     })();
+    } catch (e) {
+      state.uptime = prior.uptime;
+      state.oom = prior.oom;
+      state.active = prior.active;
+      state.down = prior.down;
+      throw e;
+    }
+    if (this.routes.has("log")) for (const p of pending) this.emit(session, p.kind, p.detail);
     this.prune(now);
   }
 
