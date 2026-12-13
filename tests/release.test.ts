@@ -186,6 +186,37 @@ test("staged deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking
   expect(sbomScript).toContain("rm -f sbom.cdx.json");
 });
 
+// Sixth staged break set (same promise): the read/write Origin gate and
+// 7-day session bound (c651eeb), separator-variant config refusal
+// (94cfd98), OTLP bearer throttle with redacted 400s and a
+// case-insensitive fetch stamp (10bf70c), and the zero-byte
+// --backup-history refusal (f1ee41f) each sat in prose while the header
+// promises every break is labelled Breaking with before/after; 10bf70c
+// had no changelog entry at all. Pin the labels, before/after and code
+// sides so none can drift back to prose.
+test("staged Origin-gate, config-separator, OTLP-throttle and backup breaks are labelled Breaking", () => {
+  const md = read("CHANGELOG.md");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  expect(unreleased).toContain("**Breaking: cookie routes now refuse a present foreign `Origin`");
+  expect(unreleased).toContain("the session cookie expires server-side after 7");
+  expect(unreleased).toContain("`GET /metrics` needs");
+  expect(unreleased).toContain("**Breaking: separator-variant `SORTIE_MANAGER_*` keys");
+  expect(unreleased).toContain("**Breaking: the OTLP ingest bearer throttles like sign-in");
+  expect(unreleased).toContain("**Breaking: `--backup-history` refuses a zero-byte history source");
+  // Code side: the gate, the fold, the throttle and the backup guard are
+  // what the prose claims, or the prose lies.
+  const server = read("src/server.ts");
+  expect(server).toContain("SESSION_MAX_MS");
+  expect(server).toContain("crossSiteFetch");
+  expect(server).toContain("OTLP_MAX_FAILURES");
+  expect(server).toContain("history backup source is empty");
+  expect(read("src/childenv.ts")).toContain("foldedManagerKey");
+  expect(read("src/config.ts")).toContain("foldedManagerKey");
+  // Security docs carry the throttle and the redacted 400s.
+  expect(read("SECURITY.md")).toContain("OTLP_MAX_FAILURES");
+  expect(read("docs/THREAT_MODEL.md")).toContain("10bf70c");
+});
+
 // [Unreleased] is grouped by impact (Keep a Changelog): everything staged
 // must sit under one breaking group — a primary `### Breaking changes` and,
 // because the long Fixed block already sits between the two staged groups,

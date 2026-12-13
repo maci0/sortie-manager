@@ -43,7 +43,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Nomad reads keep their 8 s deadline armed through the body as an idle deadline (re-armed per chunk), so a peer that sends headers then stalls no longer pins the reader's socket forever, one per status poll; and a GPU view factory that throws after its renderer exists now disposes the half-built renderer (and its canvas) before rethrowing instead of stranding a WebGL/WebGPU context per mount retry. Pinned in `tests/nomad.test.ts` and `tests/viz.test.ts`.
 - [Internal] Browser-harness Chromium install command now pins `--python 3.12.3` (matching `make test-browser` and the `uv run` resolve): the copy-paste recovery command in `tests/browser/run.py` and `docs/browser-e2e.md` named the system-interpreter flags but not the interpreter version, so it could resolve a floating host Python instead of the declared `3.12.3`. The alt-checkout reproducibility leg in `tests/release.test.ts` now scans decoded asset/font bytes for checkout paths instead of a vacuous hash-shape check over base64. Pinned in `tests/release.test.ts`.
 - First-detail bytes: the distro-mark chunk (`web/distro.ts`, the `distroIcon` table) now modulepreloads at low priority beside the entry like lanes/telemetry/wall/potato, instead of waterfalling a discovery hop behind the first machine pick (`renderFacts` lazy-imports it; the OS name already paints without it and a failed load still names itself beside the OS text). No critical-path bytes added. Pinned in `tests/server.test.ts` and `tests/release.test.ts`.
-- **Security (read/write Origin gate, bounded session):** a present foreign `Origin` and a cross-site fetch stamp are now refused on every cookie route, GET and HEAD Fleet reads included, where a foreign page could previously drive the fleet SSH fan-out and read the answer back through a side channel; required-on-writes behavior is unchanged, and a non-browser client sending neither header still reads. The fleet page at `GET /metrics` now needs the full grant instead of a bare cookie value. The session cookie is bounded: matching `Max-Age` on login and a server-side 7-day expiry judged on the server's own clock, answering the same 401 as a missing cookie with no new cookie minted past the bound: restart for a fresh token. Route/auth change: `docs/THREAT_MODEL.md` and `SECURITY.md` reconciled in the same change.
+- **Security (read/write Origin gate, bounded session):** a present foreign `Origin` and a cross-site fetch stamp are now refused on every cookie route, GET and HEAD Fleet reads included, where a foreign page could previously drive the fleet SSH fan-out and read the answer back through a side channel; required-on-writes behavior is unchanged, and a non-browser client sending neither header still reads. The fleet page at `GET /metrics` now needs the full grant instead of a bare cookie value. The session cookie is bounded: matching `Max-Age` on login and a server-side 7-day expiry judged on the server's own clock, answering the same 401 as a missing cookie with no new cookie minted past the bound: restart for a fresh token. Route/auth change: `docs/THREAT_MODEL.md` and `SECURITY.md` reconciled in the same change. Labelled **Breaking** below.
+- **Security (OTLP bearer throttle, redacted 400s, case-insensitive fetch stamp):** ingest bearer guesses now throttle like sign-in — 10 failures per 60 s sliding window refuse the same bare 401 a bad bearer already answered, where 0.10.0 admitted unlimited guesses at line rate; the 400 `bad()` envelope now redacts its message like `fromSortie` (a caller-supplied path/value inside a `LaunchError`/`ProfileError` message no longer rides verbatim), and `Sec-Fetch-Site` matches case-insensitively, so a `Cross-Site`/`SAME-SITE` stamp refuses like the lowercase one. Threat model and `SECURITY.md` reconciled in the same change. Labelled **Breaking** below.
 - [Internal] Nomad read deadlines run on the injected timer seam: a stalled endpoint aborted on a bare real-clock `AbortSignal.timeout(8000)` no single-seed replay could advance, while every other server timeout fires off `cfg.timers`; `nomad()` now mints a per-read `AbortController` aborted by `timers.setTimeout` (cleared when the read settles) and `server.ts` passes its one timer queue at both call sites. Production deadlines unchanged. Pinned in `tests/nomad.test.ts` and `tests/error-causes.test.ts`.
 - [Internal] Module boundaries tightened: `errMessage` moves from `src/log.ts` to leaf `src/error.ts` (the HTTP boundary, startup config and provisioning format a cause without importing the log sink/request context), `requestId`/`withRequestId` move to leaf `src/requestid.ts`, and the executable-entry surface (`parseCliArgs`/`suggestedFlag`, help/version text, `readyFields`, `installGlobalErrorCapture`) moves from `src/server.ts` to `src/cli.ts` so the entry reads `startServer` then `main` and CLI tests import the parser without booting the server graph. Behavior unchanged; pinned in `tests/module-boundaries.test.ts`.
 - Tailscale probe daemon pick is a POSIX awk word scan, not `grep -o` (`src/probes.ts`): `-o` is a GNU/BSD extension absent from stripped BusyBox grep builds on musl remotes, where it silently emptied the pick and the beside-daemon client never ran. Pinned in `tests/probes.test.ts`.
@@ -644,6 +645,68 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
   `document.fullscreenEnabled`, `web/desktop.ts`). The login cookie
   carries no `Secure` attribute — see the Fixed entry above; released
   cookie spelling matches 0.10.0. Pinned in `tests/server.test.ts`.
+- **Breaking: cookie routes now refuse a present foreign `Origin` and a
+  cross-site/`same-site` fetch stamp on reads too, `GET /metrics` needs
+  the full grant, and the session cookie expires server-side after 7
+  days.** Before: 0.10.0 required `Origin` only where a request acts
+  (non-GET/HEAD `/api/*`, all `/ws/*`) and passed reads and `GET`
+  `/metrics` on a bare cookie value wherever no `Origin` was checked,
+  so a foreign page could drive the fleet SSH fan-out; a login cookie
+  never expired server-side, so a stolen cookie worked until the
+  process restarted. After: a present foreign `Origin` or a
+  `cross-site`/`same-site` `Sec-Fetch-Site` stamp refuses 403 on every
+  cookie route, GET and HEAD fleet reads included (`denied(req, acts)`
+  plus the fetch-stamp check, `src/server.ts`); the fleet page at
+  `GET /metrics` needs the full grant (cookie and no foreign
+  `Origin`/stamp), not a bare cookie, else it serves only the self
+  series; and the login cookie carries `Max-Age=604800` with a
+  matching server-side 7-day bound (`SESSION_MAX_MS`, `src/server.ts`)
+  judged on the server's own clock — past it the right token gets the
+  same 401 as a missing cookie and no new cookie is minted: restart
+  for a fresh token. A non-browser client sending neither header still
+  reads, and required-on-writes behavior is unchanged. Wire consumers
+  must send no foreign `Origin`/stamp on reads and re-login after 7
+  days. Pinned in `tests/server.test.ts` and `tests/server-clock.test.ts`.
+- **Breaking: separator-variant `SORTIE_MANAGER_*` keys and an explicitly
+  empty `SORTIE_MANAGER_ALERT_ROUTES` now refuse at startup.** Before:
+  0.10.0 folded case/invisible variants but left separators exact, so
+  `SORTIE__MANAGER_PORT`, `SORTIE-MANAGER-PORT` and
+  `SORTIE.MANAGER.PORT` folded onto no known key — the operator's value
+  was ignored, the server ran on the default port, and the variant rode
+  into spawn children; an explicitly empty/whitespace-only
+  `SORTIE_MANAGER_ALERT_ROUTES` with history enabled trimmed to the
+  `history` default. After: the manager fold (`foldedManagerKey`,
+  `src/childenv.ts`) collapses `_`/`-`/`.` runs for the
+  `SORTIE_MANAGER_*`/`XDG_CONFIG_HOME` namespace in both the startup
+  check (`src/config.ts`) and every spawn strip/scrub, so those
+  spellings abort startup naming the key; the empty alert-routes value
+  refuses naming the variable while an absent value keeps the `history`
+  default (`src/history.ts`) — spell the key exactly, or unset it.
+  Pinned in `tests/config.test.ts` and `tests/history.test.ts`.
+- **Breaking: the OTLP ingest bearer throttles like sign-in, 400 messages
+  redact, and the fetch stamp matches case-insensitively.** Before:
+  0.10.0 admitted unlimited bearer guesses at line rate, answered a
+  400 with a caller-supplied path/value inside its message verbatim
+  (`bad()` in `src/server.ts`), and matched `Sec-Fetch-Site` exactly,
+  so a `Cross-Site`/`SAME-SITE` stamp read as absent. After: 10 bearer
+  failures per 60 s sliding window (`OTLP_MAX_FAILURES`/
+  `OTLP_WINDOW_MS`, `src/server.ts`) refuse the same bare 401 a bad
+  bearer already answered — a success clears the window and a 415
+  wrong-content-type is not a bearer guess and stays uncounted; the
+  400 envelope redacts like `fromSortie`; and the stamp compares
+  trimmed and lowercased, so a case-variant stamp refuses like the
+  lowercase one. Ingest clients must send the bearer correctly and
+  wait out the window after repeated failures; error-text consumers
+  must not match on an unredacted path/value. Pinned in
+  `tests/agent-telemetry.test.ts` and `tests/server.test.ts`.
+- **Breaking: `--backup-history` refuses a zero-byte history source
+  (exit 1).** Before: 0.10.0 opened a missing or empty source path and
+  snapshotted a brand-new empty database as a success, masking a
+  wrong-path cron job. After: a missing source already exited 1;
+  a zero-byte source now exits 1 naming `history backup source is
+  empty` (`src/server.ts`) beside it — point the backup at a live,
+  non-empty history file. Pinned in `tests/cli.test.ts`; inventory in
+  `docs/recovery.md`.
 
 ## [0.10.0] - 2026-12-12
 

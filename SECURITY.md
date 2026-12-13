@@ -55,6 +55,8 @@ moving to a current release. There is no backport promise.
   server's own clock from its birth stamp, never from a cookie attribute.
   Refused sign-ins are
   throttled (10 per 60 s sliding window, claimed before the body is read) and
+  the OTLP ingest bearer likewise (10 failures per 60 s, `OTLP_MAX_FAILURES`/
+  `OTLP_WINDOW_MS`, same bare 401), and both are
   logged with rid and reason only (`login refused` reason `throttled` /
   `malformed body` / `bad token` / `query token`, never the presented value; a
   success logs `login accepted`). The printed link
@@ -165,7 +167,8 @@ moving to a current release. There is no backport promise.
   (`ghp_`/`sk-`/`AKIA`-shaped tokens, `SECRET_BARE` in `src/redact.ts`;
   quoted values, URL passwords and `curl -u` passwords included) are
   redacted from displayed probe/component lines, probe/component/journal/scrape/
-  kill error tails, the `sortieJSON` error envelope (`fromSortie`),
+  kill error tails, the `sortieJSON` error envelope (`fromSortie`), the 400
+  `bad()` envelope (`LaunchError`/`ProfileError`/launch-budget messages),
   structured log string fields and error messages (no `stack` field is
   logged or served), fleet
   metrics label values (credential-named labels such as a `token` value
@@ -184,7 +187,9 @@ moving to a current release. There is no backport promise.
   (`sortieJSON`, `sshProbe`, collector, Paseo forwards, desktop) passes
   `childEnv` and terminals pass `sessionEnv` (`src/childenv.ts`): both strip
   every folded `SORTIE_MANAGER_*` spelling (case variant, Turkish İ,
-  padded name) plus `XDG_CONFIG_HOME`, terminals additionally pin `TERM`.
+  padded name, and — via `foldedManagerKey` — separator variant
+  `SORTIE__MANAGER_PORT`/`SORTIE-MANAGER-PORT`/`SORTIE.MANAGER.PORT`)
+  plus `XDG_CONFIG_HOME`, terminals additionally pin `TERM`.
   The OTLP ingest bearer therefore never reaches a `sortie`/`ssh` child
   from the parent env, and the per-start session token is never stamped
   into any child env. The folded `scrubOtlpEnv` process-env scrub in
