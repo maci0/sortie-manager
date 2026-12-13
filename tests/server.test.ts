@@ -2203,7 +2203,7 @@ test("a compressor fault serves identity and the compression catch logs route an
     // Production wiring: every negotiateJson/assetResponse call in server.ts passes the wall clock.
     expect(server).toContain("negotiateJson(req, bytes, ts)");
     expect(server).toContain("negotiateJson(req, encoder.encode(text), ts)");
-    expect(server).toContain("negotiateJson(req, loginBytes, ts)");
+    expect(server).toContain("negotiateJson(req, loginBytes, ts, true)");
     expect(server).toContain('assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts)');
     expect(server).toContain('assetResponseBase(cache, req, bytes, contentType, cacheControl, level, key, ts)');
   } finally {

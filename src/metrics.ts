@@ -102,7 +102,11 @@ function promTs(ts: string): string {
  * to parseSample. The accepted language is SAMPLE's; a repeated label name or a
  * malformed tail returns null (the slow path decides).
  */
-function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySet<string>): { series: string; value: string; ts: string } | null {
+/**
+ * `extraPrefix` is the pre-joined injected-label prefix (`machine="…",` …) or "" — joined
+ * once per `addPage` instead of re-spreading and re-joining per sample line.
+ */
+function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<string>): { series: string; value: string; ts: string } | null {
   NAME_AT.lastIndex = 0;
   const name = NAME_AT.exec(line)?.[0];
   if (!name) return null;
@@ -112,6 +116,9 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
   if (line[pos] === "{") {
     pos++;
     const seen = new Set<string>();
+    // Rendered names seen, for the rename-collision check below: `own.some(startsWith)`
+    // rescanned every rendered label per label (O(labels^2) string scans per sample).
+    let renderedSeen: Set<string> | undefined;
     for (;;) {
       skipSep();
       if (line[pos] === "}") { pos++; break; }
@@ -133,10 +140,19 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
       // A page carrying both `machine` and its rename target `exported_machine` would render
       // the label twice, which Prometheus rejects (voiding the scrape): fall back so the slow
       // path drops the sample, like a repeated label name. `seen` holds raw names, so test
-      // the rendered one (either order collides).
-      const rendered = conflict.has(key) ? `exported_${key}` : key;
-      if (own.some((o) => o.startsWith(`${rendered}="`))) return null;
-      own.push(`${rendered}="${val}"`);
+      // the rendered one (either order collides). Only a rename (`exported_` prefix) can
+      // collide with a later raw name or vice versa, so the rendered-name set is built
+      // lazily on the first rename; with no conflict no collision is possible.
+      if (conflict.has(key)) {
+        renderedSeen ??= new Set(own.map((o) => o.slice(0, o.indexOf("="))));
+        const rendered = `exported_${key}`;
+        if (renderedSeen.has(rendered)) return null;
+        renderedSeen.add(rendered);
+        own.push(`${rendered}="${val}"`);
+      } else {
+        if (renderedSeen?.has(key)) return null;
+        own.push(`${key}="${val}"`);
+      }
       pos = valEnd + 1;
       skipSep();
       if (line[pos] === ",") { pos++; continue; }
@@ -155,7 +171,8 @@ function fastSeries(line: string, extra: readonly string[], conflict: ReadonlySe
   const value = cut >= 0 ? vt.slice(0, cut) : vt;
   const ts = cut >= 0 ? promTs(vt.slice(cut)) : "";
   // The slow path always renders braces (`x{...}`), even with no labels at all.
-  const series = `${name}{${[...extra, ...own].join(",")}}`;
+  // The prefix carries its own trailing comma, so it joins only when own labels follow.
+  const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
   return { series, value, ts };
 }
 
@@ -228,6 +245,9 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
   // Name order, not caller key order: the same label set spelled in any order
   // renders byte-identically, and the fast/slow paths share one ordering.
   const extra = Object.entries(labels).sort(([a], [b]) => codepoint(a, b)).map(([k, v]) => `${k}="${escapeLabel(v)}"`);
+  // Pre-joined fast-path prefix (empty when no injected labels): `fastSeries` splices
+  // this in per sample instead of re-spreading `extra` and re-joining every line.
+  const extraPrefix = extra.length ? `${extra.join(",")},` : "";
   const conflict = new Set(Object.keys(labels));
   // A tail without "\n" is a torn last line and is dropped, as split+pop did.
   let current = "";
@@ -266,7 +286,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
         continue;
       }
     }
-    const fast = fastSeries(line, extra, conflict);
+    const fast = fastSeries(line, extraPrefix, conflict);
     if (fast) {
       const braceAt = fast.series.indexOf("{");
       const nm = braceAt >= 0 ? fast.series.slice(0, braceAt) : fast.series;
@@ -297,7 +317,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
     // series, which Prometheus rejects outright — one broken page must not void the fleet
     // page (the same reason above keeps the smallest HELP/TYPE spelling). The series identity is the
     // rendered name and labelset, value and timestamp aside.
-    const series = `${s.name}{${[...extra, ...own].join(",")}}`;
+    const series = `${s.name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
     f.seen ??= new Set();
     if (f.seen.has(series)) continue;
     f.seen.add(series);

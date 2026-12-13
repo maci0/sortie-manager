@@ -789,11 +789,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** The fixed login page's bytes, encoded once: negotiating per request would re-compress the same 3.3 KB on every sign-in. */
   const loginBytes = new TextEncoder().encode(LOGIN_PAGE);
 
-  /** The login page with the same negotiation as polled JSON (`compressJson`): br chose 1,242 B over 3,269 B identity in the 2026-12-12 sizing, zstd/gzip next, identity on any failure. `no-store` is unchanged; Vary rides on identity too, so a shared cache keys the page per encoding. */
+  /** The fixed login page (same bytes every sign-in) with the asset rank: br chose 1,242 B over 3,269 B identity in the 2026-12-12 sizing, zstd/gzip next, identity on any failure. `no-store` is unchanged; Vary rides on identity too, so a shared cache keys the page per encoding. */
   async function loginPageResponse(req: Request): Promise<Response> {
     const headers = new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-store", vary: "Accept-Encoding", ...loginHeaders(serverPort) });
     try {
-      const { body, encoding } = await negotiateJson(req, loginBytes, ts);
+      const { body, encoding } = await negotiateJson(req, loginBytes, ts, true);
       if (!encoding) return new Response(loginBytes as BodyInit, { headers });
       headers.set("content-encoding", encoding);
       headers.set("vary", "Accept-Encoding");

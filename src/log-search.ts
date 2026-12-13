@@ -33,12 +33,16 @@ export function logQuery(params: URLSearchParams): LogQuery | null {
 
 export class LogSearch {
   private readonly rows: LogEntry[] = [];
-  // The folded fields of each row (parallel to `rows`): `search` folded every field of every
+  // The folded search text of each row (parallel to `rows`): `search` folded every field of every
   // scanned row on every query as written, so a no-hit `q` re-folded all 1024 rows (normalize
   // + 2x upper/lower per field) per search; folding once at append makes a search a substring
-  // scan. Kept per field, not joined, so a query containing "\n" cannot match across a field
-  // boundary the per-field form never allowed.
-  private readonly folded: string[][] = [];
+  // scan. One haystack string per row (fields joined with "\u0001"), so a miss scans one
+  // `includes` per row instead of one per field. The separator cannot occur in a folded
+  // field or query unless the field itself carried it: log fields are single-line JSON
+  // strings whose control chars render escaped, and a query carrying a raw control char
+  // matches only text that literally carries it — so no query matches across a field
+  // boundary unless it spells the separator, exactly the per-field rule.
+  private readonly folded: string[] = [];
   private next = 0;
 
   // `src/server.ts` binds this capture for every request except `/api/logs` itself
@@ -70,7 +74,7 @@ export class LogSearch {
       row[key] = typeof value === "string" ? truncateUtf8(value, 2048) : value;
     }
     this.rows[this.next] = row;
-    this.folded[this.next] = Object.values(row).map((value) => fold(String(value)));
+    this.folded[this.next] = Object.values(row).map((value) => fold(String(value))).join("\u0001");
     this.next = (this.next + 1) % CAPACITY;
   };
 
@@ -81,7 +85,7 @@ export class LogSearch {
       const row = defined(this.rows[slot]);
       if (query.level && row.level !== query.level) continue;
       if (query.rid && row.rid !== query.rid) continue;
-      if (query.q && !defined(this.folded[slot]).some((field) => field.includes(query.q))) continue;
+      if (query.q && !defined(this.folded[slot]).includes(query.q)) continue;
       items.push(row);
     }
     return items;

@@ -171,6 +171,12 @@ test("fuzz: assetResponse serves the model-ranked encoding, round-trips bytes, a
   expect(hits, "304 hits exercised").toBeGreaterThan(0);
 });
 
+/** Per-request JSON winner model: the asset ranking with br demoted behind the sync codecs (`negotiateJson` in `src/assets.ts`). */
+function modelJsonOffered(header: string): string[] {
+  const offered = modelOffered(header);
+  return [...offered.filter((e) => e !== "br"), ...offered.filter((e) => e === "br")];
+}
+
 test("fuzz: negotiateJson agrees with the asset winner and never inflates identity", async () => {
   const rand = rng(SEED ^ 0xb10c);
   for (let i = 0; i < ITERS; i++) {
@@ -184,7 +190,7 @@ test("fuzz: negotiateJson agrees with the asset winner and never inflates identi
       expect(out.body, `${where} gated bytes`).toBe(body);
       continue;
     }
-    const offered = modelOffered(header);
+    const offered = modelJsonOffered(header);
     if (out.encoding === null) {
       // Identity is honest only when nothing was offered, or every offered
       // encoding failed to shrink this body below the input (the documented rule).

@@ -218,15 +218,31 @@ export async function assetResponse(cache: AssetCache, req: Request, bytes: Uint
 }
 // Per-request bodies rebuilt on every poll/scrape, unlike the precompressed
 // cached assets, negotiate the client's best accepted encoding at a cheap
-// level (br, then zstd, then gzip): polled JSON and the /metrics text page.
+// level (zstd, then gzip, then br): polled JSON and the /metrics text page.
+// Brotli here rides the async `CompressionStream` (no Bun sync brotli API),
+// measured ~500x slower than the sync zstd/gzip codecs on a 117 KB body
+// (170 ms vs 0.2 ms) — per poll that CPU dwarfs the few bytes brotli saves
+// over zstd on these bodies, so br is the last resort here; the cached-asset
+// path (built once) keeps br first below/`assetResponse`.
 // The browser/scraper decodes transparently, so callers keep the identity
 // body object. Bodies under the floor, non-GET methods, and compressor
 // failures stay identity: a failed build never fails the request. Brotli is
 // async (CompressionStream), awaited only here.
-export async function negotiateJson(req: Request, bytes: Uint8Array, ts?: () => number): Promise<{ body: Uint8Array; encoding: string | null }> {
+/**
+ * `preferBrotli` keeps the shared rank (br first) — for the fixed login page,
+ * whose bytes never change and which a signed-out client fetches once. Polled
+ * bodies leave it false (see above).
+ */
+export async function negotiateJson(req: Request, bytes: Uint8Array, ts?: () => number, preferBrotli = false): Promise<{ body: Uint8Array; encoding: string | null }> {
   if (req.method !== "GET") return { body: bytes, encoding: null };
   if (bytes.byteLength < COMPRESS_MIN_BYTES) return { body: bytes, encoding: null };
-  for (const enc of acceptedEncodings(req)) {
+  // Polled bodies only: demote br behind the sync codecs (see above) so a
+  // poll never pays the async CompressionStream cost when zstd/gzip is offered.
+  // q-value order is preserved within the demotion: an explicit br;q=1 over a
+  // bare zstd still loses to zstd here, which is the point — CPU, not bytes.
+  const offered = acceptedEncodings(req);
+  const ordered = preferBrotli ? offered : [...offered.filter((e) => e !== "br"), ...offered.filter((e) => e === "br")];
+  for (const enc of ordered) {
     try {
       if (enc === "br") {
         const made = await brotliCompress(bytes, undefined, ts);

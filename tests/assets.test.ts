@@ -132,17 +132,18 @@ test("assetResponse negotiates zstd/br/gzip by q-value, defaults by rank, and 30
 // canonical font names are the exception: their bytes are pinned to the
 // checked-in woff2 files, so they share the immutable policy with hashed chunks.
 // RFC 9110 §12.5.3: `*` matches any coding not explicitly listed, so a bare
-// `Accept-Encoding: *` must compress (br by rank) instead of serving identity;
+// `Accept-Encoding: *` must compress instead of serving identity;
 // an explicit `q=0` still refuses its coding under the wildcard, and `*;q=0`
-// with one explicit offer serves only that offer. Assets and polled JSON share
-// the one negotiation, so both arms pin the same winner.
+// with one explicit offer serves only that offer. Assets rank br first (built
+// once, cached); per-request JSON demotes br behind the sync codecs (see
+// `negotiateJson`), so the two arms pin different winners for `*`.
 test("a wildcard Accept-Encoding offers the unlisted codings; an explicit refusal still wins", async () => {
   const star = await call(new Request("http://x/", { headers: { "accept-encoding": "*" } }), big, CT, CC, 9, key());
   expect(star.headers.get("content-encoding")).toBe("br");
   expect(await unbrotli(new Uint8Array(await star.arrayBuffer()))).toBe(new TextDecoder().decode(big));
   const starJson = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "*;q=0.8" } }), big);
-  expect(starJson.encoding).toBe("br");
-  expect(await unbrotli(starJson.body)).toBe(new TextDecoder().decode(big));
+  expect(starJson.encoding).toBe("zstd");
+  expect(new Uint8Array(Bun.zstdDecompressSync(Buffer.from(starJson.body)))).toEqual(big);
   const refused = await call(new Request("http://x/", { headers: { "accept-encoding": "br;q=0, *;q=1" } }), big, CT, CC, 9, key());
   expect(refused.headers.get("content-encoding")).toBe("zstd");
   await refused.arrayBuffer();
@@ -188,11 +189,12 @@ test("negotiateJson compresses polled JSON at/above the floor and leaves small, 
   expect((await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "identity" } }), body)).encoding).toBeNull();
   expect((await negotiateJson(new Request("http://x/api/sessions", { method: "POST", headers: { "accept-encoding": "gzip" } }), body)).encoding).toBeNull();
   expect((await negotiateJson(new Request("http://x/api/sessions"), body)).encoding).toBeNull();
-  // Equal q: br outranks zstd here too (br 136 B vs zstd level-3 159 B on this body):
-  // the shared rank table must not diverge between assets and per-request JSON.
+  // Equal q: per-request JSON prefers the sync zstd over the async brotli
+  // (measured ~500x slower via CompressionStream; see `negotiateJson`), even
+  // though br is 23 B smaller on this body. Cached assets keep br first.
   const both = await negotiateJson(new Request("http://x/api/sessions", { headers: { "accept-encoding": "zstd, br" } }), body);
-  expect(both.encoding).toBe("br");
-  expect(await unbrotli(both.body)).toBe(new TextDecoder().decode(body));
+  expect(both.encoding).toBe("zstd");
+  expect(new Uint8Array(Bun.zstdDecompressSync(Buffer.from(both.body)))).toEqual(body);
 });
 
 // A brotli writer that rejects must fail the read, not hang it: `Response(cs.readable)`
