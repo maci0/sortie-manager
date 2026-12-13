@@ -1,12 +1,13 @@
-import { monoClock, wallClock } from "./clock.ts";
+import { hasInvisible } from "../invisible.ts";
 import { childEnv } from "./childenv.ts";
+import { monoClock, wallClock } from "./clock.ts";
 import { GROUP_SPAWN, collectOutput, killGroup } from "./spawn.ts";
 import type { CollectTimers } from "./timers.ts";
 import { logLine } from "./log.ts";
 import type { LogField } from "./logtypes.ts";
 import { currentRegistry, ridField } from "./requestctx.ts";
 import { mapJsonStrings, redact } from "./redact.ts";
-import { headChars, replaceLoneSurrogates, tailChars } from "./text.ts";
+import { headChars, headGraphemes, replaceLoneSurrogates, tailChars } from "./text.ts";
 
 /** Upper bound on one sortie call; `rm` and the launch wait on a cloud API, everything else returns in seconds. */
 const CALL_TIMEOUT_MS = 10 * 60_000;
@@ -253,8 +254,24 @@ function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
   // the form would offer no (or a silently defaulted) profile/backend. Whitespace-only counts
   // as blank here: launch validation keeps `" "` as a present profile/backend, so a schema
   // offering it would launch `--backend= ` / a `" "` positional instead of defaulting.
-  if (!Array.isArray(values) || values.length === 0 || !values.every((v) => typeof v === "string" && v.trim() !== "")) {
+  // The same launchability rule covers the rest of `text()` (`src/launch.ts`):
+  // a member carrying an invisible character or past its 4096-grapheme ceiling reads
+  // as a name no launch can ever submit, so the form would offer an option that
+  // always answers 400; and a space-padded member is a distinct identity from its
+  // trimmed twin, so the padded spelling and the plain one would both launch
+  // (`--backend= bench` beside `--backend=bench`) as if they were two backends.
+  // A member that collides with an earlier one after the NFC fold launch identity
+  // uses is the same profile/backend twice: the fold resolves every spelling to
+  // the first, so the second option could never name a different machine kind.
+  if (!Array.isArray(values) || values.length === 0) {
     throw new Error(`sortie schema: ${command} has no ${name} enum`);
+  }
+  const seen = new Set<string>();
+  for (const v of values) {
+    if (typeof v !== "string" || v.trim() === "" || v !== v.trim() || hasInvisible(v) || (v.length > 4096 && headGraphemes(v, 4096).length !== v.length) || seen.has(v.normalize("NFC"))) {
+      throw new Error(`sortie schema: ${command} has no ${name} enum`);
+    }
+    seen.add(v.normalize("NFC"));
   }
   return values;
 }

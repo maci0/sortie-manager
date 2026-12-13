@@ -236,7 +236,7 @@ test("staged Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled
   expect(nomad).toContain("hasLoneSurrogate");
   expect(nomad).toContain('folded === "stop"');
   expect(read("src/sortie.ts")).toContain('d.version.trim() === ""');
-  expect(read("src/sortie.ts")).toContain('v.trim() !== ""');
+  expect(read("src/sortie.ts")).toContain('v.trim() === ""');
 });
 
 // [Unreleased] is grouped by impact (Keep a Changelog): everything staged

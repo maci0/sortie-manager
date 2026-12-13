@@ -74,6 +74,57 @@ test("parseSchema reads run (0.17) and up (pre-0.17) forms, run winning when bot
       ],
     }),
   ).toThrow("sortie schema: run has no --backend enum");
+  // Launchability is the same rule at the schema boundary: a member launch `text()`
+  // refuses outright (invisible character, past its 4096-grapheme ceiling) would be
+  // offered as an option no launch can ever submit, and a space-padded member would
+  // launch as its own backend beside the trimmed twin (`--backend= bench`).
+  expect(() =>
+    parseSchema({
+      version: "1",
+      commands: [
+        { name: "run", args: [{ name: "--backend", enum: ["ssh"] }] },
+        { name: "doctor", args: [{ name: "--profile", enum: ["sh\u200b"] }] },
+      ],
+    }),
+  ).toThrow("sortie schema: doctor has no --profile enum");
+  expect(() =>
+    parseSchema({
+      version: "1",
+      commands: [
+        { name: "run", args: [{ name: "--backend", enum: [" bench"] }] },
+        { name: "doctor", args: [{ name: "--profile", enum: ["shell"] }] },
+      ],
+    }),
+  ).toThrow("sortie schema: run has no --backend enum");
+  expect(() =>
+    parseSchema({
+      version: "1",
+      commands: [
+        { name: "run", args: [{ name: "--backend", enum: ["ssh"] }] },
+        { name: "doctor", args: [{ name: "--profile", enum: ["a".repeat(4097)] }] },
+      ],
+    }),
+  ).toThrow("sortie schema: doctor has no --profile enum");
+  // Two members that NFC-fold to one identity are one profile/backend twice: launch
+  // resolves every spelling to the first, so the second could never name another kind.
+  expect(() =>
+    parseSchema({
+      version: "1",
+      commands: [
+        { name: "run", args: [{ name: "--backend", enum: ["ssh"] }] },
+        { name: "doctor", args: [{ name: "--profile", enum: ["caf\u00e9", "cafe\u0301"] }] },
+      ],
+    }),
+  ).toThrow("sortie schema: doctor has no --profile enum");
+  expect(() =>
+    parseSchema({
+      version: "1",
+      commands: [
+        { name: "run", args: [{ name: "--backend", enum: ["ssh", "ssh"] }] },
+        { name: "doctor", args: [{ name: "--profile", enum: ["shell"] }] },
+      ],
+    }),
+  ).toThrow("sortie schema: run has no --backend enum");
 });
 
 test("sortieJSON returns an error result when the binary cannot be spawned", async () => {
