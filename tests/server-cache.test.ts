@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import type { Config as ServerConfig } from "../src/config.ts";
+import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
@@ -36,8 +37,21 @@ test("a failed sortie spawn is not cached for the TTL: /metrics and /api/gauntle
   // answers 502 kind spawn when every probe failed to spawn (the binary itself
   // missing is a server failure, not per-machine data; see the gauntlet handler
   // in server.ts. sshProbe never rejects, so the run completes) — the failure
-  // must not be cached either way.
-  expect((await metrics()).status).toBe(503);
+  // must not be cached either way. The /metrics 503 pivots to its cause in the
+  // log: fleetMetrics names the failed `ls` inventory beside the scrape's rid
+  // instead of leaving only the handler's generic 500 line.
+  const cap = captureStderr();
+  let metricsStatus: number;
+  try {
+    metricsStatus = (await metrics()).status;
+  } finally {
+    cap.restore();
+  }
+  expect(metricsStatus).toBe(503);
+  const fleetLog = cap.lines.map((l) => { try { return JSON.parse(l) as { msg?: string; cmd?: string; kind?: string; rid?: string }; } catch { return {}; } }).find((e) => e.msg === "fleet metrics inventory failed");
+  expect(fleetLog?.cmd).toBe("ls");
+  expect(fleetLog?.kind).toBe("spawn");
+  expect(fleetLog?.rid).toBeTruthy();
   const broken = await gauntlet();
   expect(broken.status).toBe(502);
   const brokenBody = (await broken.json()) as { error?: { kind: string; message: string } };

@@ -722,10 +722,30 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** Every running gauntlet machine's page, labeled with machine and repo, plus whether each answered. Fleet data only: unauthenticated scrapes get `selfMetrics` instead. */
   async function fleetMetrics(): Promise<string> {
     const ls = await lsCached();
-    if (!ls.ok) throw new Error(`sortie ls: ${ls.message}`);
+    if (!ls.ok) {
+      // Name the fleet inventory failure at its source: the /metrics handler's 500
+      // line cannot pivot to which dependency failed (ls spawn/protocol) or on
+      // which request the cached failure replayed, so the scrape reads as a
+      // server fault with no cause in the log beside the rid.
+      const effRid = currentRequestId();
+      logLine("warn", "fleet metrics inventory failed", { ...(effRid !== null && effRid !== "" ? { rid: effRid } : {}), cmd: "ls", kind: ls.kind, exitCode: ls.exitCode, error: tailChars(ls.message, 1000) || null }, undefined, ts);
+      throw new Error(`sortie ls: ${ls.message}`);
+    }
     const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
     const items = fleet.filter((i) => i.profile === "gauntlet" && i.machine === "running");
     const pages = await Promise.all(items.map((i) => scrape(i.id)));
+    // A scrape failure cached by ttlCached (evicted only on spawn-shaped answers, so a
+    // remote exit replays for SCRAPE_TTL_MS) replays with no fresh probe and no fresh
+    // ssh line: name each dead machine's replayed answer under this scrape's rid — the
+    // gauntlet journal answers and lsCached replays do the same, and scrape_up 0
+    // otherwise pivots to nothing. sshProbe already warned on the fresh probe.
+    {
+      const effRid = currentRequestId();
+      items.forEach((i, n) => {
+        const p = pages[n];
+        if (p && !p.ok) logLine("warn", "gauntlet scrape probe failed", { ...(effRid !== null && effRid !== "" ? { rid: effRid } : {}), id: i.id, error: p.spawn ? "spawn" : tailChars(p.error, 1000) || null }, undefined, ts);
+      });
+    }
     const texts = pages.map((p) => (p?.ok ? p.text : ""));
     const up = pages.map((p) => (p?.ok ? 1 : 0));
     const ids = items.map((i) => i.id);
