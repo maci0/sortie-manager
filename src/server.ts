@@ -41,7 +41,7 @@ import { PID_MAX } from "./pid.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { PaseoTunnels, parsePaseoAgents, parsePaseoProbe, paseoProbe, validPort } from "./paseo.ts";
 import { componentsScript } from "./components.ts";
-import { headChars, lastLines, tailChars, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
+import { headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8, utf8ByteLengthCapped } from "./text.ts";
 import { errMessage } from "./error.ts";
 import { errFields, logLine } from "./log.ts";
 import { requestId, withRequestId } from "./requestid.ts";
@@ -1239,8 +1239,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // `headChars`, not a raw `slice(0, 100)`: 100 UTF-16 units can end inside
         // an astral character (99 ASCII + one emoji), leaving a lone surrogate
         // that makes the `encodeURIComponent` below throw `URIError` and 500 a
-        // legal download. `headChars` drops the split cluster whole.
-        const fileName = headChars((url.searchParams.get("path") ?? "artifact").split("/").pop() ?? "artifact", 100);
+        // legal download. `headChars` drops the split cluster whole. The lone
+        // clean covers a half already in the name (a JSON `"\ud800"` escape in a
+        // hand-typed `path`): `headChars` stays a pure slice, so the caller that
+        // feeds a strict encoder cleans its result, as `truncateUtf8` does.
+        const fileName = replaceLoneSurrogates(headChars((url.searchParams.get("path") ?? "artifact").split("/").pop() ?? "artifact", 100));
         const safeName = fileName.replace(/[^\x20-\x7e]|["\\]/g, "_") || "artifact";
         const extName = encodeURIComponent(fileName || "artifact").replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
         return new Response(result.bytes, { headers: {

@@ -128,14 +128,14 @@ function clampMax(max: number): number {
   return Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
 }
 
-/** Last `max` UTF-16 code units of `s`, shortened so the cut splits no surrogate pair or grapheme cluster. */
+/** Last `max` UTF-16 code units of `s`, shortened so the cut splits no surrogate pair or grapheme cluster. The result is a slice of `s` (a lone half already in `s` stays a lone half; clean first with `replaceLoneSurrogates` when a strict encoder will consume it, as `truncateUtf8` does internally). */
 export function tailChars(s: string, max: number): string {
   max = clampMax(max);
   if (s.length <= max) return s;
   return s.slice(tailBound(s, s.length - max));
 }
 
-/** First `max` UTF-16 code units of `s`, shortened so the cut splits no surrogate pair or grapheme cluster. */
+/** First `max` UTF-16 code units of `s`, shortened so the cut splits no surrogate pair or grapheme cluster. A slice of `s`, like `tailChars`. */
 export function headChars(s: string, max: number): string {
   max = clampMax(max);
   if (s.length <= max) return s;

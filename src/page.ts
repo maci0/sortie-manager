@@ -64,7 +64,12 @@ export async function buildPage(): Promise<BuiltPage> {
       fonts.set(file, new Uint8Array(await out.arrayBuffer()));
       continue;
     }
-    let text = await out.text();
+    // Fatal UTF-8, explicit like every other own-file boundary (`src/nomad.ts`,
+    // `src/sbom.ts`): `out.text()` silently rewrites invalid bytes as U+FFFD, so a
+    // binary build output that is not a woff2 (a future image asset import) would
+    // ship corrupt under a 200 instead of failing this build loud, the way an
+    // unpinned font size already does below.
+    let text = new TextDecoder("utf-8", { fatal: true }).decode(await out.arrayBuffer());
     if (name.endsWith(".css")) {
       // Bun inlines small font url()s as base64; serve the woff2 files instead so the CSS stays cacheable text and fonts cache separately.
       // @fontsource also ships a woff fallback per face (142 KB inlined base64 no woff2-capable
