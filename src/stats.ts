@@ -73,7 +73,7 @@ export function collectorScript(intervalS: number, mode: StatsMode = "full"): st
   // detailed loop blocking forever on a stream held open by the server. Operands present are
   // unaffected (files win over the redirected stdin).
   const sample = `awk '${PROC_FILTER}' "$@" </dev/null 2>/dev/null;`;
-  // df stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
+  // `df` stays a program: filesystem usage comes from statfs(2), which no /proc file reports.
   // `-T` (print the type) is GNU-only: BSD/BusyBox df reject it and print
   // nothing, so fall back to plain `df -k` (no type column; the parser
   // below detects the missing column from the shifted numeric fields).
@@ -397,7 +397,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const f = line.split(/\s+/);
     if (f[0] === "cpu") sample.cpu = cpuTimes(f.slice(1));
     else if (/^cpu\d+$/.test(f[0] ?? "")) {
-      // cores[] is indexed by core number downstream (toMetrics pairs cores[i] with prev.cores[i]):
+      // `cores[]` is indexed by core number downstream (`toMetrics` pairs cores[i] with prev.cores[i]):
       // a malformed core must hold its slot as null, not shift every later core one slot down
       // and attribute its delta to the wrong core.
       const coreIndex = Number(defined(f[0]).slice(3));

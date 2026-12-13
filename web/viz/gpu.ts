@@ -92,7 +92,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
     console.warn("sortie-manager: GPU device/context lost, using Canvas 2D");
     onLost();
   };
-  // three's defaults are prototype methods that set flags on `this` (lost: `_isDeviceLost`), so they
+  // Three's defaults are prototype methods that set flags on `this` (lost: `_isDeviceLost`), so they
   // must stay bound: called unbound in strict-mode modules they throw, `_isDeviceLost` never sets (later
   // renders keep submitting to the dead device), and the fireLost below never runs.
   const threeLost = r.onDeviceLost.bind(r);

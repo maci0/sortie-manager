@@ -12,7 +12,7 @@ let xtermCssFailed = false;
 function loadXtermCss(): void {
   if (xtermCssLoaded) return;
   xtermCssLoaded = true;
-  // app.ts warmDock may have started this stylesheet in parallel with the
+  // `app.ts` `warmDock` may have started this stylesheet in parallel with the
   // chunk: adopt it (its dataset carries a pre-construction failure) instead
   // of injecting a second copy.
   const warmed = document.querySelector<HTMLLinkElement>('link[href$="xterm.css"]');
@@ -208,7 +208,7 @@ export class Dock {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
-    // xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
+    // Xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
     // its bare "Terminal input" name does not say which machine it drives, so
     // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled
     // tabpanel; this only disambiguates the one stop inside it.
@@ -288,7 +288,7 @@ export class Dock {
         console.warn("sortie-manager: terminal websocket error");
       });
       ws.addEventListener("close", (e) => {
-        // e.reason carries the server's refusal (for example, "component update already in progress");
+        // `e.reason` carries the server's refusal (for example, "component update already in progress");
         // a bare numeric code tells the user nothing about what to do next.
         // A components update whose tab closes is detached server-side (keepOnClose):
         // "try again" there would invite a duplicate install racing the first.

@@ -20,7 +20,7 @@ Planned features use the named sortie or kernel sources without inferring missin
 - Desktop tab tools: fullscreen, Ctrl+Alt+Del, send this computer's clipboard text to the machine, save a PNG screenshot.
 - End a process: a button per row of the busiest processes sends SIGTERM through `sortie ssh ID kill PID` (`POST /api/sessions/:id/kill`, pid validated as an integer from 2 to 4194304, plus the `/proc` starttime when the client sends it), after a confirm.
 - Commit diff: a commit id in the gauntlet panel opens `git show` from the machine in a terminal tab (`/ws/term?kind=show&mode=SHA`, 7 to 40 hex digits).
-- Kernel log: `dmesg --follow` (falling back to `dmesg -w`) in a terminal tab.
+- Kernel log: `dmesg --follow`, falling back to `dmesg -w`, then plain `dmesg` (prints the buffer once), in a terminal tab.
 - Start page card of idle gauntlet machines (running, journal started, no review in flight, 0 tok/s).
 - Shift-click on a fleet tick box ticks or unticks the range from the last clicked row; the Desktops card shows the ticked machines when any are ticked.
 - Desktop tab Reconnect after the stream ends.

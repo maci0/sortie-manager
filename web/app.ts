@@ -589,7 +589,7 @@ function topologyName(i: Item) {
 
 /** Names the machine under the pointer: the packed grid draws no labels. */
 function hoverTopology(e: MouseEvent) {
-  // mousemove fires faster than the frame rate; coalesce to one layout-thrashing pick
+  // `mousemove` fires faster than the frame rate; coalesce to one layout-thrashing pick
   // per animation frame (read bounds, then write the tip) instead of one per event.
   // The latest coordinates win, so the tip still tracks the pointer at display rate.
   hoverPos = { clientX: e.clientX, clientY: e.clientY };
@@ -1072,7 +1072,7 @@ function syncBulk() {
   const check = $<HTMLButtonElement>("bulk-check");
   const update = $<HTMLButtonElement>("bulk-update");
   const release = $<HTMLButtonElement>("bulk-release");
-  // aria-disabled, not disabled: bulk-hint explains why each gate is shut, and a
+  // `aria-disabled`, not `disabled`: bulk-hint explains why each gate is shut, and a
   // natively disabled button leaves the tab order so that reason is unreachable (WCAG 2.1.1).
   // bulk() re-checks `bulking` and bulkOnce() re-checks targets, so inertness holds without `disabled`.
   for (const [btn, off] of [[pull, bulking || gauntlet.length === 0], [check, bulking || runningGauntlet.length === 0], [update, bulking || runningGauntlet.length === 0], [release, bulking || ticked.length === 0]] as const) {
@@ -2465,7 +2465,7 @@ async function importPresets(file: File) {
     // lossily, so a latin-1 backup merged as U+FFFD names instead of refusing.
     merged = mergePresets(storedPresets().list, decodePresetBytes(new Uint8Array(await file.arrayBuffer())));
   } catch (e) {
-    // mergePresets never throws (it returns null on a bad backup); the only
+    // `mergePresets` never throws (it returns null on a bad backup); the only
     // throw left is reading the chosen file. Naming it
     // as an invalid backup sent the user to re-export a good file while the
     // real fault — an unreadable file handle — stayed hidden.

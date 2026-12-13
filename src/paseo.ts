@@ -12,7 +12,7 @@ import { headChars } from "./text.ts";
  * Remote probe for the Paseo daemon under `~/.sortie/<id>/profile.pid`: resolves the
  * executable through `/proc/<pid>/exe` (falling back to `ls -l`), requires it under
  * `~/.sortie/paseo-bun/`, and prints `<build> <loopback port>` from `PASEO_LISTEN`.
- * With `agents`, additionally pins the build string to `<semver>-bun.<n>-<sha256>` and
+ * With `agents`, also pins the build string to `<semver>-bun.<n>-<sha256>` and
  * appends `paseo agent ls --global --background --json` over loopback.
  */
 export function paseoProbe(id: string, agents = false): string {

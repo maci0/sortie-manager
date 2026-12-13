@@ -97,8 +97,7 @@ it loses the profiles used to launch new ones and the local history record.
    exit: a snapshot that copied loose-mode, hardlinked, or with a torn
    page then fails at verify time, not at the next disaster.
    `verifyHistoryFile` (`src/history.ts`) is the same check library
-   callers use. A backup never restored — or never verified by this
-   proof — is a hypothesis, not a backup.
+   callers use. Restore or verify every backup at least once.
 
 ## Restore
 
@@ -207,5 +206,5 @@ deleted preset restored from the trash, a save overwrite and an import
 overwrite each trashing the prior form through the same gate and
 refusing the write when that write fails),
 exercise all restores above on
-every run. The tests prove the primitives; the restore you have not run
-against your own off-host copy is still a hypothesis (see Backup step 4).
+every run. The tests prove the primitives. Run each restore against
+your own off-host copy too (see Backup step 4).

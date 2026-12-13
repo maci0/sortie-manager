@@ -262,7 +262,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // Success data is displayed remote text too (ls/status/pull/rm/prune/doctor): redactDeep
     // cleans every string so a credential sortie printed cannot ride to the browser verbatim.
     if (r.ok) return json(redactDeep(r.data), 200, req);
-    // usage errors are the caller's fault; everything else is sortie or the machine failing.
+    // Usage errors are the caller's fault; everything else is sortie or the machine failing.
     // Messages carry sortie/remote stderr verbatim: redact credential-shaped values like every
     // other displayed remote tail (probes, components), keeping the error shape unchanged.
     // A spawn failure names the configured binary path (and the failure detail repeats it:
@@ -1423,7 +1423,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (!profile) return bad("unknown profile");
         args.push(`--profile=${profile}`);
       }
-      // doctor checks the checkout it runs in; without one it checks the server's cwd.
+      // Doctor checks the checkout it runs in; without one it checks the server's cwd.
       // A NUL in the query value (?dir=%00) makes statSync throw ERR_INVALID_ARG_VALUE instead
       // of answering "no entry": that is a bad dir like any other, not a 500.
       const dirIn = url.searchParams.get("dir") || undefined;
@@ -1447,7 +1447,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         return bad("dir must be an existing absolute directory");
       }
       const r = await sortieJSON(cfg, args, dir, { logFailure: true });
-      // doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
+      // Doctor exits 1 for a failed check and still prints its report; only a report-less failure is an error.
       // The report is redacted like every other displayed remote line (probes, journal, scrape,
       // /metrics): a failed check's message can carry a credential the checker printed, and
       // `json(r.data)`/`fromSortie` redaction does not cover this parsed-stdout path.
@@ -2436,7 +2436,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           return;
         }
-        // attach/logs/shell end with their tab (the remote run keeps going in tmux).
+        // Attach/logs/shell end with their tab (the remote run keeps going in tmux).
         // The components claim heartbeat must stop with the socket too: left running,
         // it would refresh the dedup claim forever for a process whose client is gone
         // (the exited handler clears it only when the proc actually exits, and a
@@ -2449,7 +2449,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         d.stopStdout?.();
         if (!d.keepOnClose) { streamProcs.delete(d); if (d.proc) killGroup(d.proc); }
         else if (d.proc && d.proc.exitCode === null) {
-          // keepOnClose: the remote run (tmux) outlives the tab by design, and the
+          // `keepOnClose`: the remote run (tmux) outlives the tab by design, and the
           // detached local client exits once provisioned. A client still running
           // past the grace is wedged holding its pty and streaming slot with no
           // socket left to end it, so reap the local group (never the remote run).
@@ -2697,7 +2697,7 @@ async function main() {
     try {
       server.stopAll();
     } catch (e) {
-      // stopAll failing mid-cleanup can leave a collector or stream group
+      // `stopAll` failing mid-cleanup can leave a collector or stream group
       // unreaped. Name it and exit nonzero: a swallowed failure exiting 0
       // reads as a clean shutdown to the supervisor, orphaning children
       // with no trace (the streams' own stop paths log their failures).

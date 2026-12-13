@@ -65,7 +65,7 @@ const TAILSCALE_STATUS = [
   // no etimes column is needed here, only the args line).
   "tsd=$(ps -eo args 2>/dev/null | grep '[t]ailscaled' | head -n 1); [ -n \"$tsd\" ] || tsd=$(ps 2>/dev/null | grep '[t]ailscaled' | head -n 1);",
   'if [ -n "$tsd" ]; then',
-  // ps output is remote and untrusted: any local process can carry a tailscaled-looking args line, so the
+  // `ps` output is remote and untrusted: any local process can carry a tailscaled-looking args line, so the
   // beside-daemon client is trusted only when ps names an absolute daemon path and that client file is owned
   // by this user or root (a plant owned by another uid never runs; a same-uid plant gains nothing the probe
   // user could not already do); otherwise PATH lookup decides. The socket must be a plain absolute path.
