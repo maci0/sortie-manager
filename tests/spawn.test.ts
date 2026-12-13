@@ -36,6 +36,14 @@ test("bounded caps concurrency, keeps index order, and starts no new item after 
   expect(started).toEqual([0, 1]);
 });
 
+test("collectOutput arms a deadline past the 32-bit timer ceiling in chunks, not as a 1 ms clamp", async () => {
+  // Regression pin: one `setTimeout` past 2^31-1 ms is clamped by the runtime to 1 ms, so a
+  // 3e9 ms deadline timed out a healthy child before its echo (timedOut, empty out).
+  const r = await collectOutput(sh("echo done"), { timeoutMs: 3_000_000_000, maxBytes: 1024 });
+  expect(r.out).toBe("done\n");
+  expect(r.timedOut).toBe(false);
+});
+
 test("collectOutput returns both streams and the exit code", async () => {
   const r = await collectOutput(sh("echo out; echo err 1>&2; exit 3"), { timeoutMs: 5_000, maxBytes: 1 << 20 });
   expect(r).toEqual({ out: "out\n", err: "err\n", code: 3, timedOut: false });

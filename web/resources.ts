@@ -109,7 +109,10 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
         const used = m?.gpuMemoryUsedMiB, total = m?.gpuMemoryTotalMiB;
         // Both operands finite, like resourceSample/telemetry: 8/Infinity is a
         // finite 0 here and would read as a real "0% VRAM" instead of missing.
-        if (typeof used === "number" && typeof total === "number" && Number.isFinite(used) && Number.isFinite(total) && total > 0 && used >= 0 && used <= total) sample.vram = 100 * used / total;
+        // Ratio first, like disk/memory above: `100 * used` overflows to Infinity for a finite
+        // used past ~1.8e306 (used = total = 1e308), and Infinity/total settled vram as Infinity
+        // ("Infinity%") on a fully-used GPU instead of 100.
+        if (typeof used === "number" && typeof total === "number" && Number.isFinite(used) && Number.isFinite(total) && total > 0 && used >= 0 && used <= total) sample.vram = 100 * (used / total);
         if (typeof m?.gpuTemperatureC === "number" && Number.isFinite(m.gpuTemperatureC)) sample.temperature = m.gpuTemperatureC;
         if (++count >= 2 || (sample.cpu !== null && sample.read !== null && sample.write !== null && sample.receive !== null && sample.send !== null)) finish();
       } catch (e) {

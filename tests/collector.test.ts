@@ -260,6 +260,15 @@ test("Collector and its stall bound refuse a non-count interval or stall at cons
   expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: 1 }, "bad;id")).toThrow("invalid session id");
   expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1 }, "20261211-122115")).toBeInstanceOf(Collector);
   expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1, stallMs: 250 }, "20261211-122115")).toBeInstanceOf(Collector);
+  // Past signed 32-bit ms one JS timer clamps to 1 ms, firing the watchdog at once on a
+  // healthy stream: the largest armable stall passes, one ms past it (and the interval
+  // naming it) refuses at construction instead.
+  expect(stallMsFor(1_073_726)).toBeLessThanOrEqual(2_147_483_647);
+  expect(() => stallMsFor(1_073_727), "interval past timer ceiling").toThrow("interval must be a positive integer");
+  expect(() => stallMsFor(Number.MAX_SAFE_INTEGER), "safe but unarmable interval").toThrow("interval must be a positive integer");
+  expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: 2_000_000 }, "20261211-122115"), "interval past timer ceiling").toThrow("interval must be a positive integer");
+  expect(() => new Collector({ sortie: "/no/such/sortie", intervalS: 1, stallMs: 2_147_483_648 }, "20261211-122115"), "stall past timer ceiling").toThrow("stall must be a positive integer");
+  expect(new Collector({ sortie: "/no/such/sortie", intervalS: 1, stallMs: 2_147_483_647 }, "20261211-122115")).toBeInstanceOf(Collector);
 });
 
 test("Collector kills a stream that stalls without samples and reports down", async () => {

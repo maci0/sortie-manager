@@ -157,7 +157,9 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
   const step = Math.min(12, 120 / values.length);
   finite.forEach((value, index) => {
     if (value == null) return;
-    const height = Math.max(1, 26 * value / peak);
+    // Ratio first: `26 * value` overflows to Infinity for a finite rate past ~7e306 (the peak
+    // itself), which drew an infinite rect instead of a full-height one.
+    const height = Math.max(1, 26 * (value / peak));
     chart.append(svg("rect", { x: 120 - (values.length - index) * step, y: 27 - height, width: step - 2, height,
       fill: index === values.length - 1 ? "var(--cyan)" : "var(--route)" }));
   });

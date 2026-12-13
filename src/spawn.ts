@@ -43,6 +43,9 @@ export function killGroup(proc: { pid: number; kill(signal?: "SIGKILL"): void })
 /** How long to wait for a pipe to close after its child exited, before the collect settles without it. */
 const PIPE_GRACE_MS = 1_000;
 
+/** Largest delay one JS timer can arm: past signed 32-bit ms the runtime clamps to 1 ms, so a longer wait is armed in chunks (see `later` in `collectOutput`). */
+export const MAX_TIMER_MS = 2_147_483_647;
+
 /**
  * Length of the prefix of `chunk[0..take)` that ends on a complete UTF-8 sequence, so the
  * cap never manufactures a U+FFFD: a sequence cut by the cap is dropped whole, like the
@@ -194,7 +197,13 @@ export async function collectOutput(
 
   let timedOut = false;
   const timers: ReturnType<typeof setTimeout>[] = [];
-  const later = (ms: number, fn: () => void) => timers.push(timersImpl.setTimeout(fn, ms));
+  // Arm in `MAX_TIMER_MS` chunks: one timer past signed 32-bit ms is clamped by the runtime
+  // to 1 ms, timing out a healthy child at once (a 3e9 ms deadline fired before `echo`).
+  // A wait at or under the ceiling arms exactly as before, fake queues included.
+  const later = (ms: number, fn: () => void): void => {
+    const arm = (left: number) => timers.push(timersImpl.setTimeout(left > MAX_TIMER_MS ? () => arm(left - MAX_TIMER_MS) : fn, Math.min(left, MAX_TIMER_MS)));
+    arm(ms);
+  };
   const settleOnGrace = () =>
     later(PIPE_GRACE_MS, () => {
       if (pipesDone) return;

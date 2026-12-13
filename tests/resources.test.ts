@@ -128,6 +128,18 @@ test("sampleMachine reads non-finite or out-of-range VRAM as missing, never a fa
   }
 });
 
+test("sampleMachine reads a fully-used huge VRAM share as 100, not Infinity", async () => {
+  // Regression pin: `100 * used / total` evaluates left-to-right, so used = total = 1e308
+  // formed Infinity before dividing and settled vram as Infinity ("Infinity%"); ratio-first
+  // (the disk/memory shares above) reads the same full GPU as 100.
+  const done = sampleMachine("m", 5_000, noAbort());
+  const raw = `{"t":"m","m":{"cpuPct":1,"gpuMemoryUsedMiB":1e308,"gpuMemoryTotalMiB":1e308,"gpuTemperatureC":40}}`;
+  FakeSocket.last?.emit("message", raw);
+  FakeSocket.last?.emit("message", raw);
+  const settled = await done;
+  expect(settled.vram).toBe(100);
+});
+
 test("sampleMachine ignores malformed frames until the window, and down/abort settle with the last good sample", async () => {
   const down = sampleMachine("m", 5_000, noAbort());
   FakeSocket.last?.emit("message", "not json");

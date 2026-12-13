@@ -18,6 +18,10 @@ test("provisioning refuses a non-integer slot cap or queue wait at construction"
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => new Provisioning(1, bad), String(bad)).toThrow("provisioning wait must be a positive integer");
   }
+  // Past the 32-bit timer ceiling the one queue-wait timer would clamp to 1 ms and cancel
+  // queued copies at once, so the ceiling itself passes and one ms past it refuses.
+  expect(() => new Provisioning(1, 2_147_483_648), "wait past timer ceiling").toThrow("provisioning wait must be a positive integer");
+  expect(new Provisioning(1, 2_147_483_647)).toBeInstanceOf(Provisioning);
   // The production shape (server wires 4 and the default wait) still constructs and caps.
   const queue = new Provisioning(4);
   const slots = [queue.terminalSlot(), queue.terminalSlot(), queue.terminalSlot(), queue.terminalSlot()];

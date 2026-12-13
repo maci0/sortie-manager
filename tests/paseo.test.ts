@@ -73,6 +73,10 @@ test("Paseo tunnels refuse a non-integer readiness bound at construction", () =>
   for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
     expect(() => new PaseoTunnels("/no/such/sortie", bad), String(bad)).toThrow("paseo tunnel timeout must be a positive integer");
   }
+  // Past the 32-bit timer ceiling the one readiness timer would clamp to 1 ms and stop
+  // every tunnel at once, so the ceiling itself passes and one ms past it refuses.
+  expect(() => new PaseoTunnels("/no/such/sortie", 2_147_483_648), "timeout past timer ceiling").toThrow("paseo tunnel timeout must be a positive integer");
+  expect(new PaseoTunnels("/no/such/sortie", 2_147_483_647)).toBeInstanceOf(PaseoTunnels);
   expect(new PaseoTunnels("/no/such/sortie", 1)).toBeInstanceOf(PaseoTunnels);
 });
 

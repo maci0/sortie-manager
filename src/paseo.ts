@@ -4,7 +4,7 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./childenv.ts";
-import { GROUP_SPAWN, killGroup, REAL_TIMERS, releaseReader, type CollectTimers } from "./spawn.ts";
+import { GROUP_SPAWN, killGroup, MAX_TIMER_MS, REAL_TIMERS, releaseReader, type CollectTimers } from "./spawn.ts";
 import { headChars } from "./text.ts";
 
 /**
@@ -103,7 +103,8 @@ export class PaseoTunnels {
     // The readiness bound is this aggregate's own invariant: a NaN/negative timeout arms a
     // 1 ms timer that stops every tunnel before it can ready, and an unsafe one names a
     // deadline no caller chose. Refuse at construction like `bounded()` refuses its parallel.
-    if (!Number.isSafeInteger(timeout) || timeout < 1) throw new Error("paseo tunnel timeout must be a positive integer");
+    // Past `MAX_TIMER_MS` the one readiness timer clamps to 1 ms and stops every tunnel at once.
+    if (!Number.isSafeInteger(timeout) || timeout < 1 || timeout > MAX_TIMER_MS) throw new Error("paseo tunnel timeout must be a positive integer");
     this.sortie = sortie;
     this.timeout = timeout;
     this.ts = ts;

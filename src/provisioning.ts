@@ -5,7 +5,7 @@ import type { SortieResult } from "./sortie.ts";
 import { errFields, errMessage, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { redact } from "./redact.ts";
-import type { CollectTimers } from "./spawn.ts";
+import { MAX_TIMER_MS, type CollectTimers } from "./spawn.ts";
 import { tailChars } from "./text.ts";
 
 export const PROVISION_RUNTIME_MS: number = 10 * 60_000;
@@ -63,7 +63,8 @@ export class Provisioning {
     // (`active >= NaN` never holds), a fractional one admits its ceiling, and a non-positive
     // or NaN wait cancels every queued copy on the first timer tick instead of after the wait.
     if (!Number.isSafeInteger(parallel) || parallel < 1) throw new Error("provisioning parallel must be a positive integer");
-    if (!Number.isSafeInteger(waitMs) || waitMs < 1) throw new Error("provisioning wait must be a positive integer");
+    // Past `MAX_TIMER_MS` the one queue-wait timer clamps to 1 ms and cancels queued copies at once.
+    if (!Number.isSafeInteger(waitMs) || waitMs < 1 || waitMs > MAX_TIMER_MS) throw new Error("provisioning wait must be a positive integer");
     this.parallel = parallel;
     this.waitMs = waitMs;
     this.now = now;
