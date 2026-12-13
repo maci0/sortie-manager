@@ -874,6 +874,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // with the dashboard instead of waterfalling a hop behind the entry parse.
         // No wall stream connects until "Show desktops" is pressed.
         for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hints += preloadLow(lazy);
+        // The plain-graphics chunk (web/viz/potato.ts, the Canvas 2D renderer string)
+        // is lazy-imported by mountPotato on the first graphics mount: modulepreload
+        // it low beside the entry (~4.4 KB) so the interim/fallback paint lands with
+        // the fleet instead of waterfalling a hop behind the entry parse. A missing
+        // or renamed chunk simply skips its hint, like the lanes marker above.
+        for (const [lazy, text] of lazyTexts) if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hints += preloadLow(lazy);
         for (const [lazy, text] of lazyTexts) {
           if (!text.includes("Needs attention")) continue;
           hints += preloadLow(lazy);

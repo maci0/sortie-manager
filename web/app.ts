@@ -10,7 +10,6 @@ import type { Dock } from "./term.ts";
 import { Activity } from "./alerts.ts";
 import type { TelemetrySample } from "./telemetry.ts";
 import { lampOf, layout, pickMachine, stepMachine, type Graph, type Lamp, type ScopeView, type TopologyView } from "./viz/model.ts";
-import { PotatoScope, PotatoTopology } from "./viz/potato.ts";
 import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
@@ -383,10 +382,32 @@ function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
   drawScope();
 }
 
-/** Paints the topology/scope with the always-available Canvas 2D renderers. */
-function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement) {
-  topo ??= new PotatoTopology(topoHost);
-  scope ??= new PotatoScope(scopeHost);
+/** Canvas 2D renderer module (`web/viz/potato.ts`), split from the entry chunk (98,051 B raw / 33,392 B gzip): every auto-mode visit needs it as the interim/fallback paint, but statically importing it priced that paint into the first-interactive entry. Waiting one round trip for it would only waterfall the map behind the fleet poll, so `src/server.ts` modulepreloads it low beside the entry (like lanes/telemetry/wall) — the bytes still arrive before first paint on a warm connection, and a chunk failure names itself instead of silently losing the map (the canvas hosts keep their accessible live text). */
+type PotatoModule = typeof import("./viz/potato.ts");
+let potatoPromise: Promise<PotatoModule> | null = null;
+/** The potato module, imported once and reused; a rejected load clears the cache so the next mount retries and names the failure again. */
+function potatoModule(): Promise<PotatoModule> {
+  potatoPromise ??= import("./viz/potato.ts").catch((e: unknown) => {
+    potatoPromise = null;
+    throw e;
+  });
+  return potatoPromise;
+}
+
+/** Paints the topology/scope with the Canvas 2D renderers, once their chunk lands. Superseded mounts (gen mismatch) dispose what they built instead of publishing over their successor. */
+async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: number): Promise<void> {
+  let mod: PotatoModule;
+  try {
+    mod = await potatoModule();
+  } catch (e) {
+    if (gen !== graphicsGen) return;
+    console.warn("sortie-manager: plain graphics failed to load, topology unavailable", e);
+    setStatus("action-status", "Plain graphics failed to load — the topology map is unavailable. Reload the page to try again.", "bad");
+    return;
+  }
+  if (gen !== graphicsGen) return;
+  topo ??= new mod.PotatoTopology(topoHost);
+  scope ??= new mod.PotatoScope(scopeHost);
   publishViews(topoHost, scopeHost);
 }
 
@@ -401,7 +422,10 @@ async function mountGraphics() {
   const scopeHost = $("scope");
   // Potato first so the map paints without waiting on the GPU chunk; the GPU
   // path below replaces it in place on success (or leaves it on failure).
-  if (mode() === "auto") mountPotato(topoHost, scopeHost);
+  // Awaited only to join its failure naming (mountPotato never throws on a
+  // chunk failure — it names it on the status line — so this mount's later
+  // GPU attempt still runs; it just finds no interim paint to replace).
+  if (mode() === "auto") await mountPotato(topoHost, scopeHost, gen);
   if (mode() === "auto") {
     try {
       // The GPU chunk is the largest lazy transfer (~209 KB brotli); potato already
@@ -479,7 +503,7 @@ async function mountGraphics() {
     }
   }
   if (gen !== graphicsGen) return;
-  mountPotato(topoHost, scopeHost);
+  await mountPotato(topoHost, scopeHost, gen);
 }
 
 function syncModeRadios() {
@@ -1760,6 +1784,21 @@ async function probe(id: string, profile: string) {
 
 // Terminals and desktops load on first use: xterm and noVNC are heavy, and most visits only watch the fleet.
 let dockPromise: Promise<Dock> | null = null;
+/* Warm the terminal chunk (~476 KB raw / ~125 KB gzip) on intent (hover/focus of a terminal action) so the click does not pay its download serially after it. Fired once per page; a failed warm clears both flags so the click retries and names the failure, like dock() itself. The GPU chunk stays idle-gated instead: at ~1 MB raw it is never worth warming on a hover. */
+let dockWarmed = false;
+function warmDock(): void {
+  if (dockWarmed) return;
+  dockWarmed = true;
+  void dock().catch(() => { dockWarmed = false; });
+}
+/* Bind hover/focus warming to every terminal/desktop action button (machine actions + dock toggle): the first pointer dwell or keyboard focus on any of them starts the chunk fetch behind the click. */
+function warmDockOnIntent(): void {
+  const targets = document.querySelectorAll<HTMLButtonElement>('[data-act="attach"], [data-act="logs"], [data-act="shell"], [data-act="session-shell"], [data-act="dmesg"], [data-act="desktop"], #dock-toggle');
+  for (const b of targets) {
+    b.addEventListener("pointerenter", warmDock, { once: true });
+    b.addEventListener("focus", warmDock, { once: true });
+  }
+}
 function dock(): Promise<Dock> {
   // Drop a rejected load so the next terminal open retries instead of failing forever
   // on one transient chunk error (callers already report "did not load" per attempt).
@@ -2609,6 +2648,7 @@ async function boot() {
   // renderFleet also draws the topology against whatever renderer is mounted.
   const graphics = mountGraphics();
   void graphics;
+  warmDockOnIntent();
   // dataset.act is the DOM boundary (a string); the cast names the closed set act() switches on, so a bad data-act fails tsc at a new arm instead of silently falling through.
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act as MachineAction, b), "action-status"));
   const filter = $<HTMLInputElement>("fleet-filter");

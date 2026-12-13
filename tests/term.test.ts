@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { openTerminalLink } from "../web/term.ts";
 
 test("terminal links open only http(s), in a new tab without an opener", () => {
@@ -44,4 +45,13 @@ test("terminal links open only http(s), in a new tab without an opener", () => {
     if (prev === undefined) delete g.window;
     else g.window = prev;
   }
+});
+
+test("a failed terminal stylesheet names itself in the pane instead of silently unstyling it", () => {
+  const term = readFileSync("web/term.ts", "utf8");
+  // The chunk loading fine hid a failed /xterm.css: every terminal rendered unstyled
+  // with no trace. The error listener now records the failure and openTerm names it.
+  expect(term).toContain("xtermCssFailed");
+  expect(term).toContain('link.addEventListener("error"');
+  expect(term).toContain("Terminal styles failed to load");
 });

@@ -604,3 +604,25 @@ test("data-saver connections keep the potato paint instead of eagerly downloadin
   expect(app).toContain('connection?.saveData) return;');
   expect(app.indexOf("saveData")).toBeLessThan(app.indexOf('import("./viz/gpu.ts")'));
 });
+
+test("the potato renderer is split from the entry chunk and names a failed load", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  // Statically importing potato priced its bytes into the entry every visit parses
+  // before first paint; mountPotato now awaits the dynamic chunk (modulepreloaded
+  // low by src/server.ts), and a failed chunk names itself on the status line.
+  expect(app).not.toContain('import { PotatoScope, PotatoTopology } from "./viz/potato.ts";');
+  expect(app).toContain('import("./viz/potato.ts")');
+  expect(app).toContain("Plain graphics failed to load");
+  expect(app).toContain("async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: number)");
+});
+
+test("terminal chunk warms on intent, GPU chunk stays idle-gated", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  // Hover/focus on a terminal action starts the terminal chunk behind the click;
+  // a failed warm clears the flag so the click retries. GPU stays behind idle.
+  expect(app).toContain("function warmDock()");
+  expect(app).toContain("warmDockOnIntent();");
+  expect(app).toContain('"pointerenter", warmDock');
+  expect(app).toContain('"focus", warmDock');
+  expect(app).toContain('import("./viz/gpu.ts")');
+});
