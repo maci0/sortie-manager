@@ -38,7 +38,12 @@ const NOMAD_SELF_BYTES = 200_000;
  * in POSIX sh (no pipefail). Header rows drop out on the numeric-pid test either way.
  */
 const PSLIST =
-  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$4))}'; }; ";
+  // `LC_ALL=C` on every awk leg (the Tailscale socket grep's pin below): the
+  // `/^[0-9]+$/` header test is a collation range under a UTF-8 login locale,
+  // and `substr` counts characters under a multibyte gawk but bytes under
+  // mawk/BusyBox, so the args column start (and the byte cap the server
+  // re-cuts by grapheme) would otherwise depend on the remote awk+locale.
+  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$4))}'; }; ";
 /**
  * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
  * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would

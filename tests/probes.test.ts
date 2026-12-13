@@ -102,6 +102,18 @@ test("the gauntlet probe lists agents by command name, with bounded command line
   expect(probeScript("gauntlet", "20261211-122115")).not.toContain("-C gauntlet");
 });
 
+test("pslist awk legs pin LC_ALL=C (collation range + substr byte/char)", () => {
+  // Every pslist fallback leg rides the Tailscale socket grep's pin: the
+  // `/^[0-9]+$/` header test is a collation range under a UTF-8 login locale,
+  // and `substr` counts characters under a multibyte gawk but bytes under
+  // mawk/BusyBox, so the args start would otherwise depend on the remote
+  // awk+locale. All three legs (etimes, pid+args, bare ps) pin it.
+  for (const profile of ["gauntlet", "k0s", "blender"]) {
+    const script = defined(probeScript(profile, "20261211-122115"));
+    expect(script.match(/LC_ALL=C awk '\$1 ~ /g), profile).toHaveLength(3);
+  }
+});
+
 test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox machines)", async () => {
   // A minimal musl image ships wget without curl; without the probe fallback the card
   // would show the login shell's `curl: not found` in place of the API's own answer.
