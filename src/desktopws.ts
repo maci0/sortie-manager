@@ -9,7 +9,7 @@
  */
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
-import { REAL_TIMERS, type CollectTimers } from "./timers.ts";
+import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 
 /** Parked-waiter queue holder on the desktop socket's data (`DesktopData.resumeDesktop` in `server.ts`). */
 interface DesktopWsData {
@@ -65,6 +65,9 @@ interface TermStallData {
 export function termStall(d: TermStallData, pause: () => void, onStall: () => void, ms: number = TERM_STALL_MS, timers: CollectTimers = REAL_TIMERS): void {
   pause();
   if (d.stallTimer) return;
+  // Same clamp guard as every other one-shot deadline here: past MAX_TIMER_MS (or
+  // non-finite/negative) the runtime fires in 1 ms and tears down a healthy stream.
+  if (!Number.isSafeInteger(ms) || ms < 0 || ms > MAX_TIMER_MS) throw new Error("stall must be a non-negative integer");
   d.stallTimer = timers.setTimeout(() => {
     d.stallTimer = null;
     onStall();

@@ -26,7 +26,7 @@ import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { redact, redactDeep } from "./redact.ts";
 import { drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, releaseReader } from "./spawn.ts";
-import { everyMs, REAL_TIMERS, type CollectTimers } from "./timers.ts";
+import { everyMs, MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { AgentTraces } from "./agent-telemetry.ts";
 import { logQuery, LogSearch } from "./log-search.ts";
 import { timelineItems } from "./timeline.ts";
@@ -226,6 +226,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // seeded replay advances simulated time once and settles them all; production omits
   // `cfg.timers` and keeps real timers.
   const timers: CollectTimers = cfg.timers ?? REAL_TIMERS;
+  // The orphan grace is armed on a raw setTimeout below: a value past MAX_TIMER_MS
+  // (or non-finite/negative) clamps to 1 ms and reaps a healthy keepOnClose client
+  // at once, like the deadline constructors in collector/provisioning/paseo refuse.
+  if (cfg.orphanMs !== undefined && (!Number.isSafeInteger(cfg.orphanMs) || cfg.orphanMs < 0 || cfg.orphanMs > MAX_TIMER_MS)) throw new Error("orphan grace must be a non-negative integer");
   const clearOrphan = (d: TermData): void => {
     if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
   };

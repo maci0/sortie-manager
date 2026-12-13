@@ -116,6 +116,14 @@ test("wsDesktopSend resumes the socket it paused when drain releases the waiter"
   expect(stalled).toBe(false);
 });
 
+test("termStall refuses a bound the runtime would clamp to a 1 ms teardown", () => {
+  // Past MAX_TIMER_MS (or NaN/negative) Bun/Node fires in 1 ms, tearing down a
+  // healthy terminal instead of after the chosen stall bound.
+  for (const bad of [-1, 1.5, Number.NaN, 2_147_483_648]) {
+    expect(() => termStall({}, () => {}, () => {}, bad), String(bad)).toThrow("stall must be a non-negative integer");
+  }
+});
+
 test("termStall pauses once per stall and tears down a reader that never drains", async () => {
   const d: { stallTimer?: ReturnType<typeof setTimeout> | null } = {};
   let pauses = 0;

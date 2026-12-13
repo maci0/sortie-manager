@@ -72,6 +72,25 @@ test("everyMs repeats on the seam it armed, disarms through the same seam, and s
   expect(interval.clearedBy).toEqual(["interval"]);
 });
 
+test("everyMs refuses a delay the runtime would clamp to a 1 ms busy loop", () => {
+  // A heartbeat past MAX_TIMER_MS (or NaN/negative/fractional) arms a 1 ms timer in
+  // Bun/Node, re-firing `fn` every millisecond instead of at the chosen cadence.
+  const fake: CollectTimers = { setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout>, clearTimeout: () => {} };
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648]) {
+    expect(() => everyMs(fake, () => {}, bad), String(bad)).toThrow("interval must be a positive integer");
+  }
+});
+
+test("collectOutput never arms a 1 ms clamp for a NaN/negative deadline", async () => {
+  // Regression pin: `Math.min(NaN, MAX_TIMER_MS)` is NaN and a negative wait arms
+  // at once, either timing out a healthy child. A refused deadline settles on exit.
+  for (const bad of [Number.NaN, -5]) {
+    const r = await collectOutput(sh("echo done"), { timeoutMs: bad, maxBytes: 1024 });
+    expect(r.out, String(bad)).toBe("done\n");
+    expect(r.timedOut, String(bad)).toBe(false);
+  }
+});
+
 test("bounded validates count and parallel instead of hanging or running unbounded", async () => {
   await expect(bounded(-1, 1, async (): Promise<number> => 0)).rejects.toThrow("count must be a non-negative integer");
   await expect(bounded(1.5, 1, async (): Promise<number> => 0)).rejects.toThrow("count must be a non-negative integer");

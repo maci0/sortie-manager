@@ -20,6 +20,11 @@ export const REAL_TIMERS: CollectTimers = { setTimeout: (fn, ms) => setTimeout(f
  * the arm used, so a drain/close/stop settles it on either path.
  */
 export function everyMs(timers: CollectTimers, fn: () => void, ms: number): () => void {
+  // A delay past the signed-32-bit timer ceiling (or non-finite/negative) is clamped
+  // by the runtime to 1 ms, turning a slow heartbeat into a busy loop that re-fires
+  // `fn` every millisecond. Refuse it here like the one-shot deadline constructors
+  // (`stallMsFor`, `Provisioning`, `PaseoTunnels`) refuse theirs.
+  if (!Number.isSafeInteger(ms) || ms < 1 || ms > MAX_TIMER_MS) throw new Error("interval must be a positive integer");
   if (timers.setInterval && timers.clearInterval) {
     const handle = timers.setInterval(fn, ms);
     return () => timers.clearInterval?.(handle);

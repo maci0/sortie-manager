@@ -162,7 +162,12 @@ export async function collectOutput(
   // to 1 ms, timing out a healthy child at once (a 3e9 ms deadline fired before `echo`).
   // A wait at or under the ceiling arms exactly as before, fake queues included.
   const later = (ms: number, fn: () => void): void => {
-    const arm = (left: number) => timers.push(timersImpl.setTimeout(left > MAX_TIMER_MS ? () => arm(left - MAX_TIMER_MS) : fn, Math.min(left, MAX_TIMER_MS)));
+    // A non-finite, negative or fractional wait names no deadline: NaN/negative arm
+    // a 1 ms timer that times out a healthy child at once (the runtime clamp this
+    // chunking exists to avoid). Floor a finite wait to whole ms, refuse the rest
+    // by never arming (the child then settles on exit/pipes, as a deadline-less call).
+    if (!Number.isFinite(ms) || ms < 0) return;
+    const arm = (left: number) => timers.push(timersImpl.setTimeout(left > MAX_TIMER_MS ? () => arm(left - MAX_TIMER_MS) : fn, Math.min(Math.floor(left), MAX_TIMER_MS)));
     arm(ms);
   };
   const settleOnGrace = () =>
