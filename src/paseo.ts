@@ -4,7 +4,7 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./childenv.ts";
-import { GROUP_SPAWN, killGroup, releaseReader } from "./spawn.ts";
+import { cancelReader, GROUP_SPAWN, killGroup, releaseReader } from "./spawn.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { headChars } from "./text.ts";
 
@@ -169,11 +169,12 @@ export class PaseoTunnels {
         // stderr pipe would otherwise keep this read (stream + lock + closure)
         // pending for its lifetime, one per stopped forward.
         const stderrReader = proc.stderr.getReader();
-        // Release the lock the reader holds once the read loop ends, however it
-        // ends (cancel included): a bare cancel leaves the lock held and the
-        // stream pinned for the proc's life. A cancel rejection is the
-        // already-ended stream, not a failure; the loop's finally releases.
-        tunnel.stopStderr = () => { void stderrReader.cancel().catch(() => {}).then(() => releaseReader(stderrReader)); };
+        // `cancelReader` frees the lock the reader holds once the cancel
+        // settles, however the read loop ends (cancel included): a bare
+        // cancel leaves the lock held and the stream pinned for the proc's
+        // life. A cancel rejection is the already-ended stream, not a
+        // failure; the loop's finally releases too (a repeat is a no-op).
+        tunnel.stopStderr = () => { cancelReader(stderrReader); };
         await (async () => {
           try {
             for (;;) {

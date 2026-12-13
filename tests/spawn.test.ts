@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { endStdin, GROUP_SPAWN, collectOutput, drainStderr, killGroup } from "../src/spawn.ts";
+import { cancelReader, endStdin, GROUP_SPAWN, collectOutput, drainStderr, killGroup, releaseReader } from "../src/spawn.ts";
 import { everyMs, type CollectTimers } from "../src/timers.ts";
 import { bounded } from "../src/concurrency.ts";
 
@@ -14,6 +14,25 @@ test("endStdin ends the pipe once and swallows an already-closed one", () => {
   endStdin({ stdin: { end: () => { ends++; } } });
   expect(ends).toBe(1);
   expect(() => endStdin({ stdin: { end: () => { throw new Error("EPIPE: stdin closed"); } } })).not.toThrow();
+});
+
+test("cancelReader releases the lock even when the cancel rejects, naming the cause", async () => {
+  // The old bare teardown discarded a cancel rejection and left the lock held
+  // (stream pinned for its life) whenever the cancel path itself failed. The
+  // helper frees the lock on either settle and hands the rejection to the
+  // caller's handler.
+  let released = 0;
+  const named: unknown[] = [];
+  cancelReader({ cancel: () => Promise.reject(new Error("cancel-boom")), releaseLock: () => { released++; } }, (e) => { named.push(e); });
+  await Bun.sleep(0);
+  expect(released).toBe(1);
+  expect(named).toHaveLength(1);
+  expect((named[0] as Error).message).toBe("cancel-boom");
+  let releasedOk = 0;
+  cancelReader({ cancel: () => Promise.resolve(), releaseLock: () => { releasedOk++; } });
+  await Bun.sleep(0);
+  expect(releasedOk).toBe(1);
+  expect(releaseReader).toBeDefined();
 });
 
 test("everyMs repeats on the seam it armed, disarms through the same seam, and stops after disarm", () => {

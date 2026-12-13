@@ -277,3 +277,19 @@ test("workload scan failure re-enables Refresh and names its cause", () => {
   expect(pv).toContain("Workload check failed");
   expect(pv).toContain("catch (e) { failScan(e); }");
 });
+
+// Reader-cancel teardowns discarded their rejection bare: a failed cancel
+// left the lock held and the stream pinned for its life, with no trace.
+// `cancelReader` (src/spawn.ts) frees the lock on either settle and hands a
+// rejection to the caller's handler; collectOutput's post-grace sweep and
+// the desktop/terminal/Paseo stops route through it. Behavior pinned in
+// tests/spawn.test.ts.
+test("reader cancel teardowns release the lock on rejection via cancelReader", () => {
+  const spawn = readFileSync("src/spawn.ts", "utf8");
+  expect(spawn).not.toContain("void reader.cancel().catch(() => {});");
+  expect(spawn).toContain("export function cancelReader");
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).not.toContain("void stdoutReader.cancel().catch(() => {});");
+  expect(server).not.toContain("void r.cancel().catch(() => {});");
+  expect(readFileSync("src/paseo.ts", "utf8")).not.toContain("void stderrReader.cancel().catch(() => {}).then");
+});

@@ -14,6 +14,24 @@ export function releaseReader(reader: { releaseLock(): void }): void {
   try { reader.releaseLock(); } catch { /* already released */ }
 }
 
+/** Cancel `reader` and release its lock once the cancel settles, success or rejection alike, so a failed cancel cannot pin the stream locked for its life. A rejection is an already-ended stream (the normal teardown case): a still-current reader's genuine failure still surfaces through its read loop's catch, so this stays silent unless the caller passes `onError` to name it. */
+export function cancelReader(reader: { cancel(): Promise<unknown>; releaseLock(): void }, onError?: (e: unknown) => void): void {
+  try {
+    void Promise.resolve(reader.cancel()).then(
+      () => releaseReader(reader),
+      (e: unknown) => {
+        onError?.(e);
+        releaseReader(reader);
+      },
+    );
+  } catch (e) {
+    // A synchronous throw (a locked-then-closed reader) is the same already-ended
+    // fact as a rejection: free the lock here instead of stranding it.
+    onError?.(e);
+    releaseReader(reader);
+  }
+}
+
 /** End a child's stdin, swallowing an already-closed pipe. */
 export function endStdin(proc: { stdin: { end(): void } }): void {
   try { proc.stdin.end(); } catch { /* already closed */ }
@@ -201,7 +219,7 @@ export async function collectOutput(
     return { out, err, code: proc.exitCode ?? -1, timedOut };
   } finally {
     for (const t of timers) timersImpl.clearTimeout(t);
-    for (const reader of [...readers]) void reader.cancel().catch(() => {});
+    for (const reader of [...readers]) cancelReader(reader);
   }
 }
 
@@ -240,6 +258,6 @@ export function drainStderr(
   })();
   return {
     text: () => stderr,
-    cancel: () => { void reader.cancel().catch(() => {}); },
+    cancel: () => { cancelReader(reader, (e) => { if (isCurrent()) onError(e); }); },
   };
 }

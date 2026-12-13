@@ -25,7 +25,7 @@ import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { redact, redactDeep } from "./redact.ts";
-import { drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, releaseReader } from "./spawn.ts";
+import { cancelReader, drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, releaseReader } from "./spawn.ts";
 import { everyMs, MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { AgentTraces } from "./agent-telemetry.ts";
 import { logQuery, LogSearch } from "./log-search.ts";
@@ -2072,7 +2072,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // nowhere, but pinning the stream and the `sortie ssh` child) for the child's
           // life after the page left, since only the kill in `close` half-ended it.
           const stdoutReader = vnc.stdout.getReader();
-          const stopStdout = () => { void stdoutReader.cancel().catch(() => {}); stopStderr(); };
+          const stopStdout = () => { cancelReader(stdoutReader); stopStderr(); };
           d.stopStdout = stopStdout;
           // Desktop delivery is backpressured (`wsDesktopSend`): a frame the socket
           // buffer refuses (-1) parks this read until `drain` (or the stall teardown),
@@ -2213,8 +2213,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // (or `stopAll`) releases them at once: a grandchild holding a pipe open
             // past the group kill otherwise keeps both readers pending — streams and
             // locks pinned — for the grandchild's life, long after the tab is gone.
-            const readers: { cancel(): Promise<unknown> }[] = [];
-            d.stopStdout = () => { for (const r of readers) void r.cancel().catch(() => {}); };
+            const readers: { cancel(): Promise<unknown>; releaseLock(): void }[] = [];
+            d.stopStdout = () => { for (const r of readers) cancelReader(r); };
             for (const stream of [proc.stdout, proc.stderr] as ReadableStream<Uint8Array>[]) {
               void (async () => {
                 const reader = stream.getReader();
