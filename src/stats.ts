@@ -296,11 +296,14 @@ function cpuTimes(fields: string[]): CpuTimes | null {
 
 function psiAvg10(lines: string[] | undefined, kind: "some" | "full"): number | null {
   const line = lines?.find((l) => l.startsWith(`${kind} `));
-  const m = line?.match(/avg10=([\d]+(?:\.[\d]*)?|\.[\d]+)/);
+  // Capture the field whole (to whitespace) and hold it to the same strict decimal as
+  // `numField`: a partial-prefix match would read `avg10=1e308` as 1 and `avg10=0x32` as 0,
+  // fabricating a stall share from a malformed field instead of missing telemetry.
+  const m = line?.match(/avg10=(\S+)/);
   if (!m) return null;
-  const v = Number(m[1]);
+  const v = numField(m[1], NaN);
   // avg10 is a percentage (0-100 by construction): a larger finite read is malformed, not a real stall share.
-  return Number.isFinite(v) && v <= 100 ? v : null;
+  return Number.isFinite(v) && v >= 0 && v <= 100 ? v : null;
 }
 
 const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
