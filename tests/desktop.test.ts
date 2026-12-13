@@ -41,13 +41,13 @@ test("view-only filter holds a partial message across chunks", () => {
   expect(second.carry.length).toBe(0);
 });
 
-test("view-only filter frames a genuine noVNC SetExtendedDesktopSize (screen count at byte 7)", () => {
+test("view-only filter frames a genuine noVNC SetExtendedDesktopSize (screen count at byte 6)", () => {
   // noVNC setDesktopSize wire form: type, pad, width u16, height u16, number-of-screens u8, pad u8, then 16 bytes per screen.
-  const one = u8(251, 0, 0, 200, 0, 100, 0, 1, ...new Array(16).fill(0));
+  const one = u8(251, 0, 0, 200, 0, 100, 1, 0, ...new Array(16).fill(0));
   expect(viewOnlyMessageLen(one, 251)).toBe(24);
   const m251 = new Uint8Array(40);
   m251[0] = 251;
-  m251[7] = 2;
+  m251[6] = 2;
   m251.set(keyDown, 16); // payload bytes that look like a KeyEvent stay inert inside the message
   const fb = u8(...fbReq);
   const { fwd, carry } = viewOnlyFilter(u8(...m251, ...fb), u8());
@@ -69,7 +69,7 @@ test("view-only filter frames multi-screen SetExtendedDesktopSize whole, so payl
   // next allowed message's payload as a new message. The payload KeyEvent must stay inert payload.
   const m251 = new Uint8Array(40);
   m251[0] = 251;
-  m251[7] = 2;
+  m251[6] = 2;
   const enc = new Uint8Array(36);
   enc[0] = 2;
   enc[3] = 8;
@@ -79,7 +79,7 @@ test("view-only filter frames multi-screen SetExtendedDesktopSize whole, so payl
   expect([...fwd]).toEqual([...m251, ...enc]);
   expect(carry.length).toBe(0);
   expect(viewOnlyMessageLen(m251, 251)).toBe(40);
-  expect(viewOnlyMessageLen(u8(251, 0, 0, 200, 0, 100, 0, 1, ...new Array(16).fill(0)), 251)).toBe(24);
+  expect(viewOnlyMessageLen(u8(251, 0, 0, 200, 0, 100, 1, 0, ...new Array(16).fill(0)), 251)).toBe(24);
   expect(viewOnlyMessageLen(u8(248, 0, 0, 0, 0, 0, 0, 2, 5, 65, 66, 67, 68, 69), 248)).toBe(14);
 });
 

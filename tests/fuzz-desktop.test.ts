@@ -56,7 +56,7 @@ function fuzzMessage(rand: () => number): number[] {
     }
     case 251: {
       const n = pick(rand, [0, 1, 2, 255] as const);
-      m = [251, 0, 0, 0, 0, 100, n, 0, ...Array.from({ length: Math.min(n * 16, 40) }, () => 7)];
+      m = [251, 0, 0, 100, 0, 100, n, 0, ...Array.from({ length: Math.min(n * 16, 40) }, () => 7)];
       break;
     }
     case 150:

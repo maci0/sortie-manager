@@ -29,14 +29,14 @@ const VIEW_ONLY_FIXED: Readonly<Record<number, number>> = {
 
 /**
  * Length in bytes of the client message starting at `type` in `buf`, or 0 when more bytes are needed.
- * 251 (SetExtendedDesktopSize) is variable: 8-byte head (type, pad, width, height, number-of-screens at byte 7, pad), then 16 bytes per screen.
+ * 251 (SetExtendedDesktopSize) is variable: 8-byte head (type, pad, width, height, number-of-screens at byte 6, pad), then 16 bytes per screen.
  * Framing it as a fixed 24 would desync filter and VNC server by 16*(n-1) bytes, letting payload bytes of a later
  * allowed message land on a KeyEvent boundary at the server. Unknown types return 0 (held, never forwarded).
  */
 export function viewOnlyMessageLen(buf: Uint8Array, type: number): number {
   if (type === 251) {
     if (buf.length < 8) return 0;
-    const len = 8 + (buf[7] ?? 0) * 16;
+    const len = 8 + (buf[6] ?? 0) * 16;
     return buf.length >= len ? len : 0;
   }
   if (type === 2) {
