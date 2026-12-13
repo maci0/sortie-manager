@@ -101,6 +101,18 @@ test("silent lazy-import, protocol-parse, and corrupt-preset failures name their
   expect(readFileSync("web/presets.ts", "utf8")).toContain("stored presets unreadable, treating as none");
 });
 
+// A valid-JSON wrong shape (not corrupt JSON) reached parsePresets bare return with no trace,
+// so a hand-edited or older-build store read as no presets silently; an artifact error body
+// that is not JSON likewise collapsed to a bare fallback with no HTTP status. Both now name
+// the cause (the shape gate / the HTTP status) while answering as before.
+test("wrong-shaped stored presets and unreadable artifact error bodies name their cause", () => {
+  expect(readFileSync("web/presets.ts", "utf8")).toContain("stored presets unreadable (wrong shape:");
+  expect(readFileSync("web/presets.ts", "utf8")).toContain("duplicate names after NFC folding");
+  const artifacts = readFileSync("web/artifacts.ts", "utf8");
+  expect(artifacts).toContain("artifact error body unreadable");
+  expect(artifacts).toContain("Artifact request failed (HTTP " + "${" + "res.status})");
+  expect(readFileSync("web/app.ts", "utf8")).toContain("WebGL2 probe failed, staying on Canvas 2D");
+});
 // Artifact shape failures threw a bare Error() whose empty message logged
 // as an empty error field, forcing the operator to infer which field broke
 // from the stdout tail alone. Each now names the broken field; 502 stands.

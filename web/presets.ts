@@ -72,10 +72,19 @@ export function parsePresets(raw: string | null): Preset[] {
     console.warn("sortie-manager: stored presets unreadable, treating as none", e);
     return [];
   }
-  if (!Array.isArray(v) || v.length > MAX_PRESETS || !v.every(isPreset)) return [];
+  if (!Array.isArray(v) || v.length > MAX_PRESETS || !v.every(isPreset)) {
+    // A valid-JSON wrong shape is the other unreadable kind: name which gate
+    // refused it, or a hand-edited/older-build store reads as "no presets"
+    // with no console trace (the corrupt-JSON arm above already named its).
+    console.warn(`sortie-manager: stored presets unreadable (wrong shape: ${Array.isArray(v) ? `${v.length} entries` : typeof v}), treating as none`);
+    return [];
+  }
   // Stored names fold to NFC: two spellings of one name (NFC + NFD) are one preset, not two.
   const names = v.map((p) => presetName(p.name));
-  if (new Set(names).size !== v.length) return [];
+  if (new Set(names).size !== v.length) {
+    console.warn("sortie-manager: stored presets unreadable (duplicate names after NFC folding), treating as none");
+    return [];
+  }
   // copy only the known fields, so extra stored keys never reach the form
   return v.map((p, i) => ({ name: names[i] ?? p.name, form: pickForm(p.form) }));
 }

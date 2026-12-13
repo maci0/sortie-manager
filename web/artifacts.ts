@@ -50,8 +50,14 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
       signal: AbortSignal.any([closed.signal, AbortSignal.timeout(65_000)]),
     });
     if (!res.ok) {
-      const body = await res.json().catch(() => null) as { error?: { message?: string } } | null;
-      throw new Error(body?.error?.message ?? "Artifact request failed");
+      // Name the HTTP status when the error body carries no message (a proxy/
+      // truncated 502 body): a bare "Artifact request failed" left the user
+      // unable to tell a 502 from a 404 or a network cut.
+      const body = await res.json().catch((e: unknown) => {
+        console.warn("sortie-manager: artifact error body unreadable", e);
+        return null;
+      }) as { error?: { message?: string } } | null;
+      throw new Error(body?.error?.message ?? `Artifact request failed (HTTP ${res.status})`);
     }
     return res;
   }
@@ -89,6 +95,9 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
       }
     } catch (e) {
       if (mode === "list") listFailed = true;
+      // A non-Error throw reads as the bare fallback below, so warn with the
+      // value: nothing else on that path names what actually failed.
+      if (!(e instanceof Error)) console.warn(`sortie-manager: artifact ${mode} failed (non-Error)`, e);
       if (!closed.signal.aborted) status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts — ${e instanceof Error ? e.message : "Artifact request failed."} ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
     } finally {
       busy = false;

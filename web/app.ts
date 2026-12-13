@@ -405,7 +405,13 @@ async function mountGraphics() {
           // which could be a real renderer's, not this probe's.
           probe?.getExtension("WEBGL_lose_context")?.loseContext();
           return probe !== null;
-        } catch { return false; }
+        } catch (e) {
+          // A throwing probe (blocked canvas, quota) reads as "no GPU" below:
+          // name it, or a browser that could render GPU stays on potato with
+          // no trace — the import-failure catch further down never sees it.
+          console.warn("sortie-manager: WebGL2 probe failed, staying on Canvas 2D", e);
+          return false;
+        }
       })();
       if (!gpuCapable) return;
       const gpu = await import("./viz/gpu.ts");
