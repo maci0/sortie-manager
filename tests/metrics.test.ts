@@ -461,3 +461,12 @@ x{machine="m",a="farus"} 2
 x{machine="m",a="us"} 1 1796996340000
 `);
 });
+
+test("render orders samples by code point within one metric family", () => {
+  // Label values are free text: U+10000 (astral, lead surrogate D800) precedes
+  // U+E000 by UTF-16 units but follows it by code points.
+  const page: Page = new Map();
+  addPage(page, '# TYPE x gauge\nx{job="\u{10000}"} 1\nx{job="\uE000"} 1\n', {});
+  const out = render(page);
+  expect(out.indexOf("\uE000")).toBeLessThan(out.indexOf("\u{10000}"));
+});

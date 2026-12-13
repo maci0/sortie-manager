@@ -74,3 +74,13 @@ test("childEnv never inherits a folded manager spelling or XDG_CONFIG_HOME, sess
   expect(childEnv({ SORTIE_MANAGERX_PORT: "1", SORTIE_MANAGER: "2", PATH: "/bin" })).toEqual({ SORTIE_MANAGERX_PORT: "1", SORTIE_MANAGER: "2", PATH: "/bin" });
   expect(childEnv({ "SORTIE\u200d_MANAGER_PORT": "1", PATH: "/bin" })).toEqual({ "SORTIE\u200d_MANAGER_PORT": "1", PATH: "/bin" });
 });
+
+test("childEnv stores a __proto__ name as data, not a prototype mutation", () => {
+  const env: Record<string, string | undefined> = { PATH: "/bin" };
+  Object.defineProperty(env, "__proto__", { value: "polluted", enumerable: true, configurable: true });
+  const out = childEnv(env);
+  expect(Object.keys(out).sort()).toEqual(["PATH", "__proto__"]);
+  expect(Object.getOwnPropertyDescriptor(out, "__proto__")?.value).toBe("polluted");
+  expect(Object.getPrototypeOf(out)).toBe(null);
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+});

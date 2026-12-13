@@ -312,12 +312,12 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
  *  machines disagree on HELP text or TYPE for one family. */
 export function render(page: Page): string {
   const out: string[] = [];
-  for (const name of [...page.keys()].sort()) {
+  for (const name of [...page.keys()].sort(codepoint)) {
     const f = defined(page.get(name));
     if (!f.samples.length) continue;
     if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ")}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
-    out.push(...[...f.samples].sort());
+    out.push(...[...f.samples].sort(codepoint));
   }
   return out.length ? `${out.join("\n")}\n` : "";
 }

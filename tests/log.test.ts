@@ -804,3 +804,15 @@ test("ssh waiting splits by kind only while queued; the total gauge is unchanged
   expect(done).toContain("sortie_manager_ssh_probes_waiting 0");
   expect(done).not.toContain("sortie_manager_ssh_probes_waiting{");
 });
+
+test("registry renders series in code-point order, not UTF-16 unit order", () => {
+  const r = new Registry(() => 0);
+  r.observeHttp("\u{10000}", 200, 0.001);
+  r.observeHttp("\uE000", 200, 0.001);
+  const lines: string[] = [];
+  r.renderInto(lines);
+  const http = lines.filter((l) => l.includes("http_requests_total{"));
+  expect(http).toHaveLength(2);
+  expect(http[0]).toContain("\uE000");
+  expect(http[1]).toContain("\u{10000}");
+});

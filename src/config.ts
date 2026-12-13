@@ -1,5 +1,6 @@
 import { foldedKey } from "./childenv.ts";
 import { hasInvisible } from "../invisible.ts";
+import { codepoint } from "../codepoint.ts";
 import { MAX_TTL_SECONDS, type LaunchLimits } from "./launchlimits.ts";
 import { historyConfig, type HistoryConfig } from "./history.ts";
 import { errnoCode } from "./errno.ts";
@@ -129,7 +130,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // `.env` used to be silently ignored while the profiles dir stayed at the homedir default the
   // operator believed they relocated. An inexact spelling still counts as unset only when its
   // value is empty/whitespace-only, like every other variable.
-  for (const k of Object.keys(env).sort()) {
+  for (const k of Object.keys(env).sort(codepoint)) {
     // Env names are case-sensitive and these keys are SCREAMING_SNAKE_CASE: a
     // lower- or mixed-case, Turkish-İ, or padded spelling (`sortie_manager_port=9999`,
     // `SORTİE_MANAGER_PORT=9999`, `" SORTIE_MANAGER_PORT"=9999` in a hand-written
@@ -142,7 +143,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     if (KNOWN_KEYS.has(k) || trimmed(env[k]) === undefined) continue;
     const folded = foldedKey(k);
     if (folded.startsWith("SORTIE_MANAGER_") || folded === "XDG_CONFIG_HOME" || folded === "HOME") {
-      throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort().join(", ")}; variable names are case-sensitive)`);
+      throw new ConfigError(`${k} is not a known configuration variable (known: ${[...KNOWN_KEYS].sort(codepoint).join(", ")}; variable names are case-sensitive)`);
     }
   }
   // XDG_CONFIG_HOME only relocates the default profiles dir: validate it only when that default

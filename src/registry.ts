@@ -6,6 +6,7 @@ import { defined } from "../defined.ts";
  * only `/metrics` surface.
  */
 import { escLabel } from "./promlabel.ts";
+import { codepoint } from "../codepoint.ts";
 
 function statusClass(status: number): string {
   if (!Number.isFinite(status) || status < 100 || status >= 600) return "0xx";
@@ -256,35 +257,35 @@ export class Registry {
     const esc = escLabel;
     if (this.http.size) {
       lines.push(`# HELP sortie_manager_http_requests_total HTTP requests finished, by route and status class.`, `# TYPE sortie_manager_http_requests_total counter`);
-      for (const [key, n] of [...this.http].sort()) {
+      for (const [key, n] of [...this.http].sort(([a],[b])=>codepoint(a,b))) {
         const [route = "", cls = ""] = key.split("\x00");
         lines.push(`sortie_manager_http_requests_total{route="${esc(route)}",status="${cls}"} ${n}`);
       }
     }
     if (this.httpErr.size) {
       lines.push(`# HELP sortie_manager_http_errors_total HTTP requests answered 5xx, by route and status class.`, `# TYPE sortie_manager_http_errors_total counter`);
-      for (const [key, n] of [...this.httpErr].sort()) {
+      for (const [key, n] of [...this.httpErr].sort(([a],[b])=>codepoint(a,b))) {
         const [route = "", cls = ""] = key.split("\x00");
         lines.push(`sortie_manager_http_errors_total{route="${esc(route)}",status="${cls}"} ${n}`);
       }
     }
     if (this.lat.size) {
       lines.push(`# HELP sortie_manager_http_request_duration_seconds HTTP request duration.`, `# TYPE sortie_manager_http_request_duration_seconds histogram`);
-      for (const route of [...this.lat.keys()].sort()) {
+      for (const route of [...this.lat.keys()].sort(codepoint)) {
         const h = this.lat.get(route);
         if (h) lines.push(...this.histLines("sortie_manager_http_request_duration_seconds", `route="${esc(route)}"`, h));
       }
     }
     if (this.sshTotal.size) {
       lines.push(`# HELP sortie_manager_ssh_probes_total sortie ssh probes finished, by kind and outcome.`, `# TYPE sortie_manager_ssh_probes_total counter`);
-      for (const [key, n] of [...this.sshTotal].sort()) {
+      for (const [key, n] of [...this.sshTotal].sort(([a],[b])=>codepoint(a,b))) {
         const [kind = "", outcome = ""] = key.split("\x00");
         lines.push(`sortie_manager_ssh_probes_total{kind="${esc(kind)}",outcome="${esc(outcome)}"} ${n}`);
       }
     }
     if (this.sshDur.size) {
       lines.push(`# HELP sortie_manager_ssh_probe_duration_seconds sortie ssh probe duration, by kind.`, `# TYPE sortie_manager_ssh_probe_duration_seconds histogram`);
-      for (const kind of [...this.sshDur.keys()].sort()) {
+      for (const kind of [...this.sshDur.keys()].sort(codepoint)) {
         const h = this.sshDur.get(kind);
         if (h) lines.push(...this.histLines("sortie_manager_ssh_probe_duration_seconds", `kind="${esc(kind)}"`, h));
       }
@@ -295,31 +296,31 @@ export class Registry {
       `sortie_manager_ssh_probes_in_flight ${this.sshInFlight}`,
     );
     // Per-kind in-flight only for kinds in flight: a zero series per kind would be five idle gauges. Sorted for a stable page.
-    for (const kind of [...this.sshInFlightByKind.keys()].sort()) {
+    for (const kind of [...this.sshInFlightByKind.keys()].sort(codepoint)) {
       const n = this.sshInFlightByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_in_flight{kind="${esc(kind)}"} ${n}`);
     }
     // Per-kind waiting, same rule: a journal queue behind a scrape storm reads apart from the total. The queue is one FIFO, so kinds wait in arrival order; this splits depth by kind, not service order.
-    for (const kind of [...this.sshWaitByKind.keys()].sort()) {
+    for (const kind of [...this.sshWaitByKind.keys()].sort(codepoint)) {
       const n = this.sshWaitByKind.get(kind) ?? 0;
       if (n > 0) lines.push(`sortie_manager_ssh_probes_waiting{kind="${esc(kind)}"} ${n}`);
     }
     if (this.streamTotal.size) {
       lines.push(`# HELP sortie_manager_streams_total Streaming spawns finished, by kind and outcome.`, `# TYPE sortie_manager_streams_total counter`);
-      for (const [key, n] of [...this.streamTotal].sort()) {
+      for (const [key, n] of [...this.streamTotal].sort(([a],[b])=>codepoint(a,b))) {
         const [kind = "", outcome = ""] = key.split("\x00");
         lines.push(`sortie_manager_streams_total{kind="${esc(kind)}",outcome="${esc(outcome)}"} ${n}`);
       }
     }
     if (this.pageFailures.size) {
       lines.push(`# HELP sortie_manager_page_failures_total Page, asset and internal failures answered 503/500 outside the /api RED series.`, `# TYPE sortie_manager_page_failures_total counter`);
-      for (const [label, n] of [...this.pageFailures].sort()) {
+      for (const [label, n] of [...this.pageFailures].sort(([a],[b])=>codepoint(a,b))) {
         lines.push(`sortie_manager_page_failures_total{label="${esc(label)}"} ${n}`);
       }
     }
     if (this.logins.size) {
       lines.push(`# HELP sortie_manager_logins_total POST /login attempts by outcome.`, `# TYPE sortie_manager_logins_total counter`);
-      for (const [outcome, n] of [...this.logins].sort()) {
+      for (const [outcome, n] of [...this.logins].sort(([a],[b])=>codepoint(a,b))) {
         lines.push(`sortie_manager_logins_total{outcome="${esc(outcome)}"} ${n}`);
       }
     }
@@ -345,21 +346,21 @@ export class Registry {
     );
     if (this.sortieTotal.size) {
       lines.push(`# HELP sortie_manager_sortie_commands_total Local sortie -o json calls finished, by command and outcome.`, `# TYPE sortie_manager_sortie_commands_total counter`);
-      for (const [key, n] of [...this.sortieTotal].sort()) {
+      for (const [key, n] of [...this.sortieTotal].sort(([a],[b])=>codepoint(a,b))) {
         const [cmd = "", outcome = ""] = key.split("\x00");
         lines.push(`sortie_manager_sortie_commands_total{cmd="${esc(cmd)}",outcome="${esc(outcome)}"} ${n}`);
       }
     }
     if (this.sortieDur.size) {
       lines.push(`# HELP sortie_manager_sortie_command_duration_seconds Local sortie -o json call duration, by command.`, `# TYPE sortie_manager_sortie_command_duration_seconds histogram`);
-      for (const cmd of [...this.sortieDur.keys()].sort()) {
+      for (const cmd of [...this.sortieDur.keys()].sort(codepoint)) {
         const h = this.sortieDur.get(cmd);
         if (h) lines.push(...this.histLines("sortie_manager_sortie_command_duration_seconds", `cmd="${esc(cmd)}"`, h));
       }
     }
     if (this.streamingRefused.size) {
       lines.push(`# HELP sortie_manager_streams_refused_total Streaming spawns refused at the live cap, by kind.`, `# TYPE sortie_manager_streams_refused_total counter`);
-      for (const [kind, n] of [...this.streamingRefused].sort()) {
+      for (const [kind, n] of [...this.streamingRefused].sort(([a],[b])=>codepoint(a,b))) {
         lines.push(`sortie_manager_streams_refused_total{kind="${esc(kind)}"} ${n}`);
       }
     }
@@ -371,13 +372,13 @@ export class Registry {
     }
     if (this.unhandled.size) {
       lines.push(`# HELP sortie_manager_unhandled_total Fatal unhandled rejections and exceptions captured by the global handlers, by kind.`, `# TYPE sortie_manager_unhandled_total counter`);
-      for (const [kind, n] of [...this.unhandled].sort()) {
+      for (const [kind, n] of [...this.unhandled].sort(([a],[b])=>codepoint(a,b))) {
         lines.push(`sortie_manager_unhandled_total{kind="${esc(kind)}"} ${n}`);
       }
     }
     if (this.telemetryAlerts.size) {
       lines.push(`# HELP sortie_manager_telemetry_alerts_total Telemetry alerts emitted (history log route), by kind.`, `# TYPE sortie_manager_telemetry_alerts_total counter`);
-      for (const [kind, n] of [...this.telemetryAlerts].sort()) {
+      for (const [kind, n] of [...this.telemetryAlerts].sort(([a],[b])=>codepoint(a,b))) {
         lines.push(`sortie_manager_telemetry_alerts_total{kind="${esc(kind)}"} ${n}`);
       }
     }

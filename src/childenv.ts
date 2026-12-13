@@ -56,7 +56,8 @@ export function foldedKey(k: string): string {
  * not only the exact prefix, or a lowercase `sortie_manager_port` would ride along.
  */
 export function childEnv(env: Record<string, string | undefined>): Record<string, string> {
-  const out: Record<string, string> = {};
+  // Null prototype: an env name spelled "__proto__" is data, not a prototype to mutate.
+  const out: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [k, v] of Object.entries(env)) {
     if (v === undefined) continue;
     const folded = foldedKey(k);

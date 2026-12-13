@@ -1,5 +1,6 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
 import { defined } from "../defined.ts";
+import { codepoint } from "../codepoint.ts";
 import { chmod, copyFile, mkdir, open, readFile, readdir, rm, stat, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { errFields, logLine } from "./log.ts";
@@ -58,7 +59,7 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
   // Reads share a bounded pool: one slow file no longer holds up the rest, and sorted names
   // keep the result order. A file deleted after readdir (a concurrent DELETE) is skipped,
   // not an error for the whole list.
-  const files = names.sort().filter((f) => f.endsWith(EXT) && PROFILE_NAME.test(f.slice(0, -EXT.length)) && !RESERVED_NAME.test(f.slice(0, -EXT.length)));
+  const files = names.sort(codepoint).filter((f) => f.endsWith(EXT) && PROFILE_NAME.test(f.slice(0, -EXT.length)) && !RESERVED_NAME.test(f.slice(0, -EXT.length)));
   const found = await bounded(files.length, LIST_PARALLEL, async (i) => {
       const f = defined(files[i]);
       try {

@@ -1,4 +1,5 @@
 import { defined } from "../defined.ts";
+import { codepoint } from "../codepoint.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
 import { MetricHistory, parseHistoryQuery } from "./history.ts";
 import { readArtifacts } from "./artifacts.ts";
@@ -2531,7 +2532,7 @@ export function readyFields(cfg: Config, port: number, schema: Schema): Record<s
     launchLimitTtlSeconds: cfg.launchLimits?.maxTtlSeconds ?? null,
     history: cfg.history?.file ?? null,
     historyWatch: cfg.history ? cfg.history.watch.join(",") : null,
-    alertRoutes: cfg.history ? [...cfg.history.routes].sort().join(",") : null,
+    alertRoutes: cfg.history ? [...cfg.history.routes].sort(codepoint).join(",") : null,
     nomadJobs: cfg.nomad ? cfg.nomad.jobs.map((j) => j.ID).join(",") : null,
     nomadManaged: cfg.nomad ? cfg.nomad.managed === true : null,
     // Port, transport and token-auth state — booleans only, never the token or any

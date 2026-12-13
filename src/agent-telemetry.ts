@@ -128,7 +128,8 @@ export class AgentTraces {
   }
 
   summary(ids: readonly string[], now: number): Record<string, AgentTelemetry> {
-    const result: Record<string, AgentTelemetry> = {};
+    // Null prototype: an id spelled "__proto__" is data, not a prototype to mutate (same rule as gauntlet byAgent/log rows).
+    const result: Record<string, AgentTelemetry> = Object.create(null) as Record<string, AgentTelemetry>;
     for (const id of ids) result[id] = { reviews: null, microagentRuns: null, linkedRuns: null };
     // Read-only summary: expired spans are skipped here, never deleted, so a read at a
     // later `now` cannot erase a span a read at an earlier (stepped-back) `now` still

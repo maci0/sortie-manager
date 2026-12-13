@@ -322,3 +322,12 @@ test("OTLP ingest caps accepted spans per minute: a flood counts dropped instead
   traces.ingest(batch(9000, 1), 68_000);
   expect(traces.accepted).toBe(8193);
 });
+
+test("summary stores a __proto__ id as data, not a prototype mutation", () => {
+  const traces = new AgentTraces();
+  const summary = traces.summary(["__proto__"], 0);
+  expect(Object.keys(summary)).toEqual(["__proto__"]);
+  expect(Object.getOwnPropertyDescriptor(summary, "__proto__")?.value).toEqual({ reviews: null, microagentRuns: null, linkedRuns: null });
+  expect(JSON.stringify(summary)).toBe('{"__proto__":{"reviews":null,"microagentRuns":null,"linkedRuns":null}}');
+  expect(Object.getPrototypeOf(summary)).toBe(null);
+});
