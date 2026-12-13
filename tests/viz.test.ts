@@ -662,12 +662,13 @@ test("head and confirm copy name this cockpit, not a template: og plate quotes t
   expect(app).not.toContain('|| "nothing")');
 });
 
-test("data-saver connections keep the potato paint instead of eagerly downloading the GPU chunk", () => {
+test("data-saver and slow connections keep the potato paint instead of eagerly downloading the GPU chunk", () => {
   const app = readFileSync("web/app.ts", "utf8");
   // The GPU chunk is ~259 KB gz for an upgrade of an already-painted map; a saveData
-  // connection must skip the import (the Full radio remounts and fetches it on demand).
-  expect(app).toContain('connection?.saveData) return;');
+  // or 2g/3g connection must skip the import (the Full radio remounts and fetches it on demand).
+  expect(app).toContain('connection?.saveData || connection?.effectiveType === "2g" || connection?.effectiveType === "3g") return;');
   expect(app.indexOf("saveData")).toBeLessThan(app.indexOf('import("./viz/gpu.ts")'));
+  expect(app.indexOf("effectiveType")).toBeLessThan(app.indexOf('import("./viz/gpu.ts")'));
 });
 
 test("the potato renderer is split from the entry chunk and names a failed load", () => {
