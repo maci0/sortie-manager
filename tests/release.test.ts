@@ -1773,6 +1773,14 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain('*.test) f="$$f.ts"');
   expect(make).toContain("matches several test files");
   expect(make).toContain("name one exactly");
+  // Bare-clone single-file loop admits the other pure suites before install
+  // (verified: frames/session/childenv/termargv pass with no node_modules);
+  // page-building suites still refuse naming make install (tested by hand,
+  // pinned by the whitelist literal below).
+  for (const pure of ["tests/text.test.ts", "tests/frames.test.ts", "tests/session.test.ts", "tests/childenv.test.ts", "tests/termargv.test.ts"]) {
+    expect(make, `test-one pre-install whitelist admits ${pure}`).toContain(pure);
+  }
+  expect(make).toContain("page-building suites need it");
 });
 
 // Dates are ISO calendar dates in UTC. v0.3.0 was tagged 2026-12-12 +0800 but

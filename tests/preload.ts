@@ -5,10 +5,11 @@
 // `Cannot find module '@novnc/novnc'` and never named `make install`.
 // This preload prints that hint once for every direct invocation; it runs
 // under the gated entry points too (same hint, harmless) and stays silent
-// once installed. It only warns: pure suites (tests/text.test.ts) must
-// still run before install, exactly like `make test-one`.
+// once installed. It only warns: pure suites (tests/text.test.ts,
+// tests/frames.test.ts, tests/session.test.ts) must still run before
+// install, exactly like the `make test-one` pre-install whitelist.
 import { existsSync } from "node:fs";
 
 if (!existsSync("node_modules/typescript")) {
-  console.error("bun test: node_modules missing; run 'make install' first (pure suites like tests/text.test.ts still run; page-building suites fail until then)");
+  console.error("bun test: node_modules missing; run 'make install' first (pure suites like tests/text.test.ts, tests/frames.test.ts still run; page-building suites fail until then)");
 }
