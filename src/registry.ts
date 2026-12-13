@@ -37,7 +37,7 @@ const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "
 const SORTIE_OUTCOME = /^(ok|timeout|spawn|error|usage|remote|internal|protocol|cancelled)$/;
 const STREAM_OUTCOME = /^(ok|ended|spawn|error|refused)$/;
 const STREAM_KINDS = new Set(["telemetry", "desktop", "terminal", "term", "stats"]);
-const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused"]);
+const PAGE_FAILURE_LABELS = new Set(["page_build", "xterm_css", "novnc_module", "novnc_version", "fleet_metrics", "api_request", "font_file", "login_refused", "websocket_upgrade"]);
 
 function folded(set: ReadonlySet<string>, v: string): string {
   return set.has(v) ? v : "other";

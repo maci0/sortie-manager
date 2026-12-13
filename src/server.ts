@@ -1499,22 +1499,40 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const route = routeOf(url.pathname);
       enterRequest(rid, reg, route === "/api/logs" ? undefined : logSearch.append, ts);
       const tracked = url.pathname.startsWith("/api/") || url.pathname === "/metrics" || url.pathname === "/healthz";
-      const finish = (res: Response): Response => {
-        if (!tracked) return res;
+      // Untracked replies (login, page, `/ws/*`) carry no RED series and no
+      // access line, so a failure there (421/401/403 denial included) is
+      // invisible on /metrics except where a denial line or page-failure
+      // counter names it. Count those answers — status >= 400 only, so a
+      // normal page load or a successful upgrade stays quiet — under the
+      // request's bounded route so the denial burst has a metric pivot.
+      // Idempotent: a handler that already answered through `finish` and then
+      // returns the same response bare must not count it twice.
+      let finished = false;
+      const finish = ((res: Response | undefined): Response | undefined => {
+        if (res === undefined) return undefined;
+        if (finished) return res;
+        finished = true;
         const seconds = Math.max(0, now() - started) / 1000;
+        if (!tracked) {
+          if (res.status >= 400) {
+            reg.observeHttp(route, res.status, seconds);
+            logLine("warn", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) }, undefined, ts);
+          }
+          return res;
+        }
         reg.observeHttp(route, res.status, seconds);
         logLine(res.status >= 500 ? "error" : "info", "request", { rid, method: req.method, route, status: res.status, durationMs: Math.round(seconds * 1000) }, undefined, ts);
         return withRequestId(res, rid);
-      };
+      }) as (res: Response | undefined) => Response | undefined;
       const fail500 = (what: string, e: unknown, label = "other"): Response => {
         reg.pageFailure(label);
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
-        return finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503, headers: secHeaders }));
+        return defined(finish(new Response("sortie-manager: unavailable; see its log\n", { status: 503, headers: secHeaders })));
       };
       const failApi500 = (what: string, e: unknown): Response => {
         reg.pageFailure("api_request");
         logLine("error", what, { rid, method: req.method, route, ...errFields(e) }, undefined, ts);
-        return finish(json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500));
+        return defined(finish(json({ error: { kind: "internal", message: "internal error; see the sortie-manager log" } }, 500)));
       };
       // Boundary guard: every fetch path below must answer via a handler,
       // never escape to Bun's stack-trace page (no security headers, internal paths, no log).
@@ -1526,14 +1544,14 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         }
       };
       if (url.pathname === "/login") {
-        if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return bad("unexpected Host header", 421); }
+        if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         // The printed link carries the token in the fragment, which browsers never send to the
         // server (no query log, no Referer, no proxy line). This small page reads it and posts
         // it back; the POST reply sets the cookie and redirects to /. A query `?t=` is refused
         // outright: accepting the bearer token in the query puts it in server/proxy logs,
         // browser history and Referer headers, for no gain — the fragment POST is the login.
         if (req.method === "POST") {
-          if (!allowedOrigins.has(req.headers.get("origin") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return bad("cross-origin request refused", 403); }
+          if (!allowedOrigins.has(req.headers.get("origin") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
           // Throttle first, no await in between: prune, then refuse while the window is full.
           // The full-window refusal is the same 401 as a wrong token, so a guesser learns nothing
           // (not even that the throttle tripped); a success clears the window. Claiming before
@@ -1545,7 +1563,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           while (loginFailures.length && ageOf(loginNow, defined(loginFailures[0])) >= LOGIN_WINDOW_MS) loginFailures.shift();
           if (loginFailures.length >= LOGIN_MAX_FAILURES) {
             reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "throttled" }, undefined, ts);
-            return bad("wrong or missing token", 401);
+            return finish(bad("wrong or missing token", 401));
           }
           loginFailures.push(loginNow);
           // Same malformed-body answer as /api: a bad login body is a refused sign-in (401), not an uncaught 500.
@@ -1556,7 +1574,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             if (e instanceof LaunchError) {
               // The attempt was already claimed above, so a malformed body stays counted.
               reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "malformed body" }, undefined, ts);
-              return bad("wrong or missing token", 401);
+              return finish(bad("wrong or missing token", 401));
             }
             // A non-body read failure (aborted/reset request) must not escape the fetch
             // handler unlogged to Bun's stack page: name it and answer 503, like fail500.
@@ -1567,7 +1585,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // burst is otherwise invisible. The presented value is never logged — only that it failed.
             // (Already counted at claim time above; no second record.)
             reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "bad token" }, undefined, ts);
-            return bad("wrong or missing token", 401);
+            return finish(bad("wrong or missing token", 401));
           }
           loginFailures.length = 0;
           reg.login("ok");
@@ -1577,28 +1595,28 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...secHeaders },
           });
         }
-        if (req.method !== "GET") return bad("no such endpoint", 404);
+        if (req.method !== "GET") return finish(bad("no such endpoint", 404));
         // A `?t=` guess must not be logged with its value, but the attempt pivot (rid + reason) is the only trace of a query-token probe that never reaches the POST throttle counter.
-        if (url.searchParams.has("t")) { logLine("warn", "login refused", { rid, reason: "query token" }, undefined, ts); return bad("wrong or missing token", 401); }
-        return await loginPageResponse(req);
+        if (url.searchParams.has("t")) { reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "query token" }, undefined, ts); return finish(bad("wrong or missing token", 401)); }
+        return finish(await loginPageResponse(req));
       }
       if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) {
         const no = denied(req, false);
-        if (no) return no;
+        if (no) return finish(no);
         try {
           await pageHtml();
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts), "page_build");
+        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts), "page_build"));
       }
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/xterm.css") {
         const no = denied(req, false);
-        if (no) return no;
+        if (no) return finish(no);
         try {
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
           // Unhashed URL: max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged) and changed bytes after an upgrade are never served stale. Loaders use this stable URL (web/term.ts).
-          return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css", ts), "xterm_css");
+          return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css", ts), "xterm_css"));
         } catch (e) {
           // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
           return fail500("xterm.css unavailable", e, "xterm_css");
@@ -1606,7 +1624,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       }
       if ((req.method === "GET" || req.method === "HEAD") && /^\/(?:chunk-[A-Za-z0-9_-]+\.(?:js|css)|fonts\/[^/]+\.woff2)$/.test(url.pathname)) {
         const no = denied(req, false);
-        if (no) return no;
+        if (no) return finish(no);
         const name = url.pathname.slice(1);
         let bytes: Uint8Array | undefined;
         try {
@@ -1614,36 +1632,36 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        if (!bytes) return bad("not found", 404);
+        if (!bytes) return finish(bad("not found", 404));
         // Content-hashed chunk names and canonical font names never change bytes within a checkout (font bytes are pinned to the checked-in woff2 files in tests/release.test.ts), so both ride immutable; a font bump lands as a new checkout, not new bytes under a live name.
         const cc = IMMUTABLE_CC;
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name, ts), "page_build");
+        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name, ts), "page_build"));
       }
       if ((req.method === "GET" || req.method === "HEAD") && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
-        if (no) return no;
+        if (no) return finish(no);
         const file = fontBaseOf(url.pathname.split("/").pop() ?? "") ?? FONTS[url.pathname]?.split("/").pop();
-        if (!file) return bad("not found", 404);
+        if (!file) return finish(bad("not found", 404));
         let bytes: Uint8Array | null = null;
         try {
           bytes = (await bundle()).fonts.get(file) ?? fontFile(url.pathname);
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        if (!bytes) return bad("not found", 404);
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, `/fonts/${file}`, ts), "font_file");
+        if (!bytes) return finish(bad("not found", 404));
+        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", IMMUTABLE_CC, 9, `/fonts/${file}`, ts), "font_file"));
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
       if (novnc && (req.method === "GET" || req.method === "HEAD")) {
         const no = denied(req, false);
-        if (no) return no;
+        if (no) return finish(no);
         const mod = defined(novnc[1]);
         let bytes = novncBytes.get(mod);
         if (!bytes) {
           const file = Bun.file(join(NOVNC_ROOT, ...mod.split("/")));
-          if (!(await file.exists())) return bad("not found", 404);
+          if (!(await file.exists())) return finish(bad("not found", 404));
           try {
             novncVersion ??= new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(join(NOVNC_ROOT, "package.json"))).match(/"version":\s*"([^"]+)"/)?.[1] ?? "unknown";
           } catch (e) {
@@ -1657,24 +1675,24 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           novncBytes.set(mod, bytes);
         }
         // Unhashed module URLs (versioned only by the pinned package): max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged), never stale across an upgrade.
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`, ts), "novnc_module");
+        return finish(await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`, ts), "novnc_module"));
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);
-        if (no) return no;
+        if (no) return finish(no);
         const id = url.searchParams.get("id") ?? "";
         const cols = dim(url.searchParams.get("cols"), DEFAULT_COLS);
         const rows = dim(url.searchParams.get("rows"), DEFAULT_ROWS);
         let data: WSData;
         if (url.pathname === "/ws/stats") {
-          if (!SESSION_ID.test(id)) return bad("invalid session id");
+          if (!SESSION_ID.test(id)) return finish(bad("invalid session id"));
           // Wire spellings stay `summary=watch`/`summary=1`; the mode is named
           // (`StatsMode`) once, from here in: watch watcher, summary one-shot
           // snapshot, anything else (incl. absent) the full detail stream.
           const wire = url.searchParams.get("summary");
           data = { kind: "stats", id, mode: wire === "watch" ? "watch" : wire === "1" ? "summary" : "full" };
         } else if (url.pathname === "/ws/desktop") {
-          if (!SESSION_ID.test(id)) return bad("invalid session id");
+          if (!SESSION_ID.test(id)) return finish(bad("invalid session id"));
           // viewOnly=1 (thumbnails) drops RFB input server-side; absent means full input.
           data = { kind: "desktop", id, viewOnly: url.searchParams.get("viewOnly") === "1", carry: new Uint8Array(0) };
         } else if (url.pathname === "/ws/launch") {
@@ -1684,11 +1702,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // per upgrade attempt.
           let spec: { argv: string[]; cwd: string };
           const specText = url.searchParams.get("spec") ?? "null";
-          if (specText.length > MAX_BODY_BYTES) return bad("launch spec too large", 413);
+          if (specText.length > MAX_BODY_BYTES) return finish(bad("launch spec too large", 413));
           try {
             spec = launchArgv(JSON.parse(specText) as unknown, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds, terminal: true });
           } catch (e) {
-            return bad(e instanceof LaunchError ? e.message : "launch spec is not JSON");
+            return finish(bad(e instanceof LaunchError ? e.message : "launch spec is not JSON"));
           }
           // Always detached: closing the tab must not interrupt `run`/`up`, which would roll the launch back.
           // argv[0] is the command and options precede the profile in both forms, so --detach goes second.
@@ -1697,16 +1715,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const launchScopeKey = `launch:${hash}`;
           // Claim the hash synchronously before the reserveLaunch await, so a concurrent HTTP provisioning submit cannot slip past hasInFlight during it (the HTTP peer claims the same hash the same way). Held until exit via provisionSlot below.
           const hashClaim = provisioning.claimHash(hash);
-          if (!hashClaim) return bad("launch already in progress", 409);
+          if (!hashClaim) return finish(bad("launch already in progress", 409));
           let admission: Awaited<ReturnType<typeof reserveLaunch>>;
           try { admission = await reserveLaunch(1); } catch (e) { hashClaim(); throw e; }
-          if (!("release" in admission)) { hashClaim(); return bad(admission.message, admission.status); }
+          if (!("release" in admission)) { hashClaim(); return finish(bad(admission.message, admission.status)); }
           const slot = provisioning.terminalSlot();
           if (!slot) {
             admission.release();
             hashClaim();
             logLine("warn", "provisioning refused", { rid, route, reason: "terminal slot full" }, undefined, ts);
-            return bad("Provisioning is at capacity. Submit a detached launch to the queue.", 429);
+            return finish(bad("Provisioning is at capacity. Submit a detached launch to the queue.", 429));
           }
           // Idempotent here as well as in `terminalSlot`: open, close and the exited path
           // each call this for one terminal, and both halves (budget reservation and
@@ -1730,23 +1748,23 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
           if (c.verdict !== "claimed") {
             provisionSlot();
-            return bad(c.verdict === "mismatch" ? "idempotency-key was already used with a different launch" : "launch already in progress or completed under this idempotency-key", 409);
+            return finish(bad(c.verdict === "mismatch" ? "idempotency-key was already used with a different launch" : "launch already in progress or completed under this idempotency-key", 409));
           }
           data = { kind: "term", argv, cwd: spec.cwd, cols, rows, provisionSlot, keepOnClose: true, ...(wsKey ? { idempotencyKey: wsKey } : {}), launchScopeKey, claimToken: c.token };
         } else if (url.pathname === "/ws/term") {
-          if (!SESSION_ID.test(id)) return bad("invalid session id");
+          if (!SESSION_ID.test(id)) return finish(bad("invalid session id"));
           const kind = url.searchParams.get("kind") ?? "";
           const argv = termArgv(kind, id, url.searchParams.get("mode"));
-          if (!argv) return bad("unknown terminal kind");
+          if (!argv) return finish(bad("unknown terminal kind"));
           // A components update installs binaries; an overlapping one (double-click, HTTP +
           // terminal, two tabs) would race the same renames. Claim it until the terminal
           // exits: a duplicate is refused, a later deliberate update runs again.
           const coalesceKey = kind === "components" ? `components:${id}:${url.searchParams.get("mode") === "check" ? "check" : "update"}` : undefined;
           const cc = coalesceKey ? componentUpdates.claim(coalesceKey, coalesceKey) : undefined;
-          if (cc && cc.verdict !== "claimed") return bad("component update already in progress for this machine", 409);
+          if (cc && cc.verdict !== "claimed") return finish(bad("component update already in progress for this machine", 409));
           data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey, coalesceToken: cc?.verdict === "claimed" ? cc.token : undefined, id };
         } else {
-          return bad("no such endpoint", 404);
+          return finish(bad("no such endpoint", 404));
         }
         if (srv.upgrade(req, { data })) return undefined;
         // The upgrade failed, so `open` never runs to release below: free the claims this
@@ -1757,7 +1775,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (data.coalesceKey) componentUpdates.release(data.coalesceKey, data.coalesceToken);
         }
         logLine("warn", "websocket upgrade failed", { rid, route, kind: data.kind }, undefined, ts);
-        return bad("websocket upgrade failed");
+        reg.pageFailure("websocket_upgrade");
+        return finish(bad("websocket upgrade failed"));
       }
       // Prometheus scrapes without the session cookie, on loopback behind the Host check. The
       // cookie-free page is this process's own series only: fleet pages (machine/repo labels, token
@@ -1863,7 +1882,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (d.kind === "stats") {
           const c = statsCollector(d.id);
           if (!c) {
-            reg.streamRefused("telemetry");
+            reg.streamRefused("stats");
             logLine("warn", "telemetry stream refused: streaming cap reached", { ...ridField(), id: d.id, live: streamingLive }, undefined, ts);
             if (ws.readyState === WebSocket.OPEN) ws.close(1011, "too many live streams");
             return;

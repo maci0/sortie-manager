@@ -859,6 +859,27 @@ test("denied /api and bad-Host /metrics replies still carry x-request-id and cou
   expect(badHost.headers.get("x-request-id")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 });
 
+test("denied page/login/ws failures count in RED under their bounded route, successes stay quiet", async () => {
+  const count = (route: string, status: string) => {
+    const lines: string[] = [];
+    serverRegistry.renderInto(lines);
+    return Number(lines.join("\n").match(new RegExp(`sortie_manager_http_requests_total\\{route="${route.replace(/\//g, "\\/")}",status="${status}"\\} (\\d+)`))?.[1] ?? "0");
+  };
+  const pageBefore = count("other", "4xx");
+  expect((await fetch(`${base}/`, { headers: { host: "evil.example:80" } })).status).toBe(421);
+  expect(count("other", "4xx")).toBe(pageBefore + 1);
+  const loginBefore = count("other", "4xx");
+  expect((await fetch(`${base}/login?t=wrong`, { redirect: "manual" })).status).toBe(401);
+  expect(count("other", "4xx")).toBe(loginBefore + 1);
+  const wsBefore = count("/ws/term", "4xx");
+  const h = { ...authed, origin: base, upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
+  expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(400);
+  expect(count("/ws/term", "4xx")).toBe(wsBefore + 1);
+  const okBefore = count("other", "2xx");
+  expect((await fetch(`${base}/`, { headers: authed })).status).toBe(200);
+  expect(count("other", "2xx")).toBe(okBefore);
+});
+
 test("streaming spawns are capped: past the cap a desktop socket is closed, not spawned", async () => {
   const socks: WebSocket[] = [];
   const opened = (ws: WebSocket) =>

@@ -190,7 +190,11 @@ test("routeOf collapses session ids and allowlists shapes so cardinality stays b
   expect(routeOf(`/api/profiles/${"a".repeat(41)}`)).toBe("/api/profiles/:name");
   expect(routeOf("/metrics")).toBe("/metrics");
   expect(routeOf("/healthz")).toBe("/healthz");
-  expect(routeOf("/ws/term")).toBe("other");
+  expect(routeOf("/ws/term")).toBe("/ws/term");
+  expect(routeOf("/ws/stats")).toBe("/ws/stats");
+  expect(routeOf("/ws/launch")).toBe("/ws/launch");
+  expect(routeOf("/ws/desktop")).toBe("/ws/desktop");
+  expect(routeOf("/ws/evil")).toBe("other");
   expect(routeOf("/")).toBe("other");
   // Malformed or hostile paths never mint a series.
   expect(routeOf("/api/sessions/not-an-id")).toBe("other");

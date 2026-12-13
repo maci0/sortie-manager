@@ -19,6 +19,10 @@ const FIXED_ROUTES = new Set(["/api/history", "/api/logs", "/api/nomad", "/api/m
 export function routeOf(pathname: string): string {
   if (pathname === "/metrics") return "/metrics";
   if (pathname === "/healthz") return "/healthz";
+  // WebSocket upgrade paths are fixed strings: naming them keeps a denied
+  // `/ws/term` (400/401/403) apart from a denied page route on /metrics,
+  // instead of folding both to `other`. Query ids never reach a label.
+  if (pathname === "/ws/term" || pathname === "/ws/stats" || pathname === "/ws/launch" || pathname === "/ws/desktop") return pathname;
   if (FIXED_ROUTES.has(pathname)) return pathname;
   const session = SESSION_ROUTE.exec(pathname);
   if (session) return session[1] ? `/api/sessions/:id/${session[1]}` : "/api/sessions/:id";
