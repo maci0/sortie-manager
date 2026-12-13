@@ -1478,11 +1478,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       };
       // Boundary guard: every fetch path below must answer via a handler,
       // never escape to Bun's stack-trace page (no security headers, internal paths, no log).
-      const guarded = async (what: string, run: () => Promise<Response | undefined>): Promise<Response | undefined> => {
+      const guarded = async (what: string, run: () => Promise<Response | undefined>, label = "other"): Promise<Response | undefined> => {
         try {
           return await run();
         } catch (e) {
-          return fail500(what, e, "other");
+          return fail500(what, e, label);
         }
       };
       if (url.pathname === "/login") {
@@ -1550,7 +1550,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } catch (e) {
           return fail500("page build failed", e, "page_build");
         }
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(pageHtmlBytes), "text/html; charset=utf-8", "no-cache", 9, "document", ts), "page_build");
       }
       if ((req.method === "GET" || req.method === "HEAD") && url.pathname === "/xterm.css") {
         const no = denied(req, false);
@@ -1558,7 +1558,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         try {
           xtermCss ??= readFileSync(join(import.meta.dir, "..", "web", "xterm.css"));
           // Unhashed URL: max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged) and changed bytes after an upgrade are never served stale. Loaders use this stable URL (web/term.ts).
-          return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css", ts));
+          return await guarded("page asset failed", () => assetResponse(assetCache, req, defined(xtermCss), "text/css; charset=utf-8", REVALIDATE_CC, 9, "xterm.css", ts), "xterm_css");
         } catch (e) {
           // A file shipped in the checkout missing at runtime is a broken install, not a bad URL.
           return fail500("xterm.css unavailable", e, "xterm_css");
@@ -1578,7 +1578,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // Content-hashed chunk names are immutable; canonical font names are not (the same /fonts/<file> URL serves new bytes after an upgrade), so fonts revalidate.
         const cc = name.endsWith(".woff2") ? REVALIDATE_CC : IMMUTABLE_CC;
         const type = name.endsWith(".css") ? "text/css; charset=utf-8" : name.endsWith(".woff2") ? "font/woff2" : "text/javascript; charset=utf-8";
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name, ts));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, type, cc, 9, name, ts), "page_build");
       }
       if ((req.method === "GET" || req.method === "HEAD") && (FONTS[url.pathname] || fontBaseOf(url.pathname.split("/").pop() ?? "") !== null)) {
         const no = denied(req, false);
@@ -1592,7 +1592,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return fail500("page build failed", e, "page_build");
         }
         if (!bytes) return bad("not found", 404);
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", REVALIDATE_CC, 9, `/fonts/${file}`, ts));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "font/woff2", REVALIDATE_CC, 9, `/fonts/${file}`, ts), "font_file");
       }
       // noVNC is served as its own ES modules: its top-level await breaks inside the page bundle.
       const novnc = NOVNC_MODULE.exec(url.pathname);
@@ -1617,7 +1617,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           novncBytes.set(mod, bytes);
         }
         // Unhashed module URLs (versioned only by the pinned package): max-age=0 + must-revalidate, so every use revalidates by ETag (304 when unchanged), never stale across an upgrade.
-        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`, ts));
+        return await guarded("page asset failed", () => assetResponse(assetCache, req, bytes, "text/javascript; charset=utf-8", REVALIDATE_CC, 9, `novnc@${novncVersion}:${mod}`, ts), "novnc_module");
       }
       if (url.pathname.startsWith("/ws/")) {
         const no = denied(req, true);
