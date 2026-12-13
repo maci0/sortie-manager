@@ -192,6 +192,53 @@ test("process panels still list agents where ps has no etimes (BusyBox/musl ps)"
   }
 });
 
+
+test("process panels still list agents where ps rejects -o entirely (bare-ps BusyBox)", async () => {
+  // BusyBox `ps` on common builds rejects every `-o` form (not just `etimes`):
+  // the pid+args leg then also answers empty, so PSLIST needs the bare-`ps` leg
+  // (`PID USER TIME COMMAND`, elapsed 0) or every process panel is empty forever
+  // on such a machine. A stub ps that refuses any option but lists bare columns
+  // pins that third leg under sh, for all three process panels.
+  const sh = Bun.which("sh");
+  if (!sh) throw new Error("test prerequisite missing from PATH: sh");
+  const root = join(import.meta.dir, "..", ".scratch", `ps-bare-${Bun.randomUUIDv7()}`);
+  const bin = join(root, "bin");
+  mkdirSync(bin, { recursive: true });
+  try {
+    const stub = [
+      "#!/bin/sh",
+      'case "$*" in',
+      "*-*) echo \"ps: unrecognized option\" >&2; exit 1;;",
+      '""*) printf \'%s\\n\' "  PID USER TIME COMMAND" "  123 root 0:00 /bin/gauntlet -j 6" "  124 root 0:00 /usr/bin/microagent review" "  125 root 0:00 /usr/bin/kubelet --flag" "  126 root 0:00 /usr/bin/blender -b -f 1..9" "  127 root 0:00 /bin/true";;',
+      "esac",
+      "",
+    ].join("\n");
+    writeFileSync(join(bin, "ps"), stub);
+    await Bun.spawn(["chmod", "+x", join(bin, "ps")]).exited;
+    const env = { PATH: `${bin}:${process.env.PATH ?? ""}` };
+    const run = async (script: string) => {
+      const proc = Bun.spawn([sh, "-c", script], { env, stdout: "pipe", stderr: "ignore" });
+      const [out, code] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+      return { code, out };
+    };
+    const gauntlet = defined(probeScript("gauntlet", "20261211-122115"));
+    const g = await run(gauntlet.slice(gauntlet.indexOf("echo @@processes"), gauntlet.indexOf("echo @@exit")));
+    expect(g.code).toBe(0);
+    expect(g.out).toContain("123 0 /bin/gauntlet -j 6");
+    expect(g.out).toContain("124 0 /usr/bin/microagent review");
+    expect(g.out).not.toContain("/bin/true");
+    const k0s = defined(probeScript("k0s", "20261211-122115"));
+    const k = await run(k0s.slice(k0s.indexOf("echo @@processes"), k0s.indexOf("echo @@kubelet")));
+    expect(k.out).toContain("kubelet");
+    const blender = defined(probeScript("blender", "20261211-122115"));
+    const b = await run(blender.slice(blender.indexOf("echo @@processes"), blender.indexOf("echo @@exit")));
+    expect(b.out).toContain("blender -b -f 1..9");
+    expect(g.out).not.toContain("COMMAND");
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
 test("k0s: tailscale peers show their path, a peer relay ahead of a direct address", () => {
   const status = JSON.stringify({
     Peer: {

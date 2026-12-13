@@ -29,12 +29,16 @@ const SCRAPE_TIMEOUT_S = 5;
  * `mktemp` requires one (bare `mktemp` is a GNUism) and BusyBox accepts the
  * same `XXXXXXXX` form, so one spelling serves both. The wget temp cleanup traps `0`, not `EXIT`:
  * POSIX names the exit trap `0` and dash/BusyBox-sh ignore `EXIT`, leaking
- * the temp file on every scrape there (verified under dash).
+ * the temp file on every scrape there (verified under dash). A CRLF env
+ * file (written on Windows or a CRLF checkout) leaves a trailing CR on
+ * the port value: `[[:blank:]]` does not match CR in POSIX/BSD sed
+ * character classes, so the value would fall to the default port —
+ * strip a trailing CR explicitly before the blank strip.
  */
 export function scrapeScript(id: string): string {
   requireSessionId(id);
   // Keep the last setting in sed's hold space, including an empty override.
-  return `p=$(sed -n -e '/^OTEL_EXPORTER_PROMETHEUS_PORT=/{' -e 's/^[^=]*=//' -e 's/[[:blank:]]//g' -e h -e '}' -e '$ {' -e x -e p -e '}' ~/.sortie/${id}/env 2>/dev/null); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; if command -v curl >/dev/null 2>&1; then exec curl -fsS --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp "\${TMPDIR:-/tmp}/scrape.XXXXXXXX") || exit 1; trap 'rm -f "$f"' 0; wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi`;
+  return `p=$(sed -n -e '/^OTEL_EXPORTER_PROMETHEUS_PORT=/{' -e 's/^[^=]*=//' -e 's/\r$//' -e 's/[[:blank:]]//g' -e h -e '}' -e '$ {' -e x -e p -e '}' ~/.sortie/${id}/env 2>/dev/null); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; if command -v curl >/dev/null 2>&1; then exec curl -fsS --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp "\${TMPDIR:-/tmp}/scrape.XXXXXXXX") || exit 1; trap 'rm -f "$f"' 0; wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi`;
 }
 
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);

@@ -30,12 +30,15 @@ const NOMAD_SELF_BYTES = 200_000;
  * Process listing as `pid etimes args` rows, for every probe card that reads processes.
  * `etimes` is procps-only (BSD ps has `etime`, BusyBox ps has neither, and BusyBox is what
  * a musl/Alpine machine ships): where it is missing, fall back to pid+args with elapsed 0.
- * The first leg's output is captured and tested non-empty rather than trusting its exit
- * status — an empty listing still exits 0 through the awk pipe in POSIX sh (no pipefail).
- * Header rows drop out on the numeric-pid test either way.
+ * BusyBox `ps` also rejects `-o` outright on common builds, so a third leg falls back
+ * to bare `ps` (whose `PID USER ... COMMAND` columns still carry the command last,
+ * with `0` elapsed substituted): otherwise every process panel is empty forever on
+ * such a machine. Each leg's output is captured and tested non-empty rather than
+ * trusting its exit status — an empty listing still exits 0 through the awk pipe
+ * in POSIX sh (no pipefail). Header rows drop out on the numeric-pid test either way.
  */
 const PSLIST =
-  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps -eo pid,args 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'; }; ";
+  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$4))}'; }; ";
 /**
  * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
  * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would

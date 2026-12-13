@@ -266,6 +266,17 @@ test("the scrape reads the port the run's env file sets, last assignment winning
   }
 });
 
+test("the scrape reads the port from a CRLF env file (trailing CR stripped)", async () => {
+  const page = "# TYPE gauntlet_reviews_in_flight gauge\ngauntlet_reviews_in_flight 2\n";
+  const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response(page) });
+  try {
+    const r = await runScrape(`OTEL_EXPORTER_PROMETHEUS_PORT=${srv.port}\r\n`);
+    expect(r).toEqual({ code: 0, out: page });
+  } finally {
+    await srv.stop(true);
+  }
+});
+
 test("a scrape with nothing listening fails rather than answering an empty page", async () => {
   const r = await runScrape("OTEL_EXPORTER_PROMETHEUS_PORT=1\n");
   expect(r.out).toBe("");

@@ -29,7 +29,12 @@ export function termArgv(kind: string, id: string, mode: string | null): string[
       // any other mode would silently run an update.
       return mode === "check" || mode === "update" ? ["ssh", "--", id, componentsScript(id, mode === "check")] : null;
     case "dmesg":
-      return ["ssh", "--", id, "dmesg --follow"];
+      // `--follow` is util-linux dmesg only (BusyBox dmesg has no such flag and
+      // errors out); `-w` is the POSIX/util-linux spelling BusyBox also lacks,
+      // so try the long flag first and fall back to the short one. Where neither
+      // follows, the fallback prints the buffer once and exits — a named, bounded
+      // answer instead of an instant usage error at connect time.
+      return ["ssh", "--", id, "dmesg --follow 2>/dev/null || dmesg -w"];
     case "show":
       // mode is a commit id from the machine's own log; sortie ssh starts in the checkout for gauntlet.
       return mode !== null && COMMIT_ID.test(mode) ? ["ssh", "--", id, `git --no-pager show --stat --patch --color=always ${mode}`] : null;
