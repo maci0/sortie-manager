@@ -40,6 +40,43 @@ json_cwd() {
   done
   printf '%s' "$out"
 }
+# Closest known spelling for a mistyped command or flag, by edit distance
+# on the case-folded spelling (the server/sbom parsers' threshold: at most
+# a third of the candidate's length, at least 1; `-v` names `-V`), printed
+# or empty. The unknown-command arm names the intended spelling instead of
+# leaving a bare refusal, like those parsers.
+near_miss() {
+  local bad=${1:-} lower cand lc best="" bestd=99 i j bl cl d ins sub limit
+  shift
+  [[ -n $bad ]] || return 0
+  lower=$(printf '%s' "$bad" | tr '[:upper:]' '[:lower:]')
+  if [[ $lower == -v ]]; then printf '%s' '-V'; return 0; fi
+  bl=${#lower}
+  for cand in "$@"; do
+    lc=$(printf '%s' "$cand" | tr '[:upper:]' '[:lower:]')
+    cl=${#lc}
+    local -a prev cur
+    prev=()
+    for ((j = 0; j <= cl; j++)); do prev[j]=$j; done
+    for ((i = 1; i <= bl; i++)); do
+      cur=($i)
+      for ((j = 1; j <= cl; j++)); do
+        ins=$((cur[j - 1] + 1))
+        if [[ ${lower:i-1:1} == "${lc:j-1:1}" ]]; then sub=${prev[j - 1]}; else sub=$((prev[j - 1] + 1)); fi
+        d=$((prev[j] + 1))
+        if ((ins < d)); then d=$ins; fi
+        if ((sub < d)); then d=$sub; fi
+        cur[j]=$d
+      done
+      prev=("${cur[@]}")
+    done
+    d=${prev[cl]}
+    limit=0
+    if ((cl >= 2)); then limit=$((cl / 3)); if ((limit < 1)); then limit=1; fi; fi
+    if ((d <= limit && d < bestd)); then best=$cand; bestd=$d; fi
+  done
+  printf '%s' "$best"
+}
 demo_usage() {
   cli_out \
     'demo-sortie — synthetic sortie fleet for screenshots and demos (not real sortie)' \
@@ -334,13 +371,18 @@ case ${1:-} in
     printf '%s\n' '{"ok":true,"checks":[{"name":"disk","status":"ok","message":"disk ok"},{"name":"network","status":"ok","message":"network ok"}]}'
     ;;
   rm)
-    # Last arg without bash 4.2 negative offsets: macOS ships bash 3.2.
-    # Flags (--force) precede the id, so the id is still the last argument;
-    # a bare `rm` has no id at all and is usage, not a miss on "rm" itself.
-    [[ $# -ge 2 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires a session id (try --help)"}}' >&2; exit 2; }
-    for a in "$@"; do last=$a; done
-    [[ $last != rm && $last != -* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires a session id (try --help)"}}' >&2; exit 2; }
-    n=$(index_of "$last")
+    # The server calls `rm [--force] -- <id>` (src/server.ts release route):
+    # an optional `--force`, then an optional `--` separator, then exactly
+    # one id. Anything else is usage exit 2 naming the extra argument,
+    # never a remote miss on the last word (`rm <id> extra` used to report
+    # "no session extra" exit 1, and `rm --bogus <id>` silently succeed).
+    # Last-arg reads stay bash 3.2-safe (no negative offsets).
+    shift
+    [[ ${1:-} == --force ]] && shift
+    [[ ${1:-} == -- ]] && shift
+    [[ -n ${1:-} && $# == 1 ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires exactly one session id (try --help)"}}' >&2; exit 2; }
+    [[ $1 != -* ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: rm requires exactly one session id (try --help)"}}' >&2; exit 2; }
+    n=$(index_of "$1")
     printf '{"run":"released","machine":"%s","machine_error":null}\n' "${states[n]}"
     ;;
   prune)
@@ -370,7 +412,9 @@ case ${1:-} in
     esac
     ;;
   *)
-    printf '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s (try --help)"}}\n' "${1:-}" >&2
+    _hint=$(near_miss "${1:-}" schema ls status pull history up run rm prune doctor ssh --help --version -h -V)
+    if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
+    printf '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint" >&2
     exit 2
     ;;
 esac

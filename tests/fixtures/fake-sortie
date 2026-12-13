@@ -32,6 +32,43 @@ json_cwd() {
   done
   printf '%s' "$out"
 }
+# Closest known spelling for a mistyped command or flag, by edit distance
+# on the case-folded spelling (the server/sbom parsers' threshold: at most
+# a third of the candidate's length, at least 1; `-v` names `-V`), printed
+# or empty. The unknown-command arm names the intended spelling instead of
+# leaving a bare refusal, like those parsers.
+near_miss() {
+  local bad=${1:-} lower cand lc best="" bestd=99 i j bl cl d ins sub limit
+  shift
+  [[ -n $bad ]] || return 0
+  lower=$(printf '%s' "$bad" | tr '[:upper:]' '[:lower:]')
+  if [[ $lower == -v ]]; then printf '%s' '-V'; return 0; fi
+  bl=${#lower}
+  for cand in "$@"; do
+    lc=$(printf '%s' "$cand" | tr '[:upper:]' '[:lower:]')
+    cl=${#lc}
+    local -a prev cur
+    prev=()
+    for ((j = 0; j <= cl; j++)); do prev[j]=$j; done
+    for ((i = 1; i <= bl; i++)); do
+      cur=($i)
+      for ((j = 1; j <= cl; j++)); do
+        ins=$((cur[j - 1] + 1))
+        if [[ ${lower:i-1:1} == "${lc:j-1:1}" ]]; then sub=${prev[j - 1]}; else sub=$((prev[j - 1] + 1)); fi
+        d=$((prev[j] + 1))
+        if ((ins < d)); then d=$ins; fi
+        if ((sub < d)); then d=$sub; fi
+        cur[j]=$d
+      done
+      prev=("${cur[@]}")
+    done
+    d=${prev[cl]}
+    limit=0
+    if ((cl >= 2)); then limit=$((cl / 3)); if ((limit < 1)); then limit=1; fi; fi
+    if ((d <= limit && d < bestd)); then best=$cand; bestd=$d; fi
+  done
+  printf '%s' "$best"
+}
 fake_usage() {
   cli_out \
     'fake-sortie — test stand-in for sortie -o json (tests/fixtures)' \
@@ -131,6 +168,11 @@ case ${1:-} in
   ssh)
     [[ ${2:-} == -- ]] && shift
     [[ ${3:-} == -- ]] && shift
+    # A missing id or remote command is usage (exit 2, structured object),
+    # never the ssh-style 255 below: that code is the fixture's connect
+    # failure for a well-formed call, and scripts must tell typed-wrong
+    # from could-not-connect (same guard as demo-sortie's ssh arm).
+    [[ -n ${2:-} && -n ${3:-} ]] || { printf '%s\n' '{"error":{"kind":"usage","message":"fake-sortie: ssh requires a session id and a remote command (try --help)"}}' >&2; exit 2; }
     # The desktop pipe: a VNC server's greeting, then an echo of what the client sends.
     if [[ ${3:-} == */dev/tcp/* ]]; then
       printf 'RFB 003.008\n'
@@ -166,7 +208,9 @@ case ${1:-} in
     fi
     ;;
   *)
-    printf '{"error":{"kind":"usage","message":"fake-sortie: unexpected command: %s (try --help)"}}\n' "${1:-}" >&2
+    _hint=$(near_miss "${1:-}" schema ls run up rm pull prune doctor nomad history status ssh --help --version -h -V)
+    if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
+    printf '{"error":{"kind":"usage","message":"fake-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint" >&2
     exit 2
     ;;
 esac

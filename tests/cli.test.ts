@@ -379,6 +379,70 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   expect(unwritable.err).not.toContain("Bun v");
 });
 
+test("demo/fake stand-ins: unknown commands suggest the intended spelling; fake ssh missing args and demo rm trailing garbage are usage exit 2", async () => {
+  // The server, sbom and browser-harness parsers already name a near-miss
+  // (`--hlep` -> `--help`, `-v` -> `-V`); the sortie stand-ins fell through
+  // to a bare "unexpected command" with no hint. Their structured error
+  // now carries the same parenthetical (still one JSON object, last
+  // stderr line), and a distant typo still gets no guess.
+  const demo = join(root, "scripts", "demo-sortie");
+  const fake = join(root, "tests", "fixtures", "fake-sortie");
+  for (const [script, name, cases] of [
+    [demo, "demo-sortie", [["shema", "schema"], ["statu", "status"], ["histori", "history"], ["--hlep", "--help"], ["--verson", "--version"], ["--HELP", "--help"], ["-v", "-V"]]],
+    [fake, "fake-sortie", [["nomadx", "nomad"], ["--verson", "--version"], ["-v", "-V"]]],
+  ] as const) {
+    for (const [typo, intended] of cases) {
+      const r = await run([script, "-o", "json", typo]);
+      expect(r.code, `${name} ${typo}`).toBe(2);
+      expect(r.out).toBe("");
+      const obj = JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string; message?: string } };
+      expect(obj.error?.kind).toBe("usage");
+      expect(obj.error?.message).toContain(`unexpected command: ${typo} (did you mean ${intended}?)`);
+    }
+    const far = await run([script, "-o", "json", "bogus"]);
+    expect(far.code).toBe(2);
+    const farObj = JSON.parse(far.err.trim().split("\n").pop() ?? "{}") as { error?: { message?: string } };
+    expect(farObj.error?.message).toContain("unexpected command: bogus (try --help)");
+    expect(farObj.error?.message).not.toContain("did you mean");
+  }
+  // The echoed typo is JSON-escaped: a quote or backslash in it cannot
+  // break the one structured stderr object scripts parse.
+  const quoted = await run([demo, "-o", "json", 'bog"us']);
+  expect(quoted.code).toBe(2);
+  expect((JSON.parse(quoted.err.trim().split("\n").pop() ?? "{}") as { error?: { message?: string } }).error?.message).toContain('bog"us');
+  // Fake `ssh` with no id/script used to fall through to its ssh-style
+  // connect failure (exit 255): typed-wrong now reads usage exit 2 with
+  // the structured object, while a well-formed call to an unknown id
+  // keeps the connect failure (255, plain stderr).
+  for (const args of [["ssh"], ["ssh", "onlyid"]]) {
+    const r = await run([fake, "-o", "json", ...args]);
+    expect(r.code, `fake ${args.join(" ")}`).toBe(2);
+    expect(r.out).toBe("");
+    expect((JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string; message?: string } }).error?.message).toContain("ssh requires a session id and a remote command");
+  }
+  const connect = await run([fake, "-o", "json", "ssh", "nosuchid", "true"]);
+  expect(connect.code).toBe(255);
+  // Demo `rm` takes `[--force] [--] <id>` exactly (the server's release
+  // spelling): trailing garbage is usage exit 2 naming rm, never a remote
+  // miss on the last word, and an unknown flag is not silently swallowed.
+  for (const args of [["rm"], ["rm", "--force"], ["rm", "20261101-090000", "extra"], ["rm", "--bogus", "20261101-090000"], ["rm", "--", "--force"]]) {
+    const r = await run([demo, "-o", "json", ...args]);
+    expect(r.code, `demo ${args.join(" ")}`).toBe(2);
+    expect(r.out).toBe("");
+    const obj = JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string; message?: string } };
+    expect(obj.error?.kind).toBe("usage");
+    expect(obj.error?.message).toContain("rm requires exactly one session id");
+  }
+  for (const args of [["rm", "20261101-090000"], ["rm", "--", "20261101-090000"], ["rm", "--force", "--", "20261101-090000"]]) {
+    const r = await run([demo, "-o", "json", ...args]);
+    expect(r.code, `demo ${args.join(" ")}`).toBe(0);
+    expect(JSON.parse(r.out) as { run?: string; machine?: string; machine_error?: unknown }).toEqual({ run: "released", machine: "running", machine_error: null });
+  }
+  const missing = await run([demo, "-o", "json", "rm", "nosuchid"]);
+  expect(missing.code).toBe(1);
+  expect((JSON.parse(missing.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("remote");
+});
+
 test("demo-sortie and fake-sortie: no-argument commands reject trailing garbage; -o names its format; doctor takes only its flags", async () => {
   // `schema|ls|prune extra` and `ls --help` silently succeeded exit 0, and a
   // bare/`-o text`/`-ojson` fell through to "unexpected command: -o", so a
