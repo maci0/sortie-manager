@@ -755,6 +755,22 @@ test("every /api and /metrics reply carries x-request-id, minted or echoed", asy
   expect(logs.items.some((i) => i.rid === token)).toBe(false);
 });
 
+test("a launch validation error redacts a credential-shaped value in the echoed path", async () => {
+  // `existing()` names the caller-supplied dir in its LaunchError; the 400 the
+  // page reads must redact like every other remote/error tail, not echo a
+  // `Bearer <value>`-shaped substring verbatim.
+  const shaped = "Bearer abcdefghijklmnopqrstuvwxyz0123456789abcd";
+  const res = await fetch(`${base}/api/launch`, {
+    method: "POST",
+    headers: { ...authed, origin: base, "content-type": "application/json" },
+    body: JSON.stringify({ spec: { dir: `/tmp/${shaped}`, profile: "shell" }, count: 1 }),
+  });
+  expect(res.status).toBe(400);
+  const body = await res.text();
+  expect(body).not.toContain(shaped);
+  expect(body).toContain("[redacted]");
+});
+
 let probeSeq = 0;
 
 test("a failed /api request pivots by rid to its sortie failure line, and counts the sortie call", async () => {
@@ -1578,6 +1594,8 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
   for (const path of getRoutes) {
     expect((await fetch(`${base}${path}`, { headers: { ...authed, origin: "http://evil.example" } })).status, path).toBe(403);
     expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "cross-site" } })).status, path).toBe(403);
+    // Header values are ASCII case-insensitive: a case-variant stamp still refuses.
+    expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "Cross-Site" } })).status, path).toBe(403);
     const status = (await fetch(`${base}${path}`, { headers: { ...authed, origin: base } })).status;
     expect(status, path).not.toBe(401);
     expect(status, path).not.toBe(403);

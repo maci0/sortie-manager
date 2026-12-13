@@ -160,6 +160,12 @@ const CLOSE_REASON_MAX = 123;
  * top of a 256-bit token, never a lockout the operator cannot wait out. */
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 60_000;
+/** OTLP bearer throttling: same shape as login (10 failures / 60 s), so an
+ * uncapped bearer guesser cannot probe the ingest credential at line rate.
+ * The refusal is the same 401 as a bad bearer. (Constants, not state: declared
+ * beside the login pair they mirror.) */
+const OTLP_MAX_FAILURES = 10;
+const OTLP_WINDOW_MS = 60_000;
 /** Session-cookie bound: a stolen cookie stops working a week after this server
  * start even if the process keeps running; the login cookie carries the matching
  * `Max-Age` so the browser drops it at the same instant instead of replaying it
@@ -260,10 +266,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const message = r.kind === "spawn" && r.message.startsWith("cannot run ") ? "cannot run sortie" : r.message;
     return json({ error: { kind: r.kind, message: redact(message) } }, r.kind === "usage" ? 400 : 502);
   };
-  const bad = (message: string, status = 400): Response => json({ error: { kind: "usage", message } }, status);
+  // Redact like `fromSortie`: a LaunchError/ProfileError message can embed a
+  // caller-supplied path or value (`existing()` names the checked path and the
+  // fs cause), and a credential-shaped substring must not ride the 400 verbatim.
+  // `admission.message` reaches here too (the launch-budget refusal).
+  const bad = (message: string, status = 400): Response => json({ error: { kind: "usage", message: redact(message) } }, status);
   // Refused-login timestamps (this server's clock) for the throttle below; pruned on each login
   // attempt, so the list never outgrows the window.
   const loginFailures: number[] = [];
+  // OTLP bearer-failure timestamps (this server's clock), pruned on each POST
+  // like the login list above.
+  const otlpFailures: number[] = [];
   // Wire compression for the polled read replies and the fixed login page (assets.ts
   // negotiateJson): applied at the one /api finish point and once for the login page,
   // GET only, at/above the floor, so every GET list (sessions, gauntlet, history, logs)
@@ -963,7 +976,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
    * Non-browser clients (curl, the tests) send neither header and pass. */
   function crossSiteFetch(req: Request): boolean {
     const site = req.headers.get("sec-fetch-site");
-    return site === "cross-site" || site === "same-site";
+    // Header values are ASCII case-insensitive tokens (RFC 9110 §5.6.1); Bun
+    // lowercases the name but not the value, so a case-variant stamp
+    // (`Cross-Site`, `SAME-SITE`) must refuse exactly like the lowercase one.
+    return site !== null && (site.trim().toLowerCase() === "cross-site" || site.trim().toLowerCase() === "same-site");
   }
 
   /**
@@ -1894,8 +1910,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (url.pathname === "/api/otlp/v1/traces" && req.method === "POST") {
         if (!allowedHosts.has(req.headers.get("host") ?? "")) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
+        // Throttle like /login: prune, refuse while the window is full (same
+        // 401 as a bad bearer), else claim this attempt before the compare so
+        // concurrent guesses cannot all read below-cap. A success clears the
+        // window (below); a 415 wrong-content-type is not a bearer guess and
+        // stays uncounted (the claim records the failure only on refusal).
+        const otlpNow = now();
+        while (otlpFailures.length && ageOf(otlpNow, defined(otlpFailures[0])) >= OTLP_WINDOW_MS) otlpFailures.shift();
+        if (otlpFailures.length >= OTLP_MAX_FAILURES) { logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
         const bearer = /^Bearer ([A-Za-z0-9_-]{43,128})$/i.exec(req.headers.get("authorization") ?? "")?.[1];
-        if (!bearer || !timingSafeEqual(digestOf(bearer), otlpDigest)) { logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
+        if (!bearer || !timingSafeEqual(digestOf(bearer), otlpDigest)) { otlpFailures.push(otlpNow); logLine("warn", "request denied", { rid, route, reason: "bad OTLP bearer" }, undefined, ts); return finish(bad("invalid OTLP bearer", 401)); }
+        otlpFailures.length = 0;
         if (req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
           return finish(bad("OTLP requires application/json", 415));
         }

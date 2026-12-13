@@ -233,6 +233,36 @@ test("OTLP ingest still serves when the ingest bearer equals the session token s
   }
 });
 
+test("OTLP bearer guesses are throttled like login (10 failures / 60 s)", async () => {
+  // An uncapped bearer probe must slow to the window rate: after 10 bad
+  // bearers the right bearer is refused with the same 401, and a success
+  // inside the window clears the counter for the next burst.
+  const cfg = { otlpToken: "f".repeat(43), port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
+  const schema = await sortieJSON(cfg, ["schema"]);
+  if (!schema.ok) throw new Error(schema.message);
+  const probe = startServer(cfg, parseSchema(schema.data), "fixture");
+  const port = defined(probe.port);
+  await probe.stop(true);
+  const server = startServer({ ...cfg, port }, parseSchema(schema.data), "fixture");
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const good = { "content-type": "application/json", authorization: `Bearer ${cfg.otlpToken}` };
+    const badGuess = { "content-type": "application/json", authorization: `Bearer ${"0".repeat(43)}` };
+    const post = (headers: Record<string, string>) => fetch(`${base}/api/otlp/v1/traces`, {
+      method: "POST", headers, body: JSON.stringify(exportTrace(session, "gauntlet", review)),
+    });
+    // A success inside the window clears the counter: 9 bad, 1 good, 9 bad
+    // more must not trip the cap.
+    for (let i = 0; i < 9; i++) expect((await post(badGuess)).status).toBe(401);
+    expect((await post(good)).status).toBe(200);
+    for (let i = 0; i < 10; i++) expect((await post(badGuess)).status).toBe(401);
+    // Window full: even the right bearer gets the same 401.
+    expect((await post(good)).status).toBe(401);
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("OTLP spans past the resource/scope caps count dropped, like spans past the span cap", () => {
   // THREAT_MODEL T5: the walk is capped at 64 resources / 64 scopes / 1,024 spans and
   // over-cap spans count dropped. Spans are the counted unit: a skipped resource or
