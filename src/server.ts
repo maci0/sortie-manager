@@ -18,7 +18,7 @@ import { TERM_STALL_MS, clearTermStall, termStall, wsDesktopSend } from "./deskt
 import { LOGIN_PAGE } from "./loginpage.ts";
 import { launchArgv } from "./launch.ts";
 import { termArgv } from "./termargv.ts";
-import { cookieOf, dim, parseBody as body } from "./httpbody.ts";
+import { cookieOf, dim, MAX_BODY_BYTES, parseBody as body } from "./httpbody.ts";
 import { LaunchError } from "./launcherror.ts";
 import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
@@ -1413,6 +1413,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const server = Bun.serve<WSData>({
     hostname: BIND_HOST,
     port: cfg.port,
+    // Cap the body Bun buffers before the handler runs at the same ceiling parseBody
+    // streams to (512 KiB). Bun's default is 128 MiB: a route that never reads its
+    // body (or a fall-through 404) would otherwise accept a body 256x the cap the
+    // JSON routes enforce, buffered whole in memory per connection.
+    maxRequestBodySize: MAX_BODY_BYTES,
     async fetch(req, srv) {
       // One handler for the access log and RED metrics: every /api, /metrics and /healthz
       // reply carries x-request-id, and its access/error lines carry the same id (log.ts).

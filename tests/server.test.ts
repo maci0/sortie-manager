@@ -332,8 +332,11 @@ test("a malformed login body is a refused sign-in, not a 500", async () => {
   // answer the same 401 as a wrong token instead of throwing out of fetch().
   const bad = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { origin: base, "content-type": "application/json" }, body: "not json" });
   expect(bad.status).toBe(401);
+  // Over the 512 KiB serve cap Bun refuses before the handler (413): still a
+  // refused sign-in, never a 500, and an oversized body can never carry a valid
+  // token, so no throttle slot is claimed for it.
   const big = await fetch(`${base}/login`, { method: "POST", redirect: "manual", headers: { origin: base, "content-type": "application/json" }, body: "x".repeat(600_000) });
-  expect(big.status).toBe(401);
+  expect(big.status).toBe(413);
 });
 
 test("a same-name cookie planted before login does not shadow the login cookie", async () => {
@@ -648,8 +651,19 @@ test("noVNC modules are served to the session only, and nothing else under that 
 test("a body over the byte limit is refused in bytes, not UTF-16 units", async () => {
   const big = JSON.stringify({ script: `#!\n${"\u00e9".repeat(300000)}` }); // 300k units, 600k bytes
   const r = await fetch(`${base}/api/profiles/demo`, { method: "PUT", headers: { ...authed, origin: base }, body: big });
-  expect(r.status).toBe(400);
-  expect(((await r.json()) as { error: { message: string } }).error.message).toBe("request body too large");
+  // Bun.serve caps the body it buffers at MAX_BODY_BYTES before the handler runs
+  // (413), so parseBody's streaming 400 is the second line for a body Bun admits.
+  expect(r.status).toBe(413);
+  await r.text().catch(() => "");
+});
+
+test("a body on a route that never reads it is capped at the serve layer, not buffered whole", async () => {
+  // Bun's default maxRequestBodySize is 128 MiB; the fall-through 404 never reads
+  // req.body, so without the serve cap a 2 MiB body was accepted whole (404 after
+  // the full upload) instead of refusing at the same 512 KiB ceiling.
+  const r = await fetch(`${base}/api/nope`, { method: "POST", headers: { ...authed, origin: base }, body: "x".repeat(2 * 1024 * 1024) });
+  expect(r.status).toBe(413);
+  await r.text().catch(() => "");
 });
 
 test("a body that is not valid UTF-8, or carries a BOM, is refused instead of silently mangled", async () => {
