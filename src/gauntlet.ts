@@ -201,7 +201,11 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
       st.tokens += t;
       st.thinking += intCount(e.thinking);
       const elapsed = count(e.elapsed_s);
-      if (t > 0 && elapsed > 0) {
+      // A reported 0 is measured: it belongs in the timed mean (0 tok/s), while a
+      // missing/non-numeric field reads 0 through `intCount` alike but is unmeasured
+      // and must stay out — missing telemetry stays null/`n/a`, never coerced to a
+      // measured zero (AGENTS.md invariant). Only a finite numeric tokens field counts.
+      if (typeof e.tokens === "number" && Number.isFinite(e.tokens) && e.tokens >= 0 && elapsed > 0) {
         tokensTimed += t;
         agentSeconds += elapsed;
         timedCount++;

@@ -266,6 +266,23 @@ test("a string in a numeric journal field cannot corrupt the totals", () => {
   expect([s.tokens, s.thinking, s.linesAdded, s.linesRemoved, s.tokPerAgentS]).toEqual([0, 0, null, 1, null]);
 });
 
+test("a reported zero-token review rates 0 tok/s per agent; a missing or malformed token count stays unmeasured (null)", () => {
+  // Missing telemetry is null/`n/a`, never a measured zero (AGENTS.md): a review that
+  // reported `tokens: 0` over real elapsed time measured a 0 rate, while one that omitted
+  // (or misstated) tokens measured nothing — the KPI must show 0 for the first and `n/a`
+  // for the second, not conflate them. A negative count is a malformed read (`intCount`
+  // floors it to the 0 total), not a measurement, so it stays unmeasured too.
+  const zero = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", tokens: 0, elapsed_s: 10 })}\n@@end\n`) as RunStats;
+  expect(zero.tokPerAgentS).toBe(0);
+  const missing = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", elapsed_s: 10 })}\n@@end\n`) as RunStats;
+  expect(missing.tokPerAgentS).toBeNull();
+  const malformed = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r", agent: "a", attempt: 1, status: "ok", tokens: -5, elapsed_s: 10 })}\n@@end\n`) as RunStats;
+  expect(malformed.tokPerAgentS).toBeNull();
+  // The measured zero dilutes a later timed review's mean: (0 + 100) / (10 + 10) = 5.
+  const mixed = parseJournal(`@@now\n${now}\n@@journal\n${ev({ ev: "review_end", ts: iso(0), review: "r0", agent: "a", attempt: 1, status: "ok", tokens: 0, elapsed_s: 10 })}\n${ev({ ev: "review_end", ts: iso(0), review: "r1", agent: "a", attempt: 1, status: "ok", tokens: 100, elapsed_s: 10 })}\n@@end\n`) as RunStats;
+  expect(mixed.tokPerAgentS).toBeCloseTo(5);
+});
+
 test("overflowing summed elapsed still rates from the per-review means, not a false zero or null", () => {
   const mk = (review: string) => ev({ ev: "review_end", ts: iso(0), review, agent: "a", attempt: 1, status: "ok", tokens: 10, elapsed_s: 1e308 });
   const o = parseJournal(`@@now\n${now}\n@@journal\n${mk("r1")}\n${mk("r2")}\n@@end\n`) as RunStats;
