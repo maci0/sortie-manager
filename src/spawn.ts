@@ -46,13 +46,6 @@ const PIPE_GRACE_MS = 1_000;
 /** Largest delay one JS timer can arm: past signed 32-bit ms the runtime clamps to 1 ms, so a longer wait is armed in chunks (see `later` in `collectOutput`). */
 export const MAX_TIMER_MS = 2_147_483_647;
 
-/**
- * Length of the prefix of `chunk[0..take)` that ends on a complete UTF-8 sequence, so the
- * cap never manufactures a U+FFFD: a sequence cut by the cap is dropped whole, like the
- * output past it. Only an incomplete tail is held back (at most 3 bytes); invalid bytes
- * decode to U+FFFD through the streaming decoder as before. Scans back over continuation
- * bytes to the lead byte and checks its expected length.
- */
 /** Timer seam for `collectOutput`: production is the real timers; a seeded test substitutes its own, so timeout and grace fire off simulated time. Carried on `Config.timers` (`src/config.ts`) so `sortieJSON`/ssh probes fire their deadlines off the same simulated queue a replay drives. */
 export interface CollectTimers {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
@@ -89,6 +82,13 @@ export function everyMs(timers: CollectTimers, fn: () => void, ms: number): () =
     if (live !== undefined) timers.clearTimeout(live);
   };
 }
+/**
+ * Length of the prefix of `chunk[0..take)` that ends on a complete UTF-8 sequence, so the
+ * cap never manufactures a U+FFFD: a sequence cut by the cap is dropped whole, like the
+ * output past it. Only an incomplete tail is held back (at most 3 bytes); invalid bytes
+ * decode to U+FFFD through the streaming decoder as before. Scans back over continuation
+ * bytes to the lead byte and checks its expected length.
+ */
 function completePrefixLen(chunk: Uint8Array, take: number): number {
   const end = take;
   while (end > 0) {

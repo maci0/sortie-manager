@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 test("provisioning refuses a non-integer slot cap or queue wait at construction", () => {
   // A NaN parallel would admit unlimited terminal slots (`active >= NaN` never holds) and a
@@ -382,26 +383,11 @@ test("queue-wait deadline fires off the injected timers, so one seed replays the
   // wall time to fire. A queued copy behind a full parallel slot is cancelled
   // only when the simulated queue advances past waitMs; before the seam the
   // cancel arms a real timer a seeded clock advance cannot fire.
-  type Timer = { at: number; fn: () => void; cleared: boolean };
-  const timers: Timer[] = [];
-  let simNow = 0;
-  const fake = {
-    setTimeout: (fn: () => void, ms: number) => {
-      const t: Timer = { at: simNow + ms, fn, cleared: false };
-      timers.push(t);
-      return t as unknown as ReturnType<typeof setTimeout>;
-    },
-    clearTimeout: (timer: ReturnType<typeof setTimeout>) => { (timer as unknown as Timer).cleared = true; },
-  };
-  const advance = (ms: number) => {
-    simNow += ms;
-    for (const t of [...timers].sort((a, b) => a.at - b.at)) {
-      if (!t.cleared && t.at <= simNow) { t.cleared = true; t.fn(); }
-    }
-  };
+  const fake = fakeTimers();
+  const { advance } = fake;
   let releaseFirst!: () => void;
   const firstGate = new Promise<void>((r) => (releaseFirst = r));
-  const queue = new Provisioning(1, 5_000, () => simNow, () => "job-q", () => simNow, fake);
+  const queue = new Provisioning(1, 5_000, fake.now, () => "job-q", fake.now, fake);
   try {
     // Occupy the single parallel slot so the second job stays queued.
     const first = queue.submit("spec-first", "k-first", 1, async () => { await firstGate; return { ok: true as const, data: { id: "20261212-140000" } }; });

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { collectOutput } from "../src/spawn.ts";
 import { browserClocks } from "../web/time.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 test("collectOutput fires its timeout off the injected timers, never the real clock", async () => {
   // A proc whose pipes stay held open; the fake timers are the only thing that
@@ -19,23 +20,8 @@ test("collectOutput fires its timeout off the injected timers, never the real cl
     exitCode: null as number | null,
   } as unknown as Parameters<typeof collectOutput>[0];
 
-  type Timer = { at: number; fn: () => void; cleared: boolean };
-  const timers: Timer[] = [];
-  let now = 0;
-  const fake = {
-    setTimeout: (fn: () => void, ms: number) => {
-      const t: Timer = { at: now + ms, fn, cleared: false };
-      timers.push(t);
-      return t as unknown as ReturnType<typeof setTimeout>;
-    },
-    clearTimeout: (timer: ReturnType<typeof setTimeout>) => { (timer as unknown as Timer).cleared = true; },
-  };
-  const advance = (ms: number) => {
-    now += ms;
-    for (const t of [...timers].sort((a, b) => a.at - b.at)) {
-      if (!t.cleared && t.at <= now) { t.cleared = true; t.fn(); }
-    }
-  };
+  const fake = fakeTimers();
+  const { advance } = fake;
 
   const pending = collectOutput(proc, { timeoutMs: 100, maxBytes: 1024, timers: fake });
   advance(100); // timeout fires: kill (exited resolves) + grace scheduled
@@ -67,24 +53,9 @@ test("sortieJSON fires its timeout off Config.timers, so one seed replays the de
   const bin = join(dir, "hung-sortie");
   writeFileSync(bin, "#!/bin/sh\nsleep 30\n");
   chmodSync(bin, 0o755);
-  type Timer = { at: number; fn: () => void; cleared: boolean };
-  const timers: Timer[] = [];
-  let simNow = 0;
-  const fake = {
-    setTimeout: (fn: () => void, ms: number) => {
-      const t: Timer = { at: simNow + ms, fn, cleared: false };
-      timers.push(t);
-      return t as unknown as ReturnType<typeof setTimeout>;
-    },
-    clearTimeout: (timer: ReturnType<typeof setTimeout>) => { (timer as unknown as Timer).cleared = true; },
-  };
-  const advance = (ms: number) => {
-    simNow += ms;
-    for (const t of [...timers].sort((a, b) => a.at - b.at)) {
-      if (!t.cleared && t.at <= simNow) { t.cleared = true; t.fn(); }
-    }
-  };
-  const pending = sortieJSON({ sortie: bin, timers: fake, now: () => simNow }, ["ls"], undefined, { timeoutMs: 100 });
+  const fake = fakeTimers();
+  const { timers, advance } = fake;
+  const pending = sortieJSON({ sortie: bin, timers: fake, now: fake.now }, ["ls"], undefined, { timeoutMs: 100 });
   // Let the spawn + collectOutput arm its timeout before advancing.
   for (let i = 0; i < 50 && timers.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
   expect(timers.length).toBeGreaterThan(0);

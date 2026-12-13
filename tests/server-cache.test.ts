@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import type { Config as ServerConfig } from "../src/config.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
@@ -68,24 +69,9 @@ if (a[0] === "-o" || cmd !== "ssh") { console.log("{}"); process.exit(0); }
 require("node:fs").appendFileSync(import.meta.dir + "/started", "s");
 await new Promise(() => {});
 `, { mode: 0o700 });
-  type Timer = { at: number; fn: () => void; cleared: boolean };
-  const timers: Timer[] = [];
-  let simNow = 0;
-  const fakeTimers = {
-    setTimeout: (fn: () => void, ms: number) => {
-      const t: Timer = { at: simNow + ms, fn, cleared: false };
-      timers.push(t);
-      return t as unknown as ReturnType<typeof setTimeout>;
-    },
-    clearTimeout: (timer: ReturnType<typeof setTimeout>) => { (timer as unknown as Timer).cleared = true; },
-  };
-  const advance = (ms: number) => {
-    simNow += ms;
-    for (const t of [...timers].sort((a, b) => a.at - b.at)) {
-      if (!t.cleared && t.at <= simNow) { t.cleared = true; t.fn(); }
-    }
-  };
-  const localCfg: ServerConfig = { port: 0, sortie, intervalS: 2, profilesDir: dir, timers: fakeTimers, now: () => simNow };
+  const fake = fakeTimers();
+  const { advance } = fake;
+  const localCfg: ServerConfig = { port: 0, sortie, intervalS: 2, profilesDir: dir, timers: fake, now: fake.now };
   const local = startServer(localCfg, schema, token);
   const localPort = local.port;
   if (localPort === undefined) throw new Error("test server has no port");

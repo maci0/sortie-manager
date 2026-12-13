@@ -342,7 +342,7 @@ export function validIdempotencyKey(v: string | null): string | null {
   return v !== null && /^[A-Za-z0-9._-]{1,128}$/.test(v) ? v : null;
 }
 
-/** Valid inbound idempotency key: bounded printable token, else none (operation runs unguarded, as before). */
+/** Valid inbound idempotency key: bounded printable token, else none. */
 export function idempotencyKey(headers: Headers): string | null {
   return validIdempotencyKey(headers.get("idempotency-key"));
 }

@@ -6,6 +6,7 @@ import { Collector, stallMsFor } from "../src/collector.ts";
 import { Registry } from "../src/registry.ts";
 import { componentsScript } from "../src/components.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 // Check componentsScript literally for gauntlet-first order, its exit code even on
 // microagent success and --check reaching both. A fake sortie executable feeds real @@framed
@@ -604,33 +605,17 @@ test("a collector deferred by the streaming cap counts a stats refusal", async (
 });
 
 test("stall watchdog fires off the injected timers, so one seed replays the stall", async () => {
-  // DST: before the seam, the watchdog armed a real setTimeout a seeded
-  // clock advance could not fire — replaying a stalled stream meant waiting
-  // real stallMs. Same fake-queue shape as tests/spawn-clocks.test.ts.
-  type Timer = { at: number; fn: () => void; cleared: boolean };
-  const timers: Timer[] = [];
-  let simNow = 0;
-  const fake = {
-    setTimeout: (fn: () => void, ms: number) => {
-      const t: Timer = { at: simNow + ms, fn, cleared: false };
-      timers.push(t);
-      return t as unknown as ReturnType<typeof setTimeout>;
-    },
-    clearTimeout: (timer: ReturnType<typeof setTimeout>) => { (timer as unknown as Timer).cleared = true; },
-  };
-  const advance = (ms: number) => {
-    simNow += ms;
-    for (const t of [...timers].sort((a, b) => a.at - b.at)) {
-      if (!t.cleared && t.at <= simNow) { t.cleared = true; t.fn(); }
-    }
-  };
+  // Before the seam, the watchdog armed a real setTimeout a seeded clock
+  // advance could not fire — replaying a stalled stream meant waiting real stallMs.
+  const fake = fakeTimers();
+  const { timers, advance } = fake;
   const dir = join(import.meta.dir, "..", ".scratch", "collector-stall-seam");
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const stalling = join(dir, "fake-sortie");
   writeFileSync(stalling, "#!/bin/sh\necho banner-not-frames\nsleep 60\n", { mode: 0o755 });
   chmodSync(stalling, 0o755);
-  const c = new Collector({ sortie: stalling, intervalS: 1, stallMs: 100, now: () => simNow, timers: fake }, "20261211-122115");
+  const c = new Collector({ sortie: stalling, intervalS: 1, stallMs: 100, now: fake.now, timers: fake }, "20261211-122115");
   const sent: string[] = [];
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {

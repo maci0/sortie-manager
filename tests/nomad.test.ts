@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { nomad, nomadLog, readNomad } from "../src/nomad.ts";
 import { GROUP_SPAWN } from "../src/spawn.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 const allocation = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 const node = "11111111-2222-3333-4444-555555555555";
@@ -314,14 +315,8 @@ test("a stalled Nomad read times out off the injected timers, so one seed replay
   // Simulated queue: advancing it fires the per-read deadline without real
   // time passing. A bare real-clock timeout signal could never fire off a
   // simulated advance (the leak this pins).
-  type Timer = { at: number; fn: () => void; cleared: boolean };
-  let now = 0;
-  const timers: Timer[] = [];
-  const fake = {
-    setTimeout: (fn: () => void, ms: number) => { const t: Timer = { at: now + ms, fn, cleared: false }; timers.push(t); return t as unknown as ReturnType<typeof setTimeout>; },
-    clearTimeout: (t: ReturnType<typeof setTimeout>) => { (t as unknown as Timer).cleared = true; },
-  };
-  const advance = (ms: number) => { now += ms; for (const t of [...timers].sort((a, b) => a.at - b.at)) if (!t.cleared && t.at <= now) { t.cleared = true; t.fn(); } };
+  const fake = fakeTimers();
+  const { advance } = fake;
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
     const signal = defined(init?.signal);
     return new Promise<Response>((_resolve, reject) => { signal.addEventListener("abort", () => reject(Error("The operation was aborted")), { once: true }); });
@@ -344,14 +339,8 @@ test("a Nomad body that stalls after headers times out on the idle deadline inst
   // Headers arrive, then no byte ever does: a deadline cleared at headers
   // leaves this read (and its socket) parked forever, one per poll. The
   // injected queue advances the idle deadline; the abort must reject the read.
-  type Timer = { at: number; fn: () => void; cleared: boolean };
-  let now = 0;
-  const timers: Timer[] = [];
-  const fake = {
-    setTimeout: (fn: () => void, ms: number) => { const t: Timer = { at: now + ms, fn, cleared: false }; timers.push(t); return t as unknown as ReturnType<typeof setTimeout>; },
-    clearTimeout: (t: ReturnType<typeof setTimeout>) => { (t as unknown as Timer).cleared = true; },
-  };
-  const advance = (ms: number) => { now += ms; for (const t of [...timers].sort((a, b) => a.at - b.at)) if (!t.cleared && t.at <= now) { t.cleared = true; t.fn(); } };
+  const fake = fakeTimers();
+  const { advance } = fake;
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
     const signal = defined(init?.signal);
     // A body that never yields: pull never enqueues, so only the abort ends it.

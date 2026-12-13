@@ -19,9 +19,8 @@ export function fuzzEnv(name: string, fallback: number): number {
  * Iteration count for a fuzz suite: `fuzzEnv("FUZZ_ITERS", …)` plus the zero
  * refusal. `FUZZ_SEED=0` is a legitimate seed, but a zero iteration count
  * runs no loop at all — every test in the file passes having checked
- * nothing (15 of the 20 fuzz files did exactly that under `FUZZ_ITERS=0`),
- * so a gate that honours it reports a pass for checks that never ran.
- * Fails loudly naming the variable, like every other invalid value.
+ * nothing, so a gate that honours it reports a pass for checks that never
+ * ran. Fails loudly naming the variable, like every other invalid value.
  */
 export function fuzzIters(fallback: number): number {
   const n = fuzzEnv("FUZZ_ITERS", fallback);
