@@ -647,6 +647,42 @@ test("a keyed terminal components update replays on a lost-socket retry: no seco
   expect(updates()).toBe(2);
 });
 
+test("keyed terminal components replays release their streaming-cap slot: 300 lost-socket retries leave capacity intact", async () => {
+  // Each replay claims the terminal cap slot at `open` and spawns nothing, so the
+  // slot must come straight back with the exit frame: leaking one per retry meant
+  // 256 lost-socket retries bricked every terminal/desktop stream for the server's
+  // life (the cap, not the process, is what a client can exhaust by hand).
+  for (let i = 0; i < 300; i++) {
+    const redo = await new Promise<{ code: number | null; opened: boolean }>((resolve) => {
+      const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update&idem=comp-term-1`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+      let code: number | null = null;
+      let openedNow = false;
+      let settled = false;
+      s.onmessage = (e) => { try { const m = JSON.parse(String(e.data)) as { t?: string; code?: number }; if (m.t === "exit") code = m.code ?? null; } catch { /* binary output */ } };
+      s.onopen = () => { openedNow = true; };
+      s.onerror = () => { if (!settled) { settled = true; resolve({ code, opened: openedNow }); } };
+      s.onclose = () => { if (!settled) { settled = true; resolve({ code, opened: openedNow }); } };
+    });
+    expect(redo.opened).toBe(true);
+    expect(redo.code).toBe(0);
+  }
+  const beforeFresh = updates();
+  // A fresh key still runs a real spawn past 256 replays: capacity survived.
+  const again = await new Promise<{ code: number | null; opened: boolean }>((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update&idem=comp-term-3`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+    let code: number | null = null;
+    let openedNow = false;
+    let settled = false;
+    s.onmessage = (e) => { try { const m = JSON.parse(String(e.data)) as { t?: string; code?: number }; if (m.t === "exit") code = m.code ?? null; } catch { /* binary output */ } };
+    s.onopen = () => { openedNow = true; };
+    s.onerror = () => { if (!settled) { settled = true; resolve({ code, opened: openedNow }); } };
+    s.onclose = () => { if (!settled) { settled = true; resolve({ code, opened: openedNow }); } };
+  });
+  expect(again.opened).toBe(true);
+  expect(again.code).toBe(0);
+  expect(updates()).toBe(beforeFresh + 1);
+});
+
 test("component updates coalesce: concurrent duplicates run once, a later update runs again", async () => {
   const post = (mode: string) =>
     fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ mode }) });

@@ -2226,10 +2226,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // exit frame instead of spawning a second install; the claim twins were never
         // taken on this path, so nothing frees here.
         if (d.componentsValue) {
+          // This replay spawns nothing, so it must hand the cap slot claimed above
+          // straight back (the spawn arm releases it in its `exited` handler): each
+          // lost-socket retry otherwise stranded one slot, and 256 retries bricked
+          // every terminal/desktop stream for the server's life. The release rides
+          // the same `.then` arm that sends the exit frame, so a socket closed
+          // mid-replay still frees it; the `close` handler cannot, since it has no
+          // proc to kill on this arm and frees nothing for a never-spawned term.
           void d.componentsValue.then((value) => {
+            streamDone();
             const ok = (JSON.parse(value) as { ok?: unknown }).ok === true;
             if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ t: "exit", code: ok ? 0 : 1 })); ws.close(1000, "process exited"); }
           }, () => {
+            streamDone();
             if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ t: "exit", code: 1 })); ws.close(1000, "process exited"); }
           });
           return;
