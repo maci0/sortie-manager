@@ -462,6 +462,13 @@ test("cancelling a Nomad submit or stop, and a blocked History load, name what d
   const blocked = history.slice(history.indexOf("if (ids.length > 8)"), history.indexOf('status.textContent = "Reading history'));
   expect(blocked).toContain("graph.hidden = true;");
   expect(blocked).toContain("paint = undefined;");
+  // The blocked exit is load()'s last act from that path: without restoring the
+  // in-flight label a superseded load left Refresh disabled on "Reading…" with
+  // no click that could recover it (the deselect-and-Refresh recovery the
+  // status line names was itself the dead button).
+  expect(blocked).toContain("refresh.disabled = false;");
+  expect(blocked).toContain('refresh.textContent = "Refresh";');
+  expect(blocked).toContain('refresh.removeAttribute("aria-busy")');
 });
 
 test("remaining fleet-page failures name the action and the retry, not a bare cause", () => {
@@ -618,11 +625,23 @@ test("wall hide-before-reshow, thumbnail failure wording, and history/artifacts/
   const wall = readFileSync("web/wall.ts", "utf8");
   const hist = readFileSync("web/history.ts", "utf8");
   const nomadSrc = readFileSync("web/nomad.ts", "utf8");
-  expect(wall).toContain("then press Hide desktops, then Show desktops again.");
+  // The empty wall re-checks in place (Check again hides then re-shows in one
+  // press), instead of telling the user to press Hide desktops — the toggle's
+  // current label — then Show desktops again to learn if a just-started
+  // machine now counts.
+  expect(wall).toContain('"Check again"');
+  expect(wall).toContain("hideWall(); toggle.click();");
+  expect(wall).toContain("then press Check again.");
   // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
   expect(app).toContain('${thumbnail ? "Show desktops" : "Desktop"}');
   expect(hist).toContain('refresh.textContent = "Reading…"');
   expect(hist).toContain('refresh.setAttribute("aria-busy", "true")');
+  // The allocation-log read is the one Nomad submit that changed only the log
+  // pane: it now disables and relabels its own button like Submit/Stop, and a
+  // task/stream change restores the idle label instead of leaving "Reading…".
+  expect(nomadSrc).toContain('readLog.textContent = "Reading…"');
+  expect(nomadSrc).toContain('readLog.setAttribute("aria-busy", "true")');
+  expect(nomadSrc).toContain("mine === logFlight");
   expect(artifacts).toContain('"Downloading…"');
   expect(artifacts).toContain('b.setAttribute("aria-busy", "true")');
   expect(nomadSrc).toContain('action === "run" ? "Submitting…"');

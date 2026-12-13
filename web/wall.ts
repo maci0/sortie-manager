@@ -84,7 +84,18 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
         },
       );
     }
-    if (!running.length) grid.append(el("p", { className: "hint" }, "No running machine in the fleet list. Start a machine, then press Hide desktops, then Show desktops again."));
+    if (!running.length) {
+      // The empty state offers the re-check in place, like Artifacts' Retry
+      // listing: the text-only route ("press Hide desktops, then Show
+      // desktops again") was two clicks through a toggle whose label said
+      // Hide, and a user who had just started a machine had to retreat and
+      // re-advance to learn whether the wall now had something to show. The retry
+      // re-runs this same collect (Hide first, so the toggle's end-count
+      // guard reads the empty wall), then presses Show for the user.
+      const checkAgain = el("button", { type: "button", className: "mini" }, "Check again");
+      checkAgain.addEventListener("click", () => { hideWall(); toggle.click(); });
+      grid.append(el("p", { className: "hint" }, "No running machine in the fleet list. Start a machine, then press Check again."), checkAgain);
+    }
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.`));
     toggle.textContent = "Hide desktops";
     toggle.disabled = false;

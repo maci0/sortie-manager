@@ -135,6 +135,13 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       events.replaceChildren();
       graph.hidden = true;
       paint = undefined;
+      // Cleared on the way out like the success/error exits below: this blocked
+      // load is also load()'s last act, so a Refresh left disabled/"Reading…"
+      // from an in-flight load it superseded never recovered — the next
+      // Refresh click was a dead button with no recovery named.
+      refresh.disabled = false;
+      refresh.removeAttribute("aria-busy");
+      refresh.textContent = "Refresh";
       return;
     }
     status.textContent = "Reading history…";

@@ -84,10 +84,24 @@ export function mountNomad(
     task.replaceChildren();
     logText.textContent = "";
   }
+  // In-flight label like Submit/Stop above: this read changed only the log pane,
+  // so a slow fetch left the pressed button reading "Read log" (clickable again,
+  // double-reading) while nothing on it named the wait.
+  const readLogIdle = readLog.textContent;
+  let logFlight = 0;
+  const idleReadLog = () => {
+    readLog.disabled = !task.value;
+    readLog.textContent = readLogIdle;
+    readLog.removeAttribute("aria-busy");
+  };
   readLog.onclick = async () => {
     const request = ++logRequest;
+    const mine = ++logFlight;
     const [allocation, name] = task.value.split("/");
     if (!allocation || !name) return;
+    readLog.disabled = true;
+    readLog.setAttribute("aria-busy", "true");
+    readLog.textContent = "Reading…";
     logText.textContent = "Reading allocation log…";
     const query = new URLSearchParams({ job: select.value, allocation, task: name, stream: stream.value });
     try {
@@ -96,9 +110,13 @@ export function mountNomad(
         (r.text || "No complete log output available.") + (r.truncated ? "\n[Output truncated]" : "");
     } catch (e) {
       if (request === logRequest && dialog.open) logText.textContent = `Could not read this allocation log — ${errMessage(e)}. Try again, or pick another allocation.`;
+    } finally {
+      // A superseded read leaves its button to the newer read (or the change
+      // handler's idle reset below): restoring here would re-enable mid-flight.
+      if (mine === logFlight) idleReadLog();
     }
   };
-  task.onchange = stream.onchange = () => { logRequest++; logText.textContent = ""; };
+  task.onchange = stream.onchange = () => { logRequest++; logFlight++; logText.textContent = ""; idleReadLog(); };
   async function update(action?: "run" | "stop") {
     if (busy || !dialog.open) return;
     // Busy disables the other actions too: a queued refresh/submit during a slow round-trip
