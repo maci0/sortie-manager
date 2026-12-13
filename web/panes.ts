@@ -57,6 +57,13 @@ export function mountPanes(): void {
     const max = () => Math.max(min, deck.getBoundingClientRect()[axis] - (side ? 490 : 260));
     const clamp = (n: number) => Math.min(max(), Math.max(min, n));
     function layout() {
+      // Read the deck size once before any write below: `clamp`/`max` re-read it per
+      // call, so a drag `pointermove` paid deck-rect reads after the template/display
+      // writes dirtied layout (a forced reflow per read site). The deck's own rect is
+      // viewport-driven and unchanged by the template write, so one pre-write read
+      // serves every clamp and the aria-valuemax in this call.
+      const deckMax = max();
+      const clampNow = (n: number) => Math.min(deckMax, Math.max(min, n));
       const hidden = target.hidden;
       toggle.setAttribute("aria-expanded", String(!hidden));
       toggle.style.color = hidden ? "var(--dim)" : "var(--cyan)";
@@ -72,10 +79,10 @@ export function mountPanes(): void {
       if (gripHidden) grip.setAttribute("aria-hidden", "true"); else grip.removeAttribute("aria-hidden");
       if (!side) fleet.style.gridRow = hidden && !compact.matches ? "1" : "";
       deck.style.setProperty(template, hidden ? "minmax(0, 1fr)"
-        : size > 0 ? `${clamp(size)}px minmax(0, 1fr)` : "");
+        : size > 0 ? `${clampNow(size)}px minmax(0, 1fr)` : "");
       grip.setAttribute("aria-valuemin", String(min));
-      grip.setAttribute("aria-valuemax", String(max()));
-      const now = String(clamp(Math.round(target.getBoundingClientRect()[axis])));
+      grip.setAttribute("aria-valuemax", String(deckMax));
+      const now = String(clampNow(Math.round(target.getBoundingClientRect()[axis])));
       grip.setAttribute("aria-valuenow", now);
       grip.setAttribute("aria-valuetext", `${name} panel ${now} pixels ${side ? "wide" : "tall"}`);
     }

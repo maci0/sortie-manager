@@ -230,6 +230,11 @@ test("targets, disabled legibility, reflow and forced-colors rules are present",
 test("a11y round 3: separator, slash guard, sort, meters, status, thumbnail, chart list", () => {
   expect(panes).toContain("1.5rem");
   expect(panes).toContain("aria-valuenow");
+  // layout() reads the deck size once before writing (deckMax), shared by every
+  // clamp site and aria-valuemax: re-reading the deck rect after the template/
+  // display writes forced a sync reflow per read on each drag move.
+  expect(panes).toContain("const deckMax = max();");
+  expect(panes).not.toContain('grip.setAttribute("aria-valuemax", String(max()));');
   expect(panes).toContain("e.ctrlKey || e.metaKey");
   expect(profileViews).not.toContain('"none")');
   expect(profileViews).toContain("removeAttribute");
