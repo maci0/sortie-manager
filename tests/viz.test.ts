@@ -482,4 +482,13 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   expect(readFileSync("web/profile-views.ts", "utf8")).not.toMatch(/\brx:/);
   expect(css).toContain(".js-progress-skin::-webkit-progress-value { background: var(--route); }");
   expect(html).toContain('id="bulk-progress" class="js-progress-skin"');
+  // Canvas and inline captions quote the same scale: potato labels sit on --step--1
+  // (13px) in the pinned mono like the GPU DOM labels, and dashboard captions name
+  // the token instead of its raw rem spelling.
+  const potato = readFileSync("web/viz/potato.ts", "utf8");
+  expect(potato).toContain('ctx.font = "13px \'B612 Mono\', monospace";');
+  expect(potato).not.toContain('"12px');
+  const insights = readFileSync("web/insights.ts", "utf8");
+  expect(insights).toContain('label.style.fontSize = "var(--step--1)";');
+  expect(insights).not.toContain('"0.8125rem"');
 });

@@ -111,7 +111,9 @@ export class PotatoTopology implements TopologyView {
     const L = passed ?? layout(g, w, h);
     this.layout = L;
     ctx.clearRect(0, 0, w, h);
-    ctx.font = "12px 'B612 Mono', monospace";
+    // Label face on the cockpit scale: --step--1 (0.8125rem = 13px) in the pinned mono, like the
+    // GPU renderer's DOM labels (`.topo-label`), not a raw canvas default size.
+    ctx.font = "13px 'B612 Mono', monospace";
     ctx.textBaseline = "middle";
     const curve = (a: Point, b: Point) => {
       ctx.beginPath();

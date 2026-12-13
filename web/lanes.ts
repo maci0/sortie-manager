@@ -112,7 +112,7 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       function show(open: boolean) {
         for (const tile of extra) tile.hidden = !open;
         more.setAttribute("aria-expanded", String(open));
-        more.textContent = open ? "Show less" : `+${extra.length} more`;
+        more.textContent = open ? `Fold ${name} to ${extra.length} tiles` : `+${extra.length} more tiles`;
         more.setAttribute("aria-label", `${more.textContent} in ${name}`);
       }
       show(expanded.has(group));

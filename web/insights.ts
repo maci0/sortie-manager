@@ -28,7 +28,7 @@ function caption(text: string): HTMLElement {
   const label = document.createElement("span");
   label.textContent = text;
   label.style.color = "var(--dim)";
-  label.style.fontSize = "0.8125rem";
+  label.style.fontSize = "var(--step--1)";
   return label;
 }
 
@@ -65,7 +65,7 @@ function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTM
     if (open) dashExpanded.add(title);
     else dashExpanded.delete(title);
     more.setAttribute("aria-expanded", String(open));
-    more.textContent = open ? "Show less" : collapsed;
+    more.textContent = open ? `Fold ${title} to ${rest.length} rows` : collapsed;
     more.setAttribute("aria-label", `${more.textContent} in ${title}`);
   }
   show(dashExpanded.has(title));

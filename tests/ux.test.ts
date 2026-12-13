@@ -509,7 +509,8 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   const pv = readFileSync("web/profile-views.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
   expect(insights).toContain("function overflowRow(title: string, rest: HTMLElement[], collapsed: string)");
-  expect(insights).toContain('more.textContent = open ? "Show less" : collapsed;');
+  expect(insights).toContain("more.textContent = open ? `Fold " + "$" + "{title} to " + "$" + "{rest.length} rows` : collapsed;");
+  expect(insights).not.toContain('"Show less"');
   expect(insights).toContain("const dashExpanded = new Set<string>();");
   expect(insights).toContain('`and ' + '$' + '{h.restGroups} more with ' + '$' + '{h.restMachines} machines`');
   expect(insights).toContain('`and ' + '$' + '{rest.length} more`');
