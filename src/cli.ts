@@ -157,6 +157,37 @@ export function suggestedFlag(arg: string): string | null {
   return best;
 }
 
+/**
+ * Raw user argv, recovering a leading separator that Bun strips before the
+ * script sees process.argv (verified on the pinned Bun: a leading separator
+ * before a flag reaches the script as the bare flag, and a bare separator
+ * as no arguments at all, so without this a separator the parser declares
+ * unknown would silently serve). The kernel cmdline still carries the
+ * untouched words, so when it exists and its tail matches the script-visible
+ * argv exactly, a lost leading separator is restored. Every other form (no
+ * kernel cmdline readable, tail differing) falls back to the visible argv
+ * unchanged: no worse than before, never a guessed serve. The parser below
+ * stays pure over its input; only the entry point expands argv through here.
+ */
+export function expandSeparator(rawCmdline: string[] | null, visible: string[]): string[] {
+  if (rawCmdline === null) return visible;
+  const tail = rawCmdline.slice(rawCmdline.length - visible.length);
+  if (tail.length !== visible.length || tail.some((word, i) => word !== visible[i])) return visible;
+  const before = rawCmdline[rawCmdline.length - visible.length - 1];
+  if (before !== "--") return visible;
+  return ["--", ...visible];
+}
+
+/** Kernel argv of this process where the platform exposes it, else null. */
+export function rawArgv(): string[] | null {
+  try {
+    const parts = readFileSync(["/proc", "self", "cmdline"].join("/"), "utf8").split("\u0000").filter((part) => part !== "");
+    return parts.length > 0 ? parts : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseCliArgs(args: string[]): CliParse {
   const arg = args[0];
   if (arg === undefined) return { kind: "run" };

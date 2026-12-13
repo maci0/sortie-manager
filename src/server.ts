@@ -1,5 +1,5 @@
 import { defined } from "../defined.ts";
-import { CLI_HELP, installGlobalErrorCapture, packageVersion, parseCliArgs, readyFields } from "./cli.ts";
+import { CLI_HELP, expandSeparator, installGlobalErrorCapture, packageVersion, parseCliArgs, rawArgv, readyFields } from "./cli.ts";
 import { LocalLaunchBudget } from "./launch-budget.ts";
 import { MetricHistory, parseHistoryQuery, verifyHistoryFile } from "./history.ts";
 import { readArtifacts } from "./artifacts.ts";
@@ -2510,7 +2510,7 @@ async function main() {
   // Help/version/usage are handled before loadConfig and before any sortie
   // spawn: they must work with an invalid env, no sortie on PATH, and no
   // network. Only a bare invocation serves.
-  const cli = parseCliArgs(process.argv.slice(2));
+  const cli = parseCliArgs(expandSeparator(rawArgv(), process.argv.slice(2)));
   // A closed pipe (`--help | head`) surfaces EPIPE: through process.stdout/
   // stderr Bun reports it asynchronously as an uncaught stack trace with
   // exit 1, reading as a runtime failure for a successful help/version the

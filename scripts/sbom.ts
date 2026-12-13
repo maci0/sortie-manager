@@ -27,6 +27,7 @@
  */
 import { readFileSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { codepoint } from "../codepoint.ts";
+import { expandSeparator, rawArgv } from "../src/cli.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -62,7 +63,7 @@ Examples:
   bun scripts/sbom.ts                      (writes sbom.cdx.json)
   bun scripts/sbom.ts /path/to/out.json
 `;
-const sbomArgs = process.argv.slice(2);
+const sbomArgs = expandSeparator(rawArgv(), process.argv.slice(2));
 // A closed pipe surfaces EPIPE: through process.stdout/stderr Bun reports
 // it asynchronously as an uncaught stack trace with exit 1. Write the CLI
 // text with synchronous writeSync instead, swallowing EPIPE only (exit

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { defined } from "../defined.ts";
 import { loadConfig } from "../src/config.ts";
 import { MetricHistory, historyConfig } from "../src/history.ts";
-import { installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
+import { expandSeparator, installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";
@@ -43,6 +43,7 @@ test("parseCliArgs: help/version, --backup-history and --verify-history are the 
   expect(parseCliArgs(["serve"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: serve" });
   expect(parseCliArgs(["--port=9999"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --port=9999" });
   expect(parseCliArgs(["--", "--help"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --" });
+  expect(parseCliArgs(["--"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --" });
   expect(parseCliArgs(["--backup-history", "/tmp/snapshot.db"])).toEqual({ kind: "backup-history", dest: "/tmp/snapshot.db" });
   // Missing, relative, NUL-bearing, or followed-by-garbage destinations are usage errors, never a vague serve.
   expect(parseCliArgs(["--backup-history"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history requires an absolute destination path" });
@@ -207,6 +208,54 @@ test("server unknown argument exits 2, help on stderr, nothing on stdout", async
   expect(bad.code).toBe(2);
   expect(bad.out).toBe("");
   expect(bad.err).toContain("unknown argument: --port=9999");
+});
+
+test("expandSeparator restores only a stripped leading separator the kernel cmdline proves", () => {
+  // Bun strips one leading separator before the script sees argv, so the
+  // visible tail alone cannot tell a bare flag from the separated spelling.
+  // The recovery trusts the kernel words only when the visible argv is
+  // their exact tail; anything else falls back unchanged.
+  expect(expandSeparator(null, ["--help"])).toEqual(["--help"]);
+  expect(expandSeparator(["bun", "server.ts"], [])).toEqual([]);
+  expect(expandSeparator(["bun", "server.ts", "--"], [])).toEqual(["--"]);
+  expect(expandSeparator(["bun", "server.ts", "--", "--help"], ["--help"])).toEqual(["--", "--help"]);
+  expect(expandSeparator(["bun", "server.ts", "--", "x"], ["x"])).toEqual(["--", "x"]);
+  expect(expandSeparator(["bun", "server.ts", "--help"], ["--help"])).toEqual(["--help"]);
+  expect(expandSeparator(["bun", "run", "server.ts", "--", "--help"], ["--help"])).toEqual(["--", "--help"]);
+  // A tail that does not match (a wrapper consumed words) never guesses.
+  expect(expandSeparator(["bun", "server.ts", "--", "other"], ["--help"])).toEqual(["--help"]);
+  expect(expandSeparator(["bun", "server.ts"], ["--help"])).toEqual(["--help"]);
+  // A separator the script itself received (not stripped) is kept once.
+  expect(expandSeparator(["bun", "server.ts", "x", "--", "y"], ["x", "--", "y"])).toEqual(["x", "--", "y"]);
+});
+
+test("server separator forms exit 2 instead of serving, and never reach help or the backup mode", async () => {
+  // End to end through Bun: the runtime strips the separator, so only the
+  // kernel-cmdline recovery keeps the declared unknown-argument contract.
+  for (const argv of [["--"], ["--", "--help"], ["--", "--version"], ["--", "--backup-history", "/tmp/x.db"]]) {
+    const r = await run([bun, serverTs, ...argv]);
+    expect(r.code, argv.join(" ")).toBe(2);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("unknown argument: --");
+  }
+  const bareHelp = await run([bun, serverTs, "--help"]);
+  expect(bareHelp.code).toBe(0);
+  expect(bareHelp.out).toContain("Usage: bun src/server.ts");
+});
+
+test("sbom separator forms exit 2 and write nothing", async () => {
+  const sbom = join(root, "scripts", "sbom.ts");
+  const dir = mkdtempSync(join(tmpdir(), "manager-sbom-separator-"));
+  try {
+    const out = join(dir, "out.json");
+    for (const argv of [["--", out], ["--", "--help"], ["--"]]) {
+      const r = await run([bun, sbom, ...argv]);
+      expect(r.code, argv.join(" ")).toBe(2);
+      expect(r.out).toBe("");
+      expect(r.err).toContain("unknown argument: --");
+      expect(existsSync(out), argv.join(" ")).toBe(false);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("server invalid config still exits 2 with the JSON log on stderr (no stdout mixing)", async () => {
@@ -534,6 +583,31 @@ test("server, sbom, demo/fake stand-ins and the browser harness survive a closed
     expect(r.err).not.toContain("BrokenPipe");
     expect(r.err).not.toContain("write error");
     expect(r.err).not.toContain("Bun v");
+  }
+  // The mirror defect on stderr: a usage error whose reader is already
+  // gone must still exit 2 (the bash stand-ins died by SIGPIPE, -13, which
+  // scripts read as neither the declared usage code nor a runtime one).
+  const helperErr = "import os,sys\nr,w=os.pipe();os.close(r)\nos.dup2(w,2);os.close(w)\nos.execvp(sys.argv[1],sys.argv[1:])\n";
+  const closedStderr = async (argv: string[]): Promise<Run> => {
+    const proc = Bun.spawn(["python3", "-c", helperErr, ...argv], {
+      stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: root,
+      env: { ...process.env }, ...GROUP_SPAWN,
+    });
+    const { out, err, code } = await collectOutput(proc, { timeoutMs: 15_000, maxBytes: 1 << 20 });
+    return { code: code ?? -1, out, err };
+  };
+  for (const [argv, code] of [
+    [[bun, serverTs, "--bogus"], 2],
+    [[bun, join(root, "scripts", "sbom.ts"), "--bogus"], 2],
+    [[join(root, "scripts", "demo-sortie"), "--bogus"], 2],
+    [[join(root, "scripts", "demo-sortie"), "schema", "extra"], 2],
+    [[join(root, "tests", "fixtures", "fake-sortie"), "--bogus"], 2],
+    [[join(root, "tests", "fixtures", "fake-sortie"), "status", "--bogus"], 2],
+    [["python3", join(root, "tests", "browser", "run.py"), "--bogus"], 2],
+  ] as const) {
+    const r = await closedStderr([...argv]);
+    expect(r.code, argv.join(" ")).toBe(code);
+    expect(r.out).toBe("");
   }
   // The sbom success line is the same write: a closed pipe still exits 0
   // and still writes the inventory file.
