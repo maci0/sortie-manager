@@ -17,7 +17,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
   note.className = "desktop-note";
   note.setAttribute("role", "status");
   note.id = `desktop-note-${id}`;
-  note.textContent = "Connecting…";
+  note.textContent = `Connecting to the desktop of ${id}…`;
   const screen = document.createElement("div");
   screen.className = "desktop-screen";
   // The tile button names the silent thumbnail preview. Its stream has no text alternative.
@@ -123,7 +123,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
     if (disposed) return;
     const mine = ++attempt;
     note.hidden = false;
-    note.textContent = "Connecting…";
+    note.textContent = `Connecting to the desktop of ${id}…`;
     setReconnect(false);
     setToolsEnabled(false);
     screen.replaceChildren();
@@ -143,7 +143,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         }
         client.addEventListener("connect", () => {
           if (mine !== attempt) return;
-          // Clear the stale "Connecting…" text: described-by on the disabled tools
+          // Clear the stale "Connecting to the desktop of …" text: described-by on the disabled tools
           // must not keep announcing a connection state that has passed (WCAG 4.1.2).
           note.textContent = "";
           note.hidden = true;

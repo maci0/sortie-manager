@@ -246,7 +246,7 @@ export class Dock {
     };
     this.activate(n);
     fit.fit();
-    term.write("Connecting…");
+    term.write(`Connecting to ${title}…`);
     const q = new URLSearchParams({ ...params, cols: String(term.cols), rows: String(term.rows) });
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
     ws.binaryType = "arraybuffer";

@@ -706,6 +706,20 @@ test("head and confirm copy name this cockpit, not a template: og plate quotes t
   expect(app).not.toContain('|| "nothing")');
 });
 
+test("connecting copy names its target, not a template: no bare Connecting ships", () => {
+  const term = readFileSync("web/term.ts", "utf8");
+  const desktop = readFileSync("web/desktop.ts", "utf8");
+  const wall = readFileSync("web/wall.ts", "utf8");
+  // The terminal, the desktop pane and the wall toggle each waited on a named
+  // machine or fleet; the bare verb read identically in every generated app.
+  expect(term).toContain("term.write(`Connecting to " + "$" + "{title}…`);");
+  expect(term).not.toContain('term.write("Connecting…")');
+  expect(desktop).toContain("note.textContent = `Connecting to the desktop of " + "$" + "{id}…`;");
+  expect(desktop).not.toContain('note.textContent = "Connecting…"');
+  expect(wall).toContain('toggle.textContent = "Connecting to live desktops…";');
+  expect(wall).not.toContain('toggle.textContent = "Connecting…"');
+});
+
 test("data-saver and slow connections keep the potato paint instead of eagerly downloading the GPU chunk", () => {
   const app = readFileSync("web/app.ts", "utf8");
   // The GPU chunk is ~259 KB gz for an upgrade of an already-painted map; a saveData
