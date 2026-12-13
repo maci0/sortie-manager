@@ -90,7 +90,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // A bodyless GET carries no headers at all: the head preloads /api/meta with no custom
     // headers, and a fetch bearing one cannot reuse that preload, so boot would download meta
     // twice. Requests with a body or a mutating method keep the JSON content-type they had;
-    // a caller's own headers still replace the default, as before.
+    // a caller's own headers still replace the default.
     const method = init?.method?.toUpperCase();
     const headers = init?.headers ?? (init?.body || method === "POST" || method === "PUT" || method === "DELETE" ? { "content-type": "application/json" } : undefined);
     res = await fetch(`/api/${path}`, { ...init, signal, ...(headers ? { headers } : {}) });
@@ -227,7 +227,7 @@ function reportLoadTiming(): void {
 reportLoadTiming();
 
 const na = "n/a";
-/** KiB starting at the KiB unit, so a huge malformed counter never forms `v * 1024` (Infinity past ~1e308, which read n/a). Zero stays "0 B" as before: 0 KiB is 0 bytes either way. */
+/** KiB starting at the KiB unit, so a huge malformed counter never forms `v * 1024` (Infinity past ~1e308, which read n/a). Zero stays "0 B": 0 KiB is 0 bytes either way. */
 const kib = (v: number | null) => (v === null || !Number.isFinite(v) ? na : v === 0 ? formatBytes(0) : formatBytes(v, "", 1));
 const pct = (v: number | null) => (v === null || !Number.isFinite(v) ? na : `${v.toFixed(0)}%`);
 /** Lines changed: each side is its own measurement, so an unmeasured side reads n/a, never 0. */
@@ -2477,10 +2477,9 @@ async function importPresets(file: File) {
     setStatus("launch-status", "Could not import presets — that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");
     return;
   }
-  // Preserve the live form an import overwrites, like a save (savePresetAs above):
-  // import wins by name, so a stale or wrong backup silently replaced the current
-  // preset with no other copy. A failed trash write refuses the import whole
-  // (docs/recovery.md); identical forms trash nothing.
+  // Preserve the live form an import overwrites (import wins by name): trash it
+  // first, and refuse the import whole if that write fails (docs/recovery.md).
+  // Identical forms trash nothing.
   const overwritten = storedPresets().list.filter((p) => {
     const incoming = merged.find((q) => presetName(q.name) === presetName(p.name));
     return incoming && JSON.stringify(incoming.form) !== JSON.stringify(p.form);

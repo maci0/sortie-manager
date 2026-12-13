@@ -52,7 +52,7 @@ function hostSize(host: HTMLElement): { w: number; h: number } | null {
 /**
  * One MediaQueryList for the animation loop's lifetime: matchMedia() allocates a fresh list
  * per call, and the loop called it every frame at 30 fps. `.matches` stays live, so a
- * preference change is seen next frame exactly as before.
+ * preference change is seen next frame.
  */
 const reducedMotionQuery: MediaQueryList | null = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 const reducedMotion = () => reducedMotionQuery?.matches ?? false;
@@ -170,20 +170,29 @@ function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNo
   return m;
 }
 
-export async function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
+/**
+ * Build one GPU view, disposing a half-built renderer on failure: a throw after
+ * the renderer exists strands it (the caller never receives the view), and a
+ * dispose failure is secondary, named beside the build cause.
+ */
+async function makeGpuView<V>(kind: "topology" | "scope", make: (partial: { dispose: (() => Promise<void>) | null }) => Promise<V>): Promise<V> {
   const partial: { dispose: (() => Promise<void>) | null } = { dispose: null };
   try {
-    return await createGpuTopologyLive(host, onLost, partial);
+    return await make(partial);
   } catch (e) {
-    // A construction throw after the renderer exists must not strand it:
-    // the caller never receives the view, so no `dispose()` can ever run.
-    // A dispose failure is secondary: name it beside the build cause instead
-    // of swallowing it into a bare rethrow of the build error.
     await partial.dispose?.().catch((disposeErr: unknown) => {
-      console.warn("sortie-manager: GPU topology partial dispose failed", disposeErr, "after build failure", e);
+      console.warn(`sortie-manager: GPU ${kind} partial dispose failed`, disposeErr, "after build failure", e);
     });
     throw e;
   }
+}
+
+export function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
+  return makeGpuView("topology", (partial) => createGpuTopologyLive(host, onLost, partial));
+}
+
+export function createGpuScope(host: HTMLElement, onLost: () => void): Promise<ScopeView> {
+  return makeGpuView("scope", (partial) => createGpuScopeLive(host, onLost, partial));
 }
 
 async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null }): Promise<TopologyView> {
@@ -490,21 +499,6 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   g.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
   g.setIndex(idx);
   return g;
-}
-
-export async function createGpuScope(host: HTMLElement, onLost: () => void): Promise<ScopeView> {
-  const partial: { dispose: (() => Promise<void>) | null } = { dispose: null };
-  try {
-    return await createGpuScopeLive(host, onLost, partial);
-  } catch (e) {
-    // Same strand as the topology factory: dispose the half-built renderer
-    // (and, for scope, its canvas) rather than leaking a context per retry.
-    // A dispose failure is secondary: name it beside the build cause.
-    await partial.dispose?.().catch((disposeErr: unknown) => {
-      console.warn("sortie-manager: GPU scope partial dispose failed", disposeErr, "after build failure", e);
-    });
-    throw e;
-  }
 }
 
 async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null }): Promise<ScopeView> {

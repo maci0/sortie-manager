@@ -257,7 +257,7 @@ function busiest(cur: NonNullable<Sample["procs"]>, prev: Sample["procs"], memTo
     // A malformed tick reading on either side (negative or fractional, like every other
     // counter here) makes the CPU share unmeasurable this window: skip the row rather
     // than delta against noise (a -1e6 base fabricated a 1,000,010% reading). A merely huge
-    // integral reading still deltas and caps per core, as before. The row
+    // integral reading still deltas and caps per core. The row
     // stays in `byPid`, so a later well-formed pair rates normally.
     if (base === null || !Number.isFinite(p.ticks) || p.ticks < 0 || !Number.isInteger(p.ticks) || !Number.isFinite(base) || base < 0 || !Number.isInteger(base) || p.ticks < base) continue;
     // A process cannot burn more CPU than every core together: cap at 100% per core. The cap
@@ -513,8 +513,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // via `digitField` (no `slice`+`Number` per field); any token that is not a short
       // digit run keeps the strict-decimal parse, so `0x10` reads as the malformed
       // fallback 0 (never 16), an empty field (adjacent spaces) reads as 0 without
-      // shifting later fields, and `1e3`, `-5` and over-safe-integer runs parse exactly
-      // as before.
+      // shifting later fields, and `1e3`, `-5` and over-safe-integer runs parse strictly.
       let pos = 0;
       let sp = line.indexOf(" ", pos);
       let end = sp < 0 ? line.length : sp;
@@ -551,7 +550,7 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
       // Negative or fractional ticks/RSS are malformed counters: the row stays (its pid/start are
       // still the kill identity `busiest` reads), but `busiest` refuses a bad tick base, so a
       // negative-utime reading cannot fabricate a vast CPU share against the next sample; RSS
-      // share there clamps as before.
+      // share there clamps.
       if (!Number.isSafeInteger(pid) || pid < 2 || pid > PID_MAX) continue;
       // Starttime is the kill guard's second half: the kill endpoint requires a non-negative
       // safe integer, so a row carrying any other start could never be ended from its button.

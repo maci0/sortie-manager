@@ -226,7 +226,7 @@ function privateDatabase(path: string, ts?: () => number): Database {
 
 // A negative used counter is malformed, not a real 0% (clamping it stored a false zero
 // in the history DB): missing reads null end to end, like the resources panel. Over-full
-// still clamps to 100, as before.
+// still clamps to 100.
 const percent = (used: number | null, total: number | null) =>
   used !== null && total !== null && Number.isFinite(used) && Number.isFinite(total) && used >= 0 && total > 0 ? Math.min(100, (used / total) * 100) : null;
 // A non-finite reading is missing telemetry, never a stored value: SQLite binds

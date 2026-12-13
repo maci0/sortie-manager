@@ -33,8 +33,6 @@ import { collectorScript } from "../src/stats.ts";
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(600);
 
-// --- CLI model ---
-
 const KNOWN = ["--help", "--version", "--backup-history", "--verify-history", "-h", "-V"] as const;
 
 function modelDistance(a: string, b: string): number {
@@ -171,8 +169,6 @@ test("fuzz: parseCliArgs and suggestedFlag match the independent model on genera
   for (const k of ["run", "help", "version", "backup-history", "verify-history", "usage"]) expect(kinds.has(k), `kind ${k} exercised`).toBe(true);
 });
 
-// --- Numeric splice / watchdog / count model ---
-
 const NUM_POOL: number[] = [
   0, 1, 2, 3, 30, 60, 61, 1000, -1, -60, 1.5, 0.5, NaN, Infinity, -Infinity,
   2 ** 53, 2 ** 53 - 1, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER + 1,
@@ -271,8 +267,6 @@ test("fuzz: detachedArgv inserts --detach after the command and never mutates it
   }
   expect(empty, "empty argv exercised").toBeGreaterThan(0);
 });
-
-// --- Token-rate readings ---
 
 const TOKENS = [0, 1, 100, 600, 1e308, -1, -5, NaN, Infinity, -Infinity, 2 ** 53] as const;
 const SPANS = [0, -1, NaN, Infinity, 1000, 60_000, 600_000] as const;
@@ -373,8 +367,6 @@ test("fuzz: addReading keeps readings time-ordered, finite, non-negative, and ra
     }
   }
 });
-
-// --- Injected-clock helpers ---
 
 const CLOCK_POOL = [0, 1, -1, 1000, 60_000, 1e12, -1e12, 1e308, -1e308, Number.MAX_SAFE_INTEGER, NaN, Infinity, -Infinity] as const;
 

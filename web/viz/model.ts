@@ -171,7 +171,7 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
     const x1 = Math.max(x0 + 120, w - PAD_RIGHT_PX);
     // One pass over the groups in order: row index and each group's y-sum advance together,
     // so the backend mean needs no second map walk, per-group array, or reduce closure.
-    // The sum adds the same y values in the same group order as before: bit-identical.
+    // The sum adds the same y values in the same group order: bit-identical.
     let k = 0;
     for (let n = 0; n < ordered.length; n++) {
       const ms = defined(ordered[n]);
@@ -213,7 +213,7 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
   }
   let y = Math.max(PAD_Y_PX, h / 2 - height / 2);
   // Frame-constant halves hoisted verbatim (`cell / 2`): the per-dot centre adds the same
-  // value as before. Column/row counters advance with k exactly as `k % cols` and
+  // value. Column/row counters advance with k exactly as `k % cols` and
   // `Math.floor(k / cols)` did, so every placed coordinate is bit-identical.
   const halfCell = cell / 2;
   for (let n = 0; n < ordered.length; n++) {

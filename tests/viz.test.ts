@@ -318,7 +318,7 @@ test("a GPU factory throw after renderer creation disposes the half-built render
   // geometry, observer) cannot strand a live context/canvas per retry — the
   // caller never receives the view, so no later `dispose()` could ever run.
   expect(gpu).toContain("if (partial) partial.dispose = dispose;");
-  expect(gpu.match(/await partial\.dispose\?\.\(\)\.catch/g)?.length).toBe(2); // topology + scope factories, awaited so teardown finishes before rethrow; failure named beside build cause, never bare-swallowed
+  expect(gpu.match(/await partial\.dispose\?\.\(\)\.catch/g)?.length).toBe(1); // the shared makeGpuView wrapper for both factories, awaited so teardown finishes before rethrow; failure named beside build cause, never bare-swallowed
   expect(gpu).toContain("createGpuTopologyLive");
   expect(gpu).toContain("createGpuScopeLive");
 });

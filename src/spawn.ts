@@ -67,7 +67,7 @@ const PIPE_GRACE_MS = 1_000;
  * Length of the prefix of `chunk[0..take)` that ends on a complete UTF-8 sequence, so the
  * cap never manufactures a U+FFFD: a sequence cut by the cap is dropped whole, like the
  * output past it. Only an incomplete tail is held back (at most 3 bytes); invalid bytes
- * decode to U+FFFD through the streaming decoder as before. Scans back over continuation
+ * decode to U+FFFD through the streaming decoder. Scans back over continuation
  * bytes to the lead byte and checks its expected length.
  */
 function completePrefixLen(chunk: Uint8Array, take: number): number {
@@ -178,7 +178,6 @@ export async function collectOutput(
   const timers: ReturnType<typeof setTimeout>[] = [];
   // Arm in `MAX_TIMER_MS` chunks: one timer past signed 32-bit ms is clamped by the runtime
   // to 1 ms, timing out a healthy child at once (a 3e9 ms deadline fired before `echo`).
-  // A wait at or under the ceiling arms exactly as before, fake queues included.
   const later = (ms: number, fn: () => void): void => {
     // A non-finite, negative or fractional wait names no deadline: NaN/negative arm
     // a 1 ms timer that times out a healthy child at once (the runtime clamp this

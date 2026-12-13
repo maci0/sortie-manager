@@ -70,7 +70,7 @@ export async function listProfiles(dir: string, now: () => number = () => Date.n
       try {
         // Only a regular file is a profile: a directory, FIFO or device named *.sh must be
         // skipped, never read (a FIFO read blocks forever; a directory read throws). `stat`
-        // follows symlinks, so a symlink to a regular script still lists as before.
+        // follows symlinks, so a symlink to a regular script still lists.
         const st = await stat(join(dir, f));
         if (!st.isFile()) {
           logLine("warn", "custom profile skipped: not a regular file", { ...ridField(), file: f }, undefined, now);

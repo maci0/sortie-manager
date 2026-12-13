@@ -184,8 +184,6 @@ test("fuzz: sortResources is a permutation, missing/non-finite last both ways, t
   }
 });
 
-// --- Formatters / running mean ---
-
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"] as const;
 
 function modelFormatBytes(value: number | null, suffix: string, startUnit: number): string {
@@ -270,8 +268,6 @@ test("fuzz: meanStep never overflows a finite step and restates the two-form mod
   expect(meanStep(Number.MAX_VALUE, 2, Number.MAX_VALUE)).toBe(Number.MAX_VALUE);
   expect(meanStep(1.7e308, 2, 1.7e308)).toBe(1.7e308);
 });
-
-// --- HTTP-date / dateOf ---
 
 const DAYS_MON = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const DAYS_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
@@ -362,8 +358,6 @@ test("fuzz: parseHttpDateMs restates the three GMT forms and never rolls a date 
   }
   expect(nonNull, "valid HTTP-dates exercised").toBeGreaterThan(10);
 });
-
-// --- TelemetryHistory ---
 
 function fuzzTelemetry(rand: () => number): TelemetrySample {
   const maybe = (rate = 0.25): number | null => (rand() < rate ? null : fuzzNum(rand));

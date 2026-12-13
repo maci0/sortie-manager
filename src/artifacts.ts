@@ -160,7 +160,7 @@ export async function readArtifacts(id: string, query: URLSearchParams, probe: P
   }
   // Some images ship only `python` (no `python3` name); probe both names
   // rather than failing the whole browse with 127. The `-I` flag needs
-  // Python 3.4+; an older `python` without it fails closed (502) as before.
+  // Python 3.4+; an older `python` without it fails closed (502).
   const script = `py=python3; command -v python3 >/dev/null 2>&1 || py=python; "$py" -I -c '${reader.replaceAll("'", "'\\''")}' ${id}`;
   const { out, code } = await probe(script, `${JSON.stringify([mode, path])}\n`);
   if (code !== 0) {

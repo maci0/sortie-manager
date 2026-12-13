@@ -213,8 +213,7 @@ test("cleanup failures on error paths name themselves beside the primary cause",
   expect(app).toContain("desktop dock import failed");
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).not.toContain("await partial.dispose?.().catch(() => {});");
-  expect(gpu).toContain("GPU topology partial dispose failed");
-  expect(gpu).toContain("GPU scope partial dispose failed");
+  expect(gpu).toContain("GPU $" + "{kind} partial dispose failed");
 });
 
 // A throwing step inside a GPU view's own dispose() used to skip the

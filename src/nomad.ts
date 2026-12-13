@@ -45,7 +45,7 @@ export function readNomad(path: string): Nomad {
   // Explicit encoding, fatal and BOM-tolerant: `readFileSync(path, "utf8")` silently replaced
   // invalid bytes with U+FFFD and kept a BOM, so both a corrupt catalog and a valid BOM-led
   // one failed as an opaque JSON error. The decoder strips one leading BOM (the WHATWG
-  // default) and throws on invalid UTF-8; either way `readNomad` still throws, as before.
+  // default) and throws on invalid UTF-8; either way `readNomad` still throws.
   const cfg: Omit<Nomad, "tls"> & { tlsDir?: unknown; tokenFile?: unknown } =
     JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(path)));
   // Unknown top-level keys fail like a misspelled SORTIE_MANAGER_* aborts startup: a

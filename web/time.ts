@@ -56,7 +56,7 @@ export function parseHttpDateMs(header: string | null): number | null {
  * `created` stamp by the skew, including clamping a new machine to `0m ago`
  * when the browser runs ahead. `performance.now()` only advances, so an NTP
  * step in the tab cannot move an age backwards. Until a reply anchors it
- * (and when no header parses) this is the wall clock, as before.
+ * (and when no header parses) this is the wall clock.
  */
 export class ServerClock {
   private anchorEpochMs: number | null = null;
