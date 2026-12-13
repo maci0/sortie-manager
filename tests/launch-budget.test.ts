@@ -76,6 +76,13 @@ test("machine admission serializes counts, holds reservations and fails closed",
   const failed = objs.find((o) => o.msg === "launch budget count failed");
   expect(failed?.level).toBe("warn");
   expect(String(failed?.error)).toContain("info exploded");
+  // The throwing probe also refuses the launch: the refusal line names why (unreadable
+  // count) so the 503 pivots to the budget, not only to the probe error above.
+  const refused = objs.find((o) => o.msg === "launch budget refused");
+  expect(refused?.level).toBe("warn");
+  expect(refused?.reason).toBe("count unreadable");
+  expect(refused?.count).toBe(1);
+  expect(refused?.max).toBe(2);
   const held = await budget.reserve(1, 2, async () => 1);
   expect(held).toHaveProperty("release");
   if ("release" in held) held.release();
@@ -98,6 +105,66 @@ test("machine admission serializes counts, holds reservations and fails closed",
   const after = await budget.reserve(1, 2, async () => 1);
   expect(after).toHaveProperty("release");
   if ("release" in after) after.release();
+});
+
+test("a full launch budget refusal logs once with counts", async () => {
+  const budget = new LocalLaunchBudget();
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    expect(await budget.reserve(1, 1, async () => 1)).toMatchObject({ status: 429 });
+  } finally { restoreStderr(); }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const refused = objs.filter((o) => o.msg === "launch budget refused");
+  expect(refused).toHaveLength(1);
+  expect(refused[0]).toMatchObject({ level: "warn", reason: "full", count: 1, max: 1, current: 1 });
+});
+
+test("a failing budget info probe logs sortie command failed once, not twice", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-infofail-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, "#!/bin/sh\nprintf '%s\\n' '{\"error\":{\"kind\":\"error\",\"message\":\"info down\"}}' >&2; exit 1\n", { mode: 0o700 });
+  const cfg = { ...loadConfig({}), launchLimits: { maxMachines: 2, maxTtlSeconds: 120 }, port: 0, sortie, profilesDir: dir };
+  const server = startServer(cfg, schema, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const headers = { origin: base, cookie: "sortie_manager=test-token" };
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    const res = await fetch(`${base}/api/launch`, { method: "POST", headers: { ...headers, "idempotency-key": "info-fail-1" }, body: JSON.stringify({ count: 1, spec: { ...spec, dir } }) });
+    expect(res.status).toBe(503);
+    await res.text();
+  } finally {
+    restoreStderr();
+    server.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  // `logFailure` on the info call logs once; the caller-side duplicate read as two failures.
+  expect(objs.filter((o) => o.msg === "sortie command failed" && o.cmd === "info")).toHaveLength(1);
+  expect(objs.filter((o) => o.msg === "launch budget refused").length).toBeGreaterThanOrEqual(1);
+});
+
+test("an invalid sortie history response logs warn with the session id", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-badhistory-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, "#!/bin/sh\nprintf '%s\\n' '{}'\n", { mode: 0o700 });
+  const cfg = { ...loadConfig({}), port: 0, sortie, profilesDir: dir };
+  const server = startServer(cfg, schema, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const headers = { origin: base, cookie: "sortie_manager=test-token" };
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  try {
+    const res = await fetch(`${base}/api/sessions/20261211-122115/timeline`, { headers });
+    expect(res.status).toBe(502);
+    await res.text();
+  } finally {
+    restoreStderr();
+    server.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const lines = objs.filter((o) => o.msg === "invalid sortie history response");
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toMatchObject({ level: "warn", id: "20261211-122115" });
 });
 
 test("REST tags launches with TTL and enforces one machine budget across both launch routes", async () => {

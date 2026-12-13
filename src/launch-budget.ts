@@ -19,11 +19,17 @@ export class LocalLaunchBudget {
 
   async reserve(count: number, max: number, localCount: () => Promise<number | null>): Promise<Admission> {
     const full = { status: 429, message: `Local machine budget is ${max} saved sessions including pending launches` } as const;
+    // Every refusal below logs once with rid + counts: the 429/503 alone left an
+    // operator with no line naming why launches were refused or how full the budget was.
+    const refuse = (admission: typeof full | { status: 429 | 503; message: string }, fields: Record<string, unknown>): Admission => {
+      logLine("warn", "launch budget refused", { ...ridField(), count, max, reserved: this.reserved, ...fields }, undefined, this.ts);
+      return admission;
+    };
     // A caller that reaches the aggregate with a non-count (0, negative, fractional, NaN) must
     // not mint headroom (`reserved -= count` on release) or understate its claim (`0.5` machines
     // admitted at a full store). Refuse like a full budget rather than admitting it.
-    if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(max) || max < 1 || count > max) return full;
-    if (this.waiting >= 16) return { status: 429, message: "Machine budget checks are busy. Try again shortly." };
+    if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(max) || max < 1 || count > max) return refuse(full, { reason: "invalid count" });
+    if (this.waiting >= 16) return refuse({ status: 429, message: "Machine budget checks are busy. Try again shortly." }, { reason: "busy", waiting: this.waiting });
     this.waiting++;
     const previous = this.tail;
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -45,8 +51,8 @@ export class LocalLaunchBudget {
       // from a probe that coerced one) must fail closed like a null read: `current + reserved +
       // count > max` alone admits it — a negative or NaN current makes the sum pass at a full
       // store, understating saved sessions the budget exists to count.
-      if (current === null || !Number.isSafeInteger(current) || current < 0) return { status: 503, message: "Cannot read the local sortie session count. Launch blocked by the machine budget." };
-      if (current + reserved + count > max) return full;
+      if (current === null || !Number.isSafeInteger(current) || current < 0) return refuse({ status: 503, message: "Cannot read the local sortie session count. Launch blocked by the machine budget." }, { reason: "count unreadable", current: current === null ? null : "invalid" });
+      if (current + reserved + count > max) return refuse(full, { reason: "full", current });
       this.reserved += count;
       let released = false;
       return { release: () => {

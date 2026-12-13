@@ -304,11 +304,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const reserveLaunch = async (count: number) => {
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
     return launchBudget.reserve(count, cfg.launchLimits.maxMachines, async () => {
+      // `logFailure` logs the failure once with rid/duration/kind; a caller-side second
+      // line here read as two failures for one `info` call and doubled every outage.
       const r = await sortieJSON(cfg, ["info"], undefined, { timeoutMs: 5_000, maxBytes: 8192, logFailure: true });
-      if (!r.ok) {
-        logLine("warn", "sortie command failed", { ...ridField(), cmd: "info", kind: r.kind, exitCode: r.exitCode, error: tailChars(r.message, 1000) || null }, undefined, ts);
-        return null;
-      }
+      if (!r.ok) return null;
       const sessions = (r.data as { sessions?: unknown } | null)?.sessions;
       return typeof sessions === "number" && Number.isSafeInteger(sessions) && sessions >= 0 ? sessions : null;
     });
@@ -959,6 +958,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const result = await sortieJSON(cfg, ["history", "--", id], undefined, { logFailure: true });
       if (!result.ok) return fromSortie(result, req);
       const items = timelineItems(result.data, id);
+      if (!items) logLine("warn", "invalid sortie history response", { rid, id }, undefined, ts);
       return items ? json({ items }, 200, req) : bad("invalid sortie history response", 502);
     }
     if (m === "GET" && route === "history" && history) {
@@ -1120,6 +1120,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // A retried start for the forward already live on this port replays without re-probing.
       if (paseoTunnels.port(id) === local) return json({ localPort: local });
       if (!(await paseoTunnels.start(id, local, async () => (await readPaseo(id))?.port ?? null))) {
+        logLine("warn", "paseo forward start refused", { rid, id, reason: "forward start failed", localPort: local }, undefined, ts);
         return bad("Could not start the Paseo forward. Check the selected port, running daemon and sortie port support.", 502);
       }
       return json({ localPort: local });
@@ -1364,9 +1365,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (job.kind === "ok" && !job.replay) void job.done.then(admission.release);
         else admission.release();
       } else if (job.kind === "budget") return bad(admission.message, admission.status);
-      if (job.kind !== "ok") return job.kind === "mismatch"
-        ? bad("idempotency-key was already used with a different launch", 409)
-        : bad("Provisioning queue is full. Try again after queued work finishes or job history expires.", 429);
+      if (job.kind !== "ok") {
+        if (job.kind === "mismatch") return bad("idempotency-key was already used with a different launch", 409);
+        logLine("warn", "provisioning refused", { rid, reason: "queue full" }, undefined, ts);
+        return bad("Provisioning queue is full. Try again after queued work finishes or job history expires.", 429);
+      }
       if (route === "provisioning") return json({ id: job.id }, 202);
       return json({ results: await job.done });
     }
@@ -1629,6 +1632,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const slot = provisioning.terminalSlot();
           if (!slot) {
             admission.release();
+            logLine("warn", "provisioning refused", { rid, route, reason: "terminal slot full" }, undefined, ts);
             return bad("Provisioning is at capacity. Submit a detached launch to the queue.", 429);
           }
           // Idempotent here as well as in `terminalSlot`: open, close and the exited path
@@ -2554,7 +2558,9 @@ async function main() {
   // the injected clock (`ts`) instead of the real one a replay cannot fix.
   const ts = wallClock(cfg);
   installGlobalErrorCapture(ts);
-  const r = await sortieJSON(cfg, ["schema"], undefined, { logFailure: true });
+  // No `logFailure`: the fatal line below names the cause and remediation once;
+  // the shared warn line there duplicated it (same failure, two severities).
+  const r = await sortieJSON(cfg, ["schema"]);
   if (!r.ok) {
     logLine("error", "cannot run sortie schema", { sortie: cfg.sortie, kind: r.kind, exitCode: r.exitCode, error: `${r.message} (install sortie on PATH or set SORTIE_MANAGER_SORTIE; make demo runs without one)` }, undefined, ts);
     process.exit(1);

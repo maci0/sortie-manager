@@ -140,6 +140,40 @@ test("pending copies expire, the queue has a hard cap, and shutdown signals the 
   expect((await active.done)[0]).toMatchObject({ ok: false, kind: "cancelled" });
 });
 
+test("a queue-full submit via the HTTP route logs provisioning refused", async () => {
+  // Fill a 1-slot queue through the HTTP layer so the server's refusal line (not
+  // Provisioning.submit itself, which only returns {kind:"full"}) is pinned.
+  const { lines: seen, restore: restoreStderr } = captureStderr();
+  const dir = mkdtempSync(join(tmpdir(), "sortie-provfull-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, "#!/bin/sh\nsleep 30\n", { mode: 0o700 });
+  const cfg = { ...loadConfig({}), port: 0, sortie, profilesDir: dir };
+  const schema = { version: "test", launch: "run" as const, workloadTTL: false, profiles: ["bench"], backends: ["ssh"] };
+  const server = startServer(cfg, schema, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const headers = { origin: base, cookie: "sortie_manager=test-token", "content-type": "application/json" };
+  try {
+    // Identical specs join one job, so vary the spec per submit; 4 run under
+    // `sleep 30`, the rest queue to the 80-copy cap, then one refuses 429.
+    let refused = false;
+    for (let i = 0; i < 90 && !refused; i++) {
+      const spec = { dir, profile: "bench", message: `m${i}` };
+      const res = await fetch(`${base}/api/provisioning`, { method: "POST", headers, body: JSON.stringify({ count: 1, spec }) });
+      await res.text();
+      if (res.status === 429) refused = true;
+    }
+    expect(refused).toBe(true);
+  } finally {
+    server.stopAll();
+    restoreStderr();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+  const lines = objs.filter((o) => o.msg === "provisioning refused");
+  expect(lines.length).toBeGreaterThanOrEqual(1);
+  expect(lines[0]).toMatchObject({ level: "warn", reason: "queue full" });
+});
+
 test("two keys joining one in-flight job both replay it after settle instead of re-running", async () => {
   // Two tabs hold distinct keys for one logical launch. The second key joins in
   // flight; remembering only the first key would let the second tab\'s
