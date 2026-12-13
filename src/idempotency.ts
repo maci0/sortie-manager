@@ -94,6 +94,18 @@ export class DedupLedger<T> {
    * `forget` on `clientKey` still frees the retained replay entry, and the claim's
    * own `settled` value is released by the caller's `forget`-gated cleanup, not here.
    */
+  /** Live claim for `key` under `hash`, without claiming: the cross-transport
+   * launch guard peeks the other transport's ledger before starting a duplicate
+   * machine. Only a standing (unsettled, unexpired) claim counts; a settled claim
+   * is spent (its path releases or prunes it), and a settled non-claim entry is a
+   * replay twin, not a running operation. Prunes first, like every read here. */
+  peek(key: string, hash: string): boolean {
+    const t = this.now();
+    this.prune(t);
+    const e = this.entries.get(key);
+    return e !== undefined && e.hash === hash && e.claim === true && !e.settled && !pastMs(t, e.at, this.ttlMs);
+  }
+
   async guarded(clientKey: string | null, opKey: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     const t = this.now();
     this.prune(t);

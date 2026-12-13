@@ -549,6 +549,56 @@ test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a
   }
 });
 
+test("a launch already in flight on one transport refuses the same spec on the other", async () => {
+  // The page picks HTTP provisioning or the attached terminal per submit, so the same
+  // logical launch can arrive on either transport (second tab, changed attach toggle,
+  // retried submit after a socket drop). Each transport coalesced its own duplicates,
+  // but the guards were separate ledgers: an HTTP job and a /ws/launch terminal with
+  // the same spec provisioned two machines. The overlap must refuse cross-transport,
+  // in both orders; after settle/exit the same spec launches again on either.
+  rmSync(countFile, { force: true });
+  await Bun.write(launchGateFile, "held");
+  const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
+  const wsOpen = (suffix: string) =>
+    new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${spec}${suffix}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+      let settled = false;
+      ws.onopen = () => { settled = true; resolve(true); };
+      ws.onerror = () => { if (!settled) resolve(false); };
+      ws.onclose = () => { if (!settled) resolve(false); };
+    });
+  const httpOnce = () =>
+    fetch(`${idemBase}/api/launch`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ spec: { dir: import.meta.dir, profile: "shell" }, count: 1 }) });
+  try {
+    // HTTP first: the attached terminal for the same spec is refused while it runs.
+    const httpFirst = httpOnce();
+    for (let i = 0; i < 100 && launches() < 1; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(launches()).toBe(1);
+    expect(await wsOpen("&idem=ws-vs-http")).toBe(false);
+    expect(launches()).toBe(1);
+    rmSync(launchGateFile, { force: true });
+    expect((await httpFirst).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 100));
+
+    // Terminal first: the HTTP launch for the same spec is refused while it runs.
+    await Bun.write(launchGateFile, "held");
+    expect(await wsOpen("&idem=http-vs-ws")).toBe(true);
+    for (let i = 0; i < 100 && launches() < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(launches()).toBe(2);
+    const refused = await httpOnce();
+    expect(refused.status).toBe(409);
+    expect(launches()).toBe(2);
+    rmSync(launchGateFile, { force: true });
+    await new Promise((r) => setTimeout(r, 300));
+
+    // Deliberate relaunch after both settled: runs again on HTTP.
+    expect((await httpOnce()).status).toBe(200);
+    expect(launches()).toBe(3);
+  } finally {
+    rmSync(launchGateFile, { force: true });
+  }
+});
+
 test("keyed component update replays a settled outcome: a lost-response retry does not re-install", async () => {
   const keyed = (key: string, mode: string) =>
     fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": key }, body: JSON.stringify({ mode }) });

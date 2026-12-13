@@ -132,6 +132,15 @@ export class Provisioning {
     return true;
   }
 
+  /** A job with this spec hash is still running (not settled): the cross-transport
+   * launch guard peeks it before an attached terminal starts a second machine for
+   * a launch HTTP provisioning is already running. Read-only: joining/replaying a
+   * terminal stream is impossible, so the caller refuses instead. */
+  hasInFlight(hash: string): boolean {
+    for (const job of this.jobs.values()) if (job.hash === hash && job.settled === undefined) return true;
+    return false;
+  }
+
   terminalSlot(): (() => void) | null {
     if (this.active >= this.parallel || this.controller.signal.aborted) return null;
     this.active++;

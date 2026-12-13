@@ -329,7 +329,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // reach it, and a failed start rejects every joiner with its own 502 below.
   const nomadStarts = new DedupLedger<SortieResult>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
   // Terminal launches claim here instead of the provisioning queue: a terminal result is a live stream,
-  // not a replayable JSON body, so the two transports keep separate key spaces.
+  // not a replayable JSON body, so the two transports keep separate key spaces — but they peek
+  // each other's in-flight hash scope (see the launch guards below), so the same logical launch
+  // arriving on both transports at once provisions one machine, not two.
   const wsLaunches = new DedupLedger<string>(LAUNCH_DEDUP_TTL_MS, LAUNCH_DEDUP_MAX, now);
   const journals = new Map<string, { at: number; answer: Promise<RunStats | { error: string }> }>();
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released in the `exited` handler. A socket close only kills the child (or, for `keepOnClose`, arms the orphan grace); the exit that follows does the release. */
@@ -1358,6 +1360,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const count = copyCount(b.count);
       const { argv, cwd } = launchArgv(b.spec, schema, { ttlLimit: cfg.launchLimits?.maxTtlSeconds });
       const hash = createHash("sha256").update(JSON.stringify({ argv, cwd, count })).digest("hex");
+      // Cross-transport guard (count 1 only, the shape a terminal launch carries): an
+      // attached launch of this spec already running owns the logical launch, so this
+      // submit refuses instead of provisioning a second machine. Checked before any
+      // admission is taken; the hash scope frees at terminal exit, so a later
+      // deliberate launch runs again.
+      if (count === 1 && wsLaunches.peek(`launch:${hash}`, hash)) return bad("launch already in progress", 409);
       const admission = await reserveLaunch(count);
       const inRequest = AsyncLocalStorage.snapshot();
       const job = provisioning.submit(hash, idempotencyKey(req.headers) ?? undefined, count, (index, signal) => inRequest(async (): Promise<SortieResult> => {
@@ -1664,6 +1672,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
           const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
           const launchScopeKey = `launch:${hash}`;
+          // Cross-transport guard: HTTP provisioning already running this spec owns the
+          // logical launch; refuse before claiming so no second machine starts. The
+          // job hash scope frees when it settles, so a later deliberate relaunch runs.
+          if (provisioning.hasInFlight(hash)) {
+            provisionSlot();
+            return bad("launch already in progress", 409);
+          }
           const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
           if (c.verdict !== "claimed") {
             provisionSlot();
