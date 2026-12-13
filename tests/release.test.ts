@@ -217,6 +217,28 @@ test("staged Origin-gate, config-separator, OTLP-throttle and backup breaks are 
   expect(read("docs/THREAT_MODEL.md")).toContain("10bf70c");
 });
 
+// Seventh staged break set (same promise): a Nomad catalog carrying a
+// lone surrogate anywhere, or a job key case-folding onto
+// stop/token/Namespace/Region, now refuses (28e6fbb) where 0.10.0
+// validated only the exact fields; and a `sortie schema` whose version
+// is blank or whose profile/backend enum holds a whitespace-only member
+// now fails parsing (e9de0b5) where 0.10.0 required only string/empty.
+// Each sat in prose while the header promises every break is labelled
+// Breaking with before/after. Pin labels, before/after and code sides.
+test("staged Nomad-surrogate, Nomad job-key and blank-schema breaks are labelled Breaking", () => {
+  const md = read("CHANGELOG.md");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  expect(unreleased).toContain("**Breaking: a Nomad catalog carrying a lone surrogate anywhere now");
+  expect(unreleased).toContain("validated only the exact `Stop`/`Namespace`/`Region` fields");
+  expect(unreleased).toContain("**Breaking: a `sortie schema` with a blank `version` or a");
+  expect(unreleased).toContain("refused only an empty member");
+  const nomad = read("src/nomad.ts");
+  expect(nomad).toContain("hasLoneSurrogate");
+  expect(nomad).toContain('folded === "stop"');
+  expect(read("src/sortie.ts")).toContain('d.version.trim() === ""');
+  expect(read("src/sortie.ts")).toContain('v.trim() !== ""');
+});
+
 // [Unreleased] is grouped by impact (Keep a Changelog): everything staged
 // must sit under one breaking group — a primary `### Breaking changes` and,
 // because the long Fixed block already sits between the two staged groups,

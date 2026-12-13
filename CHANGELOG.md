@@ -730,6 +730,29 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
   empty` (`src/server.ts`) beside it — point the backup at a live,
   non-empty history file. Pinned in `tests/cli.test.ts`; inventory in
   `docs/recovery.md`.
+- **Breaking: a Nomad catalog carrying a lone surrogate anywhere now
+  refuses, and a job key that case-folds onto `stop`/`token` (or onto
+  `Namespace`/`Region` spelled differently) refuses too.** Before:
+  0.10.0 validated only the exact `Stop`/`Namespace`/`Region` fields,
+  so a stray `stop`/`STOP`/`token` key, a `namespace`/`REGION` spelling,
+  or a lone surrogate in any string or key rode into the launch
+  payload. After: `readNomad` (in `src/nomad.ts`) rejects a catalog
+  whose strings or keys carry a lone surrogate (`hasLoneSurrogate`,
+  `src/text.ts`) and a job key whose folded form is `stop`/`token`, or
+  whose folded form is `namespace`/`region` without being the exact
+  `Namespace`/`Region` spelling — remove the offending key or
+  surrogate, spelling `Namespace`/`Region` exactly. Pinned in
+  `tests/nomad.test.ts`.
+- **Breaking: a `sortie schema` with a blank `version` or a
+  whitespace-only profile/backend member now fails schema parsing.**
+  Before: 0.10.0 required only a string `version` (`""` passed) and
+  refused only an empty member, so a `" "` member was offered by
+  the form and launched as a present blank profile/backend. After:
+  `parseSchema` (in `src/sortie.ts`) requires a non-blank `version`
+  and every enum member a non-blank string, so the schema probe
+  answers `sortie schema: no version` / `has no <flag> enum` instead
+  — fix the installed `sortie` whose schema offers blanks, or
+  upgrade it. Pinned in `tests/sortie.test.ts`.
 
 ## [0.10.0] - 2026-12-12
 
