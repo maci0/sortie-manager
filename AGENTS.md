@@ -5,9 +5,9 @@ Browser cockpit for sortie. Bun server (`src/`, entry `src/server.ts`) calls sor
 ## Security
 
 - Bind `127.0.0.1` only (`BIND_HOST`, `src/config.ts`). Never widen.
-- Auth via `denied(req, acts)` (`src/server.ts`): Host allowlist always; Origin allowlist when `acts` (all `/ws/*`, non-GET/HEAD `/api/*`); session cookie always. Page routes (`/`, chunks/fonts, `/xterm.css`, `/novnc/`) are GET/HEAD-only and call `denied(req, false)`. Exceptions — never widen:
-  - `GET`/`POST /login`: Host always, Origin on POST; POST throttled at 10 failures/60 s (`LOGIN_MAX_FAILURES`/`LOGIN_WINDOW_MS`), sets cookie instead of requiring it.
-  - Cookie-free `GET /metrics`: Host only, `selfMetrics()` (own `Registry`, `src/registry.ts`) only, no SSH fan-out — keep to read-only self counts. With cookie: also `fleetMetrics()`.
+- Auth via `denied(req, acts)` (`src/server.ts`): Host allowlist always; Origin allowlist required when `acts` (all `/ws/*`, non-GET/HEAD `/api/*`) and refused where present otherwise, a cross-site fetch stamp (`Sec-Fetch-Site: cross-site`/`same-site`) refused on every cookie route; session cookie always (7-day server-side bound, `SESSION_MAX_MS`, matching cookie `Max-Age`). Page routes (`/`, chunks/fonts, `/xterm.css`, `/novnc/`) are GET/HEAD-only and call `denied(req, false)`. Exceptions — never widen:
+  - `GET`/`POST /login`: Host always, Origin on POST; POST throttled at 10 failures/60 s (`LOGIN_MAX_FAILURES`/`LOGIN_WINDOW_MS`), sets cookie instead of requiring it (past the session bound the right token gets the same 401 — restart for a fresh token).
+  - Cookie-free `GET /metrics`: Host only, `selfMetrics()` (own `Registry`, `src/registry.ts`) only, no SSH fan-out — keep to read-only self counts. With cookie and no foreign Origin/cross-site stamp: also `fleetMetrics()`.
   - Cookie-free `GET`/`HEAD /healthz`: Host only, answers `ok` (liveness only, no fan-out; RED-tracked as `/healthz`).
   - `POST /api/otlp/v1/traces`: Host + ingest bearer (`SORTIE_MANAGER_OTLP_TOKEN`, `src/config.ts`; parsed by `src/agent-telemetry.ts`), never session cookie. Bearer authorizes trace submission only, never cockpit reads or controls.
   - Unmatched paths deny before 404: unmatched `/api/*` at the `/api/` branch, others at the fetch fall-through, both `denied(req, method !== GET && method !== HEAD)`. Routes before the fall-through must call `denied()` themselves.

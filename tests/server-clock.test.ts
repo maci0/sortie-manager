@@ -206,3 +206,14 @@ test("uptime and HTTP/SSH durations follow the injected clock, not the wall cloc
   expect((await fetch(`${base}/api/gauntlet?ids=20261211-122115`, { headers: authed })).status).toBe(200);
   expect(httpSum(await metrics())).toBe(0);
 });
+
+test("a session cookie stops working a week after start, on the injected clock alone", async () => {
+  expect((await fetch(`${base}/api/meta`, { headers: authed })).status).toBe(200);
+  nowMs += 604_800_000; // SESSION_MAX_MS: 7 days of injected time, no wall time
+  expect((await fetch(`${base}/api/meta`, { headers: authed })).status).toBe(401);
+  // Back inside the bound the same cookie works again (the production clock is
+  // monotonic and never steps back; `ageOf` separately floors a backward step
+  // at age 0, so it can neither extend nor void a session).
+  nowMs -= 604_800_000 - 1000;
+  expect((await fetch(`${base}/api/meta`, { headers: authed })).status).toBe(200);
+});

@@ -323,7 +323,7 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect((await post({ t: token })).status).toBe(403);
   const ok = await post({ t: token }, base);
   expect(ok.status).toBe(303);
-  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Path=/`);
+  expect(ok.headers.get("set-cookie")).toBe(`sortie_manager=${token}; HttpOnly; SameSite=Strict; Max-Age=604800; Path=/`);
   expect(ok.headers.get("location")).toBe("/");
 });
 
@@ -1557,14 +1557,18 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     expect((await fetch(`${base}${path}`, { headers: { ...wsHeaders, origin: base } })).status, path).toBe(401);
     expect((await fetch(`${base}${path}`, { headers: { ...authed, ...wsHeaders, origin: "http://evil.example" } })).status, path).toBe(403);
   }
-  // Read-only GETs under /api do not check Origin (documented in SECURITY.md), but still need the cookie.
-  // The fake sortie answers some routes with its own error status; what matters is that Origin alone never refuses them.
+  // Read-only GETs under /api refuse a present foreign Origin and a cross-site fetch
+  // stamp, but a non-browser client sending neither (curl, the tests above) passes
+  // with the cookie alone — Origin is checked when present, required only on writes.
   for (const path of getRoutes) {
-    const status = (await fetch(`${base}${path}`, { headers: { ...authed, origin: "http://evil.example" } })).status;
+    expect((await fetch(`${base}${path}`, { headers: { ...authed, origin: "http://evil.example" } })).status, path).toBe(403);
+    expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "cross-site" } })).status, path).toBe(403);
+    const status = (await fetch(`${base}${path}`, { headers: { ...authed, origin: base } })).status;
     expect(status, path).not.toBe(401);
     expect(status, path).not.toBe(403);
   }
-  // HEAD is read-only like GET: cookie required, Origin not checked, and no handler acts on it.
+  // HEAD is read-only like GET: cookie required, a present foreign Origin refused, no handler acts on it.
+  expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: { ...authed, origin: "http://evil.example" } })).status).toBe(403);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD" })).status).toBe(401);
   expect((await fetch(`${base}/api/sessions/20261211-122115/components`, { method: "HEAD", headers: authed })).status).toBe(404);
   // Page assets answer HEAD like GET (same headers, no body bytes): a cache or probe

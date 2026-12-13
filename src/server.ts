@@ -160,6 +160,13 @@ const CLOSE_REASON_MAX = 123;
  * top of a 256-bit token, never a lockout the operator cannot wait out. */
 const LOGIN_MAX_FAILURES = 10;
 const LOGIN_WINDOW_MS = 60_000;
+/** Session-cookie bound: a stolen cookie stops working a week after this server
+ * start even if the process keeps running; the login cookie carries the matching
+ * `Max-Age` so the browser drops it at the same instant instead of replaying it
+ * into a 401 loop. Expiry is judged server-side (`startedAt` below), never from
+ * the cookie's own attributes — a crafted cookie cannot extend itself. */
+const SESSION_MAX_MS = 604_800_000;
+const SESSION_COOKIE_MAX_AGE_S = SESSION_MAX_MS / 1000;
 /** Carries the failed `sortie nomad start` result to the route handler, which maps it to
  * its own 502: the kind/exitCode/message ride along so the operator log names why the
  * start failed instead of a bare "Cannot start managed Nomad". The page message stays
@@ -202,6 +209,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
+  // Session birth on the same clock (monotonic by default, injected in tests):
+  // the cookie bound above is judged against this stamp, and `ageOf` floors a
+  // stepped-back reading at 0 so a backward step never extends the session and
+  // never voids it early.
+  const startedAt = now();
   // Every server-scope deadline below (WS stall teardown, orphan grace, idle park,
   // claim heartbeat, provision kill, Paseo readiness) fires off this one queue, so a
   // seeded replay advances simulated time once and settles them all; production omits
@@ -740,8 +752,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return self.join("\n") + (self.length ? "\n" : "");
   }
 
-  /** True only for a valid session cookie (Host is checked separately by the caller). */
+  /** True once a session this server minted has aged past `SESSION_MAX_MS`. Aged on this
+   * server's own clock from `startedAt`, never from a cookie attribute; `ageOf` floors a
+   * stepped-back clock at 0, so a backward step keeps a fresh session and a forward step
+   * past the bound expires it. */
+  function sessionExpired(): boolean {
+    return ageOf(now(), startedAt) >= SESSION_MAX_MS;
+  }
+
+  /** True only for a valid, unexpired session cookie (Host/Origin checked separately by the caller). */
   function hasSession(req: Request): boolean {
+    if (sessionExpired()) return false;
     const c = cookieOf(req.headers.get("cookie"), COOKIE);
     return !!c && timingSafeEqual(digestOf(c), tokenDigest);
   }
@@ -932,11 +953,35 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let allowedHosts = new Set([`${BIND_HOST}:${cfg.port}`, `localhost:${cfg.port}`, `[::1]:${cfg.port}`]);
   let allowedOrigins = new Set([...allowedHosts].map((h) => `http://${h}`));
 
-  /** Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie. */
+  /** Browsers stamp fetch metadata on every request they make; a cross-site
+   * stamp names a request a foreign page initiated, a `same-site` fetch still
+   * names one it initiated (top-level navigations and same-origin fetches stamp
+   * `same-origin`/`none`). Refusing either non-`same-origin` spelling on a
+   * cookie route stops a foreign page driving the fleet fan-out or reading a
+   * response through a side channel even when it suppresses `Origin` — and, on
+   * GET/HEAD, where `acts` is false and `Origin` is only checked when present.
+   * Non-browser clients (curl, the tests) send neither header and pass. */
+  function crossSiteFetch(req: Request): boolean {
+    const site = req.headers.get("sec-fetch-site");
+    return site === "cross-site" || site === "same-site";
+  }
+
+  /**
+   * Loopback Host (DNS rebinding), same-origin for anything that acts, and the session cookie.
+   * `acts` routes also refuse a missing `Origin`; every cookie route refuses a
+   * *present* foreign `Origin` and a cross-site fetch stamp (see above), so a
+   * read the browser initiated cross-site can neither fan out SSH nor be read
+   * back, while a non-browser client sending no `Origin` still passes a read.
+   * An expired session answers the same 401 as a missing one (`no session`).
+   */
   function denied(req: Request, acts: boolean): Response | null {
     const deny = (res: Response, reason: string): Response => { logLine("warn", "request denied", { ...ridField(), route: requestRoute(req), reason }, undefined, ts); return res; };
     if (!allowedHosts.has(req.headers.get("host") ?? "")) return deny(bad("unexpected Host header", 421), "bad host");
-    if (acts && !allowedOrigins.has(req.headers.get("origin") ?? "")) return deny(bad("cross-origin request refused", 403), "bad origin");
+    const origin = req.headers.get("origin");
+    if (acts && (origin === null || !allowedOrigins.has(origin))) return deny(bad("cross-origin request refused", 403), "bad origin");
+    if (!acts && origin !== null && !allowedOrigins.has(origin)) return deny(bad("cross-origin request refused", 403), "bad origin");
+    if (crossSiteFetch(req)) return deny(bad("cross-origin request refused", 403), "bad origin");
+    if (sessionExpired()) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
     const c = cookieOf(req.headers.get("cookie"), COOKIE);
     if (!c || !timingSafeEqual(digestOf(c), tokenDigest)) return deny(json({ error: { kind: "auth", message: "open the link sortie-manager printed at startup" } }, 401), "no session");
     return null;
@@ -1594,12 +1639,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "bad token" }, undefined, ts);
             return finish(bad("wrong or missing token", 401));
           }
+          // Past the session bound the same 401 as a wrong token: a restart is the
+          // only way back to a fresh token, and no new cookie is minted for a dead
+          // session. Same refusal log/count as a bad token, value never logged.
+          if (sessionExpired()) {
+            reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "expired session" }, undefined, ts);
+            return bad("wrong or missing token", 401);
+          }
           loginFailures.length = 0;
           reg.login("ok");
           logLine("info", "login accepted", { rid }, undefined, ts);
           return new Response(null, {
             status: 303,
-            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/`, ...secHeaders },
+            headers: { location: "/", "set-cookie": `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Max-Age=${SESSION_COOKIE_MAX_AGE_S}; Path=/`, ...secHeaders },
           });
         }
         if (req.method !== "GET") return finish(bad("no such endpoint", 404));
@@ -1805,7 +1857,16 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           metricsHeaders.set("content-length", String(body.byteLength));
           return new Response(body as BodyInit, { headers: metricsHeaders });
         };
-        if (!hasSession(req)) {
+        // The fleet page fans out SSH and carries machine/repo labels, so it needs
+        // the full cookie gate, not just a cookie value: a foreign Origin or a
+        // cross-site fetch stamp (the same refusals `denied()` makes for a read)
+        // falls back to the cookie-free self series instead of scraping the fleet.
+        // Absent headers (a real scraper/clients) pass, on the loopback Host check.
+        const fleetOrigin = req.headers.get("origin");
+        const fleetGranted = hasSession(req)
+          && (fleetOrigin === null || allowedOrigins.has(fleetOrigin))
+          && !crossSiteFetch(req);
+        if (!fleetGranted) {
           return finish(await metricsReply(selfMetrics()));
         }
         srv.timeout(req, 0);

@@ -42,12 +42,18 @@ moving to a current release. There is no backport promise.
   opt-in Paseo loopback forwards, both loopback-only and documented in
   `docs/THREAT_MODEL.md` §8.
 - "Rejects other Host and Origin headers" — `Host` on every route
-  including `/login` and `/metrics`; `Origin` only where a request acts
-  (non-GET `/api`, all `/ws`). Read-only GETs under `/api` do not check
-  `Origin`. See the threat model, T1 and boundary 1.
+  including `/login` and `/metrics`; `Origin` required where a request acts
+  (non-GET/HEAD `/api`, all `/ws`) and refused where present anywhere else
+  (a cross-site fetch stamp, `Sec-Fetch-Site: cross-site`/`same-site`, is
+  refused likewise), so a read a foreign page initiated cannot fan out SSH
+  or be read back. A non-browser client sending neither passes a read.
+  See the threat model, T1 and boundary 1.
 - "Token changes each start" — 32 random bytes per process start,
   compared in constant time (hashed both sides, so length does not
-  short-circuit), set as `HttpOnly; SameSite=Strict`. Refused sign-ins are
+  short-circuit), set as `HttpOnly; SameSite=Strict; Max-Age=604800` and
+  refused server-side a week after start (`SESSION_MAX_MS`), judged on the
+  server's own clock from its birth stamp, never from a cookie attribute.
+  Refused sign-ins are
   throttled (10 per 60 s sliding window, claimed before the body is read) and
   logged with rid and reason only (`login refused` reason `throttled` /
   `malformed body` / `bad token` / `query token`, never the presented value; a
