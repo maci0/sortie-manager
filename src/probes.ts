@@ -68,7 +68,10 @@ const TAILSCALE_STATUS = [
   // from stripped BusyBox grep builds (common on musl remotes), where the
   // pick would silently go empty and the beside-daemon client never run.
   `daemon=$(printf '%s' "$tsd" | awk '{for(i=1;i<=NF;i++) if($i ~ /tailscaled/) {print $i; exit}}'); ts=tailscale; case "$daemon" in /*) cand="$(dirname "$daemon")/tailscale"; me=$(id -u); if [ -x "$cand" ]; then cown=$(stat -L -c %u "$cand" 2>/dev/null || stat -L -f %u "$cand" 2>/dev/null); if [ "$cown" = "$me" ] || [ "$cown" = "0" ]; then ts="$cand"; fi; fi;; esac;`,
-  `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p'); printf '%s' "$sock" | grep -Eq '^/[A-Za-z0-9_./-]+$' || sock="";`,
+  // `LC_ALL=C` on the socket-shape grep (the Paseo build grep's pin, paseo.ts): under a
+  // UTF-8 collation `[A-Za-z]` is a collation range, not the ASCII letters, so a remote
+  // login locale could admit a byte outside the named set (or refuse a name inside it).
+  `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p'); printf '%s' "$sock" | LC_ALL=C grep -Eq '^/[A-Za-z0-9_./-]+$' || sock="";`,
   // Byte cap by `dd bs=1 count=N`, not `head -c N`: `-c` is a GNU/BSD
   // extension absent from POSIX head (and stripped BusyBox builds), while
   // `dd` with 1-byte blocks is the POSIX spelling of the same cut.

@@ -329,6 +329,10 @@ test("the tailscale probe trusts a beside-daemon client only when owned by this 
   // BusyBox grep (musl remotes), where it would silently empty the pick.
   expect(section).not.toContain("grep -o");
   expect(section).toContain("for(i=1;i<=NF;i++)");
+  // The socket-shape grep rides `LC_ALL=C` like the Paseo build grep: under
+  // a UTF-8 collation `[A-Za-z]` widens past ASCII, so the validated set
+  // must not depend on the remote login locale.
+  expect(section).toContain("LC_ALL=C grep -Eq '^/[A-Za-z0-9_./-]+$'");
   const dir = join(import.meta.dir, "..", ".scratch", "ts-probe-owner");
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "ps"), "#!/bin/sh\nprintf '%s\\n' \"tailscaled --socket=/tmp/s;id\"\n", { mode: 0o755 });
