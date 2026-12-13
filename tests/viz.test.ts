@@ -343,6 +343,28 @@ test("the potato views repaint on a device-pixel-ratio change, like the GPU loop
   expect(potato).not.toContain("export function canvasScale(");
 });
 
+test("the GPU scope repaints on a device-pixel-ratio change, like its topology and potato peers", () => {
+  // The GPU scope has no animation loop polling canvasScale() like topology, and draw() runs only
+  // on render/resize: a display-scale change at the same CSS size left its drawing buffer at the
+  // old scale (stretched soft or clipped) until the next telemetry redraw, while both potato
+  // views and the history chart already watched. Every viz path now invalidates on the change.
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("watchScale, type Chart");
+  expect(gpu.match(/[=] watchScale\(/g)?.length).toBe(1); // the scope subscription; topology polls instead
+  expect(gpu).toContain("const unwatchScale = watchScale(() => last && draw(last.charts, last.rows));");
+  expect(gpu).toContain("unwatchScale();"); // disposed with the view, not leaked per remount
+});
+
+test("the shared renderer dispose removes its canvas, so a half-built mount strands no blank canvas", () => {
+  // The view disposes remove their own canvas, but the `partial`-slot disposer used when a factory
+  // throws after r.init() disposed only the renderer: its cleared canvas stayed in the host under
+  // the fallback paint, still presenting its clear colour over potato's strokes, one per retry.
+  // The removal now lives in makeRenderer's dispose (both views' own removes deleted as redundant).
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("await r.dispose();\n    r.domElement.remove();");
+  expect(gpu.match(/r\.domElement\.remove\(\)/g)?.length).toBe(1);
+});
+
 test("the GPU scope trace rises from the bottom edge, matching potato", () => {
   // Potato (canvas y-down) plots y = (y0 + ch) - ch * frac: zero on the bottom edge,
   // max on the top. GPU scope is GL y-up over the same box (y0..y0+ch), so the trace

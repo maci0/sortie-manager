@@ -25,7 +25,7 @@ import {
 } from "three/webgpu";
 import { abs, color, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { advancePhase, COLORS, LAMP_COLOR, canvasScale, chartScale, dotRadius, routeCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { advancePhase, COLORS, LAMP_COLOR, canvasScale, chartScale, dotRadius, routeCaption, layout, link, pickMachine, warpRow, watchScale, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -121,9 +121,14 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   // Awaited: three's dispose is async (WebGL backend frees the context and drops its
   // webglcontextlost listener only at the end; WebGPU destroys the device) — the old
   // fire-and-forget left a live context + canvas listener per remount against the quota.
+  // The canvas leaves the host here too, not only in each view's dispose: a half-built
+  // renderer disposed through `partial` (a factory throw after init) previously stranded
+  // its blank canvas in the host under the fallback paint on every retry — two stacked
+  // canvases, the dead one still presenting its clear colour over potato's strokes.
   const dispose = async () => {
     disposed = true;
     await r.dispose();
+    r.domElement.remove();
   };
   // Hand the live half-built renderer to the caller the moment it exists: a
   // throw anywhere after `r.init()` (label layer, geometry, observer) used to
@@ -416,7 +421,6 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       for (const m of shared.values()) m.dispose();
       discGeometry.dispose();
       await disposeRenderer();
-      r.domElement.remove();
       labels.domElement.remove();
     },
   };
@@ -591,6 +595,11 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
   };
   const ro = new ResizeObserver(() => last && draw(last.charts, last.rows));
   ro.observe(host);
+  // A display-scale change alone fires no ResizeObserver, and this view has no animation loop
+  // polling the ratio like topology's: without the watcher the drawing buffer stays at the old
+  // scale (stretched soft or clipped) until the next telemetry redraw, unlike both potato
+  // views and topology. draw() re-reads canvasScale() on every call, so the repaint re-sizes it.
+  const unwatchScale = watchScale(() => last && draw(last.charts, last.rows));
 
   return {
     renderer: name,
@@ -601,6 +610,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     // Awaited teardown: see topology dispose — free the context before a successor mounts.
     async dispose() {
       ro.disconnect();
+      unwatchScale();
       for (let i = scene.children.length - 1; i >= 0; i--) {
         const o = defined(scene.children[i]);
         (o as Mesh).geometry?.dispose();
@@ -609,7 +619,6 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       for (const m of materials.values()) m.dispose();
       gridMaterial.dispose();
       await disposeRenderer();
-      r.domElement.remove();
     },
   };
 }

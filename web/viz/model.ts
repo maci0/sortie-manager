@@ -485,10 +485,10 @@ export function canvasScale(): number {
  * Redraw `draw` when the device-pixel ratio changes: moving the window across displays or zooming
  * at the same CSS size fires no ResizeObserver, so the bitmap keeps the old scale (stretched soft
  * or clipped) until the next data redraw. The watcher subscribes to a resolution media query at the
- * current raw ratio; on change it re-subscribes at the new ratio and redraws. The GPU path polls
- * its ratio per frame the same way (`canvasScale` here, read in the animation loop), so the two
- * paths cannot disagree on when a scale change repaints. Returns the unsubscribe. Also used by
- * the history chart, which must not import a renderer to repaint on a scale change.
+ * current raw ratio; on change it re-subscribes at the new ratio and redraws. The GPU topology polls
+ * its ratio per frame the same way (`canvasScale` here, read in the animation loop) and the GPU scope
+ * subscribes here directly, so no path can disagree on when a scale change repaints. Returns the
+ * unsubscribe. Also used by the history chart, which must not import a renderer to repaint on a scale change.
  */
 export function watchScale(draw: () => void): () => void {
   if (typeof matchMedia !== "function") return () => {};
