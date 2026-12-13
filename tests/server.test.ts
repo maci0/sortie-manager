@@ -1625,6 +1625,9 @@ test("the deny side: every api and ws route refuses a missing cookie, and writes
     expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "cross-site" } })).status, path).toBe(403);
     // Header values are ASCII case-insensitive: a case-variant stamp still refuses.
     expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "Cross-Site" } })).status, path).toBe(403);
+    // A duplicated stamp arrives comma-joined: every element is judged, so a
+    // `same-site, cross-site` pair refuses like the lone spelling.
+    expect((await fetch(`${base}${path}`, { headers: { ...authed, "sec-fetch-site": "same-site, cross-site" } })).status, path).toBe(403);
     const status = (await fetch(`${base}${path}`, { headers: { ...authed, origin: base } })).status;
     expect(status, path).not.toBe(401);
     expect(status, path).not.toBe(403);

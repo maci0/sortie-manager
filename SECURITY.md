@@ -45,8 +45,10 @@ moving to a current release. There is no backport promise.
   including `/login` and `/metrics`; `Origin` required where a request acts
   (non-GET/HEAD `/api`, all `/ws`) and refused where present anywhere else
   (a cross-site fetch stamp, `Sec-Fetch-Site: cross-site`/`same-site` compared
-  trimmed and case-insensitively (`crossSiteFetch` — `Cross-Site`/`SAME-SITE`
-  refuse like the lowercase spellings), is refused likewise), so a read
+  per comma-separated element, trimmed and case-insensitively
+  (`crossSiteFetch` — `Cross-Site`/`SAME-SITE` and a duplicated
+  `same-site, cross-site` pair refuse like the lone spellings), is refused
+  likewise), so a read
   foreign page initiated cannot fan out SSH or be read back. A
   non-browser client sending neither passes a read.
   See the threat model, T1 and boundary 1.

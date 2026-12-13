@@ -1014,10 +1014,17 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
    * Non-browser clients (curl, the tests) send neither header and pass. */
   function crossSiteFetch(req: Request): boolean {
     const site = req.headers.get("sec-fetch-site");
+    if (site === null) return false;
     // Header values are ASCII case-insensitive tokens (RFC 9110 §5.6.1); Bun
     // lowercases the name but not the value, so a case-variant stamp
     // (`Cross-Site`, `SAME-SITE`) must refuse exactly like the lowercase one.
-    return site !== null && (site.trim().toLowerCase() === "cross-site" || site.trim().toLowerCase() === "same-site");
+    // A duplicated header arrives comma-joined with every value beside the
+    // next, so compare per element — a `same-site, cross-site` stamp pair
+    // names a foreign initiator exactly like the lone spelling.
+    return site.split(",").some((v) => {
+      const t = v.trim().toLowerCase();
+      return t === "cross-site" || t === "same-site";
+    });
   }
 
   /**
