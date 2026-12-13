@@ -1,7 +1,7 @@
 /**
  * Seeded differential fuzzing for the browser time twin (`web/time.ts`).
  *
- * Match `src/time.ts` `parseInstantMs` (fuzz-remote-parsers.test.ts) on every browser
+ * Match root `instant.ts` `parseInstantMs` (fuzz-remote-parsers.test.ts) on every browser
  * timestamp to avoid divergent journal ages. `ServerClock` anchors ages to HTTP `Date` plus
  * monotonic elapsed time. Treat headers, monotonic and wall readings as hostile. Browser
  * skew or clock steps must never reverse ages or yield non-finite sums. Fall back on
@@ -10,7 +10,7 @@
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
-import { parseInstantMs as serverInstantMs } from "../src/time.ts";
+import { parseInstantMs as serverInstantMs } from "../instant.ts";
 import { parseInstantMs as webInstantMs, ServerClock } from "../web/time.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);

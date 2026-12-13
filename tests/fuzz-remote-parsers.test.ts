@@ -16,7 +16,7 @@ import { parseSchema } from "../src/sortie.ts";
 import { parseInfo, parseSample, toMetrics } from "../src/stats.ts";
 import { splitFrames, type Sections } from "../src/frames.ts";
 import { hasLoneSurrogate, headChars, lastLines, replaceLoneSurrogates, tailChars, truncateUtf8 } from "../src/text.ts";
-import { parseInstantMs } from "../src/time.ts";
+import { parseInstantMs } from "../instant.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(400);

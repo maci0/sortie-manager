@@ -25,7 +25,7 @@ import { LogSearch, logQuery } from "../src/log-search.ts";
 import { nomadLog } from "../src/nomad.ts";
 import { parsePaseoAgents, parsePaseoProbe, validPort } from "../src/paseo.ts";
 import { SESSION_ID } from "../src/session.ts";
-import { parseInstantMs } from "../src/time.ts";
+import { parseInstantMs } from "../instant.ts";
 import { timelineItems } from "../src/timeline.ts";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 

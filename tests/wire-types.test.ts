@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
-import { MAX_TTL_SECONDS, type LaunchLimits as RootLaunchLimits } from "../launchlimits.ts";
-import { MAX_TTL_SECONDS as SERVER_MAX_TTL_SECONDS, type LaunchLimits as ServerLaunchLimits } from "../src/launchlimits.ts";
+import { MAX_TTL_SECONDS } from "../launchlimits.ts";
 import type { FleetStats as ServerFleetStats, RunStats as ServerRunStats } from "../src/gauntlet.ts";
 import type { AgentTelemetry as ServerAgentTelemetry } from "../src/agent-telemetry.ts";
 import type { AgentTelemetry as WebAgentTelemetry } from "../web/agent-telemetry.ts";
@@ -18,10 +17,9 @@ type Assert<T extends true> = T;
 
 // Held in a tuple the test reads, so `noUnusedLocals` stays satisfied without
 // exporting from a test file (Biome `noExportsInTest`).
-const eqChecks: [Assert<Equals<ServerRunStats, WebRunStats>>, Assert<Equals<ServerFleetStats, WebFleetStats>>, Assert<Equals<ServerAgentTelemetry, WebAgentTelemetry>>, Assert<Equals<ServerCard, WebCard>>, Assert<Equals<ServerLaunchLimits, RootLaunchLimits>>] = [true, true, true, true, true];
+const eqChecks: [Assert<Equals<ServerRunStats, WebRunStats>>, Assert<Equals<ServerFleetStats, WebFleetStats>>, Assert<Equals<ServerAgentTelemetry, WebAgentTelemetry>>, Assert<Equals<ServerCard, WebCard>>] = [true, true, true, true];
 
 test("wire types copied across src/web stay equal, TTL ceiling single-sourced at root", () => {
   expect(eqChecks.every(Boolean)).toBe(true);
-  expect(MAX_TTL_SECONDS).toBe(SERVER_MAX_TTL_SECONDS);
   expect(MAX_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
 });

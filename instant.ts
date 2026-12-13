@@ -2,7 +2,7 @@ import { defined } from "./defined.ts";
 
 /**
  * Strict parsing of instants from sortie and gauntlet journals, shared by the
- * server (`src/time.ts`) and the browser (`web/time.ts`) so the two cannot
+ * server and the browser (`web/time.ts`) so the two cannot
  * drift: a root leaf like `defined.ts`, imported by both; `web/` never
  * reaches into `src/`.
  *

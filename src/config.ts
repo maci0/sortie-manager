@@ -1,7 +1,7 @@
 import { foldedKey } from "./childenv.ts";
 import { hasInvisible } from "../invisible.ts";
 import { codepoint } from "../codepoint.ts";
-import { MAX_TTL_SECONDS, type LaunchLimits } from "./launchlimits.ts";
+import { MAX_TTL_SECONDS, type LaunchLimits } from "../launchlimits.ts";
 import { historyConfig, type HistoryConfig } from "./history.ts";
 import { errnoCode } from "./errno.ts";
 import { errMessage } from "./log.ts";

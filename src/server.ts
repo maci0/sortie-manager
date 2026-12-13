@@ -186,7 +186,7 @@ function requestRoute(req: Request): string {
   try { return routeOf(new URL(req.url).pathname); } catch { return "other"; }
 }
 
-export type ManagerServer = Server<WSData> & { stopAll(): void };
+type ManagerServer = Server<WSData> & { stopAll(): void };
 
 export function startServer(cfg: Config, schema: Schema, token: string, regIn?: Registry): ManagerServer {
   // The ingest bearer lives in cfg, never in a child env: every non-terminal spawn

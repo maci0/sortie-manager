@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { parseInstantMs } from "../src/time.ts";
+import { parseInstantMs } from "../instant.ts";
 import { dateOf } from "../web/time.ts";
 import { parseJournal, RATE_WINDOW_S, type RunStats } from "../src/gauntlet.ts";
 

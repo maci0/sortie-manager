@@ -1,5 +1,5 @@
 import { hasInvisible } from "../invisible.ts";
-import { MAX_TTL_SECONDS } from "./launchlimits.ts";
+import { MAX_TTL_SECONDS } from "../launchlimits.ts";
 /**
  * Validate every untrusted form field for the command in `Schema.launch` (`sortie run` from
  * 0.17, otherwise `sortie up`). Pass each as one argv element without a shell to prevent extra flags.

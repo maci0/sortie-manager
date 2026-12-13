@@ -46,7 +46,7 @@ const DESKTOP_STALL_MS = 30_000;
 export const TERM_STALL_MS = 30_000;
 
 /** The stall-timer holder's slice (`TermData` in `server.ts` satisfies it structurally). The handle is opaque: armed and cleared through the one `CollectTimers` seam that armed it, never a raw global timer. */
-export interface TermStallData {
+interface TermStallData {
   stallTimer?: unknown;
 }
 

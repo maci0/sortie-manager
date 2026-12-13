@@ -169,7 +169,7 @@ const stripControls = (value: string) => value.replace(/[\x00-\x1f\x7f-\x9f]/g, 
 const foldedLabel = (value: string) => redact(replaceLoneSurrogates(stripControls(value)).normalize("NFC"));
 const label = (value: string) => truncateUtf8(foldedLabel(value), 80);
 
-export type HistoryQuery = { ids: string[]; range: number; field: string; workload: string | null; alerts: boolean };
+type HistoryQuery = { ids: string[]; range: number; field: string; workload: string | null; alerts: boolean };
 
 export function parseHistoryQuery(q: URLSearchParams): HistoryQuery | null {
   const ids = [...new Set(q.get("ids")?.split(",") ?? [])];

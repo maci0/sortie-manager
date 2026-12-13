@@ -9,7 +9,7 @@ import { splitFrames } from "./frames.ts";
 import { redact } from "./redact.ts";
 import { requireSessionId } from "./session.ts";
 import { headGraphemes, replaceLoneSurrogates } from "./text.ts";
-import { parseInstantMs } from "./time.ts";
+import { parseInstantMs } from "../instant.ts";
 
 /** Newest review events kept per machine: bounds one probe's transfer. */
 const MAX_EVENTS = 5000;

@@ -1,6 +1,6 @@
 import { redact } from "./redact.ts";
 import { truncateUtf8 } from "./text.ts";
-import { parseInstantMs } from "./time.ts";
+import { parseInstantMs } from "../instant.ts";
 
 const LIMIT = 100;
 

@@ -11,7 +11,7 @@
 import type { LogEntry, LogField, LogLevel } from "./logtypes.ts";
 import { redact } from "./redact.ts";
 import { currentLogCapture, currentLogClock, currentRegistry, currentRequestId } from "./requestctx.ts";
-import { DATE_MAX_MS } from "./time.ts";
+import { DATE_MAX_MS } from "../instant.ts";
 import { replaceLoneSurrogates } from "./text.ts";
 
 export function logLine(level: LogLevel, msg: string, fields: Record<string, LogField> = {}, sink: (line: string) => void = (l) => process.stderr.write(`${l}\n`), now?: () => number): void {

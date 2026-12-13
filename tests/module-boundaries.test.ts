@@ -6,7 +6,7 @@ import { join } from "node:path";
 // re-widening a module's public surface through a heavier neighbour.
 // `PID_MAX` lives in `src/pid.ts` (not the session-id owner), spawn-env
 // strippers in `src/childenv.ts` (not `config.ts`), launch caps in
-// `src/launchlimits.ts` (not `launch-budget.ts`/`config.ts`), and log-line
+// root `launchlimits.ts` (not `launch-budget.ts`/`config.ts`), and log-line
 // types in `src/logtypes.ts` (not `log.ts`/`log-search.ts`).
 test("leaves own their symbols directly; facades do not re-export them", async () => {
   const root = join(import.meta.dir, "..");
