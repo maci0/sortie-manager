@@ -175,9 +175,13 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   expect(COLORS.trace2).toBe(COLORS.text);
   // trace3 is the midpoint of the trace-to-trace2 ramp (cyan #80cdff to text #e8ece7),
   // so a third categorical series stays on the ramp instead of borrowing route orange.
-  expect(COLORS.trace3).toBe("#b4dcf3");
+  expect(COLORS.trace3).toBe("#b4ddf3");
   expect(vars.get("--selection")).toBe(COLORS.selection.toLowerCase());
   expect(vars.get("--grid")).toBe(COLORS.grid.toLowerCase());
+  // Sign-in quotes the --hair token itself, never an orphan border hex beside the palette.
+  const login = readFileSync("src/loginpage.ts", "utf8");
+  expect(login).toContain(`border: 1px solid ${vars.get("--hair")}`);
+  expect(login).not.toContain("#62766a");
 });
 
 test("cockpit corners stay square: meters take no radius, cards stay flat on the panel", () => {
@@ -512,7 +516,7 @@ test("one palette carries every view: login, dashboard series and history quote 
   const series = readFileSync("web/series.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
   // Login carries the app tokens verbatim (night plate, panel, hair rule, signal-orange route, selection).
-  for (const hex of [COLORS.night, COLORS.panel, "#62766a", COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
+  for (const hex of [COLORS.night, COLORS.panel, "#7d9084", COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
     expect(login.toLowerCase()).toContain(hex.toLowerCase());
   }
   expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);

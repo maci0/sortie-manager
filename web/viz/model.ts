@@ -55,7 +55,7 @@ export const COLORS = {
   idle: "#9db0a0",
   trace: "#80cdff",
   trace2: "#e8ece7",
-  trace3: "#b4dcf3",
+  trace3: "#b4ddf3",
 } as const;
 
 /** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */
