@@ -2365,6 +2365,8 @@ const CLI_HELP = (version: string): string =>
     "Exit codes: 0 ok/help/version/graceful shutdown · 1 runtime failure",
     "            (sortie missing, port taken) · 2 usage or config error.",
     "Logs are JSON lines on stderr; diagnostics never mix into stdout.",
+    "Serving runs in the foreground until SIGINT/SIGTERM (exit 0); a second",
+    "start on a taken port refuses, exit 1 (idempotent to start).",
     "",
     "Examples:",
     "  bun src/server.ts",
@@ -2381,6 +2383,38 @@ export type CliParse =
   | { kind: "version" }
   | { kind: "backup-history"; dest: string }
   | { kind: "usage"; message: string };
+
+/**
+ * Closest known flag for a mistyped one, by edit distance on the
+ * case-folded spelling, or null when nothing is close. `--hlep`,
+ * `--verson` and `-v` (for `-V`) each name the flag the operator meant
+ * in the usage line instead of leaving a bare "unknown argument".
+ */
+export function suggestedFlag(arg: string): string | null {
+  const known = ["--help", "--version", "--backup-history", "-h", "-V"];
+  const fold = (s: string): string => s.toLowerCase();
+  if (fold(arg) === "-v") return "-V";
+  const distance = (a: string, b: string): number => {
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= b.length; j++) {
+        const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        cur.push(Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost));
+      }
+      prev = cur;
+    }
+    return prev[b.length] ?? 99;
+  };
+  let best: string | null = null;
+  let bestD = 99;
+  for (const k of known) {
+    const d = distance(fold(arg), fold(k));
+    const limit = k.startsWith("--") ? Math.max(1, Math.floor(k.length / 3)) : 0;
+    if (d <= limit && d < bestD) { best = k; bestD = d; }
+  }
+  return best;
+}
 
 export function parseCliArgs(args: string[]): CliParse {
   const arg = args[0];
@@ -2410,8 +2444,11 @@ export function parseCliArgs(args: string[]): CliParse {
   }
   // `--` alone is not a separator here: the server takes no positional
   // arguments, so it is an unknown argument like any other, never a
-  // silent serve.
-  return { kind: "usage", message: `sortie-manager: unknown argument: ${arg}` };
+  // silent serve. An empty argument names itself (a trailing space in a
+  // script's word list), and a near-miss flag suggests the intended one.
+  if (arg === "") return { kind: "usage", message: "sortie-manager: unknown argument: (empty)" };
+  const hint = suggestedFlag(arg);
+  return { kind: "usage", message: hint ? `sortie-manager: unknown argument: ${arg} (did you mean ${hint}?)` : `sortie-manager: unknown argument: ${arg}` };
 }
 
 /**

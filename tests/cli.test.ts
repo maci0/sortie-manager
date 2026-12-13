@@ -58,6 +58,16 @@ test("parseCliArgs: help/version and --backup-history are the only flags; anythi
   expect(parseCliArgs(["--backup-history=/tmp/snapshot.db"])).toEqual({ kind: "usage", message: "sortie-manager: --backup-history takes a separate destination argument (not --backup-history=<dest>)" });
   expect(parseCliArgs(["--help=foo"])).toEqual({ kind: "usage", message: "sortie-manager: --help takes no value" });
   expect(parseCliArgs(["--version=foo"])).toEqual({ kind: "usage", message: "sortie-manager: --version takes no value" });
+  // A near-miss flag names the intended one (case-folded edit distance,
+  // `-v` for `-V`), an empty argument names itself, and a distant typo
+  // gets no guess: exit stays 2, stdout stays empty, help rides stderr.
+  expect(parseCliArgs(["--hlep"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --hlep (did you mean --help?)" });
+  expect(parseCliArgs(["--verson"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --verson (did you mean --version?)" });
+  expect(parseCliArgs(["-v"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: -v (did you mean -V?)" });
+  expect(parseCliArgs(["--HELP"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --HELP (did you mean --help?)" });
+  expect(parseCliArgs(["--backup-histori"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --backup-histori (did you mean --backup-history?)" });
+  expect(parseCliArgs([""])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: (empty)" });
+  expect(parseCliArgs(["--bogus"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --bogus" });
 });
 
 test("readyFields logs every optional explicitly and never a secret value", () => {
@@ -343,6 +353,20 @@ test("sbom and browser harness: help/version exit 0 on stdout before reading fil
   const unknownEq = await run(["python3", harness, "--bogus=1"]);
   expect(unknownEq.code).toBe(2);
   expect(unknownEq.err).toContain("browser-e2e: unknown argument: --bogus=1");
+  // Near-miss flags suggest the intended one on sbom and the harness too
+  // (same parser behaviour as the server), and an empty harness argument
+  // names itself instead of printing a blank after the colon.
+  for (const [argv, line] of [
+    [[bun, sbom, "--hlep"], "sbom: unknown argument: --hlep (did you mean --help?)"],
+    [[bun, sbom, "-v"], "sbom: unknown argument: -v (did you mean -V?)"],
+    [["python3", harness, "--verson"], "browser-e2e: unknown argument: --verson (did you mean --version?)"],
+    [["python3", harness, ""], "browser-e2e: unknown argument: (empty)"],
+  ] as const) {
+    const r = await run([...argv]);
+    expect(r.code, argv.join(" ")).toBe(2);
+    expect(r.out).toBe("");
+    expect(r.err).toContain(line);
+  }
   const unwritable = await run([bun, sbom, join(root, "no-such-dir", "out.json")]);
   expect(unwritable.code).toBe(1);
   expect(unwritable.out).toBe("");

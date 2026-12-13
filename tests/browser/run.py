@@ -23,6 +23,8 @@ Options:
 
 Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error.
 Status goes to stdout; errors go to stderr.
+Effects: read-only against the manager; writes screenshots and run
+state under .scratch/ only. No arguments needed.
 """
 
 # Help/version/usage before the playwright import: they must work with no
@@ -51,8 +53,28 @@ if _cli_args:
         _cli_write(f"browser-e2e: {_cli_args[0].split('=', 1)[0]} takes no value\n{USAGE}", err=True)
     elif _cli_args[0] in ("-h", "--help", "-V", "--version"):
         _cli_write(f"browser-e2e: {_cli_args[0]} takes no other arguments\n{USAGE}", err=True)
+    elif _cli_args[0] == "":
+        _cli_write(f"browser-e2e: unknown argument: (empty)\n{USAGE}", err=True)
     else:
-        _cli_write(f"browser-e2e: unknown argument: {_cli_args[0]}\n{USAGE}", err=True)
+        # A near-miss flag (`--hlep`, `-v`) suggests the intended one,
+        # like the server and sbom parsers.
+        _bad = _cli_args[0]
+        _hint = ""
+        if _bad.lower() == "-v":
+            _hint = " (did you mean -V?)"
+        else:
+            for _k in ("--help", "--version"):
+                _a, _b = _bad.lower(), _k
+                _prev = list(range(len(_b) + 1))
+                for _i in range(1, len(_a) + 1):
+                    _cur = [_i]
+                    for _j in range(1, len(_b) + 1):
+                        _cur.append(min(_prev[_j] + 1, _cur[_j - 1] + 1, _prev[_j - 1] + (0 if _a[_i - 1] == _b[_j - 1] else 1)))
+                    _prev = _cur
+                if _prev[len(_b)] <= max(1, len(_k) // 3):
+                    _hint = f" (did you mean {_k}?)"
+                    break
+        _cli_write(f"browser-e2e: unknown argument: {_bad}{_hint}\n{USAGE}", err=True)
     raise SystemExit(2)
 
 from contextlib import suppress

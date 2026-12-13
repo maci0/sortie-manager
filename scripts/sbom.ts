@@ -55,8 +55,12 @@ Arguments:
 
 Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error.
 The status line goes to stdout; errors go to stderr.
-An existing output file is never overwritten: remove it first
+Effects: read-only except writing the one inventory file. An existing
+output file is never overwritten: remove it first
 (make clean removes the default sbom.cdx.json).
+Examples:
+  bun scripts/sbom.ts                      (writes sbom.cdx.json)
+  bun scripts/sbom.ts /path/to/out.json
 `;
 const sbomArgs = process.argv.slice(2);
 // A closed pipe surfaces EPIPE: through process.stdout/stderr Bun reports
@@ -82,9 +86,25 @@ if (sbomArgs.length === 1 && (sbomArgs[0] === "-V" || sbomArgs[0] === "--version
 if (sbomArgs[0]?.startsWith("-") && !(sbomArgs[0] === "-h" || sbomArgs[0] === "--help" || sbomArgs[0] === "-V" || sbomArgs[0] === "--version")) {
   // An unknown flag is named before a second positional: `--bogus extra`
   // blames the bogus flag, not the (valid) extra. `=`-joined help/version
-  // likewise name the flag handed a value, like the server parser.
+  // likewise name the flag handed a value, like the server parser. A
+  // near-miss (`--hlep`, `-v`) suggests the intended flag, like the
+  // server parser's `suggestedFlag`.
   const eq = (sbomArgs[0].startsWith("--help=") || sbomArgs[0].startsWith("--version=")) ? sbomArgs[0].slice(0, sbomArgs[0].indexOf("=")) : null;
-  cliWrite(2, eq ? `sbom: ${eq} takes no value\n${SBOM_HELP}` : `sbom: unknown argument: ${sbomArgs[0]}\n${SBOM_HELP}`);
+  const first = sbomArgs[0] ?? "";
+  const near = first.toLowerCase() === "-v" ? "-V" : ["--help", "--version"].find((k) => {
+    const a = first.toLowerCase();
+    const d = (x: string, y: string): number => {
+      let prev = Array.from({ length: y.length + 1 }, (_, i) => i);
+      for (let i = 1; i <= x.length; i++) {
+        const cur = [i];
+        for (let j = 1; j <= y.length; j++) cur.push(Math.min((prev[j] ?? 0) + 1, (cur[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + (x[i - 1] === y[j - 1] ? 0 : 1)));
+        prev = cur;
+      }
+      return prev[y.length] ?? 99;
+    };
+    return d(a, k) <= Math.max(1, Math.floor(k.length / 3));
+  });
+  cliWrite(2, eq ? `sbom: ${eq} takes no value\n${SBOM_HELP}` : `sbom: unknown argument: ${sbomArgs[0]}${near ? ` (did you mean ${near}?)` : ""}\n${SBOM_HELP}`);
   process.exit(2);
 }
 if (sbomArgs.length > 1) {
