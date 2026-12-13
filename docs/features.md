@@ -42,7 +42,7 @@ Planned features use the named sortie or kernel sources without inferring missin
 ### Telemetry
 
 - Fleet-wide overview: one stream per running machine at a slower interval, so the topology can color every node by load. Today nodes carry a state lamp (`web/viz/model.ts` `LAMP_COLOR`) and only the selected machine's route pulses at its network rate (`activity`, in full graphics only).
-- Beyond the 150-sample window, retain each session's samples in `bun:sqlite` for the full run, with CSV export. Built as an opt-in history database (`SORTIE_MANAGER_HISTORY`, [metric history](metric-history.md), seven days retained per session); CSV export remains unbuilt.
+- CSV export of the history database (`SORTIE_MANAGER_HISTORY`, [metric history](metric-history.md), seven days retained per session). The opt-in database itself is built; export is not.
 - Per-process detail from `/proc/<pid>/status`, `io` and `fd` counts.
 - cgroup v2 view (`/sys/fs/cgroup/*/cpu.stat`, `memory.current`, `io.stat`) for docker `--image` runs.
 - Network detail: tailcat relay latency (a timed `sortie ssh ID true`).
