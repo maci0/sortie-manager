@@ -264,7 +264,10 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   let log: string;
   try {
-    log = git("log", "--format=%H", "--name-only", "HEAD");
+    // `--no-renames`: rename detection emits `R100\told\tnew`, so a rename
+    // into src/ would read as one tabbed path matching neither prefix nor
+    // CHANGELOG.md and pass. Off, a rename is delete + add, both named.
+    log = git("log", "--format=%H", "--name-status", "--no-renames", "HEAD");
   } catch {
     console.error("SKIP changelog-touch guard: git log unavailable (packed export or shallow clone); CI pins fetch-depth: 0 so it runs there");
     return;
@@ -273,15 +276,16 @@ test("every src/web commit since the last changelog touch also touched CHANGELOG
     console.error("SKIP changelog-touch guard: git log is empty (no history reachable from HEAD)");
     return;
   }
-  // `%H` lines start a commit; following non-blank lines are its files.
-  // (git emits one blank line before each hash, so blocks split on "\n\n"
-  // would glue the next hash onto the previous block's file list.)
+  // `%H` lines start a commit; following `<status>\t<path>` lines are its
+  // files (path alone kept). (git emits one blank line before each hash,
+  // so blocks split on "\n\n" would glue the next hash onto the previous
+  // block's file list.)
   const commits: { hash: string; files: string[] }[] = [];
   for (const line of log.split("\n")) {
     if (/^[0-9a-f]{40}$/.test(line)) {
       commits.push({ hash: line, files: [] });
     } else if (line && commits.length) {
-      defined(commits[commits.length - 1]).files.push(line);
+      defined(commits[commits.length - 1]).files.push(line.split("\t").pop() ?? line);
     }
   }
   // Stop at (including) the newest commit that touched CHANGELOG.md.
@@ -1697,6 +1701,8 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/desktop.test.ts", "test prerequisite missing from PATH:"],
     ["tests/probes.test.ts", "test prerequisite missing from PATH:"],
     ["tests/metrics.test.ts", "test prerequisite missing from PATH: curl"],
+    ["tests/metrics.test.ts", "test prerequisite missing from PATH: sh"],
+    ["tests/release.test.ts", '"--name-status", "--no-renames"'],
     ["tests/nomad.test.ts", "test prerequisite missing from PATH: openssl"],
     ["tests/cli.test.ts", "test prerequisite missing from PATH: python3"],
     ["tests/metrics.test.ts", "posix scrape loop ran over no shell"],

@@ -327,7 +327,9 @@ test("the scrape falls back to wget where curl is absent (musl/BusyBox machines)
     if (!real) throw new Error(`test prerequisite missing from PATH: ${tool}`);
     await Bun.spawn(["ln", "-s", real, join(bin, tool)]).exited;
   }
-  await Bun.spawn(["ln", "-s", Bun.which("sh") ?? "/bin/sh", join(bin, "sh")]).exited;
+  const shBin = Bun.which("sh");
+  if (!shBin) throw new Error("test prerequisite missing from PATH: sh");
+  await Bun.spawn(["ln", "-s", shBin, join(bin, "sh")]).exited;
   writeFileSync(join(bin, "wget"), `#!/bin/sh\nout=""; url=""\nwhile [ $# -gt 0 ]; do case "$1" in -O) shift; out=$1;; http*) url=$1;; esac; shift; done\n"${curlBin}" -fsS "$url" > "$out"\n`);
   await Bun.spawn(["chmod", "+x", join(bin, "wget")]).exited;
   const page = "# TYPE gauntlet_reviews_in_flight gauge\ngauntlet_reviews_in_flight 2\n";
