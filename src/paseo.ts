@@ -5,6 +5,7 @@ import { ridField } from "./requestctx.ts";
 import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./childenv.ts";
 import { GROUP_SPAWN, killGroup } from "./spawn.ts";
+import { headChars } from "./text.ts";
 
 /**
  * Remote probe for the Paseo daemon under `~/.sortie/<id>/profile.pid`: resolves the
@@ -163,7 +164,7 @@ export class PaseoTunnels {
             if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
               // Name the mismatch (line capped to the 256 already read): a
               // silent stop here left a failed start with only the caller's 502.
-              logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, port: local, line: line.slice(0, 256) }, undefined, this.ts);
+              logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, port: local, line: headChars(line, 256) }, undefined, this.ts);
               this.stop(id);
             } else if (end !== -1) {
               tunnel.ready = true;

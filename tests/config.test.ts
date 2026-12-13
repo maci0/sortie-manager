@@ -358,6 +358,10 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       // rides as undeclared ACL material. Any case variant refused.
       { port: 4646, jobs: [{ ID: "demo", stop: true }] },
       { port: 4646, jobs: [{ ID: "demo", STOP: true }] },
+      // Go's `EqualFold` also folds ſ (U+017F) to s, which `toLowerCase()` alone
+      // leaves distinct: `ſtop` reaches Nomad as `stop`.
+      { port: 4646, jobs: [{ ID: "demo", "\u017Ftop": true }] },
+      { port: 4646, jobs: [{ ID: "demo", "Name\u017Fpace": "prod" }] },
       { port: 4646, jobs: [{ ID: "demo", Token: "x" }] },
       { port: 4646, jobs: [{ ID: "demo", token: "x" }] },
       { port: 4646, jobs: [{ ID: "demo", namespace: "prod" }] },

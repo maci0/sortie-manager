@@ -52,6 +52,15 @@ process.exit(await child.exited);
     expect((await get("download", "large")).status).toBe(413);
     const raw = await get("download", "blob");
     expect(raw.headers.get("content-disposition")).toBe("attachment; filename=\"blob\"; filename*=UTF-8''blob");
+    // An astral filename whose 100-unit display cap would split its surrogate pair:
+    // `slice(0, 100)` left a lone high surrogate and `encodeURIComponent` then threw
+    // URIError, 500-ing the download. The cut drops the split pair (headChars).
+    const astral = `${"a".repeat(99)}\u{1F600}\u{1F600}`;
+    writeFileSync(join(root, astral), new Uint8Array([1, 2]));
+    const rawAstral = await get("download", astral);
+    expect(rawAstral.status).toBe(200);
+    expect(rawAstral.headers.get("content-disposition")).toBe(`attachment; filename="${"a".repeat(99)}"; filename*=UTF-8''${"a".repeat(99)}`);
+    expect(new Uint8Array(await rawAstral.arrayBuffer())).toEqual(new Uint8Array([1, 2]));
     // Downloads ride the page CSP otherwise (secHeaders): `default-src 'none'` keeps a
     // downloaded HTML/SVG artifact inert even if a browser ignores the disposition.
     expect(raw.headers.get("content-security-policy")).toBe("default-src 'none'");

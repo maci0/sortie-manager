@@ -38,7 +38,7 @@ import { PID_MAX } from "./pid.ts";
 import { Collector, type StatsData } from "./collector.ts";
 import { PaseoTunnels, parsePaseoAgents, parsePaseoProbe, paseoProbe, validPort } from "./paseo.ts";
 import { componentsScript } from "./components.ts";
-import { lastLines, tailChars, truncateUtf8 } from "./text.ts";
+import { headChars, lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "./log.ts";
 import { bindProcessContext, clearProcessContext, currentRequestId, enterRequest, ridField } from "./requestctx.ts";
 import { routeOf } from "./route.ts";
@@ -1025,7 +1025,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // name, and cap it so a hostile name cannot pad the reply without bound. The
         // RFC 5987 `filename*` carries the true (percent-encoded) name for clients that
         // honour it; the ASCII `filename` is the fallback.
-        const fileName = ((url.searchParams.get("path") ?? "artifact").split("/").pop() ?? "artifact").slice(0, 100);
+        const fileName = headChars((url.searchParams.get("path") ?? "artifact").split("/").pop() ?? "artifact", 100);
         const safeName = fileName.replace(/[^\x20-\x7e]|["\\]/g, "_") || "artifact";
         const extName = encodeURIComponent(fileName || "artifact").replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
         return new Response(result.bytes, { headers: {
