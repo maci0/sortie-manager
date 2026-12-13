@@ -366,15 +366,15 @@ export type Reading = { at: number; tokens: number };
 export function ratePerS(r: Reading[], spanMs: number): number | null {
   const last = r.at(-1);
   if (!last || !Number.isFinite(spanMs) || spanMs <= 0) return null;
-  if (!Number.isFinite(last.at) || !Number.isFinite(last.tokens)) return null;
-  const from = r.findLastIndex((x) => Number.isFinite(x.at) && Number.isFinite(x.tokens) && last.at - x.at >= spanMs);
+  if (!Number.isFinite(last.at) || !Number.isFinite(last.tokens) || last.tokens < 0) return null;
+  const from = r.findLastIndex((x) => Number.isFinite(x.at) && Number.isFinite(x.tokens) && x.tokens >= 0 && last.at - x.at >= spanMs);
   const start = r[from];
   if (!start) return null;
   let gained = 0;
   let prev = start.tokens;
   for (let i = from + 1; i < r.length; i++) {
     const x = defined(r[i]);
-    if (!Number.isFinite(x.at) || !Number.isFinite(x.tokens)) return null;
+    if (!Number.isFinite(x.at) || !Number.isFinite(x.tokens) || x.tokens < 0) return null;
     gained += x.tokens >= prev ? x.tokens - prev : x.tokens;
     if (!Number.isFinite(gained)) return null;
     prev = x.tokens;

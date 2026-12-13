@@ -36,9 +36,13 @@ const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
 export function stallMsFor(intervalS: number): number {
   // Refuse a non-count interval here too, not only in `collectorScript`: `NaN` armed the
   // watchdog on a 1 ms timer that killed every healthy stream, and an unsafe one named a
-  // deadline no caller chose (`2 * intervalS * 1000` past the safe range).
+  // deadline no caller chose (`2 * intervalS * 1000` past the safe range). The derived
+  // deadline must stay a safe integer too: a max-safe interval passes the first check
+  // but `2 * intervalS * 1000` rounds past it, naming a watchdog no caller chose.
   if (!Number.isSafeInteger(intervalS) || intervalS < 1) throw new Error("interval must be a positive integer");
-  return Math.max(60_000, 2 * intervalS * 1000 + 30_000);
+  const stallMs = Math.max(60_000, 2 * intervalS * 1000 + 30_000);
+  if (!Number.isSafeInteger(stallMs)) throw new Error("interval must be a positive integer");
+  return stallMs;
 }
 
 /** One stats subscriber: the sending half is all the collector needs, plus an
