@@ -120,6 +120,31 @@ test("byAgent wire order is name-sorted, not encounter order: a replay replays b
   expect(JSON.stringify(aggregate([a, b]))).toBe(JSON.stringify(aggregate([b, a])));
 });
 
+test("byAgent keeps at most 32 named agents plus an other bucket, totals intact, order-independent", () => {
+  // A journal tail can spell a distinct agent per event (5000 events, 5000 names): every
+  // name used to ride the wire and render as a row. Past the cap the top 32 by tokens
+  // (name tiebreak, so the survivor set never depends on encounter order) stay named and
+  // the rest fold into `other`, in the run map and the fleet map alike.
+  const many = (n: number) => Array.from({ length: n }, (_, i) => ev({ ev: "review_end", ts: iso(0), review: `r${i}`, agent: `agent-${i}`, attempt: 1, status: "ok", elapsed_s: 10, tokens: i + 1 })).join("\n");
+  const s = parseJournal(`@@now\n${now}\n@@journal\n${many(100)}\n@@end\n`) as RunStats;
+  const keys = Object.keys(s.byAgent);
+  expect(keys.length).toBe(33); // 32 named + other
+  expect(s.byAgent.other).toEqual({ reviews: 68, tokens: (68 * 69) / 2 }); // agent-0..67 folded
+  expect(s.byAgent["agent-99"]).toEqual({ reviews: 1, tokens: 100 });
+  expect(keys).toEqual([...keys].sort()); // wire stays name-sorted
+  const sum = (m: Record<string, { reviews: number; tokens: number }>) => Object.values(m).reduce((acc, a) => ({ reviews: acc.reviews + a.reviews, tokens: acc.tokens + a.tokens }), { reviews: 0, tokens: 0 });
+  expect(sum(s.byAgent)).toEqual({ reviews: s.reviews, tokens: s.tokens });
+  const reversed = parseJournal(`@@now\n${now}\n@@journal\n${many(100).split("\n").reverse().join("\n")}\n@@end\n`) as RunStats;
+  expect(JSON.stringify(reversed.byAgent)).toBe(JSON.stringify(s.byAgent));
+  const f = aggregate([s, s]);
+  expect(Object.keys(f.byAgent).length).toBe(33);
+  expect(sum(f.byAgent)).toEqual({ reviews: f.reviews, tokens: f.tokens });
+  // A real agent named `other` keeps its counts; overflow folds into it.
+  const withOther = parseJournal(`@@now\n${now}\n@@journal\n${many(40)}\n${ev({ ev: "review_end", ts: iso(0), review: "ro", agent: "other", attempt: 1, status: "ok", elapsed_s: 10, tokens: 7 })}\n@@end\n`) as RunStats;
+  expect(defined(withOther.byAgent.other).reviews).toBeGreaterThan(1);
+  expect(sum(withOther.byAgent)).toEqual({ reviews: withOther.reviews, tokens: withOther.tokens });
+});
+
 test("a machine with no journal yet reports zero work and no agent rate", () => {
   const s = parseJournal(`@@now\n${now}\n@@journal\n@@end\n`) as RunStats;
   expect([s.started, s.reviews, s.tokPerAgentS, s.linesAdded]).toEqual([null, 0, null, null]);

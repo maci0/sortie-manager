@@ -20,6 +20,12 @@ export const RATE_WINDOW_S = 600;
  * code matches on, so a journal line carrying an 8 MiB `agent` (the probe's kept tail) is cut
  * with `headGraphemes`, never inside a grapheme cluster or surrogate pair. */
 const MAX_AGENT_CHARS = 128;
+/** Distinct agent names kept per map: a journal's 5,000-event tail can spell 5,000 distinct
+ * `agent` strings (each already cut to MAX_AGENT_CHARS), and every one rides the wire and
+ * renders as a row. Past the cap only the top names by tokens survive and the rest fold into
+ * the one `other` bucket, so the map stays bounded and its sums still total. */
+const MAX_AGENTS = 32;
+const OTHER_AGENT = "other";
 const REVIEW_EVENTS = `'"ev":"(review_start|review_end)"'`;
 // Journal numbers are untrusted: only finite numbers count, so a string or object cannot poison a total.
 const finiteNum = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -91,6 +97,7 @@ export type RunStats = {
   tokPerAgentS: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
+  /** Top MAX_AGENTS agents by tokens plus an `other` overflow bucket (`capAgents`). */
   byAgent: Record<string, { reviews: number; tokens: number }>;
   /** Journal exceeds MAX_EVENTS. All counts cover only the newest MAX_EVENTS review events. */
   truncated: boolean;
@@ -230,7 +237,7 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
   // Emit agents in name order, not journal encounter order: concurrent reviews end in
   // varying order, so encounter order would make one run's replay differ byte-for-byte
   // (the browser sorts for display either way; the wire map is the replay surface).
-  st.byAgent = sortedByAgent(st.byAgent);
+  st.byAgent = capAgents(st.byAgent);
   st.tokPerS = fin(recent / RATE_WINDOW_S);
   // Both sums must be finite: an overflowing agentSeconds (two 1e308 elapsed values) would otherwise read as a false 0 rate.
   // When a sum overflows but the rate itself is representable (two reviews of
@@ -252,6 +259,30 @@ function sortedByAgent(byAgent: Record<string, AgentCounts>): RunStats["byAgent"
   const sorted: Record<string, AgentCounts> = Object.create(null) as Record<string, AgentCounts>;
   for (const agent of Object.keys(byAgent).sort(codepoint)) sorted[agent] = defined(byAgent[agent]);
   return sorted;
+}
+
+/** Bound one map to MAX_AGENTS named agents plus the overflow bucket. Ranking is by tokens
+ * (the fleet panel's own order) with a name tiebreak, so which names survive and the summed
+ * `other` bucket are pure functions of the counts, never of journal or scrape encounter
+ * order. A real agent named `other` keeps its own entry; overflow folds into it. */
+function capAgents(byAgent: Record<string, AgentCounts>): RunStats["byAgent"] {
+  const names = Object.keys(byAgent);
+  if (names.length <= MAX_AGENTS + 1) return sortedByAgent(byAgent);
+  const ranked = names.filter((n) => n !== OTHER_AGENT).sort((a, b) => (defined(byAgent[b]).tokens - defined(byAgent[a]).tokens) || codepoint(a, b));
+  const keep = new Set(ranked.slice(0, MAX_AGENTS));
+  const capped: Record<string, AgentCounts> = Object.create(null) as Record<string, AgentCounts>;
+  for (const name of keep) capped[name] = defined(byAgent[name]);
+  let folded: AgentCounts | undefined;
+  for (const name of names) {
+    if (keep.has(name)) continue;
+    const counts = defined(byAgent[name]);
+    folded = folded ? { reviews: folded.reviews + counts.reviews, tokens: folded.tokens + counts.tokens } : { ...counts };
+  }
+  if (folded) {
+    const prior = capped[OTHER_AGENT];
+    capped[OTHER_AGENT] = prior ? { reviews: prior.reviews + folded.reviews, tokens: prior.tokens + folded.tokens } : folded;
+  }
+  return sortedByAgent(capped);
 }
 
 /** Fleet totals over every machine; unmeasured lines stay null. */
@@ -300,6 +331,6 @@ export function aggregate(runs: RunStats[]): FleetStats {
     a.tokens = fin(a.tokens);
   }
   // Same wire-order rule as parseJournal: fleet totals must not depend on scrape/machine order.
-  f.byAgent = sortedByAgent(f.byAgent);
+  f.byAgent = capAgents(f.byAgent);
   return f;
 }

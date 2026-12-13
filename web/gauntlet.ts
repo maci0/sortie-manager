@@ -22,6 +22,7 @@ export type RunStats = {
   tokPerAgentS: number | null;
   linesAdded: number | null;
   linesRemoved: number | null;
+  /** Top 32 agents by tokens plus an `other` overflow bucket (server `MAX_AGENTS`/`capAgents`). */
   byAgent: Record<string, { reviews: number; tokens: number }>;
   /** Journal exceeds the server's per-probe cap. All counts cover only the newest review events. */
   truncated: boolean;
