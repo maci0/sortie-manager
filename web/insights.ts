@@ -189,9 +189,12 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
     button.onclick = () => filter(key);
     list.append(button);
   });
-  const value = svg("text", { x: 60, y: 64, "text-anchor": "middle", fill: "var(--text)", "font-size": 26, "font-weight": 700, "font-family": "var(--num)" });
+  // Ring figures quote the cockpit scale: --step-2 (1.75rem=28px) for the count, --step--2
+  // (0.6875rem=11px) for its unit, in viewBox px at the 120-unit plate (CSS var() sizes resolve
+  // against the rendered hundreds-px box, not the viewBox, so they would scale with ring width).
+  const value = svg("text", { x: 60, y: 64, "text-anchor": "middle", fill: "var(--text)", "font-size": 28, "font-weight": 700, "font-family": "var(--num)" });
   value.textContent = String(items.length);
-  const unit = svg("text", { x: 60, y: 80, "text-anchor": "middle", fill: "var(--dim)", "font-size": 10 });
+  const unit = svg("text", { x: 60, y: 80, "text-anchor": "middle", fill: "var(--dim)", "font-size": 11 });
   unit.textContent = "sessions";
   ring.append(value, unit);
   row.append(ring, list);

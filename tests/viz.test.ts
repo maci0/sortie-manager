@@ -491,4 +491,19 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   const insights = readFileSync("web/insights.ts", "utf8");
   expect(insights).toContain('label.style.fontSize = "var(--step--1)";');
   expect(insights).not.toContain('"0.8125rem"');
+  // SVG plate text quotes the same scale in viewBox px: the profile-mix ring count sits at
+  // --step-2 (1.75rem = 28px) and its unit at --step--2 (0.6875rem = 11px), the trend caption
+  // at --step--2, and the k0s diagram names at --step--1 (13px) over 11px details. The old
+  // 26/10px ring sizes were off-scale defaults no step names.
+  expect(insights).toContain('"font-size": 28');
+  expect(insights).toContain('"font-size": 11');
+  expect(insights).not.toContain('"font-size": 26');
+  expect(insights).not.toContain('"font-size": 10');
+  const pv = readFileSync("web/profile-views.ts", "utf8");
+  expect(pv).toContain('"font-size": 11');
+  expect(pv).toContain("size = 11");
+  expect(pv).toContain("label(x, y - 3, name, color, 13)");
+  // Terminal face is --step--1 (13px) like the potato labels; xterm takes a number.
+  expect(term).toContain("fontSize: 13");
+  expect(term).toContain("--step--1 (0.8125rem)");
 });

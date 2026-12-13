@@ -50,6 +50,9 @@ function network(): HTMLElement {
   diagram.style.minWidth = "37rem";
   diagram.style.maxHeight = "13rem";
   const blue = "var(--cyan)", signal = "var(--route)", gold = "var(--amber)";
+  // Diagram faces quote the cockpit scale in viewBox px (760 wide): name at --step--1 (13px),
+  // detail/edge captions at --step--2 (11px); CSS var() sizes resolve against the rendered
+  // width, not the viewBox, so they would not hold the plate proportions.
   function label(x: number, y: number, text: string, color: string, size = 11) {
     const node = svg("text", { x, y, fill: color, "text-anchor": "middle", "font-size": size });
     node.textContent = text;
@@ -145,6 +148,7 @@ function trend(key: Metric, values: (number | null)[]): SVGElement {
   title.textContent = description;
   chart.append(title);
   if (values.length < 6) {
+    // --step--2 (0.6875rem=11px) in the 120-unit trend plate.
     const count = svg("text", { x: 0, y: 19, fill: "var(--dim)", "font-size": 11 });
     count.textContent = `${values.length} scans`;
     chart.append(count);
