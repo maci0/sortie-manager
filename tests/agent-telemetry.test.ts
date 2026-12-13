@@ -283,6 +283,56 @@ test("OTLP bearer guesses are throttled like login (10 failures / 60 s)", async 
   }
 });
 
+test("concurrent OTLP exports attribute dropped deltas to their own request only", async () => {
+  // The dropped-span warn's delta is snapshotted around ingest; with the snapshot
+  // taken before `await body(req)`, a fast exporter's drops land in a slow peer's
+  // window and are misattributed to its rid (firing a warn for a clean export).
+  // The slow peer's body arrives on a delayed stream so the fast drop ingest
+  // provably lands while it is still reading.
+  const cfg = { otlpToken: "d".repeat(43), port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: import.meta.dir };
+  const schema = await sortieJSON(cfg, ["schema"]);
+  if (!schema.ok) throw new Error(schema.message);
+  const reservation = startServer(cfg, parseSchema(schema.data), "fixture");
+  const port = defined(reservation.port);
+  await reservation.stop(true);
+  const server = startServer({ ...cfg, port }, parseSchema(schema.data), "fixture");
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const ingest = { "content-type": "application/json", authorization: `Bearer ${cfg.otlpToken}` };
+    const { lines: seen, restore } = captureStderr();
+    try {
+      const cleanBytes = new TextEncoder().encode(JSON.stringify(exportTrace(session, "gauntlet", { ...review, spanId: "f".repeat(16) })));
+      const slowBody = new ReadableStream<Uint8Array>({
+        start(controller) {
+          setTimeout(() => { controller.enqueue(cleanBytes); controller.close(); }, 150);
+        },
+      });
+      const slow = fetch(`${base}/api/otlp/v1/traces`, {
+        method: "POST",
+        headers: { ...ingest, "x-request-id": "rid-otlp-slow-clean" },
+        body: slowBody,
+        duplex: "half",
+      } as RequestInit);
+      const fast = await fetch(`${base}/api/otlp/v1/traces`, {
+        method: "POST",
+        headers: { ...ingest, "x-request-id": "rid-otlp-fast-dropped" },
+        body: JSON.stringify(exportTrace(session, "gauntlet", { ...review, traceId: "0".repeat(32), spanId: "e".repeat(16) })),
+      });
+      expect(fast.status).toBe(200);
+      await fast.text();
+      const slowRes = await slow;
+      expect(slowRes.status).toBe(200);
+      await slowRes.text();
+    } finally { restore(); }
+    const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
+    const droppedLines = objs.filter((o) => o.msg === "OTLP spans dropped");
+    expect(droppedLines.map((o) => o.rid)).toEqual(["rid-otlp-fast-dropped"]);
+    expect(Number(droppedLines[0]?.dropped)).toBe(1);
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("OTLP spans past the resource/scope caps count dropped, like spans past the span cap", () => {
   // THREAT_MODEL T5: the walk is capped at 64 resources / 64 scopes / 1,024 spans and
   // over-cap spans count dropped. Spans are the counted unit: a skipped resource or

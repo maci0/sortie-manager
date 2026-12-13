@@ -2008,8 +2008,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           return finish(bad("OTLP requires application/json", 415));
         }
         try {
+          const payload = await body(req);
+          // Snapshot after the body read, with no await before the synchronous ingest:
+          // a concurrent exporter's ingest landing during `body()` must not inflate
+          // this request's dropped-span delta (or fire its warn for another's drops).
           const countsBefore = { accepted: agentTraces.accepted, dropped: agentTraces.dropped, deduped: agentTraces.deduped };
-          const ok = agentTraces.ingest(await body(req), now());
+          const ok = agentTraces.ingest(payload, now());
           reg.otlpIngestCounts(agentTraces);
           if (ok && agentTraces.dropped > countsBefore.dropped) {
             // Valid envelope, unusable spans (wrong scope/name, zeroed ids): the fleet
