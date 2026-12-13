@@ -162,7 +162,39 @@ test("Unreleased groups breaks under one continued heading and Nomad/CLI claims 
   expect(server).toContain("json(result, 200");
 });
 
-// Redaction scope is a consumer-visible security claim restated in SECURITY.md
+// Fifth staged break set (same promise): `GET /api/sessions` stopped
+// carrying sortie's `deploy_key`, a present non-boolean `keep` and a
+// non-string `args`/`providerOpts` item stopped launching (0.10.0 read
+// `keep === true` only and folded bad items to ""), and a direct
+// `bun scripts/sbom.ts <path>` refuses to clobber (wx) while the
+// `make sbom`/`bun run sbom` wrappers keep regenerating by removing the
+// fixed output first. Each sat in prose — the SBOM entry even claimed the
+// wrappers now exited 1 — so pin labels, before/after and code sides.
+test("staged deploy_key, launch-spec and SBOM-regen breaks are labelled Breaking", () => {
+  const md = read("CHANGELOG.md");
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)\n## \[/m.exec(md)?.[1] ?? "";
+  expect(unreleased).toContain("**Breaking: `GET /api/sessions` no longer carries `deploy_key` per item.**");
+  expect(unreleased).toContain("passed each machine's sortie `deploy_key` through untouched");
+  expect(unreleased).toContain("**Breaking: a launch spec with a present non-boolean `keep`, or a");
+  expect(unreleased).toContain("read only `keep === true`");
+  expect(unreleased).toContain("direct `bun scripts/sbom.ts <path>` over an existing file now exits 1");
+  expect(unreleased).not.toContain("a second `make sbom` over an existing `sbom.cdx.json` now exits 1");
+  expect(read("src/server.ts")).toContain("deploy_key: _drop");
+  expect(read("src/launch.ts")).toContain("must be a boolean");
+  expect(read("scripts/sbom.ts")).toContain('flag: "wx"');
+  expect(read("Makefile")).toContain("rm -f sbom.cdx.json");
+  const sbomScript = (JSON.parse(read("package.json")) as { scripts: Record<string, string> }).scripts.sbom ?? "";
+  expect(sbomScript).toContain("rm -f sbom.cdx.json");
+});
+
+// [Unreleased] is grouped by impact (Keep a Changelog): everything staged
+// must sit under one breaking group — a primary `### Breaking changes` and,
+// because the long Fixed block already sits between the two staged groups,
+// an explicitly continued second group — never two identically named
+// sections a scanning reader would take for one. Pin the corrected
+// Nomad/CLI claims too: POST never accepted a read action and the 0.10.0
+// server parsed no CLI arguments, so neither may read as a released-version
+// break that never happened.
 // and the threat model; both drifted once (naming doctor reports, launch-copy
 // results and fromSortie successes unredacted after cleanDoctorReport/
 // cleanLaunchResult/redactDeep shipped). Pin the claim to the code paths so a
