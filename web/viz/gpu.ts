@@ -108,6 +108,12 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
     fireLost();
   };
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", width: "100%", height: "100%" })) r.domElement.style.setProperty(k, v);
+  // Visual-only bitmap (WCAG 1.1.1/4.1.2): the focusable host carries the name
+  // and the live text, so hide the canvas from AT at mount, not only after
+  // publishViews sweeps — a lost/successor mount must never expose it.
+  r.domElement.setAttribute("aria-hidden", "true");
+  r.domElement.setAttribute("focusable", "false");
+  r.domElement.tabIndex = -1;
   canvasHost.prepend(r.domElement);
   const backend = r.backend as { isWebGPUBackend?: boolean; isWebGLBackend?: boolean };
   const name = backend.isWebGPUBackend === true ? "WebGPU" : backend.isWebGLBackend === true ? "WebGL2" : "GPU";

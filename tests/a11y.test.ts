@@ -530,3 +530,44 @@ test("a11y round 13: required marked in text, invalid marked on the field, progr
   expect(insights).toContain("aria-controls");
   expect(lanes).toContain("aria-controls");
 });
+
+test("a11y round 14: hair/grid 3:1, forced-colors topology ring, GPU canvas hidden at mount, terminal named, dialog first control", () => {
+  const lum = (hex: string) => {
+    const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * defined(c[0]) + 0.7152 * defined(c[1]) + 0.0722 * defined(c[2]);
+  };
+  const cr = (a: string, b: string) => {
+    const x = lum(a);
+    const y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  const vars = new Map<string, string>();
+  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) if (!vars.has(defined(m[1]))) vars.set(defined(m[1]), defined(m[2]).toLowerCase());
+  // Meaningful hairlines and chart gridlines clear the 3:1 non-text floor on
+  // every plate they sit on (WCAG 1.4.11); the old #2c3830/#2a332a read ~1.4:1.
+  for (const fg of ["--hair", "--grid"]) {
+    for (const bg of ["--night", "--panel", "--panel-raised"]) {
+      expect(cr(defined(vars.get(fg)), defined(vars.get(bg))), `${fg} on ${bg}`).toBeGreaterThanOrEqual(3);
+    }
+  }
+  expect(vars.get("--hair")).toBe("#62766a");
+  expect(vars.get("--grid")).toBe("#6b7f71");
+  expect(css).toContain("@media (prefers-contrast: more)");
+  expect(css).toContain("--hair: #8fa294; --grid: #8fa294;");
+  // Forced-colors keeps the topology host ring and the progress track edge (WCAG 2.4.7/1.4.11).
+  expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }');
+  expect(css).toContain(".js-progress-skin { border: 1px solid CanvasText; }");
+  const loginpage = readFileSync("src/loginpage.ts", "utf8");
+  expect(loginpage).toContain("border: 1px solid #62766a");
+  expect(loginpage).not.toContain("#2c3830");
+  // The GPU bitmap is visual-only from mount, not only after publishViews sweeps (WCAG 1.1.1/4.1.2).
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain('r.domElement.setAttribute("aria-hidden", "true");');
+  expect(gpu).toContain("r.domElement.tabIndex = -1;");
+  // xterm's helper textarea names its machine (WCAG 4.1.2).
+  expect(term).toContain("Terminal input for");
+  expect(term).toContain(".xterm-helper-textarea");
+  // Dialogs land initial focus on the first useful control (WCAG 2.4.3).
+  expect(dom).toContain("export function focusDialogFirstControl");
+  expect(dom).toContain("focusDialogFirstControl(dialog);");
+});

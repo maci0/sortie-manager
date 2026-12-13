@@ -147,7 +147,9 @@ test("smoothstep edges in gpu.ts are all increasing (low < high)", () => {
 test("viz COLORS and lamp colours agree with the CSS custom properties they mirror", () => {
   const css = readFileSync("web/style.css", "utf8");
   const vars = new Map<string, string>();
-  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) vars.set(defined(m[1]), defined(m[2]).toLowerCase());
+  // First definition wins: the prefers-contrast block redefines --hair/--grid
+  // to the rule token, and the base token is what COLORS mirrors.
+  for (const m of css.matchAll(/(--[\w-]+):\s*(#[0-9a-fA-F]{6})/g)) if (!vars.has(defined(m[1]))) vars.set(defined(m[1]), defined(m[2]).toLowerCase());
   const pairs: [string, string][] = [
     ["--night", COLORS.night],
     ["--panel", COLORS.panel],
@@ -426,7 +428,7 @@ test("one palette carries every view: login, dashboard series and history quote 
   const series = readFileSync("web/series.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
   // Login carries the app tokens verbatim (night plate, panel, hair rule, signal-orange route, selection).
-  for (const hex of [COLORS.night, COLORS.panel, "#2c3830", COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
+  for (const hex of [COLORS.night, COLORS.panel, "#62766a", COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
     expect(login.toLowerCase()).toContain(hex.toLowerCase());
   }
   expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);

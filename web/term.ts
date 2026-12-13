@@ -172,7 +172,7 @@ export class Dock {
     let dispose = () => {};
     const { n, pane, entry } = this.addTab(title, () => dispose());
     try {
-      return this.openTerm(n, pane, entry, path, params, (d) => {
+      return this.openTerm(title, n, pane, entry, path, params, (d) => {
         dispose = d;
       });
     } catch (e) {
@@ -184,12 +184,17 @@ export class Dock {
     }
   }
 
-  private openTerm(n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<number | null> {
+  private openTerm(title: string, n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<number | null> {
     // 13px terminal face is --step--1 (0.8125rem) in the pinned mono, like potato labels; xterm takes a number, so quote the step's px.
     const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
+    // xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
+    // its bare "Terminal input" name does not say which machine it drives, so
+    // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled
+    // tabpanel; this only disambiguates the one stop inside it.
+    pane.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea")?.setAttribute("aria-label", `Terminal input for ${title}`);
     // Shift+Tab leaves the terminal pane (xterm turns a bare Tab into a literal tab);
     // the pane ring shows focus has arrived here, from where one more Shift+Tab reaches the tab strip.
     term.attachCustomKeyEventHandler((e) => {

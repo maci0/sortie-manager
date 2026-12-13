@@ -23,7 +23,7 @@ export const LOGIN_PAGE = `<!doctype html>
    the palette without loading it: one line, no font fetch, same night plate as the app it opens onto. Flat:
    no shadow, no gradient. */
 body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0c100d; color: #e8ece7; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
-main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #171c18; border: 1px solid #2c3830; border-left: 0.25rem solid #ff8a3d; }
+main { width: min(26rem, 92vw); padding: 1.25rem 1.5rem; background: #171c18; border: 1px solid #62766a; border-left: 0.25rem solid #ff8a3d; }
 h1 { display: flex; align-items: center; gap: 0.3rem; margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.01em; }
 h1 svg { flex: none; color: #ff8a3d; margin-right: 0.25rem; }
 h1 span { color: #a8b3a6; font-weight: 400; }

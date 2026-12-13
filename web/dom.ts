@@ -47,7 +47,39 @@ export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => 
 /** Guarded showModal: captures the opener before opening, restores it on close (WCAG 2.4.3). */
 export function showDialogRestoringFocus(dialog: HTMLDialogElement, openerArg?: HTMLElement | null): void {
   if (dialog.open) return;
-  void withRestoredFocus(dialog, () => dialog.showModal(), openerArg);
+  void withRestoredFocus(dialog, () => {
+    dialog.showModal();
+    focusDialogFirstControl(dialog);
+  }, openerArg);
+}
+
+/**
+ * Lands initial focus inside a freshly opened dialog (WCAG 2.4.3): browsers
+ * focus the first focusable element (often a Close button in the header) or
+ * the dialog itself, so a keyboard/screen-reader user who just activated
+ * "Open…" hears nothing about the dialog's purpose and tabs from the wrong
+ * end. Targets the explicit `data-autofocus` control, else the first enabled
+ * non-hidden input/select/textarea, else the first enabled control that is
+ * not a header Close, else the first enabled control. Synchronous after
+ * showModal, so it wins deterministically. Returns the element focused, or
+ * null when the dialog holds no usable control.
+ */
+export function focusDialogFirstControl(dialog: HTMLDialogElement): HTMLElement | null {
+  const usable = [...dialog.querySelectorAll<HTMLElement>("input, select, textarea, button, [tabindex]")].filter((e) => {
+    if (e.tabIndex < 0 || e.closest("[hidden]")) return false;
+    const c = e as HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+    if ("disabled" in c && c.disabled) return false;
+    if (e instanceof HTMLInputElement && e.type === "hidden") return false;
+    return true;
+  });
+  const target =
+    usable.find((e) => e.hasAttribute("data-autofocus")) ??
+    usable.find((e) => e.matches("input, select, textarea")) ??
+    usable.find((e) => e.tagName !== "BUTTON" || !/^(close|×)$/i.test((e.textContent ?? "").trim())) ??
+    usable[0] ??
+    null;
+  target?.focus({ preventScroll: true });
+  return target;
 }
 
 export function svg(tag: string, attrs: Record<string, string | number>): SVGElement {

@@ -3,9 +3,12 @@
   --panel: #171c18;
   --panel-raised: #232a24;
   --selection: #333d33;
-  --grid: #2a332a;
+  --grid: #6b7f71;
   --rule: #8fa294;
-  --hair: #2c3830;
+  /* Meaningful hairlines (row/separator/card borders) meet the 3:1 non-text floor
+     on every plate they sit on (WCAG 1.4.11): #62766a is 3.55:1 on --panel,
+     3.94:1 on --night, 3.02:1 on --panel-raised. */
+  --hair: #62766a;
   --text: #e8ece7;
   --dim: #a8b3a6;
   --cyan: #80cdff;
@@ -106,6 +109,16 @@ button[aria-disabled="true"] { cursor: not-allowed; }
   .fleet-list .row:has([aria-current="true"]) { outline: 2px solid Highlight; outline-offset: -2px; }
   .pane:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
   .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }
+  /* The topology host is the keyboard stop for the machine map; its canvas is
+     forced to opaque Canvas, so the ring must ride the host, not the bitmap,
+     and the chart gridlines need a system edge to keep the 3:1 floor. */
+  .topology[tabindex="0"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+  .js-progress-skin { border: 1px solid CanvasText; }
+}
+/* Higher-contrast preference: meaningful hairlines and chart gridlines step up
+   to the text-secondary token so borders stay findable (WCAG 1.4.11/1.4.3). */
+@media (prefers-contrast: more) {
+  :root { --hair: #8fa294; --grid: #8fa294; }
 }
 
 input, select, textarea {
