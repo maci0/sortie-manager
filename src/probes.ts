@@ -72,7 +72,10 @@ const TAILSCALE_STATUS = [
   // POSIX awk word scan, not `grep -o`: `-o` is a GNU/BSD extension absent
   // from stripped BusyBox grep builds (common on musl remotes), where the
   // pick would silently go empty and the beside-daemon client never run.
-  `daemon=$(printf '%s' "$tsd" | awk '{for(i=1;i<=NF;i++) if($i ~ /tailscaled/) {print $i; exit}}'); ts=tailscale; case "$daemon" in /*) cand="$(dirname "$daemon")/tailscale"; me=$(id -u); if [ -x "$cand" ]; then cown=$(stat -L -c %u "$cand" 2>/dev/null || stat -L -f %u "$cand" 2>/dev/null); if [ "$cown" = "$me" ] || [ "$cown" = "0" ]; then ts="$cand"; fi; fi;; esac;`,
+  // `LC_ALL=C` on the daemon-pick awk (the socket grep pin below): field
+  // splitting and the `/tailscaled/` word test must not ride the login
+  // locale's collation/character rules on a UTF-8 remote.
+  `daemon=$(printf '%s' "$tsd" | LC_ALL=C awk '{for(i=1;i<=NF;i++) if($i ~ /tailscaled/) {print $i; exit}}'); ts=tailscale; case "$daemon" in /*) cand="$(dirname "$daemon")/tailscale"; me=$(id -u); if [ -x "$cand" ]; then cown=$(stat -L -c %u "$cand" 2>/dev/null || stat -L -f %u "$cand" 2>/dev/null); if [ "$cown" = "$me" ] || [ "$cown" = "0" ]; then ts="$cand"; fi; fi;; esac;`,
   // `LC_ALL=C` on the socket-shape grep (the Paseo build grep's pin, paseo.ts): under a
   // UTF-8 collation `[A-Za-z]` is a collation range, not the ASCII letters, so a remote
   // login locale could admit a byte outside the named set (or refuse a name inside it).
@@ -108,7 +111,9 @@ export function probeScript(profile: string, id: string): string | null {
         // Match command names. Searching args also matched paths containing "gauntlet".
         // No `ps -C` (procps-only; BSD/BusyBox ps have no -C and would print usage
         // or nothing): list all, keep rows whose command word is exactly the agent.
-        `echo @@processes; ${PSLIST}pslist | awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
+        // `LC_ALL=C` on the process-match awk (the pslist/socket pins): the
+        // field-3 basename test must not ride a UTF-8 login locale's rules.
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
         // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headGraphemes in parseProbe).
       ].join(" ");
       break;

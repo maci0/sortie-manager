@@ -112,6 +112,11 @@ test("pslist awk legs pin LC_ALL=C (collation range + substr byte/char)", () => 
     const script = defined(probeScript(profile, "20261211-122115"));
     expect(script.match(/LC_ALL=C awk '\$1 ~ /g), profile).toHaveLength(3);
   }
+  // The gauntlet process-match awk and the Tailscale daemon-pick awk ride the
+  // same pin: field splitting and basename/word tests must not depend on the
+  // remote login locale (the tailscale section already pins its socket grep).
+  expect(defined(probeScript("gauntlet", "20261211-122115"))).toContain("LC_ALL=C awk '{n=split($3,a,\"/\");");
+  expect(defined(probeScript("k0s", "20261211-122115"))).toContain("| LC_ALL=C awk '{for(i=1;i<=NF;i++) if($i ~ /tailscaled/) {print $i; exit}}')");
 });
 
 test("kubelet/nomad cards fetch through wget where curl is absent (musl/BusyBox machines)", async () => {

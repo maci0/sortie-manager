@@ -188,7 +188,11 @@ export function expandSeparator(rawCmdline: string[] | null, visible: string[]):
 /** Kernel argv of this process where the platform exposes it, else null. */
 export function rawArgv(): string[] | null {
   try {
-    const parts = readFileSync(["/proc", "self", "cmdline"].join("/"), "utf8").split("\u0000").filter((part) => part !== "");
+    // Platform path join, not a hand-joined "/": on a host whose separator
+    // differs the literal would name nothing and the separator recovery
+    // above would silently never fire (macOS has no /proc at all, which the
+    // catch already covers as null).
+    const parts = readFileSync(join("/proc", "self", "cmdline"), "utf8").split("\u0000").filter((part) => part !== "");
     return parts.length > 0 ? parts : null;
   } catch {
     return null;

@@ -184,6 +184,14 @@ test("journalScript reverses the run pick with sort -r, not ls -r (BusyBox ls re
   expect(script).toContain("LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n 1");
 });
 
+test("journalScript pins LC_ALL=C on the env-file awk (UTF-8 collation widens [A-Z])", () => {
+  // The `moved` key test rides the pslist pin (probes.ts): under a UTF-8 login
+  // locale `[A-Z]` is a collation range, so a lookalike key past Z could match
+  // (false "moved" error) or a true name miss, by remote locale alone.
+  const script = journalScript("20261211-122115");
+  expect(script).toContain("LC_ALL=C awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}'");
+});
+
 test("journalScript caps the run_start pick with head, not grep -m (BusyBox grep rejects -m)", () => {
   // BusyBox grep on musl/Alpine remotes rejects `-m` on common builds: the whole
   // journal leg would fail (no run_start, no reviews) instead of degrading. The

@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { Collector, stallMsFor } from "../src/collector.ts";
 import { Registry } from "../src/registry.ts";
-import { componentsScript } from "../src/components.ts";
+import { COMPONENTS_TIMEOUT_S, componentsScript } from "../src/components.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
@@ -15,8 +15,15 @@ import { fakeTimers } from "./fixtures/fake-timers.ts";
 test("componentsScript runs gauntlet first, preserves its exit code, and --check reaches both", () => {
   const id = "20261211-122115";
   const bin = `~/.sortie/${id}/bin`;
-  expect(componentsScript(id, false)).toBe(`${bin}/gauntlet update; g=$?; ${bin}/microagent update && exit $g`);
-  expect(componentsScript(id, true)).toBe(`${bin}/gauntlet update --check; g=$?; ${bin}/microagent update --check && exit $g`);
+  // Each binary runs under the remote `timeout` where one exists (capability
+  // probe, plain `timeout N` as in stats.ts): the terminal caller has no
+  // bound, so a wedged download must not pin the dedup claim forever. The
+  // bound exceeds the HTTP whole-run bound (COMPONENTS_TIMEOUT_MS in
+  // server.ts), so a healthy slow download is never cut by this leg.
+  const run = (name: string, c: string) => `if command -v timeout >/dev/null 2>&1; then timeout ${COMPONENTS_TIMEOUT_S} ${bin}/${name} update${c}; else ${bin}/${name} update${c}; fi`;
+  expect(COMPONENTS_TIMEOUT_S).toBeGreaterThan(600);
+  expect(componentsScript(id, false)).toBe(`${run("gauntlet", "")}; g=$?; ${run("microagent", "")} && exit $g`);
+  expect(componentsScript(id, true)).toBe(`${run("gauntlet", " --check")}; g=$?; ${run("microagent", " --check")} && exit $g`);
   // The id is spliced into a remote shell command: anything but sortie's id shape
   // (8 or legacy 4 digits, hyphen, 6 digits) must be refused here, not trusted to callers.
   for (const bad of ["x; reboot", "20261211-122115; reboot", "../20261211-122115", "20261211_122115", "20261211-122115\nreboot", "$(reboot)", "", "2026121-122115"]) {

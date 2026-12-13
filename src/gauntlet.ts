@@ -50,7 +50,11 @@ export function journalScript(id: string): string {
   requireSessionId(id);
   return [
     "echo @@now; date -u +%s;",
-    `echo @@moved; awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}' ~/.sortie/${id}/env 2>/dev/null;`,
+    // `LC_ALL=C` on the awk leg (the pslist pin in probes.ts): under a UTF-8
+    // login locale `[A-Z]` is a collation range, so an env line naming a
+    // GAUNTLET_HOME lookalike past Z could match (or a true name could miss)
+    // depending on the remote locale instead of the ASCII key shape.
+    `echo @@moved; LC_ALL=C awk -F= '/^(GAUNTLET_HOME|XDG_STATE_HOME)=./{print $1}' ~/.sortie/${id}/env 2>/dev/null;`,
     // Latest run by name, not mtime (`ls -t`): DAY is YYYY-MM-DD and RUN.jsonl names sort by start instant (20261211T120000Z-...), so reverse name order is chronological and immune to a remote clock step (fall-back repeat, NTP) or a touched/copied file reordering mtimes to pick a stale run. LC_ALL=C pins byte order, so a remote locale collation cannot reorder the name separators. Reverse with `sort -r`, not `ls -r`: BusyBox `ls` on common musl/Alpine builds has no `-r`, which would empty the pick (and the whole journal leg) instead of degrading; `sort -r` is POSIX and present in BSD/GNU/BusyBox alike. `ls` still guards the unexpanded-glob case (no match: error suppressed, no stdout to sort), so a literal pattern never reaches `sort` as a fake filename.
     "echo @@journal; f=$(LC_ALL=C ls ~/.local/state/gauntlet/runs/*/*.jsonl 2>/dev/null | LC_ALL=C sort -r | head -n 1);",
     // One extra event detects truncation without scanning the entire journal again.
