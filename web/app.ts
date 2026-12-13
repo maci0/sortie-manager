@@ -1836,7 +1836,11 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     case "clone": {
       await openLaunch();
       const form = $<HTMLFormElement>("launch-form");
-      const custom = customs.find((c) => c.path === i.profile) ?? (meta?.profiles.some((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ? undefined : customs.find((c) => c.name.normalize("NFC") === i.profile.normalize("NFC")));
+      // Path identity folds NFC like every other profile identity here: a macOS profiles dir
+      // lists NFD (`listProfiles` readdir) while sortie may report the NFC spelling, and a
+      // byte compare would miss the custom and fall through to the name lookup (also missed),
+      // cloning with no profile instead of the custom one.
+      const custom = customs.find((c) => c.path.normalize("NFC") === i.profile.normalize("NFC")) ?? (meta?.profiles.some((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ? undefined : customs.find((c) => c.name.normalize("NFC") === i.profile.normalize("NFC")));
       const profile = custom ? `custom:${custom.name}` : (meta?.profiles.find((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ?? i.profile);
       for (const [k, v] of Object.entries({ dir: i.dir ?? "", backend: i.backend, host: i.host ?? "", profile })) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement).value = v;
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
@@ -1952,11 +1956,10 @@ function fillSelect(sel: HTMLSelectElement, values: [string, string][], chosen?:
   sel.replaceChildren(...values.map(([v, label]) => el("option", { value: v, selected: v === chosen, lang: "und", dir: "auto" }, label)));
 }
 
-/** The schema value to pre-select: the saved choice when sortie still offers it, else the preferred one, else the first offered. A remembered choice from an older sortie (a removed backend) must not leave the spec naming a value the select does not hold. */
+/** The schema value to pre-select: the saved choice when sortie still offers it, else the preferred one, else the first offered. A remembered choice from an older sortie (a removed backend) must not leave the spec naming a value the select does not hold. Saved/preferred match NFC-folded (stored choices and presets are hand/imported text, possibly NFD, while option values come from `sortie ls` NFC) and the offered spelling is returned, so the select actually holds it. */
 function pickOption(values: readonly string[], saved: string | undefined, preferred?: string): string {
-  if (saved !== undefined && values.includes(saved)) return saved;
-  if (preferred !== undefined && values.includes(preferred)) return preferred;
-  return values[0] ?? "";
+  const folded = (want: string | undefined): string | undefined => (want === undefined ? undefined : values.find((v) => v.normalize("NFC") === want.normalize("NFC")));
+  return folded(saved) ?? folded(preferred) ?? values[0] ?? "";
 }
 
 function launchProfiles(): [string, string][] {
@@ -2056,7 +2059,10 @@ function launchSpec(f: HTMLFormElement): Record<string, unknown> {
   const s = (k: string) => String(d.get(k) ?? "").trim();
   const backend = s("backend");
   const profile = s("profile");
-  const custom = profile.startsWith("custom:") ? customs.find((c) => `custom:${c.name}` === profile) : undefined;
+  // NFC-folded like the clone lookup above: the select value is built from the current
+  // `customs` names, but a value carried in from a preset/clone spelling (NFD) must still
+  // resolve to its profileFile instead of launching with neither profile nor file.
+  const custom = profile.startsWith("custom:") ? customs.find((c) => `custom:${c.name}`.normalize("NFC") === profile.normalize("NFC")) : undefined;
   return {
     dir: s("dir"),
     backend,
@@ -2230,7 +2236,14 @@ function applyPreset(name: string) {
   const p = parsePresets(storeGet(PRESETS_KEY)).find((x) => presetName(x.name) === presetName(name));
   if (!name || !p) { setStatus("launch-status", ""); return; }
   const form = $<HTMLFormElement>("launch-form");
-  for (const k of PRESET_TEXT_FIELDS) (form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value = p.form[k];
+  // Selects (backend/profile) take the offered spelling when the preset's value matches
+  // NFC-folded: a hand-edited or imported preset spelling the profile NFD would otherwise
+  // set the select to "" and silently launch whichever profile the empty value names.
+  for (const k of PRESET_TEXT_FIELDS) {
+    const elx = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+    const offered = elx instanceof HTMLSelectElement ? [...elx.options].map((o) => o.value).find((v) => v.normalize("NFC") === p.form[k].normalize("NFC")) : undefined;
+    elx.value = offered ?? p.form[k];
+  }
   (form.elements.namedItem("keep") as HTMLInputElement).checked = p.form.keep;
   $<HTMLInputElement>("launch-count").value = String(p.form.count ?? 1);
   $<HTMLInputElement>("launch-attach").checked = p.form.attach ?? true;
@@ -2239,7 +2252,7 @@ function applyPreset(name: string) {
   syncLaunchCount();
   syncLaunchFields();
   // a select keeps no value it has no option for: a removed backend or custom profile
-  const gone = (["backend", "profile"] as const).filter((k) => $<HTMLSelectElement>(`launch-${k}`).value !== p.form[k]);
+  const gone = (["backend", "profile"] as const).filter((k) => $<HTMLSelectElement>(`launch-${k}`).value.normalize("NFC") !== p.form[k].normalize("NFC"));
   setStatus("launch-status", gone.length ? `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
 }
 

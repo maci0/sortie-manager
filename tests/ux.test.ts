@@ -630,3 +630,23 @@ test("wall hide-before-reshow, thumbnail failure wording, and history/artifacts/
   expect(paseoWeb).toContain('starting ? "Starting…" : "Start Paseo forward"');
   expect(paseoWeb).toContain('stopping ? "Stopping…" : "Stop Paseo forward"');
 });
+
+test("profile and stored-choice identities fold to NFC at every select/path compare", () => {
+  // NFD "cafe\u0301" vs NFC "café": a macOS profiles dir lists NFD while sortie may
+  // report NFC, and a stored choice/preset can carry either spelling.
+  const cloneArm = app.slice(app.indexOf('case "clone"'), app.indexOf('case "check"'));
+  expect(cloneArm).toContain('c.path.normalize("NFC") === i.profile.normalize("NFC")');
+  expect(cloneArm).not.toContain("c.path === i.profile");
+  const pick = app.slice(app.indexOf("function pickOption"), app.indexOf("function launchProfiles"));
+  expect(pick).toContain('v.normalize("NFC") === want.normalize("NFC")');
+  expect(pick).not.toContain("values.includes(saved)");
+  const apply = app.slice(app.indexOf("function applyPreset"), app.indexOf("function savePresetAs"));
+  expect(apply).toContain('v.normalize("NFC") === p.form[k].normalize("NFC")');
+  expect(apply).toContain("instanceof HTMLSelectElement");
+  expect(apply).toContain('.value.normalize("NFC") !== p.form[k].normalize("NFC")');
+  expect(apply).not.toContain("value !== p.form[k]");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template strings verbatim
+  expect(app).toContain('`custom:${c.name}`.normalize("NFC") === profile.normalize("NFC")');
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
+  expect(app).not.toContain("`custom:${c.name}` === profile");
+});
