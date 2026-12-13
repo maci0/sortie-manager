@@ -142,6 +142,10 @@ export function mountNomad(
         status.textContent = action === "run" ? `Submitting ${job} to Nomad…` : `Stopping ${job} in Nomad…`;
         if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { notice = action === "run" ? `Submit cancelled — nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled — the job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
         const payload = JSON.stringify({ job, action });
+        // Held across any failure (cleared only below, on success): a lost
+        // response retries under this key and replays server-side instead of
+        // registering twice; a null outcome is forgotten server-side, so the
+        // retry re-runs there.
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}:${action}`, payload) }, body: payload });
         notice = action === "run" ? `Submitted ${job} to Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.` : `Stopped ${job} in Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.`;
         status.textContent = notice;

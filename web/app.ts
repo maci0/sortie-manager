@@ -2192,6 +2192,8 @@ const releaseSubmits = new Map<string, { key: string; payload: string }>();
 const updateSubmits = new Map<string, { key: string; payload: string }>();
 const pullSubmits = new Map<string, { key: string; payload: string }>();
 const pruneSubmits = new Map<string, { key: string; payload: string }>();
+// Profile scopes are `profile-put:<name>` / `profile-delete:<name>`.
+const profileSubmits = new Map<string, { key: string; payload: string }>();
 
 /** Production submit-key mint (see `submitKey`). */
 const mintSubmitKey: () => string = () => crypto.randomUUID();
@@ -2620,17 +2622,24 @@ async function saveProfile(remove: boolean) {
         return;
       }
       if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); saveBtn.disabled = false; delBtn.disabled = !name; setStatus("profile-status", `Delete cancelled — the profile ${name} is kept. Press Delete profile to delete it.`); return; }
-      await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
+      const delPayload = "{}";
+      await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, `profile-delete:${name}`, delPayload) }, body: delPayload });
+      clearSubmitKey(profileSubmits, `profile-delete:${name}`);
       setStatus("profile-status", `Deleted ${name}`, "good");
       profileLoaded = null;
     } else {
-      const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", body: JSON.stringify({ script }) });
+      const putPayload = JSON.stringify({ script });
+      const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", headers: { "idempotency-key": submitKey(profileSubmits, `profile-put:${name}`, putPayload) }, body: putPayload });
+      clearSubmitKey(profileSubmits, `profile-put:${name}`);
       setStatus("profile-status", `Saved ${p.path}`, "good");
       profileLoaded = { name: p.name, script: p.script };
       nameEl.removeAttribute("aria-invalid");
       nameEl.setAttribute("aria-describedby", "profile-name-hint");
     }
   } catch (e) {
+    // A lost response keeps its key, so the retry replays instead of re-trashing
+    // (save) or re-deleting (delete) past the restore point.
+    releaseSubmitKey(profileSubmits, remove ? `profile-delete:${name}` : `profile-put:${name}`, e);
     setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile — ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
     // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
     if (!remove) {

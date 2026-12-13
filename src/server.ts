@@ -359,6 +359,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Keyed retries replay (release); unkeyed duplicates coalesce while in flight (release, pull, prune, kill).
   const fleetActions = new DedupLedger<SortieResult>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   const killActions = new DedupLedger<{ ok: true } | { ok: false; message: string }>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
+  // Profile writes: a keyed PUT/DELETE retry replays its settled outcome (a lost
+  // response must not re-trash the prior script or resurrect a deleted profile by
+  // replaying an earlier PUT); unkeyed duplicates coalesce only in flight.
+  const profileActions = new DedupLedger<string>(FLEET_ACTION_DEDUP_TTL_MS, FLEET_ACTION_DEDUP_MAX, now);
   const nomadActions = new DedupLedger<Awaited<ReturnType<typeof nomad>>>(NOMAD_DEDUP_TTL_MS, NOMAD_DEDUP_MAX, now);
   // Managed `sortie nomad start` is one convergent ensure shared by every run/stop
   // submit: concurrent submits for different jobs coalesce onto a single start
@@ -1508,10 +1512,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     if (p[0] === "profiles") {
       if (m === "GET" && p.length === 1) return json({ builtin: schema.profiles, custom: await listProfiles(cfg.profilesDir, ts) }, 200, req);
       const name = p[1] ?? "";
-      if (m === "PUT" && p.length === 2) return json(await saveProfile(cfg.profilesDir, name, ((await body(req)) as { script?: unknown }).script, cfg.tmpName, ts));
+      if (m === "PUT" && p.length === 2) {
+        const script = ((await body(req)) as { script?: unknown }).script;
+        const key = idempotencyKey(req.headers);
+        const hash = createHash("sha256").update(JSON.stringify({ op: "profile-put", name, script: typeof script === "string" ? script : null })).digest("hex");
+        const done = await profileActions.guarded(key, `profile-put:${name}:${hash}`, hash, async () => JSON.stringify(await saveProfile(cfg.profilesDir, name, script, cfg.tmpName, ts)));
+        if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different profile save" : "profile save already in progress", 409);
+        return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
+      }
       if (m === "DELETE" && p.length === 2) {
-        await deleteProfile(cfg.profilesDir, name, ts);
-        return json({ deleted: name });
+        const key = idempotencyKey(req.headers);
+        const hash = createHash("sha256").update(JSON.stringify({ op: "profile-delete", name })).digest("hex");
+        const done = await profileActions.guarded(key, `profile-delete:${name}:${hash}`, hash, async () => { await deleteProfile(cfg.profilesDir, name, ts); return JSON.stringify({ deleted: name }); });
+        if (done.kind === "mismatch") return bad(key ? "idempotency-key was already used with a different profile delete" : "profile delete already in progress", 409);
+        return new Response(done.value, { headers: { "content-type": "application/json", "cache-control": "no-store", ...secHeaders } });
       }
     }
     return bad("no such endpoint", 404);

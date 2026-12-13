@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, readdirSync } from "node:fs";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "../src/idempotency.ts";
 import { bindProcessContext, clearProcessContext } from "../src/requestctx.ts";
 
@@ -932,6 +933,15 @@ test("web launch and release submits hold one key per logical submit instead of 
   // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the dialog's template-literal scope text verbatim
   expect(nomad).toContain("nomad:${job}:${action}");
   expect(app).toContain("mountNomad(jobs, api, ask, fillSelect, errMessage");
+  // A lost Nomad response holds its key: the only clear is after a successful
+  // submit above, never in the catch, so the retry replays server-side.
+  const submit = nomad.indexOf('"idempotency-key": submitKey(');
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the dialog scope text verbatim
+  const cleared = nomad.indexOf("clearSubmitKey(`nomad:${job}:${action}`)");
+  const caught = nomad.indexOf("catch (e) {", submit);
+  expect(submit).toBeGreaterThan(-1);
+  expect(cleared).toBeGreaterThan(submit);
+  expect(nomad.indexOf("clearSubmitKey(", caught)).toBe(-1);
 });
 
 test("a lost response keeps the submit key at every keyed submit, so the retry replays instead of executing twice", () => {
@@ -950,4 +960,36 @@ test("a lost response keeps the submit key at every keyed submit, so the retry r
   expect(app).toContain("releaseSubmitKey(launchSubmit,");
   // The inline predicate is gone: queueLaunch goes through the shared helper.
   expect(app).not.toContain('if (!(e instanceof ApiError) || !["network", "protocol"].includes(e.kind)) clearSubmitKey(launchSubmit, "launch")');
+  // Profile save/delete hold one key per logical write, released on failure.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the scope text verbatim
+  expect(app).toContain("submitKey(profileSubmits, `profile-put:${name}`");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the scope text verbatim
+  expect(app).toContain("submitKey(profileSubmits, `profile-delete:${name}`");
+  expect(app).toContain("releaseSubmitKey(profileSubmits,");
+});
+
+test("a keyed profile PUT replayed after DELETE does not resurrect it, and a keyed DELETE replays without re-trashing", async () => {
+  const dir = mkdtempSync(join(import.meta.dir, "..", ".scratch", "manager-profile-idem-"));
+  const cfg = { port: 0, sortie: join(import.meta.dir, "fixtures", "fake-sortie"), intervalS: 2, profilesDir: dir };
+  const schema = await sortieJSON(cfg, ["schema"]);
+  if (!schema.ok) throw new Error(schema.message);
+  const server = startServer(cfg, parseSchema(schema.data), "fixture");
+  try {
+    const base = `http://127.0.0.1:${server.port}/api/profiles/demo`;
+    const cookie = { cookie: "sortie_manager=fixture", origin: `http://127.0.0.1:${server.port}` };
+    const script = "#!/bin/sh\necho hi\n";
+    const put = (key: string) => fetch(base, { method: "PUT", headers: { ...cookie, "content-type": "application/json", "idempotency-key": key }, body: JSON.stringify({ script }) });
+    const del = (key: string) => fetch(base, { method: "DELETE", headers: { ...cookie, "idempotency-key": key }, body: "{}" });
+    expect((await put("put-key-1")).status).toBe(200);
+    expect((await del("del-key-1")).status).toBe(200);
+    // Replay of the landed PUT: same key, same payload — replayed, still deleted.
+    expect((await put("put-key-1")).status).toBe(200);
+    expect(existsSync(join(dir, "demo.sh"))).toBe(false);
+    // Replay of the landed DELETE: no second trash copy.
+    expect((await del("del-key-1")).status).toBe(200);
+    expect(readdirSync(join(dir, ".trash"))).toHaveLength(1);
+    // A fresh key is a deliberate new write: it runs again.
+    expect((await put("put-key-2")).status).toBe(200);
+    expect(existsSync(join(dir, "demo.sh"))).toBe(true);
+  } finally { server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
 });
