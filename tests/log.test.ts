@@ -674,9 +674,8 @@ test("logLine and errFields redact credential-shaped remote text in fields", () 
 test("a null-ts log row (unnameable instant) still reaches the ring instead of being dropped whole", () => {
   const ring = new LogSearch();
   ring.append({ ts: null, level: "warn", msg: "odd-clock failure" });
-  const q = logQuery(new URLSearchParams("q=odd-clock"));
-  expect(q).not.toBeNull();
-  if (q) expect(ring.search(q)).toMatchObject([{ ts: null, msg: "odd-clock failure" }]);
+  const q = defined(logQuery(new URLSearchParams("q=odd-clock")));
+  expect(ring.search(q)).toMatchObject([{ ts: null, msg: "odd-clock failure" }]);
 });
 
 test("background work with no request context counts and rings through the process default; an ALS store suppresses it", () => {
@@ -703,11 +702,10 @@ test("background work with no request context counts and rings through the proce
   const lines: string[] = [];
   reg.renderInto(lines);
   expect(lines.join("\n")).toContain('sortie_manager_unhandled_total{kind="unhandledRejection"} 1');
-  const bg = logQuery(new URLSearchParams("q=telemetry"));
-  expect(bg).not.toBeNull();
-  if (bg) expect(ring.search(bg)).toMatchObject([{ msg: "telemetry stream ended", id: "m1" }]);
-  const reqOnly = logQuery(new URLSearchParams("q=request-only"));
-  if (reqOnly) expect(ring.search(reqOnly)).toEqual([]);
+  const bg = defined(logQuery(new URLSearchParams("q=telemetry")));
+  expect(ring.search(bg)).toMatchObject([{ msg: "telemetry stream ended", id: "m1" }]);
+  const reqOnly = defined(logQuery(new URLSearchParams("q=request-only")));
+  expect(ring.search(reqOnly)).toEqual([]);
   expect(seen.length).toBeGreaterThanOrEqual(2);
 });
 

@@ -132,13 +132,28 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version') }}
+      # Name the Bun install-cache outcome in the gate-step vocabulary:
+      # the restore action's own hit/miss line scrolls away and shows no
+      # key, so a cache that silently never hits looked like a cache at
+      # work. The line records exact hit, partial restore or cold miss
+      # with its primary key; the Install step's gate-step time beside it
+      # shows what the miss cost.
+      - name: Report Bun install cache outcome
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          _hit="${{ steps.bun-cache-restore.outputs.cache-hit }}"
+          _matched="${{ steps.bun-cache-restore.outputs.cache-matched-key }}"
+          if [ "$_hit" = "true" ]; then _outcome="exact hit";
+          elif [ -n "$_matched" ]; then _outcome="restored $_matched";
+          else _outcome="cold miss"; fi
+          echo "gate-step: bun install cache $_outcome key=${{ steps.bun-cache-restore.outputs.cache-primary-key }}"
       # Use make so CI enforces the same check-bun/check-deps prerequisites as
       # local `make verify` on a clean clone. Job timeout (15) bounds the whole
       # leg; per-step timeouts name which step wedged instead of the job alone.
       # Each timed step is named (step history keys on name) and prints its own
       # wall time (`gate-step: <step> <seconds>s`) so a grown step shows in the
-      # log itself; `date +%s` only, no new tool. CI's cache steps already
-      # print hit/miss; no cache verdict is added here.
+      # log itself; `date +%s` only, no new tool.
       - name: Install dependencies
         timeout-minutes: 5
         run: |

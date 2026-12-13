@@ -1389,6 +1389,15 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-hit != 'true'");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-primary-key");
   expect(ci).not.toContain("uses: actions/cache@");
+  // The cache outcome is named in the gate-step vocabulary, key included:
+  // the restore action's own line shows no key or wall time, so a cache
+  // that never hits reads as cache work beside the Install timing line.
+  // Dropping the report step (or its exact/partial/cold distinction) fails.
+  expect(ci).toContain("- name: Report Bun install cache outcome");
+  expect(ci).toContain("gate-step: bun install cache");
+  expect(ci).toContain("exact hit");
+  expect(ci).toContain("cold miss");
+  expect(ci).toContain("cache-matched-key");
   // The gate itself must still be what CI runs: same commands as `make verify`,
   // through make so check-bun/check-deps cannot be skipped by drift.
   expect(ci).toContain("make install");
@@ -1532,6 +1541,21 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     const text = readFileSync(join(root, "tests", name), "utf8");
     expect(text, `${name} draws ITERS through fuzzIters`).toContain("fuzzIters(");
     expect(text, `${name} never draws ITERS through fuzzEnv`).not.toContain('fuzzEnv("FUZZ_ITERS"');
+  }
+  // No non-fuzz test may guard its only assertion behind a nullable
+  // logQuery check: a null query then passes having checked nothing (the
+  // fuzz files' conditional asserts are oracles over arbitrary inputs,
+  // where a null parse is a legitimate outcome; a named query in a unit
+  // test is not). `defined(logQuery(…))` fails loudly instead. Sweep every
+  // test file so a new guard fails here, not in a green run that asserted
+  // nothing. Patterns are built by concatenation so this file's own pin
+  // text does not match itself.
+  for (const guard of ["q", "bg", "req" + "Only"]) {
+    const needle = `if (${guard}) expect(`;
+    for (const name of readdirSync(join(root, "tests")).filter((n) => n.endsWith(".test.ts"))) {
+      const text = readFileSync(join(root, "tests", name), "utf8");
+      expect(text, `${name} never guards an expect behind a nullable logQuery (${guard})`).not.toContain(needle);
+    }
   }
 });
 
