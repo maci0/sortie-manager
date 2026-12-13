@@ -43,7 +43,7 @@ export const COLORS = {
   night: "#0c100d",
   panel: "#171c18",
   selection: "#333d33",
-  grid: "#6b7f71",
+  grid: "#8a9c8f",
   rule: "#8fa294",
   text: "#e8ece7",
   dim: "#a8b3a6",

@@ -135,7 +135,7 @@ test("confirm dialog defaults to Cancel for destructive actions", () => {
 test("doctor and profile errors re-announce and mark the field invalid", () => {
   expect(doctor).toContain('announce.textContent = "";');
   expect(app).toContain('nameEl.setAttribute("aria-invalid", "true")');
-  expect(app).toContain('nameEl.setAttribute("aria-describedby", "profile-status")');
+  expect(app).toContain('describeByStatus(nameEl, "profile-status")');
   // Launch errors tie the status text to the field without clobbering an existing hint (WCAG 3.3.1).
   expect(app).toContain('"aria-describedby"), "launch-status"');
   expect(app).toContain('"launch-status"');
@@ -548,12 +548,12 @@ test("a11y round 14: hair/grid 3:1, forced-colors topology ring, GPU canvas hidd
   // Meaningful hairlines and chart gridlines clear the 3:1 non-text floor on
   // every plate they sit on (WCAG 1.4.11); the old #2c3830/#2a332a read ~1.4:1.
   for (const fg of ["--hair", "--grid"]) {
-    for (const bg of ["--night", "--panel", "--panel-raised"]) {
+    for (const bg of ["--night", "--panel", "--panel-raised", "--selection"]) {
       expect(cr(defined(vars.get(fg)), defined(vars.get(bg))), `${fg} on ${bg}`).toBeGreaterThanOrEqual(3);
     }
   }
-  expect(vars.get("--hair")).toBe("#62766a");
-  expect(vars.get("--grid")).toBe("#6b7f71");
+  expect(vars.get("--hair")).toBe("#7d9084");
+  expect(vars.get("--grid")).toBe("#8a9c8f");
   expect(css).toContain("@media (prefers-contrast: more)");
   expect(css).toContain("--hair: #8fa294; --grid: #8fa294;");
   // Forced-colors keeps the topology host ring and the progress track edge (WCAG 2.4.7/1.4.11).
@@ -591,4 +591,21 @@ test("a11y round 15: topology position, select-all count, search clear, lanes fo
   // The lanes tiles already carry aria-pressed; the forced-colors ring must
   // ride it too, not only the route border paint (WCAG 1.4.11).
   expect(lanes).toContain("aria-pressed");
+});
+
+test("a11y round 16: scroll regions focusable, actions skip link, hint kept on error, 24px clear", () => {
+  // Unfocusable scroll regions strand keyboard users (WCAG 2.1.1); the actions
+  // skip link lands on a focusable section (2.4.1); overwriting aria-describedby
+  // would drop the static field hint when an error is described (1.3.1).
+  expect(html).toContain('href="#machine">Skip to machine actions');
+  expect(html).toContain('id="machine" tabindex="-1"');
+  expect(html).toContain('id="fleet" class="fleet-list" tabindex="0" role="region"');
+  expect(html).toContain('id="agent-tokens" tabindex="0" role="region"');
+  expect(html).toContain('class="hint" id="profile-name-hint"');
+  expect(css).toContain(".fleet-list:focus-visible");
+  expect(css).toContain("width: 1.5rem; height: 1.5rem; margin-left: 0.25rem;");
+  expect(app).toContain("describeByStatus");
+  expect(app).toContain('describeByStatus(nameEl, "profile-status")');
+  expect(app).toContain('className: "commits", tabIndex: 0, role: "region"');
+  expect(app).not.toContain('title: "Show this commit');
 });

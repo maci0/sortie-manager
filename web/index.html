@@ -22,6 +22,7 @@
 <body>
 <a class="skip-link" href="#fleet-filter">Skip to fleet filter</a>
 <a class="skip-link" href="#machine-title">Skip to machine detail</a>
+<a class="skip-link" href="#machine">Skip to machine actions</a>
 <header class="bar">
   <h1 class="mark"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M2 14 28 3 17 29l-3-11 8-9-10 8z"/></svg><span class="mark-name">sortie <span>manager</span></span><span class="mark-sub">browser cockpit for a sortie fleet</span></h1>
   <p class="fleet-count" id="fleet-count">reading the fleet</p>
@@ -80,7 +81,9 @@
     </div>
     <p class="status-line" id="bulk-status" role="status"></p>
     <p class="status-line" id="fleet-action-status" role="status"></p>
-    <ul id="fleet" class="fleet-list"></ul>
+    <!-- biome-ignore lint/a11y/useSemanticElements: scrollable named region, not a section -->
+    <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard scroll region (WCAG 2.1.1) -->
+    <ul id="fleet" class="fleet-list" tabindex="0" role="region" aria-label="Machines list. Scrollable; tab to a machine row to select it."></ul>
     <div class="activity">
       <div class="activity-head">
         <button type="button" id="activity-toggle" aria-expanded="false" aria-controls="activity-list">
@@ -90,7 +93,9 @@
         </button>
         <label class="activity-notify"><input type="checkbox" id="activity-notify"> Notify</label>
       </div>
-      <ol id="activity-list" class="activity-list" aria-label="Fleet changes, newest first" hidden></ol>
+      <!-- biome-ignore lint/a11y/useSemanticElements: scrollable named region, not a section -->
+      <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard scroll region (WCAG 2.1.1) -->
+      <ol id="activity-list" class="activity-list" tabindex="0" role="region" aria-label="Fleet changes, newest first. Scrollable." hidden></ol>
     </div>
   </section>
 
@@ -130,7 +135,7 @@
     <p class="visually-hidden" id="topo-live" role="status" aria-live="polite"></p>
   </section>
 
-  <section class="machine" id="machine" aria-labelledby="machine-title">
+  <section class="machine" id="machine" tabindex="-1" aria-labelledby="machine-title">
     <header class="machine-head">
       <div class="machine-name">
         <h2 id="machine-title" tabindex="-1">Fleet summary</h2>
@@ -157,7 +162,9 @@
       <div class="kpis" id="totals" hidden>
         <div class="kpi lead"><span class="kpi-value" id="totals-rate">n/a</span><span class="kpi-name">gauntlet tok/s</span></div>
         <div class="kpi-tiles" id="totals-list"></div>
-        <ul class="agent-tokens" id="agent-tokens" aria-label="Tokens by agent"></ul>
+        <!-- biome-ignore lint/a11y/useSemanticElements: scrollable named region, not a section -->
+        <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: keyboard scroll region (WCAG 2.1.1) -->
+        <ul class="agent-tokens" id="agent-tokens" tabindex="0" role="region" aria-label="Token totals by agent. Scrollable."></ul>
       </div>
       <p class="status-line" id="totals-note" role="status"></p>
     </div>
@@ -292,7 +299,7 @@
       <ul id="custom-profiles" class="profile-list"></ul>
       <div class="profile-edit">
         <label>Name (lowercase letters, digits and hyphens, up to 40 characters) <input name="name" id="profile-name" pattern="[a-z0-9][a-z0-9\-]{0,39}" aria-describedby="profile-name-hint" autocomplete="off" placeholder="my-profile"></label>
-        <p class="visually-hidden" id="profile-name-hint">Lowercase letters, digits and hyphens, up to 40 characters.</p>
+        <p class="hint" id="profile-name-hint">Lowercase letters, digits and hyphens, up to 40 characters.</p>
         <label>Script <textarea name="script" rows="16" spellcheck="false" placeholder="#!/usr/bin/env bash">#!/usr/bin/env bash
 set -euo pipefail
 </textarea></label>

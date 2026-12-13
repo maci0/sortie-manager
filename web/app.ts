@@ -1741,9 +1741,9 @@ const COMMIT_LINE = /^([0-9a-f]{7,40}) (.*)$/;
 function linesBody(lines: string[]): HTMLElement {
   if (lines.length === 1 && lines[0] === "clean") return el("p", { className: "status-line good" }, "clean");
   const commits = lines.map((l) => COMMIT_LINE.exec(l));
-  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits" }, ...commits.map((m) => {
+  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits", tabIndex: 0, role: "region", "aria-label": "Recent commits. Scrollable.", lang: "und", dir: "auto" }, ...commits.map((m) => {
         const sha = m?.[1] ?? "";
-        const open = el("button", { type: "button", className: "sha", title: "Show this commit's diff from the machine" }, sha);
+        const open = el("button", { type: "button", className: "sha" }, sha);
         open.setAttribute("aria-label", `Show commit ${sha}: ${m?.[2] ?? ""}`);
         open.dataset.focusKey = `commit-${sha}`;
         open.addEventListener("click", () => void term("show", { mode: sha }));
@@ -2356,11 +2356,19 @@ function applyPreset(name: string) {
   setStatus("launch-status", gone.length ? `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
 }
 
+// Point a field at its status line without dropping a static hint it already carries
+// (WCAG 3.3.1/1.3.1): a plain set would overwrite e.g. #profile-name-hint.
+function describeByStatus(field: HTMLElement, statusId: string): void {
+  const ids = new Set((field.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
+  ids.add(statusId);
+  field.setAttribute("aria-describedby", [...ids].join(" "));
+}
+
 function savePresetAs() {
   const { savePreset, trashPreset, parseTrash, presetName } = launchPresets;
   const nameEl = $<HTMLInputElement>("preset-name");
   const name = nameEl.value.trim();
-  if (refuseCorruptPresets() || refuseCorruptTrash()) { nameEl.setAttribute("aria-invalid", "true"); nameEl.setAttribute("aria-describedby", "launch-status"); nameEl.focus(); return; }
+  if (refuseCorruptPresets() || refuseCorruptTrash()) { nameEl.setAttribute("aria-invalid", "true"); describeByStatus(nameEl, "launch-status"); nameEl.focus(); return; }
   try {
     const list = storedPresets().list;
     const next = savePreset(list, name, presetForm());
@@ -2379,7 +2387,7 @@ function savePresetAs() {
   } catch (e) {
     setStatus("launch-status", `Could not save the preset — ${errMessage(e)}. Press Save preset to try again.`, "bad");
     nameEl.setAttribute("aria-invalid", "true");
-    nameEl.setAttribute("aria-describedby", "launch-status");
+    describeByStatus(nameEl, "launch-status");
     nameEl.focus();
     return;
   }
@@ -2604,7 +2612,7 @@ async function saveProfile(remove: boolean) {
       if (!name) {
         setStatus("profile-status", "pick a saved profile on the left first", "bad");
         nameEl.setAttribute("aria-invalid", "true");
-        nameEl.setAttribute("aria-describedby", "profile-status");
+        describeByStatus(nameEl, "profile-status");
         nameEl.focus();
         unbusy();
         saveBtn.disabled = false;
@@ -2620,7 +2628,7 @@ async function saveProfile(remove: boolean) {
       setStatus("profile-status", `Saved ${p.path}`, "good");
       profileLoaded = { name: p.name, script: p.script };
       nameEl.removeAttribute("aria-invalid");
-      nameEl.removeAttribute("aria-describedby");
+      nameEl.setAttribute("aria-describedby", "profile-name-hint");
     }
   } catch (e) {
     setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile — ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
@@ -2628,7 +2636,7 @@ async function saveProfile(remove: boolean) {
     if (!remove) {
       const nameEl = form.elements.namedItem("name") as HTMLInputElement;
       nameEl.setAttribute("aria-invalid", "true");
-      nameEl.setAttribute("aria-describedby", "profile-status");
+      describeByStatus(nameEl, "profile-status");
       nameEl.focus();
     }
     saveBtn.disabled = false;
