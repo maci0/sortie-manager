@@ -190,11 +190,12 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // trash name the first change created. Only the equality matters here; a
   // read failure other than ENOENT falls through to the preservation block
   // below, which names it and refuses the save like a first overwrite.
+  const lfBytes = Buffer.from(lf);
   const priorBytes = await readFile(path).catch((e: unknown) => {
     if (errnoCode(e) === "ENOENT") return undefined;
     return null;
   });
-  if (priorBytes?.equals(Buffer.from(lf))) return { name, path, script: lf };
+  if (priorBytes?.equals(lfBytes)) return { name, path, script: lf };
   // Write then rename + fsync(file, dir), so a crash never leaves a half-written or
   // zero-length script for the next launch, and the rename itself survives power loss.
   // Unique per call, not per process: concurrent saves of one name must not share a tmp path (and rename away) one tmp file.
@@ -211,24 +212,16 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // below, like a failed delete trash move: destroying the only restore
   // point while reporting success would be silent data loss.
   try {
-    // Byte-compare, not a lossy text read: decoding the prior with U+FFFD replacements
-    // could equate distinct bytes (a latin-1 0xE9 prior decodes to the same string as a
-    // re-save carrying a literal U+FFFD) and skip the preservation copy, losing the prior
-    // version unrecoverably. Comparing bytes asks only "same script?", which is all this
-    // check needs; the copy below stays byte-exact either way.
-    const prior = await readFile(path).catch((e: unknown) => {
-      // Only a missing prior is the benign "nothing to preserve" case a first
-      // save hits. Any other read failure (EACCES, EISDIR, ...) must name
-      // itself before the overwrite below destroys the only copy: folding it
-      // into `undefined` reads exactly like that first save, silently.
-      if (errnoCode(e) === "ENOENT") return undefined;
-      throw e;
-    });
-    // A lost-response retry re-sends the saved bytes: the stored file already
-    // equals them, so returning it here makes the re-run a no-op (same inode,
-    // no trash churn) instead of rewriting identical bytes. Bytes, not text:
-    // a lossy decode could equate distinct priors (see the compare below).
-    if (prior?.equals(Buffer.from(lf))) return { name, path, script: lf };
+    // Preserve from the bytes read above: `serialize` holds this path against a
+    // concurrent save/delete until this call returns, so the file cannot change
+    // between that read and here. Only a missing prior is the benign "nothing
+    // to preserve" case; any other read failure above folded to `null` and
+    // must name itself before the overwrite below destroys the only copy —
+    // folding it into `undefined` would read exactly like that first save,
+    // silently. (Byte-compare, not a lossy text read: decoding with U+FFFD
+    // replacements could equate distinct bytes and skip the copy.)
+    if (priorBytes === null) throw new Error("prior profile unreadable");
+    const prior = priorBytes;
     if (prior !== undefined) {
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
@@ -357,14 +350,13 @@ async function pruneTrash(trash: string, name: string): Promise<void> {
     const stamp = Number.parseInt(stampText, 36);
     return [Number.isFinite(stamp) ? stamp : -1, m ? Number(m[1]) : 1];
   };
-  const names = (await readdir(trash))
+  // Decorate-then-sort: `stampOf` slices and regexes its argument, so parsing
+  // both operands inside the comparator re-parses every name O(log n) times.
+  const stamped = (await readdir(trash))
     .filter((f) => f.startsWith(`${name}.`) && f.endsWith(EXT))
-    .sort((a, b) => {
-      const [sa, na] = stampOf(a);
-      const [sb, nb] = stampOf(b);
-      return sa - sb || na - nb;
-    });
-  for (const f of names.slice(0, Math.max(0, names.length - TRASH_KEEP))) {
+    .map((f) => ({ f, key: stampOf(f) }))
+    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1]);
+  for (const { f } of stamped.slice(0, Math.max(0, stamped.length - TRASH_KEEP))) {
     await rm(join(trash, f), { force: true });
   }
 }
