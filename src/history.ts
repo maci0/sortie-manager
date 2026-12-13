@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { ageOf } from "./clock.ts";
 import { Database, type Statement } from "bun:sqlite";
-import { constants, closeSync, fsyncSync, fstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fsyncSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
 import { errnoCode } from "./errno.ts";
 import { errFields, logLine } from "./log.ts";
@@ -60,7 +60,15 @@ export function historyConfig(file: string | undefined, watch: string | undefine
       throw new Error(inner ? `SORTIE_MANAGER_HISTORY parent directory does not exist (${inner})` : "SORTIE_MANAGER_HISTORY parent directory does not exist");
     }
   }
-  if (st !== undefined && !st.isFile()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a directory");
+  // A symlink names its target's file to `statSync` but `MetricHistory` opens
+  // with `O_NOFOLLOW` and refuses it ELOOP only after `Bun.serve` has bound:
+  // refuse it here, at loadConfig naming the variable, like the directory
+  // case below — `lstatSync` never follows, so the link itself is refused
+  // even when its target is a private regular file.
+  if (st !== undefined && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a symlink");
+  if (st !== undefined && !st.isFile()) {
+    throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a directory");
+  }
   // Drop empty segments before validating and capping, like the trimmed
   // whole value above: a trailing comma or a blank segment is not a session
   // id, and a duplicated id must not spend a slot of the 16-id cap (the cap

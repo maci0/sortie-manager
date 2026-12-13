@@ -2641,9 +2641,14 @@ async function main() {
     // A configured history DB that fails to open (corrupt, wrong mode/owner, unreadable —
     // `MetricHistory` opens after `Bun.serve` inside `startServer`) reaches this same catch:
     // reporting it as `cannot bind` with the port sent the operator to free a port that was
-    // never taken. Name the history file instead when history is configured, port included
-    // only in the bind case, so the two causes read apart in the log.
-    if (cfg.history) {
+    // never taken, and reporting a taken port as `cannot open history database` (when
+    // history is merely configured) sends them to inspect a healthy DB while the port
+    // stays taken. Discriminate on the error itself: Bun's bind failure carries
+    // EADDRINUSE (and its message asks whether the port is in use), a history open
+    // failure never does — so the two causes read apart in the log either way.
+    if (errnoCode(e) === "EADDRINUSE" || errMessage(e).includes("Is port")) {
+      logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) }, undefined, ts);
+    } else if (cfg.history) {
       logLine("error", "cannot open history database", { history: cfg.history.file, ...errFields(e) }, undefined, ts);
     } else {
       logLine("error", "cannot bind", { host: BIND_HOST, port: cfg.port, ...errFields(e) }, undefined, ts);

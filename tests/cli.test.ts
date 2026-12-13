@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defined } from "../defined.ts";
@@ -152,6 +153,31 @@ test("a corrupt history database at startup is named as a history open failure, 
     expect(r.err).toContain(db);
     expect(r.err).not.toContain('"msg":"cannot bind"');
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a taken port with history configured is a bind failure, not a history failure", async () => {
+  // `startServer` binds before opening history, so a taken port reaches main's
+  // catch with history merely configured. Labelling it `cannot open history
+  // database` sent the operator to inspect a healthy DB while the port stayed
+  // taken; the bind case must win on the error's own EADDRINUSE shape.
+  const dir = mkdtempSync(join(tmpdir(), "manager-bind-history-"));
+  const blocker = createServer();
+  try {
+    const port = await new Promise<number>((resolve) => blocker.listen(0, "127.0.0.1", () => resolve((blocker.address() as { port: number }).port)));
+    const r = await run([bun, serverTs], {
+      SORTIE_MANAGER_HISTORY: join(dir, "metrics.db"),
+      SORTIE_MANAGER_PROFILES_DIR: join(dir, "profiles"),
+      SORTIE_MANAGER_SORTIE: join(root, "tests", "fixtures", "fake-sortie"),
+      SORTIE_MANAGER_PORT: String(port),
+    });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('"msg":"cannot bind"');
+    expect(r.err).toContain(`"port":${port}`);
+    expect(r.err).not.toContain('"msg":"cannot open history database"');
+  } finally {
+    blocker.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("server --help exits 0 on stdout with empty stderr, reading no config", async () => {

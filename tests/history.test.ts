@@ -556,6 +556,13 @@ test("history rejects invalid filters and private file violations", () => {
     // the variable, not later as raw EISDIR/ENOENT when the DB opens after bind.
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: dir })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file/);
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "nope", "metrics.db") })).toThrow(/SORTIE_MANAGER_HISTORY parent directory does not exist/);
+    // A symlink to a private regular file is refused at loadConfig naming the
+    // variable: `statSync` follows it to the target's file, but the
+    // `O_NOFOLLOW` open would refuse it ELOOP only after `Bun.serve` bound.
+    const linkTarget = join(dir, "linked-target.db");
+    writeFileSync(linkTarget, "", { mode: 0o600 });
+    symlinkSync(linkTarget, join(dir, "linked.db"));
+    expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "linked.db") })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file, not a symlink/);
     expect(loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "ok.db") }).history?.file).toBe(join(dir, "ok.db"));
     for (const params of [{ metric: "cpu FROM elsewhere" }, { range: "constructor" }, { ids: "invalid" }, { workload: "worker" }]) {
       expect(parseHistoryQuery(new URLSearchParams({ ids: a, ...params }))).toBeNull();
