@@ -33,31 +33,31 @@ export function lampOf(machine: string): Lamp {
 }
 
 /** Same values as the `--night` etc. custom properties in web/style.css; keep them in step.
- *  `route` is the signal-orange accent reserved for the selected machine's route and the
+ *  `route` is the violet accent reserved for the selected machine's route and the
  *  primary key (the color of B612 cockpit annunciators, not a web gradient stop): series
  *  colors are `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace),
  *  so a route or amber trace cannot be mistaken for the selected route or a caution.
  *  `trace3` is the midpoint of that cyan-to-text ramp for a third categorical series, so
  *  the ramp stays inside the trace pair instead of borrowing another meaning's color. */
 export const COLORS = {
-  night: "#0c100d",
-  panel: "#171c18",
-  raised: "#232a24",
-  hair: "#7d9084",
-  selection: "#333d33",
-  grid: "#8a9c8f",
-  rule: "#8fa294",
-  text: "#e8ece7",
-  dim: "#a8b3a6",
-  cyan: "#80cdff",
-  route: "#ff8a3d",
+  night: "#0c0e15",
+  panel: "#141720",
+  raised: "#1e2330",
+  hair: "#7c879f",
+  selection: "#2b2b49",
+  grid: "#808ba4",
+  rule: "#929db5",
+  text: "#f1f3fb",
+  dim: "#adb6cc",
+  cyan: "#77caff",
+  route: "#ab9aff",
   amber: "#f8c46a",
-  red: "#ff898d",
-  green: "#55deb1",
-  idle: "#9db0a0",
-  trace: "#80cdff",
-  trace2: "#e8ece7",
-  trace3: "#b4ddf3",
+  red: "#ff8394",
+  green: "#54dfae",
+  idle: "#9ca8c2",
+  trace: "#77caff",
+  trace2: "#f1f3fb",
+  trace3: "#b4dffd",
 } as const;
 
 /** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */

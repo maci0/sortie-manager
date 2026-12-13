@@ -281,7 +281,9 @@ test("current version is the newest released heading; a tagged HEAD carries no U
     console.error("SKIP tagged-HEAD Unreleased guard: HEAD is not tagged (staged [Unreleased] entries are expected)");
     return;
   }
-  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)^## \[/m.exec(md)?.[1];
+  // A new working entry must neither hide a bad tag nor invalidate a good one.
+  const taggedNotes = execFileSync("git", ["show", "HEAD:CHANGELOG.md"], { cwd: root, encoding: "utf8" });
+  const unreleased = /^## \[Unreleased\]\n\n([\s\S]*?)^## \[/m.exec(taggedNotes)?.[1];
   expect(unreleased?.trim(), "[Unreleased] must be empty at a tagged HEAD").toBe("");
 });
 

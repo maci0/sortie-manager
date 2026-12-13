@@ -59,8 +59,8 @@ test("toast severity follows the state the line names, not one amber for all", (
     { text: "repo-b: running to caution", severity: "caution" },
   ]);
   const css = readFileSync("web/style.css", "utf8");
-  expect(css).toContain(".toast.failed { border-left-color: var(--red); }");
-  expect(css).toContain(".toast.caution { border-left-color: var(--amber); }");
+  expect(css).toContain(".toast.failed { border-color: var(--red); }");
+  expect(css).toContain(".toast.caution { border-color: var(--amber); }");
   expect(css).toContain("::selection { background: var(--selection); color: var(--text); }");
 });
 

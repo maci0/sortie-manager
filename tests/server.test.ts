@@ -288,7 +288,7 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   expect(html).toContain("Could not reach sortie-manager to sign in");
   expect(html).toContain("Could not clear the sign-in token from the address bar");
   // The sign-in page carries the app's tokens, not the browser defaults.
-  expect(html).toContain("#0c100d");
+  expect(html).toContain("#0c0e15");
   expect(html).toContain('"B612"');
   expect(html).not.toContain(token);
   expect(page.headers.get("referrer-policy")).toBe("no-referrer");

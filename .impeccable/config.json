@@ -11,6 +11,15 @@
         ],
         "createdAt": "2026-12-13T03:51:21.297Z",
         "reason": "Reviewer: the linked stylesheet uses a symmetric geometric X with straight edges. No organic contour appears in this page."
+      },
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "web/index.html"
+        ],
+        "createdAt": "2026-12-13T04:12:45.920Z",
+        "reason": "Design review: Chromium measured no left border on .kpi.lead and 15px to the panel edge. Every bordered KPI has 12px left padding."
       }
     ]
   }

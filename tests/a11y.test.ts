@@ -428,7 +428,7 @@ test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, si
   // Failed sign-in offers a labeled, focused Try again; status text is body-size (WCAG 2.1.1/2.4.7).
   expect(LOGIN_PAGE).toContain('id="signin-retry" hidden>Try again');
   expect(LOGIN_PAGE).toContain("retryBtn.hidden = false; retryBtn.focus()");
-  expect(LOGIN_PAGE).toContain("#signin-status { margin: 0; color: #a8b3a6; font-size: 0.9375rem; }");
+  expect(LOGIN_PAGE).toContain("#signin-status { margin: 0; color: #adb6cc; font-size: 0.9375rem; }");
 });
 
 test("a11y round 9: machine action names, tab name, bulk hint, toast hold, desktop alt, remote lang", () => {
@@ -558,15 +558,15 @@ test("a11y round 14: hair/grid 3:1, forced-colors topology ring, GPU canvas hidd
       expect(cr(defined(vars.get(fg)), defined(vars.get(bg))), `${fg} on ${bg}`).toBeGreaterThanOrEqual(3);
     }
   }
-  expect(vars.get("--hair")).toBe("#7d9084");
-  expect(vars.get("--grid")).toBe("#8a9c8f");
+  expect(vars.get("--hair")).toBe("#7c879f");
+  expect(vars.get("--grid")).toBe("#808ba4");
   expect(css).toContain("@media (prefers-contrast: more)");
-  expect(css).toContain("--hair: #8fa294; --grid: #8fa294;");
+  expect(css).toContain("--hair: #929db5; --grid: #929db5;");
   // Forced-colors keeps the topology host ring and the progress track edge (WCAG 2.4.7/1.4.11).
   expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }');
   expect(css).toContain(".js-progress-skin { border: 1px solid CanvasText; }");
   const loginpage = readFileSync("src/loginpage.ts", "utf8");
-  expect(loginpage).toContain("border: 1px solid #7d9084");
+  expect(loginpage).toContain("border: 1px solid #7c879f");
   expect(loginpage).not.toContain("#62766a");
   expect(loginpage).not.toContain("#2c3830");
   // The GPU bitmap is visual-only from mount, not only after publishViews sweeps (WCAG 1.1.1/4.1.2).

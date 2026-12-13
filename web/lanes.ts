@@ -1,9 +1,10 @@
 import { defined } from "../defined.ts";
 import { codepoint } from "../codepoint.ts";
+import branches from "./branches.css" with { type: "text" };
 import { mountPanes } from "./panes.ts";
 import type { Item } from "./types.ts";
 import { LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
-import { el, natural } from "./dom.ts";
+import { el, natural, svg } from "./dom.ts";
 import type { Graph, MachineNode } from "./viz/model.ts";
 
 /** State lane titles: `LAMP_NAME` capitalized, in worst-first `LAMP_ORDER`. Capitalizes the
@@ -21,9 +22,16 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
   const picker = defined(document.querySelector<HTMLSelectElement>("#map-view"));
   const panel = defined(document.getElementById("lanes"));
   const map = defined(document.getElementById("topology"));
-  if (!picker.onchange) mountPanes();
+  if (!picker.onchange) {
+    mountPanes();
+    // Load the diagram styles with the lazy view. Older browsers keep compact rows.
+    if ("adoptedStyleSheets" in document) {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(branches);
+      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    }
+  }
   const expanded = new Set(Array.from(panel.querySelectorAll<HTMLButtonElement>('button[aria-expanded="true"]'), b => b.dataset.group));
-  picker.style.width = "auto";
   picker.onchange = () => {
     panel.scrollTop = 0;
     map.hidden = picker.value !== "links";
@@ -59,7 +67,10 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     ? LAMP_ORDER.indexOf(defined(left[0]).lamp) - LAMP_ORDER.indexOf(defined(right[0]).lamp) || codepoint(a, b)
     : right.length - left.length || natural(a, b));
   const active = document.activeElement;
-  const fragment = document.createDocumentFragment();
+  // Only draw branches when every machine fits in the preview. CSS also checks pane size.
+  const preview = 4;
+  const tree = rows.length > 0 && rows.length <= 2 && graph.machines.length <= 7 && rows.every(([, machines]) => machines.length <= preview + 1);
+  const fragment = el("div", { className: tree ? "branches" : "" });
   let focus: HTMLButtonElement | undefined;
   for (const [name, machines] of rows) {
     const counts = { running: 0, failed: 0, caution: 0, idle: 0 };
@@ -75,18 +86,11 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     }
     const first = defined(machines[0]);
     const backend = mode === "profile" && machines.every(m => m.backend === first.backend) ? first.backend : "";
-    const heading = el("div", {}, el("strong", { lang: "und", dir: "auto" }, name),
+    const heading = el("div", { className: "group-headline" }, el("strong", { lang: "und", dir: "auto" }, name),
       backend ? el("span", { className: "hint" }, ` · ${backend}`) : "", bar,
       el("div", { className: "hint" }, mode === "state" ? `${machines.length} of ${items.length}` : summary.join(" · ")));
-    heading.style.flex = "1 1 10rem";
-    heading.style.overflowWrap = "anywhere";
-    bar.style.marginBlock = "0.2rem";
-    const tiles = el("div", { className: "row" });
-    tiles.style.flex = "4 1 20rem";
-    tiles.style.alignItems = "center";
-    tiles.style.gap = "0.4rem";
+    const tiles = el("div", { className: "nodes" });
     const group = `${mode}:${name}`;
-    const preview = 4;
     const extra: HTMLButtonElement[] = [];
     for (const m of machines) {
       const detail = duplicates.has(m.label.normalize("NFC")) ? m.id : backend ? "" : mode === "profile" ? m.backend : m.detail;
@@ -95,11 +99,6 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
         "aria-pressed": String(graph.selected === m.id) }, el("span", { className: `lamp ${m.lamp}`, "aria-hidden": "true" }), " ",
         m.label);
       if (detail) button.append(el("br"), el("span", { className: "hint" }, detail));
-      if (m.id === graph.selected) button.style.borderColor = "var(--route)";
-      button.style.marginLeft = "0";
-      button.style.maxWidth = "100%";
-      button.style.whiteSpace = "normal";
-      button.style.overflowWrap = "anywhere";
       button.dataset.machine = m.id;
       button.dataset.focusKey = `tile:${m.id}`;
       button.onclick = () => select(m.id, true);
@@ -110,7 +109,6 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
     if (extra.length > 1) {
       const more = el("button", { type: "button", className: "mini" });
       more.dataset.group = group;
-      more.style.marginLeft = "0";
       function show(open: boolean) {
         for (const tile of extra) tile.hidden = !open;
         more.setAttribute("aria-expanded", String(open));
@@ -123,10 +121,23 @@ export function lanes(graph: Graph, items: Item[], select: (id: string, focus: b
       if (active instanceof HTMLElement && active.dataset.group === group) focus = more;
       tiles.insertBefore(more, defined(extra[0]));
     }
-    const row = el("div", { className: "row" }, heading, tiles);
-    row.style.alignItems = "center";
-    row.style.padding = backend ? "0.25rem 1rem" : "0.55rem 1rem";
-    row.style.borderBottom = "1px solid var(--grid)";
+    const row = el("div", { className: "lane" }, heading);
+    if (tree) {
+      const icon = svg("svg", { viewBox: "0 0 24 24", class: "icon", "aria-hidden": "true" });
+      icon.append(svg("path", { d: "M3 3h18v7H3z M3 14h18v7H3z M6 6.5h2m-2 11h2" }));
+      heading.prepend(icon);
+      const count = machines.length;
+      row.style.setProperty("--nodes", String(count));
+      const bus = svg("svg", { viewBox: `0 0 ${count * 100} 48`, preserveAspectRatio: "none", "aria-hidden": "true" });
+      for (const [i, machine] of machines.entries()) {
+        const x = i * 100 + 50;
+        const center = count * 50;
+        bus.append(svg("path", { d: `M${center} 0 C${center} 30 ${x} 18 ${x} 48`, "vector-effect": "non-scaling-stroke",
+          class: machine.id === graph.selected ? "selected" : "" }));
+      }
+      row.append(bus);
+    }
+    row.append(tiles);
     fragment.append(row);
   }
   if (!rows.length) fragment.append(el("p", { className: "hint" }, "No machines match the filter or state. Clear the filters above to see the fleet."));
