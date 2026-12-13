@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { SERIES } from "../web/series.ts";
-import { advancePhase, canvasScale, chartScale, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
+import { advancePhase, canvasScale, chartScale, COLORS, LAMP_COLOR, layout } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
   // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
@@ -318,7 +318,7 @@ test("a GPU factory throw after renderer creation disposes the half-built render
   // geometry, observer) cannot strand a live context/canvas per retry — the
   // caller never receives the view, so no later `dispose()` could ever run.
   expect(gpu).toContain("if (partial) partial.dispose = dispose;");
-  expect(gpu.match(/partial\.dispose\?\.\(\);/g)?.length).toBe(2); // topology + scope factories
+  expect(gpu.match(/partial\.dispose\?\.\(\)\.catch\(\(\) => \{\}\)/g)?.length).toBe(2); // topology + scope factories, awaited so teardown finishes before rethrow
   expect(gpu).toContain("createGpuTopologyLive");
   expect(gpu).toContain("createGpuScopeLive");
 });
@@ -371,11 +371,36 @@ test("the GPU device-loss fallback fires once and goes silent after dispose", ()
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("let lostFired = false;");
   expect(gpu).toContain("if (disposed || lostFired) return;");
-  expect(gpu).toContain("const dispose = () => {");
+  expect(gpu).toContain("const dispose = async () => {");
   expect(gpu).toContain("disposed = true;");
-  expect(gpu).toContain("disposeRenderer();");
-  expect(gpu.match(/disposeRenderer\(\)/g)?.length).toBe(2); // both views dispose through the guarded path
+  expect(gpu).toContain("await r.dispose();"); // three's dispose is async: awaited so the context is freed before a successor mounts
+  expect(gpu).toContain("await disposeRenderer();");
+  expect(gpu.match(/await disposeRenderer\(\)/g)?.length).toBe(2); // both views dispose through the guarded path
   expect(gpu.match(/\br\.dispose\(\)/g)?.length).toBe(1); // only the guarded dispose destroys the renderer
+});
+
+test("mountGraphics awaits view dispose before remounting on the same hosts", () => {
+  const app = readFileSync("web/app.ts", "utf8");
+  // A successor canvas/context mounts on hosts the old GPU view still owns until its
+  // async teardown finishes; an unawaited dispose leaked a live context + listener per remount.
+  expect(app).toContain("await topo?.dispose();");
+  expect(app).toContain("await scope?.dispose();");
+  expect(app).toContain("await oldTopo?.dispose();");
+  expect(app).toContain("await oldScope?.dispose();");
+  expect(app).toContain("await newTopo.dispose();");
+  expect(app).toContain("await newScope.dispose();");
+});
+
+test("layout reads a non-finite size as 1x1 so every placed point stays finite", () => {
+  const g = { machines: [{ id: "a", label: "a", detail: "", lamp: "idle" as const, backend: "b" }], selected: null, activity: null };
+  for (const [w, h] of [[Number.NaN, 100], [100, Number.NaN], [Number.POSITIVE_INFINITY, 100], [100, Number.NEGATIVE_INFINITY]] as const) {
+    const L = layout(g, w, h);
+    for (const p of [L.local, ...L.backends.values(), ...L.machines.values()]) {
+      expect(Number.isFinite(p.x), `${w}x${h} x`).toBe(true);
+      expect(Number.isFinite(p.y), `${w}x${h} y`).toBe(true);
+    }
+    expect(L.machines.size).toBe(1);
+  }
 });
 
 test("canvasScale caps the ratio and reads a non-finite ratio as 1", () => {

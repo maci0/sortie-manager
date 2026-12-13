@@ -145,7 +145,12 @@ export function groupByBackend<T extends { backend: string }>(machines: T[]): Ma
  * Use one labeled machine per row in a single column while they fit. Otherwise pack each
  * hub's machines in a grid to its right, with hub name and count on one line to its left.
  */
-export function layout(g: Graph, w: number, h: number): Layout {
+export function layout(g: Graph, wIn: number, hIn: number): Layout {
+  // A non-finite size (`NaN <= 0` is false, so a range check cannot catch it) would place
+  // every point at NaN/Infinity downstream; read it as the 1x1 canvas it cannot exceed.
+  // Negative sizes already flow through the clamps below; renderers guard measured sizes.
+  const w = Number.isFinite(wIn) ? wIn : 1;
+  const h = Number.isFinite(hIn) ? hIn : 1;
   // One grouping pass: the sorted names are this map's keys (same set, same order), so
   // `layout` reads each machine's backend once instead of mapping over the fleet twice more.
   // `ordered` aliases the map's buckets in place; nothing mutates them, and the sorted map
@@ -521,12 +526,14 @@ export interface TopologyView {
   onPick(cb: (id: string) => void): void;
   /** Mark `id` as keyboard-focused so the drawing shows where focus is; both renderers. */
   onFocus?(id: string | null): void;
-  dispose(): void;
+  /** Awaited: GPU teardown is async three.js dispose (frees the WebGL context / destroys the WebGPU device); potato has nothing to free. */
+  dispose(): void | Promise<void>;
 }
 
 export interface ScopeView {
   readonly renderer: string;
   /** Rows: one element per chart, in `charts` order; the view draws inside their boxes. */
   render(charts: Chart[], rows: HTMLElement[]): void;
-  dispose(): void;
+  /** Awaited teardown, as TopologyView.dispose. */
+  dispose(): void | Promise<void>;
 }

@@ -67,7 +67,7 @@ function pulsesPaused(host: HTMLElement): boolean {
 const flowUniform = (v: number) => uniform(v);
 type Flow = ReturnType<typeof flowUniform>;
 
-async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial: { dispose: (() => void) | null } | null = null): Promise<{ r: WebGPURenderer; name: string; dispose: () => void; fireLost: () => void }> {
+async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null } | null = null): Promise<{ r: WebGPURenderer; name: string; dispose: () => Promise<void>; fireLost: () => void }> {
   // Alpha stays off: the hosts are opaque panels, and an alpha:true canvas composites premultiplied by
   // default, which would double-blend an AdditiveBlending frame whose alpha channel is never written.
   const r = new WebGPURenderer({ antialias: true, alpha: false });
@@ -118,9 +118,12 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void, partial
   const backend = r.backend as { isWebGPUBackend?: boolean; isWebGLBackend?: boolean };
   const name = backend.isWebGPUBackend === true ? "WebGPU" : backend.isWebGLBackend === true ? "WebGL2" : "GPU";
   // Views dispose through this so a later loss report from the destroyed device stays silent.
-  const dispose = () => {
+  // Awaited: three's dispose is async (WebGL backend frees the context and drops its
+  // webglcontextlost listener only at the end; WebGPU destroys the device) — the old
+  // fire-and-forget left a live context + canvas listener per remount against the quota.
+  const dispose = async () => {
     disposed = true;
-    r.dispose();
+    await r.dispose();
   };
   // Hand the live half-built renderer to the caller the moment it exists: a
   // throw anywhere after `r.init()` (label layer, geometry, observer) used to
@@ -156,18 +159,18 @@ function linkMaterial(hex: string, base: number, flow: Flow | null): MeshBasicNo
 }
 
 export async function createGpuTopology(host: HTMLElement, onLost: () => void): Promise<TopologyView> {
-  const partial: { dispose: (() => void) | null } = { dispose: null };
+  const partial: { dispose: (() => Promise<void>) | null } = { dispose: null };
   try {
     return await createGpuTopologyLive(host, onLost, partial);
   } catch (e) {
     // A construction throw after the renderer exists must not strand it:
     // the caller never receives the view, so no `dispose()` can ever run.
-    partial.dispose?.();
+    await partial.dispose?.().catch(() => {});
     throw e;
   }
 }
 
-async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => void) | null }): Promise<TopologyView> {
+async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null }): Promise<TopologyView> {
   const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
   const labels = new CSS2DRenderer();
   for (const [k, v] of Object.entries({ position: "absolute", inset: "0", "pointer-events": "none" })) labels.domElement.style.setProperty(k, v);
@@ -404,13 +407,15 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       focused = id;
       rebuildSafe();
     },
-    dispose() {
+    // Awaited: the renderer dispose is async three teardown — free the context (WebGL)
+    // and drop its contextlost listener before a successor mounts on the same host.
+    async dispose() {
       r.setAnimationLoop(null);
       ro.disconnect();
       clear();
       for (const m of shared.values()) m.dispose();
       discGeometry.dispose();
-      disposeRenderer();
+      await disposeRenderer();
       r.domElement.remove();
       labels.domElement.remove();
     },
@@ -461,18 +466,18 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
 }
 
 export async function createGpuScope(host: HTMLElement, onLost: () => void): Promise<ScopeView> {
-  const partial: { dispose: (() => void) | null } = { dispose: null };
+  const partial: { dispose: (() => Promise<void>) | null } = { dispose: null };
   try {
     return await createGpuScopeLive(host, onLost, partial);
   } catch (e) {
     // Same strand as the topology factory: dispose the half-built renderer
     // (and, for scope, its canvas) rather than leaking a context per retry.
-    partial.dispose?.();
+    await partial.dispose?.().catch(() => {});
     throw e;
   }
 }
 
-async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => void) | null }): Promise<ScopeView> {
+async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial: { dispose: (() => Promise<void>) | null }): Promise<ScopeView> {
   const { r, name, dispose: disposeRenderer, fireLost } = await makeRenderer(host, onLost, partial);
   r.domElement.style.position = "absolute";
   r.domElement.style.inset = "0";
@@ -593,7 +598,8 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       last = { charts, rows };
       draw(charts, rows);
     },
-    dispose() {
+    // Awaited teardown: see topology dispose — free the context before a successor mounts.
+    async dispose() {
       ro.disconnect();
       for (let i = scene.children.length - 1; i >= 0; i--) {
         const o = defined(scene.children[i]);
@@ -602,7 +608,7 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
       }
       for (const m of materials.values()) m.dispose();
       gridMaterial.dispose();
-      disposeRenderer();
+      await disposeRenderer();
       r.domElement.remove();
     },
   };

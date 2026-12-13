@@ -413,8 +413,10 @@ async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: n
 
 async function mountGraphics() {
   const gen = ++graphicsGen;
-  topo?.dispose();
-  scope?.dispose();
+  // Awaited: GPU dispose is async three.js teardown — a successor mounts on the same
+  // hosts only after the old context is freed and its canvas listener dropped.
+  await topo?.dispose();
+  await scope?.dispose();
   topo = null;
   scope = null;
   document.body.classList.toggle("potato", mode() === "potato");
@@ -471,7 +473,7 @@ async function mountGraphics() {
       };
       const newTopo = await gpu.createGpuTopology(topoHost, lost);
       if (gen !== graphicsGen) {
-        newTopo.dispose();
+        await newTopo.dispose();
         return;
       }
       // GPU replaces the interim potato paint only once both views exist, so a
@@ -480,18 +482,18 @@ async function mountGraphics() {
       try {
         newScope = await gpu.createGpuScope(scopeHost, lost);
       } catch (e) {
-        newTopo.dispose();
+        await newTopo.dispose();
         throw e;
       }
       if (gen !== graphicsGen) {
-        newScope.dispose();
-        newTopo.dispose();
+        await newScope.dispose();
+        await newTopo.dispose();
         return;
       }
       const oldTopo = topo as TopologyView | null;
       const oldScope = scope as ScopeView | null;
-      oldTopo?.dispose();
-      oldScope?.dispose();
+      await oldTopo?.dispose();
+      await oldScope?.dispose();
       topo = newTopo;
       scope = newScope;
       publishViews(topoHost, scopeHost);
