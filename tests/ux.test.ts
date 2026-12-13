@@ -230,6 +230,24 @@ test("boot failure and refused attach launches name the recovery instead of read
   // Declining the process-kill confirm names what did not happen, like Prune and Nomad.
   // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
   expect(app).toContain('`End cancelled — ${comm} (pid ${pid}) keeps running on ${shortName(i)}');
+  // Every other confirm-decline names what was kept and the button that still acts: bulk and
+  // single release/update, prune, preset/profile delete, and the discard-edits doors.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status templates verbatim
+  expect(app).toContain("`Release cancelled — ${targets.length} machine");
+  expect(app).toContain("Update cancelled — nothing sent to");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
+  expect(app).toContain("`Release cancelled — ${shortName(i)} keeps running.");
+  expect(app).toContain("Prune cancelled — nothing pruned.");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
+  expect(app).toContain("`Delete cancelled — preset ${name} is still listed.");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
+  expect(app).toContain("`Delete cancelled — the profile ${name} is kept.");
+  expect(app).toContain("Close cancelled — the unsaved profile edits are kept.");
+  expect(app).toContain("`Load cancelled — the unsaved profile edits are kept.");
+  // A launch terminal that throws before any socket existed names itself on the fleet page
+  // instead of vanishing into the submit caller's generic catch.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the status template verbatim
+  expect(app).toContain('`Could not launch — ${errMessage(e)}. Press Launch to try again.`');
   // Changing a preflight choice after a run marks the rows stale, not silently current.
   expect(doctor).toContain('"Checks are stale — press Run checks to check the current choices."');
   expect(doctor).toContain('row.classList.add("stale")');

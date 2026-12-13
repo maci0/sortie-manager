@@ -1073,8 +1073,8 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
     setStatus("bulk-status", verb === "release" ? "Select at least one machine to release" : verb === "pull" ? "Select a gauntlet machine to pull work from" : "Select a running gauntlet machine", "bad");
     return;
   }
-  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) return;
-  if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) return;
+  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) { setStatus("bulk-status", `Release cancelled — ${targets.length} machine${targets.length === 1 ? "" : "s"} keeps running. Press Release to release ${targets.length === 1 ? "it" : "them"}.`); return; }
+  if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { setStatus("bulk-status", `Update cancelled — nothing sent to ${targets.length} machine${targets.length === 1 ? "" : "s"}. Press Update to install the latest gauntlet and microagent.`); return; }
   // Import before asking would fail atomically; after the confirm, a failed chunk
   // must still name itself, or the generic catch below reads as a fleet failure.
   let runBulk: typeof import("./bulk.ts")["runBulk"];
@@ -1848,7 +1848,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       void term("components", { mode: "check" });
       return;
     case "update":
-      if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) return;
+      if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { if (selected === i.id) setStatus("action-status", `Update cancelled — nothing sent to ${shortName(i)}. Press Update to install the latest gauntlet and microagent.`); return; }
       if (selected !== i.id) return; // confirm awaited: the machine the user confirmed on may no longer be selected
       void term("components", { mode: "update" }).then(() => refreshFleet());
       return;
@@ -1874,7 +1874,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     }
     case "release": {
       if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }
-      if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) return;
+      if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) { if (selected === i.id) setStatus("action-status", `Release cancelled — ${shortName(i)} keeps running. Press Release to release it.`); return; }
       if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
       acting = true;
       const actBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
@@ -2166,7 +2166,9 @@ async function launchOnce(f: HTMLFormElement) {
     // socket existed, so nothing launched and the key may go; a socket that closed
     // without an exit frame resolves null below and keeps its key there instead.
     clearSubmitKey(launchSubmit, "launch");
-    throw e;
+    activity.toast(`Could not launch — ${errMessage(e)}. Press Launch to try again.`, "failed");
+    setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Press Launch to try again.`, "bad");
+    return;
   }
   await refreshFleet();
   if (code !== 0) {
@@ -2277,7 +2279,7 @@ function savePresetAs() {
 async function deleteChosenPreset() {
   const { deletePreset, trashPreset, parseTrash, presetName } = launchPresets;
   const name = $<HTMLSelectElement>("launch-preset").value;
-  if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) return;
+  if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) { if (name) setStatus("launch-status", `Delete cancelled — preset ${name} is still listed. Press Delete preset to delete it.`); return; }
   const delBtn = $<HTMLButtonElement>("preset-delete");
   delBtn.disabled = true;
   delBtn.setAttribute("aria-busy", "true");
@@ -2439,7 +2441,7 @@ async function openProfiles(keepEdit = false) {
             // A native confirm prompt cannot run inside the modal Profiles dialog (focus is trapped
             // behind it and the return path is inconsistent), so use the styled ask() dialog,
             // which stacks above it and returns focus to this button (WCAG 2.1.1, 2.4.3).
-            if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits and load this profile?", "The unsaved edits to the profile in the editor are lost.", "Discard edits", true))) return;
+            if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits and load this profile?", "The unsaved edits to the profile in the editor are lost.", "Discard edits", true))) { setStatus("profile-status", `Load cancelled — the unsaved profile edits are kept. Press ${c.name} again to load it and discard them.`); return; }
             profileLoaded = { name: c.name, script: c.script };
             nameEl.value = c.name;
             scriptEl.value = c.script;
@@ -2487,7 +2489,7 @@ async function saveProfile(remove: boolean) {
         delBtn.disabled = !name;
         return;
       }
-      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); saveBtn.disabled = false; delBtn.disabled = !name; return; }
+      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); saveBtn.disabled = false; delBtn.disabled = !name; setStatus("profile-status", `Delete cancelled — the profile ${name} is kept. Press Delete profile to delete it.`); return; }
       await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE" });
       setStatus("profile-status", `Deleted ${name}`, "good");
       profileLoaded = null;
@@ -2820,7 +2822,7 @@ async function boot() {
   // Escape closes a native dialog without the click handler: keep the same draft either way out.
   $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
   $("profiles-close").addEventListener("click", async () => {
-    if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true))) return;
+    if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true))) { setStatus("profile-status", "Close cancelled — the unsaved profile edits are kept. Press Close again to discard them."); return; }
     $<HTMLDialogElement>("profiles").close();
   });
   // Escape is the same door out: cancel the close while edits are unsaved.
@@ -2831,6 +2833,7 @@ async function boot() {
     e.preventDefault();
     void ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true).then((discard) => {
       if (discard) $<HTMLDialogElement>("profiles").close();
+      else setStatus("profile-status", "Close cancelled — the unsaved profile edits are kept. Press Close again to discard them.");
     });
   });
   $("doctor-close-top").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
@@ -2853,7 +2856,7 @@ async function boot() {
     pruneBtn.setAttribute("aria-busy", "true");
     pruneBtn.textContent = "Pruning…";
     try {
-      if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) return;
+      if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) { setStatus("fleet-action-status", "Prune cancelled — nothing pruned. Press Prune old sessions to forget archived or cancelled sessions."); return; }
       try {
         const r = await api<{ removed: string[] }>("prune", { method: "POST", headers: { "idempotency-key": submitKey(pruneSubmits, "prune", "{}") } });
         clearSubmitKey(pruneSubmits, "prune");
