@@ -646,6 +646,9 @@ test("no implicit lifecycle trust, registry pinned in-tree, check audits", () =>
   expect(read("bunfig.toml")).toContain('[install]');
   expect(read("bunfig.toml")).toContain('registry = "https://registry.npmjs.org"');
   expect(read("bun.lock")).toContain('"trustedDependencies": []');
+  // Fresh-release age floor (7 days): a same-day compromised tarball cannot
+  // enter via a lockfile regen; the frozen locked set is unaffected.
+  expect(read("bunfig.toml")).toContain("minimumReleaseAge = 604800");
   // A Makefile install must name the registry itself: BUN_CONFIG_REGISTRY
   // still overrides bunfig.toml, so the frozen-lockfile gate honors the
   // in-tree pin only when the recipe passes it explicitly.

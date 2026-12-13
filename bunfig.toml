@@ -1,5 +1,13 @@
 # Pin registry over user/global bunfig and .npmrc. BUN_CONFIG_REGISTRY / --registry still
 # override (unset in CI). bun.lock integrity hashes detect tarball mismatches from any
-# source.
+# source. minimumReleaseAge (7 days, seconds) gates new resolves only: a freshly
+# published tarball cannot enter the tree until it has aged a week, so a same-day
+# compromised release cannot land via a lockfile regen; the frozen locked set is
+# unaffected (verified: huge-age frozen dry-run still resolves the locked tree).
+# No ignoreScripts here: `trustedDependencies: []` in package.json already blocks
+# every dependency lifecycle script, and this package declares no root lifecycle
+# script, so the flag adds no coverage. Verified in a scratch copy: with the flag
+# a root postinstall is skipped; without it, it runs — the trusted list is the gate.
 [install]
 registry = "https://registry.npmjs.org"
+minimumReleaseAge = 604800

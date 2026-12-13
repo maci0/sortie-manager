@@ -218,7 +218,7 @@ alerts when enabled.
    lock/`package.json` mismatch is repaired by a reviewed lock diff rather than
    dead-ending at the frozen error (`d692f0c`, `Makefile` `install`, pinned in
    `tests/release.test.ts`);
-   registry pinned in `bunfig.toml`, `trustedDependencies: []` so no package
+   registry pinned in `bunfig.toml` with a 7-day fresh-release age floor (`minimumReleaseAge = 604800`, new resolves only; frozen locked set unaffected), `trustedDependencies: []` so no package
    runs install lifecycle scripts implicitly, and `make check`
    (via `bun run check`) runs
    `bun audit --registry=https://registry.npmjs.org` (explicit registry, `58a9f99`) plus
