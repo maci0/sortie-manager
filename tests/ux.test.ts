@@ -234,7 +234,7 @@ test("boot failure and refused attach launches name the recovery instead of read
   // must name itself on the fleet page once the dialog has closed.
   expect(app).toContain("let fleetFailed = false");
   expect(app).toContain('fleetFailed = bootFailed || !fleetLoaded');
-  expect(app).toContain('"Could not read the fleet — the startup failed above; press Retry in the header, or reload the page."');
+  expect(app).toContain('"Could not read the fleet because startup failed. Press Retry in the header or reload the page."');
   expect(app).toContain('"Launch outcome unknown — the terminal closed without reporting.');
   // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the launch template verbatim
   expect(app).toContain('`Launch failed (exit ${code}) — see the terminal output.');
@@ -391,7 +391,8 @@ test("profile panel stamps its Checked time on the server-anchored clock, not th
 test("empty results, a busy single-machine action, and the Nomad submit name the next step", () => {
   const lanes = readFileSync("web/lanes.ts", "utf8");
   expect(ops).toContain("No matching log entries. Adjust the filters and search again.");
-  expect(lanes).toContain("No machines match the filter or state. Clear the filters above to see the fleet.");
+  expect(lanes).toContain('emptyFleet || "Clear filters to see the full topology."');
+  expect(app).toContain('"Could not read the fleet. Retrying automatically…"');
   expect(prov).toContain("Press Retry loading jobs to try again.");
   expect(prov).not.toContain("Reopen this dialog to try again.");
   expect(app).toContain('const ACTION_BUSY = "Another action is already running on this machine; wait for it to finish";');
@@ -602,7 +603,7 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   const pv = readFileSync("web/profile-views.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
   expect(insights).toContain("function overflowRow(title: string, rest: HTMLElement[], collapsed: string)");
-  expect(insights).toContain("more.textContent = open ? `Fold " + "$" + "{title} to " + "$" + "{rest.length} rows` : collapsed;");
+  expect(insights).toContain("more.textContent = open ? `Fold to " + "$" + "{DASH_ROWS} rows` : collapsed;");
   expect(insights).not.toContain('"Show less"');
   expect(insights).toContain("const dashExpanded = new Set<string>();");
   expect(insights).toContain('`and ' + '$' + '{h.restGroups} more with ' + '$' + '{h.restMachines} machines`');

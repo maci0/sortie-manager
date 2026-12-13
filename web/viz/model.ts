@@ -33,31 +33,29 @@ export function lampOf(machine: string): Lamp {
 }
 
 /** Same values as the `--night` etc. custom properties in web/style.css; keep them in step.
- *  `route` is the violet accent reserved for the selected machine's route and the
- *  primary key (the color of B612 cockpit annunciators, not a web gradient stop): series
- *  colors are `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace),
+ *  Periwinkle marks controls and routes. Series colors are `trace` (cyan, the primary trace) and `trace2` (text, the secondary trace),
  *  so a route or amber trace cannot be mistaken for the selected route or a caution.
  *  `trace3` is the midpoint of that cyan-to-text ramp for a third categorical series, so
  *  the ramp stays inside the trace pair instead of borrowing another meaning's color. */
 export const COLORS = {
-  night: "#0c0e15",
-  panel: "#141720",
-  raised: "#1e2330",
+  night: "#0b0e16",
+  panel: "#121621",
+  raised: "#1d2331",
   hair: "#7c879f",
-  selection: "#2b2b49",
+  selection: "#24294a",
   grid: "#808ba4",
   rule: "#929db5",
-  text: "#f1f3fb",
-  dim: "#adb6cc",
-  cyan: "#77caff",
-  route: "#ab9aff",
+  text: "#f2f5ff",
+  dim: "#a6b0c6",
+  cyan: "#70ccff",
+  route: "#9eabff",
   amber: "#f8c46a",
-  red: "#ff8394",
-  green: "#54dfae",
+  red: "#ff8896",
+  green: "#48dfac",
   idle: "#9ca8c2",
-  trace: "#77caff",
-  trace2: "#f1f3fb",
-  trace3: "#b4dffd",
+  trace: "#70ccff",
+  trace2: "#f2f5ff",
+  trace3: "#b1e1ff",
 } as const;
 
 /** Non-finite or non-positive chart scale becomes no drawable range: callers skip the series and the grid. */
@@ -83,7 +81,7 @@ const LINK_OF: Record<string, string> = Object.assign(Object.create(null) as Rec
   provider: "SSH",
 });
 
-export type MachineNode = { id: string; label: string; detail: string; lamp: Lamp; backend: string };
+export type MachineNode = { id: string; rate?: number | null; label: string; detail: string; lamp: Lamp; backend: string };
 
 export type Graph = {
   machines: MachineNode[];

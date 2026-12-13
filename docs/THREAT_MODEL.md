@@ -646,6 +646,10 @@ Topology views group the existing filtered session list locally. Selecting a mac
 
 Layout controls store only numerical panel sizes in browser storage. The client clamps restored sizes to the available space. Folding a pane does not stop sessions or change the selected machines.
 
+The sidebar clears text, profile and state filters locally. Bulk actions still include checked machines outside the filter. The selection label counts them separately.
+
+Refresh fleet repeats the authenticated session list read and, on success, the existing Gauntlet refresh. The timestamp marks the session list update. Fleet and Telemetry navigate within the page. Topology rate comparisons and resource meters use readings already in the browser.
+
 Expanding a topology group reveals machines already in the visible fleet. It does not change the filter, bulk selection or sampling scope.
 
 Folding a workload table cancels browser sampling for that table and prevents new scans while folded. Sorting an unchanged group reorders existing readings locally.

@@ -1,6 +1,7 @@
 import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
-import { natural, showDialogRestoringFocus } from "./dom.ts";
+import { el, meter, natural, showDialogRestoringFocus } from "./dom.ts";
+import { lampOf } from "./viz/model.ts";
 import { formatBytes } from "./bytes.ts";
 import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
 
@@ -223,11 +224,14 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
       label.style.textTransform = "none";
       label.style.letterSpacing = "normal";
       label.style.color = "var(--text)";
-      label.style.borderColor = "var(--grid)";
+      label.style.borderColor = "var(--seam)";
       tr.append(label);
-      for (const value of [row.id, row.machine, row.cpu, row.gpu, row.memory, row.disk]) {
+      tr.insertCell().textContent = row.id;
+      tr.insertCell().append(el("span", { className: `lamp ${lampOf(row.machine)}`, "aria-hidden": "true" }), row.machine);
+      for (const value of [row.cpu, row.gpu, row.memory, row.disk]) {
         const cell = tr.insertCell();
-        cell.textContent = typeof value === "number" ? `${value.toFixed(1)}%` : (value ?? "n/a");
+        if (value === null) cell.textContent = "n/a";
+        else cell.append(meter(value / 100), `${value.toFixed(1)}%`);
       }
       for (const rate of [row.read, row.write, row.receive, row.send]) tr.insertCell().textContent = formatRate(rate);
       formatRow(tr);

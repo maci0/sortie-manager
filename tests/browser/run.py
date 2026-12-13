@@ -207,6 +207,17 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     tiles = page.locator("#lanes button[data-machine]")
     expect(tiles).to_have_count(6)
     expect(page.locator("#lanes .lane > svg:visible path")).to_have_count(6)
+    expect(page.locator("#visible-count")).to_have_text("6")
+    expect(page.locator("#sync-time")).to_contain_text("Updated")
+    bars = page.locator("#lanes .bar-meter > span")
+    expect(bars).to_have_count(6)
+    assert bars.evaluate_all("els => Math.max(...els.map(el => parseFloat(el.style.width))) === 100")
+    tiles.first.hover()
+    expect(page.locator("#lanes path.highlight")).to_have_count(1)
+    page.mouse.move(0, 0)
+    with page.expect_response("**/api/sessions"):
+        page.get_by_role("button", name="Refresh fleet").click()
+    expect(page.locator("#refresh-fleet")).to_be_enabled()
     capture("01-fleet")
     sidebar = page.locator(".fleet")
     machine_toggle = page.get_by_role("button", name=re.compile(r"^(Show|Hide) Machines panel$"))
@@ -225,6 +236,8 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
         rect = grip.bounding_box()
         assert rect
         x, y = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
+        edge = pane.evaluate("el => { const r = el.getBoundingClientRect(); return [r.right, r.bottom] }")
+        assert 0 <= (x - edge[0] if axis == "width" else y - edge[1]) <= 16
         page.mouse.move(x, y)
         page.mouse.down()
         page.mouse.move(x + 45, y + 45)
@@ -348,12 +361,27 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#fleet input:checked")).to_have_count(0)
     view.select_option("")
     expect(page.get_by_role("heading", name="Profile mix")).to_be_visible()
+    page.locator("#fleet input").first.check()
+    page.locator("#fleet-filter").fill("storefront")
+    expect(page.locator("#visible-count")).to_have_text("1")
+    expect(page.locator("#bulk-count")).to_have_text("0 of 1 visible selected, plus 1 hidden")
+    page.locator('[data-lamp="running"]').click()
+    expect(page.locator("#filter-count")).to_have_text("1 of 6 machines · running")
+    page.locator("#fleet-filter").fill("no-such-repository")
+    expect(page.locator("#lanes")).to_contain_text("Clear filters")
+    page.locator("#clear-filters").click()
+    expect(page.locator("#fleet-filter")).to_be_focused()
+    expect(page.locator("#fleet .pick")).to_have_count(6)
+    expect(page.locator("#fleet-scope")).to_be_hidden()
+    page.locator("#fleet input").first.uncheck()
     sort = page.locator("#fleet-sort")
     sort.select_option("oldest")
     expect(page.locator("#fleet .repo").first).to_have_text("docs")
     sort.select_option("state")
-    for width in (390, 1024, 1440):
+    for width in (320, 390, 1024, 1440):
         page.set_viewport_size({"width": width, "height": 960})
+        assert page.locator(".bar-actions button:visible").evaluate_all(
+            "buttons => buttons.every(b => b.scrollWidth <= b.clientWidth)"), width
         expect(page.locator("#totals")).to_be_visible()
         assert page.locator("#totals").evaluate("el => el.scrollWidth <= el.clientWidth")
         assert page.locator("#lanes").evaluate("el => el.scrollWidth <= el.clientWidth")
@@ -373,6 +401,8 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     )
     expect(resources.locator("tbody tr")).to_have_count(6)
     expect(resources.locator("tbody")).to_contain_text("%")
+    assert resources.locator("tbody td").evaluate_all(
+        "cells => cells.every(c => c.textContent.endsWith('%') === !!c.querySelector('.bar-meter'))")
     names = resources.locator("tbody tr th")
     ascending = names.all_text_contents()
     assert len(ascending) == 6
@@ -425,6 +455,13 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     page.locator("#fleet .pick").click()
     expect(page.locator("#machine-title")).to_contain_text("ledger")
     expect(page.locator("#v-mem")).to_contain_text("GiB")
+    page.locator("#jump-telemetry").click()
+    expect(page.locator("#telemetry-title")).to_be_focused()
+    expect(page.locator("#telemetry-title")).to_be_in_viewport()
+    page.locator("#overview").click()
+    expect(page.locator("#machine-body")).to_be_hidden()
+    expect(page.locator("#fleet-filter")).to_have_value("acme/ledger")
+    page.locator("#fleet .pick").click()
     page.get_by_text("Job timeline", exact=True).click()
     expect(page.locator("#job-timeline-results")).to_contain_text("started")
 
@@ -560,6 +597,10 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(cluster.locator("tbody tr:visible")).to_have_count(6)
 
     seed = sessions["items"][0]
+    sessions["items"] = []
+    page.goto(base + "/")
+    expect(page.locator("#lanes")).to_contain_text("Launch one to start.")
+    expect(page.locator("#fleet").get_by_role("button", name="Launch a machine")).to_be_visible()
     sessions["items"] = [
         dict(seed, id=f"20261101-09{n // 60:02}{n % 60:02}", name=f"worker-{n:02}",
              profile="shell" if n < 32 else "custom" if n < 61 else "ghrunner",
@@ -575,7 +616,8 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     capture("07-large-fleet")
     more.click()
     expect(page.locator("#lanes button[data-machine]:visible")).to_have_count(40)
-    page.get_by_role("button", name=re.compile(r"Fold shell to \d+ tiles in shell")).click()
+    page.get_by_role("button", name="Fold to 4 tiles in shell").click()
+    expect(page.locator("#lanes button[data-machine]:visible")).to_have_count(12)
     topology.select_option("state")
     expect(page.locator("#lanes strong").first).to_have_text("Failed")
     sidebar_grip = page.get_by_role("separator", name="Machines panel resize")

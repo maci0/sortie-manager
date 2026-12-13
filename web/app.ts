@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, el, natural, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, el, meter, natural, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -14,7 +14,6 @@ import type { PresetForm } from "./presets.ts";
 import type { AgentTelemetry } from "./agent-telemetry.ts";
 import type { FleetStats } from "./gauntlet.ts";
 import { formatBytes, formatCount } from "./bytes.ts";
-import { pctOf } from "../pct.ts";
 import { browserClocks, dateOf, parseHttpDateMs, parseInstantMs, ServerClock } from "./time.ts";
 import { everyMs, REAL_BROWSER_TIMERS, withDeadline, type BrowserTimers } from "./timers.ts";
 import type { Card, Item, Run } from "./types.ts";
@@ -290,9 +289,15 @@ function ask(title: string, text: string, okLabel: string, danger = false): Prom
   });
 }
 
+function icon(d: string): SVGElement {
+  const mark = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  mark.append(svg("path", { d }));
+  return mark;
+}
+
 /** One figure with its name, and a line of detail under it. */
-function kpi(value: string, name: string, sub = ""): HTMLElement {
-  return el("div", { className: "kpi" }, el("span", { className: "kpi-value" }, value), el("span", { className: "kpi-name" }, name), ...(sub ? [el("span", { className: "kpi-sub" }, sub)] : []));
+function kpi(value: string, name: string, sub = "", symbol?: string): HTMLElement {
+  return el("div", { className: "kpi" }, el("span", { className: "kpi-value" }, value), el("span", { className: "kpi-name" }, ...(symbol ? [icon(symbol)] : []), name), ...(sub ? [el("span", { className: "kpi-sub" }, sub)] : []));
 }
 
 function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
@@ -557,6 +562,7 @@ function drawTopology() {
       const rate = tokRate(i.id);
       return {
         id: i.id,
+        rate,
         label: shortName(i),
         detail: rate === null ? i.profile : `${tok(rate)} tok/s`,
         lamp: lampOf(i.machine),
@@ -583,7 +589,7 @@ function drawTopology() {
     },
   );
   void guard(lanesPromise.then((lanes) => {
-    if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology);
+    if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology, items.length ? "" : emptyFleetText());
   }), "action-status");
   topo?.render(g, layoutOf(g, host.clientWidth, host.clientHeight));
 }
@@ -755,7 +761,7 @@ let gauntletGen = 0;
 /** Set when boot's meta fetch fails: the startup-failed line owns #fleet-count, so fleet polls stop writing it. */
 let bootFailed = false;
 
-async function refreshFleet() {
+async function refreshFleet(withStats = false) {
   const gen = ++fleetGen;
   const goneName = selected ? shortName(items.find((i) => i.id === selected) ?? { repo: null, id: selected } as Item) : null;
   try {
@@ -775,17 +781,20 @@ async function refreshFleet() {
     view.value = active;
     fleetLoaded = true;
     fleetFailed = false;
+    const time = dateOf(serverClock.now(browserClocks.wall(), browserClocks.mono()))?.toLocaleTimeString() ?? na;
+    $("sync-time").textContent = `Updated ${time}`;
   } catch (e) {
     if (gen !== fleetGen) return;
     // A boot failure stops the polls that would retry, so the list must stop
     // claiming it is still reading: say so and name the reload. A live poll
     // keeps retrying on its own, so "Reading…" there means in-flight.
     fleetFailed = bootFailed || !fleetLoaded;
+    $("sync-time").textContent = "Refresh failed";
     if (fleetFailed) renderFleet();
     if (!bootFailed) $("fleet-count").textContent = e instanceof ApiError && e.kind === "auth" ? e.message : `fleet unavailable: ${errMessage(e)} (retrying automatically)`;
     return;
   }
-  if (!bootFailed) $("fleet-count").textContent = meta ? `${items.length} machine${items.length === 1 ? "" : "s"}, sortie ${meta.version}` : `${items.length} machine${items.length === 1 ? "" : "s"}`;
+  if (!bootFailed) $("fleet-count").textContent = meta ? `${items.length} machine${items.length === 1 ? "" : "s"} · v${meta.version}` : `${items.length} machine${items.length === 1 ? "" : "s"}`;
   // One id set per poll: membership per checked id was O(checked x fleet) on every 15 s poll.
   const present = new Set(items.map((i) => i.id));
   for (const id of checked) if (!present.has(id)) checked.delete(id);
@@ -811,6 +820,7 @@ async function refreshFleet() {
   }
   renderFleet();
   if (selected) renderFacts(lastStatus);
+  if (withStats) await refreshGauntlet();
 }
 
 let lastTicked: string | null = null;
@@ -864,6 +874,12 @@ function fleetRow(i: Item): HTMLLIElement {
   return el("li", { className: "row" }, box, b);
 }
 
+function emptyFleetText() {
+  if (fleetLoaded) return "sortie ls returned no machines. Launch one to start.";
+  if (bootFailed) return "Could not read the fleet because startup failed. Press Retry in the header or reload the page.";
+  return fleetFailed ? "Could not read the fleet. Retrying automatically…" : "Reading the fleet…";
+}
+
 function renderFleet() {
   const all = queried();
   // One pass counts every chip: filtering per chip is O(chips x fleet) on each keystroke and poll.
@@ -874,6 +890,7 @@ function renderFleet() {
     chip.setAttribute("aria-pressed", String(chip.dataset.lamp === stateFilter));
   }
   const shown = visibleItems();
+  $("visible-count").textContent = fleetLoaded ? String(shown.length) : "";
   const rows: HTMLElement[] = [];
   if (groupBy === "none") rows.push(...shown.map(fleetRow));
   else {
@@ -906,24 +923,14 @@ function renderFleet() {
   const focusIsCheckbox = focusEl?.getAttribute("type") === "checkbox";
   const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id ?? (focusIsCheckbox ? focusEl?.parentElement?.querySelector<HTMLElement>(".pick")?.dataset.id : undefined);
   const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
-  const emptyNote = el("li", { className: "fleet-empty" }, !fleetLoaded ? (fleetFailed ? "Could not read the fleet — the startup failed above; press Retry in the header, or reload the page." : "Reading the fleet…") : items.length ? "No machines match the filter or state." : "sortie ls returned no machines. Launch one to start.");
+  const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : emptyFleetText());
   if (fleetLoaded && !items.length) {
     const launchBtn = el("button", { type: "button", className: "mini" }, "Launch a machine");
     launchBtn.addEventListener("click", () => void guard(openLaunch(), "action-status"));
     emptyNote.append(" ", launchBtn);
   }
-  if (items.length && shown.length === 0) {
-    // Clear every scope that can empty the list: the text/state filters AND the profile view
-    // above them (queried() scopes by view.value), else the remedy re-renders the same empty list.
-    const clearFilter = el("button", { type: "button", className: "mini" }, "Clear filters");
-    clearFilter.addEventListener("click", () => {
-      stateFilter = null;
-      view.value = "";
-      setFilter("");
-      $<HTMLInputElement>("fleet-filter").focus();
-    });
-    emptyNote.append(" ", clearFilter);
-  }
+  $("fleet-scope").hidden = !(fleetQuery || view.value || stateFilter);
+  $("filter-count").textContent = `${shown.length} of ${items.length} machines${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
   $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
   const restore = focusId ? $("fleet").querySelector<HTMLElement>(`.pick[data-id="${CSS.escape(focusId)}"]`) : undefined;
   if (restore) (focusIsCheckbox ? restore.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]') : restore)?.focus();
@@ -1004,13 +1011,19 @@ function renderDashboard() {
 
 function emptyDashboard(): HTMLElement {
   const clear = el("button", { type: "button", className: "mini" }, "Clear filters");
-  clear.addEventListener("click", () => {
-    stateFilter = null;
-    view.value = "";
-    setFilter("");
-    $<HTMLInputElement>("fleet-filter").focus();
-  });
+  clear.addEventListener("click", clearFilters);
   return el("p", { className: "hint" }, "No machines match the current filter, profile view or state. ", clear);
+}
+
+function clearFilters() {
+  if (bulking) {
+    setStatus("bulk-status", "a bulk action is already running; wait for it to finish", "bad");
+    return;
+  }
+  stateFilter = null;
+  view.value = "";
+  setFilter("");
+  $<HTMLInputElement>("fleet-filter").focus();
 }
 
 async function paintDashboard({ overview }: typeof import("./insights.ts")) {
@@ -1076,14 +1089,18 @@ function syncBulk() {
   view.disabled = bulking;
   const shown = visibleItems();
   const all = $<HTMLInputElement>("check-all");
-  all.checked = shown.length > 0 && shown.every((i) => checked.has(i.id));
-  all.indeterminate = shown.some((i) => checked.has(i.id)) && !all.checked;
+  let visibleChecked = 0;
+  for (const i of shown) if (checked.has(i.id)) visibleChecked++;
+  all.checked = shown.length > 0 && visibleChecked === shown.length;
+  all.indeterminate = visibleChecked > 0 && !all.checked;
   $("bulk").classList.toggle("has-selection", checked.size > 0);
-  $("bulk-count").textContent = checked.size ? `${checked.size} of ${shown.length} visible selected` : "Select all visible machines";
+  const hiddenChecked = checked.size - visibleChecked;
+  const selection = `${visibleChecked} of ${shown.length} visible selected${hiddenChecked ? `, plus ${hiddenChecked} hidden` : ""}`;
+  $("bulk-count").textContent = checked.size ? selection : "Select all visible";
   // The wrapping label's text is the accessible name, so the count rides on it:
   // a screen reader landing on the box otherwise hears only "mixed" with no
   // number and no total (WCAG 4.1.2). `indeterminate` already voices "mixed".
-  all.setAttribute("aria-label", checked.size ? `Select all visible machines, ${checked.size} of ${shown.length} visible selected` : "Select all visible machines");
+  all.setAttribute("aria-label", checked.size ? `Select all visible machines, ${selection}` : "Select all visible machines");
   const ticked = items.filter((i) => checked.has(i.id));
   const gauntlet = ticked.filter((i) => i.profile === "gauntlet");
   const runningGauntlet = gauntlet.filter((i) => i.machine === "running");
@@ -1273,10 +1290,10 @@ async function refreshGauntlet() {
   const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
   setStatus("totals-note", `${note}${f.truncated ? "; a long journal counts only its newest reviews" : ""}`, failedMachines.length ? "bad" : "");
   $("totals-list").replaceChildren(
-    kpi(tok(f.tokens), "tokens", `${f.tokens && Number.isFinite(f.thinking / f.tokens) ? Math.min(100, Math.round((f.thinking / f.tokens) * 100)) : 0}% thinking`),
-    kpi(String(f.reviews), "reviews done", outcomes(f)),
-    kpi(String(f.inFlight), "in flight"),
-    kpi(linesChanged(f), "lines changed"),
+    kpi(tok(f.tokens), "Tokens", `${f.tokens && Number.isFinite(f.thinking / f.tokens) ? Math.min(100, Math.round((f.thinking / f.tokens) * 100)) : 0}% thinking`, "M4 6a8 3 0 1 0 16 0a8 3 0 1 0-16 0v12a8 3 0 1 0 16 0V6M4 12a8 3 0 1 0 16 0"),
+    kpi(String(f.reviews), "Reviews done", outcomes(f), "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12l3 3 5-6"),
+    kpi(String(f.inFlight), "In flight", "", "M21 3 3 10l7 4 4 7zM10 14 21 3"),
+    kpi(linesChanged(f), "Lines changed", "", "M7 7l-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"),
   );
   // Name breaks a token tie, so equal-token agents render in one order whatever order the JSON keys arrived in.
   const agents = Object.entries(f.byAgent).sort((a, b) => b[1].tokens - a[1].tokens || codepoint(a[0], b[0]));
@@ -1601,28 +1618,12 @@ function renderInfo(i: Info) {
 /** Newest sample received while the tab was hidden; its visible redraw waits for the tab to return. */
 let pendingSample: Metrics | null = null;
 
-/** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
-function meter(fraction: number): HTMLElement {
-  const f = Number.isFinite(fraction) ? fraction : 0;
-  return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
-}
-
 /** Percent text for a meter value labeled in words (filesystem used): whole percent, or n/a when missing (never zero). */
 function pctText(v: number): string {
   if (!Number.isFinite(v)) return na;
   // `v * 100` overflows for a ratio past ~1e306 (malformed df counters): saturate instead of printing "Infinity% full".
   const p = v * 100;
   return `${Math.round(Number.isFinite(p) ? p : v > 0 ? Number.MAX_SAFE_INTEGER : 0)}% full`;
-}
-
-/** A plain proportion bar; `tone` is a `.bar-meter` modifier class. */
-function share(fraction: number, tone = ""): HTMLElement {
-  const m = el("span", { className: `bar-meter ${tone}`, "aria-hidden": "true" });
-  const fill = el("span");
-  const f = pctOf(fraction, 1) ?? 0;
-  fill.style.width = `${f.toFixed(1)}%`;
-  m.append(fill);
-  return m;
 }
 
 async function endProcess(pid: number, started: number, comm: string) {
@@ -2711,6 +2712,41 @@ async function saveProfile(remove: boolean) {
 }
 
 async function boot() {
+  const pulse = "M2 12h5l3-9 4 18 3-9h5";
+  const layers = "M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5";
+  const shield = "M12 3 4 6v5q0 6 8 10 8-4 8-10V6z M8.5 11.5l2.5 2.5 5-5";
+  const bin = "M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7";
+  for (const [id, path] of Object.entries({
+    overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
+    "open-resources": pulse,
+    "jump-telemetry": pulse,
+    "open-provisioning": "M3 6h12M3 12h8M3 18h6M21 15a5 5 0 1 1-10 0 5 5 0 1 1 10 0M16 12v3l2 1",
+    "open-profiles": layers,
+    "profiles-title": layers,
+    "open-doctor": shield,
+    "doctor-title": shield,
+    "open-nomad": "M4 19V5l16 14V5",
+    "launch-title": "M12 4v16M4 12h16",
+    "map-title": "M9 3h6v5H9z M3 16h6v5H3z M15 16h6v5h-6z M12 8v4M6 16v-4h12v4",
+    "fleet-title": "M3 4h18v12H3z M8 20h8M12 16v4",
+    "refresh-fleet": "M21 10a9 9 0 1 0-2 8M21 4v6h-6",
+    prune: bin,
+  })) $(id).prepend(icon(path));
+  defined(document.querySelector("#totals .kpi-name")).prepend(icon("M3 18a10 10 0 1 1 18 0M12 15l5-6M3 18h18"));
+  $("jump-telemetry").onclick = () => {
+    const title = $("telemetry-title");
+    title.focus({ preventScroll: true });
+    const machine = $("machine");
+    const header = defined(machine.querySelector("header"));
+    if (getComputedStyle(header).position === "sticky") {
+      machine.scrollTop += title.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
+    } else title.scrollIntoView({ block: "start" });
+  };
+  $("overview").onclick = () => {
+    if (selected) void deselect();
+    $("machine").scrollTop = 0;
+    $("machine-title").focus();
+  };
   const logDetails = $<HTMLDetailsElement>("log-search");
   const timelineDetails = $<HTMLDetailsElement>("job-timeline");
   function loadOperations() {
@@ -2783,6 +2819,7 @@ async function boot() {
   // dataset.act is the DOM boundary (a string); the cast names the closed set act() switches on, so a bad data-act fails tsc at a new arm instead of silently falling through.
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act as MachineAction, b), "action-status"));
   const filter = $<HTMLInputElement>("fleet-filter");
+  $("clear-filters").addEventListener("click", clearFilters);
   filter.addEventListener("input", () => {
     fleetQuery = filter.value;
     renderFleet();
@@ -3085,7 +3122,7 @@ async function boot() {
     } finally {
       pruneBtn.disabled = false;
       pruneBtn.removeAttribute("aria-busy");
-      pruneBtn.textContent = "Prune old sessions";
+      pruneBtn.replaceChildren(icon(bin), "Prune old sessions");
       void refreshFleet();
     }
   });
@@ -3094,6 +3131,12 @@ async function boot() {
   const fleetReady = refreshFleet();
   if (!(await metaReady)) return;
   await fleetReady;
+  const refresh = $<HTMLButtonElement>("refresh-fleet");
+  refresh.disabled = false;
+  refresh.onclick = () => {
+    refresh.disabled = true;
+    void guard(refreshFleet(true), "fleet-action-status").finally(() => { refresh.disabled = false; });
+  };
   if (items.some((i) => i.id === location.hash.slice(1))) select(location.hash.slice(1)); // a reload keeps the machine
   // Hidden tabs do not poll or re-render: ticks check visibility, and returning
   // refreshes at once so a long-hidden page never shows a stale fleet.

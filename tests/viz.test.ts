@@ -175,9 +175,9 @@ test("viz COLORS and lamp colours agree with the CSS custom properties they mirr
   expect(css).not.toMatch(/#fff\b/);
   expect(COLORS.trace).toBe(COLORS.cyan);
   expect(COLORS.trace2).toBe(COLORS.text);
-  // trace3 is the midpoint of the trace-to-trace2 ramp (cyan #77caff to text #f1f3fb),
-  // so a third categorical series stays on the ramp instead of borrowing route violet.
-  expect(COLORS.trace3).toBe("#b4dffd");
+  // trace3 is the midpoint of the trace-to-trace2 ramp (cyan #70ccff to text #f2f5ff),
+  // so a third categorical series stays on the ramp instead of borrowing route periwinkle.
+  expect(COLORS.trace3).toBe("#b1e1ff");
   expect(vars.get("--selection")).toBe(COLORS.selection.toLowerCase());
   expect(vars.get("--grid")).toBe(COLORS.grid.toLowerCase());
   // Sign-in quotes the --hair token itself, never an orphan border hex beside the palette.
@@ -513,18 +513,18 @@ test("one palette carries every view: login, dashboard series and history quote 
   const history = readFileSync("web/history.ts", "utf8");
   const series = readFileSync("web/series.ts", "utf8");
   const css = readFileSync("web/style.css", "utf8");
-  // Login carries the app tokens verbatim (night plate, panel, hair rule, violet route, selection).
+  // Login carries the app tokens verbatim (night plate, panel, hair rule, periwinkle route, selection).
   for (const hex of [COLORS.night, COLORS.panel, COLORS.hair, COLORS.raised, COLORS.route, COLORS.selection, COLORS.text, COLORS.dim]) {
     expect(login.toLowerCase()).toContain(hex.toLowerCase());
   }
   expect(login).toContain("border: 1px solid #7c879f");
   expect(login).not.toContain("#62766a");
   expect(login).not.toMatch(/#e26ad4|#12203a|#3a1f4a|#d7e2f0|#8fa4bf|#141e2c|#2c394b/i);
-  expect(css).toContain("--route-hover: #c4b9ff;");
+  expect(css).toContain("--route-hover: #bbc5ff;");
   expect(css).toContain("background: var(--route-hover)");
   // Categorical series are derived from COLORS in one lazy-only module; no orphan hex palettes ship.
   expect(series).toContain("COLORS.trace");
-  // Route violet is reserved to the selected machine and the primary key: a categorical
+  // Route periwinkle is reserved to the selected machine and the primary key: a categorical
   // series (history session, profile-mix slice) painted with it would read as selected.
   expect(series).not.toContain("COLORS.route");
   expect(SERIES).not.toContain(COLORS.route);
@@ -540,21 +540,21 @@ test("one palette carries every view: login, dashboard series and history quote 
 test("one night plate carries every surface: dialog scrim is night at 78%, dashboard headings stay in sentence case, launch icon is decorative", () => {
   const css = readFileSync("web/style.css", "utf8");
   const html = readFileSync("web/index.html", "utf8");
-  expect(css).toContain("dialog::backdrop { background: rgba(12, 14, 21, 0.78); }");
+  expect(css).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
   expect(css).toMatch(/\.dashboard \.card h3 \{[^}]*text-transform: none/);
   expect(html).not.toContain("\uFF0B");
   expect(html).toContain('id="open-launch"><svg class="icon" aria-hidden="true"');
 });
 
-test("the violet route accent matches the mark and the renderer palette", () => {
+test("the periwinkle route accent matches the mark and the renderer palette", () => {
   const css = readFileSync("web/style.css", "utf8");
   const html = readFileSync("web/index.html", "utf8");
-  expect(css).toContain("--route: #ab9aff;");
-  expect(css).toContain("--route-hover: #c4b9ff;");
+  expect(css).toContain("--route: #9eabff;");
+  expect(css).toContain("--route-hover: #bbc5ff;");
   expect(css).not.toMatch(/--magenta|#b8a6ff|#c9bcff/i);
-  expect(COLORS.route).toBe("#ab9aff");
-  expect(html).toContain("%23ab9aff");
+  expect(COLORS.route).toBe("#9eabff");
+  expect(html).toContain("%239eabff");
   expect(html).not.toContain("b8a6ff");
   // The only gradient is the topology dot grid.
   expect(readFileSync("web/branches.css", "utf8").match(/radial-gradient/g)).toHaveLength(1);
@@ -567,28 +567,28 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   const login = readFileSync("src/loginpage.ts", "utf8");
   const term = readFileSync("web/term.ts", "utf8");
   // Deliberate type scale (B612 placard labels over a mono numeric step), not framework defaults.
-  expect(css).toContain("--step--2: 0.6875rem;");
+  expect(css).toContain("--step--2: 0.75rem;");
   expect(css).toContain("--step--1: 0.8125rem;");
   expect(css).toContain("--step-0: 0.9375rem;");
   expect(css).toContain("--step-1: 1.125rem;");
   expect(css).toContain("--step-2: 1.75rem;");
   expect(css).toContain('--num: "B612 Mono", ui-monospace, monospace;');
   // The modal dim is the night plate itself, never an off-palette navy wash.
-  expect(css).toContain("dialog::backdrop { background: rgba(12, 14, 21, 0.78); }");
+  expect(css).toContain("dialog::backdrop { background: rgba(11, 14, 22, 0.78); }");
   expect(css).not.toContain("rgba(4, 9, 18");
   expect(css).toContain("border: 1px solid var(--hair); border-radius: 1rem;");
   expect(login).toContain("border-radius: 1rem;");
   expect(login).not.toContain("glass-cockpit");
   // Every carrier quotes the same tokens: favicon, sign-in plate, terminal theme.
-  expect(html).toContain('content="#0c0e15"');
-  expect(login).toContain('content="#0c0e15"');
+  expect(html).toContain('content="#0b0e16"');
+  expect(login).toContain('content="#0b0e16"');
   expect(term).toContain("background: COLORS.night");
   expect(term).toContain("cursor: COLORS.route");
   // Sign-in carries the wordmark favicon too, not the browser default: one mark everywhere.
-  expect(login).toContain("%23ab9aff");
+  expect(login).toContain("%239eabff");
   // The sign-in heading draws the same route glyph as the app bar, not the wordmark alone.
-  expect(login).toContain('viewBox="0 0 30 30" fill="currentColor"><path d="M2 14 28 3 17 29l-3-11 8-9-10 8z"/></svg>sortie <span>manager</span>');
-  expect(login).toContain("h1 svg { flex: none; color: #ab9aff; margin-right: 0.25rem; }");
+  expect(login).toContain('viewBox="0 0 30 30" fill="currentColor"><path d="M1 17 12 3h17L18 17h-7l7-9h-3l-7 9zM1 27l6-7h10l-6 7z"/></svg>sortie <span>manager</span>');
+  expect(login).toContain("h1 svg { flex: none; color: #9eabff; margin-right: 0.25rem; }");
   // Every ANSI slot is a plate paint: no xterm stock colour leaks into remote output.
   for (const slot of ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white", "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"]) {
     expect(term).toContain(`${slot}: COLORS.`);
@@ -602,7 +602,8 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   // from those and read as the framework default, so type stays on the pinned pair.
   expect(css).not.toMatch(/font-weight:\s*(500|600)\b/);
   expect(css).toContain("font: 700 var(--step-2)/1.2 var(--num);");
-  expect(css).toContain("font: 700 0.8125rem/1 var(--ui);");
+  expect(css).toContain("font: var(--step-0)/1.45 var(--ui);");
+  expect(css).toContain(".fleet-list .repo { grid-area: repo; font-weight: 700; font-size: var(--step-0);");
   // Every text size quotes the --step scale; no raw size sits between two steps.
   for (const raw of ["font-size: 0.75rem;", "font-size: 0.875rem;", "font-size: 1.625rem;"]) {
     expect(css).not.toContain(raw);
@@ -618,12 +619,12 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   expect(css).toContain("::-webkit-scrollbar-thumb { background: var(--rule); }");
   expect(login).toContain("::-webkit-scrollbar-thumb { background: #929db5; }");
   // Native disclosure and progress take the cockpit paint, not UA chrome.
-  expect(css).toContain('summary::marker { content: "▸ "; color: var(--dim); }');
+  expect(css).toContain('.group-head[aria-expanded="true"]::before, details[open] > summary::after { transform: rotate(45deg); }');
   expect(css).toContain("progress, .bar-meter, .core { border: 1px solid CanvasText; }");
   // Checkboxes and radios take the shared palette everywhere, not UA accent chrome:
   // fleet ticks, dialog toggles and the render-mode radios read as one cockpit.
   expect(css).toContain("appearance: none; -webkit-appearance: none;");
-  expect(css).toContain('input[type="checkbox"]:checked::before { content: "✓"; background: var(--route); }');
+  expect(css).toContain('input[type="checkbox"]:checked::before { background: var(--route); }');
   expect(css).not.toContain("accent-color");
   expect(css).not.toContain("@media (forced-colors: none)");
   expect(html).toContain('<span class="mark-name">sortie <span>manager</span></span>');
@@ -647,10 +648,7 @@ test("the cockpit identity is pinned, not emergent: type scale, rounded controls
   const insights = readFileSync("web/insights.ts", "utf8");
   expect(insights).toContain('label.style.fontSize = "var(--step--1)";');
   expect(insights).not.toContain('"0.8125rem"');
-  // SVG plate text quotes the same scale in viewBox px: the profile-mix ring count sits at
-  // --step-2 (1.75rem = 28px) and its unit at --step--2 (0.6875rem = 11px), the trend caption
-  // at --step--2, and the k0s diagram names at --step--1 (13px) over 11px details. The old
-  // 26/10px ring sizes were off-scale defaults no step names.
+  // The ring uses 28/11 viewBox units. The k0s diagram uses 13/11 for names and details.
   expect(insights).toContain('"font-size": 28');
   expect(insights).toContain('"font-size": 11');
   expect(insights).not.toContain('"font-size": 26');
@@ -671,8 +669,8 @@ test("head and confirm copy name this cockpit, not a template: og plate quotes t
   // og-image service, no stock preview): the data-URI plate is the favicon mark on
   // --night, so a shared link reads as this cockpit with the logo removed too.
   expect(html).toContain('property="og:image" content="data:image/svg+xml,');
-  expect(html).toContain("%230c0e15");
-  expect(html).toContain("%23ab9aff");
+  expect(html).toContain("%230b0e16");
+  expect(html).toContain("%239eabff");
   expect(html).toContain('name="description" content="sortie manager: browser cockpit');
   // The og plate is a 1200x630 share plate (viewBox 0 0 1200 630 + width/height meta),
   // not the 30px favicon glyph scaled up: a 30-unit plate strobes at share size.

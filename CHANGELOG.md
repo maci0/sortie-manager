@@ -4,6 +4,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Changed] Redesigned the fleet workspace, topology, telemetry, dialogs and sign-in page. Pane handles sit on the dividers. Active filters show their scope and can be cleared from the sidebar. Bulk selection counts distinguish visible and hidden machines.
+
+- [Added] Refresh the fleet on demand, check when it last updated and jump straight to a machine’s telemetry. Hover or focus a topology tile to trace its group. Rate bars compare machines in view, and resource meters show utilization beside each reading.
+
 ## [0.12.0] - 2026-12-13
 
 - [Changed] Redesigned the cockpit and sign-in page. Small fleets show group connections above selectable machines, with compact rows for larger fleets and smaller panes.

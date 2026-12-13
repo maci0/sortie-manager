@@ -62,7 +62,7 @@ const THEME = {
   green: COLORS.green,
   yellow: COLORS.amber,
   blue: COLORS.cyan,
-  magenta: COLORS.route, // terminal ANSI 13 slot; the paint is the signal-orange route
+  magenta: COLORS.route, // terminal ANSI 13 slot; the paint is the periwinkle route
   cyan: COLORS.cyan,
   white: COLORS.text,
   brightBlack: COLORS.idle,

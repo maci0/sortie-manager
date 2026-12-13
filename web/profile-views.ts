@@ -115,7 +115,7 @@ export function renderTotals(frames: Render[]): { started: number; total: number
 function meter(label: string, fraction: number, color: string): HTMLElement {
   const bar = el("div", { className: "progress", "aria-hidden": "true" });
   const fill = el("span");
-  // Clamp like `share` in app.ts: an out-of-range or non-finite fraction (an
+  // Clamp like `share` in dom.ts: an out-of-range or non-finite fraction (an
   // overflowing average upstream) must not emit an invalid width.
   fill.style.width = `${pctOf(fraction, 1) ?? 0}%`;
   fill.style.background = color;

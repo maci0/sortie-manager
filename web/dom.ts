@@ -1,3 +1,5 @@
+import { pctOf } from "../pct.ts";
+
 /** Locale-aware numeric comparator shared by fleet sorting (`dashboard.ts` breakdown ties keep it here so `resources.ts`/`lanes.ts` need no dashboard import for sorting). */
 export const natural: (a: string, b: string) => number = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
 
@@ -18,6 +20,22 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: ElProps
   }
   e.append(...kids);
   return e;
+}
+
+/** A plain proportion bar; `tone` is a `.bar-meter` modifier class. */
+export function share(fraction: number, tone = ""): HTMLElement {
+  const m = el("span", { className: `bar-meter ${tone}`, "aria-hidden": "true" });
+  const fill = el("span");
+  const f = pctOf(fraction, 1) ?? 0;
+  fill.style.width = `${f.toFixed(1)}%`;
+  m.append(fill);
+  return m;
+}
+
+/** A load bar: amber past 75 %, red past 90 %. The figure beside it carries the value; the bar is decoration. */
+export function meter(fraction: number): HTMLElement {
+  const f = Number.isFinite(fraction) ? fraction : 0;
+  return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
 }
 
 /**
@@ -106,4 +124,12 @@ export function remoteText<E extends HTMLElement>(e: E, label?: string): E {
     if (!e.hasAttribute("tabindex")) e.tabIndex = 0;
   }
   return e;
+}
+
+/** Install a lazy view's styles once when its module loads. */
+export function adoptStyles(css: string): void {
+  if (typeof document === "undefined" || !("adoptedStyleSheets" in document)) return;
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(css);
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }

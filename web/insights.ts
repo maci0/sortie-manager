@@ -5,9 +5,12 @@ import { profilePanel, type Sampling } from "./profile-views.ts";
 import type { Item, Run } from "./types.ts";
 import { lampOf, LAMP_COLOR } from "./viz/model.ts";
 import { SERIES } from "./series.ts";
-import { el, svg } from "./dom.ts";
+import { adoptStyles, el, svg } from "./dom.ts";
 import { breakdown, head, DASH_ROWS, LAMP_ORDER, LAMP_NAME, type Breakdown } from "./dashboard.ts";
 import { dateOf, parseInstantMs } from "./time.ts";
+import styles from "./insights.css" with { type: "text" };
+
+adoptStyles(styles);
 
 type Session = { machine: string; created: string; profile: string };
 
@@ -69,7 +72,7 @@ function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTM
     else dashExpanded.delete(title);
     more.setAttribute("aria-expanded", String(open));
     more.setAttribute("aria-controls", rest.map((r) => { if (!r.id) r.id = `dash-overflow-${overflowSeq++}`; return r.id; }).join(" "));
-    more.textContent = open ? `Fold ${title} to ${rest.length} rows` : collapsed;
+    more.textContent = open ? `Fold to ${DASH_ROWS} rows` : collapsed;
     more.setAttribute("aria-label", `${more.textContent} in ${title}`);
   }
   show(dashExpanded.has(title));
@@ -85,6 +88,7 @@ function breakdownCard(setFilter: (key: string) => void, title: string, rows: Br
 
 function timeline(items: Session[], now: number, duration: (seconds: number) => string) {
   const card = dashCard("Current sessions by creation time");
+  card.classList.add("timeline");
   const ages = sessionAges(items, now);
   const count = ages.length;
   if (!count) {
@@ -101,17 +105,25 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   const detail = caption(`Median age ${duration(median)} · ${count} starts${count === items.length ? "" : ` · ${items.length - count} undated`}`);
   const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img",
     "aria-label": `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}.` });
-  for (const y of [8, 36, 64, 92]) chart.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-dasharray": "4 4" }));
+  const ticks = el("div", { className: "ticks", "aria-hidden": "true" });
+  const steps = Math.min(3, count);
+  for (let i = 0; i <= steps; i++) {
+    const value = Math.round(count * (1 - i / steps));
+    const y = 92 - 84 * value / count;
+    const tick = el("span", {}, String(value));
+    tick.style.top = `${y}%`;
+    ticks.append(tick);
+    chart.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-opacity": 0.35, "stroke-dasharray": "3 4" }));
+  }
   // Cumulative starts for sessions still listed, never a reconstruction of historical fleet size.
   let path = "M0 92";
   for (const [j, age] of ages.entries()) path += `H${Math.round(592 * (1 - (age - latest) / span))}V${(92 - 84 * (j + 1) / count).toFixed(2)}`;
   path += "H592";
-  // Flat plate: the step line and end plate only, no gradient fill under the curve.
-  chart.append(svg("path", { d: path, stroke: defined(SERIES[0]), "stroke-width": 2, fill: "none", "stroke-linejoin": "miter" }),
+  chart.append(svg("path", { d: `${path}V92Z`, fill: defined(SERIES[0]), "fill-opacity": 0.12 }),
+    svg("path", { d: path, stroke: defined(SERIES[0]), "stroke-width": 2, "vector-effect": "non-scaling-stroke", fill: "none", "stroke-linejoin": "miter" }),
     svg("rect", { x: 587, y: 3, width: 10, height: 10, fill: defined(SERIES[0]) }));
   const axis = caption(label(latest + span));
-  axis.style.display = "flex";
-  axis.style.justifyContent = "space-between";
+  axis.className = "time-axis";
   axis.append(caption(label(latest)));
   const cursor = svg("line", { y1: 0, y2: 92, stroke: "var(--text)", visibility: "hidden" });
   chart.append(cursor);
@@ -146,25 +158,18 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   });
   chart.addEventListener("focus", () => detail.setAttribute("role", "status"));
   chart.addEventListener("blur", () => { detail.removeAttribute("role"); detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); });
-  card.append(detail, chart, axis);
+  card.append(detail, el("div", { className: "plot" }, ticks, chart), axis);
   return card;
 }
 
 function profiles(items: Session[], filter: (key: string) => void, view: string) {
   const card = dashCard(view ? "Machine states" : "Profile mix");
-  const row = document.createElement("div");
-  row.style.display = "flex";
-  row.style.alignItems = "center";
-  row.style.gap = "1rem";
-  const ring = svg("svg", { viewBox: "0 0 120 120", width: "44%", height: 130, "aria-hidden": "true" });
-  const list = document.createElement("div");
-  list.style.maxHeight = "9rem";
-  list.style.overflow = "auto";
+  const row = el("div", { className: "mix" });
+  const ring = svg("svg", { viewBox: "0 0 120 120", width: "44%", height: 144, "aria-hidden": "true" });
+  const list = el("div", { className: "legend" });
   list.tabIndex = 0;
   list.setAttribute("role", "region");
   list.setAttribute("aria-label", view ? "Machine state counts" : "Profile counts");
-  list.style.flex = "1";
-  list.style.minWidth = "0";
   const groups = breakdown(items, (i) => view ? i.machine : i.profile);
   const segments = groups.slice(0, 5).map((g) => g.total);
   if (groups.length > 5) segments.push(groups.slice(5).reduce((a, b) => a + b.total, 0));
@@ -180,27 +185,21 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
   });
   groups.forEach(({ key, total }, index) => {
     const color = view && index < 5 ? LAMP_COLOR[lampOf(key)] : defined(SERIES[Math.min(5, index)]);
-    const button = document.createElement("button");
-    button.className = "dash-row";
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = key;
-    name.title = key;
-    name.style.color = color;
-    button.append(name, String(total));
-    // Share as visible text, not title-only: keyboard/AT users never see title (WCAG 1.1.1/1.4.13).
-    button.setAttribute("aria-label", `${key}, ${total} of ${items.length}, ${(100 * total / items.length).toFixed(1)} percent`);
+    const marker = el("span", { className: "lamp", "aria-hidden": "true" });
+    marker.style.background = color;
+    const percent = (100 * total / items.length).toFixed(1);
+    const button = el("button", { type: "button", className: "dash-row" }, marker,
+      el("span", { className: "name", title: key }, key), String(total), el("span", { className: "share" }, `(${Number(percent)}%)`));
+    button.setAttribute("aria-label", `${key}, ${total} of ${items.length}, ${percent} percent`);
     button.dataset.focusKey = `profile:${key}`;
     button.onclick = () => filter(key);
     list.append(button);
   });
-  // Ring figures quote the cockpit scale: --step-2 (1.75rem=28px) for the count, --step--2
-  // (0.6875rem=11px) for its unit, in viewBox px at the 120-unit plate (CSS var() sizes resolve
-  // against the rendered hundreds-px box, not the viewBox, so they would scale with ring width).
+  // SVG text uses viewBox units to scale with the ring.
   const value = svg("text", { x: 60, y: 64, "text-anchor": "middle", fill: "var(--text)", "font-size": 28, "font-weight": 700, "font-family": "var(--num)" });
   value.textContent = String(items.length);
   const unit = svg("text", { x: 60, y: 80, "text-anchor": "middle", fill: "var(--dim)", "font-size": 11 });
-  unit.textContent = "sessions";
+  unit.textContent = items.length === 1 ? "session" : "sessions";
   ring.append(value, unit);
   row.append(ring, list);
   card.append(row);
@@ -208,10 +207,7 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
 }
 
 function insights(view: string, items: Session[], now: number, duration: (seconds: number) => string, filter: (key: string) => void): HTMLElement {
-  const host = el("div", { className: "wide" });
-  host.style.display = "grid";
-  host.style.gridTemplateColumns = "repeat(auto-fit, minmax(min(19rem, 100%), 1fr))";
-  host.style.gap = "var(--gap)";
+  const host = el("div", { className: "wide charts" });
   host.append(timeline(items, now, duration), profiles(items, filter, view));
   return host;
 }

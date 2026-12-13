@@ -170,7 +170,7 @@ export class Activity {
     const newest = this.log[0];
     const head = defined(this.toggle.querySelector<HTMLElement>(".activity-newest"));
     const count = defined(this.toggle.querySelector<HTMLElement>(".activity-unseen"));
-    head.replaceChildren(...(newest ? entry(newest) : ["no changes since this page loaded"]));
+    head.replaceChildren(...(newest ? entry(newest) : ["No changes yet"]));
     // The head line is one clipped span (.activity-newest): its full text rides
     // the head itself, like the activity-name span in entry() and every other
     // clipped fleet/dashboard label now carrying a tooltip.

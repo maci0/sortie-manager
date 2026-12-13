@@ -210,8 +210,10 @@ test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () =
 test("targets, disabled legibility, reflow and forced-colors rules are present", () => {
   expect(css).toContain("min-height: 1.5rem; min-width: 1.5rem;");
   expect(css).toContain("width: 1.5rem; height: 1.5rem; margin: 0; flex: none; cursor: pointer;");
-  expect(css).toContain('input[type="checkbox"]:checked::before { content: "✓"; background: var(--route); }');
-  expect(css).toContain('input[type="checkbox"]:indeterminate::before { content: "−"; background: var(--amber); }');
+  expect(css).toContain('input[type="checkbox"]:checked::before { background: var(--route); }');
+  expect(css).toContain('input[type="checkbox"]:indeterminate::before { background: var(--amber); }');
+  expect(css).toContain('input[type="checkbox"]:checked::after { border-color: HighlightText; }');
+  expect(css).toContain('input[type="checkbox"]:indeterminate::after { border-color: MarkText; }');
   expect(css).not.toContain("accent-color");
   expect(css).toContain(".xterm-accessibility {");
   // Disabled text must stay >=4.5:1: 0.55 opacity blends --dim to 2.90:1 on --panel (WCAG 1.4.3).
@@ -306,7 +308,7 @@ test("a11y round 6: dialog focus return, sort glyph hidden, separator dimension,
   expect(LOGIN_PAGE).toContain("a:focus-visible, button:focus-visible");
   expect(LOGIN_PAGE).toContain("forced-colors: active");
   // Caution blink is slow and stops under reduced motion (WCAG 2.3.3, 2.2.2).
-  expect(css).toContain("animation: blink 3.2s");
+  expect(css).toContain("@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {\n  .lamp.caution { animation: blink 3.2s");
   expect(css).toContain("@media (prefers-reduced-motion: reduce)");
 });
 
@@ -428,7 +430,7 @@ test("a11y: stopped reason, bulk gates, group state, shortcut, desktop tools, si
   // Failed sign-in offers a labeled, focused Try again; status text is body-size (WCAG 2.1.1/2.4.7).
   expect(LOGIN_PAGE).toContain('id="signin-retry" hidden>Try again');
   expect(LOGIN_PAGE).toContain("retryBtn.hidden = false; retryBtn.focus()");
-  expect(LOGIN_PAGE).toContain("#signin-status { margin: 0; color: #adb6cc; font-size: 0.9375rem; }");
+  expect(LOGIN_PAGE).toContain("#signin-status { margin: 0; color: #a6b0c6; font-size: 0.9375rem; }");
 });
 
 test("a11y round 9: machine action names, tab name, bulk hint, toast hold, desktop alt, remote lang", () => {

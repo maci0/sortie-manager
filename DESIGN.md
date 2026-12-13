@@ -1,5 +1,9 @@
 # Fleet cockpit
 
-Use ink surfaces for low-light monitoring alongside terminals. Reserve violet for navigation, selection and the primary action. Plot measurements in sky blue. Pair mint, amber, coral and slate with named states. Keep the palette in web/style.css and web/viz/model.ts synchronized.
+Use a dark navy workspace for low-light monitoring alongside terminals. Keep the machine list against the left edge, with resizable topology and detail panes to its right. Stack them on narrow screens. Keep filter scope and hidden selections visible beside the list.
 
-Use B612 for interface text and B612 Mono for measurements. Separate panes with space and subtle seams. Round controls and status lights while keeping chart marks precise. Use outline icons beside action labels. In the topology pane, connect small groups directly to their machines and switch to compact rows when space runs out.
+Use periwinkle for the flight mark and selection, indigo for primary actions and cyan for measurements. Pair mint, amber, coral and slate with named states. Keep the palette in web/style.css and web/viz/model.ts synchronized across renderers, terminal and sign-in.
+
+Use B612 for interface text and B612 Mono for measurements. Separate panes with subtle seams and visible resize handles. Round controls and status lights while keeping chart marks precise. Use outline icons beside actions and on named pane toggles.
+
+Draw small groups as stacks on a dot grid. Trace the branch to a machine on hover or keyboard focus. Compare reported rates against the fastest visible machine, with the value and unit beside the bar. Switch to compact rows when space runs out.

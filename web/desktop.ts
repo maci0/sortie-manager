@@ -1,7 +1,11 @@
 /** A machine's desktop: noVNC speaking RFB to `/ws/desktop`, which the server pipes to the machine's VNC server. */
+import { adoptStyles } from "./dom.ts";
+import styles from "./desktop.css" with { type: "text" };
 import type { RFB } from "./novnc.d.ts";
 import { COLORS } from "./viz/model.ts";
 import { REAL_BROWSER_TIMERS, type BrowserTimers } from "./timers.ts";
+
+adoptStyles(styles);
 
 /** JPEG quality 0 to 9 and zlib level 0 to 9 (noVNC's scales): a thumbnail trades sharpness for bytes. */
 const THUMB_QUALITY = 1;

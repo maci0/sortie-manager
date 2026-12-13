@@ -1,5 +1,5 @@
 import { defined } from "../defined.ts";
-import { el } from "./dom.ts";
+import { el, svg } from "./dom.ts";
 
 /** Grid splitters occupy the existing gaps without changing the panel order. */
 export function mountPanes(): void {
@@ -8,13 +8,14 @@ export function mountPanes(): void {
   const fleet = defined(document.querySelector<HTMLElement>(".fleet"));
   const compact = matchMedia("(max-width: 60rem), (max-height: 42rem)");
   const tools = el("div", { role: "group", "aria-label": "Layout" });
-  actions.before(tools);
+  actions.after(tools);
   deck.style.position = "relative";
-  tools.style.display = "flex";
-  tools.style.gap = "0.25rem";
 
   function pane(target: HTMLElement, name: string, side: boolean) {
-    const toggle = el("button", { type: "button", className: "mini" }, name);
+    const icon = svg("svg", { class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" });
+    icon.append(svg("rect", { x: 3, y: 4, width: 18, height: 16, rx: 2 }),
+      svg("path", { d: side ? "M10 4v16" : "M3 11h18" }));
+    const toggle = el("button", { type: "button", className: "mini" }, icon);
     target.id ||= side ? "sidebar" : "fleet-map";
     toggle.setAttribute("aria-controls", target.id);
     tools.append(toggle);
@@ -42,15 +43,15 @@ export function mountPanes(): void {
     }
     Object.assign(grip.style, {
       position: "absolute", inset: side ? "0 0 0 auto" : "auto 0 0 0",
-      gridColumn: side ? "1" : "-2 / -1", gridRow: side ? "1 / -1" : "1",
+      gridColumn: side ? "1 / 2" : "-2 / -1", gridRow: side ? "1 / -1" : "1 / 2",
       justifySelf: side ? "end" : "stretch", alignSelf: side ? "stretch" : "end",
-      transform: side ? "translateX(100%)" : "translateY(100%)",
+      transform: side ? "translateX(calc(50% + var(--gap) / 2))" : "translateY(calc(50% + var(--gap) / 2))",
       [axis]: "max(var(--gap), 1.5rem)", zIndex: "1", display: "grid", placeItems: "center",
       cursor: side ? "col-resize" : "row-resize", touchAction: "none",
     });
     const mark = el("span");
     Object.assign(mark.style, { width: side ? "4px" : "3rem", height: side ? "3rem" : "4px",
-      background: "var(--rule)" });
+      background: "currentColor" });
     grip.append(mark);
     deck.append(grip);
     const min = side ? 300 : 170;
@@ -66,10 +67,10 @@ export function mountPanes(): void {
       const clampNow = (n: number) => Math.min(deckMax, Math.max(min, n));
       const hidden = target.hidden;
       toggle.setAttribute("aria-expanded", String(!hidden));
-      toggle.style.color = hidden ? "var(--dim)" : "var(--cyan)";
       // State in the accessible name, not title+color alone: title is hover-only and
       // color alone fails WCAG 1.4.1; aria-expanded already carries it for AT.
-      toggle.setAttribute("aria-label", `${hidden ? "Show" : "Hide"} ${name} panel`);
+      toggle.title = `${hidden ? "Show" : "Hide"} ${name} panel`;
+      toggle.setAttribute("aria-label", toggle.title);
       target.style.display = hidden ? "none" : "";
       const gripHidden = hidden || compact.matches;
       grip.style.display = gripHidden ? "none" : "grid";

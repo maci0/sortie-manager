@@ -16,21 +16,21 @@ export const LOGIN_PAGE = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sortie manager sign-in</title>
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#0c0e15">
-<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2030'%3E%3Cpath%20fill='%23ab9aff'%20d='M2%2014%2028%203%2017%2029l-3-11%208-9-10%208z'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#0b0e16">
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2030'%3E%3Cpath%20fill='%239eabff'%20d='M1%2017%2012%203h17L18%2017h-7l7-9h-3l-7%209zM1%2027l6-7h10l-6%207z'/%3E%3C/svg%3E">
 <style>
-/* Same cockpit tokens as web/style.css: night plate, B612, violet only for the mark. Sign-in carries
+/* Same cockpit tokens as web/style.css: night plate, B612, periwinkle only for the mark. Sign-in carries
    the palette without loading it: one line, no font fetch, same night plate as the app it opens onto. Flat:
    no shadow, no gradient. */
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0c0e15; color: #f1f3fb; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
-main { box-sizing: border-box; width: min(26rem, 92vw); padding: 2rem; border-radius: 1rem; background: #141720; border: 1px solid #7c879f; }
-h1 { display: flex; align-items: center; gap: 0.3rem; margin: 0 0 0.75rem; font-size: 1.125rem; letter-spacing: 0.01em; }
-h1 svg { flex: none; color: #ab9aff; margin-right: 0.25rem; }
-h1 span { color: #adb6cc; font-weight: 400; }
-#signin-status { margin: 0; color: #adb6cc; font-size: 0.9375rem; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b0e16; color: #f2f5ff; font: 0.9375rem/1.4 "B612", system-ui, sans-serif; }
+main { box-sizing: border-box; width: min(26rem, 92vw); padding: 2.25rem; border-radius: 1rem; background: #121621; border: 1px solid #7c879f; }
+h1 { display: flex; align-items: center; gap: 0.3rem; margin: 0 0 1.25rem; font-size: 1.5rem; letter-spacing: -0.02em; text-transform: capitalize; }
+h1 svg { flex: none; color: #9eabff; margin-right: 0.25rem; }
+h1 span { color: #a6b0c6; font-weight: 400; }
+#signin-status { margin: 0; color: #a6b0c6; font-size: 0.9375rem; }
 /* Retry is the first focus stop on a failed sign-in: always ≥24px, labeled, keyboard-reachable (WCAG 2.1.1, 2.5.8, 2.4.7). */
-#signin-retry { border-radius: 0.5rem; margin-top: 0.75rem; min-height: 1.5rem; min-width: 1.5rem; padding: 0.3125rem 0.75rem; font: inherit; color: #f1f3fb; background: #1e2330; border: 1px solid #929db5; cursor: pointer; }
-::selection { background: #2b2b49; color: #f1f3fb; }
+#signin-retry { border-radius: 0.5rem; margin-top: 0.75rem; min-height: 1.5rem; min-width: 1.5rem; padding: 0.3125rem 0.75rem; font: inherit; color: #f2f5ff; background: #1d2331; border: 1px solid #929db5; cursor: pointer; }
+::selection { background: #24294a; color: #f2f5ff; }
 /* Visible focus on the only stop a failed sign-in offers: Retry (WCAG 2.4.7). */
 a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offset: 1px; }
 ::-webkit-scrollbar { width: 0.5rem; height: 0.5rem; }
@@ -42,7 +42,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
 </head>
 <body>
 <main>
-<h1><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M2 14 28 3 17 29l-3-11 8-9-10 8z"/></svg>sortie <span>manager</span></h1>
+<h1><svg aria-hidden="true" width="30" height="30" viewBox="0 0 30 30" fill="currentColor"><path d="M1 17 12 3h17L18 17h-7l7-9h-3l-7 9zM1 27l6-7h10l-6 7z"/></svg>sortie <span>manager</span></h1>
 <p id="signin-status" role="status" aria-live="polite">Signing in…</p>
 <button type="button" id="signin-retry" hidden>Try again</button>
 </main>
