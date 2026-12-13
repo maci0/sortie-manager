@@ -1982,7 +1982,15 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // event that may never come.
             try { ws.close(1011, "stats replay failed"); } catch { /* already closing */ }
             logLine("warn", "stats replay failed", { ...ridField(), id: d.id, ...errFields(e) }, undefined, ts);
-            if (c.subs.size === 0) c.stop();
+            if (c.subs.size === 0) {
+              c.stop();
+              // `stop()` releases the map entry only through the slot release
+              // (`dropSlot` → `onRelease`); a collector that never claimed a slot
+              // (cap-deferred) or already released it keeps its map entry pinned
+              // for the server's life, one per failed replay, until a later open
+              // reuses or releases it by id.
+              if (collectors.get(d.id) === c) collectors.delete(d.id);
+            }
           }
           return;
         }
@@ -2319,7 +2327,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             if (c.subs.size === 0) {
               // Cover one 30s profile refresh. Idle streams hold a slot but perform no sampling.
               if (c.waiting && idle.size < 32) {
-                idle.set(c, timers.setTimeout(() => c.stop(), 45000));
+                idle.set(c, timers.setTimeout(() => { idle.delete(c); c.stop(); if (collectors.get(d.id) === c) collectors.delete(d.id); }, 45000));
                 return;
               }
               c.stop();

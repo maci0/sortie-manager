@@ -333,10 +333,12 @@ export class MetricHistory {
   private incident(session: string, now: number): Incident {
     let state = this.incidents.get(session);
     const monoNow = this.mono();
-    if (!state) {
-      state = { uptime: 0, oom: null, active: new Set(), down: false, seenMono: monoNow, seenWall: now };
-      this.incidents.set(session, state);
-    }
+    if (!state) state = { uptime: 0, oom: null, active: new Set(), down: false, seenMono: monoNow, seenWall: now };
+    // Re-insert so the cap eviction below drops the least-recently-seen session,
+    // not the first inserted: an actively sampled machine must not lose its
+    // dedup guard to a flood of one-shot ids and re-alert its live condition.
+    this.incidents.delete(session);
+    this.incidents.set(session, state);
     // `seenMono` is the orphan prune's elapsed clock: a wall-clock step (a forward
     // NTP step would read as hours of age and evict a live dedup guard, re-alerting
     // an active condition; a back step would pin it forever) must not move it. The

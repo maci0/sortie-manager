@@ -448,6 +448,29 @@ test("a forward wall-clock step does not evict a live incident guard; real elaps
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("an actively sampled session keeps its incident guard past the 512 cap", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-incident-cap-"));
+  const logged: string[] = [];
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log"));
+  let mono = 0;
+  const store = new MetricHistory(cfg, (_id, kind) => logged.push(kind), undefined, () => mono);
+  try {
+    const m = metrics();
+    store.sample(a, t, m);
+    expect(logged).toEqual(["disk-full"]);
+    // 600 one-shot sessions flood past the incident cap while `a` keeps sampling:
+    // eviction must drop the least-recently-seen one-shot, never the live guard.
+    for (let i = 0; i < 600; i++) {
+      mono += 1;
+      store.sample(`20261212-${String(120000 + i).padStart(6, "0")}`, t + i, { ...m, fs: [] });
+      if (i % 100 === 99) { mono += 1; store.sample(a, t + 5000 + i, m); }
+    }
+    mono += 1;
+    store.sample(a, t + 999999, m);
+    expect(logged).toEqual(["disk-full"]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("history rejects invalid filters and private file violations", () => {
   const dir = mkdtempSync(join(tmpdir(), "manager-history-private-"));
   const file = join(dir, "metrics.db");
