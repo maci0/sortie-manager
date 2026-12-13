@@ -777,6 +777,13 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // only), so a bun-only clone must not die at the validate gate on a missing
   // Node while every other gate runs bun-only.
   expect(pkg.scripts.validate).toContain("bun --no-env-file node_modules/@biomejs/biome/bin/biome lint --error-on-warnings .");
+  // The local `bun run validate`/`sbom` legs print their own gate-step
+  // wall time (same subshell shape as the `check` legs above), so growth
+  // there shows in a bare `bun run verify` log instead of only inside
+  // CI's `make validate`/`make sbom` step totals.
+  for (const leg of ["validate", "sbom"] as const) {
+    expect(pkg.scripts?.[leg], `${leg} leg is timed`).toContain(`gate-step: ${leg} $(( $(date +%s) - _t0 ))s`);
+  }
   expect(JSON.parse(read("biome.json")).html.experimentalFullSupportEnabled).toBe(true);
   // The declared runtime global is not in Biome browser/Node globals: without it, noUndeclaredVariables false-fires on every runtime-global use and the rule cannot be enabled.
   expect((JSON.parse(read("biome.json")) as { javascript?: { globals?: unknown } }).javascript?.globals).toEqual(["Bun"]);
@@ -1728,6 +1735,7 @@ test("gate skips name themselves; missing prerequisites fail instead of passing 
     ["tests/cli.test.ts", "test prerequisite missing from PATH: python3"],
     ["tests/metrics.test.ts", "posix scrape loop ran over no shell"],
     ["tests/stats.test.ts", "SKIP collector live-/proc: no /proc"],
+    ["tests/stats.test.ts", "SKIP collector empty-inputs stdin: sh not on PATH"],
     ["tests/spawn.test.ts", "SKIP collectOutput grandchild: neither setsid nor perl"],
     ["tests/profiles.test.ts", "SKIP listProfiles EACCES: running as root"],
     ["tests/release.test.ts", "SKIP changelog-touch guard:"],
