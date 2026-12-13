@@ -66,6 +66,19 @@ export class AgentTraces {
       this.windowStart = Number.isFinite(now) ? now : this.windowStart;
       this.windowAccepted = 0;
     }
+    // Expired-span sweep on ingest (the only mutating path; `summary` stays read-only
+    // so a stepped-back read still counts): without it the map pins at MAX_SPANS once
+    // filled, and FIFO eviction at the cap drops live spans ahead of expired ones a
+    // later span refreshed past them. `pastMs` reads a backwards step as inside
+    // retention, so no span a later read could still count is removed. Insertion order
+    // is arrival order, so expired entries cluster at the head: stop at the first live
+    // head instead of scanning the whole store per request.
+    if (Number.isFinite(now)) {
+      for (const [key, span] of this.spans) {
+        if (!pastMs(now, span.seenAt, RETENTION_MS)) break;
+        this.spans.delete(key);
+      }
+    }
     let examined = 0;
     // Spans in a resource or scope past its walk cap are never examined, but they are
     // still dropped spans: count every span a skipped container carries, or an exporter
@@ -133,7 +146,7 @@ export class AgentTraces {
     for (const id of ids) result[id] = { reviews: null, microagentRuns: null, linkedRuns: null };
     // Read-only summary: expired spans are skipped here, never deleted, so a read at a
     // later `now` cannot erase a span a read at an earlier (stepped-back) `now` still
-    // counts. Deletion stays with the ingest path, which only replaces a same-key span.
+    // counts. Deletion stays with the ingest path (its expired-head sweep).
     for (const span of this.spans.values()) {
       if (pastMs(now, span.seenAt, RETENTION_MS)) continue;
       const counts = result[span.session];

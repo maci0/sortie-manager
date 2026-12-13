@@ -79,6 +79,26 @@ test("OTLP summary is read-only: a later read cannot erase a span an earlier rea
   expect(traces.deduped).toBe(1);
 });
 
+test("OTLP ingest sweeps expired spans from the head, so the store does not pin at its cap", () => {
+  // Without the ingest sweep the 8,192-entry map stayed full of expired spans
+  // forever (summary skipped them read-only), and FIFO eviction at the cap
+  // dropped live spans ahead of expired ones refreshed past them. One
+  // post-retention ingest releases the expired head; a backwards-stepped
+  // ingest sweeps nothing a later read could still count.
+  const traces = new AgentTraces();
+  for (let i = 0; i < 9000; i++) traces.ingest(exportTrace(session, "gauntlet", { ...review, spanId: (i + 1).toString(16).padStart(16, "0") }), 0);
+  const size = () => (traces as unknown as { spans: Map<unknown, unknown> }).spans.size;
+  expect(size()).toBe(8192);
+  const later = 31 * 60 * 1000;
+  traces.ingest(exportTrace(session, "gauntlet", { ...review, spanId: "f".repeat(16) }), later);
+  expect(size()).toBe(1);
+  expect(traces.summary([session], later)[session]).toEqual({ reviews: 1, microagentRuns: null, linkedRuns: null });
+  // A stepped-back ingest (`pastMs` reads it as inside retention) sweeps nothing.
+  traces.ingest(exportTrace(session, "gauntlet", { ...review, spanId: "e".repeat(16) }), 0);
+  expect(size()).toBe(2);
+  expect(traces.summary([session], later)[session]).toEqual({ reviews: 1, microagentRuns: null, linkedRuns: null });
+});
+
 test("OTLP config validates and strips the ingest-only secret from terminal environments", () => {
   const token = "a".repeat(43);
   expect(loadConfig({ SORTIE_MANAGER_OTLP_TOKEN: token }).otlpToken).toBe(token);
