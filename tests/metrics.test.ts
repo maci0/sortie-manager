@@ -453,6 +453,20 @@ x{machine="m",a="zero"} 5 0
 `);
 });
 
+test("sample timestamps in the seconds/ms ambiguous window drop instead of reading as 1970", () => {
+  // 4133980800 is seconds for 2101 and milliseconds for 1970-02-17: magnitude
+  // alone cannot tell which, so the stamp drops rather than rendering a
+  // far-past instant a seconds reading never meant. The boundaries stay:
+  // seconds 2100 normalizes, milliseconds 1e12 (2001-09-09) keeps.
+  const page: Page = new Map();
+  addPage(page, "# TYPE x gauge\nx{a=\"s2101\"} 1 4133980800\nx{a=\"s2100\"} 2 4102444800\nx{a=\"ms2001\"} 3 1000000000000\n", { machine: "m" });
+  expect(render(page)).toBe(`# TYPE x gauge
+x{machine="m",a="ms2001"} 3 1000000000000
+x{machine="m",a="s2100"} 2 4102444800000
+x{machine="m",a="s2101"} 1
+`);
+});
+
 test("sample timestamps in epoch microseconds normalize to ms; past-2100 microseconds drop", () => {
   // A µs reading of a modern instant sits past the 2100 ms ceiling and was dropped
   // as far-future like a skewed clock; normalize its unambiguous window instead.

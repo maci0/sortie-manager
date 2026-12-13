@@ -84,10 +84,15 @@ const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[
  * nanosecond reading exceeds the safe-integer guard and drops with it. */
 const TS_MAX_MS = 4102444800000; // 2100-01-01 in epoch ms
 const TS_MAX_S = TS_MAX_MS / 1000; // the same ceiling in epoch seconds: the seconds window's bound
+const TS_MS_MIN = 1000000000000; // smallest ms form of a seconds-window instant (2001-09-09): below it a value cannot be told from seconds past 2100
 function promTs(ts: string): string {
   if (!ts) return "";
   const n = Number(ts.trim());
   if (!Number.isSafeInteger(n) || n < 0) return "";
+  // The (TS_MAX_S, TS_MS_MIN) gap is the ambiguous window: seconds past 2100 and
+  // milliseconds before 2001-09-09 share it, so neither reading is provable and
+  // the stamp drops (kept, it rendered seconds-2101 as a 1970 ms instant).
+  if (n > TS_MAX_S && n < TS_MS_MIN) return "";
   const ms = n >= 1e9 && n <= TS_MAX_S ? n * 1000
     : n > TS_MAX_MS && n <= TS_MAX_MS * 1000 ? Math.round(n / 1000)
     : n;
