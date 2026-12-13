@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-13
+
 - [Changed] Redesigned the cockpit and sign-in page. Small fleets show group connections above selectable machines, with compact rows for larger fleets and smaller panes.
 
 - [Fixed] Check the tagged changelog directly so pending edits cannot mask or invalidate a release.
