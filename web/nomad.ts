@@ -105,6 +105,15 @@ export function mountNomad(
     // Busy disables the other actions too: a queued refresh/submit during a slow round-trip
     // read as silence, and a second submit stacked a second confirm over the first.
     busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
+    // In-flight label on the pressed button like Doctor/Resources: disabling
+    // alone left a slow submit/refresh reading as silence on the button. Polls
+    // (no action, `polling`) keep silent labels to match their silent status.
+    const busyBtn = action === "run" ? runBtn : action === "stop" ? stopBtn : polling ? undefined : refreshBtn;
+    const busyLabel = busyBtn?.textContent;
+    if (busyBtn) {
+      busyBtn.setAttribute("aria-busy", "true");
+      busyBtn.textContent = action === "run" ? "Submitting…" : action === "stop" ? "Stopping…" : "Reading…";
+    }
     // Only a user-initiated load announces progress: this also runs on the 5s poll, and
     // writing "Reading Nomad jobs…"/"" into the role=status region twice per poll would flood a
     // screen reader reading allocations (WCAG 4.1.3). Polls stay silent; real changes
@@ -166,7 +175,11 @@ export function mountNomad(
       rows.textContent = "";
       resetLog();
       logs.hidden = true;
-    } finally { busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false; polling = false; }
+    } finally {
+      busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false;
+      polling = false;
+      if (busyBtn && busyLabel !== undefined) { busyBtn.textContent = busyLabel; busyBtn.removeAttribute("aria-busy"); }
+    }
   }
   // Poll state lives at mount scope, armed in open() and disarmed on close: a
   // `{once:true}` close listener consumed itself on the first close, so every

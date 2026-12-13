@@ -29,9 +29,19 @@ export function mountPaseo(
     $<HTMLInputElement>("paseo-port").disabled = !canStart;
     const connectBtn = $<HTMLButtonElement>("paseo-connect");
     connectBtn.disabled = !canStart;
+    // In-flight label on the pressed button like Doctor/Resources: the
+    // disabled pair alone left a slow start/stop reading as silence there.
+    // `message` names which verb is running, so only that button relabels.
+    const disconnectBtn = $<HTMLButtonElement>("paseo-disconnect");
+    const starting = busy && message.startsWith("Starting Paseo forward");
+    const stopping = busy && message.startsWith("Stopping Paseo forward");
+    connectBtn.textContent = starting ? "Starting…" : "Start Paseo forward";
+    if (starting) connectBtn.setAttribute("aria-busy", "true"); else connectBtn.removeAttribute("aria-busy");
+    disconnectBtn.textContent = stopping ? "Stopping…" : "Stop Paseo forward";
+    if (stopping) disconnectBtn.setAttribute("aria-busy", "true"); else disconnectBtn.removeAttribute("aria-busy");
     // Reason stays in visible text (#paseo-connect-hint), not title: keyboard and
     // touch users never see title, and AT exposes it inconsistently (WCAG 4.1.2, 3.3.1).
-    $<HTMLButtonElement>("paseo-disconnect").disabled = busy || port === null;
+    disconnectBtn.disabled = busy || port === null;
     setStatus("paseo-status", message || (stopped ? "Paseo forward unavailable: this machine is not running. Start it, then start the forward." : port === null ? "" : `Paseo on this host: 127.0.0.1:${port}`));
   }
 

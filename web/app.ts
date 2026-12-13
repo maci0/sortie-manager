@@ -1771,7 +1771,7 @@ async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boole
     return showDesktop(target, id, thumbnail);
   } catch (e) {
     console.warn("sortie-manager: desktop import failed", e);
-    target.replaceChildren(el("p", { className: "hint" }, "Could not load the desktop view — nothing connected. Reload the page, then press Desktop again."));
+    target.replaceChildren(el("p", { className: "hint" }, `Could not load the desktop view — nothing connected. Reload the page, then press ${thumbnail ? "Show desktops" : "Desktop"} again.`));
     return () => {};
   }
 }

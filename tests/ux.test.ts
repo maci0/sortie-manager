@@ -580,3 +580,26 @@ test("desktop tools, provisioning retry, log-search buttons, preset import and t
   // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
   expect(wall).toContain("Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.");
 });
+
+test("wall hide-before-reshow, thumbnail failure wording, and history/artifacts/nomad/paseo in-flight labels name the next step", () => {
+  // Moments: pressing Show desktops with no running machine read "press Show
+  // desktops again" while the toggle already read Hide (that click hid instead
+  // of showing); a failed desktop chunk in a wall tile said "press Desktop
+  // again" for a button that is not on the start page; a slow History Refresh,
+  // artifact preview/download (65 s), Nomad submit and Paseo start changed
+  // nothing on the pressed button against Doctor/Resources/Operations.
+  const wall = readFileSync("web/wall.ts", "utf8");
+  const hist = readFileSync("web/history.ts", "utf8");
+  const nomadSrc = readFileSync("web/nomad.ts", "utf8");
+  expect(wall).toContain("then press Hide desktops, then Show desktops again.");
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: matching the app template string verbatim
+  expect(app).toContain('${thumbnail ? "Show desktops" : "Desktop"}');
+  expect(hist).toContain('refresh.textContent = "Reading…"');
+  expect(hist).toContain('refresh.setAttribute("aria-busy", "true")');
+  expect(artifacts).toContain('"Downloading…"');
+  expect(artifacts).toContain('b.setAttribute("aria-busy", "true")');
+  expect(nomadSrc).toContain('action === "run" ? "Submitting…"');
+  expect(nomadSrc).toContain('action === "stop" ? "Stopping…"');
+  expect(paseoWeb).toContain('starting ? "Starting…" : "Start Paseo forward"');
+  expect(paseoWeb).toContain('stopping ? "Stopping…" : "Stop Paseo forward"');
+});

@@ -35,10 +35,20 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
   let busy = false;
   let listFailed = false;
 
-  const controls = () => {
+  // In-flight labels like Doctor/Resources: a click that only disabled the
+  // buttons read as silence for the whole round-trip (up to 65 s).
+  const idleLabels = new Map<HTMLButtonElement, string>();
+  for (const b of [show, download, retry]) idleLabels.set(b, b.textContent);
+  const busyLabel = (mode: "list" | "preview" | "download") => mode === "list" ? "Reading…" : mode === "preview" ? "Reading…" : "Downloading…";
+  const controls = (mode?: "list" | "preview" | "download") => {
     defined(preview.parentElement).hidden = !preview.textContent;
     files.disabled = busy || files.length === 0;
     show.disabled = download.disabled = files.disabled;
+    const active = mode === "list" ? retry : mode === "preview" ? show : mode === "download" ? download : undefined;
+    for (const b of [show, download, retry]) {
+      if (busy && b === active && mode !== undefined) { b.textContent = busyLabel(mode); b.setAttribute("aria-busy", "true"); }
+      else { b.textContent = idleLabels.get(b) ?? b.textContent; b.removeAttribute("aria-busy"); }
+    }
     // The retry is the only way onward after a failed listing (every other control
     // stays disabled with no entries): visible only then, and never while reading.
     retry.hidden = !listFailed;
@@ -67,7 +77,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
     if (mode !== "list" && !path) return;
     busy = true;
     if (mode === "list") listFailed = false;
-    controls();
+    controls(mode);
     status.textContent = mode === "list" ? "Reading artifacts…" : mode === "preview" ? `Reading ${path}…` : `Downloading ${path.split("/").at(-1) ?? "artifact"}…`;
     try {
       const res = await request(mode, mode === "list" ? undefined : path);

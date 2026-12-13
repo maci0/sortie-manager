@@ -138,6 +138,12 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       return;
     }
     status.textContent = "Reading history…";
+    // In-flight label like Doctor/Resources/Operations: the status line alone
+    // left a slow Refresh reading as a click that changed nothing on the button.
+    const refreshLabel = "Refresh";
+    refresh.disabled = true;
+    refresh.setAttribute("aria-busy", "true");
+    refresh.textContent = "Reading…";
     const data = () => {
       const query = new URLSearchParams({ range: range.value, metric: metric.value, alerts: "1" });
       if (ids.length) query.set("ids", ids.join(","));
@@ -209,6 +215,13 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       events.replaceChildren();
       graph.hidden = true;
       paint = undefined;
+    } finally {
+      // A superseded load must not re-enable Refresh mid-flight for the newer one.
+      if (generation === revision) {
+        refresh.disabled = false;
+        refresh.removeAttribute("aria-busy");
+        refresh.textContent = refreshLabel;
+      }
     }
   }
 
