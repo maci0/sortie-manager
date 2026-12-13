@@ -7,7 +7,7 @@ import { createSecureContext } from "node:tls";
 import { bounded } from "./concurrency.ts";
 import { releaseReader } from "./spawn.ts";
 import { REAL_TIMERS, type CollectTimers } from "./timers.ts";
-import { redact } from "./redact.ts";
+import { mapJsonStrings, redact } from "./redact.ts";
 import { SESSION_ID } from "./session.ts";
 import { hasLoneSurrogate, truncateUtf8 } from "./text.ts";
 import { errFields, logLine } from "./log.ts";
@@ -57,6 +57,15 @@ export function readNomad(path: string): Nomad {
   const CATALOG_KEYS = new Set(["port", "managed", "token", "jobs", "tlsDir", "tokenFile"]);
   if (cfg === null || typeof cfg !== "object" || Array.isArray(cfg) ||
       Object.keys(cfg).some((k) => !CATALOG_KEYS.has(k))) throw Error();
+  // A lone surrogate anywhere in the catalog (`"\ud800"` in a job name/key, at any depth)
+  // parses fine but no UTF-8 encoder accepts it as-is: the run body reaching Nomad carries
+  // U+FFFD where the operator wrote a character, silently rewriting the job. Refuse the
+  // catalog at startup like the inline `token` check below, in keys and values alike;
+  // `mapJsonStrings` walks iteratively, so a deeply nested catalog cannot overflow the
+  // stack judging it (the rebuild it returns is discarded, the 1 MiB cap bounds it).
+  let loneSurrogate = false;
+  mapJsonStrings(cfg, (s) => { if (hasLoneSurrogate(s)) loneSurrogate = true; return s; });
+  if (loneSurrogate) throw Error();
   // An inline `token` is the one secret that lives in the catalog file itself
   // (managed mode forces the 0600 `tokenFile` instead, below): readable by anyone
   // on the host, the catalog hands the ACL token to every local user while the

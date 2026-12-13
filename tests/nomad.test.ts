@@ -51,6 +51,26 @@ test("a BOM-led catalog parses, an unknown key or a world-readable inline token 
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a lone surrogate anywhere in the catalog (value, key, or nested) is refused, valid astral text is not", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-nomad-surrogate-"));
+  const catalog = join(dir, "nomad.json");
+  try {
+    // A lone surrogate parses as a JS string but no UTF-8 encoder accepts it as-is: the run body
+    // would reach Nomad carrying U+FFFD where the operator wrote a character.
+    for (const bad of [
+      { port: 4646, jobs: [{ ID: "job1", Name: "\uD800bad" }] },
+      { port: 4646, jobs: [{ ID: "job1", "bad\uD800key": "x" }] },
+      { port: 4646, jobs: [{ ID: "job1", Deep: { Deeper: ["ok", "\uDFFF"] } }] },
+    ]) {
+      writeFileSync(catalog, JSON.stringify(bad), { mode: 0o600 });
+      expect(() => readNomad(catalog)).toThrow();
+    }
+    // The same path parses again once well-formed, astral pair included.
+    writeFileSync(catalog, JSON.stringify({ port: 4646, jobs: [{ ID: "job1", Name: "caf\u00E9 \u{1F600}" }] }), { mode: 0o600 });
+    expect(readNomad(catalog).jobs[0]).toMatchObject({ ID: "job1", Name: "caf\u00E9 \u{1F600}" });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 describe("Nomad job inspection", () => {
   test("joins by node UUID and displays the pending event and blocked placement metrics", async () => {
     const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
