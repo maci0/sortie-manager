@@ -882,6 +882,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // the fleet instead of waterfalling a hop behind the entry parse. A missing
         // or renamed chunk simply skips its hint, like the lanes marker above.
         for (const [lazy, text] of lazyTexts) if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hints += preloadLow(lazy);
+        // The distro-mark chunk (web/distro.ts, distroIcon) is lazy-imported on the
+        // first machine pick (renderFacts): modulepreload it low beside the entry
+        // (~23 KB raw / ~10 KB br) so the OS mark beside the already-painted OS name
+        // lands with the detail instead of waterfalling a hop behind the pick. The
+        // name paints without it meanwhile, and a failed load still names itself
+        // beside the OS text (app.ts distroModule catch).
+        for (const [lazy, text] of lazyTexts) if (text.includes("distroIcon")) hints += preloadLow(lazy);
         for (const [lazy, text] of lazyTexts) {
           if (!text.includes("Needs attention")) continue;
           hints += preloadLow(lazy);

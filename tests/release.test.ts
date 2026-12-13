@@ -2039,6 +2039,7 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
       for (const [lazy, text] of lazyTexts) if (text.includes("TelemetryHistory") && text.includes("mountTelemetry")) hints += preloadLow(lazy);
       for (const [lazy, text] of lazyTexts) if (text.includes("wall-screen")) hints += preloadLow(lazy);
       for (const [lazy, text] of lazyTexts) if (text.includes('"Canvas 2D"') && text.includes("PotatoTopology")) hints += preloadLow(lazy);
+      for (const [lazy, text] of lazyTexts) if (text.includes("distroIcon")) hints += preloadLow(lazy);
       for (const [lazy, text] of lazyTexts) {
         if (!text.includes("Needs attention")) continue;
         hints += preloadLow(lazy);

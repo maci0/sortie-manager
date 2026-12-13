@@ -1303,6 +1303,19 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   }
   if (!wallChunk) throw new Error("document entry references no desktops-wall chunk");
   expect(html).toContain(`<link rel="modulepreload" href="/${wallChunk}" fetchpriority="low">`);
+  // The distro-mark chunk (distroIcon) modulepreloads low beside the entry too:
+  // renderFacts lazy-imports it on the first pick, so without the hint the mark
+  // waterfalls a hop behind the pick while the OS name already sits on screen.
+  let distroChunk: string | undefined;
+  for (const lazy of lazyNames) {
+    const body = dec.decode(new Uint8Array(await (await fetch(`${base}/${lazy}`, { headers: authed })).arrayBuffer()));
+    if (body.includes("distroIcon")) {
+      distroChunk = lazy;
+      break;
+    }
+  }
+  if (!distroChunk) throw new Error("document entry references no distro-mark chunk");
+  expect(html).toContain(`<link rel="modulepreload" href="/${distroChunk}" fetchpriority="low">`);
   // GET JSON revalidates (private, no-cache + strong ETag -> 304), so the head's
   // fetch preloads are reusable by boot's first fetch instead of discarded under
   // no-store; POST replies keep no-store and never carry the revalidating ETag.
