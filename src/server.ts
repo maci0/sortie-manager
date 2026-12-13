@@ -6,7 +6,7 @@ import { nomad, nomadLog } from "./nomad.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { readFileSync, statSync, writeSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
@@ -2592,6 +2592,14 @@ async function main() {
     if (!cfg.history) {
       logLine("error", "history backup requested but SORTIE_MANAGER_HISTORY is not set", {}, undefined, wallClock(cfg));
       process.exit(2);
+    }
+    // Refuse a missing source before opening: `MetricHistory` creates a fresh
+    // empty DB at a nonexistent path (its server-start behavior), which would
+    // snapshot as a successful empty backup and mask a wrong-path cron job
+    // until restore. A backup must exit 1 naming the path instead.
+    if (!existsSync(cfg.history.file)) {
+      logLine("error", "history backup source does not exist", { history: cfg.history.file }, undefined, wallClock(cfg));
+      process.exit(1);
     }
     let store: MetricHistory | undefined;
     try {

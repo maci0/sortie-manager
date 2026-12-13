@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { getuid } from "node:process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInRequest } from "../src/requestctx.ts";
@@ -54,6 +54,21 @@ test("saveProfile replays a byte-identical script without rewriting it or churni
   await saveProfile(d, "demo", "#!/bin/sh\necho v2\n", undefined, now);
   expect(readdirSync(join(d, ".trash"))).toEqual(["demo.000loyw3v28.sh"]);
   expect(readFileSync(join(d, ".trash", "demo.000loyw3v28.sh"), "utf8")).toBe("#!/bin/sh\necho v1\n");
+});
+
+test("saveProfile preservation copy is private even when the live script was hand-chmodded loose", async () => {
+  // copyFile preserves the source mode: a 0644 live script made its only
+  // pre-overwrite restore point world-readable in .trash/ for its whole
+  // 32-copy life, leaking any embedded secret. The copy pins to 0700;
+  // the live rewrite keeps the mode the live write uses.
+  const d = dir();
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
+  chmodSync(join(d, "demo.sh"), 0o644);
+  await saveProfile(d, "demo", "#!/bin/sh\necho v2\n");
+  const trashed = readdirSync(join(d, ".trash"));
+  expect(trashed).toHaveLength(1);
+  expect(statSync(join(d, ".trash", defined(trashed[0]))).mode & 0o777).toBe(0o700);
+  expect(statSync(join(d, "demo.sh")).mode & 0o777).toBe(0o700);
 });
 
 test("saveProfile overwrite at one clock instant keeps every superseded copy in .trash", async () => {

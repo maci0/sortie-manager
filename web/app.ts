@@ -180,6 +180,24 @@ function refuseCorruptPresets(): boolean {
   return true;
 }
 
+/** Stored preset trash, refusing writes while unreadable (`storedTrash` in
+ * `web/presets.ts` corrupt rule): a corrupt trash parsed as empty used to be
+ * overwritten with `[victim]` alone, destroying every older restore copy. */
+function storedTrash(): { list: ReturnType<typeof import("./presets.ts")["parseTrash"]>; corrupt: boolean } {
+  const { trashCorrupt, parseTrash } = launchPresets;
+  const raw = storeGet(PRESET_TRASH_KEY);
+  const corrupt = trashCorrupt(raw);
+  if (corrupt) console.warn(`sortie-manager: stored preset trash for ${PRESET_TRASH_KEY} is unreadable; refusing to treat it as empty`);
+  return { list: parseTrash(raw), corrupt };
+}
+
+/** Refuse while the trash a write must preserve into is unreadable. */
+function refuseCorruptTrash(): boolean {
+  if (!storedTrash().corrupt) return false;
+  setStatus("launch-status", "Stored preset trash is unreadable in this browser, so nothing was changed \u2014 your saved presets and their restore copies were not overwritten. Check site data/storage, then reload.", "bad");
+  return true;
+}
+
 function reportLoadTiming(): void {
   const run = () => {
     try {
@@ -2195,7 +2213,7 @@ function savePresetAs() {
   const { savePreset, trashPreset, parseTrash, presetName } = launchPresets;
   const nameEl = $<HTMLInputElement>("preset-name");
   const name = nameEl.value.trim();
-  if (refuseCorruptPresets()) { nameEl.setAttribute("aria-invalid", "true"); nameEl.setAttribute("aria-describedby", "launch-status"); nameEl.focus(); return; }
+  if (refuseCorruptPresets() || refuseCorruptTrash()) { nameEl.setAttribute("aria-invalid", "true"); nameEl.setAttribute("aria-describedby", "launch-status"); nameEl.focus(); return; }
   try {
     const list = storedPresets().list;
     const next = savePreset(list, name, presetForm());
@@ -2232,7 +2250,7 @@ async function deleteChosenPreset() {
   delBtn.disabled = true;
   delBtn.setAttribute("aria-busy", "true");
   try {
-    if (refuseCorruptPresets()) return;
+    if (refuseCorruptPresets() || refuseCorruptTrash()) return;
     const list = storedPresets().list;
     const victim = list.find((p) => presetName(p.name) === presetName(name));
     // Soft-delete first, like a profile trash move: if the trash write
@@ -2273,7 +2291,7 @@ function exportPresets() {
 // of silently restoring nothing.
 async function importPresets(file: File) {
   const { decodePresetBytes, mergePresets, parseTrash, trashPreset, presetName } = launchPresets;
-  if (refuseCorruptPresets()) return;
+  if (refuseCorruptPresets() || refuseCorruptTrash()) return;
   let merged: ReturnType<typeof mergePresets>;
   try {
     // Fatal UTF-8 (`decodePresetBytes`), not `file.text()`: the latter decodes

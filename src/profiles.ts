@@ -1,6 +1,6 @@
 /** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
 import { defined } from "../defined.ts";
-import { copyFile, mkdir, open, readFile, readdir, rm, stat, rename } from "node:fs/promises";
+import { chmod, copyFile, mkdir, open, readFile, readdir, rm, stat, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
@@ -227,6 +227,13 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
       await mkdir(trash, { recursive: true, mode: 0o700 });
       const dest = await trashDest(trash, name, trashStamp(now, dir, name));
       await copyFile(path, dest);
+      // `copyFile` preserves the source mode: a hand-chmodded 0644 live script (the
+      // manager only ever writes 0700) would otherwise make its only pre-overwrite
+      // restore point world-readable for the trash's whole 32-copy life, leaking any
+      // secret the script embeds beyond the private profiles dir. Pin the copy to the
+      // 0700 the live write uses before anything else can read it as preserved; a
+      // chmod failure refuses the save like a failed copy (live file untouched).
+      await chmod(dest, 0o700);
       // The preservation copy is this save's only pre-overwrite restore point (docs/recovery.md):
       // fsync its bytes before the rename below lands, like the live write's handle.sync(),
       // or a power loss after a reported save can lose the copy while keeping the replacement.

@@ -374,6 +374,11 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).toContain("could not save the preset: browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data, then press Save preset again.");
   expect(app).toContain('JSON.stringify(prior.form) !== JSON.stringify(replacement.form)');
   expect(app).toContain("trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), prior)");
+  // A corrupt preset trash refuses save/delete/import instead of being read as
+  // empty and overwritten with [victim] alone (older restore copies destroyed).
+  expect(app).toContain("function refuseCorruptTrash()");
+  expect(app).toContain("Stored preset trash is unreadable in this browser, so nothing was changed");
+  expect(app).toContain("refuseCorruptPresets() || refuseCorruptTrash()");
   expect(app).toContain("is still kept in the browser trash");
   // A preset import preserves the live form it overwrites in the same trash before
   // the live write (docs/recovery.md), and refuses the import whole when that

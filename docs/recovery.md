@@ -61,7 +61,9 @@ it loses the profiles used to launch new ones and the local history record.
    (`src/history.ts`) — from a cron job, the offline CLI
    `SORTIE_MANAGER_HISTORY=/path/to/metrics.db bun src/server.ts --backup-history /path/to/snapshot.db`
    (no sortie spawn, no listener; refuses to overwrite its destination and
-   exits 1 on failure, so a scheduler can alert on it) — rather than copying the live files — a copy of the
+   exits 1 on failure, so a scheduler can alert on it; a missing source file
+   also exits 1 by name instead of creating and snapshotting a fresh empty
+   database, which would mask a wrong-path cron job until restore) — rather than copying the live files — a copy of the
    `.db` without its `-wal` is a stale database, and a copy taken mid-write
    can be torn. The snapshot refuses to overwrite an existing destination
    and is written `0600`. If you must copy files instead, stop the manager
@@ -130,7 +132,9 @@ it loses the profiles used to launch new ones and the local history record.
    A mistaken delete needs no export: deleting a preset first copies it
    to the in-browser trash (`sortie-manager.presets.trash`, newest 8
    copies per name; a failed trash write refuses the delete with the
-   preset still listed), and the newest trashed copy merges back through
+   preset still listed; a corrupt trash refuses save/delete/import whole
+   instead of reading as empty and being overwritten with the new copy
+   alone, which would destroy the older restore copies), and the newest trashed copy merges back through
    the same import gate — the corrupt-import message names a restorable
    trashed preset when one exists. An overwrite by the same name is
    preserved the same way: saving over a preset first trashes its prior
@@ -166,12 +170,14 @@ it loses the profiles used to launch new ones and the local history record.
   gauntlet journals are the machines' to back up, not this manager's.
 
 Restore proof: `tests/profiles.test.ts` (trash restore by rename, for both
-delete and overwrite; a failed preservation copy refuses the save) and
+delete and overwrite; a failed preservation copy refuses the save; a
+preservation copy of a loose-mode live script is pinned private) and
 `tests/history.test.ts` (`backup()` snapshot reopened and read, a failed
 backup leaves no partial destination, a corrupted snapshot fails to
 open, a wrong schema version refused at open),
 plus `tests/cli.test.ts` (the `--backup-history` offline snapshot reopened
-and read, refuse-overwrite exit 1), and `tests/presets.test.ts` /
+and read, refuse-overwrite exit 1, a missing source exits 1 writing
+nothing), and `tests/presets.test.ts` /
 `tests/ux.test.ts` (export/import round-trip, corrupt backup refused,
 deleted preset restored from the trash, a save overwrite and an import
 overwrite each trashing the prior form through the same gate and

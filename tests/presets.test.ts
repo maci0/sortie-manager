@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { deletePreset, decodePresetBytes, mergePresets, parsePresets, parseTrash, presetName, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
+import { deletePreset, decodePresetBytes, mergePresets, parsePresets, parseTrash, presetName, trashCorrupt, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
 
@@ -209,6 +209,15 @@ test("an import overwriting a live preset restores its prior form from the same 
   // trashes nothing at all.
   const same = mergePresets(live, JSON.stringify(live));
   expect(same).toEqual(live);
+});
+
+test("a corrupt preset trash is named corrupt, never read as an empty trash to overwrite", () => {
+  expect(trashCorrupt(null)).toBe(false);
+  expect(trashCorrupt("[]")).toBe(false);
+  expect(trashCorrupt("[ ]")).toBe(false);
+  expect(trashCorrupt("{not json")).toBe(true);
+  expect(trashCorrupt(JSON.stringify([{ name: "x" }]))).toBe(true);
+  expect(trashCorrupt(JSON.stringify([savePreset([], "a", form)[0]]))).toBe(false);
 });
 
 test("preset import bytes decode as fatal UTF-8, never lossy File.text()", () => {

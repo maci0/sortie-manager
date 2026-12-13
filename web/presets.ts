@@ -136,10 +136,20 @@ export function trashPreset(trash: Preset[], preset: Preset): Preset[] {
 }
 
 /** Parse a stored trash value with the same gate as the live list: a corrupt
- * trash reads as empty (its only job is restoring deletes, and the import
- * path already refuses corrupt restores loudly). */
+ * trash reads as empty through this pure parse (its only job is restoring
+ * deletes), but the entry (`storedTrash` in `app.ts`) treats a non-empty
+ * stored value that parses empty as corrupt and refuses writes over it, so
+ * a save/delete/import never replaces a damaged-but-recoverable trash with
+ * `[victim]` alone and silently destroys the older restore copies. */
 export function parseTrash(raw: string | null): Preset[] {
   return parsePresets(raw);
+}
+
+/** Whether a raw stored trash value (`parseTrash` input) is corrupt: a
+ * non-empty value that parses empty, the same rule `storedPresets` applies to
+ * the live list. `[]` is a valid empty trash; a missing key is not corrupt. */
+export function trashCorrupt(raw: string | null): boolean {
+  return raw !== null && parseTrash(raw).length === 0 && !/^\[\s*\]$/.test(raw.trim());
 }
 
 /** Merge an imported preset list into `all` by name (import wins on a name clash),
