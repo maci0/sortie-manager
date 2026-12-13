@@ -143,7 +143,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -1646,21 +1646,21 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             admission.release();
             slot();
           };
+          // One logical launch, guarded for every caller (keyed, unkeyed, or a second tab's
+          // different key): the first provisions, a concurrent duplicate of the same spec is
+          // refused before it can provision a second machine — the hash scope `Provisioning`
+          // gives POST /launch. A keyed caller's key stays claimed for the dedup window after
+          // exit (re-stamped in the exited path), so its lost-socket retry under that key is
+          // refused too; the hash guard frees at exit, so a later deliberate relaunch runs again.
           const wsKey = validIdempotencyKey(url.searchParams.get("idem"));
-          if (wsKey) {
-            // One logical launch, retried under one key (double submit, reconnect after a
-            // lost socket): the first provisions, a duplicate is refused before it can
-            // provision again, hashed on the spec so a key reused for a different launch conflicts.
-            const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
-            const c = wsLaunches.claim(wsKey, hash);
-            if (c.verdict !== "claimed") {
-              provisionSlot();
-              return bad(c.verdict === "mismatch" ? "idempotency-key was already used with a different launch" : "launch already in progress or completed under this idempotency-key", 409);
-            }
-            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, provisionSlot, keepOnClose: true, idempotencyKey: wsKey, claimToken: c.token };
-          } else {
-            data = { kind: "term", argv, cwd: spec.cwd, cols, rows, provisionSlot, keepOnClose: true };
+          const hash = createHash("sha256").update(JSON.stringify({ argv: spec.argv, cwd: spec.cwd, count: 1 })).digest("hex");
+          const launchScopeKey = `launch:${hash}`;
+          const c = wsLaunches.claimScoped(wsKey, launchScopeKey, hash);
+          if (c.verdict !== "claimed") {
+            provisionSlot();
+            return bad(c.verdict === "mismatch" ? "idempotency-key was already used with a different launch" : "launch already in progress or completed under this idempotency-key", 409);
           }
+          data = { kind: "term", argv, cwd: spec.cwd, cols, rows, provisionSlot, keepOnClose: true, ...(wsKey ? { idempotencyKey: wsKey } : {}), launchScopeKey, claimToken: c.token };
         } else if (url.pathname === "/ws/term") {
           if (!SESSION_ID.test(id)) return bad("invalid session id");
           const kind = url.searchParams.get("kind") ?? "";
@@ -1681,7 +1681,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // request took, or the key/machine stays blocked for the whole dedup TTL.
         if (data.kind === "term") {
           data.provisionSlot?.();
-          if (data.idempotencyKey) wsLaunches.release(data.idempotencyKey, data.claimToken);
+          if (data.launchScopeKey) wsLaunches.release(data.launchScopeKey, data.claimToken);
           if (data.coalesceKey) componentUpdates.release(data.coalesceKey, data.coalesceToken);
         }
         logLine("warn", "websocket upgrade failed", { rid, route, kind: data.kind }, undefined, ts);
@@ -1920,7 +1920,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (!streamSlot()) {
           reg.streamRefused("terminal");
           d.provisionSlot?.();
-          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
+          if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
@@ -2013,7 +2013,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           reg.streamEnd("terminal", "spawn");
           d.provisionSlot?.();
           // The launch never started, so its key is free for the caller's retry.
-          if (d.idempotencyKey) wsLaunches.release(d.idempotencyKey, d.claimToken);
+          if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           logLine("error", "terminal spawn failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
           if (ws.readyState === WebSocket.OPEN) {
@@ -2078,7 +2078,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               // The dedup window runs from exit, not from claim: a launch client reaped at
               // the provisioning cap would otherwise leave its claim already TTL-expired at
               // exit, so the next retry under the same key provisions a second machine.
+              // Refreshing the pair re-stamps the client key (the retained window) and the
+              // hash guard in one stamp; the guard's twin entry is then freed so a later
+              // deliberate relaunch runs again while the keyed retry still replays as a hit.
               if (d.idempotencyKey) wsLaunches.refresh(d.idempotencyKey, d.claimToken);
+              if (d.launchScopeKey) wsLaunches.release(d.launchScopeKey, d.claimToken);
               if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
             }
           }

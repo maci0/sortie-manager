@@ -13,7 +13,7 @@ export type DedupResult<T> = { kind: "ran"; value: T } | { kind: "mismatch" };
 
 // A claim entry (`claim: true`) owns no result: `promise` stays absent until
 // `once`/`every` stores a real one, so awaiting a claim never yields a fabricated value.
-type Entry<T> = { hash: string; at: number; promise?: Promise<T>; claim?: boolean; settled?: boolean; token?: object };
+type Entry<T> = { hash: string; at: number; promise?: Promise<T>; claim?: boolean; settled?: boolean; token?: object; scopedClient?: boolean };
 
 export class DedupLedger<T> {
   private readonly entries = new Map<string, Entry<T>>();
@@ -244,6 +244,35 @@ export class DedupLedger<T> {
   }
 
   /**
+   * Like `claim`, but one logical operation named by `opKey` (hash-keyed) is guarded for
+   * every caller, keyed or not: the first caller claims both `opKey` and its own `clientKey`
+   * (when it bears one) under one token, so a concurrent duplicate — unkeyed, or bearing a
+   * different key — reports `hit` instead of registering under its own key and executing a
+   * second copy of a side effect that runs outside this ledger (a spawned terminal launch).
+   * `release`/`refresh` on either key with the returned token govern the pair, so freeing the
+   * operation never strands the client's key (or the guard) behind the other's TTL.
+   */
+  claimScoped(clientKey: string | null, opKey: string, hash: string): { verdict: "claimed"; token: object } | { verdict: "hit" | "mismatch" } {
+    const t = this.now();
+    this.prune(t);
+    const opHit = this.entries.get(opKey);
+    if (opHit && !(opHit.claim && opHit.settled && opHit.promise)) {
+      if (opHit.hash !== hash) return { verdict: "mismatch" };
+      if (!pastMs(t, opHit.at, this.ttlMs)) return { verdict: "hit" };
+      this.entries.delete(opKey);
+    }
+    if (clientKey && clientKey !== opKey) {
+      const hit = this.entries.get(clientKey);
+      if (hit && !(hit.claim && hit.settled && hit.promise)) return { verdict: hit.hash !== hash ? "mismatch" : "hit" };
+    }
+    this.cap();
+    const token = {};
+    this.entries.set(opKey, { hash, at: t, claim: true, token });
+    if (clientKey && clientKey !== opKey) this.entries.set(clientKey, { hash, at: t, claim: true, token, scopedClient: true });
+    return { verdict: "claimed", token };
+  }
+
+  /**
    * Re-stamps a live claim's retention clock, only if `token` is still that claim's: a holder
    * whose operation outlives the TTL (a terminal launch kept for retries after it exits, a
    * long components install) refreshes instead of losing the guard mid-run, which would admit
@@ -253,6 +282,9 @@ export class DedupLedger<T> {
     const e = this.entries.get(key);
     if (!e?.claim || (token !== undefined && e.token !== token)) return;
     e.at = this.now();
+    // A scoped claim shares one token across its operation and client keys: re-stamping
+    // either re-stamps both, so neither half expires under the holder while the other lives.
+    if (token !== undefined) for (const other of this.entries.values()) if (other !== e && other.claim && other.token === token) other.at = e.at;
   }
 
   /**
@@ -266,6 +298,12 @@ export class DedupLedger<T> {
     if (!e) return;
     if (token !== undefined && e.token !== token) return;
     this.entries.delete(key);
+    // A scoped claim's twins: releasing the client key (a spawn/upgrade failure, where
+    // nothing ran) frees the operation guard with it — both entries share the token, and
+    // the named entry was the client twin (`scopedClient`), so the other same-token entry
+    // goes too. Releasing the operation key (the launch exit path) frees only the guard:
+    // the client twin stands as the spent-key window, re-stamped by `refresh` at exit.
+    if (token !== undefined && e.scopedClient) for (const [k, other] of this.entries) if (other.claim && other.token === token) this.entries.delete(k);
   }
 
   /**

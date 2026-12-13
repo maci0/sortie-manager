@@ -293,6 +293,31 @@ test("a refreshed claim outlives its original TTL, and a stale holder cannot ref
   expect(server).toContain("componentUpdates.refresh(coalesceKey, d.coalesceToken)");
 });
 
+test("claimScoped guards one operation across keys: an other-keyed or unkeyed concurrent duplicate hits, the client twin survives op release", () => {
+  let t = 0;
+  const ledger = new DedupLedger<string>(100, 8, () => t);
+  const held = ledger.claimScoped("key-a", "launch:h", "h");
+  expect(held.verdict).toBe("claimed");
+  const token = held.verdict === "claimed" ? held.token : undefined;
+  expect(ledger.claimScoped("key-b", "launch:h", "h").verdict).toBe("hit");
+  expect(ledger.claimScoped(null, "launch:h", "h").verdict).toBe("hit");
+  expect(ledger.claimScoped("key-a", "launch:h", "h").verdict).toBe("hit");
+  expect(ledger.claimScoped("key-b", "launch:h", "other").verdict).toBe("mismatch");
+  t = 50;
+  ledger.refresh("key-a", token);
+  ledger.release("launch:h", token);
+  expect(ledger.claimScoped(null, "launch:h", "h").verdict).toBe("claimed");
+  expect(ledger.claimScoped("key-a", "launch:h", "h").verdict).toBe("hit");
+  expect(ledger.claimScoped("key-a", "launch:h", "other").verdict).toBe("mismatch");
+  t = 151;
+  expect(ledger.claimScoped("key-a", "launch:h", "h").verdict).toBe("claimed");
+  const failed = new DedupLedger<string>(100, 8, () => 0);
+  const f = failed.claimScoped("key-x", "launch:h", "h");
+  expect(f.verdict).toBe("claimed");
+  if (f.verdict === "claimed") failed.release("key-x", f.token);
+  expect(failed.claimScoped(null, "launch:h", "h").verdict).toBe("claimed");
+});
+
 test("a stray replay-seed failure is logged, never swallowed silently", async () => {
   // The joiner's replay seed under its own key runs with nobody awaiting it: a
   // failure inside it (here a clock that throws on the seed's read, after the
@@ -483,11 +508,45 @@ test("/ws/launch under one idem key provisions once; other shells are untouched"
   expect(clash).toBe(false);
   await new Promise((r) => setTimeout(r, 200));
   expect(launches()).toBe(1);
-  // No key: the long-standing unguarded behaviour (each socket provisions).
+  // No key: a later deliberate socket still provisions (the hash guard freed at exit),
+  // and a second one after it exits does too — only overlapping duplicates are refused.
+  // The first unkeyed socket is closed on open, so wait for its exit to free the guard
+  // before submitting the second (an immediate retry overlaps and is refused).
   expect(await wsOpen("")).toBe(true);
+  await new Promise((r) => setTimeout(r, 300));
   expect(await wsOpen("")).toBe(true);
   await new Promise((r) => setTimeout(r, 200));
   expect(launches()).toBe(3);
+});
+
+test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a deliberate relaunch after exit runs again", async () => {
+  rmSync(countFile, { force: true });
+  await Bun.write(launchGateFile, "held");
+  try {
+    const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
+    const wsOpen = (suffix: string) =>
+      new Promise<boolean>((resolve) => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${spec}${suffix}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+        let settled = false;
+        ws.onopen = () => { settled = true; resolve(true); };
+        ws.onerror = () => { if (!settled) resolve(false); };
+        ws.onclose = () => { if (!settled) resolve(false); };
+      });
+    const first = wsOpen("&idem=ws-cross-a");
+    expect(await first).toBe(true);
+    for (let i = 0; i < 100 && launches() < 1; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(launches()).toBe(1);
+    expect(await wsOpen("&idem=ws-cross-b")).toBe(false);
+    expect(await wsOpen("")).toBe(false);
+    expect(launches()).toBe(1);
+    rmSync(launchGateFile, { force: true });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await wsOpen("&idem=ws-cross-b")).toBe(true);
+    await new Promise((r) => setTimeout(r, 200));
+    expect(launches()).toBe(2);
+  } finally {
+    rmSync(launchGateFile, { force: true });
+  }
 });
 
 test("keyed component update replays a settled outcome: a lost-response retry does not re-install", async () => {
