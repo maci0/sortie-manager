@@ -326,7 +326,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // Process default for work with no request ALS (stream callbacks, provisioning retries,
   // global escapes): their sortie counts and failure lines land on this server's registry
   // and log ring instead of vanishing (`requestctx.ts`). Cleared in `stopAll` below.
-  bindProcessContext(reg, logSearch.append);
+  bindProcessContext(reg, logSearch.append, ts);
   const assetCache: AssetCache = new Map();
   const collectors = new Map<string, Collector>();
   const idle = new Map<Collector, ReturnType<typeof setTimeout>>();
@@ -2474,7 +2474,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // to this; tests call `server.stop(true)` directly and never install
   // signal handlers.
   managerServer.stopAll = () => {
-    clearProcessContext(reg, logSearch.append);
+    clearProcessContext(reg, logSearch.append, ts);
     provisioning.stop();
     paseoTunnels.stopAll();
     // Parked idle collectors hold a 45 s stop timer outside `Collector.stop`:

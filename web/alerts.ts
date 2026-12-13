@@ -82,9 +82,17 @@ export function troubles(m: Health, prevOomKills: number | null, carry?: Readonl
   return out;
 }
 
+/** Toast-dismiss timer seam, mirroring `CollectTimers` in `src/spawn.ts` (web never imports src/): production real timers; a seeded harness passes its simulated queue so one seed replays toast expiry instead of waiting real 20 s. */
+export interface ToastTimers {
+  setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
+  clearTimeout: (timer: ReturnType<typeof setTimeout>) => void;
+}
+const REAL_TOAST_TIMERS: ToastTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t) };
+
 export class Activity {
   private readonly select: (id: string) => void;
   private readonly atMs: () => number;
+  private readonly timers: ToastTimers;
   private prev: FleetEntry[] | null = null;
   private log: Logged[] = [];
   private unseen = 0;
@@ -97,9 +105,12 @@ export class Activity {
     select: (id: string) => void,
     /** Epoch-ms source for event stamps: the server-anchored clock (`ServerClock` in app.ts) when given, else the wall clock. A skewed/stepped browser clock must not stamp a fleet event hours away from the instants `since` ages (see web/time.ts), in particular across a DST fall-back repeat. */
     atMs: () => number = () => Date.now(),
+    /** Toast timer queue; production real timers, a seeded harness its simulated queue (see `ToastTimers`). */
+    timers: ToastTimers = REAL_TOAST_TIMERS,
   ) {
     this.select = select;
     this.atMs = atMs;
+    this.timers = timers;
     this.toggle.addEventListener("click", () => {
       const open = this.toggle.getAttribute("aria-expanded") !== "true";
       this.toggle.setAttribute("aria-expanded", String(open));
@@ -188,7 +199,7 @@ export class Activity {
 
   private clearToastTimer(el: HTMLElement) {
     const timer = this.toastTimers.get(el);
-    if (timer !== undefined) { clearTimeout(timer); this.toastTimers.delete(el); }
+    if (timer !== undefined) { this.timers.clearTimeout(timer); this.toastTimers.delete(el); }
   }
 
   toast(text: string, severity: "failed" | "caution" | "plain" = "plain"): void {
@@ -213,12 +224,12 @@ export class Activity {
     const dismiss = () => { this.clearToastTimer(t); t.remove(); };
     const hold = toastHold();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (Number.isFinite(hold)) { timer = setTimeout(dismiss, hold); this.toastTimers.set(t, timer); }
-    const pause = () => { if (timer !== undefined) clearTimeout(timer); timer = undefined; this.toastTimers.delete(t); };
+    if (Number.isFinite(hold)) { timer = this.timers.setTimeout(dismiss, hold); this.toastTimers.set(t, timer); }
+    const pause = () => { if (timer !== undefined) this.timers.clearTimeout(timer); timer = undefined; this.toastTimers.delete(t); };
     const resume = () => {
       const h = toastHold();
       if (!Number.isFinite(h)) return;
-      timer = setTimeout(dismiss, h);
+      timer = this.timers.setTimeout(dismiss, h);
       this.toastTimers.set(t, timer);
     };
     t.addEventListener("click", dismiss);
