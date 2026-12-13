@@ -9,6 +9,7 @@
  */
 import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
+import { REAL_TIMERS, type CollectTimers } from "./spawn.ts";
 
 /** Parked-waiter queue holder on the desktop socket's data (`DesktopData.resumeDesktop` in `server.ts`). */
 interface DesktopWsData {
@@ -44,9 +45,9 @@ const DESKTOP_STALL_MS = 30_000;
  */
 export const TERM_STALL_MS = 30_000;
 
-/** The stall-timer holder's slice (`TermData` in `server.ts` satisfies it structurally). */
+/** The stall-timer holder's slice (`TermData` in `server.ts` satisfies it structurally). The handle is opaque: armed and cleared through the one `CollectTimers` seam that armed it, never a raw global timer. */
 export interface TermStallData {
-  stallTimer?: ReturnType<typeof setTimeout> | null;
+  stallTimer?: unknown;
 }
 
 /**
@@ -56,19 +57,29 @@ export interface TermStallData {
  * still tears down at `TERM_STALL_MS` from the first refusal. `onStall` (kill
  * the group, close the socket) runs only if no `drain` cleared the timer first.
  * `ms` is a test seam for the bound; production passes `TERM_STALL_MS`.
+ * `timers` is the timer seam (production real timers; a seeded replay passes
+ * `Config.timers`, so advancing simulated time fires the teardown instead of
+ * waiting real `TERM_STALL_MS`; `clearTermStall` disarms through the queue that
+ * armed it).
  */
-export function termStall(d: TermStallData, pause: () => void, onStall: () => void, ms: number = TERM_STALL_MS): void {
+export function termStall(d: TermStallData, pause: () => void, onStall: () => void, ms: number = TERM_STALL_MS, timers: CollectTimers = REAL_TIMERS): void {
   pause();
   if (d.stallTimer) return;
-  d.stallTimer = setTimeout(() => {
+  d.stallTimer = timers.setTimeout(() => {
     d.stallTimer = null;
     onStall();
   }, ms);
+  stallTimers.set(d, timers);
 }
 
+const stallTimers = new WeakMap<TermStallData, CollectTimers>();
+
 /** Clear a terminal stall timer armed by `termStall` (`drain`/`close`/exited/`stopAll`); a no-op when none is armed. */
-export function clearTermStall(d: TermStallData): void {
-  if (d.stallTimer) { clearTimeout(d.stallTimer); d.stallTimer = null; }
+export function clearTermStall(d: TermStallData, timers?: CollectTimers): void {
+  if (!d.stallTimer) return;
+  (timers ?? stallTimers.get(d) ?? REAL_TIMERS).clearTimeout(d.stallTimer as ReturnType<typeof setTimeout>);
+  d.stallTimer = null;
+  stallTimers.delete(d);
 }
 
 /**
@@ -80,7 +91,7 @@ export function clearTermStall(d: TermStallData): void {
  * timer killed a healthy stream. Both `drain` and `close` release all waiters so no pending
  * resolves or timers survive closure.
  */
-export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => void, now?: () => number): Promise<void> {
+export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => void, now?: () => number, timers: CollectTimers = REAL_TIMERS): Promise<void> {
   const d = ws.data;
   if (ws.readyState !== WebSocket.OPEN) return Promise.resolve();
   let queued: number;
@@ -108,7 +119,7 @@ export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => vo
     const finish = () => {
       if (done) return;
       done = true;
-      clearTimeout(timer);
+      timers.clearTimeout(timer);
       unpark();
       // The pause above stopped socket *reading* (client input); without this the
       // drain that resolved us leaves the socket paused for the session's life,
@@ -116,7 +127,7 @@ export function wsDesktopSend(ws: DesktopWs, data: Uint8Array, onStall: () => vo
       try { ws.resume(); } catch { /* already closing */ }
       resolve();
     };
-    const timer = setTimeout(() => {
+    const timer = timers.setTimeout(() => {
       if (done) return;
       done = true;
       unpark();

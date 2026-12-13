@@ -4,7 +4,7 @@ import { errFields, logLine } from "./log.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./childenv.ts";
-import { GROUP_SPAWN, killGroup, releaseReader } from "./spawn.ts";
+import { GROUP_SPAWN, killGroup, REAL_TIMERS, releaseReader, type CollectTimers } from "./spawn.ts";
 import { headChars } from "./text.ts";
 
 /**
@@ -90,10 +90,13 @@ export class PaseoTunnels {
   private readonly sortie: string;
   private readonly timeout: number;
   private readonly ts: () => number;
+  private readonly timers: CollectTimers;
 
   // `ts` stamps tunnel-failure log lines with the server's injected wall clock (ALS-bound
   // per-request clock still wins inside a request via logLine); default is the real clock.
-  constructor(sortie: string, timeout = 20_000, ts: () => number = () => Date.now()) {
+  // `timers` is the readiness-deadline seam (`Config.timers` in production wiring): a seeded
+  // replay advances its queue to stop a tunnel that never readies, instead of waiting real ms.
+  constructor(sortie: string, timeout = 20_000, ts: () => number = () => Date.now(), timers: CollectTimers = REAL_TIMERS) {
     // The readiness bound is this aggregate's own invariant: a NaN/negative timeout arms a
     // 1 ms timer that stops every tunnel before it can ready, and an unsafe one names a
     // deadline no caller chose. Refuse at construction like `bounded()` refuses its parallel.
@@ -101,6 +104,7 @@ export class PaseoTunnels {
     this.sortie = sortie;
     this.timeout = timeout;
     this.ts = ts;
+    this.timers = timers;
   }
 
   port(id: string): number | null {
@@ -121,7 +125,7 @@ export class PaseoTunnels {
     const tunnel: Tunnel = { port: local, ready: false, readyPromise: ready.promise, cancel: () => ready.resolve(false) };
     this.tunnels.set(id, tunnel);
     // Identity-checked: a stale timer from a replaced tunnel must not stop its successor.
-    const timer = setTimeout(() => { if (this.tunnels.get(id) === tunnel) this.stop(id); }, this.timeout);
+    const timer = this.timers.setTimeout(() => { if (this.tunnels.get(id) === tunnel) this.stop(id); }, this.timeout);
     void (async () => {
       try {
         const port = await remote();
@@ -196,7 +200,7 @@ export class PaseoTunnels {
     try {
       return await ready.promise;
     } finally {
-      clearTimeout(timer);
+      this.timers.clearTimeout(timer);
     }
   }
 

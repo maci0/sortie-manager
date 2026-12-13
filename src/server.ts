@@ -24,7 +24,7 @@ import { Provisioning, PROVISION_RUNTIME_MS } from "./provisioning.ts";
 import { copyCount, detachedArgv, launchCopy } from "./copies.ts";
 import { parseProbe, probeScript } from "./probes.ts";
 import { redact, redactDeep } from "./redact.ts";
-import { drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, releaseReader } from "./spawn.ts";
+import { drainStderr, endStdin, GROUP_SPAWN, collectOutput, killGroup, everyMs, REAL_TIMERS, type CollectTimers, releaseReader } from "./spawn.ts";
 import { AgentTraces } from "./agent-telemetry.ts";
 import { logQuery, LogSearch } from "./log-search.ts";
 import { timelineItems } from "./timeline.ts";
@@ -143,7 +143,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: ReturnType<typeof setInterval> | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: ReturnType<typeof setTimeout> | null };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -196,6 +196,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // stretch a 45 s journal TTL by the step, or void it), and a test drives it instead.
   const now = monoClock(cfg);
   const ts = wallClock(cfg);
+  // Every server-scope deadline below (WS stall teardown, orphan grace, idle park,
+  // claim heartbeat, provision kill, Paseo readiness) fires off this one queue, so a
+  // seeded replay advances simulated time once and settles them all; production omits
+  // `cfg.timers` and keeps real timers.
+  const timers: CollectTimers = cfg.timers ?? REAL_TIMERS;
   // `let`: a configured port of 0 binds ephemeral; `secHeaders` (and the host/origin
   // allowlists below) are re-scoped to the bound port after the listen call, or every
   // request bearing the real port's Host would 421.
@@ -285,10 +290,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   bindProcessContext(reg, logSearch.append);
   const assetCache: AssetCache = new Map();
   const collectors = new Map<string, Collector>();
-  const idle = new Map<Collector, Timer>();
+  const idle = new Map<Collector, ReturnType<typeof setTimeout>>();
   function unpark(c: Collector) {
     const timer = idle.get(c);
-    if (timer) clearTimeout(timer);
+    if (timer) timers.clearTimeout(timer);
     idle.delete(c);
   }
   let history: MetricHistory | undefined;
@@ -326,7 +331,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   /** Live streaming spawns (see STREAMING_MAX): claimed before each spawn, released in the `exited` handler. A socket close only kills the child (or, for `keepOnClose`, arms the orphan grace); the exit that follows does the release. */
   let streamingLive = 0;
   /** Live terminal/desktop procs, so `stopAll` kills them as it stops collectors (see stopAll). */
-  const streamProcs = new Set<{ proc?: Subprocess; stopStdout?: () => void; orphan?: ReturnType<typeof setTimeout> | null; claimRefresh?: unknown; stallTimer?: ReturnType<typeof setTimeout> | null }>();
+  const streamProcs = new Set<TermData | DesktopData>();
   // `streamSlot`/`streamDone` own only the server's cap counter. The registry live
   // gauge is claimed by the concrete spawn paths (`streamStart` on spawn, `streamEnd`
   // on exit) so one claim cannot double-count gauge and total.
@@ -621,7 +626,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return request;
   }
 
-  const paseoTunnels = new PaseoTunnels(cfg.sortie, undefined, ts);
+  const paseoTunnels = new PaseoTunnels(cfg.sortie, undefined, ts, timers);
   const readPaseo = async (id: string) => {
     const r = await sshProbe(id, paseoProbe(id), "paseo", true);
     return r.code === 0 ? parsePaseoProbe(r.out) : null;
@@ -1867,7 +1872,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
                 const { done, value } = await stdoutReader.read();
                 if (done) break;
                 // `ws.data` here is `DesktopData` (this handler only runs for desktop sockets); the handler's `ServerWebSocket<WSData>` still types it as the union, so narrow once at this boundary.
-                await wsDesktopSend(ws as ServerWebSocket<DesktopData>, value, onDesktopStall, ts);
+                await wsDesktopSend(ws as ServerWebSocket<DesktopData>, value, onDesktopStall, ts, timers);
                 if (ws.readyState !== WebSocket.OPEN) break;
               }
             } catch (e) {
@@ -1937,7 +1942,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
                 try { ws.resume(); } catch { /* already closing */ }
                 if (d.proc) killGroup(d.proc);
                 if (ws.readyState === WebSocket.OPEN) ws.close(1011, "terminal reader stalled");
-              }, TERM_STALL_MS);
+              }, TERM_STALL_MS, timers);
             }
           } catch (e) {
             logLine("warn", "terminal send failed, frame dropped", { ...ridField(), ...(d.id ? { id: d.id } : {}), ...errFields(e) }, undefined, ts);
@@ -2017,8 +2022,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         reg.streamStart();
         // A components install can outrun the claim TTL: heartbeat the claim while it runs,
         // or a duplicate terminal admitted past the TTL would race the same renames.
-        if (d.coalesceKey) { const coalesceKey = d.coalesceKey; d.claimRefresh = setInterval(() => componentUpdates.refresh(coalesceKey, d.coalesceToken), Math.floor(COMPONENTS_DEDUP_TTL_MS / 3)); }
-        const provisionTimer = d.provisionSlot && setTimeout(() => { if (proc.exitCode === null) killGroup(proc); }, PROVISION_RUNTIME_MS);
+        if (d.coalesceKey) { const coalesceKey = d.coalesceKey; d.claimRefresh = everyMs(timers, () => componentUpdates.refresh(coalesceKey, d.coalesceToken), Math.floor(COMPONENTS_DEDUP_TTL_MS / 3)); }
+        const provisionTimer = d.provisionSlot && timers.setTimeout(() => { if (proc.exitCode === null) killGroup(proc); }, PROVISION_RUNTIME_MS);
         // `exited` can reject (a wait failure; see collectOutput in spawn.ts): settle
         // it with the runtime's exit code (-1) so the slot, provision slot and socket
         // cleanup below still run instead of leaking for the tab's life.
@@ -2033,10 +2038,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // already handles its own throw; the outer catch reports the rest.
           let slotReleased = false;
           try {
-            clearTimeout(provisionTimer);
+            if (provisionTimer) timers.clearTimeout(provisionTimer);
             d.provisionSlot?.();
-            if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
-            clearTermStall(d);
+            if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
+            clearTermStall(d, timers);
             // The child is gone but a grandchild can hold its pipes: cancel the
             // pipe-term readers here too, as the desktop exited path does, or they
             // stay pending until that grandchild exits on its own.
@@ -2064,7 +2069,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               slotReleased = true;
               reg.streamEnd("terminal", code === 0 ? "ok" : "error");
               streamDone();
-              if (d.claimRefresh) { clearInterval(d.claimRefresh); d.claimRefresh = null; }
+              if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
               // The dedup window runs from exit, not from claim: a launch client reaped at
               // the provisioning cap would otherwise leave its claim already TTL-expired at
               // exit, so the next retry under the same key provisions a second machine.
@@ -2146,7 +2151,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             if (c.subs.size === 0) {
               // Cover one 30s profile refresh. Idle streams hold a slot but perform no sampling.
               if (c.waiting && idle.size < 32) {
-                idle.set(c, setTimeout(() => c.stop(), 45000));
+                idle.set(c, timers.setTimeout(() => c.stop(), 45000));
                 return;
               }
               c.stop();
@@ -2175,8 +2180,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // it would refresh the dedup claim forever for a process whose client is gone
         // (the exited handler clears it only when the proc actually exits, and a
         // keepOnClose install keeps running remotely past this close).
-        if (d.claimRefresh) { clearInterval(d.claimRefresh); d.claimRefresh = null; }
-        clearTermStall(d);
+        if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
+        clearTermStall(d, timers);
         // Cancel pipe-term readers first, as the desktop arm does: the child's
         // pipes outlive the group kill when a grandchild holds them, and a reader
         // left pending pins its stream past the tab's life.
@@ -2189,10 +2194,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // socket left to end it, so reap the local group (never the remote run).
           // Clear any timer a duplicate close armed first: overwriting it would
           // strand the earlier timer (uncancellable) and kill the group twice.
-          if (d.orphan) clearTimeout(d.orphan);
-          d.orphan = setTimeout(() => { d.orphan = null; if (d.proc && d.proc.exitCode === null) killGroup(d.proc); }, cfg.orphanMs ?? ORPHAN_MS);
+          if (d.orphan) timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>);
+          d.orphan = timers.setTimeout(() => { d.orphan = null; if (d.proc && d.proc.exitCode === null) killGroup(d.proc); }, cfg.orphanMs ?? ORPHAN_MS);
         } else {
-          if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
+          if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
           streamProcs.delete(d);
         }
       },
@@ -2203,7 +2208,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         if (d.kind === "desktop") for (const finish of [...(d.resumeDesktop ?? [])]) finish();
         else if (d.kind === "term") {
           // The buffer drained: a live reader again, so the stall bound resets.
-          clearTermStall(d);
+          clearTermStall(d, timers);
           ws.resume();
         }
       },
@@ -2247,7 +2252,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // clear them here or they fire into a stopped server (a second `stop()` on a
     // collector whose map entry `stopAll` already dropped), exactly as the
     // keepOnClose orphan timers below are cleared for the same reason.
-    for (const timer of idle.values()) clearTimeout(timer);
+    for (const timer of idle.values()) timers.clearTimeout(timer);
     idle.clear();
     for (const c of collectors.values()) c.stop();
     collectors.clear();
@@ -2256,11 +2261,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     // Snapshot: killGroup/exited callbacks mutate the set as procs die.
     for (const d of [...streamProcs]) {
       d.stopStdout?.();
-      // A keepOnClose terminal whose tab closed is parked here with a live
-      // orphan timer: clear it, or it fires into a stopped server.
-      if (d.orphan) { clearTimeout(d.orphan); d.orphan = null; }
-      clearTermStall(d);
-      if (d.claimRefresh) { clearInterval(d.claimRefresh as ReturnType<typeof setInterval>); d.claimRefresh = null; }
+      if (d.kind === "term") {
+        // A keepOnClose terminal whose tab closed is parked here with a live
+        // orphan timer: clear it, or it fires into a stopped server.
+        if (d.orphan) { timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>); d.orphan = null; }
+        clearTermStall(d, timers);
+        if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
+      }
       if (d.proc) killGroup(d.proc);
     }
     streamProcs.clear();
