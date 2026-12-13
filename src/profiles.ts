@@ -264,7 +264,7 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
         }
       }
       await fsyncDir(trash, now);
-      await pruneTrash(trash, name).catch((e: unknown) => {
+      await pruneTrash(trash, name, now).catch((e: unknown) => {
         logLine("warn", "profile trash prune failed", { ...ridField(), file: name, ...errFields(e) }, undefined, now);
       });
     }
@@ -348,15 +348,15 @@ async function deleteProfileLocked(dir: string, name: string, now: () => number)
   }
   await fsyncDir(dir, now);
   await fsyncDir(trash, now);
-  await pruneTrash(trash, name).catch((e: unknown) => {
+  await pruneTrash(trash, name, now).catch((e: unknown) => {
     // Best-effort by design (the file already moved), but a prune failure
     // leaves the trash over its keep cap: name it instead of swallowing.
     logLine("warn", "profile trash prune failed", { ...ridField(), file: name, ...errFields(e) }, undefined, now);
   });
 }
 
-/** Keep only the newest `TRASH_KEEP` trashed copies of one profile; best-effort (a prune failure must not fail the delete that already moved the file). */
-async function pruneTrash(trash: string, name: string): Promise<void> {
+/** Keep only the newest `TRASH_KEEP` trashed copies of one profile; best-effort (a prune failure must not fail the delete that already moved the file). Removes pruned names from the directory, so it fsyncs the trash dir afterwards like the delete/save moves do: without it a power loss could resurrect a pruned copy (over the keep cap) or lose the newest copy's name. */
+async function pruneTrash(trash: string, name: string, now?: () => number): Promise<void> {
   // Order by the numeric stamp, not the filename: base36 stamps sort lexicographically
   // only at equal length, so a seven-digit stamp would read newer than an eight-digit one
   // and the prune would discard the newest copies. The same-instant suffix (`_000001` new
@@ -374,7 +374,9 @@ async function pruneTrash(trash: string, name: string): Promise<void> {
     .filter((f) => f.startsWith(`${name}.`) && f.endsWith(EXT))
     .map((f) => ({ f, key: stampOf(f) }))
     .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1]);
-  for (const { f } of stamped.slice(0, Math.max(0, stamped.length - TRASH_KEEP))) {
+  const pruned = stamped.slice(0, Math.max(0, stamped.length - TRASH_KEEP));
+  for (const { f } of pruned) {
     await rm(join(trash, f), { force: true });
   }
+  if (pruned.length) await fsyncDir(trash, now);
 }

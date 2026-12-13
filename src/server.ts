@@ -2498,9 +2498,15 @@ async function main() {
     // Refuse a missing source before opening: `MetricHistory` creates a fresh
     // empty DB at a nonexistent path (its server-start behavior), which would
     // snapshot as a successful empty backup and mask a wrong-path cron job
-    // until restore. A backup must exit 1 naming the path instead.
+    // until restore. A backup must exit 1 naming the path instead. Same for a
+    // zero-byte source (a `touch`ed or truncated file): opening it would
+    // initialize and snapshot a brand-new empty database as a success.
     if (!existsSync(cfg.history.file)) {
       logLine("error", "history backup source does not exist", { history: cfg.history.file }, undefined, wallClock(cfg));
+      process.exit(1);
+    }
+    if (statSync(cfg.history.file).size === 0) {
+      logLine("error", "history backup source is empty", { history: cfg.history.file }, undefined, wallClock(cfg));
       process.exit(1);
     }
     let store: MetricHistory | undefined;

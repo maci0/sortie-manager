@@ -17,6 +17,7 @@ restored once, treat an instance loss as total loss of the stores below.
 | Nomad job catalog (+ its credential files) | `$SORTIE_MANAGER_NOMAD` (opt-in file), plus the `tlsDir` files it names (`ca.pem`, `cli.pem`/`cli-key.pem`, `server.pem`) and `tokenFile` when set | Operator edits; manager only reads/submits (`src/nomad.ts`) | No — jobs, placement and credentials live only there; a managed catalog restores only with the TLS directory and scoped token beside it (`docs/nomad.md`) |
 | Operator config | Environment / `.env` beside the checkout (`config.example`) | Operator | No — includes `SORTIE_MANAGER_OTLP_TOKEN`; the per-start session token is never stored |
 | Launch presets | Browser `localStorage` (`sortie-manager.presets`, plus the `sortie-manager.presets.trash` soft-delete copy, `web/presets.ts`) | Browser (`web/app.ts`) | No — full launch forms exist only in that browser until exported; export downloads `sortie-manager-presets.json`, import merges it back by name |
+| Launch draft + remembered launch | Browser `localStorage` (`sortie-manager.launch`, `sortie-manager.launch-draft`, `web/app.ts`) | Browser (`web/app.ts`) | Convenience only — a half-typed form and the last launch's backend/profile/dir/host/env/image choices; losing them costs retyping, nothing is launched from them without review |
 | In-memory only | Dedup/provisioning ledgers, TTL probe caches, log ring, collector/incident state (`src/server.ts`) | Server process | Yes — empty after restart; a retried launch after a restart may duplicate remote work (see [fleet operations](operations.md)) |
 
 Everything else is derived at read time: fleet state from `sortie -o json`,
@@ -63,7 +64,8 @@ it loses the profiles used to launch new ones and the local history record.
    (no sortie spawn, no listener; refuses to overwrite its destination and
    exits 1 on failure, so a scheduler can alert on it; a missing source file
    also exits 1 by name instead of creating and snapshotting a fresh empty
-   database, which would mask a wrong-path cron job until restore) — rather than copying the live files — a copy of the
+   database, which would mask a wrong-path cron job until restore, as does a
+   zero-byte source (a `touch`ed or truncated file)) — rather than copying the live files — a copy of the
    `.db` without its `-wal` is a stale database, and a copy taken mid-write
    can be torn. The snapshot refuses to overwrite an existing destination
    and is written `0600`. If you must copy files instead, stop the manager

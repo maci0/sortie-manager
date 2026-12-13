@@ -633,6 +633,22 @@ test("server --backup-history refuses a missing source instead of snapshotting a
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("server --backup-history refuses an empty (zero-byte) source instead of snapshotting a fresh database", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-backup-empty-"));
+  try {
+    const empty = join(dir, "metrics.db");
+    writeFileSync(empty, "", { mode: 0o600 });
+    const dest = join(dir, "snap.sqlite");
+    const r = await run([bun, serverTs, "--backup-history", dest], { ...process.env, SORTIE_MANAGER_HISTORY: empty });
+    expect(r.code).toBe(1);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("history backup source is empty");
+    expect(r.err).toContain(empty);
+    expect(existsSync(dest)).toBe(false);
+    expect(statSync(empty).size).toBe(0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("sbom reads its inputs as fatal BOM-tolerant UTF-8, not lossy utf8 with the BOM kept", () => {
   // `readFileSync(..., "utf8")` kept a BOM as U+FEFF, so JSON.parse died on an
   // editor-saved package.json, and silently replaced invalid bytes in bun.lock.
