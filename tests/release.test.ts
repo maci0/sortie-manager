@@ -1297,16 +1297,21 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   // The bundled-browser hint must name the pinned driver (`playwright==1.61.0`
   // in the script metadata above): an unpinned `uvx playwright` floats to the
   // latest release and installs a Chromium the pinned driver cannot launch.
-  // Same hermeticity as the `uv run` resolve below (no-config, pinned index,
-  // declared system interpreter only, checkout-local uv/playwright caches,
-  // PYTHONHASHSEED=0) plus the pinned uv version named: without them this
-  // one-time install floats the interpreter/config/cache the pinned driver
-  // runs under, even though the driver pin itself is exact.
-  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  // Same hermeticity as the `uv run` resolve below (no-config, isolated,
+  // pinned index, declared system interpreter only, checkout-local
+  // uv/playwright caches, PYTHONHASHSEED=0) plus the pinned uv version
+  // named: without them this one-time install floats the
+  // interpreter/config/cache the pinned driver runs under, even though
+  // the driver pin itself is exact. `--isolated` in particular: without
+  // it uvx reads ambient `UV_NO_PROJECT`/venv hints and the cwd
+  // `pyproject.toml`, and `--python 3.12.3` stops a host `UV_PYTHON` or a
+  // newer system interpreter from resolving the driver under a different
+  // Python than `make test-browser` pinned.
+  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   expect(browser).toContain("uv 0.13.15");
   expect(browser).not.toContain("uvx playwright install chromium");
   expect(browser).not.toContain("uvx --no-config");
-  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 install chromium");
   expect(read("docs/browser-e2e.md")).not.toContain("uvx --no-config");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
