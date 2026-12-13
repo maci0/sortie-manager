@@ -10,6 +10,7 @@
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
 import { bounded } from "../src/concurrency.ts";
+import { errMessage } from "../src/error.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
 const ITERS = fuzzIters(300);
@@ -63,7 +64,7 @@ test("fuzz: bounded honours its cap, order and first-failure model over random b
     expect(Date.now() - startedAt, `${where} settles promptly`).toBeLessThan(5000);
     if (!validCount(count)) {
       expect(started, `${where} no work on bad count`).toEqual([]);
-      expect(error instanceof Error ? error.message : String(error), `${where} count refused`).toContain("count must be a non-negative integer");
+      expect(errMessage(error), `${where} count refused`).toContain("count must be a non-negative integer");
       continue;
     }
     if (!validParallel(parallel)) {

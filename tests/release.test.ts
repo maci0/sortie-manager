@@ -1571,16 +1571,20 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // by hand. The install arm runs only when neither the env nor a prior
   // install covers it (a set CHROMIUM, even to a bad path the harness
   // then names, or both a `chrome` and a `headless_shell` binary, skips
-  // it): the gate needs each binary on its own `-print -quit` probe,
+  // it): the gate needs each binary on its own probe,
   // because the earlier any-match `find … -o … | head -n 1` accepted a
   // partial or failed prior install (one binary present) as complete
-  // and then died at launch, and walked the whole cache tree for its
-  // first line. Same hermetic flags and checkout-local caches as the
-  // `uv run` below; an unpinned or unfenced form here floats the
-  // browser the suite launches.
+  // and then died at launch. Each probe is `-print | head -n 1`, not
+  // `-print -quit`: `-quit` is GNU-only (absent on BSD/macOS find), so
+  // the probe errored on macOS, read a complete install as missing,
+  // and re-ran the ~150 MB install every time; `head -n 1` stops the
+  // walk at the first hit on every find. Same hermetic flags and
+  // checkout-local caches as the `uv run` below; an unpinned or
+  // unfenced form here floats the browser the suite launches.
   expect(make).toContain("test-browser: no complete Chromium under .scratch/ms-playwright and CHROMIUM unset");
-  expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'chrome' -print -quit");
-  expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'headless_shell' -print -quit");
+  expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'chrome' -print 2>/dev/null | head -n 1 | grep -q .");
+  expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'headless_shell' -print 2>/dev/null | head -n 1 | grep -q .");
+  expect(make).not.toContain("-print -quit");
   expect(make).not.toContain("-name 'chrome' -o -name 'headless_shell'");
   expect(make).toContain("uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(make).toContain("test-browser: bundled Chromium install failed");

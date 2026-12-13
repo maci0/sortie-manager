@@ -215,7 +215,9 @@ test("collector modes are one closed set: full is the default, summary/watch car
   // boolean|"watch" encoding let a truthiness slip pick the wrong leg silently.
   for (const brief of [summary, watch]) {
     expect(brief).toContain("brief() {");
-    expect(brief?.match(/"\$@" <\/dev\/null/g)?.length).toBe(3);
+    // Three per-file awk legs (brief, info, sample), each `awk -v fn="$f" … "$f"` inside
+    // the `for f in "$@"` loop: BusyBox awk has no FNR/FILENAME (see the fn pin below).
+    expect(brief?.match(/awk -v fn="\$f"/g)?.length).toBe(3);
   }
   expect(full).not.toContain("brief() {");
   expect(full).toContain("while :; do");
@@ -232,12 +234,13 @@ test("collector modes are one closed set: full is the default, summary/watch car
 });
 
 test("collector awk legs never read the ssh stdin when no input file is readable", async () => {
-  // With no readable operand awk reads stdin: on the held-open ssh stream that blocks forever
-  // (detailed loop) or eats the watch-mode `next` control lines. Every `awk ... "$@"` leg
-  // therefore redirects `</dev/null`; pin the shipped spellings, since the live-/proc legs
-  // below always have operands and would never notice a missing redirect.
+  // A per-file awk names its operand (`awk … "$f"`), so with no readable operand the
+  // loop runs zero awks and nothing reads the ssh stdin: on the held-open ssh stream
+  // that would otherwise block forever (detailed loop) or eat the watch-mode `next`
+  // control lines. Pin the shipped spellings, since the live-/proc legs below always
+  // have operands and would never notice a missing operand.
   for (const s of [collectorScript(1), collectorScript(1, "summary"), collectorScript(1, "watch")]) {
-    expect(s.match(/"\$@" <\/dev\/null/g)?.length).toBe(s.includes("brief()") ? 3 : 2);
+    expect(s.match(/awk -v fn="\$f" '[^']*' "\$f"/g)?.length).toBe(s.includes("brief()") ? 3 : 2);
   }
   // Behavior, not just spelling: the brief leg's inputs-filter + awk, run under sh with stdin
   // held open and no readable file, must exit at once instead of blocking on the pipe.
@@ -247,7 +250,7 @@ test("collector awk legs never read the ssh stdin when no input file is readable
   const script = collectorScript(1, "summary");
   const at = script.indexOf("set --; for f in /proc/uptime");
   expect(at).toBeGreaterThanOrEqual(0);
-  const leg = script.slice(at, script.indexOf("2>/dev/null; };", at) + "2>/dev/null; };".length).replace("brief() { ", "").replace(/; \};$/, ";");
+  const leg = script.slice(at, script.indexOf("2>/dev/null; done;", at) + "2>/dev/null; done;".length).replace("brief() { ", "").replace(/; \};$/, ";");
   const bogus = leg
     .replace("/proc/uptime", "/nonexistent_uptime_x").replace("/proc/loadavg", "/nonexistent_loadavg_x")
     .replace("/proc/stat", "/nonexistent_stat_x").replace("/proc/meminfo", "/nonexistent_meminfo_x")
@@ -332,6 +335,18 @@ else for (const shell of ["bash", "zsh", "sh"]) {
     expect(m.tcpRetransPerS).not.toBeNull();
   }, 10_000);
 }
+
+test("collector script names its sections without FNR/FILENAME (BusyBox awk lacks both)", () => {
+  // BusyBox awk (musl remotes) has no FNR/FILENAME: a single multi-file awk
+  // keyed on them merges every /proc file under the first section name
+  // there, so every sample reads empty. The per-file shell loop passes the
+  // operand path as `fn` instead; pin the spelling so it cannot regress.
+  for (const s of [collectorScript(1), collectorScript(1, "summary"), collectorScript(1, "watch")]) {
+    expect(s).not.toContain("FNR");
+    expect(s).not.toContain("FILENAME");
+    expect(s).toContain('awk -v fn="$f"');
+  }
+});
 
 test("CRLF frames parse like LF frames", () => {
   const { frames, rest } = splitFrames("@@uptime\r\n1 2\r\n@@end\r\n");
