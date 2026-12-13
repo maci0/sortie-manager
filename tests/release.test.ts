@@ -540,6 +540,13 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   // errors `dependency_file_not_found` weekly and proposes no bump.
   // The exact pins above are the gate; bump them by hand.
   expect(dep).not.toContain("package-ecosystem: pip");
+  // The toolchain pins are hand-bumped too: no Dependabot ecosystem reads
+  // `.tool-versions`/`.bun-version`, so the file names them as uncovered
+  // instead of letting the two entries above pose as cover for them. The
+  // agreement itself is pinned by the bun-pin tests; dropping this note
+  // reopens the false-coverage reading.
+  expect(dep).toContain("`.tool-versions` (bun/uv/python) and `.bun-version`");
+  expect(dep).toContain("no Dependabot ecosystem reads those files");
 });
 
 // The SBOM scope must follow dev-only reachability, not direct
@@ -1522,9 +1529,14 @@ test("changelog release dates descend with the versions (same-day releases share
 test("CI pins its runner, bounds its job, and never persists the checkout token", () => {
   const ci = read(".github/workflows/ci.yml");
   const make = read("Makefile");
-  expect(ci).toContain("runs-on: ubuntu-24.04");
+  // The matrix `os` value is the runner label (`runs-on: ${{ matrix.os }}`):
+  // a separate hand-synced `runs-on` field per leg named the SBOM artifact
+  // for one OS while the leg ran on another. Pin the one-field form and
+  // refuse the duplicate `include:`/`matrix.runs-on` pair returning.
+  expect(ci).toContain("os: [ubuntu-24.04, macos-26]");
+  expect(ci).toContain("runs-on: $" + "{{ matrix.os }}");
+  expect(ci).not.toContain("matrix.runs-on");
   expect(ci).not.toMatch(/runs-on:\s*ubuntu-latest\b/);
-  expect(ci).toContain("runs-on: macos-26");
   expect(ci).not.toMatch(/runs-on:\s*macos-latest\b/);
   expect(ci).toContain("persist-credentials: false");
   expect(ci).toContain("fetch-depth: 0");

@@ -25,6 +25,11 @@ updates:
         patterns: ["@biomejs/*", "@types/*", "typescript"]
     commit-message:
       prefix: "build(deps)"
+  # Toolchain pins in `.tool-versions` (bun/uv/python) and `.bun-version`
+  # are likewise hand-bumped: no Dependabot ecosystem reads those files,
+  # so no entry here covers them. A bump must move every copy together
+  # (`package.json` `packageManager`/`engines`, `tests/browser/run.py`,
+  # `docs/browser-e2e.md`); `tests/release.test.ts` pins the agreement.
   # Browser harness: PEP 723 pin in tests/browser/run.py (playwright==).
   # No Dependabot entry covers it, deliberately: the `pip` updater does
   # not read PEP 723 inline script metadata (dependabot-core#11946, still

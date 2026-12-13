@@ -38,13 +38,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # `os` is the runner label itself: the artifact name and the
+        # shellcheck platform pairing key on it, so a separate `runs-on`
+        # field would let a leg be named for one OS and run on another.
         os: [ubuntu-24.04, macos-26]
-        include:
-          - os: ubuntu-24.04
-            runs-on: ubuntu-24.04
-          - os: macos-26
-            runs-on: macos-26
-    runs-on: ${{ matrix.runs-on }}
+    runs-on: ${{ matrix.os }}
     # Fail stalled steps in minutes instead of the platform default of 6 hours.
     timeout-minutes: 15
     steps:
