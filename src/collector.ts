@@ -234,7 +234,7 @@ export class Collector {
       // runs only on a successful spawn below, so this attempt claimed nothing to end.
       this.metrics?.streamEnd("telemetry", "spawn");
       this.failures++;
-      logLine("error", "telemetry spawn failed", { ...ridField(), id: this.id, attempt: this.failures, ...errFields(e) }, undefined, wallClock(this.cfg));
+      logLine("warn", "telemetry spawn failed", { ...ridField(), id: this.id, attempt: this.failures, kind: "telemetry", outcome: "spawn", ...errFields(e) }, undefined, wallClock(this.cfg));
       // No stream ever started: nothing fresh to replay to a watcher joining in the retry window.
       this.info = null;
       this.last = null;

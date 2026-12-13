@@ -375,3 +375,19 @@ if (viaJson) {
   expect(hits[0]).toMatchObject({ id: "20261212-140003", exitCode: 0 });
   expect(String(hits[0]?.stdoutTail)).toContain("not-a-paseo-build");
 });
+
+test("Paseo remote port invalid names local and remote ports, not a bare port", async () => {
+  const { lines: seen, restore } = captureStderr();
+  try {
+    const tunnels = new PaseoTunnels("false");
+    expect(await tunnels.start(id, 19001, async () => null)).toBe(false);
+    expect(await tunnels.start(second, 19002, async () => 70000)).toBe(false);
+  } finally {
+    restore();
+  }
+  const hits = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } }).filter((o) => o.msg === "paseo tunnel remote port invalid");
+  expect(hits).toHaveLength(2);
+  expect(hits[0]).toMatchObject({ id, localPort: 19001, remotePort: null });
+  expect(hits[1]).toMatchObject({ id: second, localPort: 19002, remotePort: 70000 });
+  expect(hits[0]?.port).toBeUndefined();
+});

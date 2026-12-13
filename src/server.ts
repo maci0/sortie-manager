@@ -2029,6 +2029,11 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             // the rid (cumulative totals would misattribute earlier exporters' drops).
             logLine("warn", "OTLP spans dropped", { rid, route, accepted: agentTraces.accepted - countsBefore.accepted, dropped: agentTraces.dropped - countsBefore.dropped, deduped: agentTraces.deduped - countsBefore.deduped }, undefined, ts);
           }
+          // An invalid envelope (no `resourceSpans` array) reaches here parsed, so the
+          // malformed-body arm below never names it: log it beside its 400 like that
+          // arm, or a broken exporter reads as silent accepted-nothing. Counts are
+          // unchanged (nothing was walked); the payload itself is never logged.
+          if (!ok) logLine("warn", "OTLP body invalid", { rid, route, error: "invalid OTLP trace export" }, undefined, ts);
           return finish(ok ? json({}) : bad("invalid OTLP trace export"));
         } catch (e) {
           if (e instanceof LaunchError) {

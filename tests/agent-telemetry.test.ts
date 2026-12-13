@@ -199,6 +199,11 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
         const malformed = await fetch(`${base}/api/otlp/v1/traces`, { method: "POST", headers: { ...ingest, "x-request-id": "rid-otlp-malformed" }, body: "{not json" });
         expect(malformed.status).toBe(400);
         await malformed.text();
+        // A parsed envelope with no `resourceSpans` array is invalid the same way, but
+        // never reaches the malformed-body arm: it too names its 400.
+        const badEnvelope = await post({ notResourceSpans: true }, { ...ingest, "x-request-id": "rid-otlp-bad-envelope" });
+        expect(badEnvelope.status).toBe(400);
+        await badEnvelope.text();
       } finally { restore(); }
       const objs = seen.flatMap((l) => l.trim().split("\n")).map((l) => { try { return JSON.parse(l) as Record<string, unknown>; } catch { return {} as Record<string, unknown>; } });
       const dropped = objs.find((o) => o.msg === "OTLP spans dropped");
@@ -213,6 +218,9 @@ test("scoped native OTLP exports augment the fixture's existing Gauntlet respons
       const badBody = objs.find((o) => o.rid === "rid-otlp-malformed" && o.msg === "OTLP body invalid");
       expect(badBody?.route).toBe("/api/otlp/v1/traces");
       expect(typeof badBody?.error).toBe("string");
+      const badEnvelopeLine = objs.find((o) => o.rid === "rid-otlp-bad-envelope" && o.msg === "OTLP body invalid");
+      expect(badEnvelopeLine?.route).toBe("/api/otlp/v1/traces");
+      expect(typeof badEnvelopeLine?.error).toBe("string");
       const m2 = await (await fetch(`${base}/metrics`)).text();
       expect(m2).toContain('sortie_manager_otlp_spans_total{outcome="accepted"}');
       expect(m2).toMatch(/sortie_manager_otlp_spans_total\{outcome="dropped"\} [1-9]/);

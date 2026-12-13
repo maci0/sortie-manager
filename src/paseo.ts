@@ -138,7 +138,7 @@ export class PaseoTunnels {
         if (!validPort(port)) {
           // An unusable remote answer is named here: it otherwise reads only
           // as the caller's bare 502.
-          logLine("warn", "paseo tunnel remote port invalid", { ...ridField(), id, port: local }, undefined, this.ts);
+          logLine("warn", "paseo tunnel remote port invalid", { ...ridField(), id, localPort: local, remotePort: typeof port === "number" && Number.isFinite(port) ? port : null }, undefined, this.ts);
           this.stop(id);
           return;
         }
@@ -153,7 +153,7 @@ export class PaseoTunnels {
           // A forward that was ready turning up dead is an outage: name it, or
           // the session simply loses its Paseo pane with no trace (an exit
           // before ready is already answered by the startup-line check below).
-          if (tunnel.ready) logLine("warn", "paseo tunnel exited", { ...ridField(), id, port: local, exitCode: code }, undefined, this.ts);
+          if (tunnel.ready) logLine("warn", "paseo tunnel exited", { ...ridField(), id, localPort: local, remotePort: port, exitCode: code }, undefined, this.ts);
           this.stop(id);
         }, (e: unknown) => {
           logLine("warn", "paseo tunnel exited promise rejected", { ...ridField(), id, ...errFields(e) }, undefined, this.ts);
@@ -193,7 +193,7 @@ export class PaseoTunnels {
               if (!expected.startsWith(line) || (end !== -1 && (line !== expected || end > 256))) {
                 // Name the mismatch (line capped to the 256 already read): a
                 // silent stop here left a failed start with only the caller's 502.
-                logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, port: local, line: headChars(line, 256) }, undefined, this.ts);
+                logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, localPort: local, remotePort: port, line: headChars(line, 256) }, undefined, this.ts);
                 this.stop(id);
               } else if (end !== -1) {
                 tunnel.ready = true;
