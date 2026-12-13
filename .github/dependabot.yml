@@ -20,9 +20,9 @@ updates:
     groups:
       production:
         patterns: ["*"]
-        exclude-patterns: ["@biomejs/*", "@types/*", "@webgpu/*", "typescript"]
+        exclude-patterns: ["@biomejs/*", "@types/*", "typescript"]
       tooling:
-        patterns: ["@biomejs/*", "@types/*", "@webgpu/*", "typescript"]
+        patterns: ["@biomejs/*", "@types/*", "typescript"]
     commit-message:
       prefix: "build(deps)"
   # Browser harness: PEP 723 pin in tests/browser/run.py (playwright==).

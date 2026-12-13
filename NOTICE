@@ -69,8 +69,8 @@ Development-only dependencies (never bundled or served):
   Developers and Contributors. Lint/format tooling only; its per-platform
   `@biomejs/cli-*` 2.6.11 binaries are optional dependencies, one of which
   installs per platform.
-- @types/bun 1.4.5 — MIT. @webgpu/types 0.1.74 — BSD-3-Clause. Type
-  declarations only; they also pull type-only transitive packages that
+- @types/bun 1.4.5 — MIT. Type
+  declarations only; it also pulls type-only transitive packages that
   no runtime code loads. @types/three 0.187.0 — MIT. Type declarations
   only: three 0.187.0 ships no types of its own, so `tsc` needs them.
   Its declared runtime transitives (rapier3d-compat, tween.js, fflate,

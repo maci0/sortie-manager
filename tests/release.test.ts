@@ -1900,8 +1900,8 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
 // to catch implicit export types and truncated errors. Exclude
 // noPropertyAccessFromIndexSignature (463 errors, mostly index-signature env/fixture
 // reads) and checkJs/allowJs (TS5053: allowJs cannot combine with isolatedDeclarations).
-// Check only skipLibCheck presence here. It must stay on because lib.dom and @webgpu/types
-// duplicate GPU declarations (AGENTS.md). Leave emit-only and non-strict flags unpinned
+// Check only skipLibCheck presence here (AGENTS.md: never loosen it).
+// Leave emit-only and non-strict flags unpinned
 // (declarationMap, emitBOM, preserveConstEnums, …).
 test("tsconfig holds the strict flags the tree passes", () => {
   const tsconfig = JSON.parse(read("tsconfig.json")) as { compilerOptions?: Record<string, unknown> };
@@ -1939,7 +1939,7 @@ test("tsconfig holds the strict flags the tree passes", () => {
   }
   expect(opts.allowUnreachableCode, "compilerOptions.allowUnreachableCode").toBe(false);
   expect(opts.allowUnusedLabels, "compilerOptions.allowUnusedLabels").toBe(false);
-  expect(opts.skipLibCheck, "compilerOptions.skipLibCheck stays present (GPU lib conflict)").toBe(true);
+  expect(opts.skipLibCheck, "compilerOptions.skipLibCheck stays present").toBe(true);
   expect(opts.noPropertyAccessFromIndexSignature).not.toBe(true);
   // `scripts/sbom.ts` is a shipped entry point (`make sbom`): typecheck it
   // under the same strict flags instead of leaving it unchecked.
