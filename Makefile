@@ -98,7 +98,7 @@ install: check-bun
 # re-download; CI starts from an empty tree, so the rm is a no-op there.
 	@case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1) ;; *) echo "install: MAKE_INSTALL_FROZEN_ONLY must be unset or 1, found '$$MAKE_INSTALL_FROZEN_ONLY'; refusing to guess unfrozen" >&2; exit 2 ;; esac
 	@rm -rf node_modules
-	@bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit 1; }
+	@_t0=$$(date +%s); bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || _rc=$$?; echo "gate-step: install $$(( $$(date +%s) - _t0 ))s" >&2; test $${_rc:-0} -eq 0 || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit $$_rc; }
 
 run: check-bun check-deps
 	bun start
@@ -120,7 +120,7 @@ test-one: check-bun
 	@f="$(FILE)"; case "$$f" in tests/browser/*|*run.py) echo "test-one: FILE=$$f launches the browser harness, not a bun test file; use 'make test-browser' for tests/browser/run.py" >&2; exit 2 ;; esac
 	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; esac; case "$$f" in */*) test -f "$$f" || { echo "test-one: no such test file: $$f (try FILE=tests/text.test.ts; patterns without / match by name, e.g. FILE=text)" >&2; exit 2; } ;; esac; case "$$f" in *.test.ts) ;; *.test) f="$$f.ts" ;; *) test -f "tests/$$f" || ls tests/*"$$f"*.test.ts >/dev/null 2>&1 || { echo "test-one: no test file matches FILE=$$f; a name pattern must match a basename under tests/ (e.g. FILE=text or FILE=tests/text)" >&2; exit 2; } ;; esac; case "$$f" in *.test.ts) ;; *) if test ! -f "tests/$$f" && test ! -f "tests/$$f.test.ts"; then n=$$(ls tests/*"$$f"*.test.ts 2>/dev/null | wc -l); if test "$$n" -gt 1; then echo "test-one: FILE=$$f matches several test files: $$(ls tests/*"$$f"*.test.ts | tr '\n' ' '); name one exactly, e.g. FILE=tests/server.test.ts" >&2; exit 2; fi; fi ;; esac
 	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; esac; if test ! -d node_modules/typescript; then case "$$f" in tests/text.test.ts|tests/frames.test.ts|tests/session.test.ts|tests/childenv.test.ts|tests/termargv.test.ts|tests/*[Tt]ext*|text|text.test|text.test.ts) ;; *) echo "test-one: node_modules missing; run 'make install' first (pure suites like tests/text.test.ts, tests/frames.test.ts, tests/session.test.ts run before install; page-building suites need it)" >&2; exit 2 ;; esac; fi
-	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; *.test) f="$$f.ts" ;; esac; case "$$f" in */*) ;; *) if test -f "tests/$$f.test.ts"; then f="tests/$$f.test.ts"; elif test -f "tests/$$f"; then f="tests/$$f"; fi ;; esac; NODE_ENV=test BUN_ENV=test bun --no-env-file test $$f $(TEST_ARGS)
+	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; *.test) f="$$f.ts" ;; esac; case "$$f" in */*) ;; *) if test -f "tests/$$f.test.ts"; then f="tests/$$f.test.ts"; elif test -f "tests/$$f"; then f="tests/$$f"; fi ;; esac; _t0=$$(date +%s); NODE_ENV=test BUN_ENV=test bun --no-env-file test $$f $(TEST_ARGS) || _rc=$$?; echo "gate-step: test-one $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 test-browser: check-bun check-deps
 	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
@@ -129,7 +129,7 @@ test-browser: check-bun check-deps
 	@test -n "$(PINNED_PYTHON)" || { echo "test-browser: python pin missing from .tool-versions; refusing to float the interpreter" >&2; exit 2; }
 	@test "$$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')" = "$(PINNED_PYTHON)" || { echo "test-browser: need python $(PINNED_PYTHON) (.tool-versions), found '$$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')'; install python $(PINNED_PYTHON) (https://www.python.org/downloads/, or mise/asdf via .tool-versions)" >&2; exit 2; }
 	@if [ -z "$${CHROMIUM:-}" ] && { ! find "$(CURDIR)/.scratch/ms-playwright" -name 'chrome' -print -quit 2>/dev/null | grep -q . || ! find "$(CURDIR)/.scratch/ms-playwright" -name 'headless_shell' -print -quit 2>/dev/null | grep -q .; }; then echo "test-browser: no complete Chromium under .scratch/ms-playwright and CHROMIUM unset; installing the bundled Chromium for the pinned driver (one-time, ~150 MB, set CHROMIUM=/path/to/chromium to skip)"; LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium || { echo "test-browser: bundled Chromium install failed; set CHROMIUM=/path/to/chromium (see docs/browser-e2e.md) to use a system Chromium instead" >&2; exit 1; }; fi
-	LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py
+	@_t0=$$(date +%s); LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py || _rc=$$?; echo "gate-step: test-browser $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 typecheck: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun --no-env-file run typecheck
@@ -147,7 +147,7 @@ demo: check-bun check-deps
 SHELL_SCRIPTS := scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/sortie
 
 shellcheck:
-	@for f in $(SHELL_SCRIPTS); do LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bash -n "$$f" || exit 1; done && { if command -v shellcheck >/dev/null 2>&1; then LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} shellcheck $(SHELL_SCRIPTS); else echo "SKIP shell lint: shellcheck not on PATH (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }
+	@_t0=$$(date +%s); _rc=0; for f in $(SHELL_SCRIPTS); do LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bash -n "$$f" || { _rc=1; break; }; done; if test $$_rc -eq 0; then if command -v shellcheck >/dev/null 2>&1; then LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} shellcheck $(SHELL_SCRIPTS) || _rc=$$?; else echo "SKIP shell lint: shellcheck not on PATH (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; fi; echo "gate-step: shell lint $$(( $$(date +%s) - _t0 ))s" >&2; exit $$_rc
 
 # CycloneDX inventory from the frozen lockfile (scripts/sbom.ts, no network).
 # check-deps gates it: licenseFor reads node_modules/<pkg>/package.json, so on
@@ -160,8 +160,7 @@ shellcheck:
 # (a symlink there is unlinked, never followed) — which also makes
 # `make verify` re-runnable over yesterday's inventory.
 sbom: check-bun check-deps
-	rm -f sbom.cdx.json
-	LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts
+	@_t0=$$(date +%s); rm -f sbom.cdx.json && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts || _rc=$$?; echo "gate-step: sbom $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 # Generated artifacts a gate run leaves behind: the untracked SBOM, the
 # browser walkthrough per-run screenshot dirs, the harness-parse bytecode

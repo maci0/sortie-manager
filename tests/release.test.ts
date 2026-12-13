@@ -597,7 +597,7 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   // a second `make sbom` / `bun run sbom` — and therefore a second
   // `make verify` over yesterday's inventory — regenerates instead of
   // exiting 1 EEXIST three quarters through the gate.
-  expect(read("Makefile")).toContain("sbom: check-bun check-deps\n\trm -f sbom.cdx.json\n");
+  expect(read("Makefile")).toContain("sbom: check-bun check-deps\n\t@_t0=$$(date +%s); rm -f sbom.cdx.json");
   expect(read("Makefile")).not.toContain("refuses to clobber an existing output (wx): make clean");
   expect(read("CHANGELOG.md")).toContain("`make verify` now re-runs over an existing `sbom.cdx.json`");
   expect(read(".gitignore")).toContain("sbom.cdx.json");
@@ -1645,6 +1645,12 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.typecheck, "typecheck times itself").toContain("gate-step: typecheck");
   expect(pkg.scripts?.test, "test times itself").toContain("gate-step: test");
   expect(make, "make test times itself").toContain("gate-step: test");
+  // Every local gate leg that runs a command prints its own gate-step time,
+  // so a grown install/test-one/browser/sbom/shell-lint leg shows in the bare
+  // log that named it instead of hiding inside a CI aggregate or untimed recipe.
+  for (const leg of ["install", "test-one", "test-browser", "sbom", "shell lint"] as const) {
+    expect(make, `make ${leg} times itself`).toContain(`gate-step: ${leg}`);
+  }
   // Runtime entry points build and serve the page too, so they carry the
   // pinned-bun refusal like check-bun instead of floating on whatever `bun`
   // a bare `bun start`/`bun run demo` resolves.
@@ -1710,7 +1716,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // `@webgpu/types` survived both `--frozen-lockfile` and `--force` in
   // a scratch copy), so without the rm the tree ships a package the
   // lock never named and only the installed-set test above notices.
-  expect(make).toContain("\t@rm -rf node_modules\n\t@bun --no-env-file install --frozen-lockfile");
+  expect(make).toContain("\t@rm -rf node_modules\n\t@_t0=$$(date +%s); bun --no-env-file install --frozen-lockfile");
   expect(make).toContain("never prunes undeclared extras");
   expect(pkg.scripts?.sbom).toContain("bun --no-env-file scripts/sbom.ts");
   expect(pkg.scripts?.demo).toContain("run 'make install' first");
