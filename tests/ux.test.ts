@@ -91,11 +91,20 @@ test("check and update are offered only on a running gauntlet machine", () => {
 test("act blocks check and update on a machine that is not running", () => {
   // Hiding the buttons is not a gate: a machine that stops after selection keeps a
   // clickable action until the next poll re-renders, so act() must refuse it here
-  // like every other ssh-backed kind (attach/logs/shell/desktop/dmesg).
+  // like every other ssh-backed kind (attach/logs/shell/desktop/dmesg). The closed
+  // action set lives once in MACHINE_ACTIONS: act() gates on LIVE_ACTIONS derived
+  // from it (no per-function copy to drift), and every verb/live flag there covers
+  // a switch arm below — exhaustiveness by construction, not a second list.
   const actFn = app.slice(app.indexOf("async function act("), app.indexOf("async function act(", app.indexOf("async function act(") + 1));
-  const live = actFn.match(/const liveKinds = new Set\(\[([^\]]+)\]\)/)?.[1] ?? "";
-  for (const k of ["attach", "logs", "shell", "desktop", "dmesg", "check", "update"]) expect(live).toContain(`"${k}"`);
+  expect(actFn).toContain("LIVE_ACTIONS.has(what)");
   expect(actFn).toContain('i.machine !== "running"');
+  expect(actFn).not.toContain("liveKinds");
+  const table = app.slice(app.indexOf("const MACHINE_ACTIONS"), app.indexOf("type MachineAction"));
+  for (const k of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg", "check", "update"]) {
+    expect(table).toContain(`${k === "session-shell" ? '"session-shell"' : k}: { verb:`);
+    expect(actFn).toContain(`case "${k}"`);
+  }
+  for (const k of ["pull", "release", "check", "update", "clone"]) expect(actFn).toContain(`case "${k}"`);
 });
 
 test("closing the launch dialog keeps the half-typed spec", () => {

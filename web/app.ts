@@ -1272,20 +1272,34 @@ function stoppedReason(i: Item, what: string): string {
 /** Verb + object for each template action, so the accessible name names the page's subject (WCAG 4.1.2).
  * The full help (what Attach vs Shell vs Clone does, Release stops the run)
  * rides aria-describedby=#machine-action-hint, not title-only hover (WCAG 1.3.1/4.1.2). */
-const ACTION_VERB: Record<string, string> = {
-  attach: "Attach a terminal to the run on",
-  logs: "Open logs for",
-  shell: "Open a shell on",
-  "session-shell": "Open a shell in the session directory of",
-  artifacts: "Open artifacts for",
-  desktop: "Open the desktop of",
-  pull: "Pull work from",
-  check: "Check gauntlet and microagent updates on",
-  update: "Update gauntlet and microagent on",
-  clone: "Clone the launch settings of",
-  release: "Release",
-  dmesg: "Follow the kernel log of",
-};
+/**
+ * The closed machine-action set, once: `act()`'s arms, the live-machine gate, the
+ * live-needing aria hints, the accessible names (`ACTION_VERB`) and the `[data-act]`
+ * loop all read this table, so a new action cannot be wired in one place and missed
+ * in another — the failure that let check/update reach a stopped machine through
+ * act() while their buttons were hidden. `live` means the action ssh's into the
+ * machine and so needs it running (check/update included: they run the components
+ * terminal over ssh). Exhaustiveness is by construction: `act()` switches on
+ * `MachineAction` with no default arm, and `syncGauntletActions` iterates this list.
+ */
+const MACHINE_ACTIONS = {
+  attach: { verb: "Attach a terminal to the run on", live: true },
+  logs: { verb: "Open logs for", live: true },
+  shell: { verb: "Open a shell on", live: true },
+  "session-shell": { verb: "Open a shell in the session directory of", live: true },
+  artifacts: { verb: "Open artifacts for", live: true },
+  desktop: { verb: "Open the desktop of", live: true },
+  pull: { verb: "Pull work from", live: false },
+  check: { verb: "Check gauntlet and microagent updates on", live: true },
+  update: { verb: "Update gauntlet and microagent on", live: true },
+  clone: { verb: "Clone the launch settings of", live: false },
+  release: { verb: "Release", live: false },
+  dmesg: { verb: "Follow the kernel log of", live: true },
+} as const;
+type MachineAction = keyof typeof MACHINE_ACTIONS;
+/** Live-needing actions, precomputed once for the stopped-machine gate/hints below. */
+const LIVE_ACTIONS: ReadonlySet<string> = new Set(Object.entries(MACHINE_ACTIONS).filter(([, a]) => a.live).map(([k]) => k));
+const ACTION_VERB: Record<MachineAction, string> = Object.fromEntries(Object.entries(MACHINE_ACTIONS).map(([k, a]) => [k, a.verb])) as Record<MachineAction, string>;
 
 function syncGauntletActions(i: Item) {
   const live = i.profile === "gauntlet" && i.machine === "running";
@@ -1303,13 +1317,13 @@ function syncGauntletActions(i: Item) {
   const needsLive = i.machine === "running" ? null : stoppedReason(i, "");
   const hintText = needsLive ?? [i.repo ? `${i.repo}${i.branch ? ` (${i.branch})` : ""}` : "", hubOf(i), i.id].filter(Boolean).join(" · ");
   if ($("machine-hint").textContent !== hintText) $("machine-hint").textContent = hintText;
-  for (const actName of ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "pull", "check", "update", "clone", "release", "dmesg"]) {
+  for (const actName of Object.keys(MACHINE_ACTIONS) as MachineAction[]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${actName}"]`);
     if (!b) continue;
-    const verb = ACTION_VERB[actName] ?? b.textContent?.trim() ?? actName;
+    const verb = ACTION_VERB[actName];
     const subject = actName === "release" ? `${shortName(i)} (${i.id})` : shortName(i);
-    b.setAttribute("aria-label", `${verb} ${subject}${needsLive && ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"].includes(actName) ? `. ${needsLive}` : ""}`);
-    if (needsLive && ["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg"].includes(actName)) b.setAttribute("aria-describedby", "machine-hint machine-action-hint");
+    b.setAttribute("aria-label", `${verb} ${subject}${needsLive && LIVE_ACTIONS.has(actName) ? `. ${needsLive}` : ""}`);
+    if (needsLive && LIVE_ACTIONS.has(actName)) b.setAttribute("aria-describedby", "machine-hint machine-action-hint");
     else b.setAttribute("aria-describedby", "machine-action-hint");
   }
 }
@@ -1791,15 +1805,14 @@ function term(kind: string, extra: Record<string, string> = {}) {
   );
 }
 
-async function act(what: string, opener?: HTMLElement | null) {
+async function act(what: MachineAction, opener?: HTMLElement | null) {
   const i = current();
   if (!i) return;
   // Terminals, desktops and telemetry need a live machine; shelling into a stopped one
   // only surfaces a raw ssh refusal minutes later. Block here with the state named.
   // check/update run the components terminal over ssh too, so they need a live machine
   // as well: hiding their buttons is not a gate once the machine stops after selection.
-  const liveKinds = new Set(["attach", "logs", "shell", "session-shell", "artifacts", "desktop", "dmesg", "check", "update"]);
-  if (liveKinds.has(what) && i.machine !== "running") {
+  if (LIVE_ACTIONS.has(what) && i.machine !== "running") {
     setStatus("action-status", stoppedReason(i, what), "bad");
     return;
   }
@@ -2583,7 +2596,8 @@ async function boot() {
   // renderFleet also draws the topology against whatever renderer is mounted.
   const graphics = mountGraphics();
   void graphics;
-  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act ?? "", b), "action-status"));
+  // dataset.act is the DOM boundary (a string); the cast names the closed set act() switches on, so a bad data-act fails tsc at a new arm instead of silently falling through.
+  for (const b of document.querySelectorAll<HTMLButtonElement>("[data-act]")) b.addEventListener("click", () => void guard(act(b.dataset.act as MachineAction, b), "action-status"));
   const filter = $<HTMLInputElement>("fleet-filter");
   filter.addEventListener("input", () => {
     fleetQuery = filter.value;

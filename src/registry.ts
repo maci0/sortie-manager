@@ -18,8 +18,12 @@ const LE = [...BUCKETS.map(String), "+Inf"];
 type Histogram = { buckets: number[]; sum: number; count: number };
 
 // Bounded probe kinds: which worker asked. Anything else folds to other,
-// so a caller cannot mint a series per script.
-const SSH_KINDS = new Set(["journal", "scrape", "probe", "components", "kill", "artifacts", "paseo"]);
+// so a caller cannot mint a series per script. `SshKind` names the closed set
+// once, at the label-folding sink, so every `sshProbe` caller (`src/server.ts`)
+// is checked against it at compile time: a typo'd kind fails tsc instead of
+// silently folding to `other` in metrics and logs.
+export type SshKind = "journal" | "scrape" | "probe" | "components" | "kill" | "artifacts" | "paseo";
+const SSH_KINDS: ReadonlySet<SshKind> = new Set<SshKind>(["journal", "scrape", "probe", "components", "kill", "artifacts", "paseo"]);
 // ssh outcome labels validated per `sshDone` (compiled once here, not per call).
 const SSH_OUTCOME = /^(ok|timeout|spawn|error)$/;
 const SSH_EXIT = /^exit_\d{1,3}$/;

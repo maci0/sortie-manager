@@ -43,7 +43,7 @@ import { headChars, lastLines, tailChars, truncateUtf8 } from "./text.ts";
 import { errFields, errMessage, logLine, logUnhandled, requestId, withRequestId } from "./log.ts";
 import { bindProcessContext, clearProcessContext, currentRequestId, enterRequest, ridField } from "./requestctx.ts";
 import { routeOf } from "./route.ts";
-import { Registry } from "./registry.ts";
+import { Registry, type SshKind } from "./registry.ts";
 import { DedupLedger, idempotencyKey, validIdempotencyKey } from "./idempotency.ts";
 
 const COOKIE = "sortie_manager";
@@ -376,7 +376,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   let sshHead = 0;
   const sshWaitingCount = (): number => sshWaiting.length - sshHead;
   /** One `sortie ssh ID SCRIPT` run to completion, at most SSH_PARALLEL at a time. Never rejects: a failed spawn or a timeout is a result, so one machine cannot poison a cached fleet answer or strand a semaphore slot. Failures log once here, at warn. */
-  async function sshProbe(id: string, script: string, kind = "probe", requireSession = false, input?: string, probeTimeoutMs: number = SSH_PROBE_TIMEOUT_MS): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
+  async function sshProbe(id: string, script: string, kind: SshKind = "probe", requireSession = false, input?: string, probeTimeoutMs: number = SSH_PROBE_TIMEOUT_MS): Promise<{ out: string; err: string; code: number; spawn?: boolean }> {
     // The bound request id (log.ts): the failure line pivots on the response's `x-request-id`.
     // Null outside a request (a WebSocket-driven probe, a test), where the id is the pivot.
     const effRid = currentRequestId();

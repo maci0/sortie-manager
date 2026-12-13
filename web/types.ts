@@ -9,6 +9,17 @@
 
 import type { RunStats } from "./gauntlet.ts";
 
+/**
+ * Sortie machine states (backend.Status) this UI switches on: `lampOf`
+ * (`web/viz/model.ts`) maps each to a lamp and every live-machine gate tests
+ * `=== "running"`. The wire itself stays a plain string (`Item.machine` —
+ * sortie's JSON is not validated here); this names the closed set for the
+ * switch tsc can check. An unrecognized state still arrives at runtime and
+ * reads caution in `lampOf`, never idle, so a new backend status surfaces
+ * as needing attention.
+ */
+export type MachineState = "running" | "finished" | "unknown" | "failed" | "refused" | "stopped";
+
 export type Item = {
   name?: string | null;
   labels?: string[];

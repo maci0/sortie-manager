@@ -1,27 +1,35 @@
 import { codepoint } from "../../codepoint.ts";
 import { defined } from "../../defined.ts";
 import { graphemeSegmenter as GRAPHEME_SEGMENTER } from "../../grapheme.ts";
+import type { MachineState } from "../types.ts";
 /** Shared by the GPU (three.js) and potato (Canvas 2D) renderers, so both draw the same picture. */
 
 export type Lamp = "running" | "caution" | "failed" | "idle";
 
-/** Sortie machine states (backend.Status) to lamp colors. An unrecognized state is caution, not idle:
- * a new backend status must surface as needing attention, never read as a calm stopped machine. */
+/** The closed backend-status set, once: `isMachineState` is exactly membership
+ * here, and `LAMP_OF_STATE` below is typed `Record<MachineState, Lamp>` over the
+ * same keys — one list to extend when sortie adds a status, checked by tsc. */
+const MACHINE_STATES: ReadonlySet<MachineState> = new Set<MachineState>(["running", "finished", "unknown", "failed", "refused", "stopped"]);
+
+/** Runtime guard for the unvalidated wire string: true only for a known `MachineState`. */
+export const isMachineState = (v: unknown): v is MachineState =>
+  typeof v === "string" && MACHINE_STATES.has(v as MachineState);
+
+/** Backend status to lamp. Typed `Record<MachineState, Lamp>` on purpose: a new
+ * `MachineState` variant fails tsc here until it gets a lamp. An unrecognized wire
+ * string is caution, not idle: a new backend status must surface as needing
+ * attention, never read as a calm stopped machine. */
+const LAMP_OF_STATE: Record<MachineState, Lamp> = {
+  running: "running",
+  finished: "caution", // the cloud agent ended its turn; the VM may still run
+  unknown: "caution",
+  failed: "failed",
+  refused: "failed",
+  stopped: "idle",
+};
+
 export function lampOf(machine: string): Lamp {
-  switch (machine) {
-    case "running":
-      return "running";
-    case "finished": // the cloud agent ended its turn; the VM may still run
-    case "unknown":
-      return "caution";
-    case "failed":
-    case "refused":
-      return "failed";
-    case "stopped":
-      return "idle";
-    default:
-      return "caution";
-  }
+  return isMachineState(machine) ? LAMP_OF_STATE[machine] : "caution";
 }
 
 /** Same values as the `--night` etc. custom properties in web/style.css; keep them in step.
