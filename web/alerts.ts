@@ -83,7 +83,7 @@ export function troubles(m: Health, prevOomKills: number | null, carry?: Readonl
 }
 
 /** Toast-dismiss timer seam, mirroring `CollectTimers` in `src/spawn.ts` (web never imports src/): production real timers; a seeded harness passes its simulated queue so one seed replays toast expiry instead of waiting real 20 s. */
-export interface ToastTimers {
+interface ToastTimers {
   setTimeout: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimeout: (timer: ReturnType<typeof setTimeout>) => void;
 }

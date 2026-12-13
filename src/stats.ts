@@ -570,17 +570,10 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
   return sample;
 }
 
-/** One telemetry point sent to the browser. Rates are null on the first sample. */
-export type Metrics = {
+/** One telemetry point sent to the browser. Rates are null on the first sample. Gauge fields carried through verbatim from `Sample` share its type via `Pick`, so the two cannot drift. */
+export type Metrics = Pick<Sample, "load" | "procsRunning" | "procsTotal" | "gpuPct" | "gpuMemoryUsedMiB" | "gpuMemoryTotalMiB" | "gpuTemperatureC" | "oomKills" | "tcpInUse" | "psi" | "fs" | "top"> & {
   uptimeS: number;
-  load: [number, number, number];
-  procsRunning: number | null;
-  procsTotal: number | null;
   cpuPct: number | null;
-  gpuPct: number | null;
-  gpuMemoryUsedMiB: number | null;
-  gpuMemoryTotalMiB: number | null;
-  gpuTemperatureC: number | null;
   iowaitPct: number | null;
   stealPct: number | null;
   corePct: (number | null)[];
@@ -598,13 +591,7 @@ export type Metrics = {
   diskBusyPct: number | null;
   /** Packets lost to errors or drops per second, all interfaces. */
   netBadPerS: number | null;
-  /** OOM kills since boot. */
-  oomKills: number | null;
-  tcpInUse: number | null;
   tcpRetransPerS: number | null;
-  psi: Record<string, number | null>;
-  fs: Sample["fs"];
-  top: Sample["top"];
 };
 
 function rate(cur: number, prev: number | undefined, dt: number): number | null {
