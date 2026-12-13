@@ -577,7 +577,7 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   // from those and read as the framework default, so type stays on the pinned pair.
   expect(css).not.toMatch(/font-weight:\s*(500|600)\b/);
   expect(css).toContain("font: 700 var(--step-2)/1.2 var(--num);");
-  expect(css).toContain('font: 700 0.8125rem/0.875rem var(--ui);');
+  expect(css).toContain("font: 700 0.8125rem/1 var(--ui);");
   // Every text size quotes the --step scale; no raw size sits between two steps.
   for (const raw of ["font-size: 0.75rem;", "font-size: 0.875rem;", "font-size: 1.625rem;"]) {
     expect(css).not.toContain(raw);
@@ -595,6 +595,18 @@ test("the cockpit identity is pinned, not emergent: type scale, square corners, 
   // Native disclosure and progress take the cockpit paint, not UA chrome.
   expect(css).toContain('summary::marker { content: "▸ "; color: var(--dim); }');
   expect(css).toContain("progress, .bar-meter, .core { border: 1px solid CanvasText; }");
+  // Checkboxes and radios take the square plate everywhere, not UA accent chrome:
+  // fleet ticks, dialog toggles and the render-mode radios read as one cockpit.
+  expect(css).toContain("appearance: none; -webkit-appearance: none;");
+  expect(css).toContain('input[type="checkbox"]:checked::before { content: "✓"; background: var(--route); }');
+  expect(css).not.toContain("accent-color");
+  expect(css).not.toContain("@media (forced-colors: none)");
+  // The wordmark names its work in the placard voice, not a bare logo that
+  // could front any dashboard: the bar subtitle is this cockpit's own line.
+  expect(html).toContain('<span class="mark-sub">browser cockpit for a sortie fleet</span>');
+  expect(css).toContain(".mark-sub { font-size: var(--step--2);");
+  expect(css).toContain(".mark-name span { color: var(--dim); font-weight: 400; }");
+  expect(css).not.toContain(".mark span { color: var(--dim); font-weight: 400; }");
   // Inline SVG stays square too: the k0s reference diagram nodes and the trend
   // bars in profile-views carry no rounded corner, like every CSS corner.
   expect(readFileSync("web/profile-views.ts", "utf8")).not.toMatch(/\brx:/);

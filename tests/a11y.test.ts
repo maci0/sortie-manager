@@ -208,8 +208,10 @@ test("contrast tokens clear 4.5:1 for text and 3:1 for UI (dim/idle/rule)", () =
 
 test("targets, disabled legibility, reflow and forced-colors rules are present", () => {
   expect(css).toContain("min-height: 1.5rem; min-width: 1.5rem;");
-  expect(css).toContain("input[type=\"checkbox\"], input[type=\"radio\"] { width: auto; accent-color: var(--route); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }");
-  expect(css).toContain("input[type=\"checkbox\"]:indeterminate { accent-color: var(--amber); }");
+  expect(css).toContain("width: 1.5rem; height: 1.5rem; margin: 0; flex: none; cursor: pointer;");
+  expect(css).toContain('input[type="checkbox"]:checked::before { content: "✓"; background: var(--route); }');
+  expect(css).toContain('input[type="checkbox"]:indeterminate::before { content: "−"; background: var(--amber); }');
+  expect(css).not.toContain("accent-color");
   expect(css).toContain(".xterm-accessibility {");
   // Disabled text must stay >=4.5:1: 0.55 opacity blends --dim to 2.90:1 on --panel (WCAG 1.4.3).
   expect(css).not.toContain("opacity: 0.55");
@@ -375,7 +377,7 @@ test("a11y round 8: dock initial state, coarse targets, text resize, splitter ke
   expect(html).toContain('id="dock-toggle" aria-expanded="false" aria-controls="panes">Show terminals');
   // Coarse pointers get 44px targets at any viewport, not only narrow ones (WCAG 2.5.8/2.5.5).
   expect(css).toContain("@media (pointer: coarse)");
-  expect(css).toContain(".fleet input[type=\"checkbox\"] { min-width: 2.75rem; min-height: 2.75rem; }");
+  expect(css).toContain(".fleet input[type=\"checkbox\"] { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }");
   expect(LOGIN_PAGE).toContain("@media (pointer: coarse)");
   // Text-resize: fixed heights become minimums and clipped one-liners wrap (WCAG 1.4.4/1.4.12).
   expect(css).toContain(".fleet-list .row { display: flex; align-items: center; min-height: var(--row);");

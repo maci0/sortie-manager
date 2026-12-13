@@ -155,8 +155,30 @@ input[type="search"]::-webkit-search-cancel-button {
   clip-path: polygon(20% 0, 50% 30%, 80% 0, 100% 20%, 70% 50%, 100% 80%, 80% 100%, 50% 70%, 20% 100%, 0 80%, 30% 50%, 0 20%);
 }
 input[type="search"]::-webkit-search-cancel-button:hover { background: var(--text); }
-input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--route); margin: 0; min-width: 1.5rem; min-height: 1.5rem; flex: none; }
-input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
+input[type="checkbox"], input[type="radio"] {
+  width: 1.5rem; height: 1.5rem; margin: 0; flex: none; cursor: pointer;
+  appearance: none; -webkit-appearance: none;
+  background: var(--night); border: 1px solid var(--rule);
+  display: inline-grid; place-items: center; vertical-align: middle;
+}
+input[type="checkbox"]::before {
+  content: ""; width: 0.875rem; height: 0.875rem; display: grid; place-items: center;
+  font: 700 0.8125rem/1 var(--ui); color: var(--night); text-align: center;
+}
+input[type="checkbox"]:checked::before { content: "✓"; background: var(--route); }
+input[type="checkbox"]:indeterminate::before { content: "−"; background: var(--amber); }
+input[type="radio"]::before {
+  content: ""; width: 0.5rem; height: 0.5rem; background: transparent;
+}
+input[type="radio"]:checked::before { background: var(--route); }
+input[type="checkbox"]:hover:not(:disabled), input[type="radio"]:hover:not(:disabled) { border-color: var(--cyan); }
+/* Forced colors: the appearance:none plate must not vanish; Highlight names checked. */
+@media (forced-colors: active) {
+  input[type="checkbox"], input[type="radio"] { border: 1px solid CanvasText; background: Canvas; forced-color-adjust: none; }
+  input[type="checkbox"]:checked::before { background: Highlight; }
+  input[type="checkbox"]:indeterminate::before { background: Mark; }
+  input[type="radio"]:checked::before { background: Highlight; }
+}
 
 .bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.5rem;
@@ -164,7 +186,10 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 }
 .mark { display: flex; align-items: center; gap: 0.3rem; font-size: var(--step-1); letter-spacing: 0.01em; }
 .mark svg { color: var(--route); margin-right: 0.25rem; }
-.mark span { color: var(--dim); font-weight: 400; }
+.mark-name span { color: var(--dim); font-weight: 400; }
+/* Placard subtitle names the cockpit's work in the instrument voice (step--2 spaced caps,
+   dim): a wordmark alone could be any tool, this line is sortie's fleet plate. */
+.mark-sub { font-size: var(--step--2); font-weight: 400; letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); margin-left: 0.5rem; padding-left: 0.5rem; border-left: 1px solid var(--hair); }
 .fleet-count { margin: 0; color: var(--dim); font-size: var(--step--1); font-variant-numeric: tabular-nums; }
 .bar-actions { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-left: auto; }
 .bar-actions button { min-height: 2.25rem; }
@@ -222,21 +247,10 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 #fleet-action-status:empty, #bulk-status:empty, #totals-note:empty { display: none; }
 .status-line:empty { min-height: 0; margin: 0; }
 .bulk button:disabled, .bulk button[aria-disabled="true"] { background: transparent; color: var(--dim); border-color: var(--hair); }
-@media (forced-colors: none) {
-  .fleet input[type="checkbox"] {
-    appearance: none; display: grid; place-items: center; padding: 0; border: none; background: transparent; cursor: pointer;
-  }
-  .fleet input[type="checkbox"]::before {
-    content: ""; width: 0.875rem; height: 0.875rem; border: 1px solid var(--rule);
-    text-align: center; font: 700 0.8125rem/0.875rem var(--ui); color: var(--night);
-  }
-  .fleet input[type="checkbox"]:checked::before { content: "✓"; background: var(--route); }
-  .fleet input[type="checkbox"]:indeterminate::before { content: "−"; background: var(--amber); }
-  .render-mode label { position: relative; padding: 0.25rem 0.5rem; cursor: pointer; }
-  .render-mode label:has(:checked) { background: var(--selection); color: var(--route); }
-  .render-mode label:has(:focus-visible) { outline: 2px solid var(--amber); }
-  .render-mode input[type="radio"] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer; }
-}
+.render-mode label { position: relative; padding: 0.25rem 0.5rem; cursor: pointer; }
+.render-mode label:has(:checked) { background: var(--selection); color: var(--route); }
+.render-mode label:has(:focus-visible) { outline: 2px solid var(--amber); }
+.render-mode input[type="radio"] { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; min-width: 0; min-height: 0; cursor: pointer; }
 
 #bulk-status { margin-block: 0; }
 
@@ -510,7 +524,7 @@ dialog label[hidden] { display: none; }
   button.mini, .desktop-bar button { min-width: 2.75rem; }
   summary { min-height: 2.75rem; }
   /* Fleet tick boxes are the bulk-action gate: 44px to tick, not just to open. */
-  .fleet input[type="checkbox"] { min-width: 2.75rem; min-height: 2.75rem; }
+  .fleet input[type="checkbox"] { width: 2.75rem; min-width: 2.75rem; height: 2.75rem; min-height: 2.75rem; }
 }
 @media (max-width: 30rem) {
   /* Dash overflow toggle matches the sibling row links; the editor split stacks like the deck does below 60rem. */
