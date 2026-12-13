@@ -2,8 +2,7 @@ import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { SERIES } from "../web/series.ts";
-import { advancePhase, chartScale, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
-import { canvasScale } from "../web/viz/potato.ts";
+import { advancePhase, canvasScale, chartScale, COLORS, LAMP_COLOR } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
   // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
@@ -18,7 +17,8 @@ test("the history canvas caps its device-pixel scale like the viz canvases", () 
   const history = readFileSync("web/history.ts", "utf8");
   // A bare fallback let Infinity through as a bitmap size and never capped 3x displays.
   expect(history).not.toContain("devicePixelRatio || 1");
-  expect(history).toContain("Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, 2) : 1");
+  expect(history).not.toContain("devicePixelRatio");
+  expect(history).toContain("const scale = canvasScale();");
   // A fractional bitmap truncated by the canvas skewed every x; a compounding scale drifted repaints.
   expect(history).toContain("canvas.width = Math.round(width * scale);");
   expect(history).toContain("ctx.setTransform(scale, 0, 0, scale, 0, 0);");
@@ -41,11 +41,12 @@ test("the history canvas repaints on a display-scale change, like the potato vie
   const history = readFileSync("web/history.ts", "utf8");
   // Moving the window across displays fires no ResizeObserver: the bitmap kept the
   // old scale stretched until the next load, unlike the viz canvases' watcher.
-  expect(history).toContain('import { watchScale } from "./viz/potato.ts";');
+  expect(history).toContain('import { COLORS, canvasScale, watchScale } from "./viz/model.ts";');
   expect(history).toContain("unwatch ??= watchScale(() => paint?.());");
   expect(history).toContain("unwatch?.(); unwatch = undefined;");
-  const potato = readFileSync("web/viz/potato.ts", "utf8");
-  expect(potato).toContain("export function watchScale(");
+  const model = readFileSync("web/viz/model.ts", "utf8");
+  expect(model).toContain("export function watchScale(");
+  expect(model).toContain("export function canvasScale(");
 });
 
 test("the GPU scope draw and topology rebuild drop to potato on any failure, not only render()", () => {
@@ -80,7 +81,9 @@ test("the browser full-graphics leg asserts presented pixels, not only the backe
   // ratio and rebuild, or the opened CSS box stretches the old drawing buffer indefinitely.
   const gpu = readFileSync("web/viz/gpu.ts", "utf8");
   expect(gpu).toContain("let appliedRatio: number | null = null;");
-  expect(gpu).toContain("appliedRatio = pixelRatio();");
+  expect(gpu).toContain("appliedRatio = canvasScale();");
+  expect(gpu).not.toContain("function pixelRatio(");
+  expect(gpu).not.toContain("MAX_PIXEL_RATIO");
   expect(gpu).toContain("if (appliedRatio !== null && ratio !== appliedRatio && graph) {");
   expect(run).toContain("len(lit) >= min_lit and distinct >= 8");
   expect(run).toContain("paused"); // resize check is documented to also hold while paused below
@@ -303,10 +306,14 @@ test("the potato views repaint on a device-pixel-ratio change, like the GPU loop
   const potato = readFileSync("web/viz/potato.ts", "utf8");
   // A display-scale change at the same CSS size fires no ResizeObserver: without the watcher the
   // bitmap kept the old scale until the next data redraw, while the GPU path rebuilds on the poll.
-  expect(potato).toContain("function watchScale(");
+  const model = readFileSync("web/viz/model.ts", "utf8");
+  expect(model).toContain("function watchScale(");
+  expect(model).toContain("(resolution:");
+  expect(potato).toContain('watchScale, type Chart');
   expect(potato.match(/[=] watchScale\(/g)?.length).toBe(2); // one subscription per view
   expect(potato).toContain("this.unwatchScale();"); // both views unsubscribe on dispose
-  expect(potato).toContain("(resolution:");
+  expect(potato).not.toContain("export function watchScale(");
+  expect(potato).not.toContain("export function canvasScale(");
 });
 
 test("the GPU scope trace rises from the bottom edge, matching potato", () => {

@@ -25,7 +25,7 @@ import {
 } from "three/webgpu";
 import { abs, color, float, fract, mix, pow, smoothstep, uniform, uv } from "three/tsl";
 import { CSS2DObject, CSS2DRenderer } from "three/addons/renderers/CSS2DRenderer.js";
-import { advancePhase, COLORS, LAMP_COLOR, chartScale, dotRadius, routeCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { advancePhase, COLORS, LAMP_COLOR, canvasScale, chartScale, dotRadius, routeCaption, layout, link, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 const TRACE_WIDTH_PX = 10;
 const LINK_WIDTH_PX = 9;
@@ -37,9 +37,6 @@ const IDLE_FLOW = 0.12;
 const BUSY_FLOW = 1.2;
 /** The topology animates at this rate: pulses read the same, and the page keeps frames for scrolling. */
 const FRAME_MS = 1000 / 30;
-/** Above this, extra device pixels cost fill rate and show no detail in lines. */
-const MAX_PIXEL_RATIO = 2;
-
 /**
  * Return CSS pixels or null to retain the last picture for zero (@4) or non-finite sizes
  * (@3). Live clientWidth/clientHeight are finite, but guard projected floats before setSize,
@@ -50,17 +47,6 @@ function hostSize(host: HTMLElement): { w: number; h: number } | null {
   const w = host.clientWidth;
   const h = host.clientHeight;
   return Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0 ? { w, h } : null;
-}
-
-/**
- * Capped pixel ratio for the GPU canvas. A non-finite `devicePixelRatio` (never in a real
- * browser, but the unit is a trust boundary for target sizes) falls back to 1 instead of
- * flowing into `setPixelRatio`, where three.js stores it unchecked and multiplies it into
- * the drawing-buffer size.
- */
-function pixelRatio(): number {
-  const dpr = window.devicePixelRatio;
-  return Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, MAX_PIXEL_RATIO) : 1;
 }
 
 /**
@@ -81,7 +67,7 @@ async function makeRenderer(canvasHost: HTMLElement, onLost: () => void): Promis
   // Stored bytes end to end: sRGB hex decodes to linear working space in Color, the canvas encodes back.
   r.outputColorSpace = SRGBColorSpace;
   r.toneMapping = NoToneMapping;
-  r.setPixelRatio(pixelRatio());
+  r.setPixelRatio(canvasScale());
   // The canvas is opaque (alpha:false): a transparent clear would composite unpredictably over the panel.
   // Clear to the panel token, not pure black: the potato canvas leaves the panel showing through, so
   // either renderer must read as the same night plate inside the map panel.
@@ -258,7 +244,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
     }
     const { w, h } = size;
     clear();
-    appliedRatio = pixelRatio();
+    appliedRatio = canvasScale();
     r.setPixelRatio(appliedRatio);
     r.setSize(w, h, false);
     labels.setSize(w, h);
@@ -332,7 +318,7 @@ export async function createGpuTopology(host: HTMLElement, onLost: () => void): 
   let routePhase = 0;
   r.setAnimationLoop((now: number) => {
     try {
-      const ratio = pixelRatio();
+      const ratio = canvasScale();
       if (appliedRatio !== null && ratio !== appliedRatio && graph) {
         appliedRatio = ratio;
         rebuildSafe();
@@ -477,7 +463,7 @@ export async function createGpuScope(host: HTMLElement, onLost: () => void): Pro
     const size = hostSize(host);
     if (!size) return; // keep the old targets on a zero-size host
     const { w, h } = size;
-    r.setPixelRatio(pixelRatio());
+    r.setPixelRatio(canvasScale());
     r.setSize(w, h, false);
     camera.right = w;
     camera.top = h;

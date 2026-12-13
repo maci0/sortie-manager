@@ -422,6 +422,54 @@ export function advancePhase(phase: number, dtMs: number, cyclesPerSecond: numbe
   return next < 0 ? next + 1 : next;
 }
 
+/** Above this, extra device pixels cost fill rate and show no detail in lines. */
+const MAX_CANVAS_SCALE = 2;
+
+/**
+ * Capped, finite canvas scale shared by both viz renderers (and the history
+ * chart): a non-finite or non-positive `devicePixelRatio` reads as 1, never
+ * as a bitmap size, and extra pixels above the cap cost fill rate for no
+ * detail. Owned here in the renderer-shared model so neither renderer nor
+ * an outside consumer (history) reaches into the other renderer for it.
+ */
+export function canvasScale(): number {
+  const dpr = window.devicePixelRatio;
+  return Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, MAX_CANVAS_SCALE) : 1;
+}
+
+/**
+ * Redraw `draw` when the device-pixel ratio changes: moving the window across displays or zooming
+ * at the same CSS size fires no ResizeObserver, so the bitmap keeps the old scale (stretched soft
+ * or clipped) until the next data redraw. The watcher subscribes to a resolution media query at the
+ * current raw ratio; on change it re-subscribes at the new ratio and redraws. The GPU path polls
+ * its ratio per frame the same way (`canvasScale` here, read in the animation loop), so the two
+ * paths cannot disagree on when a scale change repaints. Returns the unsubscribe. Also used by
+ * the history chart, which must not import a renderer to repaint on a scale change.
+ */
+export function watchScale(draw: () => void): () => void {
+  if (typeof matchMedia !== "function") return () => {};
+  let disposed = false;
+  let query: MediaQueryList | null = null;
+  const onChange = () => {
+    if (disposed) return;
+    query?.removeEventListener("change", onChange);
+    subscribe();
+    draw();
+  };
+  const subscribe = () => {
+    // The raw ratio names the query (the capped scale only sizes the bitmap), so a move between
+    // two displays both above the cap still fires instead of matching neither.
+    const dpr = window.devicePixelRatio;
+    query = matchMedia(`(resolution: ${Number.isFinite(dpr) && dpr > 0 ? dpr : 1}dppx)`);
+    query.addEventListener("change", onChange);
+  };
+  subscribe();
+  return () => {
+    disposed = true;
+    query?.removeEventListener("change", onChange);
+  };
+}
+
 export interface TopologyView {
   readonly renderer: string;
   /**

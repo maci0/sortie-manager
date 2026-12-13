@@ -82,3 +82,28 @@ test("releaseReader/meanStep facades and LaunchError ownership stay direct", () 
   expect(read2("web/profile-views.ts")).not.toContain("export { meanStep");
   expect(read2("tests/dashboard.test.ts")).toContain("from \"../web/bytes.ts\"");
 });
+
+// Canvas scale is owned by the renderer-shared model, not a renderer:
+// `canvasScale`/`watchScale` live in `web/viz/model.ts`, so the GPU and
+// Canvas 2D paths share one capped ratio (no private `pixelRatio` twin in
+// `gpu.ts`) and `web/history.ts` repaints on a scale change without
+// importing a renderer (`potato.ts`) for a generic watcher.
+test("canvas scale is owned by viz/model, not re-grown per renderer", () => {
+  const root = join(import.meta.dir, "..");
+  const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+  const model = read("web/viz/model.ts");
+  expect(model).toContain("export function canvasScale(");
+  expect(model).toContain("export function watchScale(");
+  const potato = read("web/viz/potato.ts");
+  expect(potato).not.toContain("export function canvasScale(");
+  expect(potato).not.toContain("export function watchScale(");
+  expect(potato).toContain('from "./model.ts"');
+  const gpu = read("web/viz/gpu.ts");
+  expect(gpu).not.toContain("function pixelRatio(");
+  expect(gpu).not.toContain("MAX_PIXEL_RATIO");
+  expect(gpu).toContain("canvasScale");
+  const history = read("web/history.ts");
+  expect(history).not.toContain('from "./viz/potato.ts"');
+  expect(history).toContain('from "./viz/model.ts"');
+  expect(history).toContain("canvasScale()");
+});

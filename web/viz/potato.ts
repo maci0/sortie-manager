@@ -1,53 +1,12 @@
 import { defined } from "../../defined.ts";
 /** Canvas 2D renderers: no GPU, no animation loop; each draws once per change. */
-import { COLORS, LAMP_COLOR, chartScale, dotRadius, routeCaption, layout, pickMachine, warpRow, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
+import { COLORS, LAMP_COLOR, canvasScale, chartScale, dotRadius, routeCaption, layout, pickMachine, warpRow, watchScale, type Chart, type Graph, type Layout, type Point, type ScopeView, type TopologyView } from "./model.ts";
 
 /** Square plate path centred on (x, y) with the given half-extent: every cockpit
  *  corner is square, so canvas marks are plates, not circles. Callers fill or stroke. */
 function plate(ctx: CanvasRenderingContext2D, x: number, y: number, half: number): void {
   ctx.beginPath();
   ctx.rect(x - half, y - half, half * 2, half * 2);
-}
-
-/** Capped, finite canvas scale: a non-finite or non-positive `devicePixelRatio` reads as 1, never as a bitmap size. */
-export function canvasScale(): number {
-  const dpr = window.devicePixelRatio;
-  return Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, MAX_CANVAS_SCALE) : 1;
-}
-
-/** Above this, extra device pixels cost fill rate and show no detail in lines (the GPU path caps at 2 too). */
-const MAX_CANVAS_SCALE = 2;
-
-/**
- * Redraw `draw` when the device-pixel ratio changes: moving the window across displays or zooming
- * at the same CSS size fires no ResizeObserver, so the bitmap keeps the old scale (stretched soft
- * or clipped) until the next data redraw. The watcher subscribes to a resolution media query at the
- * current capped scale; on change it re-subscribes at the new scale and redraws. The GPU path polls
- * its ratio per frame the same way (`appliedRatio` in gpu.ts); this is the potato counterpart, so
- * the two paths cannot disagree on when a scale change repaints. Returns the unsubscribe.
- */
-export function watchScale(draw: () => void): () => void {
-  if (typeof matchMedia !== "function") return () => {};
-  let disposed = false;
-  let query: MediaQueryList | null = null;
-  const onChange = () => {
-    if (disposed) return;
-    query?.removeEventListener("change", onChange);
-    subscribe();
-    draw();
-  };
-  const subscribe = () => {
-    // The raw ratio names the query (the capped scale only sizes the bitmap), so a move between
-    // two displays both above the cap still fires instead of matching neither.
-    const dpr = window.devicePixelRatio;
-    query = matchMedia(`(resolution: ${Number.isFinite(dpr) && dpr > 0 ? dpr : 1}dppx)`);
-    query.addEventListener("change", onChange);
-  };
-  subscribe();
-  return () => {
-    disposed = true;
-    query?.removeEventListener("change", onChange);
-  };
 }
 
 function fit(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {

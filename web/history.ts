@@ -2,8 +2,7 @@ import { defined } from "../defined.ts";
 import { meanStep } from "./bytes.ts";
 import { dateOf } from "./time.ts";
 import { showDialogRestoringFocus } from "./dom.ts";
-import { COLORS } from "./viz/model.ts";
-import { watchScale } from "./viz/potato.ts";
+import { COLORS, canvasScale, watchScale } from "./viz/model.ts";
 import { SERIES } from "./series.ts";
 type Result = {
   sessions: { id: string }[];
@@ -43,11 +42,11 @@ function draw(canvas: HTMLCanvasElement, result: Result, ids: string[], max: num
   const width = canvas.clientWidth;
   if (!Number.isFinite(width) || width <= 0) return;
   const height = 230;
-  // Capped finite scale like the viz canvases: a non-finite ratio reads as 1, never as a bitmap size.
-  // Round the bitmap like potato's fit(): a fractional width*scale truncated by the canvas coerces the
-  // bitmap short of the CSS size, skewing every x after the first fractional column.
-  const dpr = window.devicePixelRatio;
-  const scale = Number.isFinite(dpr) && dpr > 0 ? Math.min(dpr, 2) : 1;
+  // Capped finite scale like the viz canvases (canvasScale, viz/model.ts): a non-finite ratio
+  // reads as 1, never as a bitmap size. Round the bitmap like potato's fit(): a fractional
+  // width*scale truncated by the canvas coerces the bitmap short of the CSS size, skewing
+  // every x after the first fractional column.
+  const scale = canvasScale();
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   const ctx = canvas.getContext("2d");
