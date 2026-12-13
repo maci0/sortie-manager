@@ -721,6 +721,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
   const biomeRules = (JSON.parse(read("biome.json")) as { linter?: { rules?: Record<string, Record<string, unknown> | string> } }).linter?.rules ?? {};
   const pinnedBiomeRules: Record<string, Record<string, string>> = {
     correctness: {
+      noChildrenProp: "error",
       noConstAssign: "error",
       noConstantCondition: "error",
       noConstantMathMinMaxClamp: "error",
@@ -738,6 +739,8 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noInnerDeclarations: "error",
       noInvalidBuiltinInstantiation: "error",
       noInvalidConstructorSuper: "error",
+      noInvalidDirectionInLinearGradient: "error",
+      noInvalidGridAreas: "error",
       noInvalidPositionAtImportRule: "error",
       noInvalidUseBeforeDeclaration: "error",
       noMissingVarFunction: "error",
@@ -745,6 +748,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noPrecisionLoss: "error",
       noPrivateImports: "warn",
       noRenderReturnValue: "error",
+      noRestrictedElements: "warn",
       noSelfAssign: "error",
       noSetterReturn: "error",
       noStringCaseMismatch: "error",
@@ -752,9 +756,11 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noUndeclaredDependencies: "error",
       noUndeclaredVariables: "error",
       noUnknownFunction: "error",
+      noUnknownMediaFeatureName: "error",
       noUnknownProperty: "error",
       noUnknownPseudoClass: "error",
       noUnknownPseudoElement: "error",
+      noUnknownTypeSelector: "error",
       noUnknownUnit: "error",
       noUnmatchableAnbSelector: "error",
       noUnreachable: "error",
@@ -773,6 +779,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useImportExtensions: "warn",
       useIsNan: "error",
       useParseIntRadix: "error",
+      useSingleJsDocAsterisk: "warn",
       useUniqueElementIds: "error",
       useValidTypeof: "error",
     },
@@ -795,6 +802,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noUselessContinue: "warn",
       noUselessEmptyExport: "warn",
       noUselessEscapeInRegex: "warn",
+      noUselessFragments: "warn",
       noUselessLabel: "warn",
       noUselessLoneBlockStatements: "warn",
       noUselessRename: "warn",
@@ -807,15 +815,27 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noUselessUndefinedInitialization: "warn",
       useArrayFind: "warn",
       useArraySome: "warn",
+      useArrowFunction: "warn",
+      useDateNow: "warn",
+      useFlatMap: "warn",
+      useIndexOf: "warn",
+      useLiteralKeys: "warn",
+      useMathMinMax: "warn",
+      useNumericLiterals: "warn",
+      useOptionalChain: "warn",
+      useRegexLiterals: "warn",
       useRegexpTest: "warn",
+      useSimpleNumberKeys: "warn",
     },
     performance: {
       noAccumulatingSpread: "warn",
+      noDynamicNamespaceImportAccess: "warn",
       noImgElement: "warn",
       noNamespaceImport: "warn",
       noReExportAll: "warn",
       noSyncScripts: "warn",
       noUnwantedPolyfillio: "warn",
+      useDomNodeTextContent: "warn",
     },
     security: {
       noBlankTarget: "error",
@@ -897,6 +917,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noDuplicateAtImportRules: "error",
       noDuplicateCase: "error",
       noDuplicateClassMembers: "error",
+      noDuplicateCustomProperties: "error",
       noDuplicateDependencies: "warn",
       noDuplicateElseIf: "error",
       noDuplicateEnumValues: "error",
@@ -905,6 +926,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noDuplicateParameters: "error",
       noDuplicateProperties: "error",
       noDuplicateSelectors: "warn",
+      noDuplicateSelectorsKeyframeBlock: "error",
       noDuplicateTestHooks: "error",
       noEmptyBlock: "warn",
       noEmptyInterface: "error",
@@ -924,6 +946,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noImplicitAnyLet: "error",
       noImportAssign: "error",
       noImportCycles: "warn",
+      noImportantInKeyframe: "error",
       noIrregularWhitespace: "error",
       noLabelVar: "error",
       noMisleadingCharacterClass: "error",
@@ -935,6 +958,7 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noParametersOnlyUsedInRecursion: "warn",
       noProto: "warn",
       noPrototypeBuiltins: "error",
+      noQuickfixBiome: "warn",
       noRedeclare: "error",
       noRedundantUseStrict: "warn",
       noSelfCompare: "error",
@@ -957,6 +981,8 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noUselessRegexBackrefs: "error",
       noVar: "warn",
       noWith: "error",
+      useAdjacentOverloadSignatures: "warn",
+      useBiomeIgnoreFolder: "warn",
       useDefaultSwitchClauseLast: "warn",
       useDeprecatedDate: "warn",
       useGetterReturn: "error",
@@ -982,6 +1008,8 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noBufferConstructor: "warn",
       noChainedComparison: "error",
       noCollectionBracketAccess: "error",
+      noConfusingArraySplice: "warn",
+      noConsoleSpaces: "warn",
       noConstantComparisons: "error",
       noDoubleComparison: "warn",
       noDuplicateExports: "error",
@@ -994,9 +1022,11 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noExtendNative: "warn",
       noImpliedEval: "error",
       noInvalidFetchOptions: "error",
+      noInvalidPropertyInitValue: "warn",
       noInvalidRemoveEventListener: "error",
       noInvalidThis: "warn",
       noJsonUnsafeValues: "warn",
+      noLateCurrentTargetAccess: "warn",
       noLateEventControl: "warn",
       noMagicArrayFlatDepth: "warn",
       noMismatchedMapKey: "warn",
@@ -1020,7 +1050,9 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       noSharedBranchCode: "warn",
       noSinglePromiseInPromiseMethods: "warn",
       noTripleSlashReference: "warn",
+      noUndeclaredClasses: "warn",
       noUninvokedArrayCallback: "error",
+      noUnknownAtRuleDescriptor: "error",
       noUnresolvedDefaultImport: "error",
       noUnsafeIframeSandbox: "error",
       noUnsafePlusOperands: "warn",
@@ -1049,8 +1081,18 @@ test("validation uses the locked Biome binary with full HTML parsing", () => {
       useExhaustiveSwitchCases: "warn",
       useGlobalRegexInMatchAll: "error",
       useGlobalRegexInReplaceAll: "error",
+      useIncludes: "warn",
+      useNegativeIndex: "warn",
       useObjectFromEntries: "warn",
+      usePackageJsonEngines: "warn",
+      usePackageJsonValidCpu: "warn",
+      usePackageJsonValidEngines: "warn",
+      usePackageJsonValidLicense: "warn",
+      usePackageJsonValidOs: "warn",
+      useStringStartsEndsWith: "warn",
+      useUnaryMinus: "warn",
       useValidCharacterComparison: "error",
+      useValidNamespaceImports: "error",
     },
     a11y: {
       noAccessKey: "error",
@@ -1931,7 +1973,8 @@ test("page build is reproducible across cwd, locale, timezone and timestamp base
 // to catch implicit export types and truncated errors. Exclude
 // noPropertyAccessFromIndexSignature (463 errors, mostly index-signature env/fixture
 // reads) and checkJs/allowJs (TS5053: allowJs cannot combine with isolatedDeclarations).
-// Check only skipLibCheck presence here (AGENTS.md: never loosen it).
+// skipLibCheck is pinned false (the tree passes full lib checking since the
+// duplicate GPU declarations went; AGENTS.md: never loosen it back on).
 // Leave emit-only and non-strict flags unpinned
 // (declarationMap, emitBOM, preserveConstEnums, …).
 test("tsconfig holds the strict flags the tree passes", () => {
@@ -1970,7 +2013,7 @@ test("tsconfig holds the strict flags the tree passes", () => {
   }
   expect(opts.allowUnreachableCode, "compilerOptions.allowUnreachableCode").toBe(false);
   expect(opts.allowUnusedLabels, "compilerOptions.allowUnusedLabels").toBe(false);
-  expect(opts.skipLibCheck, "compilerOptions.skipLibCheck stays present").toBe(true);
+  expect(opts.skipLibCheck, "compilerOptions.skipLibCheck").toBe(false);
   expect(opts.noPropertyAccessFromIndexSignature).not.toBe(true);
   // `scripts/sbom.ts` is a shipped entry point (`make sbom`): typecheck it
   // under the same strict flags instead of leaving it unchecked.

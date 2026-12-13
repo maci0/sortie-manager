@@ -61,7 +61,14 @@
         "noUnknownPseudoElement": "error",
         "noUnknownUnit": "error",
         "noUnmatchableAnbSelector": "error",
-        "noVoidElementsWithChildren": "error"
+        "noVoidElementsWithChildren": "error",
+        "noChildrenProp": "error",
+        "noInvalidDirectionInLinearGradient": "error",
+        "noInvalidGridAreas": "error",
+        "noRestrictedElements": "warn",
+        "noUnknownMediaFeatureName": "error",
+        "noUnknownTypeSelector": "error",
+        "useSingleJsDocAsterisk": "warn"
       },
       "complexity": {
         "noDivRegex": "warn",
@@ -94,7 +101,18 @@
         "noUselessUndefinedInitialization": "warn",
         "noAdjacentSpacesInRegex": "error",
         "noStaticOnlyClass": "warn",
-        "noThisInStatic": "warn"
+        "noThisInStatic": "warn",
+        "noUselessFragments": "warn",
+        "useArrowFunction": "warn",
+        "useDateNow": "warn",
+        "useFlatMap": "warn",
+        "useIndexOf": "warn",
+        "useLiteralKeys": "warn",
+        "useMathMinMax": "warn",
+        "useNumericLiterals": "warn",
+        "useOptionalChain": "warn",
+        "useRegexLiterals": "warn",
+        "useSimpleNumberKeys": "warn"
       },
       "performance": {
         "noNamespaceImport": "warn",
@@ -102,7 +120,9 @@
         "noSyncScripts": "warn",
         "noUnwantedPolyfillio": "warn",
         "noImgElement": "warn",
-        "noAccumulatingSpread": "warn"
+        "noAccumulatingSpread": "warn",
+        "noDynamicNamespaceImportAccess": "warn",
+        "useDomNodeTextContent": "warn"
       },
       "security": {
         "useIframeSandbox": "error",
@@ -253,7 +273,13 @@
         "noUnknownAtRules": "error",
         "useDefaultSwitchClauseLast": "warn",
         "useIterableCallbackReturn": "error",
-        "useNamespaceKeyword": "error"
+        "useNamespaceKeyword": "error",
+        "noDuplicateCustomProperties": "error",
+        "noDuplicateSelectorsKeyframeBlock": "error",
+        "noImportantInKeyframe": "error",
+        "noQuickfixBiome": "warn",
+        "useAdjacentOverloadSignatures": "warn",
+        "useBiomeIgnoreFolder": "warn"
       },
       "nursery": {
         "noAccidentalBitwiseOperators": "warn",
@@ -337,7 +363,23 @@
         "noYamlEmptySequenceEntries": "warn",
         "useConsistentObjectKeys": "warn",
         "useObjectFromEntries": "warn",
-        "useValidCharacterComparison": "error"
+        "useValidCharacterComparison": "error",
+        "noConfusingArraySplice": "warn",
+        "noConsoleSpaces": "warn",
+        "noInvalidPropertyInitValue": "warn",
+        "noLateCurrentTargetAccess": "warn",
+        "noUndeclaredClasses": "warn",
+        "noUnknownAtRuleDescriptor": "error",
+        "useIncludes": "warn",
+        "useNegativeIndex": "warn",
+        "usePackageJsonEngines": "warn",
+        "usePackageJsonValidCpu": "warn",
+        "usePackageJsonValidEngines": "warn",
+        "usePackageJsonValidLicense": "warn",
+        "usePackageJsonValidOs": "warn",
+        "useStringStartsEndsWith": "warn",
+        "useUnaryMinus": "warn",
+        "useValidNamespaceImports": "error"
       },
       "a11y": {
         "noNoninteractiveElementInteractions": "warn",

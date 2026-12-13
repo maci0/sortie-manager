@@ -18,7 +18,7 @@
     "strictNullChecks": true,
     "strictPropertyInitialization": true,
     "stableTypeOrdering": true,
-    "skipLibCheck": true,
+    "skipLibCheck": false,
     "noFallthroughCasesInSwitch": true,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
