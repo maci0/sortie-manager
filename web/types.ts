@@ -2,7 +2,7 @@
  * Wire shapes shared by the entry (`app.ts`) and the dashboard modules it
  * lazy-loads (`insights.ts`, `lanes.ts`, `profile-views.ts`). Owned here, as
  * a leaf, so those modules type against these without importing the
- * 2.4k-line entry back — that back-import was the `app <-> insights/lanes/
+ * entry back — that back-import was the `app <-> insights/lanes/
  * profile-views` cycle, and a type-only import of the entry also drags its
  * module init into every bundler graph that follows the edge.
  */

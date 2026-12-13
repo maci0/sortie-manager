@@ -194,7 +194,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       // structural, never job or token text. A relative path used to report the same
       // generic line as a corrupt catalog, sending the operator to debug JSON.
       const code = errnoCode(e);
-      const cause = code ? `${code}` : e instanceof SyntaxError ? "invalid JSON" : "invalid catalog";
+      const cause = code ?? (e instanceof SyntaxError ? "invalid JSON" : "invalid catalog");
       throw new ConfigError(`SORTIE_MANAGER_NOMAD must point to a valid absolute Nomad catalog file (${cause})`);
     }
   }

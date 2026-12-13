@@ -61,10 +61,8 @@ export interface CollectTimers {
   setInterval?: (fn: () => void, ms: number) => ReturnType<typeof setInterval>;
   clearInterval?: (timer: ReturnType<typeof setInterval>) => void;
 }
-/** Production timers for `CollectTimers`. */
-const realTimers: CollectTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t), setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (t) => clearInterval(t) };
-/** The production timer queue, for modules with no `Config` in reach (defaults mirror `cfg.timers ?? realTimers` at every site). */
-export const REAL_TIMERS: CollectTimers = realTimers;
+/** The production timer queue, for modules with no `Config` in reach (defaults mirror `cfg.timers ?? REAL_TIMERS` at every site). */
+export const REAL_TIMERS: CollectTimers = { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (t) => clearTimeout(t), setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (t) => clearInterval(t) };
 
 /**
  * A repeating heartbeat over one timer seam, for fakes that model only
@@ -125,7 +123,7 @@ export async function collectOutput(
   proc: Pick<Subprocess<"ignore", "pipe", "pipe">, "pid" | "kill" | "stdout" | "stderr" | "exited" | "exitCode">,
   opts: { timeoutMs?: number; maxBytes: number; timers?: CollectTimers },
 ): Promise<{ out: string; err: string; code: number; timedOut: boolean }> {
-  const timersImpl = opts.timers ?? realTimers;
+  const timersImpl = opts.timers ?? REAL_TIMERS;
   // Each reader owns its kept text, so a grace-expiry settle can return what was
   // read instead of discarding it when a grandchild keeps a pipe open past the kill.
   // Readers are tracked so a grace-settle can cancel them: a reader left pending

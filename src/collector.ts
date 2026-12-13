@@ -18,11 +18,8 @@ import { lastLines, tailChars } from "./text.ts";
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. `collector` pins the subscribed collector at open so `close` detaches from it (never a successor installed by a release) even after it leaves the server's map. */
 export type StatsData = { kind: "stats"; id: string; summary: boolean | "watch"; collector?: Collector };
 
-/** Timer seam for the stall watchdog and retry ticks: the one `CollectTimers` shape (`src/spawn.ts`), carried by `Config.timers`. Production real timers by default; a seeded test passes its simulated queue so advancing simulated time fires the watchdog/retry instead of waiting real milliseconds. */
-export type CollectorTimers = CollectTimers;
-
 /** The slice of `Config` (`config.ts`) `Collector` reads — sortie path, sample interval, stall seam, injected clock, timer queue — named structurally so this spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). */
-type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined; timers?: CollectorTimers | undefined };
+type CollectorConfig = { sortie: string; intervalS: number; stallMs?: number; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
 
 const STATS_RETRY_MS = 5_000;
 const FRAME_TAIL_KEEP = 2 * 1024 * 1024;
@@ -78,7 +75,7 @@ export class Collector {
   private slots = 0;
   /** Fired on the 0→1 slot transition (`takeSlot`), the mirror of `onRelease`: a collector revived after `stop()` re-claims its server slot there instead of leaking the count `stop()` released. Returning false refuses the claim (server streaming cap reached since this collector last held a slot): `start()` then defers its spawn to the retry tick instead of overshooting the cap. */
   private readonly onClaim: (() => boolean) | null;
-  private readonly timers: CollectorTimers;
+  private readonly timers: CollectTimers;
   private readonly cfg: CollectorConfig;
   private readonly onRelease: ((c: Collector) => void) | null;
   // Declared here, not as a parameter property: parameter properties are not erasable

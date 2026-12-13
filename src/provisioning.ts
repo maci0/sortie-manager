@@ -37,9 +37,6 @@ function failure(kind: string, message: string): SortieResult {
 /** A settled copy that already logged its cause in the thrown arm (`logged`). */
 type Settled = SortieResult & { logged?: boolean };
 
-/** Timer seam for the queue-wait deadline: the one `CollectTimers` shape (`src/spawn.ts`), carried by `Config.timers`. Production real timers by default; a seeded test passes its simulated queue so advancing simulated time cancels a queued job instead of waiting real `waitMs`. A fake returns its own handle cast to `ReturnType<typeof setTimeout>`, as in `tests/spawn-clocks.test.ts`. */
-export type ProvisionTimers = CollectTimers;
-
 export class Provisioning {
   private readonly jobs = new Map<string, Job>();
   private readonly controller = new AbortController();
@@ -48,7 +45,7 @@ export class Provisioning {
   private readonly now: () => number;
   private readonly ts: () => number;
   private readonly mintId: () => string;
-  private readonly timers: ProvisionTimers;
+  private readonly timers: CollectTimers;
   private active = 0;
   private readonly claims = new Set<string>();
 
@@ -58,7 +55,7 @@ export class Provisioning {
   // `ts` is the wall clock stamping log lines — `now` above measures retention on a monotonic
   // clock and must never stamp a log line (see clock.ts); it defaults to the real wall clock
   // (ALS-bound per-request `ts` still wins inside a request via logLine's bound clock).
-  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID(), ts: () => number = () => Date.now(), timers?: ProvisionTimers) {
+  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => crypto.randomUUID(), ts: () => number = () => Date.now(), timers?: CollectTimers) {
     // The slot cap and the queue-wait bound are this aggregate's own invariants, guarded here
     // like `bounded()` guards its parallel: a NaN parallel admits unlimited terminal slots
     // (`active >= NaN` never holds), a fractional one admits its ceiling, and a non-positive
