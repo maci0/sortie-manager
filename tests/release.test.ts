@@ -482,6 +482,13 @@ test("floating transitive ranges are overridden to exact versions", () => {
     expect(notice, `${name} in NOTICE`).toContain(base);
   }
   expect(notice).toContain("playwright 1.61.0");
+  // NOTICE must not claim Dependabot covers the hand-bumped pins: the
+  // PEP 723 pin lives outside bun.lock and no `pip`/`uv` entry exists
+  // (pinned below), so naming it as Dependabot-covered overstates the
+  // bump automation a consumer relies on.
+  expect(notice).not.toContain("proposes bumps for bun, the\n  PEP 723 Playwright pin");
+  expect(notice).toContain("PEP 723 Playwright pin and the");
+  expect(notice).toContain("bumped by hand");
 });
 
 // What is installed must be what the lockfile names: a package present in
