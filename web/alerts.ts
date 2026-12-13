@@ -216,7 +216,6 @@ export class Activity {
       timer = setTimeout(dismiss, h);
       this.toastTimers.set(t, timer);
     };
-    t.title = "Dismiss notification";
     t.addEventListener("click", dismiss);
     t.addEventListener("mouseenter", pause);
     t.addEventListener("mouseleave", resume);

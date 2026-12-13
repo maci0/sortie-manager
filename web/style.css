@@ -242,6 +242,8 @@ input[type="checkbox"]:indeterminate { accent-color: var(--amber); }
 .lamp.idle { background: var(--idle); }
 @keyframes blink { 50% { opacity: 0.35; } }
 .lamp.caution:hover, .lamp.caution:focus-visible { animation-play-state: paused; }
+/* The lamp itself is not focusable; keyboard focus on its row/card pauses the blink too (WCAG 2.2.2). */
+.fleet-list .row:focus-within .lamp.caution, .dash-row:focus-within .lamp.caution, .activity-list button:focus-within .lamp.caution { animation-play-state: paused; }
 
 .kpis { display: flex; flex-wrap: wrap; padding-block: 0.625rem; gap: 0.5rem; }
 .kpis[hidden] { display: none; }

@@ -64,7 +64,12 @@ export function mountPanes(): void {
       // color alone fails WCAG 1.4.1; aria-expanded already carries it for AT.
       toggle.setAttribute("aria-label", `${hidden ? "Show" : "Hide"} ${name} panel`);
       target.style.display = hidden ? "none" : "";
-      grip.style.display = hidden || compact.matches ? "none" : "grid";
+      const gripHidden = hidden || compact.matches;
+      grip.style.display = gripHidden ? "none" : "grid";
+      // A hidden grip leaves tab order and the AT tree with its panel (WCAG 2.4.3/4.1.2):
+      // display:none alone still lists the separator in some virtual cursors until paint.
+      grip.tabIndex = gripHidden ? -1 : 0;
+      if (gripHidden) grip.setAttribute("aria-hidden", "true"); else grip.removeAttribute("aria-hidden");
       if (!side) fleet.style.gridRow = hidden && !compact.matches ? "1" : "";
       deck.style.setProperty(template, hidden ? "minmax(0, 1fr)"
         : size > 0 ? `${clamp(size)}px minmax(0, 1fr)` : "");

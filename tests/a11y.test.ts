@@ -488,3 +488,15 @@ test("a11y round 12: remote lang, no hover-only help, blink pause, canvas hidden
   expect(css).toContain(".lamp.caution:hover, .lamp.caution:focus-visible { animation-play-state: paused; }");
   expect(potato).toContain('c.setAttribute("aria-hidden", "true")');
 });
+
+test("a11y round 13: hidden grip leaves tab order, blink pauses on row focus, toast has no title", () => {
+  // Hidden/compact separator: out of tab order and AT tree with its panel (WCAG 2.4.3/4.1.2).
+  expect(panes).toContain("grip.tabIndex = gripHidden ? -1 : 0;");
+  expect(panes).toContain('grip.setAttribute("aria-hidden", "true")');
+  // The lamp is not focusable itself; focus anywhere in its row/card pauses the blink (WCAG 2.2.2).
+  expect(css).toContain(".fleet-list .row:focus-within .lamp.caution");
+  expect(css).toContain(".dash-row:focus-within .lamp.caution");
+  // Toast dismiss name rides aria-label only; a title tooltip duplicated it on hover (WCAG 4.1.2).
+  expect(alerts).not.toContain('t.title = "Dismiss notification"');
+  expect(alerts).toContain("Dismiss notification.");
+});
