@@ -81,8 +81,8 @@ function modelOffered(header: string): string[] {
     }
     if (!Number.isFinite(q)) continue;
     const clamped = Math.min(1, Math.max(0, q));
-    if (n === "*") starQ = clamped;
-    else offered.push([n, clamped]);
+    if (n === "*") { if (starQ === null) starQ = clamped; }
+    else if (!offered.some(([seen]) => seen === n)) offered.push([n, clamped]);
   }
   if (starQ !== null && starQ > 0) {
     const listed = new Set(offered.map(([n]) => n));

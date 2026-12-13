@@ -149,6 +149,18 @@ test("a wildcard Accept-Encoding offers the unlisted codings; an explicit refusa
   const starZero = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=0.5, *;q=0" } }), big, CT, CC, 9, key());
   expect(starZero.headers.get("content-encoding")).toBe("gzip");
   await starZero.arrayBuffer();
+  // A repeated coding keeps its first entry: a proxy merging two Accept-Encoding
+  // headers (`gzip;q=0, gzip`) must not resurrect bytes the client refused, and
+  // a repeated wildcard keeps its first q the same way.
+  const dupRefused = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip;q=0, gzip" } }), big, CT, CC, 9, key());
+  expect(dupRefused.headers.get("content-encoding")).toBeNull();
+  await dupRefused.arrayBuffer();
+  const dupStar = await call(new Request("http://x/", { headers: { "accept-encoding": "*;q=0, *;q=1" } }), big, CT, CC, 9, key());
+  expect(dupStar.headers.get("content-encoding")).toBeNull();
+  await dupStar.arrayBuffer();
+  const dupFirst = await call(new Request("http://x/", { headers: { "accept-encoding": "gzip, gzip;q=0" } }), big, CT, CC, 9, key());
+  expect(dupFirst.headers.get("content-encoding")).toBe("gzip");
+  await dupFirst.arrayBuffer();
 });
 
 test("unhashed-URL cache policy revalidates every use; hashed chunks and pinned fonts stay immutable", () => {

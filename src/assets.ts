@@ -53,8 +53,11 @@ function acceptedEncodings(req: Request): string[] {
     // `q=1`, so clamp finite values into range; non-numeric (NaN) stays excluded below.
     if (!Number.isFinite(q)) continue;
     const clamped = Math.min(1, Math.max(0, q));
-    if (n === "*") starQ = clamped;
-    else offered.push([n, clamped]);
+    // First entry per coding wins: intermediaries merge repeated Accept-Encoding headers
+    // with commas, so `gzip;q=0, gzip` must keep the refusal instead of resurrecting the
+    // coding from the later bare entry. Same for a repeated wildcard.
+    if (n === "*") { if (starQ === null) starQ = clamped; }
+    else if (!offered.some(([seen]) => seen === n)) offered.push([n, clamped]);
   }
   if (starQ !== null && starQ > 0) {
     const listed = new Set(offered.map(([n]) => n));
