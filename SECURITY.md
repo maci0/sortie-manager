@@ -42,7 +42,10 @@ moving to a current release. There is no backport promise.
   opt-in Paseo loopback forwards, both loopback-only and documented in
   `docs/THREAT_MODEL.md` §8.
 - "Rejects other Host and Origin headers" — `Host` on every route
-  including `/login` and `/metrics`; `Origin` required where a request acts
+  including `/login` and `/metrics` (host/origin compares fold case, so
+  `LOCALHOST:<port>` resolves to the loopback authority while a trailing
+  dot or any non-loopback host still refuses, `hostAllowed`/`originAllowed`
+  in `src/server.ts`); `Origin` required where a request acts
   (non-GET/HEAD `/api`, all `/ws`) and refused where present anywhere else
   (a cross-site fetch stamp, `Sec-Fetch-Site: cross-site`/`same-site` compared
   per comma-separated element, trimmed and case-insensitively
