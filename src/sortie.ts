@@ -95,7 +95,7 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
   if (r.ok || r.kind === "usage" || r.kind === "cancelled") return;
   const fields: Record<string, LogField> = {
     ...ridField(),
-    cmd: args[0] ?? null,
+    cmd: metricKind(args) || null,
     kind: r.kind,
     exitCode: r.exitCode,
     durationMs: Math.max(0, Math.round(now() - started)),
