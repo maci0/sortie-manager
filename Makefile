@@ -134,7 +134,7 @@ demo: check-bun check-deps
 SHELL_SCRIPTS := scripts/demo-sortie tests/fixtures/fake-sortie tests/browser/sortie
 
 shellcheck:
-	@for f in $(SHELL_SCRIPTS); do bash -n "$$f" || exit 1; done && { if command -v shellcheck >/dev/null 2>&1; then shellcheck $(SHELL_SCRIPTS); else echo "SKIP shell lint: shellcheck not on PATH (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }
+	@for f in $(SHELL_SCRIPTS); do LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bash -n "$$f" || exit 1; done && { if command -v shellcheck >/dev/null 2>&1; then LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} shellcheck $(SHELL_SCRIPTS); else echo "SKIP shell lint: shellcheck not on PATH (CI installs pinned 0.10.0 and runs it blocking)" >&2; fi; }
 
 # CycloneDX inventory from the frozen lockfile (scripts/sbom.ts, no network).
 # check-deps gates it: licenseFor reads node_modules/<pkg>/package.json, so on

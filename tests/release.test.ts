@@ -1377,6 +1377,13 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // screenshots and fixture timestamps must not depend on the host clock).
   expect(make).toContain("LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR=\"$(CURDIR)/.scratch/uv-cache\" PLAYWRIGHT_BROWSERS_PATH=\"$(CURDIR)/.scratch/ms-playwright\" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run");
   expect(make).toContain("SOURCE_DATE_EPOCH");
+  // The shell-lint legs (Makefile `shellcheck`, package.json `check`) carry
+  // the same locale/TZ/epoch base as every sibling leg: an unpinned
+  // shellcheck run under a hostile locale can localize diagnostics and
+  // sort findings differently on one host than another.
+  expect(make).toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} shellcheck $(SHELL_SCRIPTS)");
+  expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} shellcheck scripts/demo-sortie");
+  expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain("LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$" + "{SOURCE_DATE_EPOCH:-0} bash -n scripts/demo-sortie");
   // Hash randomization + $HOME caches float the harness resolve: a host
   // PYTHONHASHSEED varies set/dict iteration order per run, and ambient
   // UV_CACHE_DIR / PLAYWRIGHT_BROWSERS_PATH read or poison whatever
