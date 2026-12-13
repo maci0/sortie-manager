@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { deletePreset, mergePresets, parsePresets, parseTrash, presetName, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
+import { deletePreset, decodePresetBytes, mergePresets, parsePresets, parseTrash, presetName, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
 
@@ -184,7 +184,14 @@ test("an overwritten preset restores its prior form from the same trash (docs/re
   expect(restored?.form).toEqual(form);
   expect(mergePresets(all, JSON.stringify([restored]))).toEqual([{ name: "a", form }]);
   // An identical re-save replaces nothing: prior and replacement forms serialize
-  // identically, so the app's byte-compare gate trashes nothing.
+  // identically, so the app's byte-compare gate trashes nothing at all.
   const same = savePreset([prior], "a", form)[0];
   expect(JSON.stringify(same?.form)).toBe(JSON.stringify(prior.form));
+});
+
+test("preset import bytes decode as fatal UTF-8, never lossy File.text()", () => {
+  const bytes = new Uint8Array([...new TextEncoder().encode("[{\"name\":\"caf"), 0xe9, ...new TextEncoder().encode("\",\"form\":{}}")]);
+  expect(decodePresetBytes(bytes)).toBeNull();
+  expect(decodePresetBytes(null)).toBeNull();
+  expect(decodePresetBytes(new TextEncoder().encode(JSON.stringify(savePreset([], "café", form))))).toContain("café");
 });

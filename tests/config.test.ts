@@ -367,6 +367,10 @@ test("Nomad catalog is optional and rejects ambiguous IDs, path segments and inv
       { port: 4646, jobs: [{ ID: "demo", namespace: "prod" }] },
       { port: 4646, jobs: [{ ID: "demo", NAMESPACE: "default" }] },
       { port: 4646, jobs: [{ ID: "demo", region: "eu" }] },
+      // Go's decoder also folds the long s (U+017F) onto `s`, where a bare
+      // `toLowerCase()` keeps it distinct: the guarded key still reaches Nomad.
+      { port: 4646, jobs: [{ ID: "demo", "\u017ftop": true }] },
+      { port: 4646, jobs: [{ ID: "demo", "name\u017fpace": "prod" }] },
       { port: 4646, jobs: [null] },
     ]) {
       writeFileSync(path, JSON.stringify(catalog));

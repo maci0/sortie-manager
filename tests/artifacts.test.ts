@@ -159,6 +159,15 @@ process.exit(await child.exited);
     expect(await (await get("preview", nfdRequest)).json()).toEqual({ text: "nfc-file\n", truncated: false });
     // A name missing under every spelling is still missing, never invented.
     expect((await get("preview", "café-absent.txt")).status).toBe(404);
+    // Downloading a long name whose 100th UTF-16 unit is the lead half of an
+    // astral character still downloads: the cap drops the split cluster whole
+    // instead of leaving a lone surrogate for `encodeURIComponent` to throw on.
+    const longName = `${"a".repeat(99)}\u{1f600}.txt`;
+    writeFileSync(join(root, longName), "emoji\n");
+    const down = await get("download", longName);
+    expect(down.status).toBe(200);
+    expect(down.headers.get("content-disposition")).toContain(`filename*=UTF-8''${"a".repeat(99)}`);
+    expect(new TextDecoder().decode(await down.arrayBuffer())).toBe("emoji\n");
   } finally {
     server.stopAll();
     rmSync(home, { recursive: true, force: true });

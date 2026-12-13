@@ -153,6 +153,19 @@ export function mergePresets(all: Preset[], raw: string | null): Preset[] | null
   return [...byName.values()].sort((a, b) => codepoint(a.name, b.name)); // codepoint, like savePreset
 }
 
+/** Decode imported backup bytes as fatal UTF-8, or null when they are not valid
+ * UTF-8 (null input stays null). File.text() decodes lossily, so a latin-1 backup
+ * parsed as U+FFFD instead of refusing; fatal decoding refuses it whole, like
+ * parseBody on the HTTP boundary. */
+export function decodePresetBytes(bytes: Uint8Array | null): string | null {
+  if (bytes === null) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
 export function setupLaunchBudget(form: HTMLFormElement, meta: {
   workloadTTL?: boolean;
   launchLimits?: { maxMachines?: number; maxTtlSeconds?: number };

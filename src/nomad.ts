@@ -88,10 +88,13 @@ export function readNomad(path: string): Nomad {
         // `token` likewise: a job-level `Token`/`token` would ride to Nomad
         // as job ACL material the catalog never declared.
         Object.keys(j).some((k) => {
-          // Full fold (upper+lower twice, like `log-search.ts`), not `toLowerCase()` alone: Go's
-          // decoder folds by `EqualFold`, where ſ matches s (`ſtop` reaches Nomad as `stop`),
-          // which `toLowerCase()` leaves distinct. Twice so capital ẞ folds to ss too.
-          const folded = k.toUpperCase().toLowerCase().toUpperCase().toLowerCase();
+          // Full case fold (upper+lower rounds + NFC, as `web/app.ts`/`src/log-search.ts`),
+          // not bare `toLowerCase()`: Go's decoder folds by `EqualFold`, where the long s
+          // (U+017F) matches `s`, so `ſtop`/`nameſpace` reach Nomad as `Stop`/`Namespace`
+          // while `toLowerCase()` kept them distinct and the guarded key slipped through.
+          // Twice so capital ẞ folds to ss too; final sigma folds to σ. The fold also
+          // covers the ordinary ASCII/Unicode case variants this check exists to refuse.
+          const folded = k.toWellFormed().normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
           return folded === "stop" || folded === "token" ||
             ((folded === "namespace" && k !== "Namespace") || (folded === "region" && k !== "Region"));
         }) ||

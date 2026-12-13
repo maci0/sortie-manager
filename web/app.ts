@@ -2257,14 +2257,16 @@ function exportPresets() {
 // same parse gate as stored data, so a corrupt file refuses loudly instead
 // of silently restoring nothing.
 async function importPresets(file: File) {
-  const { mergePresets, parseTrash } = launchPresets;
+  const { decodePresetBytes, mergePresets, parseTrash } = launchPresets;
   if (refuseCorruptPresets()) return;
   let merged: ReturnType<typeof mergePresets>;
   try {
-    merged = mergePresets(storedPresets().list, await file.text());
+    // Fatal UTF-8 (`decodePresetBytes`), not `file.text()`: the latter decodes
+    // lossily, so a latin-1 backup merged as U+FFFD names instead of refusing.
+    merged = mergePresets(storedPresets().list, decodePresetBytes(new Uint8Array(await file.arrayBuffer())));
   } catch (e) {
     // mergePresets never throws (it returns null on a bad backup); the only
-    // throw left is `file.text()` failing to read the chosen file. Naming it
+    // throw left is reading the chosen file. Naming it
     // as an invalid backup sent the user to re-export a good file while the
     // real fault — an unreadable file handle — stayed hidden.
     setStatus("launch-status", `Could not import presets — that file could not be read (${errMessage(e)}). Pick the backup file again, then Import it.`, "bad");

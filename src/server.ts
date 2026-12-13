@@ -1025,6 +1025,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // name, and cap it so a hostile name cannot pad the reply without bound. The
         // RFC 5987 `filename*` carries the true (percent-encoded) name for clients that
         // honour it; the ASCII `filename` is the fallback.
+        // `headChars`, not a raw `slice(0, 100)`: 100 UTF-16 units can end inside
+        // an astral character (99 ASCII + one emoji), leaving a lone surrogate
+        // that makes the `encodeURIComponent` below throw `URIError` and 500 a
+        // legal download. `headChars` drops the split cluster whole.
         const fileName = headChars((url.searchParams.get("path") ?? "artifact").split("/").pop() ?? "artifact", 100);
         const safeName = fileName.replace(/[^\x20-\x7e]|["\\]/g, "_") || "artifact";
         const extName = encodeURIComponent(fileName || "artifact").replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
