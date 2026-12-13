@@ -168,6 +168,15 @@ export async function buildPage(): Promise<BuiltPage> {
   // Point each hashed font preload at its canonical /fonts/<file> URL: replace the
   // renamed chunk-<hash>.woff2 with fonts/<file>, so pageHtml makes it absolute.
   let html = rewrite(defined(raw.get("index.html"))).replace(/<!-- biome-ignore [^>]*-->/g, "");
+  // The entry stylesheet is render-blocking on every paint, but Bun emits its link
+  // without fetchpriority (default priority), so on a contended connection it can
+  // queue behind the low-priority meta fetch preload and the lazy modulepreloads the
+  // server inserts beside the entry script. `fetchpriority="high"` names it critical
+  // like the entry script's modulepreload and the 400-face font preload already are;
+  // the attribute only reorders the browser's own queue, so an unsupported browser
+  // ignores it and keeps discovery order. One link, one name: the hashed CSS chunk
+  // is the single stylesheet the built document carries.
+  html = html.replace(/<link rel="stylesheet"([^>]*)>/, '<link rel="stylesheet"$1 fetchpriority="high">');
   for (const [renamed, file] of fontCanonical) html = html.split(renamed).join(`fonts/${file}`);
   // Fonts are also emitted as byte-exact assets (not in `raw`/`names`); a size miss
   // after a fontsource bump must fail the build, like the CSS inline check above.

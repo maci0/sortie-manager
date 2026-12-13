@@ -1333,6 +1333,11 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   // parallel so boot's first await does not wait on the entry chunk (preload, not
   // prefetch: `as="fetch"` is only valid on preload).
   expect(html).toContain(`<link rel="modulepreload" href="/${entry}" fetchpriority="high">`);
+  // The render-blocking stylesheet carries the same high priority at serve time
+  // (buildPage stamps it before pageHtml rewrites chunk hrefs absolute):
+  // default priority let it queue behind the low meta preload on a slow link.
+  expect(html).toMatch(/<link rel="stylesheet"[^>]*fetchpriority="high"[^>]*>/);
+  expect(html).not.toMatch(/<link[^>]*rel="stylesheet"(?![^>]*fetchpriority="high")[^>]*>/);
   // The lanes chunk (grouped-machines panel) rides beside the entry at low priority:
   // drawTopology lazy-imports it on the first fleet paint, so preloading it here removes
   // that waterfall without competing with the entry/CSS critical path.

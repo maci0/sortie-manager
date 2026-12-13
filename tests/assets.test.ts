@@ -308,7 +308,13 @@ test("first-load bytes stay inside the wire budget", async () => {
   // The document itself carries the critical-path hints: entry modulepreload is
   // inserted by src/server.ts at serve time, so pin the source-side facts here.
   expect(built.html).not.toContain("biome-ignore");
-  expect(built.html).toContain('<link rel="stylesheet"');
+  // The one render-blocking stylesheet names high priority (buildPage stamps it,
+  // src/page.ts): Bun emits the link at default priority, so without the stamp it
+  // can queue behind the low meta preload and lazy modulepreloads on a slow link.
+  // Match the whole tag, not a substring, so a second unprioritised stylesheet or a
+  // dropped stamp fails here instead of shipping default-priority CSS.
+  expect(built.html).toMatch(/<link rel="stylesheet"[^>]*fetchpriority="high"[^>]*>/);
+  expect(built.html).not.toMatch(/<link[^>]*rel="stylesheet"(?![^>]*fetchpriority="high")[^>]*>/);
   expect(built.html).toContain('<link rel="preload" href="./fonts/b612-latin-400-normal.woff2" as="font"');
   expect(built.html).not.toMatch(/<img[\s>]/);
 });
