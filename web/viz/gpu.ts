@@ -428,11 +428,20 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     async dispose() {
       r.setAnimationLoop(null);
       ro.disconnect();
-      clear();
-      for (const m of shared.values()) m.dispose();
-      discGeometry.dispose();
-      await disposeRenderer();
-      labels.domElement.remove();
+      // Each step guarded: one throwing dispose (e.g. a WebGPU device already
+      // lost) must not skip the remaining frees, the renderer teardown, or the
+      // label-layer removal — and the first failure still surfaces after all
+      // of them ran, named beside the caller's operation. mountGraphics awaits
+      // this before a successor mounts and nulls the view refs after; an
+      // unguarded throw here stranded the successor mount (and the labels).
+      let failure: unknown;
+      const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU topology dispose step failed", e); } };
+      step(clear);
+      for (const m of shared.values()) step(() => m.dispose());
+      step(() => discGeometry.dispose());
+      await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn("sortie-manager: GPU topology renderer dispose failed", e); });
+      step(() => labels.domElement.remove());
+      if (failure !== undefined) throw failure;
     },
   };
 }
@@ -624,15 +633,21 @@ async function createGpuScopeLive(host: HTMLElement, onLost: () => void, partial
     // Awaited teardown: see topology dispose — free the context before a successor mounts.
     async dispose() {
       ro.disconnect();
-      unwatchScale();
+      // Same each-step-guarded teardown as the topology view: one throwing
+      // dispose must not skip the remaining frees or the renderer teardown,
+      // and the first failure still surfaces after all steps ran.
+      let failure: unknown;
+      const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; console.warn("sortie-manager: GPU scope dispose step failed", e); } };
+      step(unwatchScale);
       for (let i = scene.children.length - 1; i >= 0; i--) {
         const o = defined(scene.children[i]);
-        (o as Mesh).geometry?.dispose();
-        scene.remove(o);
+        step(() => (o as Mesh).geometry?.dispose());
+        step(() => scene.remove(o));
       }
-      for (const m of materials.values()) m.dispose();
-      gridMaterial.dispose();
-      await disposeRenderer();
+      for (const m of materials.values()) step(() => m.dispose());
+      step(() => gridMaterial.dispose());
+      await disposeRenderer().catch((e: unknown) => { failure ??= e; console.warn("sortie-manager: GPU scope renderer dispose failed", e); });
+      if (failure !== undefined) throw failure;
     },
   };
 }

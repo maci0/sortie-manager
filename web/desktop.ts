@@ -107,11 +107,11 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean)
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
         a.download = `desktop-${id}.png`;
-        a.click();
         // Revoke on the next tick, not inline: the download fetch may read the
         // blob URL after click() returns, and an inline revoke can abort the
-        // save the status line below then claims succeeded.
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        // save the status line below then claims succeeded. Armed in `finally`
+        // so a `click()` throw cannot leak the URL either.
+        try { a.click(); } finally { setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
         refused.textContent = `Screenshot saved as desktop-${id}.png.`;
       }, "image/png"),
     ),

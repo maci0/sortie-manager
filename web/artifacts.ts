@@ -96,11 +96,16 @@ export function openArtifacts(id: string, opener?: HTMLElement | null): void {
         const blob = await res.blob();
         if (closed.signal.aborted) return;
         const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = path.split("/").at(-1) ?? "artifact";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        // The revoke timer is armed in `finally` (like the desktop screenshot):
+        // a `link.click()` throw otherwise leaks this URL for the page's life.
+        try {
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = path.split("/").at(-1) ?? "artifact";
+          link.click();
+        } finally {
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
         status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"} — check your downloads if the save prompt does not appear.`;
       }
     } catch (e) {

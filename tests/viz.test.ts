@@ -352,7 +352,7 @@ test("the GPU scope repaints on a device-pixel-ratio change, like its topology a
   expect(gpu).toContain("watchScale, type Chart");
   expect(gpu.match(/[=] watchScale\(/g)?.length).toBe(1); // the scope subscription; topology polls instead
   expect(gpu).toContain("const unwatchScale = watchScale(() => last && draw(last.charts, last.rows));");
-  expect(gpu).toContain("unwatchScale();"); // disposed with the view, not leaked per remount
+  expect(gpu).toContain("step(unwatchScale);"); // disposed with the view (guarded step), not leaked per remount
 });
 
 test("the shared renderer dispose removes its canvas, so a half-built mount strands no blank canvas", () => {
@@ -396,8 +396,8 @@ test("the GPU device-loss fallback fires once and goes silent after dispose", ()
   expect(gpu).toContain("const dispose = async () => {");
   expect(gpu).toContain("disposed = true;");
   expect(gpu).toContain("await r.dispose();"); // three's dispose is async: awaited so the context is freed before a successor mounts
-  expect(gpu).toContain("await disposeRenderer();");
-  expect(gpu.match(/await disposeRenderer\(\)/g)?.length).toBe(2); // both views dispose through the guarded path
+  expect(gpu).toContain("await disposeRenderer().catch(");
+  expect(gpu.match(/await disposeRenderer\(\)\.catch\(/g)?.length).toBe(2); // both views dispose through the guarded path, failure named not masking the remaining frees
   expect(gpu.match(/\br\.dispose\(\)/g)?.length).toBe(1); // only the guarded dispose destroys the renderer
 });
 

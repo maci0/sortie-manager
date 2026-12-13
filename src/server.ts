@@ -2476,33 +2476,41 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   // to this; tests call `server.stop(true)` directly and never install
   // signal handlers.
   managerServer.stopAll = () => {
-    clearProcessContext(reg, logSearch.append, ts);
-    provisioning.stop();
-    paseoTunnels.stopAll();
+    // Each cleanup step is guarded: one throwing stop (a collector kill, a
+    // history close) must not skip the remaining cleanup or the listener
+    // close below — `main`'s signal handler already names a stopAll failure
+    // and exits nonzero, but only for the first one, and a mid-stopAll throw
+    // left every later stream group and the listener itself unreaped.
+    let failure: unknown;
+    const step = (run: () => void) => { try { run(); } catch (e) { failure ??= e; logLine("error", "shutdown cleanup step failed", { ...errFields(e) }, undefined, ts); } };
+    step(() => clearProcessContext(reg, logSearch.append, ts));
+    step(() => provisioning.stop());
+    step(() => paseoTunnels.stopAll());
     // Parked idle collectors hold a 45 s stop timer outside `Collector.stop`:
     // clear them here or they fire into a stopped server (a second `stop()` on a
     // collector whose map entry `stopAll` already dropped), exactly as the
     // keepOnClose orphan timers below are cleared for the same reason.
-    for (const timer of idle.values()) timers.clearTimeout(timer);
+    for (const timer of idle.values()) step(() => timers.clearTimeout(timer));
     idle.clear();
-    for (const c of collectors.values()) c.stop();
+    for (const c of collectors.values()) step(() => c.stop());
     collectors.clear();
-    history?.close();
+    step(() => history?.close());
     history = undefined;
     // Snapshot: killGroup/exited callbacks mutate the set as procs die.
     for (const d of [...streamProcs]) {
-      d.stopStdout?.();
+      step(() => d.stopStdout?.());
       if (d.kind === "term") {
         // A keepOnClose terminal whose tab closed is parked here with a live
         // orphan timer: clear it, or it fires into a stopped server.
-        clearOrphan(d);
-        clearTermStall(d, timers);
-        if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
+        step(() => clearOrphan(d));
+        step(() => clearTermStall(d, timers));
+        if (d.claimRefresh) { const refresh = d.claimRefresh; d.claimRefresh = null; step(refresh); }
       }
-      if (d.proc) killGroup(d.proc);
+      if (d.proc) { const proc = d.proc; step(() => killGroup(proc)); }
     }
     streamProcs.clear();
-    server.stop(true);
+    step(() => server.stop(true));
+    if (failure !== undefined) throw failure;
   };
   return managerServer;
 }
@@ -2597,7 +2605,9 @@ async function main() {
       logLine("error", "history backup failed", { ...errFields(e) }, undefined, wallClock(cfg));
       process.exit(1);
     } finally {
-      store?.close();
+      // A close throw here would mask the backup failure named above (or
+      // fail a written backup); name it beside the outcome instead.
+      try { store?.close(); } catch (e) { logLine("warn", "history backup store close failed", { ...errFields(e) }, undefined, wallClock(cfg)); }
     }
     logLine("info", "history backup written", { dest: cli.dest }, undefined, wallClock(cfg));
     return;

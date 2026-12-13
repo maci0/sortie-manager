@@ -378,7 +378,11 @@ export class MetricHistory {
         // restore time.
         const version = verify.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
         if (version !== HISTORY_SCHEMA_VERSION) throw new Error(`history backup schema version ${version ?? "unreadable"} does not match expected ${HISTORY_SCHEMA_VERSION}`);
-      } finally { verify.close(); }
+      } finally {
+        try { verify.close(); } catch (closeErr) {
+          logLine("warn", "history backup verify close failed", { dest, ...errFields(closeErr) }, undefined, this.ts);
+        }
+      }
       // Fsync the parent directory so the new name itself survives power
       // loss (same guarantee profiles.ts gives a rename); best-effort on
       // filesystems that refuse directory fsync.

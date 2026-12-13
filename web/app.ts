@@ -470,7 +470,7 @@ async function mountGraphics() {
         storeSet(MODE_KEY, "potato");
         setStatus("action-status", "GPU lost. Using plain graphics.", "bad");
         syncModeRadios();
-        void mountGraphics();
+        void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
       };
       const newTopo = await gpu.createGpuTopology(topoHost, lost);
       if (gen !== graphicsGen) {
@@ -2414,11 +2414,16 @@ function exportPresets() {
   if (!list.length) { setStatus("launch-status", "No presets to export — save a preset first, then Export presets."); return; }
   const blob = new Blob([serializePresets(list)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "sortie-manager-presets.json";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  // The revoke timer is armed in `finally`: a `link.click()` throw otherwise
+  // leaks this URL for the page's life and the export never names itself.
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "sortie-manager-presets.json";
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   setStatus("launch-status", "Exported presets as sortie-manager-presets.json.");
 }
 

@@ -257,7 +257,9 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
         // A read error or the 8 s idle abort must not leave the body stream
         // locked with its socket pinned until GC: cancel the unread tail, then
         // rethrow the original cause (a cancel failure is secondary).
-        await reader.cancel().catch(() => {});
+        await reader.cancel().catch((cancelErr: unknown) => {
+          logLine("warn", "nomad read cancel failed", { ...ridField(), job: job.ID, what: `${method} ${path}`, ...errFields(cancelErr), cause: errFields(e).error }, undefined, ts);
+        });
         throw e;
       } finally {
         releaseReader(reader);

@@ -216,3 +216,64 @@ test("cleanup failures on error paths name themselves beside the primary cause",
   expect(gpu).toContain("GPU topology partial dispose failed");
   expect(gpu).toContain("GPU scope partial dispose failed");
 });
+
+// A throwing step inside a GPU view's own dispose() used to skip the
+// remaining frees and the renderer teardown (and, for topology, strand the
+// label layer in the host), and mountGraphics nulls the view refs after the
+// awaited dispose, so the successor mount never ran either. Each dispose
+// now runs every step guarded, warns per failing step, and rethrows the
+// first failure only after all steps completed. The reader-cancel beside a
+// Nomad read failure and the history backup verify-close likewise discarded
+// their cause silently, and a download `link.click()` throw leaked its
+// blob URL (the revoke timer sat after the click at all three sites).
+test("view dispose steps, backup verify close, read cancel, and download revokes name or complete cleanup", () => {
+  const gpu = readFileSync("web/viz/gpu.ts", "utf8");
+  expect(gpu).toContain("GPU topology dispose step failed");
+  expect(gpu).toContain("GPU scope dispose step failed");
+  expect(gpu).toContain("GPU topology renderer dispose failed");
+  expect(gpu).toContain("GPU scope renderer dispose failed");
+  expect(gpu).toContain("if (failure !== undefined) throw failure;");
+  const nomadSrc = readFileSync("src/nomad.ts", "utf8");
+  expect(nomadSrc).not.toContain("await reader.cancel().catch(() => {});");
+  expect(nomadSrc).toContain("nomad read cancel failed");
+  expect(readFileSync("src/history.ts", "utf8")).toContain("history backup verify close failed");
+  expect(readFileSync("web/artifacts.ts", "utf8")).toContain("link.click();\n        } finally {");
+  expect(readFileSync("web/desktop.ts", "utf8")).toContain("try { a.click(); } finally");
+  expect(readFileSync("web/app.ts", "utf8")).toContain("link.click();\n  } finally {");
+  const app = readFileSync("web/app.ts", "utf8");
+  // The device-loss remount and the render-radio remount name a failed mount
+  // alike; the initial boot mount stays deliberately unhandled (its catch
+  // arm would duplicate the radio arm's line on the same failure).
+  expect(app.match(/void mountGraphics\(\)\.catch\(/g)?.length).toBe(2);
+  expect(app).toContain("const graphics = mountGraphics();");
+});
+
+// stopAll ran its cleanup steps bare in sequence: one throwing stop (a
+// collector kill, a history close) skipped every later stream group and
+// the listener close, and the signal handler above it named only that
+// first failure. Each step is now guarded and named, all steps run, and
+// the first failure rethrows after the listener stopped.
+test("shutdown stopAll runs every cleanup step despite a failing one", () => {
+  const server = readFileSync("src/server.ts", "utf8");
+  expect(server).toContain("shutdown cleanup step failed");
+  expect(server).toContain("if (failure !== undefined) throw failure;");
+  expect(server).toContain("step(() => server.stop(true));");
+});
+
+// The backup CLI's `finally` close masked the backup failure (or failed a
+// written backup) with the close error; it now names the close failure
+// beside the backup outcome, like the history open/verify closes.
+test("history backup CLI close failure names itself beside the backup outcome", () => {
+  expect(readFileSync("src/server.ts", "utf8")).toContain("history backup store close failed");
+});
+
+// The workload scan had no failScan guard (resources.ts scan() already
+// carried one): a render/fleet failure above the per-worker catches
+// stranded a disabled "Checking…" Refresh with no trace. The scan now
+// re-enables, names the cause, and keeps the retry instruction.
+test("workload scan failure re-enables Refresh and names its cause", () => {
+  const pv = readFileSync("web/profile-views.ts", "utf8");
+  expect(pv).toContain("sortie-manager: workload scan failed");
+  expect(pv).toContain("Workload check failed");
+  expect(pv).toContain("catch (e) { failScan(e); }");
+});

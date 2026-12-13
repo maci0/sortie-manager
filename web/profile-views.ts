@@ -445,6 +445,20 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     const refreshLabel = refresh.textContent;
     refresh.textContent = "Checking…";
     refresh.setAttribute("aria-busy", "true");
+    // A failure above the per-worker catches (render, fleet read) must re-enable
+    // Refresh and name itself in the status line: the bare `void scan()` callers
+    // would otherwise strand a disabled "Checking…" button with no trace — the
+    // same guard resources.ts scan() carries (`failScan`).
+    const failScan = (e: unknown) => {
+      refresh.disabled = false;
+      refresh.removeAttribute("aria-busy");
+      refresh.textContent = refreshLabel;
+      if (!signal.aborted) {
+        console.error("sortie-manager: workload scan failed", e);
+        status.textContent = `Workload check failed — ${e instanceof Error ? e.message : String(e)}. Press Refresh readings to try again.`;
+      }
+    };
+    try {
     const frames: Render[] = [];
     let count = 0;
     // Running mean, not a sum: two finite 1e308 readings sum to Infinity (reading n/a
@@ -542,6 +556,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     refresh.removeAttribute("aria-busy");
     refresh.textContent = refreshLabel;
     if (signal.aborted && !lifetime.aborted) update();
+    } catch (e) { failScan(e); }
   }
   refresh.onclick = scan;
   panel.addEventListener("toggle", () => {
