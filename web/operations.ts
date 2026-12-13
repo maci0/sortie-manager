@@ -88,7 +88,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     timelineBtn.textContent = "Reading…";
     timelineBtn.setAttribute("aria-busy", "true");
     try {
-      const { items } = await api<{ items: TimelineEvent[] }>(`sessions/${id}/timeline`);
+      const { items } = await api<{ items: TimelineEvent[] }>(`sessions/${encodeURIComponent(id)}/timeline`);
       if (!current()) return;
       timelineStatus.textContent = items.length ? "" : "No lifecycle events recorded yet. Actions on this machine (launch, exit, release) appear here.";
       timelineResults.replaceChildren(...items.map((event) => {

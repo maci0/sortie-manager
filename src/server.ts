@@ -1046,7 +1046,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   }
 
   async function api(req: Request, url: URL, rid: string): Promise<Response> {
+    // Percent-decode the identity segment (session id / profile name) once: the page
+    // percent-encodes it (`encodeURIComponent`), and `url.pathname` stays encoded, so an
+    // id outside `[A-Za-z0-9._-]` compared encoded (`caf%C3%A9`) while the fleet carries
+    // it decoded (`café`) — every session action 400ed. Only that one segment decodes:
+    // route literals stay raw (a `%72elease` verb never matches), `%2F` decodes to `/`
+    // inside the segment and fails the SESSION_ID/PROFILE_NAME gates below rather than
+    // splitting routes, and a malformed escape (`%zz`, a bare `%` in a hand-typed id)
+    // keeps the raw segment, which fails the same gates. Double-encoded input decodes
+    // once (`%252F` -> `%2F` literal), never twice.
     const p = url.pathname.split("/").filter(Boolean).slice(1); // after "api"
+    if (p[1] !== undefined) {
+      try { p[1] = decodeURIComponent(p[1]); } catch { /* raw segment: gates below refuse it */ }
+    }
     // Joined once per request: the route chain below compares it against six literals.
     const route = p.join("/");
     const m = req.method;

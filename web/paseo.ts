@@ -54,7 +54,7 @@ export function mountPaseo(
     invalidateProbe();
     connection(null, start ? "Starting Paseo forward…" : "Stopping Paseo forward…");
     try {
-      const result = await api<{ localPort: number | null }>(`sessions/${i.id}/paseo`, start
+      const result = await api<{ localPort: number | null }>(`sessions/${encodeURIComponent(i.id)}/paseo`, start
         ? { method: "POST", body: JSON.stringify({ localPort: input.valueAsNumber }) }
         : { method: "DELETE" });
       paseoPending.delete(i.id);
@@ -68,7 +68,7 @@ export function mountPaseo(
         let localPort: number | null = null;
         let recovery: string | undefined;
         try {
-          localPort = (await api<{ localPort: number | null }>(`sessions/${i.id}/paseo`)).localPort;
+          localPort = (await api<{ localPort: number | null }>(`sessions/${encodeURIComponent(i.id)}/paseo`)).localPort;
         } catch (recoveryError) {
           if (current()?.id === i.id) console.warn("sortie-manager: Paseo forward status refresh failed after a failed change", recoveryError);
           recovery = errMessage(recoveryError);

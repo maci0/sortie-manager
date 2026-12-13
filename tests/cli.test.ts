@@ -74,6 +74,13 @@ test("parseCliArgs: help/version, --backup-history and --verify-history are the 
   expect(parseCliArgs(["--verson"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --verson (did you mean --version?)" });
   expect(parseCliArgs(["-v"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: -v (did you mean -V?)" });
   expect(parseCliArgs(["--HELP"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --HELP (did you mean --help?)" });
+  // The suggestion fold is the fleet fold (NFC + full folding), not bare toLowerCase: long s
+  // and dotless i fold to s/i, an NFD spelling folds like NFC, and dotted capital I never
+  // folds to plain i (it still costs the extra combining-dot edit, within the limit here).
+  expect(parseCliArgs(["--VER\u017fION"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --VER\u017fION (did you mean --version?)" });
+  expect(parseCliArgs(["--HE\u0131P"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --HE\u0131P (did you mean --help?)" });
+  expect(parseCliArgs(["--he\u0301lp"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --he\u0301lp (did you mean --help?)" });
+  expect(parseCliArgs(["--H\u0130P"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --H\u0130P (did you mean --help?)" });
   expect(parseCliArgs(["--backup-histori"])).toEqual({ kind: "usage", message: "sortie-manager: unknown argument: --backup-histori (did you mean --backup-history?)" });
   // Distance counts code points: an astral character is one edit, not two UTF-16 units,
   // so these spellings stay within the limit their ASCII twins meet.

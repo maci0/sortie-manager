@@ -54,14 +54,23 @@ test("log search folds a lone-surrogate query to the U+FFFD its stored row carri
   expect(defined(logQuery(new URLSearchParams({ q: "a\ud800b" }))).q).toBe("a�b");
 });
 
-test("log search drops U+200B zero-width spaces on both sides: a pasted query still matches", () => {
-  // trim() does not remove U+200B (not White_Space), so a query copied from a page that
-  // uses it as a word-break separator stranded as a spelling no plain row carries.
+test("log search drops invisible format characters on both sides: a pasted query still matches", () => {
+  // trim() does not remove U+200B (not White_Space), nor any of these mid-string, so a query
+  // copied from a page using them as padding/separators stranded as a spelling no plain row
+  // carries. The whole invisible-format class folds away (src/log-search.ts fold), not just
+  // zero-width space: a ZWJ joining two letters folds to the plain pair too.
   const search = new LogSearch();
   search.append({ ts: "", level: "info", msg: "hello world" });
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "\u200bhello\u200b" }))))).toHaveLength(1);
   expect(search.search(defined(logQuery(new URLSearchParams({ q: "hel\u200blo" }))))).toHaveLength(1);
   expect(defined(logQuery(new URLSearchParams({ q: "\u200bhello" }))).q).toBe("hello");
+  for (const ch of ["\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\ufe0f"]) {
+    expect(search.search(defined(logQuery(new URLSearchParams({ q: `hel${ch}lo` }))))).toHaveLength(1);
+    expect(defined(logQuery(new URLSearchParams({ q: `hel${ch}lo` }))).q).toBe("hello");
+  }
+  const joined = new LogSearch();
+  joined.append({ ts: "", level: "info", msg: "hel\u200dlo" });
+  expect(joined.search(defined(logQuery(new URLSearchParams({ q: "hello" }))))).toHaveLength(1);
 });
 
 test("the log ring never serves a stack field to the page", () => {

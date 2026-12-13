@@ -653,10 +653,11 @@ const lampRank = (i: Item) => LAMP_ORDER.indexOf(lampOf(i.machine));
 /** Case-fold for matching: lone surrogates clean to U+FFFD first, like stored text (`truncateUtf8`
  * on the server), NFC (so NFD input matches NFC fields), full folding via upper+lower
  * (ß folds to ss; the round runs twice so capital ẞ folds to ss too), and final sigma to σ.
- * İ still folds to i̇, so ASCII "i" does not match it. U+200B (zero-width space from a
- * pasted query, which `trim()` does not remove) is dropped on both sides like the server
- * log fold. Kept in step with `src/log-search.ts`. */
-const fold = (s: string): string => s.toWellFormed().normalize("NFC").replaceAll("\u200B", "").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
+ * İ still folds to i̇, so ASCII "i" does not match it. Invisible format characters
+ * (zero-width space/joiners, bidi marks, word joiner, soft hyphen, variation selectors, BOM:
+ * none removed by `trim()` mid-string) are dropped on both sides like the server log fold.
+ * Kept in step with `src/log-search.ts`. */
+const fold = (s: string): string => s.toWellFormed().normalize("NFC").replace(/(?:[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]|[\ufe00-\ufe0f])/gu, "").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
 
 /** Folded search fields per item, keyed by the item object: `items` is replaced wholesale on
  * each poll and never mutated in place, so identity is a sound memo key. Folding is
@@ -1157,20 +1158,20 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
       if (verb === "check" || verb === "update") {
         const updPayload = JSON.stringify({ mode: verb });
         const headers = verb === "update" ? { "idempotency-key": submitKey(updateSubmits, i.id, updPayload) } : undefined;
-        const r = await api<{ ok: boolean; output: string }>(`sessions/${i.id}/components`, { method: "POST", ...(headers ? { headers } : {}), body: updPayload });
+        const r = await api<{ ok: boolean; output: string }>(`sessions/${encodeURIComponent(i.id)}/components`, { method: "POST", ...(headers ? { headers } : {}), body: updPayload });
         if (verb === "update" && r.ok) clearSubmitKey(updateSubmits, i.id);
         if (!r.ok) throw new Error(r.output.split("\n").at(-1) || "update command failed");
         // Both tools print "New release: <tag> (running <version>)" when they are behind.
         if (r.output.includes("New release:")) { behind++; behindNames.push(shortName(i)); } else if (verb === "check") currentNames.push(shortName(i));
       } else if (verb === "release") {
         const relPayload = "{}";
-        await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
+        await api(`sessions/${encodeURIComponent(i.id)}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
         clearSubmitKey(releaseSubmits, i.id);
       } else if (verb === "pull") {
         const pullPayload = "{}";
-        await api(`sessions/${i.id}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
+        await api(`sessions/${encodeURIComponent(i.id)}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
         clearSubmitKey(pullSubmits, i.id);
-      } else await api(`sessions/${i.id}/${verb}`, { method: "POST", body: "{}" });
+      } else await api(`sessions/${encodeURIComponent(i.id)}/${verb}`, { method: "POST", body: "{}" });
       done++;
       if (verb === "update") doneNames.push(shortName(i));
       if (verb === "release") checked.delete(i.id);
@@ -1430,7 +1431,7 @@ function select(id: string, focusDetail = false) {
   lastStatus = undefined;
   renderFacts();
   setStatus("action-status", "");
-  void api<Status>(`sessions/${id}`).then(
+  void api<Status>(`sessions/${encodeURIComponent(id)}`).then(
     (s) => {
       if (id !== selected) return;
       lastStatus = s;
@@ -1610,7 +1611,7 @@ async function endProcess(pid: number, started: number, comm: string) {
     // One key per clicked kill, held across a failure retry (see `submitKey`): a lost
     // response retried replays the settled kill instead of signalling again.
     const killPayload = JSON.stringify({ pid, started });
-    await api(`sessions/${i.id}/kill`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, `kill:${i.id}`, killPayload) }, body: killPayload });
+    await api(`sessions/${encodeURIComponent(i.id)}/kill`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, `kill:${i.id}`, killPayload) }, body: killPayload });
     clearSubmitKey(pullSubmits, `kill:${i.id}`);
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
@@ -1759,14 +1760,14 @@ async function probe(id: string, profile: string) {
     if (profile === "paseo") {
       const [{ mountPaseo }, state] = await Promise.all([
         import("./paseo.ts"),
-        api<{ version: string | null; localPort: number | null; agents: { total: number; running: number } | null }>(`sessions/${id}/paseo`),
+        api<{ version: string | null; localPort: number | null; agents: { total: number; running: number } | null }>(`sessions/${encodeURIComponent(id)}/paseo`),
       ]);
       if (id !== selected || gen !== probeGen || paseo?.pending(id)) return;
       paseo ??= mountPaseo(api, current, () => { ++probeGen; }, setStatus, errMessage);
       paseo.connection(state.localPort);
       cards = [{ kind: "kv", title: "Paseo daemon", rows: [["Version", state.version ?? "Unavailable"], ["Agents", state.agents ? `${state.agents.running} running · ${state.agents.total} total` : "Unavailable"]] }];
     } else {
-      ({ cards } = await api<{ cards: Card[] }>(`sessions/${id}/probe?profile=${encodeURIComponent(profile)}`));
+      ({ cards } = await api<{ cards: Card[] }>(`sessions/${encodeURIComponent(id)}/probe?profile=${encodeURIComponent(profile)}`));
     }
     if (id !== selected || gen !== probeGen) return;
     box.replaceChildren(
@@ -1949,7 +1950,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       setStatus("action-status", `Pulling work from ${shortName(i)}…`);
       try {
         const pullPayload = "{}";
-        const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${i.id}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
+        const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${encodeURIComponent(i.id)}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
         clearSubmitKey(pullSubmits, i.id);
         if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
@@ -1974,7 +1975,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         // Held across retries under this machine+payload scope: a lost response retried
         // replays server-side instead of running `rm` again (see `submitKey` below).
         const relPayload = "{}";
-        await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
+        await api(`sessions/${encodeURIComponent(i.id)}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
         clearSubmitKey(releaseSubmits, i.id);
       } catch (e) {
         releaseSubmitKey(releaseSubmits, i.id, e);
@@ -1986,7 +1987,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         }
         try {
           const relPayload = JSON.stringify({ force: true });
-          await api(`sessions/${i.id}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
+          await api(`sessions/${encodeURIComponent(i.id)}/release`, { method: "POST", headers: { "idempotency-key": submitKey(releaseSubmits, i.id, relPayload) }, body: relPayload });
           clearSubmitKey(releaseSubmits, i.id);
         } catch (e2) {
           releaseSubmitKey(releaseSubmits, i.id, e2);

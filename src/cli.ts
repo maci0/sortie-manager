@@ -125,10 +125,17 @@ export type CliParse =
  * case-folded spelling, or null when nothing is close. `--hlep`,
  * `--verson` and `-v` (for `-V`) each name the flag the operator meant
  * in the usage line instead of leaving a bare "unknown argument".
+ * The fold is the fleet fold's (`src/log-search.ts`, `web/app.ts`), minus
+ * the well-formed/lone-surrogate clean argv never needs: NFC first (an NFD
+ * spelling of a flag folds like the NFC one instead of costing an extra
+ * combining-mark edit), then full case folding via upper+lower twice (long
+ * s and dotless i fold to s/i, so `--VERſION` reads as `--version`, where
+ * bare `toLowerCase` left the long s; dotted capital I still folds to
+ * i+combining dot, never plain i).
  */
 export function suggestedFlag(arg: string): string | null {
   const known = ["--help", "--version", "--backup-history", "--verify-history", "-h", "-V"];
-  const fold = (s: string): string => s.toLowerCase();
+  const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("ς", "σ");
   if (fold(arg) === "-v") return "-V";
   // Edit distance over code points, not UTF-16 units: an astral typo (`--hep\u{1F600}`,
   // `--versoin\u{1F600}`) is within the limit in code points, but each astral character

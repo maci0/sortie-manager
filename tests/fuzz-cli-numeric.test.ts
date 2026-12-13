@@ -51,7 +51,7 @@ function modelDistance(a: string, b: string): number {
 }
 
 function modelSuggested(arg: string): string | null {
-  const fold = (s: string): string => s.toLowerCase();
+  const fold = (s: string): string => s.normalize("NFC").toUpperCase().toLowerCase().toUpperCase().toLowerCase().replaceAll("\u03c2", "\u03c3");
   if (fold(arg) === "-v") return "-V";
   let best: string | null = null;
   let bestD = 99;
@@ -94,7 +94,7 @@ const FLAG_POOL = [
   "--backup-histori", "--backup-history=", "--backup-history=/tmp/x", "--verify-histori", "--verify-history=", "--verify-history=/tmp/x", "--help=foo", "--help=",
   "--version=", "--version=x", "--he", "--h", "--", "-", "", "serve", "--port=9999", "--bogus",
   "--BACKUP-HISTORY", "--backup-historyx", "---help", "--helpp", "-H", "-x", "--help ", " --help",
-  "--versio", "--backup", "-hv", "help", "x".repeat(50), "é--help", "--héllo",
+  "--versio", "--backup", "-hv", "help", "x".repeat(50), "--VER\u017fION", "--HE\u0131P", "--he\u0301lp", "--\u212aELP", "é--help", "--héllo",
 ] as const;
 const DEST_POOL = [
   undefined, "", "/tmp/snapshot.db", "/tmp/a.db", "relative.db", "rel/path", "/tmp/a.db\u0000x",

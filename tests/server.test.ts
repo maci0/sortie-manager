@@ -433,6 +433,32 @@ test("custom profiles round-trip and refuse a script without #!", async () => {
 
 });
 
+test("session/profile path segments percent-decode once before validation; verbs never decode", async () => {
+  // The page percent-encodes the id (encodeURIComponent); url.pathname stays encoded, so
+  // without the server-side decode an id outside [A-Za-z0-9._-] (caf%C3%A9) compared encoded
+  // against the decoded fleet id and every action 400ed. Decode-once + gate: %2F becomes "/"
+  // inside the segment and still fails SESSION_ID, %252F decodes once to a literal %2F and
+  // fails too, and a malformed escape keeps the raw segment and fails the same gate.
+  for (const raw of ["a%2Fb", "%252F", "%zz", "caf%C3%A9", "a%20b"]) {
+    const res = await fetch(`${base}/api/sessions/${raw}/release`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" });
+    expect(res.status, raw).toBe(400);
+    await res.text();
+  }
+  // An encoded valid id decodes to the same id and reaches the handler (502 from the fake
+  // sortie's failing rm, never the 400 gate).
+  const ok = await fetch(`${base}/api/sessions/20261211%2D122115/release`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" });
+  expect(ok.status).toBe(502);
+  await ok.text();
+  // Route verbs stay raw: an encoded verb spelling never matches its handler.
+  const verb = await fetch(`${base}/api/sessions/20261211-122115/%72elease`, { method: "POST", headers: { ...authed, origin: base }, body: "{}" });
+  expect(verb.status).toBe(404);
+  await verb.text();
+  // The profile segment decodes the same way: ..%2Fx decodes to ../x and still 400s.
+  const prof = await fetch(`${base}/api/profiles/..%2Fx`, { method: "PUT", headers: { ...authed, origin: base }, body: '{"script":"#!"}' });
+  expect(prof.status).toBe(400);
+  await prof.text();
+});
+
 test("a terminal websocket needs a known kind and a valid id", async () => {
   const h = { ...authed, origin: base, upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
   expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(400);
