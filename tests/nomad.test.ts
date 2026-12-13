@@ -331,6 +331,13 @@ test("Nomad reads mint a fresh timeout signal per fetch instead of sharing one d
   }
 });
 
+// Flush microtasks until `cond` holds (bounded), instead of a fixed sleep:
+// a 20-50ms sleep only proves the microtask queue drained on the machine
+// that wrote it, and flakes when CI starves the loop past the deadline.
+const until = async (cond: () => boolean): Promise<void> => {
+  for (let i = 0; i < 200 && !cond(); i++) await Bun.sleep(1);
+};
+
 test("a stalled Nomad read times out off the injected timers, so one seed replays it", async () => {
   // Simulated queue: advancing it fires the per-read deadline without real
   // time passing. A bare real-clock timeout signal could never fire off a
@@ -344,8 +351,9 @@ test("a stalled Nomad read times out off the injected timers, so one seed replay
   try {
     let settled = false;
     const pending = nomad(cfg, job, "status", new Set(), undefined, fake).then((r) => { settled = true; return r; }, (e) => { settled = true; throw e; });
+    await until(() => fake.timers.length > 0);
     advance(7999);
-    await Bun.sleep(20);
+    await until(() => settled);
     expect(settled).toBe(false);
     advance(1);
     await expect(pending).rejects.toThrow("The operation was aborted");
@@ -377,10 +385,11 @@ test("a Nomad body that stalls after headers times out on the idle deadline inst
   try {
     let settled = false;
     const pending = nomad(cfg, job, "status", new Set(), undefined, fake).then((r) => { settled = true; return r; }, (e) => { settled = true; throw e; });
-    // Give the fetch time to resolve headers and park on the first read.
-    await Bun.sleep(50);
+    // Wait until the fetch resolved headers and parked on the first read:
+    // the idle deadline is armed only after headers land.
+    await until(() => fake.timers.some((t) => !t.cleared));
     advance(7999);
-    await Bun.sleep(20);
+    await until(() => settled);
     expect(settled).toBe(false);
     advance(1);
     await expect(pending).rejects.toThrow();

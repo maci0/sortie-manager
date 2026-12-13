@@ -170,8 +170,15 @@ test("api() timeout covers the body read, not only the headers", () => {
   const fn = app.slice(app.indexOf("async function api"), app.indexOf("function storeGet"));
   // Clearing the timer at headers would let a body stalled mid-transfer hang the
   // poll forever; the arm must survive `await res.json()` and clear after it.
+  // Ordering alone passed with the arm dead (a setTimeout whose callback was
+  // emptied) or with the success-path clear deleted (only the error-path clears
+  // remained, after the read): pin the live arm and exactly one clear per exit.
+  expect(fn).toContain("const timer = setTimeout(() => timeout.abort(), API_TIMEOUT_MS);");
   expect(fn.indexOf("await res.json()")).toBeGreaterThan(fn.indexOf("await fetch"));
   expect(fn.lastIndexOf("clearTimeout(timer)")).toBeGreaterThan(fn.indexOf("await res.json()"));
+  expect(fn.split("clearTimeout(timer)").length - 1).toBe(3);
+  expect(fn).toContain("const timedOut = timeout.signal.aborted && init?.signal?.aborted !== true;");
+  expect(fn).toContain("AbortSignal.any([init.signal, timeout.signal])");
 });
 
 test("manager-log and timeline failures carry the server reason and the next step", () => {

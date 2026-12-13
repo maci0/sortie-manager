@@ -19,7 +19,11 @@ test("warpX is monotonic from old to new", () => {
 test("warpX spreads recent samples and packs old ones", () => {
   const recent = warpX(HISTORY - 1, HISTORY) - warpX(HISTORY - 2, HISTORY);
   const old = warpX(1, HISTORY) - warpX(0, HISTORY);
+  // A bare `recent > old` passes for a near-linear warp (e.g. log1p(1.01*age)):
+  // pin the exact spacing the log warp produces at both ends.
   expect(recent).toBeGreaterThan(old);
+  expect(recent).toBeCloseTo(0.020288095518158134, 12);
+  expect(old).toBe(0.002964806352464766);
 });
 
 test("warpX handles a single or empty history", () => {

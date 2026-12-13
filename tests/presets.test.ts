@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { deletePreset, decodePresetBytes, mergePresets, parsePresets, parseTrash, presetName, trashCorrupt, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
+import { deletePreset, decodePresetBytes, mergePresets, parsePresets, parseTrash, presetName, setupLaunchBudget, trashCorrupt, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
+import { MAX_TTL_SECONDS } from "../launchlimits.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
 
@@ -218,6 +219,43 @@ test("a corrupt preset trash is named corrupt, never read as an empty trash to o
   expect(trashCorrupt("{not json")).toBe(true);
   expect(trashCorrupt(JSON.stringify([{ name: "x" }]))).toBe(true);
   expect(trashCorrupt(JSON.stringify([savePreset([], "a", form)[0]]))).toBe(false);
+});
+
+test("setupLaunchBudget caps the count at 20 or the server limit and stamps the TTL cap", () => {
+  const mk = (withTtl: boolean) => {
+    const count = { max: "", closest: () => ({ insertAdjacentHTML: () => { ttlEl.present = true; } }) };
+    const hint = { textContent: "" };
+    const ttlEl: { present: boolean; max: string; placeholder: string; listeners: Record<string, () => void>; addEventListener(n: string, f: () => void): void } = { present: withTtl, max: "", placeholder: "", listeners: {}, addEventListener(n, f) { this.listeners[n] = f; } };
+    const form = {
+      querySelector: (s: string) => (s === "#launch-count" ? count : s === "#launch-count-hint" ? hint : ttlEl.present ? ttlEl : null),
+      elements: { namedItem: (n: string) => (n === "ttlSeconds" && ttlEl.present ? ttlEl : null) },
+    } as unknown as HTMLFormElement;
+    return { form, count, hint, ttlEl };
+  };
+  let syncs = 0;
+  const sync = () => { syncs++; };
+  let f = mk(false);
+  setupLaunchBudget(f.form, {}, sync);
+  expect(f.count.max).toBe("20");
+  expect(f.hint.textContent).toBe("Machines: 1 to 20 per submission.");
+  expect(f.ttlEl.present).toBe(false);
+  f = mk(false);
+  setupLaunchBudget(f.form, { launchLimits: { maxMachines: 7 } }, sync);
+  expect(f.count.max).toBe("7");
+  expect(f.hint.textContent).toBe("Machines: 1 to 7 per submission.");
+  f = mk(false);
+  setupLaunchBudget(f.form, { workloadTTL: true }, sync);
+  expect(f.ttlEl.present).toBe(true);
+  expect(f.ttlEl.max).toBe(String(MAX_TTL_SECONDS));
+  expect(f.ttlEl.placeholder).toBe("");
+  expect(syncs).toBe(0);
+  f.ttlEl.listeners.input?.();
+  expect(syncs).toBe(1);
+  f = mk(true);
+  setupLaunchBudget(f.form, { workloadTTL: true, launchLimits: { maxTtlSeconds: 3600 } }, sync);
+  expect(f.ttlEl.present).toBe(true);
+  expect(f.ttlEl.max).toBe("3600");
+  expect(f.ttlEl.placeholder).toBe("3600");
 });
 
 test("preset import bytes decode as fatal UTF-8, never lossy File.text()", () => {
