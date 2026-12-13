@@ -44,9 +44,11 @@ moving to a current release. There is no backport promise.
 - "Rejects other Host and Origin headers" — `Host` on every route
   including `/login` and `/metrics`; `Origin` required where a request acts
   (non-GET/HEAD `/api`, all `/ws`) and refused where present anywhere else
-  (a cross-site fetch stamp, `Sec-Fetch-Site: cross-site`/`same-site`, is
-  refused likewise), so a read a foreign page initiated cannot fan out SSH
-  or be read back. A non-browser client sending neither passes a read.
+  (a cross-site fetch stamp, `Sec-Fetch-Site: cross-site`/`same-site` compared
+  trimmed and case-insensitively (`crossSiteFetch` — `Cross-Site`/`SAME-SITE`
+  refuse like the lowercase spellings), is refused likewise), so a read
+  foreign page initiated cannot fan out SSH or be read back. A
+  non-browser client sending neither passes a read.
   See the threat model, T1 and boundary 1.
 - "Token changes each start" — 32 random bytes per process start,
   compared in constant time (hashed both sides, so length does not
@@ -104,7 +106,12 @@ moving to a current release. There is no backport promise.
   (exceptions: sign-in itself — refused `POST /login` attempts are
   throttled to 10 per 60 s window, claimed before the body is read so
   concurrent guesses cannot slip past, `LOGIN_MAX_FAILURES`/
-  `LOGIN_WINDOW_MS` in `src/server.ts` — and the optional operator-set
+  `LOGIN_WINDOW_MS` in `src/server.ts` — and the OTLP ingest bearer likewise
+  (10 bad-bearer failures per 60 s sliding window, `OTLP_MAX_FAILURES`/
+  `OTLP_WINDOW_MS`, claimed before the compare, success clears; while
+  throttled even the right bearer gets the same 401 as a bad one, and a
+  local process can spend the window to pause ingest for up to a minute —
+  availability only, never a bypass) — and the optional operator-set
   launch budgets, which when configured cap saved local sessions
   (`SORTIE_MANAGER_MAX_MACHINES`) and workload TTL
   (`SORTIE_MANAGER_MAX_TTL_SECONDS`) but not cumulative spend, see
@@ -167,8 +174,10 @@ moving to a current release. There is no backport promise.
   (`ghp_`/`sk-`/`AKIA`-shaped tokens, `SECRET_BARE` in `src/redact.ts`;
   quoted values, URL passwords and `curl -u` passwords included) are
   redacted from displayed probe/component lines, probe/component/journal/scrape/
-  kill error tails, the `sortieJSON` error envelope (`fromSortie`), the 400
-  `bad()` envelope (`LaunchError`/`ProfileError`/launch-budget messages),
+  kill error tails, the `sortieJSON` error envelope (`fromSortie`), every
+  400 `bad()` refusal (`redact(message)` — `LaunchError`/`ProfileError`/
+  launch-budget messages, so a caller-supplied path or value naming a
+  credential-shaped substring cannot ride a refusal verbatim),
   structured log string fields and error messages (no `stack` field is
   logged or served), fleet
   metrics label values (credential-named labels such as a `token` value
