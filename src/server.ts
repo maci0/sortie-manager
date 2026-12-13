@@ -1020,7 +1020,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
               if (started.kind === "mismatch") throw new ManagedNomadStart({ ok: false, kind: "internal", message: "managed nomad start already in progress", exitCode: -1 });
               if (!started.value.ok) throw new ManagedNomadStart(started.value);
             }
-            return nomad(defined(cfg.nomad), job, action, new Set<string>(), ts);
+            return nomad(defined(cfg.nomad), job, action, new Set<string>(), ts, timers);
           };
           const done = await nomadActions.guarded(clientKey, actKey, actHash, runAction);
           if (done.kind === "mismatch") return bad(clientKey ? "idempotency-key was already used with a different Nomad action" : "Nomad action already in progress for this job", 409);
@@ -1039,7 +1039,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             for (const item of items) if (item.profile === "nomad" && SESSION_ID.test(item.id)) sessions.add(item.id);
           }
         }
-        const result = await nomad(cfg.nomad, job, target ?? action, sessions, ts);
+        const result = await nomad(cfg.nomad, job, target ?? action, sessions, ts, timers);
         return result === null ? bad("Nomad allocation or task is unavailable", 404) : json(result, 200, m === "GET" ? req : undefined);
       } catch (e) {
         if (e instanceof ManagedNomadStart) {

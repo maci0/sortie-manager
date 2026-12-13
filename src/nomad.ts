@@ -5,7 +5,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, stat
 import { isAbsolute, join } from "node:path";
 import { createSecureContext } from "node:tls";
 import { bounded } from "./concurrency.ts";
-import { releaseReader } from "./spawn.ts";
+import { REAL_TIMERS, releaseReader, type CollectTimers } from "./spawn.ts";
 import { redact } from "./redact.ts";
 import { SESSION_ID } from "./session.ts";
 import { hasLoneSurrogate, truncateUtf8 } from "./text.ts";
@@ -184,8 +184,8 @@ export function nomadLog(query: URLSearchParams): Log | null {
     ? { allocation, task, stream } : null;
 }
 
-/** `ts` stamps failure log lines with the server's injected wall clock (ALS-bound per-request clock still wins inside a request via logLine); default is the real clock. */
-export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "status" | Log, sessions: ReadonlySet<string> = new Set<string>(), ts: () => number = () => Date.now()): Promise<Status | { evaluation: string | null } | { text: string; truncated: boolean } | null> {
+/** `ts` stamps failure log lines with the server's injected wall clock (ALS-bound per-request clock still wins inside a request via logLine); default is the real clock. `timers` drives the per-read 8 s deadline: a simulated queue fires it off simulated time, so one seed replays a stalled-endpoint run (a bare `AbortSignal.timeout` would run on the real clock no replay can advance). */
+export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "status" | Log, sessions: ReadonlySet<string> = new Set<string>(), ts: () => number = () => Date.now(), timers: CollectTimers = REAL_TIMERS): Promise<Status | { evaluation: string | null } | { text: string; truncated: boolean } | null> {
   // Per-read deadline, not one signal shared by every fetch in this call: status
   // runs its primary read and then three optionals sequentially (and a log read
   // resolves an allocation first), so a single 8 s signal aborted later reads
@@ -208,11 +208,21 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     });
   }
   async function read(path: string, limit: number, method = "GET", body?: string) {
-    const res = await fetch(`${origin}/v1/${path}`, {
-      ...(cfg.tls ? { tls: cfg.tls } : {}), method, signal: AbortSignal.timeout(8000), redirect: "error", proxy: "", headers: {
-        "Content-Type": "application/json", ...(cfg.token ? { "X-Nomad-Token": cfg.token } : {}),
-      }, ...(body ? { body } : {}),
-    });
+    // Fresh controller + injected-timer deadline per read (see the `nomad` doc):
+    // the timer is cleared in `finally` below once this read settles, so a fast
+    // read leaves no stray abort armed on a simulated queue.
+    const ctl = new AbortController();
+    const deadline = timers.setTimeout(() => ctl.abort(), 8000);
+    let res: Response;
+    try {
+      res = await fetch(`${origin}/v1/${path}`, {
+        ...(cfg.tls ? { tls: cfg.tls } : {}), method, signal: ctl.signal, redirect: "error", proxy: "", headers: {
+          "Content-Type": "application/json", ...(cfg.token ? { "X-Nomad-Token": cfg.token } : {}),
+        }, ...(body ? { body } : {}),
+      });
+    } finally {
+      timers.clearTimeout(deadline);
+    }
     if (!res.ok || !res.body) {
       await res.body?.cancel();
       throw Error(`Nomad ${method} ${path} failed: HTTP ${res.status}`);

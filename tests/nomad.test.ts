@@ -300,11 +300,41 @@ test("Nomad reads mint a fresh timeout signal per fetch instead of sharing one d
   }, { preconnect: fetch.preconnect }));
   try {
     // Status runs a primary list read plus optional node/evaluation/stats reads;
-    // a single shared AbortSignal.timeout(8000) would abort reads started after
-    // 8 s from the first fetch even when each read is fast on its own.
+    // a single shared per-call deadline would abort reads started after 8 s
+    // from the first fetch even when each read is fast on its own.
     await nomad(cfg, job, "status", new Set([session])).catch(() => {});
     expect(signals.length).toBeGreaterThan(1);
     expect(new Set(signals).size).toBe(signals.length);
+  } finally {
+    get.mockRestore();
+  }
+});
+
+test("a stalled Nomad read times out off the injected timers, so one seed replays it", async () => {
+  // Simulated queue: advancing it fires the per-read deadline without real
+  // time passing. A bare real-clock timeout signal could never fire off a
+  // simulated advance (the leak this pins).
+  type Timer = { at: number; fn: () => void; cleared: boolean };
+  let now = 0;
+  const timers: Timer[] = [];
+  const fake = {
+    setTimeout: (fn: () => void, ms: number) => { const t: Timer = { at: now + ms, fn, cleared: false }; timers.push(t); return t as unknown as ReturnType<typeof setTimeout>; },
+    clearTimeout: (t: ReturnType<typeof setTimeout>) => { (t as unknown as Timer).cleared = true; },
+  };
+  const advance = (ms: number) => { now += ms; for (const t of [...timers].sort((a, b) => a.at - b.at)) if (!t.cleared && t.at <= now) { t.cleared = true; t.fn(); } };
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (_input: URL | RequestInfo, init?: RequestInit) => {
+    const signal = defined(init?.signal);
+    return new Promise<Response>((_resolve, reject) => { signal.addEventListener("abort", () => reject(Error("The operation was aborted")), { once: true }); });
+  }, { preconnect: fetch.preconnect }));
+  try {
+    let settled = false;
+    const pending = nomad(cfg, job, "status", new Set(), undefined, fake).then((r) => { settled = true; return r; }, (e) => { settled = true; throw e; });
+    advance(7999);
+    await Bun.sleep(20);
+    expect(settled).toBe(false);
+    advance(1);
+    await expect(pending).rejects.toThrow("The operation was aborted");
+    expect(settled).toBe(true);
   } finally {
     get.mockRestore();
   }

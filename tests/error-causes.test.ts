@@ -177,7 +177,10 @@ test("pane preference storage failures warn instead of vanishing silently", () =
 test("nomad per-read timeout, paseo tunnel probe log, and components bound name their cause", () => {
   const nomadSrc = readFileSync("src/nomad.ts", "utf8");
   expect(nomadSrc).not.toContain("const signal = AbortSignal.timeout(8000)");
-  expect(nomadSrc).toContain("signal: AbortSignal.timeout(8000)");
+  // Per-read deadline on the injected timer seam, never a bare real-clock
+  // AbortSignal.timeout a simulated replay cannot advance.
+  expect(nomadSrc).not.toContain("AbortSignal.timeout(8000)");
+  expect(nomadSrc).toContain("timers.setTimeout(() => ctl.abort(), 8000)");
   const server = readFileSync("src/server.ts", "utf8");
   expect(server).toContain('"paseo tunnel probe unparseable"');
   expect(server).toContain("const COMPONENTS_TIMEOUT_MS = 10 * 60_000");
