@@ -365,6 +365,13 @@ export class MetricHistory {
   backup(dest: string): void {
     if (!isAbsolute(dest) || dest.includes("\0")) throw new Error("history backup destination must be an absolute path");
     const bytes = this.db.serialize();
+    // The live file is WAL, and so is the serialized header (bytes 18/19 = 2).
+    // A readonly open of a WAL file with no `-shm` beside it fails with
+    // SQLITE_CANTOPEN on macOS's system SQLite, so the verify below and
+    // `verifyHistoryFile` could not read a fresh snapshot. Stamp it rollback
+    // journal (1/1); `privateDatabase` switches a restored copy back to WAL.
+    bytes[18] = 1;
+    bytes[19] = 1;
     // Refuse-overwrite is the contract (also the EEXIST case): the open
     // error surfaces verbatim, so a scheduler can tell "already taken"
     // from other failures.
