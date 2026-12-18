@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Fixed] On macOS, `--backup-history` and `--verify-history` can open the snapshot they write, and a leading `--` separator on the server or `scripts/sbom.ts` exits 2 as on Linux.
+
 ## [0.13.0] - 2026-12-13
 
 - [Changed] Redesigned the fleet workspace, topology, telemetry, dialogs and sign-in page. Pane handles sit on the dividers. Active filters show their scope and can be cleared from the sidebar. Bulk selection counts distinguish visible and hidden machines.
