@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { ConfigError, loadConfig } from "../src/config.ts";
@@ -258,8 +258,11 @@ test("loadConfig finds the profiles dir under its other normalization spelling",
     const nfdDir = join(d, "Café2-profiles").normalize("NFD");
     mkdirSync(nfcDir, { mode: 0o700 });
     mkdirSync(nfdDir, { mode: 0o700 });
-    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfcDir.normalize("NFD") }).profilesDir).toBe(nfcDir);
-    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfdDir.normalize("NFC") }).profilesDir).toBe(nfdDir);
+    // A normalization-insensitive filesystem (APFS) opens the given spelling as is, so no twin
+    // can form there and the given spelling stands, as in launch.test.ts.
+    const insensitive = existsSync(nfcDir.normalize("NFD"));
+    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfcDir.normalize("NFD") }).profilesDir).toBe(insensitive ? nfcDir.normalize("NFD") : nfcDir);
+    expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: nfdDir.normalize("NFC") }).profilesDir).toBe(insensitive ? nfdDir.normalize("NFC") : nfdDir);
     // Neither spelling on disk keeps the given spelling for first-save creation.
     const missing = join(d, "Café-missing").normalize("NFD");
     expect(loadConfig({ SORTIE_MANAGER_PROFILES_DIR: missing }).profilesDir).toBe(missing);
