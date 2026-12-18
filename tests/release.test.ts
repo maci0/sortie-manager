@@ -1850,7 +1850,7 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("- name: Save Bun install cache");
   expect(ci).toContain("id: bun-cache-restore");
   expect(ci).toContain("id: install-deps");
-  expect(ci).toContain("actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
+  expect(ci).toContain("actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0");
   expect(ci).toContain("steps.install-deps.outputs.exit-code == '0'");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-hit != 'true'");
   // CI installs frozen-only (the single frozen recipe below): a
@@ -2108,8 +2108,8 @@ test("CI pins every action to a full commit SHA", () => {
   expect(ci).toContain("test \"$(bun --version)\" = \"$(cat .bun-version)\"");
   expect(ci).toContain("- name: Verify pinned Bun version");
   expect(read(".bun-version").trim()).toMatch(/^\d+\.\d+\.\d+$/);
-  expect(ci).toContain("actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
-  expect(ci).toContain("actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3");
+  expect(ci).toContain("actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0");
+  expect(ci).toContain("actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0");
   expect(ci).toContain("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2");
 });
 
