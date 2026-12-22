@@ -1980,8 +1980,8 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(ci).toContain("gate-step: verify bun");
   expect(ci).toContain("_rc=1; }; echo \"gate-step: verify bun");
   expect(ci).toMatch(/- name: SBOM \(CycloneDX inventory from the frozen lockfile\)\n\s+if: \$\{\{ !cancelled\(\) \}\}/);
-  expect(ci).toMatch(/- name: Upload SBOM artifact\n\s+uses: actions\/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\.6\.2\n\s+if: \$\{\{ !cancelled\(\) \}\}/);
-  expect(ci).toContain("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2");
+  expect(ci).toMatch(/- name: Upload SBOM artifact\n\s+uses: actions\/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\.0\.2\n\s+if: \$\{\{ !cancelled\(\) \}\}/);
+  expect(ci).toContain("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2");
   expect(ci).toContain("if: $" + "{{ !cancelled() }}");
   expect(ci).toContain("sbom-$" + "{{ matrix.os }}");
   expect(ci).toContain("if-no-files-found: error");
@@ -2110,7 +2110,7 @@ test("CI pins every action to a full commit SHA", () => {
   expect(read(".bun-version").trim()).toMatch(/^\d+\.\d+\.\d+$/);
   expect(ci).toContain("actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0");
   expect(ci).toContain("actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0");
-  expect(ci).toContain("actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2");
+  expect(ci).toContain("actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2");
 });
 
 // The dotenv ignore must cover every Bun env-file variant while exempting the
