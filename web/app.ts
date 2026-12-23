@@ -160,12 +160,6 @@ function storeSet(k: string, v: string): boolean {
 }
 
 /**
- * One field sample of how this page actually loaded on this device: Navigation Timing, sent
- * once to the server log on first paint. No endpoint, no cookie, no fleet data; a failed send
- * is silent. Future passes judge rewrites against these numbers instead of a fast LAN.
- */
-
-/**
  * Stored presets, or a loud refusal when storage holds unreadable data. A corrupt
  * or wrong-shaped stored value used to parse as "no presets" everywhere, so Save
  * overwrote a damaged-but-recoverable list as if it were empty and Export
@@ -210,6 +204,11 @@ function refuseCorruptTrash(): boolean {
   return true;
 }
 
+/**
+ * One field sample of how this page actually loaded on this device: Navigation Timing, sent
+ * once after the load event to `/api/perf`, which logs it. No fleet data; a failed send warns
+ * in the console only.
+ */
 function reportLoadTiming(): void {
   const run = () => {
     try {
