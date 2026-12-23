@@ -828,6 +828,18 @@ def races(page: Page, base: str) -> None:
     expect(keep).not_to_be_checked()
     page.keyboard.press("Escape")
 
+    # A preset names the choice this sortie no longer offers, where the backend uses it.
+    form = dict.fromkeys(("host", "provider", "envFile", "image", "message", "args"), "") | dict(dir="/tmp/worker", profile="shell", keep=False)
+    page.evaluate("p => localStorage.setItem('sortie-manager.presets', JSON.stringify(p))", [
+        dict(name="cloud", form=form | dict(backend="grok", rendezvous="carrier")),
+        dict(name="host", form=form | dict(backend="ssh", rendezvous="carrier"))])
+    page.locator("#open-launch").click()
+    page.locator("#launch-preset").select_option("host")
+    expect(page.locator("#launch-status")).to_have_text("")
+    page.locator("#launch-preset").select_option("cloud")
+    expect(page.locator("#launch-status")).to_have_text("Preset cloud: rendezvous carrier no longer offered")
+    page.keyboard.press("Escape")
+
     # A refused launch retries under a new key; a launched machine picked early stays picked.
     for tries, code in enumerate((1, 130, 0), 1):
         page.locator("#open-launch").click()

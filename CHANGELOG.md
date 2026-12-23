@@ -223,6 +223,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A launch submitted again after its waiting copies were cancelled, by hand or by the ten-minute wait limit, starts machines again. While copies of the first submission were still being provisioned, the page said the new one was submitted, but it was joined to the first and nothing started.
 - [Fixed] The page no longer says "Submitted 1 machine" when nothing was added. A launch with **Attach when it starts** off, submitted again while the first still provisions, joins that one. The page now says so, and `POST /api/provisioning` answers `joined`.
 - [Fixed] A page left open while sortie-manager is updated says to reload it. Launch, Resources, Queue, Preflight, History and every other part not loaded before showed the browser's import error and said to check the connection or press the button again, which could not work: the new version no longer has the files the old page asks for.
+- [Fixed] Picking a launch preset with a rendezvous that the installed sortie does not offer says so, as for a backend or a profile. The list stayed blank and the machine was launched with the default.
 
 ## [0.15.0] - 2026-12-23
 

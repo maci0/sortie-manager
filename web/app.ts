@@ -2529,8 +2529,11 @@ function applyPreset(name: string) {
   if (ttl) ttl.value = p.form.ttlSeconds === undefined ? "" : String(p.form.ttlSeconds);
   syncLaunchCount();
   syncLaunchFields();
-  // a select keeps no value it has no option for: a removed backend or custom profile
-  const gone = (["backend", "profile"] as const).filter((k) => $<HTMLSelectElement>(`launch-${k}`).value.normalize("NFC") !== p.form[k].normalize("NFC"));
+  // a select keeps no value it has no option for: a removed backend or custom profile, a rendezvous of a newer sortie
+  const gone = (["backend", "profile", "rendezvous"] as const).filter((k) => {
+    const list = $<HTMLSelectElement>(`launch-${k}`);
+    return p.form[k] && !list.closest("label")?.hidden && list.value.normalize("NFC") !== p.form[k].normalize("NFC");
+  });
   setStatus("launch-status", gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
 }
 
