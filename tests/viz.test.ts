@@ -1016,3 +1016,30 @@ test("the plain map draws a packed fleet's connectors and outlines under its sta
     topo.dispose();
   });
 });
+
+test("the plain map keeps the selected outline whole beside a machine picked out by keyboard", async () => {
+  const drawn: string[] = [];
+  let shape = "";
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (t, k) => k === "rect" ? () => { shape = "plate"; } : k === "bezierCurveTo" ? () => { shape = "wire"; }
+      : k === "stroke" ? () => { drawn.push(`${shape} ${t["strokeStyle"]}`); }
+      : k === "measureText" ? () => ({ width: 0 }) : t[String(k)] ?? (() => {}),
+  });
+  await withDom(ctx, (host) => {
+    const topo = new PotatoTopology(host);
+    // Packed neighbours' outlines overlap, in one row and from one hub's last row to the next hub's
+    // first. The keyboard outline is filled, so drawn second it would cut into the selected one.
+    const g = packed("m50");
+    const hubs = { ...g, machines: g.machines.map((m, i) => ({ ...m, backend: i > 50 ? "ssh" : "grok" })) };
+    for (const graph of [g, hubs]) {
+      topo.render(graph);
+      drawn.length = 0;
+      topo.onFocus("m51");
+      const focus = drawn.indexOf(`plate ${COLORS.amber}`);
+      expect(focus).toBeGreaterThanOrEqual(0);
+      expect(drawn.indexOf(`plate ${COLORS.route}`)).toBeGreaterThan(focus);
+      topo.onFocus(null);
+    }
+    topo.dispose();
+  });
+});

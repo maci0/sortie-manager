@@ -92,13 +92,12 @@ export class PotatoTopology implements TopologyView {
     // (`.topo-label`, 0.8125rem = 13px), hubs --step--2 (`.topo-label.hub`, 0.75rem = 12px).
     const dense = L.cell !== null;
     const dot = dotRadius(L);
+    // Connectors, then outlines, then squares, the GPU scene's depth order: a route crossing a
+    // packed row must not strike through the state colors of the machines in front of it.
     for (const [name, b] of L.backends) {
       const ms = L.groups.get(name) ?? [];
-      ctx.font = "13px 'B612', system-ui, sans-serif";
       // In packed grids only the first dot in each row needs a connector.
       const firstX = ms.length ? L.machines.get(defined(ms[0]).id)?.x : undefined;
-      // Connectors, then outlines, then squares, the GPU scene's depth order: a route crossing a
-      // packed row must not strike through the state colors of the machines in front of it.
       for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
@@ -112,26 +111,30 @@ export class PotatoTopology implements TopologyView {
           curve(b, mp);
         }
       }
-      for (const m of ms) {
-        const mp = L.machines.get(m.id) ?? b;
-        ctx.fillStyle = COLORS.night;
-        if (m.id === this.focused) {
-          ctx.strokeStyle = COLORS.amber;
-          ctx.lineWidth = 2;
-          ctx.setLineDash([4, 3]);
-          plate(ctx, mp.x, mp.y, dot * 2.2 + 4);
-          ctx.fill();
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        if (m.id === g.selected) {
-          ctx.strokeStyle = COLORS.route;
-          ctx.lineWidth = 1.5;
-          plate(ctx, mp.x, mp.y, dot * 2.2);
-          ctx.fill();
-          ctx.stroke();
-        }
-      }
+    }
+    // Packed neighbours' outlines overlap, across hubs too: the selected one goes on top.
+    ctx.fillStyle = COLORS.night;
+    const focus = this.focused === null ? undefined : L.machines.get(this.focused);
+    if (focus) {
+      ctx.strokeStyle = COLORS.amber;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      plate(ctx, focus.x, focus.y, dot * 2.2 + 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    const selected = g.selected === null ? undefined : L.machines.get(g.selected);
+    if (selected) {
+      ctx.strokeStyle = COLORS.route;
+      ctx.lineWidth = 1.5;
+      plate(ctx, selected.x, selected.y, dot * 2.2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    for (const [name, b] of L.backends) {
+      const ms = L.groups.get(name) ?? [];
+      ctx.font = "13px 'B612', system-ui, sans-serif";
       for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;

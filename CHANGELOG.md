@@ -97,6 +97,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine picked out on the map with the arrow keys keeps its outline when Full graphics replace the interim Plain map (`web/app.ts`).
 - [Fixed] Two more line shapes on a machine's metrics page no longer freeze the server while they are parsed: a label followed by a long run of spaces with no closing brace or no value, and help text with a carriage return after a long run of spaces. A help line holding a carriage return is kept, with a space in its place, instead of dropped.
 - [Fixed] Ctrl-C and other keys reach a terminal at once while it prints faster than the page can draw. The server stopped reading the terminal's input until the page had caught up, which held Ctrl-C back for up to two seconds in Chromium.
+- [Fixed] In Plain graphics on a packed map, the selected machine keeps its whole outline when the machine next to it is picked out with the arrow keys. The dark square behind the keyboard outline covered part of it (`web/viz/potato.ts`).
 
 ## [0.15.0] - 2026-12-23
 
