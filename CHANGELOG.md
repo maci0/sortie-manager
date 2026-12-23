@@ -142,6 +142,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Starting or stopping a Paseo forward from the keyboard moves focus to the button that undoes it. Focus used to fall back to the page, because the pressed button stays disabled.
 - [Fixed] A long status message no longer covers the machine list or widens the page. With the terminal dock open, "Launch outcome unknown…" was drawn over the first machine. A file path in an error made the whole page scroll sideways on a phone, and the sidebar at any width (`web/style.css`).
 - [Fixed] In forced colors, keyboard focus is visible on the state filter in use, on the selected machine's tile and on the chosen **Graphics** option. The mark for "in use" hid the focus ring (`web/style.css`, `web/branches.css`).
+- [Internal] `web/style.css` no longer carries rules for `code` elements and for a focused state lamp, which the page never has, nor a comment about a forced-colors rule that is gone.
 
 ## [0.15.0] - 2026-12-23
 

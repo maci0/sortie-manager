@@ -487,7 +487,7 @@ test("a11y round 12: remote lang, no hover-only help, blink pause, canvas hidden
   expect(app).not.toContain("update.title =");
   expect(app).not.toContain("release.title =");
   // Caution blink pauses on hover/focus (WCAG 2.2.2); potato canvases hidden from AT at creation (WCAG 1.1.1).
-  expect(css).toContain(".lamp.caution:hover, .lamp.caution:focus-visible { animation-play-state: paused; }");
+  expect(css).toContain(".lamp.caution:hover { animation-play-state: paused; }");
   expect(potato).toContain('c.setAttribute("aria-hidden", "true")');
 });
 
