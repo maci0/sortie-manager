@@ -83,7 +83,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
  * since the HTTP layer only logs the response, never why sortie failed.
  */
 
-/** Bounded metric kind for one `sortie -o json` call: the command is the first non-flag argv element (`launchArgv` puts `--backend=…`/`--provider=…` before `run`/`up`), so the metric stays named instead of folding every flagged launch to `other`. */
+/** Bounded metric kind for one `sortie -o json` call: the command is the first non-flag argv element, so the metric stays named instead of folding every flagged launch to `other`. */
 function metricKind(args: string[]): string {
   const cmd = args.find((a) => !a.startsWith("-"));
   return cmd ?? "";
@@ -171,10 +171,10 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
   }
 }
 
-/** `launch` is the installed sortie's launch command: `run PROFILE` (0.17 on) or `up --profile` (0.15, 0.16). */
+/** Launch schema read from `sortie schema`. */
 export type Schema = {
   version: string;
-  launch: "run" | "up";
+  launch: "run";
   workloadTTL?: boolean;
   sessionName?: boolean;
   labels?: boolean;
@@ -287,8 +287,8 @@ function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
 
 /**
  * Reads the launch command and the profile and backend lists from `sortie schema`, so a new sortie
- * profile shows up here unchanged. On the `run` form the profile is a positional with no enum, so
- * profiles come from `doctor --profile`; on the `up` form both lists come from that command.
+ * profile shows up here unchanged. On `run` the profile is a positional with no enum, so profiles
+ * come from `doctor --profile`.
  */
 export function parseSchema(doc: unknown): Schema {
   // Narrow once at the boundary: a non-object document or a non-array `commands` is a malformed
@@ -296,25 +296,21 @@ export function parseSchema(doc: unknown): Schema {
   if (typeof doc !== "object" || doc === null) throw new Error("sortie schema: no version");
   const d = doc as SchemaDoc;
   if (typeof d.version !== "string" || d.version.trim() === "") throw new Error("sortie schema: no version");
-  const has = (name: string) => Array.isArray(d.commands) && d.commands.some((c) => c !== null && typeof c === "object" && c.name === name);
-  const run = Array.isArray(d.commands) ? d.commands.find((c) => c?.name === "run") : undefined;
-  const runArgs = Array.isArray(run?.args) ? run.args : [];
+  const run = Array.isArray(d.commands) ? d.commands.find((c) => c !== null && typeof c === "object" && c.name === "run") : undefined;
+  if (!run) throw new Error("sortie schema: no run command");
+  const runArgs = Array.isArray(run.args) ? run.args : [];
   const workloadTTL = runArgs.some((a) => a?.name === "--ttl");
   const sessionName = runArgs.some((a) => a?.name === "--name");
   const labels = runArgs.some((a) => a?.name === "--label");
   const rendezvous = runArgs.some((a) => a?.name === "--rendezvous") ? enumOf(d, "run", "--rendezvous") : undefined;
-  if (has("run")) {
-    return {
-      version: d.version,
-      launch: "run",
-      ...(workloadTTL ? { workloadTTL } : {}),
-      ...(sessionName ? { sessionName } : {}),
-      ...(labels ? { labels } : {}),
-      ...(rendezvous ? { rendezvous } : {}),
-      profiles: enumOf(d, "doctor", "--profile"),
-      backends: enumOf(d, "run", "--backend"),
-    };
-  }
-  if (has("up")) return { version: d.version, launch: "up", profiles: enumOf(d, "up", "--profile"), backends: enumOf(d, "up", "--backend") };
-  throw new Error("sortie schema: no run or up command");
+  return {
+    version: d.version,
+    launch: "run",
+    ...(workloadTTL ? { workloadTTL } : {}),
+    ...(sessionName ? { sessionName } : {}),
+    ...(labels ? { labels } : {}),
+    ...(rendezvous ? { rendezvous } : {}),
+    profiles: enumOf(d, "doctor", "--profile"),
+    backends: enumOf(d, "run", "--backend"),
+  };
 }

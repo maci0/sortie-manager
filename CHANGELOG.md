@@ -4,6 +4,12 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Breaking] Dropped pre-0.17 `sortie up` and `--profile-file` support; `sortie-manager` now targets current `sortie` (`0.31.0+`, `sortie run` schema only). Aligns launch validation with `sortie` `0.31.0+`: `--rendezvous=boot` is restricted to the `grok` backend beside `tailnet`, built-in profiles that take no arguments (`shell`, `docker`, `geekbench`, `code-server`, `devcontainer`, `jupyter`, `ollama`, `paseo`, `playwright`, `postgres`, `redis`, `vllm`) reject extra arguments in the form and server validator, and the demo fleet advertises `0.31.0` `run`.
+- [Fixed] The browser tab shows the sortie mark on the cockpit and sign-in pages; the page's content security policy refused it. The policy now admits inline `data:` images and no longer lists `ws://[::1]:<port>`, which browsers ignored with a console error on every load.
+- [Fixed] The page uses its early requests for the server settings and the machine list instead of fetching both twice.
+- [Changed] Status, error and help messages use plain punctuation instead of dashes, and say each thing once: a failed gauntlet read, a truncated artifact preview and a preset that cannot be saved no longer repeat themselves. A Nomad constraint without a count reads `n/a`.
+- [Fixed] `make test-browser` runs again: it accepts the pinned uv when `uv --version` also prints its build target, no longer passes two uv flags that exclude each other, and its artifact and history fixture steps match the current `sortie ssh <id> -- <script>` and `sortie history -- <id>` forms.
+
 ## [0.14.0] - 2026-12-23
 
 - [Changed] Upgraded toolchain to Bun 1.5.0, switched typechecking, linting and formatting to Bun's built-in tools (`bun check --no-script`, `bun lint --no-script --max-warnings=0`, `bun fmt --no-script` configured in `bunfig.toml`, removing `typescript` and `@biomejs/biome` dev dependencies), and ported server/script primitives to Bun 1.5 APIs (`Bun.CryptoHasher`, zero-copy `Uint8Array` `Bun.gzipSync`/`Bun.zstdCompressSync`, `Bun.stripANSI`, `Bun.concatArrayBuffers`, `Bun.randomUUIDv7`, `Bun.file().bytes()`, `Bun.JSONC.parse`, and `Uint8Array.fromBase64`/`.toBase64`/`.toHex`).

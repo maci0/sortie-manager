@@ -2,127 +2,117 @@ import { expect, test } from "bun:test";
 import { launchArgv } from "../src/launch.ts";
 import { parseSchema, type Schema } from "../src/sortie.ts";
 
-const schema: Schema = { version: "0.15.1", launch: "up", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] };
-const runSchema: Schema = { ...schema, version: "0.17.0", launch: "run" };
+const schema: Schema = { version: "0.31.0", launch: "run", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] };
 const dir = import.meta.dir;
 
 test("a full spec becomes one argv element per value", () => {
   const { argv, cwd } = launchArgv(
-    { dir, backend: "ssh", host: "me@box:22", profile: "k0s", envFile: import.meta.path, keep: true, message: "x; rm -rf /", args: ["--labels", "a=b c"] },
+    { dir, backend: "grok", profile: "k0s", envFile: import.meta.path, keep: true, message: "x; rm -rf /", args: ["--labels", "a=b c"] },
     schema,
   );
   expect(cwd).toBe(dir);
-  expect(argv).toEqual(["up", "--backend=ssh", "--host=me@box:22", "--profile=k0s", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "--", "--labels", "a=b c"]);
+  expect(argv).toEqual(["run", "--backend=grok", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--labels", "a=b c"]);
 });
 
 test("unknown enum values, relative paths and cross-backend fields are refused", () => {
-  for (const s of [schema, runSchema]) {
-    expect(() => launchArgv({ dir, profile: "nope" }, s)).toThrow("profile must be one of");
-    expect(() => launchArgv({ dir, backend: "aws" }, s)).toThrow("backend must be one of");
-    expect(() => launchArgv({ dir: "relative" }, s)).toThrow("absolute");
-    expect(() => launchArgv({ dir: "/nonexistent-sortie-manager" }, s)).toThrow("does not exist");
-    expect(() => launchArgv({ dir, backend: "grok", host: "box" }, s)).toThrow("ssh backend only");
-    expect(() => launchArgv({ dir, backend: "ssh" }, s)).toThrow("needs a host");
-    expect(() => launchArgv({ dir, backend: "provider", provider: "Bad Name" }, s)).toThrow("lowercase");
-    expect(() => launchArgv({ dir, profile: "shell", profileFile: import.meta.path }, s)).toThrow("not both");
-    expect(() => launchArgv({ dir, profileFile: "relative.sh" }, s)).toThrow("absolute");
-    expect(() => launchArgv({ dir, message: "a\u001bb" }, s)).toThrow("control or invisible characters");
-    expect(() => launchArgv({ dir, message: "a\u0085b" }, s)).toThrow("control or invisible characters"); // C1 NEL
-    expect(() => launchArgv({ dir, message: "bad\ud800" }, s)).toThrow("control or invisible characters"); // lone surrogate from JSON "\ud800"
-    expect(() => launchArgv({ dir, message: "a\u200bb" }, s)).toThrow("control or invisible characters"); // zero-width space
-    expect(() => launchArgv({ dir, backend: "ssh", host: "a\u200bb", profile: "shell" }, s)).toThrow("control or invisible characters");
-    expect(() => launchArgv({ dir, message: "a\u202eb" }, s)).toThrow("control or invisible characters"); // bidi override
-    expect(() => launchArgv({ dir, message: "a\u2066hidden\u2069b" }, s)).toThrow("control or invisible characters"); // bidi isolates U+2066/U+2069
-    expect(() => launchArgv({ dir, args: ["a\ufeffb"] }, s)).toThrow("control or invisible characters"); // BOM/ZWNBSP inside a value
-    expect(() => launchArgv({ dir, message: "a\uFE0Fb" }, s)).toThrow("control or invisible characters"); // variation selector VS16
-    expect(() => launchArgv({ dir, message: "a\u{E0041}b" }, s)).toThrow("control or invisible characters"); // tag character
-    expect(() => launchArgv({ dir, backend: "ssh", host: "a\u00ADb", profile: "shell" }, s)).toThrow("control or invisible characters"); // soft hyphen
-    // ZWJ/ZWNJ stay allowed: scripts that need them inside a word are not controls.
-    expect(launchArgv({ dir, profile: "shell", message: "a\u200db" }, s).argv.join(" ")).toContain("a\u200db");
-    // At a host's edge ZWJ/ZWNJ join nothing and render as nothing, so the shown host would
-    // differ from the host sortie receives; interior ones stay.
-    expect(() => launchArgv({ dir, backend: "ssh", host: "\u200dbox.example", profile: "shell" }, s)).toThrow("zero-width joiner");
-    expect(() => launchArgv({ dir, backend: "ssh", host: "box.example\u200c", profile: "shell" }, s)).toThrow("zero-width joiner");
-    expect(launchArgv({ dir, backend: "ssh", host: "bo\u200dx.example", profile: "shell" }, s).argv.join(" ")).toContain("bo\u200dx.example");
-    expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");
-    expect(() => launchArgv(null, s)).toThrow("JSON object");
-    // A present non-boolean keep is refused, never read as "do not keep": `1`/`"true"` from a
-    // JSON client asks to preserve the VM, and silently dropping it launches an ephemeral
-    // machine whose checkout is destroyed on exit. Null counts as present-and-wrong, like a
-    // null list item below, not as absent.
-    for (const keep of [1, 0, "true", "yes", null, {}, []] as const) {
-      expect(() => launchArgv({ dir, profile: "k0s", keep }, s)).toThrow("keep must be a boolean");
-    }
-    // A null/number/object list item is no argument: folding it to "" would forward an
-    // empty-string argv element the caller never named. An explicit "" stays an argument.
-    for (const bad of [[null], [1], [true], [{}], [[]]] as const) {
-      expect(() => launchArgv({ dir, profile: "k0s", args: bad }, s)).toThrow("args[0] must be text");
-      expect(() => launchArgv({ dir, profile: "k0s", providerOpts: bad }, s)).toThrow("providerOpts[0] must be text");
-    }
-    expect(launchArgv({ dir, profile: "k0s", args: [""] }, runSchema).argv).toEqual(["run", "k0s", ""]);
+  const s = schema;
+  expect(() => launchArgv({ dir, profile: "nope" }, s)).toThrow("profile must be one of");
+  expect(() => launchArgv({ dir, backend: "aws" }, s)).toThrow("backend must be one of");
+  expect(() => launchArgv({ dir: "relative" }, s)).toThrow("absolute");
+  expect(() => launchArgv({ dir: "/nonexistent-sortie-manager" }, s)).toThrow("does not exist");
+  expect(() => launchArgv({ dir, backend: "grok", host: "box" }, s)).toThrow("ssh backend only");
+  expect(() => launchArgv({ dir, backend: "ssh" }, s)).toThrow("needs a host");
+  expect(() => launchArgv({ dir, backend: "provider", provider: "Bad Name" }, s)).toThrow("lowercase");
+  expect(() => launchArgv({ dir, profile: "shell", profileFile: import.meta.path }, s)).toThrow("not both");
+  expect(() => launchArgv({ dir, profileFile: "relative.sh" }, s)).toThrow("absolute");
+  expect(() => launchArgv({ dir, message: "a\u001bb" }, s)).toThrow("control or invisible characters");
+  expect(() => launchArgv({ dir, message: "a\u0085b" }, s)).toThrow("control or invisible characters"); // C1 NEL
+  expect(() => launchArgv({ dir, message: "bad\ud800" }, s)).toThrow("control or invisible characters"); // lone surrogate from JSON "\ud800"
+  expect(() => launchArgv({ dir, message: "a\u200bb" }, s)).toThrow("control or invisible characters"); // zero-width space
+  expect(() => launchArgv({ dir, backend: "ssh", host: "a\u200bb", profile: "shell" }, s)).toThrow("control or invisible characters");
+  expect(() => launchArgv({ dir, message: "a\u202eb" }, s)).toThrow("control or invisible characters"); // bidi override
+  expect(() => launchArgv({ dir, message: "a\u2066hidden\u2069b" }, s)).toThrow("control or invisible characters"); // bidi isolates U+2066/U+2069
+  expect(() => launchArgv({ dir, args: ["a\ufeffb"] }, s)).toThrow("control or invisible characters"); // BOM/ZWNBSP inside a value
+  expect(() => launchArgv({ dir, message: "a\uFE0Fb" }, s)).toThrow("control or invisible characters"); // variation selector VS16
+  expect(() => launchArgv({ dir, message: "a\u{E0041}b" }, s)).toThrow("control or invisible characters"); // tag character
+  expect(() => launchArgv({ dir, backend: "ssh", host: "a\u00ADb", profile: "shell" }, s)).toThrow("control or invisible characters"); // soft hyphen
+  // ZWJ/ZWNJ stay allowed: scripts that need them inside a word are not controls.
+  expect(launchArgv({ dir, profile: "shell", message: "a\u200db" }, s).argv.join(" ")).toContain("a\u200db");
+  // At a host's edge ZWJ/ZWNJ join nothing and render as nothing, so the shown host would
+  // differ from the host sortie receives; interior ones stay.
+  expect(() => launchArgv({ dir, backend: "ssh", host: "\u200dbox.example", profile: "shell" }, s)).toThrow("zero-width joiner");
+  expect(() => launchArgv({ dir, backend: "ssh", host: "box.example\u200c", profile: "shell" }, s)).toThrow("zero-width joiner");
+  expect(launchArgv({ dir, backend: "ssh", host: "bo\u200dx.example", profile: "shell" }, s).argv.join(" ")).toContain("bo\u200dx.example");
+  expect(() => launchArgv({ dir, args: "not a list" }, s)).toThrow("list");
+  expect(() => launchArgv(null, s)).toThrow("JSON object");
+  // A present non-boolean keep is refused, never read as "do not keep": `1`/`"true"` from a
+  // JSON client asks to preserve the VM, and silently dropping it launches an ephemeral
+  // machine whose checkout is destroyed on exit. Null counts as present-and-wrong, like a
+  // null list item below, not as absent.
+  for (const keep of [1, 0, "true", "yes", null, {}, []] as const) {
+    expect(() => launchArgv({ dir, profile: "k0s", keep }, s)).toThrow("keep must be a boolean");
   }
-});
-
-test("a minimal spec is just up", () => {
-  expect(launchArgv({ dir }, schema).argv).toEqual(["up"]);
-  expect(launchArgv({ dir, profileFile: import.meta.path }, schema).argv).toEqual(["up", `--profile-file=${import.meta.path}`]);
+  // A null/number/object list item is no argument: folding it to "" would forward an
+  // empty-string argv element the caller never named. An explicit "" stays an argument.
+  for (const bad of [[null], [1], [true], [{}], [[]]] as const) {
+    expect(() => launchArgv({ dir, profile: "k0s", args: bad }, s)).toThrow("args[0] must be text");
+    expect(() => launchArgv({ dir, profile: "k0s", providerOpts: bad }, s)).toThrow("providerOpts[0] must be text");
+  }
+  expect(launchArgv({ dir, profile: "k0s", args: [""] }, s).argv).toEqual(["run", "k0s", ""]);
 });
 
 test("run puts options first, then the profile, then its arguments verbatim", () => {
   const { argv } = launchArgv(
     { dir, backend: "grok", profile: "k0s", envFile: import.meta.path, keep: true, detach: true, message: "x; rm -rf /", args: ["--", "--labels", "a=b c"] },
-    runSchema,
+    schema,
   );
   // detach is not from the spec: every caller adds it after the command, so launchArgv never emits it.
   expect(argv).toEqual(["run", "--backend=grok", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--", "--labels", "a=b c"]);
-  expect(launchArgv({ dir, backend: "ssh", host: "me@box:22", profile: "k0s" }, runSchema).argv).toEqual(["run", "--backend=ssh", "--host=me@box:22", "k0s"]);
-  expect(() => launchArgv({ dir, backend: "ssh", host: "me@box:22", profile: "k0s", message: "hello" }, runSchema)).toThrow("cloud backends only");
-  expect(() => launchArgv({ dir, backend: "provider", profile: "k0s", message: "hello" }, runSchema)).toThrow("cloud backends only");
-  expect(() => launchArgv({ dir, backend: "grok", profile: "shell", providerOpts: ["size=s"] }, runSchema)).toThrow("provider backend only");
-  expect(launchArgv({ dir, profile: "gauntlet" }, runSchema).argv).toEqual(["run", "gauntlet"]);
+  expect(launchArgv({ dir, backend: "ssh", host: "me@box:22", profile: "k0s" }, schema).argv).toEqual(["run", "--backend=ssh", "--host=me@box:22", "k0s"]);
+  expect(() => launchArgv({ dir, backend: "ssh", host: "me@box:22", profile: "k0s", message: "hello" }, schema)).toThrow("cloud backends only");
+  expect(() => launchArgv({ dir, backend: "provider", profile: "k0s", message: "hello" }, schema)).toThrow("cloud backends only");
+  expect(() => launchArgv({ dir, backend: "grok", profile: "shell", providerOpts: ["size=s"] }, schema)).toThrow("provider backend only");
+  expect(launchArgv({ dir, profile: "gauntlet" }, schema).argv).toEqual(["run", "gauntlet"]);
 });
 
 test("run takes a profile file as the PROFILE positional", () => {
-  const { argv } = launchArgv({ dir, backend: "provider", provider: "box-1", providerOpts: ["size=s"], profileFile: import.meta.path, image: "alpine", args: ["-o", "json"] }, runSchema);
+  const { argv } = launchArgv({ dir, backend: "provider", provider: "box-1", providerOpts: ["size=s"], profileFile: import.meta.path, image: "alpine", args: ["-o", "json"] }, schema);
   expect(argv).toEqual(["run", "--backend=provider", "--provider=box-1", "--provider-opt=size=s", "--image=alpine", import.meta.path, "-o", "json"]);
 });
 
 test("field length counts graphemes: a ZWJ sequence is one character", () => {
   const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}";
-  expect(launchArgv({ dir, message: family.repeat(4096) }, schema).argv).toContain(`--message=${family.repeat(4096)}`);
-  expect(() => launchArgv({ dir, message: family.repeat(4097) }, schema)).toThrow("longer than 4096 characters");
+  expect(launchArgv({ dir, profile: "gauntlet", message: family.repeat(4096) }, schema).argv).toContain(`--message=${family.repeat(4096)}`);
+  expect(() => launchArgv({ dir, profile: "gauntlet", message: family.repeat(4097) }, schema)).toThrow("longer than 4096 characters");
   const grinning = "\u{1f600}".repeat(4096); // 8192 UTF-16 units, 4096 characters
-  expect(launchArgv({ dir, message: grinning }, schema).argv).toContain(`--message=${grinning}`);
-  expect(() => launchArgv({ dir, message: "\u{1f600}".repeat(4097) }, schema)).toThrow("longer than 4096 characters");
+  expect(launchArgv({ dir, profile: "gauntlet", message: grinning }, schema).argv).toContain(`--message=${grinning}`);
+  expect(() => launchArgv({ dir, profile: "gauntlet", message: "\u{1f600}".repeat(4097) }, schema)).toThrow("longer than 4096 characters");
 });
 
-test("envFile and image refuse the gauntlet and shell profiles under both launch forms", () => {
+test("envFile refuses shell and image refuses gauntlet and shell", () => {
   expect(() => launchArgv({ dir, profile: "shell", envFile: import.meta.path }, schema)).toThrow("script profiles only");
   expect(() => launchArgv({ dir, profile: "gauntlet", image: "alpine" }, schema)).toThrow("script profiles only");
-  expect(() => launchArgv({ dir, profile: "shell", envFile: import.meta.path }, runSchema)).toThrow("script profiles only");
-  expect(() => launchArgv({ dir, profile: "gauntlet", image: "alpine" }, runSchema)).toThrow("script profiles only");
 });
 
 test("run needs a profile or a profile file", () => {
-  expect(() => launchArgv({ dir }, runSchema)).toThrow("choose a profile or a profile file");
+  expect(() => launchArgv({ dir }, schema)).toThrow("choose a profile or a profile file");
 });
 
 const backend = { name: "--backend", enum: ["grok", "ssh"] };
 const profile = { name: "--profile", enum: ["gauntlet", "shell"] };
 
-test("parseSchema picks the launch command the installed sortie has", () => {
-  // sortie 0.17: run takes a positional profile from the doctor --profile list.
-  const run = { version: "0.17.0", commands: [{ name: "run", args: [backend, { name: "PROFILE" }] }, { name: "doctor", args: [backend, profile] }] };
-  expect(parseSchema(run)).toEqual({ version: "0.17.0", launch: "run", profiles: ["gauntlet", "shell"], backends: ["grok", "ssh"] });
-  const up = { version: "0.16.0", commands: [{ name: "up", args: [backend, profile] }, { name: "doctor", args: [backend, profile] }] };
-  expect(parseSchema(up)).toEqual({ version: "0.16.0", launch: "up", profiles: ["gauntlet", "shell"], backends: ["grok", "ssh"] });
+test("parseSchema reads the run command and rejects schemas without it", () => {
+  const run = { version: "0.31.0", commands: [{ name: "run", args: [backend, { name: "PROFILE" }] }, { name: "doctor", args: [backend, profile] }] };
+  expect(parseSchema(run)).toEqual({ version: "0.31.0", launch: "run", profiles: ["gauntlet", "shell"], backends: ["grok", "ssh"] });
+  const upOnly = { version: "0.16.0", commands: [{ name: "up", args: [backend, profile] }, { name: "doctor", args: [backend, profile] }] };
+  expect(() => parseSchema(upOnly)).toThrow("no run command");
 });
 
-test("parseSchema fails loudly without a launch command or its enums", () => {
-  expect(() => parseSchema({ version: "1", commands: [{ name: "ls" }] })).toThrow("no run or up command");
-  expect(() => parseSchema({ commands: [{ name: "up", args: [backend, profile] }] })).toThrow("no version");
+test("parseSchema fails loudly without run or its enums", () => {
+  expect(() => parseSchema({ version: "1", commands: [{ name: "ls" }] })).toThrow("no run command");
+  expect(() => parseSchema({ commands: [{ name: "run", args: [backend] }] })).toThrow("no version");
   expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [backend] }] })).toThrow("doctor has no --profile enum");
-  expect(() => parseSchema({ version: "1", commands: [{ name: "up", args: [profile] }] })).toThrow("up has no --backend enum");
+  expect(() => parseSchema({ version: "1", commands: [{ name: "run", args: [] }, { name: "doctor", args: [profile] }] })).toThrow("run has no --backend enum");
 });
 
 test("an NFD-spelled existing directory (macOS form) resolves to an openable spelling", async () => {
@@ -135,7 +125,7 @@ test("an NFD-spelled existing directory (macOS form) resolves to an openable spe
   // A byte-exact filesystem (Linux) opens only the stored NFC bytes; a
   // normalization-insensitive one (APFS) opens the NFD spelling as given.
   const insensitive = existsSync(nfd);
-  const { cwd } = launchArgv({ dir: nfd, profile: "shell" }, runSchema);
+  const { cwd } = launchArgv({ dir: nfd, profile: "shell" }, schema);
   expect(cwd).toBe(insensitive ? nfd : nfc);
 });
 
@@ -150,20 +140,20 @@ test("an NFC-spelled dir for an NFD-on-disk directory resolves to an openable sp
   const nfc = onDisk.normalize("NFC");
   expect(nfc).not.toBe(onDisk);
   const insensitive = existsSync(nfc);
-  const { cwd } = launchArgv({ dir: nfc, profile: "shell" }, runSchema);
+  const { cwd } = launchArgv({ dir: nfc, profile: "shell" }, schema);
   expect(cwd).toBe(insensitive ? nfc : onDisk);
 });
 test("an NFD spelling of a schema profile/backend matches by NFC identity and argv carries the schema spelling", () => {
-  const accentedSchema: Schema = { version: "0.17.0", launch: "run", profiles: ["caf\u00e9", "shell"], backends: ["dock\u00e9r", "ssh"] };
+  const accentedSchema: Schema = { version: "0.31.0", launch: "run", profiles: ["caf\u00e9", "shell"], backends: ["dock\u00e9r", "ssh"] };
   const nfd = "cafe\u0301";
   expect(nfd).not.toBe("caf\u00e9");
   expect(launchArgv({ dir, profile: nfd, backend: "docke\u0301r" }, accentedSchema).argv).toEqual(["run", "--backend=dock\u00e9r", "caf\u00e9"]);
   expect(() => launchArgv({ dir, profile: "nope" }, accentedSchema)).toThrow("profile must be one of");
 });
 
-test("sortie 0.28 schema capabilities and run validation: name, labels, rendezvous, gauntlet envFile, docker/shell rules", () => {
+test("sortie 0.31 schema capabilities and run validation: name, labels, rendezvous (incl. boot), gauntlet envFile, no-arg profiles", () => {
   const doc = {
-    version: "0.28.1",
+    version: "0.31.0",
     commands: [
       {
         name: "run",
@@ -172,38 +162,40 @@ test("sortie 0.28 schema capabilities and run validation: name, labels, rendezvo
           { name: "--ttl" },
           { name: "--name" },
           { name: "--label" },
-          { name: "--rendezvous", enum: ["ntfy", "gitref", "tailnet"] },
+          { name: "--rendezvous", enum: ["ntfy", "gitref", "tailnet", "boot"] },
           { name: "PROFILE" },
         ],
       },
-      { name: "doctor", args: [{ name: "--profile", enum: ["gauntlet", "shell", "docker", "k0s"] }] },
+      { name: "doctor", args: [{ name: "--profile", enum: ["gauntlet", "shell", "docker", "k0s", "geekbench", "paseo", "ollama"] }] },
     ],
   };
   const s = parseSchema(doc);
   expect(s).toEqual({
-    version: "0.28.1",
+    version: "0.31.0",
     launch: "run",
     workloadTTL: true,
     sessionName: true,
     labels: true,
-    rendezvous: ["ntfy", "gitref", "tailnet"],
-    profiles: ["gauntlet", "shell", "docker", "k0s"],
+    rendezvous: ["ntfy", "gitref", "tailnet", "boot"],
+    profiles: ["gauntlet", "shell", "docker", "k0s", "geekbench", "paseo", "ollama"],
     backends: ["agy", "grok", "provider", "ssh"],
   });
   expect(
     launchArgv(
-      { dir, backend: "grok", profile: "gauntlet", envFile: import.meta.path, name: "worker-1", labels: ["role=worker", "project=demo"], rendezvous: "tailnet" },
+      { dir, backend: "grok", profile: "gauntlet", envFile: import.meta.path, name: "worker-1", labels: ["role=worker", "project=demo"], rendezvous: "boot" },
       s,
     ).argv,
   ).toEqual([
-    "run", "--backend=grok", `--env-file=${import.meta.path}`, "--name=worker-1", "--label=role=worker", "--label=project=demo", "--rendezvous=tailnet", "gauntlet",
+    "run", "--backend=grok", `--env-file=${import.meta.path}`, "--name=worker-1", "--label=role=worker", "--label=project=demo", "--rendezvous=boot", "gauntlet",
   ]);
   expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", name: "bc-reserved" }, s)).toThrow("excluding bc-");
   expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", name: "worker-1" }, s, { ttlLimit: undefined, count: 2 })).toThrow("copies = 1");
   expect(() => launchArgv({ dir, backend: "grok", profile: "gauntlet", labels: ["badlabel"] }, s)).toThrow("KEY=VALUE");
   expect(() => launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "tailnet" }, s)).toThrow("grok backend");
+  expect(() => launchArgv({ dir, backend: "agy", profile: "gauntlet", rendezvous: "boot" }, s)).toThrow("grok backend");
   expect(() => launchArgv({ dir, backend: "ssh", host: "box", profile: "gauntlet", rendezvous: "ntfy" }, s)).toThrow("cloud backends only");
   expect(() => launchArgv({ dir, backend: "grok", profile: "docker", image: "alpine" }, s)).toThrow("script profiles only");
-  expect(() => launchArgv({ dir, backend: "grok", profile: "docker", args: ["--x"] }, s)).toThrow("takes no arguments");
-  expect(() => launchArgv({ dir, backend: "grok", profile: "shell", args: ["--x"] }, s)).toThrow("takes no arguments");
+  for (const noArg of ["shell", "docker", "geekbench", "paseo", "ollama"]) {
+    expect(() => launchArgv({ dir, backend: "grok", profile: noArg, args: ["--x"] }, s)).toThrow("takes no arguments");
+  }
 });

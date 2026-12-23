@@ -90,17 +90,17 @@ near_miss() {
 }
 demo_usage() {
   cli_out \
-    'demo-sortie — synthetic sortie fleet for screenshots and demos (not real sortie)' \
+    'demo-sortie: synthetic sortie fleet for screenshots and demos (not real sortie)' \
     '' \
     'Usage: demo-sortie [-o json] <command> [args]' \
     '       demo-sortie --help | --version' \
     '' \
-    'Commands: schema ls status <id> pull <id> history <id> up|run rm <id> prune doctor ssh <id> <script>' \
+    'Commands: schema ls status <id> pull <id> history <id> run rm <id> prune doctor ssh <id> <script>' \
     "Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed), DEMO_CWD (launch cwd echo, default \$PWD)" \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
-demo_version() { cli_out 'demo-sortie 0.16.0 (demo fleet; sortie schema version 0.16.0)'; }
+demo_version() { cli_out 'demo-sortie 0.31.0 (demo fleet; sortie schema version 0.31.0)'; }
 # Help/version take no further arguments (same map as the server): extra
 # argv after them is usage exit 2, never silent help exit 0. `-o <fmt>` takes
 # json only (the declared output): `-o` alone, `-o text`, or `-ojson` is usage
@@ -338,7 +338,7 @@ artifacts_probe() { # the python reader's one JSON line: two listed files under 
 case ${1:-} in
   schema)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: schema takes no arguments (try --help)"}}'; exit 2; }
-    printf '%s\n' '{"version":"0.16.0","commands":[{"name":"up","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
+    printf '%s\n' '{"version":"0.31.0","commands":[{"name":"run","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--ttl"},{"name":"--name"},{"name":"--label"},{"name":"--rendezvous","enum":["ntfy","gitref","tailnet","boot"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
     ;;
   ls)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ls takes no arguments (try --help)"}}'; exit 2; }
@@ -347,7 +347,7 @@ case ${1:-} in
       host=null
       [[ -n ${hosts[i]} ]] && host="\"${hosts[i]}\""
       ((i)) && out+=,
-      out+=$(printf '{"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.16.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
+      out+=$(printf '{"id":"%s","backend":"%s","host":%s,"machine":"%s","repo":"%s","branch":"main","profile":"%s","dir":"/home/you/src/%s","created":"%s","deploy_key":true,"sortie_version":"0.31.0","gauntlet_version":"v1.60.0","microagent_version":"v0.42.0"}' \
         "${ids[i]}" "${backends[i]}" "$host" "${states[i]}" "${repos[i]}" "${profiles[i]}" "${repos[i]#acme/}" "$(iso_or_die $((now - 7200 - i * 900 * 6 / size)))")
     done
     printf '%s]}\n' "$out"
@@ -374,7 +374,7 @@ case ${1:-} in
     n=$(index_of "${2:-}")
     printf '{"items":[{"id":"%s","time":"%s","action":"started","exit_code":null}]}\n' "${ids[n]}" "$(iso_or_die $((now - 7200)))"
     ;;
-  up | run)
+  run)
     detached=false
     for a in "$@"; do
       [[ $a == --detach ]] && detached=true
@@ -432,7 +432,7 @@ case ${1:-} in
     esac
     ;;
   *)
-    _hint=$(near_miss "${1:-}" schema ls status pull history up run rm prune doctor ssh --help --version -h -V)
+    _hint=$(near_miss "${1:-}" schema ls status pull history run rm prune doctor ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
     cli_err '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint"
     exit 2

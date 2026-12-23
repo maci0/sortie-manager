@@ -298,6 +298,9 @@ test("fragment login: the bare page posts the fragment token; only that exchange
   // may embed: `default-src 'none'` alone would fall back for `connect-src`/`object-src`.
   expect(page.headers.get("content-security-policy")).toContain("connect-src 'self'");
   expect(page.headers.get("content-security-policy")).toContain("object-src 'none'");
+  // The tab icon is an inline data: image, which `default-src 'none'` would refuse.
+  expect(html).toContain('<link rel="icon" href="data:image/svg+xml,');
+  expect(page.headers.get("content-security-policy")).toContain("img-src data:;");
   expect(page.headers.get("permissions-policy")).toContain("camera=()");
   // The fixed page is content-negotiated (Bun's fetch sends no Accept-Encoding by default,
   // so the leg above is identity): an explicit br offer encodes it, the body
@@ -1470,10 +1473,10 @@ test("page assets negotiate encoding, carry a strong ETag with Vary, and revalid
   expect(perfPost.headers.get("cache-control")).toBe("no-store");
   expect(perfPost.headers.get("etag")).toBeNull();
   await perfPost.text();
-  expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch" fetchpriority="low">');
+  expect(html).toContain('<link rel="preload" href="/api/meta" as="fetch" crossorigin fetchpriority="low">');
   // The first fleet poll preloads beside meta, so the list need not wait for the entry
   // chunk to parse before its request starts; boot reuses it as a bodyless GET.
-  expect(html).toContain('<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">');
+  expect(html).toContain('<link rel="preload" href="/api/sessions" as="fetch" crossorigin fetchpriority="high">');
   expect(html).not.toMatch(/chunk-[A-Za-z0-9_-]+\.woff2/);
   const preloadFonts = [...html.matchAll(/<link rel="preload" href="([^"]+\.woff2)" as="font"/g)].map((m) => defined(m[1]));
   // Only the above-fold 400 face preloads: the 700 and mono faces are headings/
@@ -1833,6 +1836,11 @@ test("document and api responses carry security headers; metrics is sniff-proof 
   const boundPort = new URL(base).port;
   expect(csp).toContain(`ws://127.0.0.1:${boundPort}`);
   expect(csp).toContain(`ws://localhost:${boundPort}`);
+  // CSP host syntax has no IPv6 literal: browsers drop `ws://[::1]` and log an error on every load.
+  expect(csp).not.toContain("[");
+  // `data:` admits the page's inline tab icon; no remote image host is ever listed.
+  expect(await doc.text()).toContain('<link rel="icon" href="data:image/svg+xml,');
+  expect(csp).toContain("img-src 'self' blob: data:;");
   // The allowlist names this server's bound port only, never the default 7777
   // this process does not own (nor a wildcard): a page served here has no
   // socket business with another loopback listener.

@@ -117,7 +117,8 @@ const ORPHAN_MS = 30_000;
 
 /**
  * Document policy for one server: same-origin scripts, styles and fonts only; no framing or
- * objects. `img-src blob:` covers the desktop screenshot download; `connect-src` covers fetch
+ * objects. `img-src` adds `blob:` for the desktop screenshot download and `data:` for the inline
+ * tab icon, neither of which names a network destination; `connect-src` covers fetch
  * and the stats, terminal and desktop sockets, which the page opens only on its own origin over
  * loopback ws — the explicit loopback hosts at this server's bound port, not bare `ws:`/`wss:`,
  * so injected or compromised page code cannot exfiltrate over an arbitrary socket. A hardcoded
@@ -127,8 +128,8 @@ const ORPHAN_MS = 30_000;
  * shaders via WebGL/WebGPU programs, not JS eval.
  */
 function cspFor(port: number): string {
-  const wsHosts = [`ws://127.0.0.1:${port}`, `ws://localhost:${port}`, `ws://[::1]:${port}`].join(" ");
-  return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
+  const wsHosts = `ws://127.0.0.1:${port} ws://localhost:${port}`;
+  return `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' blob: data:; connect-src 'self' ${wsHosts}; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 }
 /** The shared security headers, scoped to one server's port (its CSP `connect-src`). Per-server state: no module-scope header set names a port. `cross-origin-opener-policy` severs a window.opener link from an opened page; `permissions-policy` denies camera/mic/geolocation/payment features this page never uses. */
 function securityHeaders(port: number): Readonly<Record<string, string>> {
@@ -149,7 +150,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   return {
     ...securityHeaders(port),
     "content-security-policy":
-      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
   };
 }
 

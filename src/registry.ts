@@ -31,7 +31,7 @@ const SSH_EXIT = /^exit_\d{1,3}$/;
 // Bounded sortie/stream/page-failure labels, same folding rule: the label is
 // the sortie command (first non-flag argv, see sortie.ts metricKind) or the socket kind,
 // never a caller-supplied string.
-const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "up", "schema", "info", "history", "nomad", "port"]);
+const SORTIE_KINDS = new Set(["ls", "status", "pull", "rm", "prune", "doctor", "run", "schema", "info", "history", "nomad", "port"]);
 // Outcome patterns for the sortie/stream counters, compiled once here, not per call (`sortieEnd`
 // runs on every `sortie -o json` finish and `streamEnd` on every stream end).
 const SORTIE_OUTCOME = /^(ok|timeout|spawn|error|usage|remote|internal|protocol|cancelled)$/;

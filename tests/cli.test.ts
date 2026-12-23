@@ -672,7 +672,7 @@ test("tests/browser/sortie resolves the demo fleet however it is invoked, never 
   try {
     const byPath = await run([fixture, "-o", "json", "schema"]);
     expect(byPath.code).toBe(0);
-    expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.16.0");
+    expect((JSON.parse(byPath.out) as { version?: string }).version).toBe("0.31.0");
     const bare = await run(["sortie", "-o", "json", "ls"], { PATH: `${join(root, "tests", "browser")}:${process.env.PATH ?? ""}` });
     expect(bare.code).toBe(0);
     // Exact demo fleet: a bare >0 passed while the fixture exec'd a shrinking
@@ -698,7 +698,7 @@ test("demo-sortie and fake-sortie keep -o json success on stdout exit 0", async 
   const d = await run([demo, "-o", "json", "schema"]);
   expect(d.code).toBe(0);
   expect(d.err).toBe("");
-  expect((JSON.parse(d.out) as { version?: string }).version).toBe("0.16.0");
+  expect((JSON.parse(d.out) as { version?: string }).version).toBe("0.31.0");
   const f = await run([fake, "-o", "json", "schema"]);
   expect(f.code).toBe(0);
   expect(f.err).toBe("");

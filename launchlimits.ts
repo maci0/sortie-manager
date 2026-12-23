@@ -6,3 +6,6 @@ export type LaunchLimits = { maxMachines?: number; maxTtlSeconds?: number };
 
 /** Global ceiling on a workload TTL (30 days), whatever a configured limit says. */
 export const MAX_TTL_SECONDS: number = 30 * 24 * 60 * 60;
+
+/** Built-in profiles that take no profile arguments in sortie (`internal/cli/profile.go` `profileArgs`), shared by server validation (`src/launch.ts`) and the launch form (`web/app.ts`). */
+export const NO_ARGS_PROFILES: ReadonlySet<string> = new Set(["shell", "docker", "geekbench", "code-server", "devcontainer", "jupyter", "ollama", "paseo", "playwright", "postgres", "redis", "vllm"]);

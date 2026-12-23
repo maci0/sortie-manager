@@ -18,7 +18,7 @@ import { packEmbeddedAssets } from "../src/embedded.ts";
 import { buildPage } from "../src/page.ts";
 
 const root = join(import.meta.dir, "..");
-const HELP = `compile — build sortie-manager as a single Bun 1.5 AOT executable
+const HELP = `compile: build sortie-manager as a single Bun 1.5 AOT executable
 
 Usage: bun scripts/compile.ts [OPTIONS] [output]
        make build                 (same entry point, writes dist/sortie-manager)

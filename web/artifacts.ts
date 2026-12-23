@@ -89,12 +89,12 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         if (closed.signal.aborted) return;
         files.replaceChildren(...result.entries.map(file =>
           new Option(`${file.path} (${file.size.toLocaleString()} bytes)`, file.path)));
-        status.textContent = result.truncated ? "Listing limit reached — only the first artifacts are shown. Download or preview one to see it." : result.entries.length ? "" : "No artifacts available for this session yet. Files appear here once the run writes them.";
+        status.textContent = result.truncated ? "Listing limit reached. Only the first artifacts are shown. Download or preview one to see it." : result.entries.length ? "" : "No artifacts available for this session yet. Files appear here once the run writes them.";
       } else if (mode === "preview") {
         const result: Preview = await res.json();
         if (closed.signal.aborted) return;
         preview.textContent = result.text || "(Empty preview)";
-        status.textContent = result.truncated ? "Preview truncated — download the file to see the rest. Only the start of the file is shown. Download it for the full text." : "";
+        status.textContent = result.truncated ? "Preview truncated. Only the start of the file is shown. Download it to see the rest." : "";
       } else {
         const blob = await res.blob();
         if (closed.signal.aborted) return;
@@ -109,7 +109,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
         } finally {
           timers.setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
-        status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"} — check your downloads if the save prompt does not appear.`;
+        status.textContent = `Downloaded ${path.split("/").at(-1) ?? "artifact"}. Check your downloads if the save prompt does not appear.`;
       }
     } catch (e) {
       if (mode === "list") listFailed = true;
@@ -118,7 +118,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
       if (!(e instanceof Error)) console.warn(`sortie-manager: artifact ${mode} failed (non-Error)`, e);
       if (closed.signal.aborted) return;
       status.classList.add("bad");
-      status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts — ${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
+      status.textContent = `Could not ${mode === "list" ? "list" : mode === "preview" ? "preview" : "download"} artifacts: ${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${mode === "list" ? "Press Retry listing to try again." : "Press the same button to try again, or close and reopen."}`;
     } finally {
       busy = false;
       if (!closed.signal.aborted) controls();

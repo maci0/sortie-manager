@@ -2,7 +2,7 @@ import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1007,7 +1007,7 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   // `pyproject.toml`, and `--python 3.12.3` stops a host `UV_PYTHON` or a
   // newer system interpreter from resolving the driver under a different
   // Python than `make test-browser` pinned.
-  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
+  expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(browser).toContain("uv 0.13.15");
   expect(browser).not.toContain("uvx playwright install chromium");
   // The uvx installer resolves playwright's ranges (pyee/greenlet/
@@ -1019,7 +1019,7 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   expect(read("docs/browser-e2e.md")).not.toContain("playwright==1.61.0 install chromium");
   expect(read("Makefile")).not.toContain("playwright==1.61.0 install chromium");
   expect(browser).not.toContain("uvx --no-config");
-  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
+  expect(read("docs/browser-e2e.md")).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(read("docs/browser-e2e.md")).not.toContain("uvx --no-config");
   // Interpreter floor is declared in the harness itself: `uv run` honors
   // `requires-python` before resolving, so an old system python fails naming
@@ -1033,9 +1033,9 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   // index can redirect the resolve off the `playwright==` pin), so the harness
   // entry points pin `--no-sources --no-config` and the default index, exactly
   // as `make install` pins `--registry` over `BUN_CONFIG_REGISTRY`.
-  expect(read("Makefile")).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py");
-  expect(browser).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple tests/browser/run.py");
-  expect(read("docs/browser-e2e.md")).toContain("--no-sources --no-config --no-managed-python --python-preference only-system --python 3.12.3 --default-index=https://pypi.org/simple");
+  expect(read("Makefile")).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py");
+  expect(browser).toContain("uv run --no-project --no-sources --no-config --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple tests/browser/run.py");
+  expect(read("docs/browser-e2e.md")).toContain("--no-sources --no-config --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple");
   // The uv tool itself floats otherwise: `uv run` over any host uv resolves
   // a different interpreter (and, by default, downloads a managed CPython
   // into its cache at whatever version upstream ships that month), so the
@@ -1046,7 +1046,7 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   // `requires-python` pin) may run it. The check gate's audit lookup takes the
   // same explicit registry as `make install`, so BUN_CONFIG_REGISTRY cannot
   // redirect the advisory fetch the frozen install was pinned against.
-  expect(read("Makefile")).toContain('test "$$(uv --version)" = "uv $(PINNED_UV)"');
+  expect(read("Makefile")).toContain('test "$$(uv --version | cut -d\' \' -f1-2)" = "uv $(PINNED_UV)"');
   expect(read("Makefile")).toContain("need uv $(PINNED_UV)");
   expect(read("Makefile")).toContain("PINNED_PYTHON");
   expect(read(".tool-versions")).toContain("python 3.12.3");
@@ -1055,6 +1055,33 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   expect((JSON.parse(read("package.json")) as { scripts?: Record<string, string> }).scripts?.check ?? "").toContain(
     "bun --no-env-file audit --registry=https://registry.npmjs.org",
   );
+});
+
+test("make test-browser accepts the pinned uv however it prints its build, and passes it no conflicting flags", () => {
+  // uv 0.13.15 appends its target triple to `--version`, and refuses `--no-managed-python` beside
+  // `--python-preference`. Stand-in tools: the gate must admit this uv and hand it a command it accepts.
+  const bin = mkdtempSync(join(tmpdir(), "sortie-manager-browser-gate-"));
+  try {
+    const tool = (name: string, body: string) => writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    tool("python3", "echo 3.12.3");
+    const gate = (version: string) => {
+      tool("uv", `[ "$1" = --version ] && { echo "${version}"; exit 0; }\necho "uv-argv: $*"`);
+      return spawnSync("make", ["test-browser"], { cwd: root, env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}`, CHROMIUM: "/dev/null" }, encoding: "utf8", timeout: 20_000 });
+    };
+    for (const version of ["uv 0.13.15 (x86_64-unknown-linux-gnu)", "uv 0.13.15"]) {
+      const r = gate(version);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).toContain("uv-argv: run --no-project --no-sources --no-config --no-managed-python --python 3.12.3 ");
+      expect(r.stdout).not.toContain("--python-preference");
+    }
+    for (const bad of ["uv 0.13.150 (x86_64-unknown-linux-gnu)", "0.13.15", "other 0.13.15"]) {
+      const other = gate(bad);
+      expect(other.status, bad).toBe(2);
+      expect(other.stderr, bad).toContain("test-browser: need uv 0.13.15");
+    }
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
 });
 
 test("build entry points pin locale, timezone, env and timestamp base", () => {
@@ -1117,7 +1144,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(make).toContain("find \"$(CURDIR)/.scratch/ms-playwright\" -name 'headless_shell' -print 2>/dev/null | head -n 1 | grep -q .");
   expect(make).not.toContain("-print -quit");
   expect(make).not.toContain("-name 'chrome' -o -name 'headless_shell'");
-  expect(make).toContain("uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
+  expect(make).toContain("uvx --no-sources --no-config --isolated --no-managed-python --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
   expect(make).toContain("test-browser: bundled Chromium install failed");
   expect(make).not.toContain("uvx playwright install");
   expect(read("tests/browser/run.py")).toContain('"SOURCE_DATE_EPOCH": "0"');

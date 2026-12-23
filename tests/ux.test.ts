@@ -196,9 +196,9 @@ test("api() timeout covers the body read, not only the headers", () => {
 });
 
 test("manager-log and timeline failures carry the server reason and the next step", () => {
-  expect(ops).toContain("Could not search manager logs —");
+  expect(ops).toContain("Could not search manager logs:");
   expect(ops).toContain("Adjust the filters and search again");
-  expect(ops).toContain("Could not load job timeline —");
+  expect(ops).toContain("Could not load job timeline:");
   expect(ops).toContain("Press Refresh to try again");
   expect(ops).not.toContain('logStatus.textContent = "Could not search manager logs"');
   expect(ops).not.toContain('timelineStatus.textContent = "Could not load job timeline"');
@@ -206,8 +206,8 @@ test("manager-log and timeline failures carry the server reason and the next ste
 
 test("provisioning names its loading state and never shows a bare Error:", () => {
   expect(prov).toContain("Reading provisioning jobs…");
-  expect(prov).toContain("Could not load provisioning jobs —");
-  expect(prov).toContain("Could not cancel queued copies —");
+  expect(prov).toContain("Could not load provisioning jobs:");
+  expect(prov).toContain("Could not cancel queued copies:");
   expect(prov).not.toContain("status.textContent = String(error)");
   expect(prov).toContain("No provisioning jobs. Launch machines to fill the queue.");
   // The 1 s poll skips hidden tabs at the timer site like the fleet polls: waking
@@ -246,8 +246,8 @@ test("a cancelled bulk confirm leaves with the selection; results and progress s
   const source = /if \(!checked\.size && \/(.+)\/\.test\(\$\("bulk-status"\)\.textContent\)\) setStatus\("bulk-status", ""\);/.exec(sync)?.[1];
   expect(source).toBeDefined();
   const cleared = new RegExp(source ?? "");
-  expect("Release cancelled — 6 machines keep running. Press Release to release them.").toMatch(cleared);
-  expect("Update cancelled — nothing sent to 6 machines.").toMatch(cleared);
+  expect("Release cancelled. 6 machines keep running. Press Release to release them.").toMatch(cleared);
+  expect("Update cancelled. Nothing sent to 6 machines.").toMatch(cleared);
   for (const kept of ["Released 6 of 6", "Released 2 of 6. Cancelled with 4 not started", "releasing: 2 of 6", "Stopping after active requests: 2 of 6"]) expect(kept).not.toMatch(cleared);
   // The KPI sub text goes through the same item rule; the prose sub text does not.
   expect(app).toContain("return keepItems(parts.filter(");
@@ -261,25 +261,25 @@ test("boot failure and refused attach launches name the recovery instead of read
   expect(app).toContain("let fleetFailed = false");
   expect(app).toContain('fleetFailed = bootFailed || !fleetLoaded');
   expect(app).toContain('"Could not read the fleet because startup failed. Press Retry in the header or reload the page."');
-  expect(app).toContain('"Launch outcome unknown — the terminal closed without reporting.');
-  expect(app).toContain('`Launch failed (exit ${code}) — see the terminal output.');
+  expect(app).toContain('"Launch outcome unknown: the terminal closed without reporting.');
+  expect(app).toContain('`Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.');
   // Declining the process-kill confirm names what did not happen, like Prune and Nomad.
-  expect(app).toContain('`End cancelled — ${comm} (pid ${pid}) keeps running on ${shortName(i)}');
+  expect(app).toContain('`End cancelled. ${comm} (pid ${pid}) keeps running on ${shortName(i)}');
   // Every other confirm-decline names what was kept and the button that still acts: bulk and
   // single release/update, prune, preset/profile delete, and the discard-edits doors.
-  expect(app).toContain("`Release cancelled — ${targets.length} machine");
-  expect(app).toContain("Update cancelled — nothing sent to");
-  expect(app).toContain("`Release cancelled — ${shortName(i)} keeps running.");
-  expect(app).toContain("Prune cancelled — nothing pruned.");
-  expect(app).toContain("`Delete cancelled — preset ${name} is still listed.");
-  expect(app).toContain("`Delete cancelled — the profile ${name} is kept.");
-  expect(app).toContain("Close cancelled — the unsaved profile edits are kept.");
-  expect(app).toContain("`Load cancelled — the unsaved profile edits are kept.");
+  expect(app).toContain("`Release cancelled. ${targets.length} machine");
+  expect(app).toContain("Update cancelled. Nothing sent to");
+  expect(app).toContain("`Release cancelled. ${shortName(i)} keeps running.");
+  expect(app).toContain("Prune cancelled. Nothing pruned.");
+  expect(app).toContain("`Delete cancelled. Preset ${name} is still listed.");
+  expect(app).toContain("`Delete cancelled. The profile ${name} is kept.");
+  expect(app).toContain("Close cancelled. The unsaved profile edits are kept.");
+  expect(app).toContain("`Load cancelled. The unsaved profile edits are kept.");
   // A launch terminal that throws before any socket existed names itself on the fleet page
   // instead of vanishing into the submit caller's generic catch.
-  expect(app).toContain('`Could not launch — ${errMessage(e)}. Press Launch to try again.`');
+  expect(app).toContain('`Could not launch: ${errMessage(e)}. Press Launch to try again.`');
   // Changing a preflight choice after a run marks the rows stale, not silently current.
-  expect(doctor).toContain('"Checks are stale — press Run checks to check the current choices."');
+  expect(doctor).toContain('"Checks are stale. Press Run checks to check the current choices."');
   expect(doctor).toContain('row.classList.add("stale")');
 });
 
@@ -289,23 +289,23 @@ test("typing a new doctor directory, a deselected timeline and a failed wall thu
   expect(doctor).toContain('if (id === "doctor-dir") ctl.addEventListener("input", markStale);');
   expect(doctor).toContain('if (list.querySelector("li.stale")) return;');
   // Refresh on the job timeline with nothing selected was a silent no-op.
-  expect(ops).toContain("No machine selected — pick a machine in the fleet list, then press Refresh.");
+  expect(ops).toContain("No machine selected. Pick a machine in the fleet list, then press Refresh.");
   // A wall tile whose thumbnail stream failed stayed a black box; it now says so and names the open button.
-  expect(wall).toContain("Desktop preview unavailable — press");
+  expect(wall).toContain("Desktop preview unavailable. Press");
   expect(wall).toContain('screen.replaceChildren(el("p", { className: "hint" }');
 });
 
 test("Nomad busy disables every action and failures name the retry", () => {
   expect(nomad).toContain('runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true');
   expect(nomad).toContain("Reading Nomad jobs…");
-  expect(nomad).toContain("Could not load Nomad jobs —");
+  expect(nomad).toContain("Could not load Nomad jobs:");
   expect(nomad).toContain("Press Refresh to try again");
-  expect(nomad).toContain("Could not read this allocation log —");
+  expect(nomad).toContain("Could not read this allocation log:");
   expect(nomad).not.toContain("rows.textContent = errMessage(e);");
 });
 
 test("a failed history load clears the stale chart and names the recovery", () => {
-  expect(history).toContain("Could not load history —");
+  expect(history).toContain("Could not load history:");
   expect(history).toContain("Press Refresh to try again");
   expect(history).toContain("graph.hidden = true;");
   expect(history).toContain("Pick another session, metric or range");
@@ -313,7 +313,7 @@ test("a failed history load clears the stale chart and names the recovery", () =
 });
 
 test("loading, closing or failing in Doctor and Resources names the next step", () => {
-  expect(doctor).toContain("Could not run preflight checks —");
+  expect(doctor).toContain("Could not run preflight checks:");
   expect(doctor).toContain("Press Run checks to try again");
   expect(resources).toContain("No running machines to sample. Start a machine, then Refresh samples.");
   expect(artifacts).toContain("Press Retry listing to try again");
@@ -350,14 +350,14 @@ test("the profile view folds NFC: one option and one scope per profile, not per 
 });
 
 test("action failures name the action and the retry, never a bare error line", () => {
-  expect(app).toContain("Could not complete the bulk action —");
-  expect(app).toContain("Could not open artifacts —");
-  expect(app).toContain("Could not open Nomad —");
-  expect(app).toContain("Could not save the preset —");
+  expect(app).toContain("Could not complete the bulk action:");
+  expect(app).toContain("Could not open artifacts:");
+  expect(app).toContain("Could not open Nomad:");
+  expect(app).toContain("Could not save the preset:");
   expect(app).toContain("Press Save preset to try again");
-  expect(app).toContain("Could not open manager logs or job timeline —");
-  expect(app).toContain("Could not open History —");
-  expect(app).toContain("Could not complete the action —");
+  expect(app).toContain("Could not open manager logs or job timeline:");
+  expect(app).toContain("Could not open History:");
+  expect(app).toContain("Could not complete the action:");
   expect(app).toContain("(retrying automatically)");
   expect(app).not.toContain('errMessage(e), "bad")');
   expect(app).not.toContain("toast(errMessage(error)");
@@ -390,7 +390,7 @@ test("profile probe failure and stats-frame parse failure name their cause, not 
   // cells reading n/a must not pass for an idle machine.
   const samplePin = ["failedSamples.push(", "{backtick}$" + "{i.id} ($" + "{e instanceof Error ? e.message : String(e)}){backtick})"].join("");
   expect(pv).toContain(samplePin.replaceAll("{backtick}", "`"));
-  const statusPin = "Could not sample " + "$" + "{failedSamples.join(\", \")} — shown as n/a. Press Refresh readings to try again.";
+  const statusPin = "Could not sample " + "$" + "{failedSamples.join(\", \")}. Shown as n/a. Press Refresh readings to try again.";
   expect(pv).toContain(statusPin);
   expect(app).toContain('console.warn("sortie-manager: bad telemetry frame", err)');
 });
@@ -452,20 +452,20 @@ test("an attach launch whose terminal chunk fails to load says so on the fleet p
   const block = app.slice(start, app.indexOf("const payload", start));
   // Submit closes the launch dialog before the terminal chunk loads, so writing
   // `launch-status` (inside that dialog) read as silence: name it on the fleet page.
-  expect(block).toContain('activity.toast("Could not launch — the terminal failed to load, so nothing was started. Reload the page, then Launch again."');
-  expect(block).toContain('setStatus("fleet-action-status", "Could not launch — the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");');
+  expect(block).toContain('activity.toast("Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again."');
+  expect(block).toContain('setStatus("fleet-action-status", "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");');
   expect(block).not.toContain('setStatus("launch-status"');
 });
 
 test("preset import/delete and the failed status probe name the recovery, not a bare cause", () => {
-  expect(app).toContain('setStatus("launch-status", "Could not import presets — that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");');
-  expect(app).toContain('setStatus("launch-status", "Could not import presets — browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
-  expect(app).toContain('"Could not delete the preset — browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again."');
-  expect(app).toContain('"Could not delete the preset — browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again."');
+  expect(app).toContain('setStatus("launch-status", "Could not import presets: that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");');
+  expect(app).toContain('setStatus("launch-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
+  expect(app).toContain('"Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again."');
+  expect(app).toContain('"Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again."');
   // A preset overwrite preserves its prior form in the same trash before the live write
   // (docs/recovery.md), refuses the save when that write fails, and skips the trash on an
   // identical re-save — the profile preservation rule (`src/profiles.ts`) in the browser.
-  expect(app).toContain("could not save the preset: browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data, then press Save preset again.");
+  expect(app).toContain('new Error("browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data")');
   expect(app).toContain('JSON.stringify(prior.form) !== JSON.stringify(replacement.form)');
   expect(app).toContain("trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), prior)");
   // A corrupt preset trash refuses save/delete/import instead of being read as
@@ -481,7 +481,7 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).toContain('JSON.stringify(incoming.form) !== JSON.stringify(p.form)');
   expect(app).not.toContain('"could not import presets:');
   expect(app).not.toContain('"could not delete the preset:');
-  expect(app).toContain(["status check failed: $", "{status.machine_error}", ". The fleet state above is still listed; reload the page to re-check."].join(""));
+  expect(app).toContain(["(status check failed: $", "{status.machine_error}", "). The fleet state above is still listed; reload the page to re-check."].join(""));
 });
 
 test("profile save/delete recovers from an empty name and shows its in-flight label", () => {
@@ -504,8 +504,8 @@ test("preset delete and prune show in-flight state on the pressed button", () =>
 });
 
 test("cancelling a Nomad submit or stop, and a blocked History load, name what did not happen", () => {
-  expect(nomad).toContain("Submit cancelled — nothing sent. Press Submit job to submit");
-  expect(nomad).toContain("Stop cancelled — the job keeps running. Press Stop job to stop");
+  expect(nomad).toContain("Submit cancelled. Nothing sent. Press Submit job to submit");
+  expect(nomad).toContain("Stop cancelled. The job keeps running. Press Stop job to stop");
   expect(nomad).not.toContain('{ status.textContent = ""; return; }');
   expect(history).toContain("Select up to eight sessions");
   const blocked = history.slice(history.indexOf("if (ids.length > 8)"), history.indexOf('status.textContent = "Reading history'));
@@ -521,17 +521,17 @@ test("cancelling a Nomad submit or stop, and a blocked History load, name what d
 });
 
 test("remaining fleet-page failures name the action and the retry, not a bare cause", () => {
-  expect(app).toContain("Could not read gauntlet stats —");
-  expect(app).toContain("This refreshes automatically; if it persists, check the manager logs.");
-  expect(app).toContain("Could not launch —");
+  expect(app).toContain("Could not read gauntlet stats:");
+  expect(app).toContain("They retry automatically on the next fleet refresh; if this persists, check the manager logs.");
+  expect(app).toContain("Could not launch:");
   expect(app).toContain("Press Launch machine to reopen the form, correct it and submit again.");
-  expect(app).toContain("Could not prune old sessions —");
+  expect(app).toContain("Could not prune old sessions:");
   expect(app).toContain("Press Prune old sessions to try again.");
   expect(app).not.toContain("gauntlet stats unavailable:");
   expect(app).not.toContain("Launch failed:");
   expect(app).not.toContain("Prune old sessions failed:");
-  expect(paseoWeb).toContain("Could not change the Paseo forward —");
-  expect(artifacts).toContain("Preview truncated — download the file to see the rest.");
+  expect(paseoWeb).toContain("Could not change the Paseo forward:");
+  expect(artifacts).toContain("Preview truncated. Only the start of the file is shown. Download it to see the rest.");
   expect(artifacts).not.toContain('"Preview truncated."');
 });
 
@@ -542,7 +542,7 @@ test("error text drops one final period and keeps an ellipsis", () => {
   expect(prov).toContain("=> dropPeriod(");
   expect(ops).toContain("dropPeriod(e.message)");
   expect(artifacts).toContain('${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${');
-  expect(nomad).toContain("status.textContent = `Could not read this allocation log —");
+  expect(nomad).toContain("status.textContent = `Could not read this allocation log:");
 });
 
 test("dialog failures use the bad tone and the footer comes last", () => {
@@ -589,20 +589,20 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   // is its x button, re-enabled in finally); the doctor chunk failing to load
   // (Run checks is the recovery, not the bare cause); gauntlet totals failing
   // (next fleet refresh retries, never a manual pick).
-  expect(app).toContain("Could not read this machine's status —");
+  expect(app).toContain("Could not read this machine's status:");
   expect(app).toContain("pick the machine again to re-check");
   expect(app).not.toContain(["`status: $", "{e.message}`"].join(""));
-  expect(app).toContain("Could not read the " + "${" + "profile} profile —");
+  expect(app).toContain("Could not read the " + "${" + "profile} profile:");
   expect(app).toContain("It retries automatically; pick the machine again to retry now");
-  expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}) —");
+  expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}):");
   expect(app).toContain('Press End ${comm}, pid ${pid} to try again');
-  expect(app).toContain("Could not load preflight —");
+  expect(app).toContain("Could not load preflight:");
   expect(app).toContain("Press Run checks to try again");
-  expect(app).toContain("Gauntlet totals unavailable —");
+  expect(app).toContain("Could not read gauntlet stats: $" + "{errMessage(e)}. They retry automatically on the next fleet refresh; if this persists, check the manager logs.");
   expect(app).toContain("They retry automatically on the next fleet refresh");
   expect(prov).toContain("Press Cancel queued copies to try again");
-  expect(artifacts).toContain("Download it for the full text");
-  expect(artifacts).toContain("check your downloads if the save prompt does not appear");
+  expect(artifacts).toContain("Download it to see the rest");
+  expect(artifacts).toContain("Check your downloads if the save prompt does not appear");
 });
 
 test("provisioning cancel, Nomad submit and a failed artifact listing name their outcome and the way onward", () => {
@@ -621,7 +621,7 @@ test("provisioning cancel, Nomad submit and a failed artifact listing name their
   expect(nomad).toContain('let notice = "";');
   expect(nomad).toContain("`Submitted " + "${" + "job} to Nomad");
   expect(nomad).toContain("`Stopped " + "${" + "job} in Nomad");
-  expect(nomad).toContain("The allocation list could not be reloaded —");
+  expect(nomad).toContain("The allocation list could not be reloaded:");
   expect(nomad).not.toContain("`Accepted ·");
   // A failed artifact listing left every control disabled with Close-and-reopen as
   // the only way onward: the dialog now offers Retry listing in place.
@@ -652,7 +652,7 @@ test("dashboard overflow rows expand in place and in-flight labels carry the ell
   // The wall toggle lives in web/wall.ts since 610d76b (lazy chunk); pin it there.
   const wall = readFileSync("web/wall.ts", "utf8");
   expect(wall).toContain('toggle.textContent = "Connecting to live desktops…"');
-  expect(pv).toContain("more — open this machine for the rest");
+  expect(pv).toContain("more. Open this machine for the rest.");
   expect(pv).not.toContain("more in details");
   expect(readFileSync("web/insights.css", "utf8")).toContain(".dash-more { margin-left: 0; }");
   expect(css).toContain(".profiles-split { grid-template-columns: minmax(0, 1fr); }");
@@ -671,7 +671,7 @@ test("desktop tools, provisioning retry, log-search buttons, preset import and t
   expect(desktop).toContain("No screenshot: the desktop gave no image. Press Screenshot to try again once connected.");
   expect(desktop).toContain("Clipboard text sent to the machine.");
   expect(desktop).toContain("Allow clipboard access, then press Send clipboard to try again.");
-  expect(desktop).toContain("Fullscreen is disabled in this browser. Use the browser window instead — nothing was sent.");
+  expect(desktop).toContain("Fullscreen is disabled in this browser. Use the browser window instead. Nothing was sent.");
   expect(desktop).toContain("Press Fullscreen to try again.");
   expect(prov).toContain('retry.textContent = "Retry loading jobs";');
   expect(prov).toContain("retry.hidden = false;");
@@ -742,7 +742,7 @@ test("empty preset export and bare sign-in link name the next step, clipped labe
   // (ellipsis in style.css) hid its tail behind a hover-only row tooltip on
   // touch/keyboard, where the resources row label already named itself.
   const exportFn = app.slice(app.indexOf("function exportPresets"), app.indexOf("// Presets live only"));
-  expect(exportFn).toContain('if (!list.length) { setStatus("launch-status", "No presets to export — save a preset first, then Export presets."); return; }');
+  expect(exportFn).toContain('if (!list.length) { setStatus("launch-status", "No presets to export. Save a preset first, then Export presets."); return; }');
   expect(exportFn).toContain("serializePresets(list)");
   expect(exportFn).not.toContain("serializePresets(storedPresets().list)");
   const login = readFileSync("src/loginpage.ts", "utf8");
@@ -780,12 +780,12 @@ test("second Save as preset folds the name row, preset cancel returns focus, dou
   const toggle = app.slice(app.indexOf('  $("preset-save").addEventListener'), app.indexOf('  $("preset-name-save")'));
   expect(toggle).toContain("if (!row.hidden) {");
   expect(toggle).toContain("row.hidden = true;");
-  expect(toggle).toContain('"Preset save cancelled — nothing saved. Press Save as preset to save again."');
+  expect(toggle).toContain('"Preset save cancelled. Nothing saved. Press Save as preset to save again."');
   const cancel = app.slice(app.indexOf('document.getElementById("preset-name-cancel")'), app.indexOf('  for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#profiles-form'));
-  expect(cancel).toContain('"Preset save cancelled — nothing saved. Press Save as preset to save again."');
+  expect(cancel).toContain('"Preset save cancelled. Nothing saved. Press Save as preset to save again."');
   expect(cancel).toContain('$<HTMLButtonElement>("preset-save").focus()');
   const launch = app.slice(app.indexOf("async function launch("), app.indexOf("async function launchOnce"));
-  expect(launch).toContain('setStatus("launch-status", "A launch is already running — wait for it to finish, then press Launch again.", "bad")');
+  expect(launch).toContain('setStatus("launch-status", "A launch is already running. Wait for it to finish, then press Launch again.", "bad")');
 });
 
 test("shift-click range ticking is named in the hint and Escape filter-clear names itself", () => {
@@ -798,7 +798,7 @@ test("shift-click range ticking is named in the hint and Escape filter-clear nam
   expect(html).toContain("Shift-click a tick box to tick the rows between it and the last ticked row.");
   const esc = app.slice(app.indexOf("const hadQuery"), app.indexOf("showing all machines."));
   expect(esc).toContain("const hadQuery = Boolean(fleetQuery);");
-  expect(app).toContain('if (hadQuery) $("fleet-live").textContent = "Filter cleared — showing all machines.";');
+  expect(app).toContain('if (hadQuery) $("fleet-live").textContent = "Filter cleared, showing all machines.";');
 });
 
 test("an empty machine table reads n/a across its own header columns, and rows replace it", () => {

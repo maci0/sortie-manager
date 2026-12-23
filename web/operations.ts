@@ -21,7 +21,7 @@ const logMarkup = `<form id="log-search-form" class="row">
 <ul id="log-search-results" class="ops-list"></ul>`;
 
 type Api = <T>(path: string) => Promise<T>;
-const errText = (e: unknown) => e instanceof Error && e.message ? dropPeriod(e.message) : "the manager did not say why — try again, and check the manager logs if it persists";
+const errText = (e: unknown) => e instanceof Error && e.message ? dropPeriod(e.message) : "the manager did not say why. Try again, and check the manager logs if it persists";
 type LogEntry = { ts: string | null; level: string; msg: string; [key: string]: string | number | boolean | null };
 type TimelineEvent = { time: string; action: string; exit_code: number | null };
 
@@ -73,7 +73,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     } catch (e) {
       if (version === searchVersion) {
         logStatus.classList.add("bad");
-        logStatus.textContent = `Could not search manager logs — ${errText(e)}. Adjust the filters and search again.`;
+        logStatus.textContent = `Could not search manager logs: ${errText(e)}. Adjust the filters and search again.`;
       }
     } finally {
       if (version === searchVersion) {
@@ -88,7 +88,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     const id = selected();
     timelineStatus.classList.remove("bad");
     if (!id) {
-      timelineStatus.textContent = "No machine selected — pick a machine in the fleet list, then press Refresh.";
+      timelineStatus.textContent = "No machine selected. Pick a machine in the fleet list, then press Refresh.";
       return;
     }
     const version = ++timelineVersion;
@@ -110,7 +110,7 @@ export function mountOperations(api: Api, selected: () => string | null, localTi
     } catch (e) {
       if (current()) {
         timelineStatus.classList.add("bad");
-        timelineStatus.textContent = `Could not load job timeline — ${errText(e)}. Press Refresh to try again.`;
+        timelineStatus.textContent = `Could not load job timeline: ${errText(e)}. Press Refresh to try again.`;
       }
     } finally {
       if (current()) {

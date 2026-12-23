@@ -205,7 +205,7 @@ export class Dock {
 
   private openTerm(title: string, n: number, pane: HTMLElement, entry: Tab, path: string, params: Record<string, string>, setDispose: (d: () => void) => void): Promise<number | null> {
     // A failed stylesheet leaves the terminal usable but unstyled (xterm layout helpers gone): say so at the top of the pane instead of letting it read as a broken terminal. The hint survives term.open (xterm appends its own nodes, it does not clear the pane).
-    if (xtermCssFailed) pane.append(el("p", { className: "hint" }, "Terminal styles failed to load — this terminal is unstyled. Reload the page to retry."));
+    if (xtermCssFailed) pane.append(el("p", { className: "hint" }, "Terminal styles failed to load, so this terminal is unstyled. Reload the page to retry."));
     // 13px terminal face is --step--1 (0.8125rem) in the pinned mono, like potato labels; xterm takes a number, so quote the step's px.
     const term = new Terminal({ fontFamily: "'B612 Mono', monospace", fontSize: 13, theme: THEME, cursorBlink: false, scrollback: 5000, screenReaderMode: true, linkHandler: { activate: (_e, uri) => { openTerminalLink(uri); } } });
     const fit = new FitAddon();

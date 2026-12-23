@@ -37,7 +37,6 @@ const PICK_HINT = "Select a machine for details.";
 
 type Status = { run: string | null; machine: string; machine_error: string | null };
 type Meta = {
-  launch?: "run" | "up";
   workloadTTL?: boolean;
   sessionName?: boolean;
   labels?: boolean;
@@ -190,7 +189,7 @@ function storedPresets(): { list: ReturnType<typeof import("./presets.ts")["pars
  * overwriting it would destroy the only copy the recovery docs name. Returns true when refused. */
 function refuseCorruptPresets(): boolean {
   if (!storedPresets().corrupt) return false;
-  setStatus("launch-status", "Stored presets are unreadable in this browser, so nothing was changed — your saved presets were not overwritten or emptied. Check site data/storage, then reload.", "bad");
+  setStatus("launch-status", "Stored presets are unreadable in this browser, so nothing was changed. Your saved presets were not overwritten or emptied. Check site data/storage, then reload.", "bad");
   return true;
 }
 
@@ -208,7 +207,7 @@ function storedTrash(): { list: ReturnType<typeof import("./presets.ts")["parseT
 /** Refuse while the trash a write must preserve into is unreadable. */
 function refuseCorruptTrash(): boolean {
   if (!storedTrash().corrupt) return false;
-  setStatus("launch-status", "Stored preset trash is unreadable in this browser, so nothing was changed \u2014 your saved presets and their restore copies were not overwritten. Check site data/storage, then reload.", "bad");
+  setStatus("launch-status", "Stored preset trash is unreadable in this browser, so nothing was changed. Your saved presets and their restore copies were not overwritten. Check site data/storage, then reload.", "bad");
   return true;
 }
 
@@ -355,7 +354,7 @@ function telemetryMissing(): void {
   if (telemetryFailed) return;
   telemetryFailed = true;
   telemetryBuffer = [];
-  setStatus("telemetry-state", "Telemetry chart failed to load — pick the machine again to retry.", "bad");
+  setStatus("telemetry-state", "Telemetry chart failed to load. Pick the machine again to retry.", "bad");
 }
 function ensureTelemetry(): Promise<void> {
   telemetryPromise ??= import("./telemetry.ts").then((mod) => {
@@ -431,7 +430,7 @@ async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: n
   } catch (e) {
     if (gen !== graphicsGen) return;
     console.warn("sortie-manager: plain graphics failed to load, topology unavailable", e);
-    setStatus("action-status", "Plain graphics failed to load — the topology map is unavailable. Reload the page to try again.", "bad");
+    setStatus("action-status", "Plain graphics failed to load, so the topology map is unavailable. Reload the page to try again.", "bad");
     return;
   }
   if (gen !== graphicsGen) return;
@@ -1004,7 +1003,7 @@ async function wallCardDeps(): Promise<HTMLElement> {
     return mod.wallCard(deps);
   } catch (e) {
     console.warn("sortie-manager: desktops wall import failed", e);
-    const card = dashCard("Desktops", el("p", { className: "hint" }, "Could not load the desktops wall — nothing connected. Reload the page, then try again."));
+    const card = dashCard("Desktops", el("p", { className: "hint" }, "Could not load the desktops wall, so nothing connected. Reload the page, then try again."));
     card.classList.add("wide");
     return card;
   }
@@ -1178,7 +1177,7 @@ async function bulk(verb: BulkVerb, retry?: Item[]) {
   btn.setAttribute("aria-disabled", "true");
   // finally below clears the guard on every exit, including a cancelled confirm.
   try { await bulkOnce(verb, retry); } catch (e) {
-    setStatus("bulk-status", `Could not complete the bulk action — ${errMessage(e)}. Tick the machines again and retry.`, "bad");
+    setStatus("bulk-status", `Could not complete the bulk action: ${errMessage(e)}. Tick the machines again and retry.`, "bad");
   } finally {
     bulkCancel = undefined;
     bulking = false;
@@ -1193,15 +1192,15 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
     setStatus("bulk-status", verb === "release" ? "Select at least one machine to release" : verb === "pull" ? "Select a gauntlet machine to pull work from" : "Select a running gauntlet machine", "bad");
     return;
   }
-  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) { setStatus("bulk-status", `Release cancelled — ${targets.length} machine${targets.length === 1 ? " keeps" : "s keep"} running. Press Release to release ${targets.length === 1 ? "it" : "them"}.`); return; }
-  if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { setStatus("bulk-status", `Update cancelled — nothing sent to ${targets.length} machine${targets.length === 1 ? "" : "s"}. Press Update to install the latest gauntlet and microagent.`); return; }
+  if (verb === "release" && !(await ask(`Release ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, `This stops each run, releases the machine and deletes its deploy key. Work you have not pulled is lost. Sessions: ${targets.map((i) => i.id).join(", ")}.`, "Release", true))) { setStatus("bulk-status", `Release cancelled. ${targets.length} machine${targets.length === 1 ? " keeps" : "s keep"} running. Press Release to release ${targets.length === 1 ? "it" : "them"}.`); return; }
+  if (verb === "update" && !(await ask(`Update gauntlet and microagent on ${targets.length} machine${targets.length === 1 ? "" : "s"}?`, "Each machine installs the latest verified release of both. A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { setStatus("bulk-status", `Update cancelled. Nothing sent to ${targets.length} machine${targets.length === 1 ? "" : "s"}. Press Update to install the latest gauntlet and microagent.`); return; }
   // Import before asking would fail atomically; after the confirm, a failed chunk
   // must still name itself, or the generic catch below reads as a fleet failure.
   let runBulk: typeof import("./bulk.ts")["runBulk"];
   try {
     ({ runBulk } = await import("./bulk.ts"));
   } catch (e) {
-    setStatus("bulk-status", `The bulk actions failed to load — ${errMessage(e)}. Reload the page and try again.`, "bad");
+    setStatus("bulk-status", `The bulk actions failed to load: ${errMessage(e)}. Reload the page and try again.`, "bad");
     return;
   }
   const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];
@@ -1303,7 +1302,7 @@ async function refreshGauntlet() {
     r = await api(`gauntlet?ids=${ids.join(",")}`);
   } catch (e) {
     if (gen !== gauntletGen) return;
-    setStatus("totals-note", `Could not read gauntlet stats — Gauntlet totals unavailable — ${errMessage(e)}. They retry automatically on the next fleet refresh. This refreshes automatically; if it persists, check the manager logs.`, "bad");
+    setStatus("totals-note", `Could not read gauntlet stats: ${errMessage(e)}. They retry automatically on the next fleet refresh; if this persists, check the manager logs.`, "bad");
     return;
   }
   if (gen !== gauntletGen) return;
@@ -1465,7 +1464,7 @@ function renderFacts(status?: Status) {
     ...(i.name ? [["Name", i.name] as [string, string]] : []),
     ["Labels", i.labels?.length ? i.labels.map((l) => el("span", { className: "label-chip", lang: "und", dir: "auto" }, l)) : na],
     ["Checkout", i.dir ?? na],
-    ["Machine", status?.machine_error ? `${i.machine} — status check failed: ${status.machine_error}. The fleet state above is still listed; reload the page to re-check.` : i.machine],
+    ["Machine", status?.machine_error ? `${i.machine} (status check failed: ${status.machine_error}). The fleet state above is still listed; reload the page to re-check.` : i.machine],
     ["Run", status?.run ?? "asking"],
     ["Started", `${localTime(i.created)} (${age(i.created)})`],
     ["Versions", `sortie ${i.sortie_version ?? na}, gauntlet ${i.gauntlet_version ?? na}, microagent ${i.microagent_version ?? na}`],
@@ -1528,7 +1527,7 @@ function select(id: string, focusDetail = false) {
       lastStatus = s;
       renderFacts(s);
     },
-    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status — ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
+    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
   );
   renderRunCard();
   watchStats(id);
@@ -1677,7 +1676,7 @@ async function endProcess(pid: number, started: number, comm: string) {
     // Name the control by its accessible name, not its × glyph: AT announces
     // "End <comm>, pid <pid>", so "its × button" sends a screen-reader user
     // hunting for a control that never says × (WCAG 2.4.6, 4.1.2).
-    if (i && selected === i.id) setStatus("action-status", `End cancelled — ${comm} (pid ${pid}) keeps running on ${shortName(i)}. Press End ${comm}, pid ${pid} to end it.`);
+    if (i && selected === i.id) setStatus("action-status", `End cancelled. ${comm} (pid ${pid}) keeps running on ${shortName(i)}. Press End ${comm}, pid ${pid} to end it.`);
     return;
   }
   // The confirm awaited: if the user switched machines meanwhile, the kill must not land on the new one.
@@ -1703,7 +1702,7 @@ async function endProcess(pid: number, started: number, comm: string) {
     setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
   } catch (e) {
     releaseSubmitKey(pullSubmits, `kill:${i.id}`, e);
-    setStatus("action-status", `Could not end ${comm} (pid ${pid}) — ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
+    setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
   } finally {
     killing.delete(killId);
     syncBtn(false);
@@ -1889,7 +1888,7 @@ async function probe(id: string, profile: string) {
     );
     refocus(probeFocus, box);
   } catch (e) {
-    if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `Could not read the ${profile} profile — ${errMessage(e)}. It retries automatically; pick the machine again to retry now.`));
+    if (id === selected && gen === probeGen) box.replaceChildren(el("p", { className: "status-line bad" }, `Could not read the ${profile} profile: ${errMessage(e)}. It retries automatically; pick the machine again to retry now.`));
   }
 }
 
@@ -1956,7 +1955,7 @@ async function showDesktopLazy(target: HTMLElement, id: string, thumbnail: boole
     return showDesktop(target, id, thumbnail);
   } catch (e) {
     console.warn("sortie-manager: desktop import failed", e);
-    target.replaceChildren(el("p", { className: "hint" }, `Could not load the desktop view — nothing connected. Reload the page, then press ${thumbnail ? "Show desktops" : "Desktop"} again.`));
+    target.replaceChildren(el("p", { className: "hint" }, `Could not load the desktop view, so nothing connected. Reload the page, then press ${thumbnail ? "Show desktops" : "Desktop"} again.`));
     return () => {};
   }
 }
@@ -1970,7 +1969,7 @@ function term(kind: string, extra: Record<string, string> = {}) {
   return dock().then(
     (d) => d.open(`${titles[kind] ?? kind} ${name}`, "/ws/term", { kind, id: i.id, ...extra }),
     () => {
-      setStatus("action-status", "Could not open the terminal — it failed to load, so nothing ran. Reload the page, then press the terminal button again.", "bad");
+      setStatus("action-status", "Could not open the terminal. It failed to load, so nothing ran. Reload the page, then press the terminal button again.", "bad");
       return null;
     },
   );
@@ -2000,7 +1999,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         const { openArtifacts } = await import("./artifacts.ts");
         if (current()?.id === i.id) openArtifacts(i.id, opener, browserTimers);
       } catch (e) {
-        if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts — ${errMessage(e)}. Press Artifacts to try again.`, "bad");
+        if (current()?.id === i.id) setStatus("action-status", `Could not open artifacts: ${errMessage(e)}. Press Artifacts to try again.`, "bad");
       }
       return;
     case "desktop":
@@ -2042,7 +2041,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       void term("components", { mode: "check" });
       return;
     case "update":
-      if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { if (selected === i.id) setStatus("action-status", `Update cancelled — nothing sent to ${shortName(i)}. Press Update to install the latest gauntlet and microagent.`); return; }
+      if (!(await ask(`Update gauntlet and microagent on ${shortName(i)}?`, "A running gauntlet loop reloads the new binary at its next review boundary.", "Update"))) { if (selected === i.id) setStatus("action-status", `Update cancelled. Nothing sent to ${shortName(i)}. Press Update to install the latest gauntlet and microagent.`); return; }
       if (selected !== i.id) return; // confirm awaited: the machine the user confirmed on may no longer be selected
       // One key per clicked update, held across a lost-socket reopen (like the HTTP
       // twin): a retried socket replays the settled outcome instead of installing twice.
@@ -2061,7 +2060,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
         releaseSubmitKey(pullSubmits, i.id, e);
-        if (selected === i.id) setStatus("action-status", `Could not pull work from ${shortName(i)} — ${errMessage(e)}. Press Pull work to try again.`, "bad");
+        if (selected === i.id) setStatus("action-status", `Could not pull work from ${shortName(i)}: ${errMessage(e)}. Press Pull work to try again.`, "bad");
       } finally {
         acting = false;
         pullBtns.forEach((b) => { b.removeAttribute("aria-busy"); b.disabled = false; });
@@ -2070,7 +2069,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     }
     case "release": {
       if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }
-      if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) { if (selected === i.id) setStatus("action-status", `Release cancelled — ${shortName(i)} keeps running. Press Release to release it.`); return; }
+      if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) { if (selected === i.id) setStatus("action-status", `Release cancelled. ${shortName(i)} keeps running. Press Release to release it.`); return; }
       if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
       acting = true;
       const actBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
@@ -2121,7 +2120,7 @@ async function needMeta(): Promise<boolean> {
 // A failed boot meta is terminal for dialogs (no poll refetches it and the fleet
 // count owns the Retry button), so the click that cannot open names that retry
 // instead of asking the user to try again in a moment forever.
-const META_LOAD_FAILED = "Could not load the manager settings — press Retry in the header, or reload the page";
+const META_LOAD_FAILED = "Could not load the manager settings. Press Retry in the header, or reload the page.";
 const ACTION_BUSY = "Another action is already running on this machine; wait for it to finish";
 
 function setupNomad(jobs: string[]) {
@@ -2135,7 +2134,7 @@ function setupNomad(jobs: string[]) {
       button.onclick = () => open(button);
       open(button);
     } catch (e) {
-      activity.toast(`Could not open Nomad — ${errMessage(e)}. Press Nomad to try again.`, "failed");
+      activity.toast(`Could not open Nomad: ${errMessage(e)}. Press Nomad to try again.`, "failed");
     } finally {
       button.disabled = false;
     }
@@ -2158,19 +2157,19 @@ function launchProfiles(): [string, string][] {
   return [...(meta?.profiles ?? []).map((p) => [p, p] as [string, string]), ...customs.map((c) => [`custom:${c.name}`, `${c.name} (yours)`] as [string, string])];
 }
 
-// sortie rejects --image for gauntlet/shell/docker, --env-file for shell (and gauntlet on
-// pre-0.17 `up`), profile args for shell/docker on `run`, and --message/--rendezvous for ssh/provider.
+// sortie rejects --image for gauntlet/shell/docker, --env-file for shell, profile args for
+// built-in no-arg profiles, and --message/--rendezvous for ssh/provider.
 function scriptProfile(profile: string): boolean {
   return profile !== "gauntlet" && profile !== "shell";
 }
 function supportsEnvFile(profile: string): boolean {
-  return meta?.launch === "up" ? scriptProfile(profile) : profile !== "shell";
+  return profile !== "shell";
 }
 function supportsImage(profile: string): boolean {
   return scriptProfile(profile) && profile !== "docker";
 }
 function supportsArgs(profile: string): boolean {
-  return meta?.launch === "up" || (profile !== "shell" && profile !== "docker");
+  return !launchPresets.NO_ARGS_PROFILES.has(profile);
 }
 function cloudBackend(backend: string): boolean {
   return backend !== "ssh" && backend !== "provider";
@@ -2199,9 +2198,9 @@ function syncLaunchFields() {
     const sel = document.getElementById("launch-rendezvous") as HTMLSelectElement | null;
     if (sel) {
       for (const opt of sel.options) {
-        if (opt.value === "tailnet") opt.disabled = backend === "agy";
+        if (opt.value === "tailnet" || opt.value === "boot") opt.disabled = backend === "agy";
       }
-      if (backend === "agy" && sel.value === "tailnet") sel.value = "";
+      if (backend === "agy" && (sel.value === "tailnet" || sel.value === "boot")) sel.value = "";
     }
   }
 }
@@ -2354,7 +2353,7 @@ function releaseSubmitKey(map: Map<string, { key: string; payload: string }> | {
 }
 
 async function launch(f: HTMLFormElement) {
-  if (launching) { setStatus("launch-status", "A launch is already running — wait for it to finish, then press Launch again.", "bad"); return; }
+  if (launching) { setStatus("launch-status", "A launch is already running. Wait for it to finish, then press Launch again.", "bad"); return; }
   launching = true;
   const go = $<HTMLButtonElement>("launch-go");
   const label = go.textContent;
@@ -2387,8 +2386,8 @@ async function launchOnce(f: HTMLFormElement) {
   if (!termDock) {
     // The launch dialog is closed by submit, so `launch-status` inside it reads as
     // silence: the fleet-page line (and its toast) is the one the user is looking at.
-    activity.toast("Could not launch — the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "failed");
-    setStatus("fleet-action-status", "Could not launch — the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");
+    activity.toast("Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "failed");
+    setStatus("fleet-action-status", "Could not launch: the terminal failed to load, so nothing was started. Reload the page, then Launch again.", "bad");
     return;
   }
   // One key per submit, held across retries (see `submitKey`): a reconnected or
@@ -2402,8 +2401,8 @@ async function launchOnce(f: HTMLFormElement) {
     // socket existed, so nothing launched and the key may go; a socket that closed
     // without an exit frame resolves null below and keeps its key there instead.
     clearSubmitKey(launchSubmit, "launch");
-    activity.toast(`Could not launch — ${errMessage(e)}. Press Launch to try again.`, "failed");
-    setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Press Launch to try again.`, "bad");
+    activity.toast(`Could not launch: ${errMessage(e)}. Press Launch to try again.`, "failed");
+    setStatus("fleet-action-status", `Could not launch: ${errMessage(e)}. Press Launch to try again.`, "bad");
     return;
   }
   await refreshFleet();
@@ -2412,7 +2411,7 @@ async function launchOnce(f: HTMLFormElement) {
     // launched server-side: keep the key so a resubmit replays instead of re-provisioning.
     // The terminal tab already shows the launch output; name it here too, or a refused
     // launch reads as nothing happened once the dialog closes.
-    setStatus("fleet-action-status", code === null ? "Launch outcome unknown — the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : `Launch failed (exit ${code}) — see the terminal output. Fix the problem, then press Launch to try again.`, "bad");
+    setStatus("fleet-action-status", code === null ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
     return;
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
@@ -2442,7 +2441,7 @@ async function queueLaunch(spec: Record<string, unknown>, count: number) {
   } catch (e) {
     releaseSubmitKey(launchSubmit, "launch", e);
     // The launch dialog already closed, so the next step is reopening it; a network/protocol failure keeps the submit key, so the resubmit replays instead of provisioning twice.
-    setStatus("fleet-action-status", `Could not launch — ${errMessage(e)}. Press Launch machine to reopen the form, correct it and submit again.`, "bad");
+    setStatus("fleet-action-status", `Could not launch: ${errMessage(e)}. Press Launch machine to reopen the form, correct it and submit again.`, "bad");
   }
 }
 
@@ -2523,11 +2522,11 @@ function savePresetAs() {
     const replacement = next.find((p) => presetName(p.name) === presetName(name));
     if (prior && replacement && JSON.stringify(prior.form) !== JSON.stringify(replacement.form)
       && !storeSet(PRESET_TRASH_KEY, JSON.stringify(trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), prior)))) {
-      throw new Error("could not save the preset: browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data, then press Save preset again.");
+      throw new Error("browser storage is unavailable, so no restore copy of the prior preset could be kept. The prior preset is still listed; allow this site to store data");
     }
-    if (!storeSet(PRESETS_KEY, JSON.stringify(next))) throw new Error("could not save the preset: browser storage is unavailable");
+    if (!storeSet(PRESETS_KEY, JSON.stringify(next))) throw new Error("browser storage is unavailable");
   } catch (e) {
-    setStatus("launch-status", `Could not save the preset — ${errMessage(e)}. Press Save preset to try again.`, "bad");
+    setStatus("launch-status", `Could not save the preset: ${errMessage(e)}. Press Save preset to try again.`, "bad");
     nameEl.setAttribute("aria-invalid", "true");
     describeByStatus(nameEl, "launch-status");
     nameEl.focus();
@@ -2544,7 +2543,7 @@ function savePresetAs() {
 async function deleteChosenPreset() {
   const { deletePreset, trashPreset, parseTrash, presetName } = launchPresets;
   const name = $<HTMLSelectElement>("launch-preset").value;
-  if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) { if (name) setStatus("launch-status", `Delete cancelled — preset ${name} is still listed. Press Delete preset to delete it.`); return; }
+  if (!name || !(await ask(`Delete preset ${name}?`, "The form keeps its values; only the saved preset goes. It stays in the browser trash for restore.", "Delete", true))) { if (name) setStatus("launch-status", `Delete cancelled. Preset ${name} is still listed. Press Delete preset to delete it.`); return; }
   const delBtn = $<HTMLButtonElement>("preset-delete");
   delBtn.disabled = true;
   delBtn.setAttribute("aria-busy", "true");
@@ -2556,11 +2555,11 @@ async function deleteChosenPreset() {
     // fails the delete refuses and the preset stays listed, never gone
     // past its only in-browser restore point (docs/recovery.md).
     if (victim && !storeSet(PRESET_TRASH_KEY, JSON.stringify(trashPreset(parseTrash(storeGet(PRESET_TRASH_KEY)), victim)))) {
-      setStatus("launch-status", "Could not delete the preset — browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
+      setStatus("launch-status", "Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again.", "bad");
       return;
     }
     if (!storeSet(PRESETS_KEY, JSON.stringify(deletePreset(list, name)))) {
-      setStatus("launch-status", "Could not delete the preset — browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again.", "bad");
+      setStatus("launch-status", "Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again.", "bad");
       return;
     }
     fillPresets("");
@@ -2578,7 +2577,7 @@ function exportPresets() {
   // the "Exported presets" line looked like a completed backup with nothing in it.
   // Name the empty state instead, like every other empty surface in the dialog.
   const list = storedPresets().list;
-  if (!list.length) { setStatus("launch-status", "No presets to export — save a preset first, then Export presets."); return; }
+  if (!list.length) { setStatus("launch-status", "No presets to export. Save a preset first, then Export presets."); return; }
   const blob = new Blob([serializePresets(list)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   // The revoke timer is armed in `finally`: a `link.click()` throw otherwise
@@ -2611,7 +2610,7 @@ async function importPresets(file: File) {
     // throw left is reading the chosen file. Naming it
     // as an invalid backup sent the user to re-export a good file while the
     // real fault — an unreadable file handle — stayed hidden.
-    setStatus("launch-status", `Could not import presets — that file could not be read (${errMessage(e)}). Pick the backup file again, then Import it.`, "bad");
+    setStatus("launch-status", `Could not import presets: that file could not be read (${errMessage(e)}). Pick the backup file again, then Import it.`, "bad");
     return;
   }
   if (!merged) {
@@ -2623,10 +2622,10 @@ async function importPresets(file: File) {
     const live = new Set(storedPresets().list.map((p) => p.name));
     const restored = [...trash].reverse().find((p) => !live.has(p.name));
     if (restored) {
-      setStatus("launch-status", `Could not import that file — it is not a valid presets backup. Export the current presets file again, then Import it. (Deleted preset ${restored.name} is still kept in the browser trash; re-save a preset with that name to restore it.)`, "bad");
+      setStatus("launch-status", `Could not import that file: it is not a valid presets backup. Export the current presets file again, then Import it. (Deleted preset ${restored.name} is still kept in the browser trash; re-save a preset with that name to restore it.)`, "bad");
       return;
     }
-    setStatus("launch-status", "Could not import presets — that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");
+    setStatus("launch-status", "Could not import presets: that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");
     return;
   }
   // Preserve the live form an import overwrites (import wins by name): trash it
@@ -2642,12 +2641,12 @@ async function importPresets(file: File) {
     let trash = parseTrash(storeGet(PRESET_TRASH_KEY));
     for (const p of overwritten) trash = trashPreset(trash, p);
     if (!storeSet(PRESET_TRASH_KEY, JSON.stringify(trash))) {
-      setStatus("launch-status", "Could not import presets — browser storage is unavailable, so no restore copy of the presets being replaced could be kept. Nothing was changed; allow this site to store data, then Import again.", "bad");
+      setStatus("launch-status", "Could not import presets: browser storage is unavailable, so no restore copy of the presets being replaced could be kept. Nothing was changed; allow this site to store data, then Import again.", "bad");
       return;
     }
   }
   if (!storeSet(PRESETS_KEY, JSON.stringify(merged))) {
-    setStatus("launch-status", "Could not import presets — browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");
+    setStatus("launch-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");
     return;
   }
   fillPresets("");
@@ -2718,7 +2717,7 @@ async function openProfiles(keepEdit = false, opener?: HTMLElement | null) {
             // A native confirm prompt cannot run inside the modal Profiles dialog (focus is trapped
             // behind it and the return path is inconsistent), so use the styled ask() dialog,
             // which stacks above it and returns focus to this button (WCAG 2.1.1, 2.4.3).
-            if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits and load this profile?", "The unsaved edits to the profile in the editor are lost.", "Discard edits", true))) { setStatus("profile-status", `Load cancelled — the unsaved profile edits are kept. Press ${c.name} again to load it and discard them.`); return; }
+            if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits and load this profile?", "The unsaved edits to the profile in the editor are lost.", "Discard edits", true))) { setStatus("profile-status", `Load cancelled. The unsaved profile edits are kept. Press ${c.name} again to load it and discard them.`); return; }
             profileLoaded = { name: c.name, script: c.script };
             nameEl.value = c.name;
             scriptEl.value = c.script;
@@ -2762,7 +2761,7 @@ async function saveProfile(remove: boolean) {
     const why = !name || nameEl.validity.valueMissing ? "is required"
       : nameEl.validity.patternMismatch ? "must be lowercase letters, digits and hyphens, up to 40 characters, starting with a letter or digit"
       : "is not valid yet";
-    setStatus("profile-status", `Profile name ${why} — fix it, then ${remove ? "delete" : "save"} again.`, "bad");
+    setStatus("profile-status", `Profile name ${why}. Fix it, then ${remove ? "delete" : "save"} again.`, "bad");
     nameEl.setAttribute("aria-invalid", "true");
     describeByStatus(nameEl, "profile-status");
     nameEl.focus();
@@ -2783,7 +2782,7 @@ async function saveProfile(remove: boolean) {
         delBtn.disabled = !name;
         return;
       }
-      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); saveBtn.disabled = false; delBtn.disabled = !name; setStatus("profile-status", `Delete cancelled — the profile ${name} is kept. Press Delete profile to delete it.`); return; }
+      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); saveBtn.disabled = false; delBtn.disabled = !name; setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
       const delPayload = "{}";
       await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, `profile-delete:${name}`, delPayload) }, body: delPayload });
       clearSubmitKey(profileSubmits, `profile-delete:${name}`);
@@ -2802,7 +2801,7 @@ async function saveProfile(remove: boolean) {
     // A lost response keeps its key, so the retry replays instead of re-trashing
     // (save) or re-deleting (delete) past the restore point.
     releaseSubmitKey(profileSubmits, remove ? `profile-delete:${name}` : `profile-put:${name}`, e);
-    setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile — ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
+    setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile: ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
     // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
     // Delete: focus was on the clicked Delete button, which the catch re-enables
     // below; leaving it there keeps the retry one press away, so only save moves.
@@ -2873,7 +2872,7 @@ async function boot() {
     logDetails.removeEventListener("toggle", loadOperations);
     timelineDetails.removeEventListener("toggle", loadOperations);
     void import("./operations.ts").then(({ mountOperations }) => mountOperations(api, () => selected, localTime)).catch((e: unknown) => {
-      setStatus("action-status", `Could not open manager logs or job timeline — ${errMessage(e)}. Close and reopen the panel to try again.`, "bad");
+      setStatus("action-status", `Could not open manager logs or job timeline: ${errMessage(e)}. Close and reopen the panel to try again.`, "bad");
       logDetails.addEventListener("toggle", loadOperations);
       timelineDetails.addEventListener("toggle", loadOperations);
     });
@@ -2904,7 +2903,7 @@ async function boot() {
             openHistory ??= (await import("./history.ts")).mountHistory(api);
             openHistory(button);
           } catch (error) {
-            activity.toast(`Could not open History — ${errMessage(error)}. Press History to try again.`, "failed");
+            activity.toast(`Could not open History: ${errMessage(error)}. Press History to try again.`, "failed");
           } finally { button.disabled = false; }
         };
         document.querySelector(".bar-actions")?.append(button);
@@ -3054,7 +3053,7 @@ async function boot() {
       // The hint promises Escape clears (index.html fleet-filter-hint): name the clear
       // when it removed a query, so a cleared filter reads as an action, not a vanished
       // list with no reason in its live line (fleet-live already speaks for renderFleet).
-      if (hadQuery) $("fleet-live").textContent = "Filter cleared — showing all machines.";
+      if (hadQuery) $("fleet-live").textContent = "Filter cleared, showing all machines.";
     } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (t === filter || t.classList.contains("pick"))) {
       const picks = [...$("fleet").querySelectorAll<HTMLButtonElement>(".pick")];
       const at = picks.indexOf(t as HTMLButtonElement);
@@ -3104,7 +3103,7 @@ async function boot() {
     const row = $("preset-name-row");
     if (!row.hidden) {
       row.hidden = true;
-      setStatus("launch-status", "Preset save cancelled — nothing saved. Press Save as preset to save again.");
+      setStatus("launch-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again.");
       return;
     }
     row.hidden = false;
@@ -3113,7 +3112,7 @@ async function boot() {
     input.focus();
   });
   $("preset-name-save").addEventListener("click", savePresetAs);
-  document.getElementById("preset-name-cancel")?.addEventListener("click", () => { $("preset-name-row").hidden = true; setStatus("launch-status", "Preset save cancelled — nothing saved. Press Save as preset to save again."); $<HTMLButtonElement>("preset-save").focus(); });
+  document.getElementById("preset-name-cancel")?.addEventListener("click", () => { $("preset-name-row").hidden = true; setStatus("launch-status", "Preset save cancelled. Nothing saved. Press Save as preset to save again."); $<HTMLButtonElement>("preset-save").focus(); });
   for (const el of document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("#profiles-form input, #profiles-form textarea")) {
     el.addEventListener("input", syncProfileUnsaved);
     el.addEventListener("change", syncProfileUnsaved);
@@ -3155,7 +3154,7 @@ async function boot() {
         : first.validity.rangeOverflow ? `must be at most ${first instanceof HTMLInputElement ? first.max || "the maximum" : "the maximum"}`
         : first.validity.rangeUnderflow ? `must be at least ${first instanceof HTMLInputElement ? first.min || "the minimum" : "the minimum"}`
         : "is not valid yet";
-      setStatus("launch-status", `${label} ${why} — fix it, then launch again.`, "bad");
+      setStatus("launch-status", `${label} ${why}. Fix it, then launch again.`, "bad");
       first.setAttribute("aria-invalid", "true");
       // describeByStatus preserves the static hint (launch-dir-hint/count-hint) beside the error (WCAG 1.3.1);
       // the naive join duplicated launch-status on a repeat submit, which AT read twice.
@@ -3203,7 +3202,7 @@ async function boot() {
   // Escape closes a native dialog without the click handler: keep the same draft either way out.
   $<HTMLDialogElement>("launch").addEventListener("close", storeLaunchDraft);
   $("profiles-close").addEventListener("click", async () => {
-    if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true))) { setStatus("profile-status", "Close cancelled — the unsaved profile edits are kept. Press Close again to discard them."); return; }
+    if (syncProfileUnsaved() && !(await ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true))) { setStatus("profile-status", "Close cancelled. The unsaved profile edits are kept. Press Close again to discard them."); return; }
     $<HTMLDialogElement>("profiles").close();
   });
   // Escape is the same door out: cancel the close while edits are unsaved.
@@ -3214,7 +3213,7 @@ async function boot() {
     e.preventDefault();
     void ask("Discard unsaved profile edits?", "Unsaved edits will be lost.", "Discard edits", true).then((discard) => {
       if (discard) $<HTMLDialogElement>("profiles").close();
-      else setStatus("profile-status", "Close cancelled — the unsaved profile edits are kept. Press Close again to discard them.");
+      else setStatus("profile-status", "Close cancelled. The unsaved profile edits are kept. Press Close again to discard them.");
     });
   });
   $("doctor-close-top").addEventListener("click", () => $<HTMLDialogElement>("doctor").close());
@@ -3237,18 +3236,18 @@ async function boot() {
     pruneBtn.setAttribute("aria-busy", "true");
     pruneBtn.textContent = "Pruning…";
     try {
-      if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) { setStatus("fleet-action-status", "Prune cancelled — nothing pruned. Press Prune old sessions to forget archived or cancelled sessions."); return; }
+      if (!(await ask("Prune the fleet?", "sortie forgets archived or cancelled Grok sessions and deletes their deploy keys. Running machines are not touched.", "Prune old sessions"))) { setStatus("fleet-action-status", "Prune cancelled. Nothing pruned. Press Prune old sessions to forget archived or cancelled sessions."); return; }
       try {
         const r = await api<{ removed: string[] }>("prune", { method: "POST", headers: { "idempotency-key": submitKey(pruneSubmits, "prune", "{}") } });
         clearSubmitKey(pruneSubmits, "prune");
         setStatus("fleet-action-status", r.removed.length ? `Pruned ${r.removed.length} session${r.removed.length === 1 ? "" : "s"}` : "No archived or cancelled sessions", "good");
       } catch (e) {
         releaseSubmitKey(pruneSubmits, "prune", e);
-        setStatus("fleet-action-status", `Could not prune old sessions — ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
+        setStatus("fleet-action-status", `Could not prune old sessions: ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
       }
     } catch (e) {
       console.error("sortie-manager: prune action failed", e);
-      setStatus("fleet-action-status", `Could not prune old sessions — ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
+      setStatus("fleet-action-status", `Could not prune old sessions: ${errMessage(e)}. Press Prune old sessions to try again.`, "bad");
     } finally {
       pruneBtn.disabled = false;
       pruneBtn.removeAttribute("aria-busy");
@@ -3305,10 +3304,10 @@ async function guard(p: Promise<unknown>, statusId?: string) {
       // Clear first so an identical repeated failure still announces (WCAG 4.1.3).
       const announceDoctor = $("doctor-status");
       announceDoctor.textContent = "";
-      announceDoctor.textContent = `Could not load preflight — ${errMessage(e)}. Press Run checks to try again.`;
-      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, `Could not load preflight — ${errMessage(e)}.`));
+      announceDoctor.textContent = `Could not load preflight: ${errMessage(e)}. Press Run checks to try again.`;
+      $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, `Could not load preflight: ${errMessage(e)}.`));
     }
-    else if (statusId) setStatus(statusId, `Could not complete the action — ${errMessage(e)}. Check the connection, then try again.`, "bad");
+    else if (statusId) setStatus(statusId, `Could not complete the action: ${errMessage(e)}. Check the connection, then try again.`, "bad");
   }
 }
 

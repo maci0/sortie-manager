@@ -82,12 +82,12 @@ near_miss() {
 }
 fake_usage() {
   cli_out \
-    'fake-sortie — test stand-in for sortie -o json (tests/fixtures)' \
+    'fake-sortie: test stand-in for sortie -o json (tests/fixtures)' \
     '' \
     'Usage: fake-sortie [-o json] <command> [args]' \
     '       fake-sortie --help | --version' \
     '' \
-    'Commands: schema ls run|up rm pull prune doctor nomad history <id> status <id> ssh <id> <script>' \
+    'Commands: schema ls run rm pull prune doctor nomad history <id> status <id> ssh <id> <script>' \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
 }
@@ -128,7 +128,7 @@ case ${1:-} in
     # Managed-start refusals name their cause so the route can log kind/exitCode.
     cli_err '%s\n' '{"error":{"kind":"internal","message":"nomad server did not start"}}'; exit 1
     ;;
-  run | up)
+  run)
     # A launch fails when its message says so, and echoes whether it ran detached.
     detached=false
     for a in "$@"; do
@@ -220,7 +220,7 @@ case ${1:-} in
     fi
     ;;
   *)
-    _hint=$(near_miss "${1:-}" schema ls run up rm pull prune doctor nomad history status ssh --help --version -h -V)
+    _hint=$(near_miss "${1:-}" schema ls run rm pull prune doctor nomad history status ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
     cli_err '{"error":{"kind":"usage","message":"fake-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint"
     exit 2

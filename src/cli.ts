@@ -64,7 +64,7 @@ export function packageVersion(): string {
 
 export const CLI_HELP = (version: string): string =>
   [
-    `sortie-manager ${version} — browser cockpit for sortie (fleet, terminals, profiles)`,
+    `sortie-manager ${version}: browser cockpit for sortie (fleet, terminals, profiles)`,
     "",
     "Usage: bun src/server.ts [OPTIONS]",
     "       bun start [OPTIONS]        (same entry point, via package.json)",

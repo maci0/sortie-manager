@@ -270,7 +270,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
       if (!cancel.signal.aborted) {
         console.error("sortie-manager: resource scan failed", e);
         status.classList.add("bad");
-        status.textContent = `Resource sampling failed — ${e instanceof Error ? e.message : String(e)}. Press Refresh samples to try again.`;
+        status.textContent = `Resource sampling failed: ${e instanceof Error ? e.message : String(e)}. Press Refresh samples to try again.`;
       }
     };
     void (async () => {
@@ -303,7 +303,7 @@ export function resourceOverview(fleet: () => Machine[], interval: () => number,
     }));
     if (failedNames.length && !cancel.signal.aborted) {
       status.classList.add("bad");
-      status.textContent = `Could not sample ${failedNames.join(", ")} — shown as n/a. Press Refresh samples to try again.`;
+      status.textContent = `Could not sample ${failedNames.join(", ")}. Shown as n/a. Press Refresh samples to try again.`;
     }
     done();
     })().catch(failScan);

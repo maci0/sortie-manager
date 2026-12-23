@@ -53,7 +53,7 @@ export function mountPaseo(
       // reportValidity()'s bubble is visual-only and invisible to AT; name the field in the
       // live status, mark it invalid, and focus it (WCAG 3.3.1/3.3.3/4.1.3), keeping the hint.
       const why = input.validity.valueMissing ? "is required" : input.validity.rangeOverflow ? `must be at most ${input.max || "65535"}` : input.validity.rangeUnderflow ? `must be at least ${input.min || "1"}` : "needs a whole number";
-      setStatus("paseo-status", `Local Paseo port ${why} — fix it, then start the forward again.`, "bad");
+      setStatus("paseo-status", `Local Paseo port ${why}. Fix it, then start the forward again.`, "bad");
       input.setAttribute("aria-invalid", "true");
       const ids = new Set((input.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean));
       ids.add("paseo-status");
@@ -89,7 +89,7 @@ export function mountPaseo(
         }
         if (current()?.id === i.id && !paseoPending.has(i.id)) {
           connection(localPort);
-          setStatus("paseo-status", recovery ? `Could not change the Paseo forward — ${errMessage(e)} (status refresh also failed: ${recovery}; pick this machine again to re-check).` : `Could not change the Paseo forward — ${errMessage(e)}. Press ${localPort === null ? "Start Paseo forward" : "Stop Paseo forward"} to try again.`, "bad");
+          setStatus("paseo-status", recovery ? `Could not change the Paseo forward: ${errMessage(e)} (status refresh also failed: ${recovery}; pick this machine again to re-check).` : `Could not change the Paseo forward: ${errMessage(e)}. Press ${localPort === null ? "Start Paseo forward" : "Stop Paseo forward"} to try again.`, "bad");
         }
       }
     }

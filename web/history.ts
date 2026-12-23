@@ -160,7 +160,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
     let ids = [...sessions.selectedOptions].map((item) => item.value);
     if (ids.length > 8) {
       status.className = "status-line bad";
-      status.textContent = `Select up to eight sessions — ${ids.length} are selected. Deselect the extra ${ids.length - 8}, then Refresh.`;
+      status.textContent = `Select up to eight sessions. ${ids.length} are selected. Deselect the extra ${ids.length - 8}, then Refresh.`;
       // Clear the previous chart like a failed load does: keeping it would let the
       // blocked selection read as the series still on screen.
       summary.replaceChildren();
@@ -255,7 +255,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       // A failed load keeps no stale chart: the graph, summary and alerts still described the
       // previous selections, so the next action after a failure read the wrong series as current.
       status.className = "status-line bad";
-      status.textContent = `Could not load history — ${error instanceof Error ? error.message : String(error)}. Press Refresh to try again.`;
+      status.textContent = `Could not load history: ${error instanceof Error ? error.message : String(error)}. Press Refresh to try again.`;
       summary.replaceChildren();
       events.replaceChildren();
       graph.hidden = true;

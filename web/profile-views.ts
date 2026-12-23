@@ -236,7 +236,7 @@ function details(i: Item, reading: Reading, run: Run | undefined, path = ""): HT
     const limit = 4;
     const rows = path && card.paths ? card.rows.filter((_, n) => card.paths?.[n] === path) : card.rows;
     for (const [key, value] of rows.slice(0, limit)) line(`${key} · ${value}`);
-    if (rows.length > limit) line(`+${rows.length - limit} more — open this machine for the rest`);
+    if (rows.length > limit) line(`+${rows.length - limit} more. Open this machine for the rest.`);
   }
   if (reading.failed) line("Probe unavailable");
   if (!box.childNodes.length) line("n/a");
@@ -406,7 +406,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     // landing on the disabled select hears why via this note, and sighted users see it
     // (WCAG 3.3.1/4.1.2). `status` already announces the scan; this names the filter.
     filters.setAttribute("aria-describedby", "worker-paths-checking");
-    const checking = el("p", { className: "hint", id: "worker-paths-checking" }, "Checking workers — paths appear here when the check finishes");
+    const checking = el("p", { className: "hint", id: "worker-paths-checking" }, "Checking workers. Paths appear here when the check finishes.");
     filters.append(new Option("Checking workers", ""));
     filters.onchange = () => {
       filterWorkers();
@@ -471,7 +471,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
       refresh.textContent = refreshLabel;
       if (!signal.aborted) {
         console.error("sortie-manager: workload scan failed", e);
-        status.textContent = `Workload check failed — ${e instanceof Error ? e.message : String(e)}. Press Refresh readings to try again.`;
+        status.textContent = `Workload check failed: ${e instanceof Error ? e.message : String(e)}. Press Refresh readings to try again.`;
       }
     };
     try {
@@ -579,7 +579,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
     // completion ("Checked …"), so a failure note written per-worker would be
     // clobbered by the last completion. The abort re-entry below reschedules
     // unsettled work only when not aborted; a settled failure stays named here.
-    if (!signal.aborted && failedSamples.length) status.textContent = `Could not sample ${failedSamples.join(", ")} — shown as n/a. Press Refresh readings to try again.`;
+    if (!signal.aborted && failedSamples.length) status.textContent = `Could not sample ${failedSamples.join(", ")}. Shown as n/a. Press Refresh readings to try again.`;
     if (!signal.aborted && (cluster || profile === "blender")) updateFilters();
     if (!signal.aborted && sort) reorder(fleetOrder);
     current = undefined;

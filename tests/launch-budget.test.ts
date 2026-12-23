@@ -33,7 +33,7 @@ test("TTL requires schema support and a detached runnable profile with safe clea
   expect(() => launchArgv({ ...spec, ttlSeconds: null }, schema, { ttlLimit: 120 })).toThrow("integer");
   expect(() => launchArgv({ ...spec, keep: true }, schema, { ttlLimit: 120 })).toThrow("keeping");
   expect(() => launchArgv({ ...spec, profile: "shell" }, schema, { ttlLimit: 120 })).toThrow("shell");
-  expect(() => launchArgv(spec, { ...schema, launch: "up", workloadTTL: false }, { ttlLimit: 120 })).toThrow("run --ttl");
+  expect(() => launchArgv(spec, { ...schema, workloadTTL: false }, { ttlLimit: 120 })).toThrow("run --ttl");
   expect(() => launchArgv(spec, schema, { ttlLimit: 120, terminal: true })).toThrow("detached");
 });
 

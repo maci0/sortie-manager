@@ -107,7 +107,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
     } catch (error) {
       if (dialog.open) {
         status.classList.add("bad");
-        status.textContent = `Could not load provisioning jobs — ${errText(error)}. Press Retry loading jobs to try again.`;
+        status.textContent = `Could not load provisioning jobs: ${errText(error)}. Press Retry loading jobs to try again.`;
         retry.hidden = false;
         // Focus the retry only while focus sits on the dialog's own chrome: stealing
         // it from the page behind (closed-dialog race) or a queue button would strand
@@ -140,7 +140,7 @@ export function provisioningPanel(api: API, changed: () => void, timers: Browser
       status.textContent = notice;
       await refresh();
     } catch (error) {
-      notice = `Could not cancel queued copies — ${errText(error)}. Press Cancel queued copies to try again.`;
+      notice = `Could not cancel queued copies: ${errText(error)}. Press Cancel queued copies to try again.`;
       noticeBad = true;
       status.classList.add("bad");
       status.textContent = notice;

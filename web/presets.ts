@@ -2,7 +2,8 @@ import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { graphemeSegmenter } from "../grapheme.ts";
 import { hasInvisible } from "../invisible.ts";
-import { MAX_TTL_SECONDS } from "../launchlimits.ts";
+import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
+export { NO_ARGS_PROFILES };
 /**
  * Named presets store the full launch form as localStorage JSON. Treat other tabs, older
  * builds and hand edits as untrusted. Invalid JSON or shape yields no presets here; the

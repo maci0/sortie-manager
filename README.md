@@ -8,7 +8,7 @@ sortie-manager runs locally and calls the `sortie` CLI with server-built argumen
 
 ## Run it
 
-Needs `bun` 1.4.5 ([bun](https://bun.sh); `packageManager` in package.json, `.tool-versions` for mise/asdf, `make install` refuses any other version) and `sortie` on `PATH`. The server host is Linux or macOS (POSIX process groups, POSIX `sh` scripts); Windows is not supported. Watched machines are Linux (`/proc` telemetry).
+Needs `bun` 1.5.0 ([bun](https://bun.sh); `packageManager` in package.json, `.tool-versions` for mise/asdf, `make install` refuses any other version) and `sortie` on `PATH`. The server host is Linux or macOS (POSIX process groups, POSIX `sh` scripts); Windows is not supported. Watched machines are Linux (`/proc` telemetry).
 
 ```sh
 make install         # bun install --frozen-lockfile only (a mismatch fails naming the deliberate lock regen; CI sets MAKE_INSTALL_FROZEN_ONLY=1), after the version check
@@ -56,10 +56,10 @@ Open the printed link. The token changes each start and is a bearer credential f
 - **Session tools.** Attach to the run, follow its log, open a shell in the session directory, or watch a launch in the terminal dock. Browse session artifacts, preview UTF-8 text, or download files. [Session tools](docs/session-tools.md)
 - **Manager logs and job timeline.** Search recent redacted request logs by text, level or request ID. Open a machine's timeline to see its recent lifecycle events. [Logs and timeline](docs/log-search-and-timeline.md)
 - **Resources and history.** Sort a point-in-time fleet resource view by CPU, GPU, memory or filesystem usage. Enable SQLite history to compare machines and sampled workloads over time and route alerts with the browser closed. [Fleet resources](docs/fleet-provisioning.md), [Metric history](docs/metric-history.md)
-- **Launch.** A form over `sortie run --detach` (sortie 0.17 on; `sortie up --detach` on 0.15 and 0.16, picked from `sortie schema`) with backend, profile, env file, image and arguments (one per line, trimmed, blank lines dropped); it can attach when the machine starts. Save the form, copy count and attach preference as a named preset. Queue up to 20 detached copies per submission. The manager runs up to four provisioning processes at a time across submissions and shows per-copy results. Cancel copies while they are queued. [Fleet provisioning](docs/fleet-provisioning.md)
+- **Launch.** A form over `sortie run --detach` with backend, profile, env file, image, session name, labels, rendezvous and arguments (one per line, trimmed, blank lines dropped); it can attach when the machine starts. Save the form, copy count and attach preference as a named preset. Queue up to 20 detached copies per submission. The manager runs up to four provisioning processes at a time across submissions and shows per-copy results. Cancel copies while they are queued. [Fleet provisioning](docs/fleet-provisioning.md)
 - **Profile panels.** gauntlet: commits and uncommitted work on the machine, running agents, Pull work. k0s: kubelet health and processes. nomad: client health, servers, allocations. bench and geekbench: the result JSON. blender: render progress. Script profiles: exit status and run log.
 - **Component updates.** Check or update gauntlet and microagent on a machine in a terminal, or on every ticked running gauntlet machine from the bulk bar; a running gauntlet loop hot-reloads the new binary at its next review boundary.
-- **Profiles.** Write and keep your own launch scripts. On sortie 0.17 on they launch as the positional `PROFILE` path to `sortie run`; on 0.15 and 0.16 with `--profile-file` to `sortie up`.
+- **Profiles.** Write and keep your own launch scripts. They launch as the positional `PROFILE` path to `sortie run`.
 - **Preflight and prune.** `sortie doctor` for a backend, profile and checkout; `sortie prune`.
 
 ## Graphics
@@ -93,21 +93,21 @@ Precedence: the real environment wins, then the `.env.<NODE_ENV>` variant Bun se
 
 ## Status
 
-Works against sortie 0.15, 0.16 and 0.17. The checkout column and per-host SSH hubs need `dir` and `host` in `sortie -o json ls`, which sortie 0.17 added; without them the page shows `n/a` and one SSH hub. Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and gauntlet Prometheus series require a gauntlet exporter on loopback. If it is unavailable, the page uses the journal rate and `/metrics` reports `sortie_manager_scrape_up 0` for that machine. Planned work is in [docs/features.md](docs/features.md).
+Targets the latest `sortie` release (`0.31.0+`, `sortie run` schema with `dir`, `host`, `--ttl`, `--name`, `--label` and `--rendezvous`). Panels read sortie's remote layout (`~/.sortie/<id>/run.log`, `exit-code`, `bin/`, `env`), so a sortie that moves those breaks the profile panels, not the rest. Live tok/s and gauntlet Prometheus series require a gauntlet exporter on loopback. If it is unavailable, the page uses the journal rate and `/metrics` reports `sortie_manager_scrape_up 0` for that machine. Planned work is in [docs/features.md](docs/features.md).
 
 ## Develop
 
-Install make and Bun 1.4.5, then `make install`. Tests also need `python3`, `curl`, `openssl`, `bash`, and `git` on `PATH` (`make check`/`test`/`verify` name all five through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, without `openssl` the Nomad mTLS suite fails naming it, without `bash` the probe/journal/scrape sections die with a bare ENOENT, without `git` the changelog/tag guards in `tests/release.test.ts` SKIP green locally while CI runs them blocking, and every remaining premise skip (no `/proc`, root, missing `setsid` or `perl`) prints a `SKIP …` line to stderr saying what did not run and why). The Chromium suite (`make test-browser`, not part of `make verify`) also needs `uv` and a Chromium executable. See [docs/browser-e2e.md](docs/browser-e2e.md). Tests use a fake Sortie executable. The frozen lockfile pins Biome for TypeScript, HTML, CSS and JSON linting. Full HTML parsing is experimental. The stylesheet uses shared state and responsive selectors across components, so selector specificity order is outside this check.
+Install make and Bun 1.5.0, then `make install`. Tests also need `python3`, `curl`, `openssl`, `bash`, and `git` on `PATH` (`make check`/`test`/`verify` name all five through `check-tools`; without `python3` the desktop-fallback and JSON-depth suites fail naming the missing tool, without `openssl` the Nomad mTLS suite fails naming it, without `bash` the probe/journal/scrape sections die with a bare ENOENT, without `git` the changelog/tag guards in `tests/release.test.ts` SKIP green locally while CI runs them blocking, and every remaining premise skip (no `/proc`, root, missing `setsid` or `perl`) prints a `SKIP …` line to stderr saying what did not run and why). The Chromium suite (`make test-browser`, not part of `make verify`) also needs `uv` and a Chromium executable. See [docs/browser-e2e.md](docs/browser-e2e.md). Tests use a fake Sortie executable. Typechecking, linting and formatting use Bun 1.5's built-in tools (`bun check --no-script`, `bun lint --no-script --max-warnings=0` configured in `bunfig.toml`, and `bun fmt --no-script`).
 
 ```sh
 make install       # bun install --frozen-lockfile only (a mismatch fails naming the deliberate lock regen)
-make check         # tsc --noEmit, bun test, bun audit, bash -n and shellcheck (when installed) on the shell scripts; CI runs pinned shellcheck 0.10.0 blocking
+make check         # bun check --no-script, bun test, bun audit, bash -n and shellcheck (when installed) on the shell scripts; CI runs pinned shellcheck 0.10.0 blocking
 make verify        # make check + make validate + make sbom (everything CI runs)
 make test-one FILE=tests/text.test.ts   # one test file; FILE=tests/text, FILE=text, FILE=text.test or FILE=text.test.ts also matches (pure suites run before make install; page-building suites refuse naming it; a bare `bun test` names it too via tests/preload.ts; a name matching several files refuses naming them, a no-match names itself; TEST_ARGS="-t <regex>" filters within the file; `bun run check`/`test` also name missing `python3`/`curl`/`openssl`/`bash`/`git`, every `bun run` gate refuses a non-pinned bun like `make`, and `bun run verify`/`demo`/`sbom`/`start`/`test-one`/`shellcheck` mirror the make targets)
 make test          # all tests (needs make install first)
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states
-make validate      # lint application code, tests and configuration with Biome
+make validate      # lint application code, tests and scripts with bun lint --no-script --max-warnings=0
 make clean         # remove generated sbom.cdx.json and .scratch gate/browser state (node_modules stays)
 make help          # list every target
 ```

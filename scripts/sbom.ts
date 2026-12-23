@@ -42,7 +42,7 @@ const read = (...parts: string[]) => new TextDecoder("utf-8", { fatal: true }).d
 // Same CLI map as the server and the sortie stand-ins: help/version to
 // stdout exit 0 before any file is read; anything else is usage exit 2
 // with help on stderr. The one optional argument is the output path.
-const SBOM_HELP = `sbom — CycloneDX 1.6 inventory from bun.lock (no network)
+const SBOM_HELP = `sbom: CycloneDX 1.6 inventory from bun.lock (no network)
 
 Usage: bun scripts/sbom.ts [OPTIONS] [output]
        make sbom                  (same entry point, writes sbom.cdx.json)

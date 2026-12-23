@@ -1,11 +1,10 @@
 /**
  * Seeded structure-aware fuzzing for the browser-to-argv boundary.
  *
- * `launchArgv` maps untrusted REST JSON or /ws/launch queries to shell-free `sortie run|up`
+ * `launchArgv` maps untrusted REST JSON or /ws/launch queries to shell-free `sortie run`
  * argv. Every accepted spec must keep each user value in exactly one element, exclude
- * controls from all elements and allow flag-like values only where intended (after `--` for
- * `up` or the profile positional for `run`). Set FUZZ_SEED / FUZZ_ITERS to replay or extend.
- * Failures print the spec.
+ * controls from all elements and allow flag-like values only where intended (after the
+ * profile positional). Set FUZZ_SEED / FUZZ_ITERS to replay or extend. Failures print the spec.
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
@@ -18,8 +17,7 @@ const ITERS = fuzzIters(600);
 const dir = import.meta.dir;
 
 const SCHEMAS: Schema[] = [
-  { version: "0.15.1", launch: "up", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] },
-  { version: "0.17.0", launch: "run", profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] },
+  { version: "0.31.0", launch: "run", workloadTTL: true, sessionName: true, labels: true, rendezvous: ["ntfy", "gitref", "tailnet", "boot"], profiles: ["gauntlet", "k0s", "shell"], backends: ["agy", "grok", "provider", "ssh"] },
 ];
 
 const HOSTILE_STRINGS = [
@@ -76,20 +74,18 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 
 function assertArgv(spec: Record<string, unknown>, argv: string[], schema: Schema, where: string): void {
   expect(argv.length, `${where} argv length`).toBeGreaterThan(0);
-  expect(argv[0], `${where} argv[0]`).toBe(schema.launch === "up" ? "up" : "run");
+  expect(argv[0], `${where} argv[0]`).toBe("run");
   for (const el of argv) {
     expect(typeof el, `${where} element type`).toBe("string");
     expect(CONTROL.test(el), `${where} control char in ${JSON.stringify(el).slice(0, 40)}`).toBe(false);
   }
   // Every option element is a known option with its value glued on: no user value
   // may smuggle a bare flag element outside the argument tail.
-  const known = new Set(["--backend=", "--host=", "--provider=", "--provider-opt=", "--profile=", "--profile-file=", "--env-file=", "--image=", "--message=", "--name=", "--label=", "--rendezvous=", "--ttl=", "--keep", "--detach"]);
-  const tailAt = schema.launch === "up" ? argv.indexOf("--") : argv.indexOf(argv.find((el) => schema.profiles.includes(el) || el.startsWith("/") || el === spec.profileFile) ?? "");
+  const known = new Set(["--backend=", "--host=", "--provider=", "--provider-opt=", "--env-file=", "--image=", "--message=", "--name=", "--label=", "--rendezvous=", "--ttl=", "--keep", "--detach"]);
+  const tailAt = argv.indexOf(argv.find((el) => schema.profiles.includes(el) || el.startsWith("/") || el === spec.profileFile) ?? "");
   argv.forEach((el, i) => {
-    if (schema.launch === "up" && tailAt >= 0 && i > tailAt) return; // user args after --
-    if (schema.launch === "run" && tailAt >= 0 && i > tailAt) return; // user args after profile
-    if (i === 0 || (schema.launch === "run" && i === tailAt)) return; // subcommand / profile positional
-    if (schema.launch === "up" && el === "--") return;
+    if (tailAt >= 0 && i > tailAt) return; // user args after profile
+    if (i === 0 || i === tailAt) return; // subcommand / profile positional
     const ok = [...known].some((k) => (k.endsWith("=") ? el.startsWith(k) : el === k));
     expect(ok, `${where} unexpected option element ${JSON.stringify(el)} argv=${JSON.stringify(argv)}`).toBe(true);
   });

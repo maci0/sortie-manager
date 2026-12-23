@@ -82,7 +82,7 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
           console.warn("sortie-manager: desktop view failed to load", e);
           // The tile stays a black box with a working button and no reason: say the
           // thumbnail failed and name the way in (the button, which loads the full view).
-          screen.replaceChildren(el("p", { className: "hint" }, `Desktop preview unavailable — press “Open desktop of ${shortName(i)}” below to open it.`));
+          screen.replaceChildren(el("p", { className: "hint" }, `Desktop preview unavailable. Press “Open desktop of ${shortName(i)}” below to open it.`));
         },
       );
     }

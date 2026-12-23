@@ -19,7 +19,7 @@ export function copyCount(v: unknown): number {
   return v;
 }
 
-/** `argv` with `--detach` inserted after the command (argv[0]); options precede the profile in both forms. An empty argv has no command to detach: refuse it here instead of spawning a bare `--detach` with no `run`/`up`. */
+/** `argv` with `--detach` inserted after the command (argv[0]); options precede the profile. An empty argv has no command to detach: refuse it here instead of spawning a bare `--detach` with no `run`. */
 export function detachedArgv(argv: string[]): string[] {
   if (argv.length === 0) throw new LaunchError("launch argv must name a command");
   return [...argv.slice(0, 1), "--detach", ...argv.slice(1)];

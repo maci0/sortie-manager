@@ -321,7 +321,7 @@ test("a11y round 11: profile scan status, visible checking reason, single import
   expect(profileViews).not.toContain("filters.title");
   expect(profileViews).toContain('id: "worker-paths-checking"');
   expect(profileViews).toContain('aria-describedby", "worker-paths-checking"');
-  expect(profileViews).toContain("Checking workers — paths appear here when the check finishes");
+  expect(profileViews).toContain("Checking workers. Paths appear here when the check finishes.");
   // Import presets is one keyboard stop (the visible button), not the button plus an
   // invisible 1px stop with no ring (WCAG 2.1.1/2.4.7): the input leaves tab order.
   expect(app).toContain("presetImport.tabIndex = -1");

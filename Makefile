@@ -1,6 +1,6 @@
 # Pin locale, timezone and timestamp base so builds and tests do not depend on host env.
 # Build/test entry points also pass `bun --no-env-file` (install, run wrappers,
-# tsc, test, audit, validate, sbom): Bun auto-loads `.env*` from the cwd, so a stray operator file beside
+# check, test, audit, validate, sbom): Bun auto-loads `.env*` from the cwd, so a stray operator file beside
 # the checkout could set `NODE_ENV`/`BUN_ENV`/`BUN_CONFIG_REGISTRY`/`TZ`/`LC_ALL` for the
 # gate itself and make one checkout build differently from the same tree elsewhere.
 # Real environment still wins; `bun start` keeps the documented operator `.env` auto-load.
@@ -20,8 +20,8 @@ endif
 # PINNED_UV reads the uv pin from .tool-versions (the mise/asdf file) so the
 # browser-harness version lives in one place; test-browser refuses a missing pin.
 # tests/release.test.ts checks package.json packageManager agrees. check-bun gates every Bun
-# target. check-deps names the missing node_modules install before tsc (otherwise
-# `tsc: command not found`, 127), vendored-asset tests and run/demo page builds (otherwise 503
+# target. check-deps names the missing node_modules install before typecheck/tests
+# (otherwise imports fail cryptically), vendored-asset tests and run/demo page builds (otherwise 503
 # `Bundle failed`). `make test` (all suites) needs node_modules too: page-build and
 # vendored-asset suites resolve packages from it and fail cryptically (`Could not
 # resolve "@fontsource/..."`) on a bare clone, so it shares check-deps. `make test-one`
@@ -100,7 +100,7 @@ install: check-bun
 # re-download; CI starts from an empty tree, so the rm is a no-op there.
 	@case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1) ;; *) echo "install: MAKE_INSTALL_FROZEN_ONLY must be unset or 1, found '$$MAKE_INSTALL_FROZEN_ONLY'; refusing to guess unfrozen" >&2; exit 2 ;; esac
 	@rm -rf node_modules
-	@_t0=$$(date +%s); bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || _rc=$$?; echo "gate-step: install $$(( $$(date +%s) - _t0 ))s" >&2; test $${_rc:-0} -eq 0 || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock — regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit $$_rc; }
+	@_t0=$$(date +%s); bun --no-env-file install --frozen-lockfile --registry=https://registry.npmjs.org || _rc=$$?; echo "gate-step: install $$(( $$(date +%s) - _t0 ))s" >&2; test $${_rc:-0} -eq 0 || { echo "install: frozen-lockfile install failed (lockfile/package.json mismatch or registry error); refusing to drift from bun.lock. Regenerate the lock deliberately with 'bun install --registry=https://registry.npmjs.org', review the bun.lock diff, and commit it, then re-run 'make install'" >&2; exit $$_rc; }
 
 build: check-bun check-deps
 	@_t0=$$(date +%s); LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/compile.ts || _rc=$$?; echo "gate-step: build $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
@@ -128,13 +128,13 @@ test-one: check-bun
 	@f="$(FILE)"; case "$$f" in tests/*.test.ts) ;; tests/*.test) f="$$f.ts" ;; tests/*) f="$$f.test.ts" ;; *.test) f="$$f.ts" ;; esac; case "$$f" in */*) ;; *) if test -f "tests/$$f.test.ts"; then f="tests/$$f.test.ts"; elif test -f "tests/$$f"; then f="tests/$$f"; fi ;; esac; _t0=$$(date +%s); NODE_ENV=test BUN_ENV=test bun --no-env-file test $$f $(TEST_ARGS) || _rc=$$?; echo "gate-step: test-one $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 test-browser: check-bun check-deps
-	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/) — it runs the pinned Playwright in tests/browser/run.py — then re-run" >&2; exit 2; }
+	@command -v uv >/dev/null 2>&1 || { echo "test-browser: uv not found on PATH; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/), which runs the pinned Playwright in tests/browser/run.py, then re-run" >&2; exit 2; }
 	@test -n "$(PINNED_UV)" || { echo "test-browser: uv pin missing from .tool-versions; refusing to float the uv version" >&2; exit 2; }
-	@test "$$(uv --version)" = "uv $(PINNED_UV)" || { echo "test-browser: need uv $(PINNED_UV), found '$$(uv --version)'; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/)" >&2; exit 2; }
+	@test "$$(uv --version | cut -d' ' -f1-2)" = "uv $(PINNED_UV)" || { echo "test-browser: need uv $(PINNED_UV), found '$$(uv --version)'; install uv $(PINNED_UV) (https://docs.astral.sh/uv/getting-started/installation/)" >&2; exit 2; }
 	@test -n "$(PINNED_PYTHON)" || { echo "test-browser: python pin missing from .tool-versions; refusing to float the interpreter" >&2; exit 2; }
 	@test "$$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')" = "$(PINNED_PYTHON)" || { echo "test-browser: need python $(PINNED_PYTHON) (.tool-versions), found '$$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")')'; install python $(PINNED_PYTHON) (https://www.python.org/downloads/, or mise/asdf via .tool-versions)" >&2; exit 2; }
-	@if [ -z "$${CHROMIUM:-}" ] && { ! find "$(CURDIR)/.scratch/ms-playwright" -name 'chrome' -print 2>/dev/null | head -n 1 | grep -q . || ! find "$(CURDIR)/.scratch/ms-playwright" -name 'headless_shell' -print 2>/dev/null | head -n 1 | grep -q .; }; then echo "test-browser: no complete Chromium under .scratch/ms-playwright and CHROMIUM unset; installing the bundled Chromium for the pinned driver (one-time, ~150 MB, set CHROMIUM=/path/to/chromium to skip)"; LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" uvx --no-sources --no-config --isolated --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium || { echo "test-browser: bundled Chromium install failed; set CHROMIUM=/path/to/chromium (see docs/browser-e2e.md) to use a system Chromium instead" >&2; exit 1; }; fi
-	@_t0=$$(date +%s); LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python-preference only-system --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py || _rc=$$?; echo "gate-step: test-browser $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
+	@if [ -z "$${CHROMIUM:-}" ] && { ! find "$(CURDIR)/.scratch/ms-playwright" -name 'chrome' -print 2>/dev/null | head -n 1 | grep -q . || ! find "$(CURDIR)/.scratch/ms-playwright" -name 'headless_shell' -print 2>/dev/null | head -n 1 | grep -q .; }; then echo "test-browser: no complete Chromium under .scratch/ms-playwright and CHROMIUM unset; installing the bundled Chromium for the pinned driver (one-time, ~150 MB, set CHROMIUM=/path/to/chromium to skip)"; LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" uvx --no-sources --no-config --isolated --no-managed-python --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium || { echo "test-browser: bundled Chromium install failed; set CHROMIUM=/path/to/chromium (see docs/browser-e2e.md) to use a system Chromium instead" >&2; exit 1; }; fi
+	@_t0=$$(date +%s); LC_ALL=C TZ=UTC PYTHONHASHSEED=0 UV_CACHE_DIR="$(CURDIR)/.scratch/uv-cache" PLAYWRIGHT_BROWSERS_PATH="$(CURDIR)/.scratch/ms-playwright" SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} uv run --no-project --no-sources --no-config --no-managed-python --python $(PINNED_PYTHON) --default-index=https://pypi.org/simple tests/browser/run.py || _rc=$$?; echo "gate-step: test-browser $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
 typecheck: check-bun check-deps
 	NODE_ENV=test BUN_ENV=test bun --no-env-file run typecheck

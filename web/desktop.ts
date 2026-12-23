@@ -99,14 +99,14 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
   });
   bar.append(
     tool("Fullscreen", () => {
-      if (document.fullscreenEnabled === false) { refused.textContent = "Fullscreen is disabled in this browser. Use the browser window instead — nothing was sent."; return; }
-      target.requestFullscreen().catch((e: unknown) => { console.warn("sortie-manager: desktop fullscreen refused", e); refused.textContent = "The browser refused fullscreen — the desktop stays in its pane. Press Fullscreen to try again."; });
+      if (document.fullscreenEnabled === false) { refused.textContent = "Fullscreen is disabled in this browser. Use the browser window instead. Nothing was sent."; return; }
+      target.requestFullscreen().catch((e: unknown) => { console.warn("sortie-manager: desktop fullscreen refused", e); refused.textContent = "The browser refused fullscreen. The desktop stays in its pane. Press Fullscreen to try again."; });
     }),
     tool("Ctrl+Alt+Del", (c) => c.sendCtrlAltDel()),
     tool("Send clipboard", (c) => {
       navigator.clipboard.readText().then(
         (text) => { c.clipboardPasteFrom(text); refused.textContent = "Clipboard text sent to the machine."; },
-        (e: unknown) => { console.warn("sortie-manager: desktop clipboard read refused", e); refused.textContent = "The browser refused to read the clipboard — nothing was sent. Allow clipboard access, then press Send clipboard to try again."; },
+        (e: unknown) => { console.warn("sortie-manager: desktop clipboard read refused", e); refused.textContent = "The browser refused to read the clipboard. Nothing was sent. Allow clipboard access, then press Send clipboard to try again."; },
       );
     }),
     tool("Screenshot", (c) =>

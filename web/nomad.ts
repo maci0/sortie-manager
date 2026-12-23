@@ -138,7 +138,7 @@ export function mountNomad(
         logText.textContent = "";
         logFailed = true;
         status.classList.add("bad");
-        status.textContent = `Could not read this allocation log — ${errMessage(e)}. Try again, or pick another allocation.`;
+        status.textContent = `Could not read this allocation log: ${errMessage(e)}. Try again, or pick another allocation.`;
       }
     } finally {
       // A superseded read leaves its button to the newer read (or the change
@@ -171,7 +171,7 @@ export function mountNomad(
     try {
       if (action) {
         status.textContent = action === "run" ? `Submitting ${job} to Nomad…` : `Stopping ${job} in Nomad…`;
-        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { clearFailure(); notice = action === "run" ? `Submit cancelled — nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled — the job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
+        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { clearFailure(); notice = action === "run" ? `Submit cancelled. Nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled. The job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
         const payload = JSON.stringify({ job, action });
         // Held across any failure (cleared only below, on success): a lost
         // response retries under this key and replays server-side instead of
@@ -198,7 +198,7 @@ export function mountNomad(
         ...(r.scheduling?.failures ?? []).map(f => [
           f.group || "Task group",
           ...(f.exhausted === null ? [] : [`${f.exhausted} nodes exhausted`]),
-          ...[...f.constraints, ...f.resources].map(c => `${c.reason} (${c.count ?? "—"})`),
+          ...[...f.constraints, ...f.resources].map(c => `${c.reason} (${c.count ?? "n/a"})`),
         ].join(" · ")),
         `Latest ${r.allocations.length} of ${r.total} allocations`,
         ...r.allocations.map(a => [
@@ -231,7 +231,7 @@ export function mountNomad(
       if (dialog.open && (!polling || logFailed || status.textContent === "")) {
         logFailed = false;
         status.classList.add("bad");
-        status.textContent = notice ? `${notice} The allocation list could not be reloaded — ${errMessage(e)}. Press Refresh to try again.` : `Could not load Nomad jobs — ${errMessage(e)}. Press Refresh to try again.`;
+        status.textContent = notice ? `${notice} The allocation list could not be reloaded: ${errMessage(e)}. Press Refresh to try again.` : `Could not load Nomad jobs: ${errMessage(e)}. Press Refresh to try again.`;
       }
       rows.textContent = "";
       resetLog();

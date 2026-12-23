@@ -33,7 +33,6 @@ export type Item = {
   sortie_version: string | null;
   gauntlet_version: string | null;
   microagent_version: string | null;
-  /** Added in sortie after 0.16.0; absent from older builds. */
   dir?: string;
   host?: string | null;
 };

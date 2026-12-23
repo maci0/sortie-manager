@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0b0e16">
-<meta name="description" content="sortie manager: browser cockpit for a sortie fleet — machines, topology, kernel telemetry, terminals and profiles.">
+<meta name="description" content="sortie manager: browser cockpit for a sortie fleet, with machines, topology, kernel telemetry, terminals and profiles.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="sortie manager">
 <meta property="og:description" content="Browser cockpit for a sortie fleet: machines, topology, kernel telemetry, terminals and profiles.">
@@ -15,8 +15,8 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2030%2030'%3E%3Cpath%20fill='%239eabff'%20d='M1%2017%2012%203h17L18%2017h-7l7-9h-3l-7%209zM1%2027l6-7h10l-6%207z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="./style.css">
 <link rel="preload" href="./fonts/b612-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">
-<link rel="preload" href="/api/meta" as="fetch" fetchpriority="low">
-<link rel="preload" href="/api/sessions" as="fetch" fetchpriority="high">
+<link rel="preload" href="/api/meta" as="fetch" crossorigin fetchpriority="low">
+<link rel="preload" href="/api/sessions" as="fetch" crossorigin fetchpriority="high">
 <script type="module" src="./app.ts"></script>
 </head>
 <body>
@@ -274,7 +274,7 @@
     <label data-feature="labels" hidden>Labels, one KEY=VALUE per line <span class="hint">(optional)</span> <textarea name="labels" rows="2" placeholder="role=worker&#10;project=demo"></textarea></label>
     <label data-env-file>Env file <span class="hint">(optional)</span> <input name="envFile" placeholder="/home/you/project.env" autocomplete="off"></label>
     <label data-image>Container image <span class="hint">(optional)</span> <input name="image" placeholder="ghcr.io/you/dev:latest" autocomplete="off"></label>
-    <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="e.g. run the review and leave the tree clean"></textarea><span class="hint">The provider reads this — do not put secrets here.</span></label>
+    <label data-cloud-only>Instructions for the cloud agent <textarea name="message" rows="2" placeholder="e.g. run the review and leave the tree clean"></textarea><span class="hint">The provider reads this. Do not put secrets here.</span></label>
     <label data-args>Profile arguments, one per line <textarea name="args" rows="3" placeholder="--flag=value"></textarea></label>
     <div class="row checks">
       <label><input type="checkbox" name="keep"> Keep the VM after the profile exits</label>
@@ -296,7 +296,7 @@
 <dialog id="profiles" aria-labelledby="profiles-title">
   <form method="dialog" id="profiles-form">
     <h2 id="profiles-title">Profiles</h2>
-    <p class="hint">Built in: <span id="builtin-profiles"></span>. Your scripts are offered in the Launch form; they launch as the profile path (sortie 0.17 on) or with <code>--profile-file</code> (0.15, 0.16).</p>
+    <p class="hint">Built in: <span id="builtin-profiles"></span>. Your scripts are offered in the Launch form and launch as the profile path.</p>
     <div class="profiles-split">
       <ul id="custom-profiles" class="profile-list"></ul>
       <div class="profile-edit">

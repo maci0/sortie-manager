@@ -1,4 +1,4 @@
-/** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on sortie 0.17 (`run`), or with `--profile-file` before it (`up`); see `launchArgv`. */
+/** One script per custom profile in the profiles directory. Launched as the `PROFILE` path on `sortie run`; see `launchArgv`. */
 import { defined } from "../defined.ts";
 import { codepoint } from "../codepoint.ts";
 import { chmod, copyFile, mkdir, open, readdir, rm, stat, rename } from "node:fs/promises";

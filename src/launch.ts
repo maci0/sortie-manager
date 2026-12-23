@@ -1,9 +1,9 @@
 import { hasInvisible } from "../invisible.ts";
-import { MAX_TTL_SECONDS } from "../launchlimits.ts";
+import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
 /**
- * Validate every untrusted form field for the command in `Schema.launch` (`sortie run` from
- * 0.17, otherwise `sortie up`). Pass each as one argv element without a shell to prevent extra flags.
- * Terminal argv (`termArgv`, `src/termargv.ts`) is a separate builder beside this one, not in it.
+ * Validate every untrusted form field for `sortie run`. Pass each as one argv element without a
+ * shell to prevent extra flags. Terminal argv (`termArgv`, `src/termargv.ts`) is a separate
+ * builder beside this one, not in it.
  */
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -113,7 +113,7 @@ function workloadTTL(spec: Record<string, unknown>, schema: Schema, limit: numbe
     throw new LaunchError(`ttlSeconds must be an integer from 1 to ${maximum}`);
   }
   if (terminal) throw new LaunchError("Workload TTL requires a detached submission through the provisioning queue");
-  if (schema.launch !== "run" || !schema.workloadTTL) throw new LaunchError("Workload TTL requires a sortie build advertising run --ttl");
+  if (!schema.workloadTTL) throw new LaunchError("Workload TTL requires a sortie build advertising run --ttl");
   if (spec.profile === "shell") throw new LaunchError("Workload TTL requires a runnable profile; shell has no workload");
   if (flag("keep", spec.keep)) throw new LaunchError("Workload TTL cannot be combined with keeping the machine");
   return effective;
@@ -156,18 +156,12 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   const profileFile = existing("profileFile", text("profileFile", r.profileFile), "file");
   if (profileIn !== undefined && profileFile !== undefined) throw new LaunchError("choose a profile or a profile file, not both");
   if (profileIn !== undefined && profile === undefined) throw new LaunchError(`profile must be one of ${schema.profiles.join(", ")}`);
-  if (schema.launch === "up") {
-    if (profile !== undefined) argv.push(`--profile=${profile}`);
-    if (profileFile !== undefined) argv.push(`--profile-file=${profileFile}`);
-  }
-  // Sortie rejects --image for gauntlet, shell and docker, and --env-file for shell
-  // (plus gauntlet on the pre-0.17 `up` form). Refuse them here with the reason instead
-  // of forwarding a launch sortie will refuse.
+  // Sortie rejects --image for gauntlet, shell and docker, and --env-file for shell.
+  // Refuse them here with the reason instead of forwarding a launch sortie will refuse.
   const scriptProfile = profileFile !== undefined || (profile !== undefined && profile !== "gauntlet" && profile !== "shell");
   const envFile = existing("envFile", text("envFile", r.envFile), "file");
   if (envFile !== undefined) {
-    if (schema.launch === "up" && !scriptProfile) throw new LaunchError("envFile applies to script profiles only, not gauntlet or shell");
-    if (schema.launch === "run" && profile === "shell") throw new LaunchError("envFile applies to gauntlet and script profiles only, not shell");
+    if (profile === "shell") throw new LaunchError("envFile applies to gauntlet and script profiles only, not shell");
     argv.push(`--env-file=${envFile}`);
   }
   const image = text("image", r.image);
@@ -177,14 +171,14 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   }
   const message = text("message", r.message);
   if (message !== undefined) {
-    if (schema.launch === "run" && (backend === "ssh" || backend === "provider")) {
+    if (backend === "ssh" || backend === "provider") {
       throw new LaunchError(`message applies to cloud backends only, not ${backend}`);
     }
     argv.push(`--message=${message}`);
   }
   const sessionName = text("name", r.name);
   if (sessionName !== undefined) {
-    if (schema.launch !== "run" || !schema.sessionName) throw new LaunchError("session name requires a sortie build advertising run --name");
+    if (!schema.sessionName) throw new LaunchError("session name requires a sortie build advertising run --name");
     if (!SESSION_NAME.test(sessionName) || sessionName.startsWith("bc-")) {
       throw new LaunchError("name must be 1-63 letters, digits, dots, underscores or hyphens, starting with a letter and excluding bc-");
     }
@@ -193,7 +187,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   }
   const labels = list("labels", r.labels);
   if (labels.length) {
-    if (schema.launch !== "run" || !schema.labels) throw new LaunchError("labels require a sortie build advertising run --label");
+    if (!schema.labels) throw new LaunchError("labels require a sortie build advertising run --label");
     for (let i = 0; i < labels.length; i++) {
       const pair = labels[i] ?? "";
       const eq = pair.indexOf("=");
@@ -208,11 +202,11 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   const rendezvousIn = text("rendezvous", r.rendezvous);
   if (rendezvousIn !== undefined) {
     const allowed = schema.rendezvous;
-    if (schema.launch !== "run" || !allowed?.length) throw new LaunchError("rendezvous requires a sortie build advertising run --rendezvous");
+    if (!allowed?.length) throw new LaunchError("rendezvous requires a sortie build advertising run --rendezvous");
     const rendezvous = allowed.find((v) => v.normalize("NFC") === rendezvousIn.normalize("NFC"));
     if (rendezvous === undefined) throw new LaunchError(`rendezvous must be one of ${allowed.join(", ")}`);
     if (backend === "ssh" || backend === "provider") throw new LaunchError(`rendezvous applies to cloud backends only, not ${backend}`);
-    if (rendezvous === "tailnet" && backend === "agy") throw new LaunchError("rendezvous=tailnet requires the grok backend");
+    if ((rendezvous === "tailnet" || rendezvous === "boot") && backend === "agy") throw new LaunchError(`rendezvous=${rendezvous} requires the grok backend`);
     argv.push(`--rendezvous=${rendezvous}`);
   }
   if (flag("keep", r.keep)) argv.push("--keep");
@@ -220,8 +214,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   // No detach here: every caller launches detached already (`/ws/launch` and the copies runner
   // insert --detach after the command), so a spec flag would only duplicate it.
   const args = list("args", r.args);
-  if (schema.launch === "up") return { argv: ["up", ...argv, ...(args.length ? ["--", ...args] : [])], cwd };
-  if (args.length && (profile === "shell" || profile === "docker")) {
+  if (args.length && profile !== undefined && NO_ARGS_PROFILES.has(profile)) {
     throw new LaunchError(`the ${profile} profile takes no arguments`);
   }
   // run: options, then PROFILE, then the profile's arguments verbatim. sortie takes a PROFILE

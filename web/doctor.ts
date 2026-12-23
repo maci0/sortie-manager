@@ -36,7 +36,7 @@ export async function runDoctor(
     // `input` fires per keystroke: announce once until a run clears the rows, not per character.
     if (list.querySelector("li.stale")) return;
     announce.textContent = "";
-    announce.textContent = "Checks are stale — press Run checks to check the current choices.";
+    announce.textContent = "Checks are stale. Press Run checks to check the current choices.";
     for (const row of list.querySelectorAll("li")) row.classList.add("stale");
   };
   for (const id of ["doctor-backend", "doctor-profile", "doctor-dir", "doctor-host", "doctor-provider" as const]) {
@@ -71,8 +71,8 @@ export async function runDoctor(
     );
   } catch (e) {
     announce.textContent = "";
-    announce.textContent = `Could not run preflight checks — ${errMessage(e)}. Press Run checks to try again.`;
-    list.replaceChildren(el("li", { className: "status-line bad" }, `Could not run preflight checks — ${errMessage(e)}. Press Run checks to try again.`));
+    announce.textContent = `Could not run preflight checks: ${errMessage(e)}. Press Run checks to try again.`;
+    list.replaceChildren(el("li", { className: "status-line bad" }, `Could not run preflight checks: ${errMessage(e)}. Press Run checks to try again.`));
   } finally {
     doctorRunning = false;
     runBtn.disabled = false;
