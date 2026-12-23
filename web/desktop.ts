@@ -155,7 +155,9 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         let connected = false;
         // noVNC's disconnect event has no reason. The server names one in its close frame.
         let why = "";
-        socket.addEventListener("close", (e) => { why ||= e.reason; });
+        let typing = false;
+        // Runs before noVNC's own listener, which removes its focused canvas and drops focus to the page.
+        socket.addEventListener("close", (e) => { why ||= e.reason; typing = screen.contains(document.activeElement); });
         const client = new Client(screen, socket, { shared: true });
         rfb = client;
         client.scaleViewport = true;
@@ -184,6 +186,8 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         client.addEventListener("disconnect", () => {
           if (mine !== attempt) return;
           if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
+          // The pane, not Reconnect: the next Space or Enter was meant for the desktop.
+          if (typing) target.focus({ preventScroll: true });
           const cause = dropPeriod(why);
           if (!connected) ended(`No desktop${thumbnail ? " preview" : ""}: ${cause || "the machine's VNC server did not answer"}.${thumbnail ? "" : " Press Reconnect to try again."}`);
           else ended(thumbnail ? "Preview ended." : `Desktop disconnected${cause && `: ${cause}`}. Press Reconnect to reconnect.`);

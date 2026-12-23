@@ -198,3 +198,18 @@ test("keyboard focus stays in the desktop pane when it reconnects or disconnects
   d.button("Reconnect").click();
   expect(dom.document.activeElement).toBe(d.pane);
 });
+
+test("a desktop that ends while it is being typed into keeps keyboard focus in its pane", async () => {
+  const d = await desktop();
+  Client.last.tell("connect");
+  const canvas = dom.document.createElement("canvas");
+  canvas.tabIndex = -1;
+  d.pane.querySelector(".desktop-screen")?.append(canvas);
+  canvas.focus();
+  expect(dom.document.activeElement).toBe(canvas);
+  Socket.all.at(-1)?.fire("close", { code: 1011, reason: "" });
+  // noVNC takes its canvas down before it reports the end.
+  canvas.remove();
+  Client.last.tell("disconnect", { clean: true });
+  expect(dom.document.activeElement).toBe(d.pane);
+});
