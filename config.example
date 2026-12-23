@@ -22,10 +22,11 @@ SORTIE_MANAGER_INTERVAL=2
 # use that other path instead of your own default profiles dir.
 #SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 
-# Only relocates the default profiles dir above; validated only when
-# SORTIE_MANAGER_PROFILES_DIR is unset. Default $HOME/.config. HOME is
+# For the manager, only relocates the default profiles dir above; validated only
+# when SORTIE_MANAGER_PROFILES_DIR is unset. sortie inherits it and reads its
+# config.yaml from $XDG_CONFIG_HOME/sortie. Default $HOME/.config. HOME is
 # validated the same way when XDG_CONFIG_HOME is unset. Leave commented
-# while SORTIE_MANAGER_PROFILES_DIR above is set: it is ignored then, so
+# while SORTIE_MANAGER_PROFILES_DIR above is set: the manager ignores it then, so
 # editing this line alone moves no profiles (unset the line above first).
 #XDG_CONFIG_HOME=/home/you/.config
 

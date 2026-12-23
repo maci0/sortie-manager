@@ -24,13 +24,15 @@ test("sessionEnv strips the manager's own settings and never carries the session
   expect(Object.keys(env).some((k) => k.includes("TOKEN"))).toBe(false);
 });
 
-test("sessionEnv strips the whole SORTIE_MANAGER_ prefix and XDG_CONFIG_HOME, not a name list", () => {
+test("sessionEnv strips the whole SORTIE_MANAGER_ prefix, not a name list, and keeps XDG_CONFIG_HOME", () => {
   const env = sessionEnv({ SORTIE_MANAGER_FUTURE_KEY: "x", SORTIE_MANAGER_SESSION_TOKEN: "stale", XDG_CONFIG_HOME: "/cfg", PATH: "/bin", HOME: "/home/u" });
-  expect(env).toEqual({ PATH: "/bin", HOME: "/home/u", TERM: "xterm-256color" });
+  // sortie reads `$XDG_CONFIG_HOME/sortie/config.yaml`: without the variable a manager launch
+  // ignored the backend defaults and contexts the same command uses from the operator's shell.
+  expect(env).toEqual({ PATH: "/bin", HOME: "/home/u", XDG_CONFIG_HOME: "/cfg", TERM: "xterm-256color" });
   expect("SORTIE_MANAGER_SESSION_TOKEN" in env).toBe(false);
 });
 
-test("childEnv strips every folded SORTIE_MANAGER_* spelling and XDG_CONFIG_HOME but never pins TERM", () => {
+test("childEnv strips every folded SORTIE_MANAGER_* spelling, keeps XDG_CONFIG_HOME and never pins TERM", () => {
   const env = childEnv({
     PATH: "/usr/bin",
     TERM: "dumb",
@@ -40,7 +42,7 @@ test("childEnv strips every folded SORTIE_MANAGER_* spelling and XDG_CONFIG_HOME
     XDG_CONFIG_HOME: "/cfg",
     EMPTY: undefined,
   });
-  expect(env).toEqual({ PATH: "/usr/bin", TERM: "dumb" });
+  expect(env).toEqual({ PATH: "/usr/bin", TERM: "dumb", XDG_CONFIG_HOME: "/cfg" });
   expect(Object.keys(env).some((k) => k.includes("TOKEN"))).toBe(false);
 });
 
@@ -208,7 +210,7 @@ test("loadConfig rejects separator-variant known keys and strips them from child
   expect(foldedKey("SORTIE__MANAGER_PORT")).toBe("SORTIE__MANAGER_PORT");
   expect(foldedKey("MY-VAR")).toBe("MY-VAR");
   expect(loadConfig({ SORTIE__MANAGER_PORT: "  ", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).port).toBe(7777);
-  const env = childEnv({ SORTIE__MANAGER_PORT: "9999", "SORTIE-MANAGER-HISTORY": "/tmp/h.db", "XDG--CONFIG--HOME": "/cfg", "MY-VAR": "keep", PATH: "/bin" });
+  const env = childEnv({ SORTIE__MANAGER_PORT: "9999", "SORTIE-MANAGER-HISTORY": "/tmp/h.db", "MY-VAR": "keep", PATH: "/bin" });
   expect(env).toEqual({ PATH: "/bin", "MY-VAR": "keep" });
   const scrubbed: Record<string, string | undefined> = { "SORTIE--MANAGER--OTLP-TOKEN": "bearer", PATH: "/bin" };
   scrubOtlpEnv(scrubbed);
@@ -221,7 +223,7 @@ test("loadConfig rejects a padded known key instead of silently ignoring it, and
   // operator believed they set 9999 — and the same spelling rode into terminal children.
   expect(() => loadConfig({ " SORTIE_MANAGER_PORT": "9999" })).toThrow("is not a known configuration variable");
   expect(loadConfig({ " SORTIE_MANAGER_PORT": "  " }).port).toBe(7777);
-  const env = sessionEnv({ " SORTIE_MANAGER_PORT": "9999", " xdg_config_home": "/cfg", PATH: "/bin" });
+  const env = sessionEnv({ " SORTIE_MANAGER_PORT": "9999", PATH: "/bin" });
   expect(env).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
 });
 
@@ -229,8 +231,6 @@ test("sessionEnv strips case and Turkish-İ variants, not only the exact prefix"
   const env = sessionEnv({
     sortie_manager_port: "9999",
     "SORT\u0130E_MANAGER_PORT": "8888",
-    xdg_config_home: "/cfg",
-    XDG_CONFIG_HOME: "/cfg2",
     PATH: "/bin",
   });
   expect(env).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
@@ -310,7 +310,6 @@ test("loadConfig rejects an invisible-infested key instead of silently ignoring 
   // so their inexact spellings fail naming the key like every SORTIE_MANAGER_* variant,
   // even with an explicit profiles dir; an empty/whitespace value still counts as unset.
   expect(() => loadConfig({ "XDG\u200b_CONFIG_HOME": "/cfg", SORTIE_MANAGER_PROFILES_DIR: profilesDir })).toThrow("is not a known configuration variable");
-  expect(childEnv({ "XDG\u200b_CONFIG_HOME": "/cfg", PATH: "/bin" })).toEqual({ PATH: "/bin" });
   expect(loadConfig({ "XDG\u200b_CONFIG_HOME": "  ", SORTIE_MANAGER_PROFILES_DIR: profilesDir }).profilesDir).toBe(profilesDir);
   for (const k of ["SORTIE\u200b_MANAGER_PORT", "\ufeffsortie_manager_otlp_token"]) {
     expect(sessionEnv({ [k]: "x", PATH: "/bin" })).toEqual({ PATH: "/bin", TERM: "xterm-256color" });

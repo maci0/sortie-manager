@@ -102,7 +102,7 @@ export const CLI_HELP = (version: string): string =>
     "  SORTIE_MANAGER_OTLP_TOKEN, SORTIE_MANAGER_HISTORY,",
     "  SORTIE_MANAGER_HISTORY_WATCH, SORTIE_MANAGER_ALERT_ROUTES",
     "                                 Optional ingest/history settings (see config.example, README)",
-    "  XDG_CONFIG_HOME, HOME          Only relocate the default profiles dir (exact names)",
+    "  XDG_CONFIG_HOME, HOME          Relocate the default profiles dir (exact names); sortie inherits both",
     "",
     "Exit codes: 0 ok/help/version/graceful shutdown · 1 runtime failure",
     "            (sortie missing, port taken) · 2 usage or config error.",

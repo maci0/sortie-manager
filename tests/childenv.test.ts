@@ -57,18 +57,18 @@ test("foldedKey keeps near-miss spellings off the manager prefix", () => {
   expect(foldedKey("   ")).toBe("");
 });
 
-test("childEnv never inherits a folded manager spelling or XDG_CONFIG_HOME, sessionEnv pins TERM only", () => {
+test("childEnv never inherits a folded manager spelling, sessionEnv pins TERM only", () => {
   const env = {
     PATH: "/bin",
     TERM: "dumb",
     SORTIE_MANAGER_OTLP_TOKEN: "bearer",
     "sortıe_manager_port": "9999",
     " SORTİE_MANAGER_HISTORY ": "/tmp/h.db",
-    "xdg_config_home": "/cfg",
+    XDG_CONFIG_HOME: "/cfg",
     EMPTY: undefined,
   } as Record<string, string | undefined>;
-  expect(childEnv(env)).toEqual({ PATH: "/bin", TERM: "dumb" });
-  expect(sessionEnv(env)).toEqual({ PATH: "/bin", TERM: "xterm-256color" });
+  expect(childEnv(env)).toEqual({ PATH: "/bin", TERM: "dumb", XDG_CONFIG_HOME: "/cfg" });
+  expect(sessionEnv(env)).toEqual({ PATH: "/bin", TERM: "xterm-256color", XDG_CONFIG_HOME: "/cfg" });
   // A near-miss name is the operator's own variable: it rides along untouched.
   // ZWJ/ZWNJ spellings are near-misses too (kept by the fold, never on the prefix).
   expect(childEnv({ SORTIE_MANAGERX_PORT: "1", SORTIE_MANAGER: "2", PATH: "/bin" })).toEqual({ SORTIE_MANAGERX_PORT: "1", SORTIE_MANAGER: "2", PATH: "/bin" });
