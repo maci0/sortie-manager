@@ -551,6 +551,9 @@ test("a long digit run or a padded label list costs linear time: one machine's p
     `x ${"1".repeat(32_000)}z`, // fast scan
     `x{a="\\\\"} ${"1".repeat(32_000)}z`, // full parse
     `x{b="\\\\",${labels}${" ".repeat(130_000)}} 1`, // full parse, valid labels then padding
+    `x{a="b"${" ".repeat(130_000)}!`, // padding, then no closing brace
+    `x{a="b"${" ".repeat(130_000)}}`, // closed, but no value
+    `# HELP x${" ".repeat(130_000)}a\rb`, // help text holding a line terminator
   ];
   for (const line of hostile) {
     const start = Date.now();
@@ -560,6 +563,10 @@ test("a long digit run or a padded label list costs linear time: one machine's p
   }
   // The padded labels still parse.
   expect(counterSum('x{a="1", b="2" ,  } 3\n', "x", { a: "1", b: "2" })).toBe(3);
+  // Help text keeps what follows a carriage return, on one line.
+  const page: Page = new Map();
+  addPage(page, "# HELP x one\rtwo\nx 1\n", {});
+  expect(render(page)).toBe("# HELP x one two\n# TYPE x untyped\nx{} 1\n");
 });
 
 test("a sample Prometheus would refuse is dropped, on both merge paths, instead of voiding the fleet page", () => {
