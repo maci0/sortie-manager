@@ -173,7 +173,7 @@ it loses the profiles used to launch new ones and the local history record.
    recoverable from the trash. The trash shares the browser
    storage it protects against a fat finger, not against cleared site
    data; the exported file remains the off-browser copy.
-5. **Whole host:** reinstall the pinned Bun (`make install`), restore the
+5. **Whole host:** install the pinned Bun, run `make install`, restore the
    profiles directory, history snapshot, catalog and environment from the
    off-host copy, then `make run`. The session token is minted per start;
    no credential recovery is needed or possible. In a fresh browser,
