@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DESKTOP_SCRIPT, viewOnlyFilter, viewOnlyMessageLen } from "../src/desktop.ts";
 
@@ -303,3 +303,28 @@ test("desktop script ends when either side of the bridge closes", async () => {
     srv.stop(true);
   }
 }, 25_000);
+
+test("desktop script reads the VNC port without word splitting, so a zsh login shell finds it too", async () => {
+  // zsh does not split an unquoted `$a`: the scan saw one word and dialed the 5901 default.
+  if (!existsSync("/proc/self/cmdline")) {
+    console.error("SKIP desktop port scan: no /proc on this host (pinned on the Linux CI leg)");
+    return;
+  }
+  const scan = DESKTOP_SCRIPT.slice(0, DESKTOP_SCRIPT.indexOf("if command -v bash"));
+  const root = join(import.meta.dir, "..", ".scratch", `desktop-scan-${Bun.randomUUIDv7()}`);
+  mkdirSync(root, { recursive: true });
+  // Canned cmdlines stand in for /proc, so a VNC server on this host cannot win the scan.
+  const cmdline = (name: string, ...argv: string[]) => writeFileSync(join(root, name), `${argv.join("\0")}\0`);
+  cmdline("1", "sh", "-c", "grep -rfbport 7777"); // not a VNC server
+  cmdline("2", "/usr/bin/Xtigervnc", ":2", "-localhost", "-rfbport", "5902", "-SecurityTypes", "None");
+  cmdline("3", "vncviewer", "-rfbport", "none");
+  try {
+    for (const shell of ["sh", "bash", "zsh"]) {
+      if (!Bun.which(shell)) { console.error(`SKIP desktop port scan under ${shell}: not on PATH`); continue; }
+      const p = Bun.spawn([shell, "-c", `${scan.replace("/proc/[0-9]*/cmdline", `${root}/[0-9]*`)} echo "$port"`], { stdout: "pipe", stderr: "pipe" });
+      expect([shell, await new Response(p.stdout).text(), await new Response(p.stderr).text()]).toEqual([shell, "5902\n", ""]);
+    }
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
