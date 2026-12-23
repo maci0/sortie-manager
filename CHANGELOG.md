@@ -7,6 +7,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In Full graphics, the connection map no longer goes blank for a frame or two each time it is redrawn (a keyboard step, a new token rate, a resize), and it stops redrawing 20 to 30 times a second while no selected route is on screen.
 - [Fixed] In Plain graphics, the selected machine's route on a packed connection map runs behind the state squares it passes, as in Full graphics, instead of drawing a line through them.
 - [Fixed] On a profile page with all six machine states present, the smallest group keeps its own state color instead of the red used for failed machines. A fleet of one reads "1 start" and "1 machine".
+- [Fixed] A machine whose telemetry stream the server closes without a reading (for example at the 256-stream cap) is now named as a failed sample, with the reason, in Resources and on profile pages. It used to show `n/a` like a machine that reports no telemetry.
 
 ## [0.15.0] - 2026-12-23
 

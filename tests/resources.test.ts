@@ -54,7 +54,7 @@ test("named fleet presets persist count and attach and read old stored forms", (
 // (and the whole-frame early finish) could change behind resourceSample's
 // tests. Run the real export with only WebSocket/location faked (the
 // distro.test.ts pattern): emit real wire frames, assert the settled snapshot.
-type Listener = (event: { data?: unknown }) => void;
+type Listener = (event: { data?: unknown; reason?: string }) => void;
 class FakeSocket {
   static last: FakeSocket | undefined;
   readonly url: string;
@@ -75,8 +75,8 @@ class FakeSocket {
   close(): void {
     this.closed = true;
   }
-  emit(type: string, data?: unknown): void {
-    for (const fn of [...(this.listeners.get(type) ?? [])]) fn({ data });
+  emit(type: string, data?: unknown, reason = ""): void {
+    for (const fn of [...(this.listeners.get(type) ?? [])]) fn({ data, reason });
   }
 }
 const fakeGlobals = globalThis as { WebSocket?: unknown; location?: unknown };
@@ -198,6 +198,33 @@ test("sampleMachine rejects a window that closes with no usable frame instead of
   const partial = sampleMachine("m", 20, noAbort());
   FakeSocket.last?.emit("message", frame({ cpuPct: 3 }));
   expect((await partial).cpu).toBe(3);
+});
+
+test("sampleMachine rejects a stream the server opened and closed with no sample, naming the reason", async () => {
+  // At the stream cap the server accepts the upgrade, then closes with 1011: that must not read as n/a.
+  const capped = sampleMachine("m", 5_000, noAbort());
+  FakeSocket.last?.emit("open");
+  FakeSocket.last?.emit("close", undefined, "too many live streams");
+  await expect(capped).rejects.toThrow("stats stream for m closed before a sample: too many live streams");
+
+  // A connection lost after opening reports an error first; the close still names it.
+  const dropped = sampleMachine("m", 5_000, noAbort());
+  FakeSocket.last?.emit("open");
+  FakeSocket.last?.emit("error");
+  FakeSocket.last?.emit("close");
+  await expect(dropped).rejects.toThrow("stats stream for m closed before a sample");
+
+  const unopened = sampleMachine("m", 5_000, noAbort());
+  FakeSocket.last?.emit("error");
+  FakeSocket.last?.emit("close");
+  await expect(unopened).rejects.toThrow("stats stream for m closed before opening");
+
+  // One frame in hand stays the answer, and a cancelled scan settles without an error.
+  const partial = sampleMachine("m", 5_000, noAbort());
+  FakeSocket.last?.emit("open");
+  FakeSocket.last?.emit("message", frame({ cpuPct: 4 }));
+  FakeSocket.last?.emit("close");
+  expect((await partial).cpu).toBe(4);
 });
 
 test("formatBytes promotes at every unit, ceilings at EiB, keeps negative deltas signed, and starts at KiB on request", () => {
