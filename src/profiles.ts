@@ -239,14 +239,23 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
       const trash = join(dir, TRASH_DIR);
       await mkdir(trash, { recursive: true, mode: 0o700 });
       const dest = await trashDest(trash, name, now);
-      await copyFile(path, dest);
-      // `copyFile` preserves the source mode: a hand-chmodded 0644 live script (the
-      // manager only ever writes 0700) would otherwise make its only pre-overwrite
-      // restore point world-readable for the trash's whole 32-copy life, leaking any
-      // secret the script embeds beyond the private profiles dir. Pin the copy to the
-      // 0700 the live write uses before anything else can read it as preserved; a
-      // chmod failure refuses the save like a failed copy (live file untouched).
-      await chmod(dest, 0o700);
+      try {
+        await copyFile(path, dest);
+        // `copyFile` preserves the source mode: a hand-chmodded 0644 live script (the
+        // manager only ever writes 0700) would otherwise make its only pre-overwrite
+        // restore point world-readable for the trash's whole 32-copy life, leaking any
+        // secret the script embeds beyond the private profiles dir. Pin the copy to the
+        // 0700 the live write uses before anything else can read it as preserved; a
+        // chmod failure refuses the save like a failed copy (live file untouched).
+        await chmod(dest, 0o700);
+      } catch (e) {
+        // A full disk leaves the copy empty or cut. Kept, it would be the newest version a
+        // restore picks, and each retry would push a whole one out of the trash.
+        await rm(dest, { force: true }).catch((cleanupErr: unknown) => {
+          logLine("warn", "profile preservation copy cleanup failed", { ...ridField(), file: `${name}${EXT}`, ...errFields(cleanupErr), cause: errFields(e).error }, undefined, now);
+        });
+        throw e;
+      }
       // The preservation copy is this save's only pre-overwrite restore point (docs/recovery.md):
       // fsync its bytes before the rename below lands, like the live write's handle.sync(),
       // or a power loss after a reported save can lose the copy while keeping the replacement.
