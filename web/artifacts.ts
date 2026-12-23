@@ -36,8 +36,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
 
   // In-flight labels like Doctor/Resources: a click that only disabled the
   // buttons read as silence for the whole round-trip (up to 65 s).
-  const idleLabels = new Map<HTMLButtonElement, string>();
-  for (const b of [show, download, retry]) idleLabels.set(b, b.textContent);
+  const idleLabels = new Map([[show, "Preview text"], [download, "Download"], [retry, "Retry listing"]]);
   const busyLabel = (mode: "list" | "preview" | "download") => mode === "list" ? "Reading…" : mode === "preview" ? "Reading…" : "Downloading…";
   const controls = (mode?: "list" | "preview" | "download") => {
     defined(preview.parentElement).hidden = !preview.textContent;

@@ -80,21 +80,26 @@ export function mountNomad(
   const refreshBtn = $<HTMLButtonElement>("nomad-refresh");
   fillSelect(select, jobs.map(j => [j, j]));
   let busy = false;
-  let polling = false;
+  // One background poll at a time. A load the user starts supersedes it by number.
+  let pollFlight = false;
+  let latest = 0;
   // The last submit/stop outcome: without this remembered line "Accepted" was
   // clobbered by the next manual Refresh's "Reading Nomad jobs…" and, after a
   // failed follow-up load, by "Could not load Nomad jobs" — reading as if the
   // submit itself had failed. Polls and the action's own reload keep it visible.
   let notice = "";
+  let noticeBad = false;
   // Latest snapshot deferred while the task select holds focus (see update()).
   let pendingText = "";
   let pendingChoices: [string, string][] | null = null;
   let logRequest = 0;
   // A log read failure stays in the status line until the next read, choice or load.
   let logFailed = false;
+  // The status line shows a list load failure: later failed polls stay silent.
+  let loadFailed = false;
   function clearFailure() {
-    logFailed = false;
-    status.classList.remove("bad");
+    logFailed = loadFailed = false;
+    status.classList.toggle("bad", noticeBad);
   }
   function clearLog() {
     logText.textContent = "";
@@ -104,6 +109,8 @@ export function mountNomad(
   }
   function resetLog() {
     logRequest++;
+    pendingText = "";
+    pendingChoices = null;
     readLog.disabled = true;
     task.replaceChildren();
     clearLog();
@@ -147,11 +154,23 @@ export function mountNomad(
     }
   };
   task.onchange = stream.onchange = () => { logRequest++; logFlight++; clearLog(); idleReadLog(); };
-  async function update(action?: "run" | "stop") {
-    if (busy || !dialog.open) return;
+  function showTasks(choices: [string, string][]) {
+    const previous = task.value;
+    fillSelect(task, choices, previous);
+    if (previous && previous !== task.value) { logRequest++; clearLog(); }
+    logs.hidden = !choices.length;
+    // A read in flight keeps its button until it settles.
+    if (!readLog.hasAttribute("aria-busy")) readLog.disabled = logs.hidden;
+  }
+  async function update(action?: "run" | "stop", polling = false) {
+    if (busy || !dialog.open || (polling && pollFlight)) return;
+    const mine = ++latest;
+    const focused = document.activeElement;
     // Busy disables the other actions too: a queued refresh/submit during a slow round-trip
-    // read as silence, and a second submit stacked a second confirm over the first.
-    busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
+    // read as silence, and a second submit stacked a second confirm over the first. A poll
+    // leaves them usable: disabling one drops the keyboard focus it holds (WCAG 2.4.3).
+    if (polling) pollFlight = true;
+    else busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = true;
     // In-flight label on the pressed button like Doctor/Resources: disabling
     // alone left a slow submit/refresh reading as silence on the button. Polls
     // (no action, `polling`) keep silent labels to match their silent status.
@@ -168,10 +187,11 @@ export function mountNomad(
     if (!polling) clearFailure();
     if (!action && !polling) status.textContent = notice || "Reading Nomad jobs…";
     const job = select.value;
+    let landed = !action;
     try {
       if (action) {
         status.textContent = action === "run" ? `Submitting ${job} to Nomad…` : `Stopping ${job} in Nomad…`;
-        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { clearFailure(); notice = action === "run" ? `Submit cancelled. Nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled. The job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
+        if (!(await ask(action === "run" ? "Submit job?" : "Stop job?", job, action === "run" ? "Submit or update" : "Stop", true))) { noticeBad = false; clearFailure(); notice = action === "run" ? `Submit cancelled. Nothing sent. Press Submit job to submit ${job}.` : `Stop cancelled. The job keeps running. Press Stop job to stop ${job}.`; status.textContent = notice; return; }
         const payload = JSON.stringify({ job, action });
         // Held across any failure (cleared only below, on success): a lost
         // response retries under this key and replays server-side instead of
@@ -179,6 +199,8 @@ export function mountNomad(
         // retry re-runs there.
         const r = await api<{ evaluation: string | null }>("nomad", { method: "POST", headers: { "idempotency-key": submitKey(`nomad:${job}:${action}`, payload) }, body: payload });
         notice = action === "run" ? `Submitted ${job} to Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.` : `Stopped ${job} in Nomad${r.evaluation ? ` (evaluation ${r.evaluation})` : ""}. Press Refresh to see its allocations.`;
+        landed = true;
+        noticeBad = false;
         clearFailure();
         status.textContent = notice;
         clearSubmitKey(`nomad:${job}:${action}`);
@@ -187,9 +209,9 @@ export function mountNomad(
       type Count = { reason: string; count: number | null };
       type Scheduling = { reason: string; failures: { group: string; exhausted: number | null; constraints: Count[]; resources: Count[] }[] };
       const r = await api<{ allocations: Row[]; total: number; scheduling: Scheduling | null }>(`nomad?job=${encodeURIComponent(job)}`);
-      if (!dialog.open) return;
+      if (!dialog.open || mine !== latest) return;
       // A successful poll also clears an earlier load failure.
-      if (!logFailed && ((!action && !polling) || status.classList.contains("bad"))) {
+      if (!logFailed && ((!action && !polling) || loadFailed)) {
         clearFailure();
         status.textContent = notice;
       }
@@ -218,18 +240,24 @@ export function mountNomad(
         pendingChoices = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`] as [string, string]));
       } else {
         if (rows.textContent !== text) rows.textContent = text;
-        const choices: [string, string][] = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`]));
-        const previous = task.value;
-        fillSelect(task, choices, previous);
-        if (previous && previous !== task.value) { logRequest++; clearLog(); }
-        readLog.disabled = logs.hidden = !choices.length;
+        showTasks(r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`])));
       }
     } catch (e) {
+      if (mine !== latest) return;
+      if (!landed) {
+        // The action itself failed: the list on screen still stands.
+        notice = `Could not ${action === "run" ? `submit ${job} to` : `stop ${job} in`} Nomad: ${errMessage(e)}. Press ${action === "run" ? "Submit" : "Stop"} job to try again.`;
+        noticeBad = true;
+        clearFailure();
+        status.textContent = notice;
+        return;
+      }
       // A polling failure announces once, not every 5s; a user-initiated failure always names the retry.
       // A submit/stop that already landed keeps its outcome beside the load failure:
       // naming only the load read as if the job had never been sent.
-      if (dialog.open && (!polling || logFailed || status.textContent === "")) {
+      if (dialog.open && (!polling || !loadFailed)) {
         logFailed = false;
+        loadFailed = true;
         status.classList.add("bad");
         status.textContent = notice ? `${notice} The allocation list could not be reloaded: ${errMessage(e)}. Press Refresh to try again.` : `Could not load Nomad jobs: ${errMessage(e)}. Press Refresh to try again.`;
       }
@@ -237,8 +265,11 @@ export function mountNomad(
       resetLog();
       logs.hidden = true;
     } finally {
-      busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false;
-      polling = false;
+      if (polling) pollFlight = false;
+      else {
+        busy = select.disabled = runBtn.disabled = stopBtn.disabled = refreshBtn.disabled = false;
+        if (document.activeElement === document.body && focused instanceof HTMLElement && dialog.contains(focused)) focused.focus({ preventScroll: true });
+      }
       if (busyBtn && busyLabel !== undefined) { busyBtn.textContent = busyLabel; busyBtn.removeAttribute("aria-busy"); }
     }
   }
@@ -253,10 +284,8 @@ export function mountNomad(
     document.removeEventListener("visibilitychange", onVisible);
     resetLog();
     logs.hidden = true;
-    pendingText = "";
-    pendingChoices = null;
   };
-  const poll = () => { polling = true; void update(); };
+  const poll = () => void update(undefined, true);
   const onVisible = () => { if (!document.hidden && dialog.open) poll(); };
   dialog.addEventListener("close", stopPolling);
   const open = (opener?: HTMLElement | null) => {
@@ -276,13 +305,10 @@ export function mountNomad(
     if (pendingChoices) {
       const choices = pendingChoices;
       pendingChoices = null;
-      const previous = task.value;
-      fillSelect(task, choices, previous);
-      if (previous && previous !== task.value) { logRequest++; clearLog(); }
-      readLog.disabled = logs.hidden = !choices.length;
+      showTasks(choices);
     }
   });
-  select.onchange = () => { notice = ""; status.textContent = ""; resetLog(); logs.hidden = true; void update(); };
+  select.onchange = () => { notice = ""; noticeBad = false; status.classList.remove("bad"); status.textContent = ""; resetLog(); logs.hidden = true; void update(); };
   $("nomad-run").onclick = () => void update("run");
   $("nomad-stop").onclick = () => void update("stop");
   $("nomad-refresh").onclick = () => void update();

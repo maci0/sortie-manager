@@ -78,7 +78,6 @@ test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit",
   expect(html).toContain('id="fleet-live"');
   expect(html).toContain('aria-describedby="bulk-hint"');
   expect(app).toContain("setAttribute(\"aria-label\"");
-  expect(term).toContain("if (hadFocus) this.toggle.focus()");
 });
 
 test("rebuilt panels restore detached focus by data-focus-key", () => {
@@ -161,10 +160,9 @@ test("dialogs and card grids reflow at 200% zoom", () => {
   expect(css).not.toContain("box-shadow: inset 2px 0 0 Highlight");
 });
 
-test("wall toggle exposes expanded state and a descriptive name", () => {
+test("wall toggle exposes expanded state", () => {
   const wall = readFileSync("web/wall.ts", "utf8");
   expect(wall).toContain('toggle.setAttribute("aria-expanded", "false")');
-  expect(wall).toContain('toggle.setAttribute("aria-label", "Hide live desktops")');
   expect(wall).toContain('b.setAttribute("aria-expanded", "false")');
 });
 

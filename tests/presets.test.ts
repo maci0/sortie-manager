@@ -222,6 +222,30 @@ test("a corrupt preset trash is named corrupt, never read as an empty trash to o
   expect(trashCorrupt(JSON.stringify([savePreset([], "a", form)[0]]))).toBe(false);
 });
 
+test("a trash holding several copies of one preset stays readable, so later writes are not refused", () => {
+  // Each step goes through stored JSON, as the app's save, delete and import do.
+  let raw = "[]";
+  const store = (name: string, dir: string) => {
+    raw = JSON.stringify(trashPreset(parseTrash(raw), { name, form: { ...form, dir } }));
+    expect(trashCorrupt(raw), `${name} ${dir}`).toBe(false);
+  };
+  for (let i = 0; i < PRESET_TRASH_KEEP + 2; i++) store("a", `/v${i}`);
+  expect(parseTrash(raw).map((p) => p.form.dir)).toEqual(Array.from({ length: PRESET_TRASH_KEEP }, (_, i) => `/v${i + 2}`));
+  // The live list still refuses two presets with one name.
+  expect(parsePresets(raw)).toEqual([]);
+});
+
+test("a trash of many distinct names drops its oldest copies instead of growing unreadable", () => {
+  const full = 200 * PRESET_TRASH_KEEP;
+  const trash = Array.from({ length: full }, (_, i) => ({ name: `p${i}`, form }));
+  expect(trashCorrupt(JSON.stringify(trash))).toBe(false);
+  const raw = JSON.stringify(trashPreset(trash, { name: "newest", form }));
+  expect(trashCorrupt(raw)).toBe(false);
+  const kept = parseTrash(raw);
+  expect(kept).toHaveLength(full);
+  expect([kept[0]?.name, kept.at(-1)?.name]).toEqual(["p1", "newest"]);
+});
+
 test("setupLaunchBudget caps the count at 20 or the server limit and stamps the TTL cap", () => {
   const mk = (withTtl: boolean) => {
     const count = { max: "", closest: () => ({ insertAdjacentHTML: () => { ttlEl.present = true; } }) };

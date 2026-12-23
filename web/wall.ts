@@ -27,7 +27,7 @@ export function hideWall(): void {
   for (const end of wall.ends.splice(0)) end();
   wall.card?.querySelector(".wall")?.replaceChildren();
   const b = wall.card?.querySelector<HTMLButtonElement>("button");
-  if (b) { b.textContent = "Show desktops"; b.disabled = false; b.removeAttribute("aria-busy"); b.setAttribute("aria-expanded", "false"); if (b.dataset.focusKey === "wall-toggle") b.setAttribute("aria-label", "Show live desktops"); }
+  if (b) { b.textContent = "Show desktops"; b.disabled = false; b.removeAttribute("aria-busy"); b.setAttribute("aria-expanded", "false"); }
 }
 
 /** Live view-only desktops of the first running machines the fleet list shows. Click one to open it. */
@@ -36,13 +36,11 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
   const grid = el("div", { className: "wall" });
   const toggle = el("button", { type: "button" }, "Show desktops");
   toggle.setAttribute("aria-expanded", "false");
-  toggle.setAttribute("aria-label", "Show live desktops");
   toggle.dataset.focusKey = "wall-toggle";
   toggle.addEventListener("click", () => {
     if (wall.ends.length) return hideWall();
     toggle.disabled = true;
     toggle.setAttribute("aria-busy", "true");
-    toggle.setAttribute("aria-label", "Connecting to live desktops");
     toggle.textContent = "Connecting to live desktops…";
     // Ticked machines when any are ticked, else the fleet list as filtered and sorted.
     const running = (checked.size ? items().filter((i) => checked.has(i.id)) : visibleItems()).filter((i) => i.machine === "running");
@@ -98,7 +96,6 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
     toggle.disabled = false;
     toggle.removeAttribute("aria-busy");
     toggle.setAttribute("aria-expanded", "true");
-    toggle.setAttribute("aria-label", "Hide live desktops");
     if (!running.length) wall.ends.push(() => {});
   });
   const bar = el("div", { className: "row wall-bar" }, toggle);

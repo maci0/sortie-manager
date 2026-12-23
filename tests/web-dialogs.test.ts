@@ -1,0 +1,356 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { openArtifacts } from "../web/artifacts.ts";
+import { runDoctor } from "../web/doctor.ts";
+import { byId, el } from "../web/dom.ts";
+import { mountHistory } from "../web/history.ts";
+import { mountNomad } from "../web/nomad.ts";
+import { provisioningPanel } from "../web/provisioning.ts";
+import { hideWall, wallCard } from "../web/wall.ts";
+import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
+
+// The lazily loaded dialogs run here against their own markup and a held network,
+// so each test orders the responses, poll ticks and key presses it is about.
+
+let dom: ReturnType<typeof installDom>;
+beforeEach(() => { dom = installDom(); });
+afterEach(() => dom.restore());
+
+const errMessage = (e: unknown) => e instanceof Error ? e.message : String(e);
+const text = (id: string) => dom.get(id).textContent;
+const isBad = (id: string) => dom.get(id).classList.contains("bad");
+
+/** `app.ts` `fillSelect` without its language marks. */
+function fillSelect(select: HTMLSelectElement, options: [string, string][], chosen?: string): void {
+  (select as unknown as FakeElement).replaceChildren(...options.map(([value, label]) => {
+    const o = dom.document.createElement("option");
+    o.value = value;
+    o.textContent = label;
+    o.selected = value === chosen;
+    return o;
+  }));
+}
+
+type Call = { path: string; method: string; answer: ReturnType<typeof held<unknown>> };
+
+function nomadDialog() {
+  const calls: Call[] = [];
+  const asked: ReturnType<typeof held<boolean>>[] = [];
+  const timers = fakeTimers();
+  const open = mountNomad(
+    ["web", "batch"],
+    <T>(path: string, init?: RequestInit) => {
+      const answer = held<unknown>();
+      calls.push({ path, method: init?.method ?? "GET", answer });
+      return answer.promise as Promise<T>;
+    },
+    () => { const a = held<boolean>(); asked.push(a); return a.promise; },
+    fillSelect, errMessage, () => "key", () => {}, timers,
+  );
+  const last = () => calls.at(-1) as Call;
+  return {
+    calls, asked, open, last,
+    async tick() { timers.advance(5000); await settle(); },
+    async answer(rows: string, tasks: string[] = [], call = last()) {
+      call.answer.resolve({ total: tasks.length, scheduling: { reason: rows, failures: [] }, allocations: tasks.map((t) => ({ id: `${t}-id`, node: null, session: null, tasks: [t], state: "running", reason: "", cpu: null, rss: null })) });
+      await settle();
+    },
+    async fail(message: string, call = last()) { call.answer.reject(new Error(message)); await settle(); },
+    async confirm(ok: boolean) { asked.at(-1)?.resolve(ok); await settle(); },
+  };
+}
+
+test("a Nomad poll tick during a slow first load leaves that load's outcome on screen", async () => {
+  const n = nomadDialog();
+  n.open();
+  expect(text("nomad-status")).toBe("Reading Nomad jobs…");
+  await n.tick();
+  expect(n.calls).toHaveLength(1);
+  await n.answer("Ready");
+  expect(text("nomad-status")).toBe("");
+  expect(text("nomad-rows")).toContain("Ready");
+});
+
+test("a slow first Nomad load that fails after a poll tick still names its failure", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.tick();
+  await n.fail("HTTP 502");
+  expect(text("nomad-status")).toBe("Could not load Nomad jobs: HTTP 502. Press Refresh to try again.");
+  expect(isBad("nomad-status")).toBe(true);
+});
+
+test("a refused Nomad submit or stop names the action, keeps the list and survives later polls", async () => {
+  for (const [button, failure] of [
+    ["nomad-run", "Could not submit web to Nomad: HTTP 502. Press Submit job to try again."],
+    ["nomad-stop", "Could not stop web in Nomad: HTTP 502. Press Stop job to try again."],
+  ] as const) {
+    dom.restore();
+    dom = installDom();
+    const n = nomadDialog();
+    n.open();
+    await n.answer("Ready");
+    dom.get(button).click();
+    // The confirmation stays open past a poll tick.
+    await n.tick();
+    await n.confirm(true);
+    expect(n.last().method).toBe("POST");
+    await n.fail("HTTP 502");
+    expect(text("nomad-status")).toBe(failure);
+    expect(isBad("nomad-status")).toBe(true);
+    expect(text("nomad-rows")).toContain("Ready");
+    await n.tick();
+    await n.answer("Ready");
+    expect(text("nomad-status")).toBe(failure);
+    expect(isBad("nomad-status")).toBe(true);
+  }
+});
+
+test("a Nomad poll that fails while an outcome is shown says so once, and the next good poll clears it", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready");
+  dom.get("nomad-run").click();
+  await n.confirm(true);
+  n.last().answer.resolve({ evaluation: "e1" });
+  await settle();
+  await n.answer("Placed");
+  const outcome = "Submitted web to Nomad (evaluation e1). Press Refresh to see its allocations.";
+  expect(text("nomad-status")).toBe(outcome);
+  await n.tick();
+  await n.fail("HTTP 502");
+  expect(text("nomad-status")).toBe(`${outcome} The allocation list could not be reloaded: HTTP 502. Press Refresh to try again.`);
+  await n.tick();
+  await n.fail("HTTP 503");
+  expect(text("nomad-status")).toContain("HTTP 502");
+  await n.tick();
+  await n.answer("Placed");
+  expect(text("nomad-status")).toBe(outcome);
+  expect(isBad("nomad-status")).toBe(false);
+});
+
+test("a Nomad poll leaves the controls usable, and a choice made during it wins", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("web is ready");
+  const select = dom.get("nomad-job");
+  select.focus();
+  await n.tick();
+  const poll = n.last();
+  expect(dom.document.activeElement.id).toBe("nomad-job");
+  expect(["nomad-job", "nomad-run", "nomad-stop", "nomad-refresh"].filter((id) => dom.get(id).disabled)).toEqual([]);
+  select.choose("batch");
+  expect(n.last().path).toBe("nomad?job=batch");
+  await n.answer("batch is ready");
+  await n.answer("web is late", [], poll);
+  expect(text("nomad-rows")).toContain("batch is ready");
+  // The load the choice started gives the select its focus back.
+  expect(dom.document.activeElement.id).toBe("nomad-job");
+});
+
+test("a Nomad poll does not re-enable Read log while a read is in flight", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready", ["app"]);
+  dom.get("nomad-read-log").click();
+  const read = n.last();
+  await n.tick();
+  await n.answer("Ready", ["app"]);
+  expect(text("nomad-read-log")).toBe("Reading…");
+  expect(dom.get("nomad-read-log").disabled).toBe(true);
+  read.answer.resolve({ text: "line", truncated: false });
+  await settle();
+  expect(text("nomad-log-text")).toBe("line");
+  expect(dom.get("nomad-read-log").disabled).toBe(false);
+});
+
+test("a Nomad snapshot held back for the task select is dropped once the list fails to load", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("first", ["app"]);
+  dom.get("nomad-task").focus();
+  await n.tick();
+  await n.answer("second", ["app"]);
+  await n.tick();
+  await n.fail("HTTP 502");
+  await n.tick();
+  await n.answer("third", ["app"]);
+  dom.get("nomad-task").focus();
+  dom.get("nomad-stream").focus();
+  expect(text("nomad-rows")).toContain("third");
+});
+
+/** An `api` whose calls are answered by hand, newest last. */
+function heldApi() {
+  const calls: Call[] = [];
+  const api = <T>(path: string, init?: RequestInit) => {
+    const answer = held<unknown>();
+    calls.push({ path, method: init?.method ?? "GET", answer });
+    return answer.promise as Promise<T>;
+  };
+  const last = () => calls.at(-1) as Call;
+  return {
+    calls, api,
+    async answer(v: unknown, call = last()) { call.answer.resolve(v); await settle(); },
+    async fail(message: string, call = last()) { call.answer.reject(new Error(message)); await settle(); },
+  };
+}
+
+function provisioning() {
+  const net = heldApi();
+  const timers = fakeTimers();
+  const open = provisioningPanel(net.api, () => {}, timers);
+  const dialog = dom.get("provisioning");
+  const status = dialog.querySelector("[role=status]") as FakeElement;
+  const writes: string[] = [];
+  open();
+  return {
+    net, dialog, status, writes,
+    retry: dialog.querySelector(".mini") as FakeElement,
+    async tick() { timers.advance(1000); await settle(); },
+    /** Records every write to the live region from here on. */
+    watch() {
+      const set = status.replaceChildren.bind(status);
+      status.replaceChildren = (...kids) => { writes.push(kids.join("")); set(...kids); };
+    },
+  };
+}
+
+test("the provisioning poll writes its live region only when the text changes", async () => {
+  const p = provisioning();
+  await p.net.answer({ jobs: [] });
+  p.watch();
+  for (let i = 0; i < 3; i++) { await p.tick(); await p.net.answer({ jobs: [] }); }
+  expect(p.writes).toEqual([]);
+  p.dialog.close();
+});
+
+test("a dead provisioning endpoint is announced once and keeps its retry button and focus", async () => {
+  const p = provisioning();
+  expect(p.status.textContent).toBe("Reading provisioning jobs…");
+  await p.net.fail("HTTP 502");
+  expect(p.status.textContent).toBe("Could not load provisioning jobs: HTTP 502. Press Retry loading jobs to try again.");
+  expect(p.status.classList.contains("bad")).toBe(true);
+  p.retry.focus();
+  p.watch();
+  for (let i = 0; i < 3; i++) {
+    await p.tick();
+    expect(p.retry.hidden).toBe(false);
+    await p.net.fail("HTTP 502");
+  }
+  expect(p.writes).toEqual([]);
+  expect(dom.document.activeElement).toBe(p.retry);
+  // Pressing the button answers at once, and a good answer leaves focus in the dialog.
+  p.retry.click();
+  expect(p.status.textContent).toBe("Reading provisioning jobs…");
+  await p.net.answer({ jobs: [] });
+  expect(p.retry.hidden).toBe(true);
+  expect(p.dialog.contains(dom.document.activeElement)).toBe(true);
+  p.dialog.close();
+});
+
+test("cancelling queued copies keeps keyboard focus in the dialog, whether it lands or fails", async () => {
+  const p = provisioning();
+  const jobs = (state: string) => ({ jobs: [{ id: "j1", copies: [{ state }] }] });
+  const cancel = () => p.dialog.querySelector("[data-cancel]") as FakeElement;
+  await p.net.answer(jobs("queued"));
+  cancel().focus();
+  cancel().click();
+  await p.net.fail("HTTP 502");
+  expect(p.status.textContent).toContain("Could not cancel queued copies: HTTP 502.");
+  expect(dom.document.activeElement).toBe(cancel());
+  cancel().click();
+  await p.net.answer({ id: "j1" });
+  await p.net.answer(jobs("cancelled"));
+  expect(p.dialog.contains(dom.document.activeElement)).toBe(true);
+  p.dialog.close();
+});
+
+test("an artifact preview closed mid-read does not leave its busy label on the next open", async () => {
+  const g = globalThis as { fetch: unknown };
+  const real = g.fetch;
+  const replies: ReturnType<typeof held<Response>>[] = [];
+  g.fetch = () => { const r = held<Response>(); replies.push(r); return r.promise; };
+  const list = async () => { replies.at(-1)?.resolve(Response.json({ entries: [{ path: "report.txt", size: 18 }], truncated: false })); await new Promise((r) => setTimeout(r)); };
+  try {
+    openArtifacts("20261211-122115", null, fakeTimers());
+    await list();
+    for (const [button, idle] of [["artifact-read", "Preview text"], ["artifact-download", "Download"]] as const) {
+      expect(text(button)).toBe(idle);
+      dom.get(button).click();
+      expect(text(button)).not.toBe(idle);
+      dom.get("artifacts").close();
+      openArtifacts("20261211-130000", null, fakeTimers());
+      await list();
+      expect(text(button)).toBe(idle);
+      expect(dom.get(button).disabled).toBe(false);
+    }
+  } finally {
+    g.fetch = real;
+  }
+});
+
+function doctorDialog() {
+  dom.document.body.insertAdjacentHTML("beforeend", `<dialog id="doctor">
+    <select id="doctor-backend"><option value="ssh">ssh</option><option value="grok">grok</option></select>
+    <select id="doctor-profile"><option value="shell">shell</option></select>
+    <input id="doctor-dir"><p id="doctor-status"></p><ul id="doctor-checks"></ul>
+    <button type="button" id="doctor-run">Run checks</button></dialog>`);
+  dom.get("doctor").showModal();
+  const net = heldApi();
+  const run = () => void runDoctor(byId, el, net.api, errMessage);
+  const ok = { ok: true, checks: [{ name: "cli", status: "ok", message: null }] };
+  return { net, run, ok, stale: () => dom.get("doctor-checks").children.map((row) => row.classList.contains("stale")) };
+}
+
+test("preflight rows are marked stale when a choice changed while the checks ran", async () => {
+  const d = doctorDialog();
+  d.run();
+  dom.get("doctor-backend").choose("grok");
+  await d.net.answer(d.ok);
+  expect(d.stale()).toEqual([true]);
+  expect(text("doctor-status")).toBe("Checks are stale. Press Run checks to check the current choices.");
+  // Checking the current choice clears the mark.
+  d.run();
+  await d.net.answer(d.ok);
+  expect(d.stale()).toEqual([false]);
+  expect(text("doctor-status")).toBe("all preflight checks passed");
+});
+
+test("reopening Preflight on another choice marks the earlier rows stale", async () => {
+  const d = doctorDialog();
+  d.run();
+  await d.net.answer(d.ok);
+  dom.get("doctor").close();
+  // `app.ts` refills the selects without a change event, opens, then focuses the directory.
+  dom.get("doctor-backend").value = "grok";
+  dom.get("doctor").showModal();
+  dom.get("doctor-dir").focus();
+  expect(d.stale()).toEqual([true]);
+});
+
+test("the desktop wall button's accessible name contains its visible label in every state", () => {
+  const item = { id: "20261211-122115", machine: "running" };
+  const card = wallCard({
+    checked: new Set(), items: () => [], visibleItems: () => [item] as never, shortName: () => "ledger",
+    select: () => {}, openDesktop: () => {}, showDesktopLazy: () => new Promise(() => {}),
+  }) as unknown as FakeElement;
+  dom.document.body.append(card);
+  const toggle = card.querySelector(".wall-bar button") as FakeElement;
+  const named = () => (toggle.getAttribute("aria-label") ?? toggle.textContent).includes(toggle.textContent);
+  const seen = [[toggle.textContent, named()]];
+  toggle.click();
+  seen.push([toggle.textContent, named()]);
+  hideWall();
+  seen.push([toggle.textContent, named()]);
+  expect(seen).toEqual([["Show desktops", true], ["Hide desktops", true], ["Show desktops", true]]);
+});
+
+test("a failed history load prints one period after the server's message", async () => {
+  dom.restore();
+  dom = installDom({ ResizeObserver: class { observe() {} disconnect() {} } });
+  const net = heldApi();
+  mountHistory(net.api)();
+  await net.fail("History is off.");
+  expect((dom.document.querySelector("[role=status]") as FakeElement).textContent).toBe("Could not load history: History is off. Press Refresh to try again.");
+});

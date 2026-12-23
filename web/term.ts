@@ -84,6 +84,8 @@ type Tab = { tab: HTMLElement; pane: HTMLElement; shown: (focus?: boolean) => vo
 export class Dock {
   private readonly tabs = new Map<number, Tab>();
   private seq = 0;
+  /** What held focus when the first tab opened; it gets focus back when the last one closes. */
+  private opener: Element | null = null;
   private readonly root: HTMLElement;
   private readonly tablist: HTMLElement;
   private readonly panes: HTMLElement;
@@ -143,6 +145,7 @@ export class Dock {
 
   private addTab(title: string, dispose: () => void): { n: number; pane: HTMLElement; entry: Tab } {
     const n = ++this.seq;
+    if (!this.tabs.size) this.opener = document.activeElement;
     const pane = document.createElement("div");
     pane.className = "pane";
     pane.id = `pane-${n}`;
@@ -253,11 +256,14 @@ export class Dock {
     const q = new URLSearchParams({ ...params, cols: String(term.cols), rows: String(term.rows) });
     const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}${path}?${q}`);
     ws.binaryType = "arraybuffer";
-    const ro = new ResizeObserver(() => {
+    const resize = () => {
       if (pane.hidden) return;
       fit.fit();
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
-    });
+    };
+    const ro = new ResizeObserver(resize);
+    // The URL carries the size from before the socket opened.
+    ws.addEventListener("open", resize);
     ro.observe(pane);
     setDispose(() => {
       ro.disconnect();
@@ -328,14 +334,20 @@ export class Dock {
     t.pane.remove();
     this.tabs.delete(n);
     const keys = [...this.tabs.keys()];
-    const next = keys.pop();
+    // Closing a background tab leaves the shown one in front.
+    const shown = keys.find((k) => !this.tabs.get(k)?.pane.hidden);
+    const next = shown ?? keys.at(-1);
     // Keep the folded toggle's count current when its dock stays folded.
     if (this.root.classList.contains("folded")) this.fold(true);
     if (next === undefined) {
       this.root.classList.remove("open");
-      if (hadFocus) this.toggle.focus();
+      // The closed dock hides its own toggle, so focus goes back to the page.
+      if (hadFocus) {
+        if (this.opener instanceof HTMLElement) this.opener.focus({ preventScroll: true });
+        if (document.activeElement === document.body) document.getElementById("machine-title")?.focus({ preventScroll: true });
+      }
     } else {
-      this.activate(next, !hadFocus);
+      if (shown === undefined) this.activate(next, !hadFocus);
       if (hadFocus) this.tabs.get(next)?.tab.querySelector<HTMLButtonElement>(".tab-select")?.focus();
     }
   }

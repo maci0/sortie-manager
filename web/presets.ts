@@ -69,8 +69,9 @@ export function validName(name: string): boolean {
 /** The stored form of a name: NFC, so lookups by any spelling of the same word agree. */
 export const presetName = (name: string): string => name.normalize("NFC");
 
-/** The stored list, or [] for a missing, corrupt or wrong-shaped value. */
-export function parsePresets(raw: string | null): Preset[] {
+/** Stored entries with NFC names and known form fields only, or [] for a missing,
+ * corrupt or wrong-shaped value. Names may repeat: the trash keeps several copies of one. */
+function parseEntries(raw: string | null, max: number): Preset[] {
   if (raw === null) return [];
   let v: unknown;
   try {
@@ -83,21 +84,26 @@ export function parsePresets(raw: string | null): Preset[] {
     console.warn("sortie-manager: stored presets unreadable, treating as none", e);
     return [];
   }
-  if (!Array.isArray(v) || v.length > MAX_PRESETS || !v.every(isPreset)) {
+  if (!Array.isArray(v) || v.length > max || !v.every(isPreset)) {
     // A valid-JSON wrong shape is the other unreadable kind: name which gate
     // refused it, or a hand-edited/older-build store reads as "no presets"
     // with no console trace (the corrupt-JSON arm above already named its).
     console.warn(`sortie-manager: stored presets unreadable (wrong shape: ${Array.isArray(v) ? `${v.length} entries` : typeof v}), treating as none`);
     return [];
   }
+  // copy only the known fields, so extra stored keys never reach the form
+  return v.map((p) => ({ name: presetName(p.name), form: pickForm(p.form) }));
+}
+
+/** The stored list, or [] for a missing, corrupt or wrong-shaped value. */
+export function parsePresets(raw: string | null): Preset[] {
+  const list = parseEntries(raw, MAX_PRESETS);
   // Stored names fold to NFC: two spellings of one name (NFC + NFD) are one preset, not two.
-  const names = v.map((p) => presetName(p.name));
-  if (new Set(names).size !== v.length) {
+  if (new Set(list.map((p) => p.name)).size !== list.length) {
     console.warn("sortie-manager: stored presets unreadable (duplicate names after NFC folding), treating as none");
     return [];
   }
-  // copy only the known fields, so extra stored keys never reach the form
-  return v.map((p, i) => ({ name: names[i] ?? p.name, form: pickForm(p.form) }));
+  return list;
 }
 
 function validCount(count: unknown): count is number {
@@ -146,23 +152,26 @@ export function serializePresets(all: Preset[]): string {
  * an exported backup. The trash is a separate localStorage value, never the
  * live list `parsePresets` reads. */
 export const PRESET_TRASH_KEEP = 8;
+/** Entries a trash may hold, dropping the oldest: a full copy set for every live preset. */
+const MAX_TRASH = MAX_PRESETS * PRESET_TRASH_KEEP;
 
 /** Append `preset` to a trash list (oldest first), trimming each name to its
  * newest `PRESET_TRASH_KEEP` copies. A copy of an already-live name is kept
  * too: the trash entry is history, the live list is current. */
 export function trashPreset(trash: Preset[], preset: Preset): Preset[] {
   const kept = trash.filter((p) => presetName(p.name) === presetName(preset.name)).slice(-(PRESET_TRASH_KEEP - 1));
-  return [...trash.filter((p) => presetName(p.name) !== presetName(preset.name)), ...kept, preset];
+  return [...trash.filter((p) => presetName(p.name) !== presetName(preset.name)), ...kept, preset].slice(-MAX_TRASH);
 }
 
-/** Parse a stored trash value with the same gate as the live list: a corrupt
+/** Parse a stored trash value with the live list's shape checks, allowing the
+ * several copies of one name `trashPreset` keeps: a corrupt
  * trash reads as empty through this pure parse (its only job is restoring
  * deletes), but the entry (`storedTrash` in `app.ts`) treats a non-empty
  * stored value that parses empty as corrupt and refuses writes over it, so
  * a save/delete/import never replaces a damaged-but-recoverable trash with
  * `[victim]` alone and silently destroys the older restore copies. */
 export function parseTrash(raw: string | null): Preset[] {
-  return parsePresets(raw);
+  return parseEntries(raw, MAX_TRASH);
 }
 
 /** Whether a raw stored trash value (`parseTrash` input) is corrupt: a

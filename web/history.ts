@@ -2,7 +2,7 @@ import { defined } from "../defined.ts";
 import { meanStep } from "./mean.ts";
 import { dateOf } from "./time.ts";
 import panels from "./panels.css" with { type: "text" };
-import { adoptStyles, showDialogRestoringFocus } from "./dom.ts";
+import { adoptStyles, dropPeriod, showDialogRestoringFocus } from "./dom.ts";
 import { COLORS, GRID_ALPHA, canvasScale, watchScale } from "./viz/model.ts";
 import { SERIES } from "./series.ts";
 adoptStyles(panels);
@@ -255,7 +255,7 @@ export function mountHistory(api: <T>(path: string) => Promise<T>): (opener?: HT
       // A failed load keeps no stale chart: the graph, summary and alerts still described the
       // previous selections, so the next action after a failure read the wrong series as current.
       status.className = "status-line bad";
-      status.textContent = `Could not load history: ${error instanceof Error ? error.message : String(error)}. Press Refresh to try again.`;
+      status.textContent = `Could not load history: ${dropPeriod(error instanceof Error ? error.message : String(error))}. Press Refresh to try again.`;
       summary.replaceChildren();
       events.replaceChildren();
       graph.hidden = true;
