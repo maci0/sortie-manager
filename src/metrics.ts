@@ -345,6 +345,59 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
   }
 }
 
+/** Where a rendered sample's series ends: the value and timestamp after it hold no brace. */
+const seriesEnd = (sample: string): number => sample.lastIndexOf("}");
+
+/** Families to render, by name. Pages can disagree on where a suffixed name belongs: `h_count` inside histogram `h` on one
+ *  machine, a family of its own on another. Rendered apart, that name spans two groups and strict parsers refuse the page,
+ *  so its family folds into the base that owns the suffix or already holds the name. */
+function families(page: Page): Map<string, Family> {
+  const out = new Map<string, Family>();
+  const home = new Map<string, Family>(); // every name, a folded one mapped to its base
+  // Code point order puts a base before its suffixed names.
+  for (const name of [...page.keys()].sort(codepoint)) {
+    const f = defined(page.get(name));
+    if (!f.samples.length) continue;
+    const suffix = FAMILY_SUFFIXES.find((x) => name.endsWith(x));
+    const base = suffix && home.get(name.slice(0, -suffix.length));
+    if (base && (((base.type === "histogram" || base.type === "summary") && /_(?:bucket|sum|count)$/.test(name))
+      || base.samples.some((s) => s.startsWith(`${name}{`)))) {
+      const held = new Set(base.samples.map((s) => s.slice(0, seriesEnd(s)))); // a repeated series keeps the base's sample
+      base.samples = [...base.samples, ...f.samples.filter((s) => !held.has(s.slice(0, seriesEnd(s))))];
+      home.set(name, base);
+    } else {
+      const own = { ...f };
+      out.set(name, own);
+      home.set(name, own);
+    }
+  }
+  return out;
+}
+
+/** The bound label of a histogram or summary sample: what precedes it, then its value. */
+const BOUND: Record<string, RegExp> = {
+  histogram: /^([^{]*\{(?:\w+="(?:[^"\\]|\\.)*",)*?)le="((?:[^"\\]|\\.)*)"/,
+  summary: /^([^{]*\{(?:\w+="(?:[^"\\]|\\.)*",)*?)quantile="((?:[^"\\]|\\.)*)"/,
+};
+
+/** Samples in render order: by code point, except that the format wants buckets and quantiles by increasing number (code
+ *  points put `+Inf` first). A bound that is no number drops its sample: strict parsers refuse the page over it. */
+function sampleOrder({ type = "", samples }: Family): string[] {
+  const label = BOUND[type];
+  if (!label) return [...samples].sort(codepoint);
+  const keyed: { s: string; rest: string; at: number }[] = [];
+  for (const s of samples) {
+    const [head = "", before = "", bound] = label.exec(s) ?? [];
+    if (bound === undefined) {
+      keyed.push({ s, rest: s, at: 0 });
+    } else if (VALUE.test(bound) && inRange(bound)) {
+      const at = Number(bound.replace("Inf", "Infinity"));
+      keyed.push({ s, rest: before + s.slice(head.length, seriesEnd(s)), at: Number.isNaN(at) ? Infinity : at });
+    }
+  }
+  return keyed.sort((a, b) => codepoint(a.rest, b.rest) || a.at - b.at || codepoint(a.s, b.s)).map((x) => x.s);
+}
+
 /** Renders a merged page in exposition format 0.0.4. Families and samples are sorted so the
  *  bytes are a pure function of the merged sample set: `addPage` insertion order follows the
  *  fleet's scrape/`ls` order, but HELP/TYPE keep the smallest spelling seen (see addPage), so
@@ -352,13 +405,11 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
  *  machines disagree on HELP text or TYPE for one family. */
 export function render(page: Page): string {
   const out: string[] = [];
-  for (const name of [...page.keys()].sort(codepoint)) {
-    const f = defined(page.get(name));
-    if (!f.samples.length) continue;
+  for (const [name, f] of families(page)) {
     // HELP defines two escapes, `\\` and `\n`: any other backslash doubles, or a strict parser refuses the page.
     if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ").replace(/\\([\\n]?)/g, (m, c) => (c ? m : "\\\\"))}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
-    out.push(...[...f.samples].sort(codepoint));
+    out.push(...sampleOrder(f));
   }
   return out.length ? `${out.join("\n")}\n` : "";
 }

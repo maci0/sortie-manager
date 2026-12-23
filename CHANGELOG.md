@@ -8,6 +8,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine whose metrics page holds one very long number, or many labels followed by padding, no longer freezes the server for minutes to hours while that line is parsed.
 - [Fixed] One machine reporting a number too large for a float, or a sample with a `__name__` label, no longer makes Prometheus reject the whole fleet `/metrics` page; only that sample is dropped.
 - [Fixed] `/metrics` writes only the escapes the Prometheus text format defines, so `promtool` and other strict parsers no longer reject the page over a backslash in a machine's help text or a carriage return in a label. A carriage return shows as the text `\r`, the value Prometheus already stored.
+- [Fixed] The fleet `/metrics` page keeps each metric name in one family even when machines disagree on its type, repeats no series, and lists histogram buckets and summary quantiles in increasing order as the Prometheus text format requires. A bucket whose bound is not a number is dropped.
 
 ## [0.15.0] - 2026-12-23
 

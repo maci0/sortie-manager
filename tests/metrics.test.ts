@@ -605,3 +605,59 @@ x{machine="m",a="cr\\\\rlf\\nend"} 1
   addPage(again, out, {});
   expect(render(again)).toBe(out);
 });
+
+test("each metric name renders in one family with one TYPE, whatever the pages disagree on", () => {
+  const hist = '# TYPE h histogram\nh_bucket{le="+Inf"} 2\nh_sum 3\nh_count 2\n';
+  const build = (pages: string[]) => {
+    const page: Page = new Map();
+    for (const p of pages) addPage(page, p, { machine: `m${p.length}` });
+    return render(page);
+  };
+  for (const pages of [
+    [hist, "# TYPE h_count gauge\nh_count 9\n"], // another machine types the suffixed name
+    [hist, "h_count 9\n"], // or leaves it untyped
+    [`${hist}# TYPE h_count gauge\nh_count 9\n`], // one page does both, repeating the series
+    [`h_count 9\n${hist}`], // or writes a sample before its TYPE
+    ["# TYPE c counter\nc_total 1\n", "# TYPE c_total counter\nc_total 22\n"],
+  ]) {
+    const out = build(pages);
+    expect(out.match(/^# TYPE /gm), out).toHaveLength(1);
+    const series = out.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.slice(0, l.indexOf("}")));
+    expect(new Set(series).size, out).toBe(series.length);
+    expect(build([...pages].reverse()), "order independent").toBe(out);
+  }
+  // A counter beside a histogram of the same stem is its own family and keeps its type.
+  expect(build([`${hist}# TYPE h_total counter\nh_total 1\n`])).toContain("# TYPE h_total counter\nh_total{");
+});
+
+test("histogram buckets and summary quantiles render in increasing numeric order; an unreadable bound is dropped", () => {
+  const page: Page = new Map();
+  const bounds = ["+Inf", "10", "0.5", "5"];
+  addPage(page, `# TYPE h histogram
+${["b", "a"].flatMap((v) => bounds.map((le) => `h_bucket{v="${v}",le="${le}",z="1"} 1`)).join("\n")}
+h_bucket{le="abc"} 1
+h_bucket{le="x\\\\y"} 1
+h_sum 3
+h_count 2
+# TYPE s summary
+s{quantile="0.99"} 1
+s{quantile="0.5"} 100
+s{quantile="NaN"} 1
+s{quantile=""} 1
+s_sum 3
+# TYPE g gauge
+g{le="abc"} 1
+`, {});
+  expect(render(page)).toBe(`# TYPE g gauge
+g{le="abc"} 1
+# TYPE h histogram
+${["a", "b"].flatMap((v) => ["0.5", "5", "10", "+Inf"].map((le) => `h_bucket{v="${v}",le="${le}",z="1"} 1`)).join("\n")}
+h_count{} 2
+h_sum{} 3
+# TYPE s summary
+s_sum{} 3
+s{quantile="0.5"} 100
+s{quantile="0.99"} 1
+s{quantile="NaN"} 1
+`);
+});
