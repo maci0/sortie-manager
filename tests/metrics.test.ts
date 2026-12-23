@@ -737,3 +737,27 @@ test("the scrape asks gauntlet directly, not through the login's proxy", async (
     }
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test("the scrape refuses a page that another session's gauntlet serves on a shared server", async () => {
+  const [own, other] = ["20261211-120000", "20261211-121500"] as const;
+  const run = "20261211T120100Z-aaaa";
+  const page = `# TYPE target_info gauge\ntarget_info{service_name="gauntlet",gauntlet_run_id="${run}"} 1\ngauntlet_tokens_total{gauntlet_token_type="output"} 3000\n`;
+  using exporter = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(page) });
+  const home = join(import.meta.dir, "../.scratch", `scrape-shared-${process.pid}`);
+  const runs = join(home, ".local/state/gauntlet/runs/2026-12-11");
+  mkdirSync(runs, { recursive: true });
+  const read = async (id: string) => {
+    mkdirSync(join(home, ".sortie", id), { recursive: true });
+    writeFileSync(join(home, ".sortie", id, "env"), `OTEL_EXPORTER_PROMETHEUS_PORT=${exporter.port}\n`);
+    const p = Bun.spawn(["sh", "-c", scrapeScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "pipe" });
+    const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { out, err, code };
+  };
+  try {
+    // No journal names the run (an older gauntlet, or a moved state directory): the page is taken as it is.
+    expect(await read(other)).toEqual({ out: page, err: "", code: 0 });
+    writeFileSync(join(runs, `${run}.jsonl`), `${JSON.stringify({ ev: "run_start", ts: "2026-12-11T12:01:00Z", dir: `${home}/.sortie/${own}/alpha` })}\n`);
+    expect(await read(own)).toEqual({ out: page, err: "", code: 0 });
+    expect(await read(other)).toEqual({ out: "", err: `scrape: port ${exporter.port} serves the gauntlet of another session\n`, code: 1 });
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

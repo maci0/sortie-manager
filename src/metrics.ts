@@ -4,6 +4,7 @@ import { defined } from "../defined.ts";
  * Read each running gauntlet's loopback metrics over `sortie ssh`. Add `machine` and `repo`
  * labels and merge pages by metric family, as Prometheus exposition requires.
  */
+import { otherSessionsRun } from "./gauntlet.ts";
 import { escLabel } from "./promlabel.ts";
 import { redact } from "./redact.ts";
 import { requireSessionId } from "./session.ts";
@@ -37,12 +38,14 @@ const SCRAPE_TIMEOUT_S = 5;
  * the port value: `[[:blank:]]` does not match CR in POSIX/BSD sed
  * character classes, so the value would fall to the default port —
  * strip a trailing CR explicitly before the blank strip. A proxy set for the
- * login is skipped: it cannot reach this loopback.
+ * login is skipped: it cannot reach this loopback. On a server with several
+ * sessions the first gauntlet holds the port and the others run without a
+ * page: a page whose run belongs to another session fails the scrape.
  */
 export function scrapeScript(id: string): string {
   requireSessionId(id);
   // Keep the last setting in sed's hold space, including an empty override.
-  return `p=$(sed -n -e '/^OTEL_EXPORTER_PROMETHEUS_PORT=/{' -e 's/^[^=]*=//' -e 's/\r$//' -e 's/[[:blank:]]//g' -e h -e '}' -e '$ {' -e x -e p -e '}' ~/.sortie/${id}/env 2>/dev/null); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; if command -v curl >/dev/null 2>&1; then exec curl -fsS --noproxy '*' --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp "\${TMPDIR:-/tmp}/scrape.XXXXXXXX" 2>/dev/null) || f=$(mktemp 2>/dev/null) || exit 1; trap 'rm -f "$f"' 0; http_proxy= wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi`;
+  return `p=$(sed -n -e '/^OTEL_EXPORTER_PROMETHEUS_PORT=/{' -e 's/^[^=]*=//' -e 's/\r$//' -e 's/[[:blank:]]//g' -e h -e '}' -e '$ {' -e x -e p -e '}' ~/.sortie/${id}/env 2>/dev/null); case $p in "" | *[!0-9]*) p=${GAUNTLET_METRICS_PORT} ;; esac; o=$(if command -v curl >/dev/null 2>&1; then exec curl -fsS --noproxy '*' --max-time ${SCRAPE_TIMEOUT_S} --max-filesize ${MAX_PAGE_BYTES} "http://127.0.0.1:$p/metrics"; elif command -v wget >/dev/null 2>&1; then f=$(mktemp "\${TMPDIR:-/tmp}/scrape.XXXXXXXX" 2>/dev/null) || f=$(mktemp 2>/dev/null) || exit 1; trap 'rm -f "$f"' 0; http_proxy= wget -q -O "$f" -T ${SCRAPE_TIMEOUT_S} "http://127.0.0.1:$p/metrics" && [ "$(wc -c < "$f")" -le ${MAX_PAGE_BYTES} ] && cat "$f"; else echo "scrape: curl or wget required" >&2; exit 127; fi) || exit $?; r=$(printf '%s\\n' "$o" | sed -n 's/^target_info{.*gauntlet_run_id="\\([^"]*\\)".*/\\1/p' | head -n 1); f=$(LC_ALL=C ls ~/.local/state/gauntlet/runs/*/"$r.jsonl" 2>/dev/null | head -n 1); if [ -n "$f" ] && ${otherSessionsRun(id)}; then echo "scrape: port $p serves the gauntlet of another session" >&2; exit 1; fi; printf '%s\\n' "$o"`;
 }
 
 const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);

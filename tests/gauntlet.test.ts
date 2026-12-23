@@ -263,6 +263,32 @@ test("journal probe picks the latest run by name, not by mtime (a clock step or 
   expect((parseJournal(out) as RunStats).started).toBe("2026-11-02T12:00:00Z");
 });
 
+test("sessions that share one SSH server each read their own run, and a new one none", async () => {
+  const [one, two, relaunched] = ["20261211-120000", "20261211-121500", "20261211-130000"] as const;
+  const home = join(import.meta.dir, "..", ".scratch", `journal-home-shared-${process.pid}`);
+  const runs = join(home, ".local", "state", "gauntlet", "runs", "2026-12-11");
+  mkdirSync(runs, { recursive: true });
+  // The run's first line is a log event, as gauntlet writes it before `run_start` outside a clean checkout.
+  const write = (run: string, dir: string, ts: string) => writeFileSync(join(runs, `${run}.jsonl`), `${[
+    ev({ ev: "log", ts, dir, text: "a log line" }), ev({ ev: "run_start", ts, dir }),
+    ev({ ev: "review_end", ts, dir, review: "r", agent: "a", attempt: 1, status: "ok", tokens: 1 })].join("\n")}\n`);
+  const started = async (id: string) => {
+    const p = Bun.spawn(["sh", "-c", journalScript(id)], { env: { HOME: home, PATH: process.env.PATH ?? "" }, stdout: "pipe", stderr: "ignore" });
+    const s = parseJournal(await new Response(p.stdout).text()) as RunStats;
+    return [s.started, s.reviews];
+  };
+  try {
+    write("20261211T120100Z-aaaa", `${home}/.sortie/${one}/alpha`, "2026-12-11T12:01:00Z");
+    write("20261211T121600Z-bbbb", `${home}/.sortie/${two}/beta`, "2026-12-11T12:16:00Z");
+    expect(await started(one)).toEqual(["2026-12-11T12:01:00Z", 1]);
+    expect(await started(two)).toEqual(["2026-12-11T12:16:00Z", 1]);
+    expect(await started(relaunched)).toEqual([null, 0]);
+    // A Grok VM checks out at /workspace, outside any session directory.
+    write("20261211T122000Z-cccc", "/workspace", "2026-12-11T12:20:00Z");
+    expect(await started(relaunched)).toEqual(["2026-12-11T12:20:00Z", 1]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("an env file that moves gauntlet's state is an error, not an empty run", async () => {
   const r = await probeJournal([ev({ ev: "run_start", ts: iso(3600) })], "OTEL_EXPORTER_OTLP_ENDPOINT=http://x\nGAUNTLET_HOME=/srv/g\n");
   expect(r).toEqual({ error: "the run's env file sets GAUNTLET_HOME, which moves gauntlet's journal from ~/.local/state/gauntlet; not read" });
