@@ -18,6 +18,10 @@ export function installGlobalErrorCapture(now: () => number = () => Date.now()):
     logUnhandled("uncaughtException", e, now);
     process.exit(1);
   });
+  // A closed stderr (`2>&1 | head`, a dead log collector) fails asynchronously, past `logLine`'s
+  // catch: with no listener here EPIPE is itself an uncaught exception, and the next log line
+  // would end the server through the capture above. Losing the lines is the intended outcome.
+  process.stderr.on("error", () => {});
 }
 
 /**

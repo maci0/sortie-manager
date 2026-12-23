@@ -865,6 +865,22 @@ test("demo-sortie iso() fails loudly instead of emitting empty timestamps when n
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("a closed stderr pipe loses log lines, not the server process", async () => {
+  // `bun start 2>&1 | head`, or a log collector that dies: Bun reports EPIPE from
+  // process.stderr.write asynchronously, past logLine's catch, so the capture below read
+  // its own log line as an uncaught exception and exited 1 with every stream still running.
+  const code = `
+    import { installGlobalErrorCapture } from "./src/cli.ts";
+    import { logLine } from "./src/log.ts";
+    installGlobalErrorCapture();
+    for (let i = 0; i < 5; i++) { logLine("info", "tick", { i }); await Bun.sleep(20); }
+    console.log("still serving");
+  `;
+  const helper = "import os,sys\nr,w=os.pipe();os.close(r)\nos.dup2(w,2);os.close(w)\nos.execvp(sys.argv[1],sys.argv[1:])\n";
+  const r = await run(["python3", "-c", helper, bun, "-e", code]);
+  expect(r).toEqual({ code: 0, out: "still serving\n", err: "" });
+});
+
 test("installGlobalErrorCapture logs one redacted line per escape and exits 1, on the injected clock", () => {
   // `logUnhandled` is pinned directly in log.test.ts, but the wiring in
   // `installGlobalErrorCapture` (`src/server.ts`) had no test: swapping the
@@ -880,6 +896,7 @@ test("installGlobalErrorCapture logs one redacted line per escape and exits 1, o
   const codes: number[] = [];
   const beforeRej = process.listeners("unhandledRejection");
   const beforeUnc = process.listeners("uncaughtException");
+  const beforeErr = process.stderr.listeners("error");
   (process as unknown as { exit: (code: number) => never }).exit = ((code: number) => {
     codes.push(code);
     throw new Error(`exit:${code}`);
@@ -902,6 +919,7 @@ test("installGlobalErrorCapture logs one redacted line per escape and exits 1, o
     const addedUnc = (process.listeners("uncaughtException") as ((e: Error) => void)[]).slice(beforeUnc.length);
     for (const fn of addedRej) process.removeListener("unhandledRejection", fn);
     for (const fn of addedUnc) process.removeListener("uncaughtException", fn);
+    for (const fn of process.stderr.listeners("error").slice(beforeErr.length)) process.stderr.removeListener("error", fn as () => void);
   }
   expect(codes).toEqual([1, 1]);
   expect(process.listeners("unhandledRejection")).toEqual(beforeRej);
