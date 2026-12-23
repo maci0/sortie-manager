@@ -101,6 +101,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] One failed refresh of the **Nomad** dialog no longer erases the allocation log you are reading. It also moved the task choice back to the first allocation, so the next **Read log** read another one (`web/nomad.ts`).
 - [Fixed] **Check again** on an empty Desktops card keeps keyboard focus, so it can be pressed again. Focus fell to the top of the page (`web/wall.ts`).
 - [Fixed] **Retry listing** in the Artifacts dialog keeps keyboard focus in the dialog: on the button when it fails again, else on the file list, or on **Close** when there are no files. It fell to the page (`web/artifacts.ts`).
+- [Internal] `web/style.css` no longer carries a forced-colors focus ring for the topology map that a later rule always replaced. The ring looks the same: forced colors give the remaining rule a system color.
 
 ## [0.15.0] - 2026-12-23
 

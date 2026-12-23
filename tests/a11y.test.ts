@@ -535,7 +535,7 @@ test("a11y round 13: required marked in text, invalid marked on the field, progr
   expect(lanes).toContain("aria-controls");
 });
 
-test("a11y round 14: hair/grid 3:1, forced-colors topology ring, GPU canvas hidden at mount, terminal named, dialog first control", () => {
+test("a11y round 14: hair/grid 3:1, forced-colors progress edge, GPU canvas hidden at mount, terminal named, dialog first control", () => {
   const lum = (hex: string) => {
     const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
     return 0.2126 * defined(c[0]) + 0.7152 * defined(c[1]) + 0.0722 * defined(c[2]);
@@ -558,8 +558,7 @@ test("a11y round 14: hair/grid 3:1, forced-colors topology ring, GPU canvas hidd
   expect(vars.get("--grid")).toBe("#808ba4");
   expect(css).toContain("@media (prefers-contrast: more)");
   expect(css).toContain("--hair: #929db5; --grid: #929db5;");
-  // Forced-colors keeps the topology host ring and the progress track edge (WCAG 2.4.7/1.4.11).
-  expect(css).toContain('.topology[tabindex="0"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }');
+  // Forced-colors keeps the progress track edge (WCAG 1.4.11).
   expect(css).toContain(".js-progress-skin { border: 1px solid CanvasText; }");
   expect(css).toContain("  .stack, .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }");
   const loginpage = readFileSync("src/loginpage.ts", "utf8");
