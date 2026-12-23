@@ -7,12 +7,14 @@ import { defined } from "../defined.ts";
 import { loadConfig } from "../src/config.ts";
 import { MetricHistory, historyConfig } from "../src/history.ts";
 import { expandSeparator } from "../src/argv.ts";
+import { readArtifacts } from "../src/artifacts.ts";
 import { CLI_HELP, installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { splitFrames } from "../src/frames.ts";
 import { collectOutput, GROUP_SPAWN, killGroup } from "../src/spawn.ts";
 import { collectorScript, parseSample, toMetrics } from "../src/stats.ts";
+import { termArgv } from "../src/termargv.ts";
 
 const root = join(import.meta.dir, "..");
 const serverTs = join(root, "src", "server.ts");
@@ -376,7 +378,7 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
   // Missing subcommand arguments are usage (exit 2, named in the one
   // structured stderr object), never a remote miss on an empty/false id:
   // scripts must tell "typed it wrong" from "no such session" (exit 1).
-  for (const args of [["status"], ["pull"], ["history"], ["history", "20261101-090000", "extra"], ["rm"], ["rm", "--force"], ["ssh", "20261101-090000"]]) {
+  for (const args of [["status"], ["pull"], ["history"], ["history", "20261101-090000", "extra"], ["rm"], ["rm", "--force"], ["ssh"], ["attach"], ["logs"], ["logs", "20261101-090000", "extra"]]) {
     const r = await run([demo, ...args]);
     expect(r.code).toBe(2);
     expect(r.out).toBe("");
@@ -608,6 +610,42 @@ test("demo-sortie answers with the fields and values real sortie prints", async 
     expect(s.run, machine).toMatch(state);
     expect(s.machine_error === null, `${machine} names its cause only when unknown`).toBe(machine !== "unknown");
   }
+});
+
+test("demo-sortie answers the session count, every terminal and the artifacts it lists", async () => {
+  // A visitor of `make demo` got the raw usage JSON in Attach, Logs, Shell, Session shell, Kernel log and
+  // a commit's diff, 502 for each listed artifact, and 503 for a launch with SORTIE_MANAGER_MAX_MACHINES.
+  const demo = join(root, "scripts", "demo-sortie");
+  const env = { DEMO_NOW: "1796996400", DEMO_FLEET_SIZE: "10" }; // the smallest fleet with a shell-profile machine
+  const [id, shell] = ["20261101-090000", "20261101-094509"];
+  const info = await run([demo, "-o", "json", "info"], env);
+  expect(JSON.parse(info.out)).toMatchObject({ sessions: 10, version: "0.33.0" });
+  expect(JSON.parse((await run([demo, "-o", "json", "status", shell], env)).out)).toMatchObject({ profile: "shell", machine: "running", run: "disabled" });
+  const terminal = (kind: string, on = id, mode: string | null = null): Promise<Run> => run([demo, ...defined(termArgv(kind, on, mode))], env);
+  for (const [kind, mode, text] of [["attach", null, "reviews finished"], ["logs", null, "reviews finished"], ["dmesg", null, "Linux version"], ["show", "91aa03d", "test: pin rounding of negative ledger entries"], ["components", "check", "running v1.60.0"]] as const) {
+    const r = await terminal(kind, id, mode);
+    expect(r.code, kind).toBe(0);
+    expect(r.out, kind).toContain(text);
+  }
+  // No real shell opens on the visitor's own machine: one plain line and exit 1, as the desktop answers.
+  for (const [kind, on] of [["shell", id], ["session-shell", id], ["attach", shell]] as const) {
+    expect(await terminal(kind, on), kind).toEqual({ code: 1, out: "", err: "sortie: the demo fleet has no shell to open\n" });
+  }
+  expect(await terminal("logs", shell)).toEqual({ code: 1, out: "", err: "sortie: this session runs no profile, so it has no log\n" });
+  const artifacts = (query: string) => readArtifacts(id, new URLSearchParams(query), async (script, input) => {
+    const proc = Bun.spawn([demo, "ssh", "--", id, script], { stdin: Buffer.from(input), stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env }, ...GROUP_SPAWN });
+    const { out, code } = await collectOutput(proc, { timeoutMs: 15_000, maxBytes: 1 << 20 });
+    return { out, code: code ?? -1 };
+  });
+  const listed = await artifacts("");
+  if (!("entries" in listed)) throw new Error("the demo lists no artifacts");
+  expect(listed.entries.map((e) => e.path)).toEqual(["demo-notes.txt", "logs/demo.log"]);
+  for (const { path, size } of listed.entries) {
+    const file = await artifacts(`mode=download&path=${encodeURIComponent(path)}`);
+    expect("bytes" in file && file.bytes.length, path).toBe(size);
+    expect(await artifacts(`mode=preview&path=${encodeURIComponent(path)}`)).toMatchObject({ truncated: false });
+  }
+  expect(await artifacts("mode=preview&path=other.txt")).toMatchObject({ status: 404 });
 });
 
 test("demo-sortie's processes keep their start time, so the page lists all five", async () => {
