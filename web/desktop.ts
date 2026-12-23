@@ -153,6 +153,8 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         if (disposed || mine !== attempt) return;
         const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}${thumbnail ? "&viewOnly=1" : ""}`);
         let connected = false;
+        let opened = false;
+        socket.addEventListener("open", () => { opened = true; });
         // noVNC's disconnect event has no reason. The server names one in its close frame.
         let why = "";
         let typing = false;
@@ -189,7 +191,7 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
           // The pane, not Reconnect: the next Space or Enter was meant for the desktop.
           if (typing) target.focus({ preventScroll: true });
           const cause = dropPeriod(why);
-          if (!connected) ended(`No desktop${thumbnail ? " preview" : ""}: ${cause || "the machine's VNC server did not answer"}.${thumbnail ? "" : " Press Reconnect to try again."}`);
+          if (!connected) ended(`No desktop${thumbnail ? " preview" : ""}: ${cause || (opened ? "the machine's VNC server did not answer" : "sortie-manager did not accept the connection")}.${thumbnail ? "" : " Press Reconnect to try again."}`);
           else ended(thumbnail ? "Preview ended." : `Desktop disconnected${cause && `: ${cause}`}. Press Reconnect to reconnect.`);
         });
       },

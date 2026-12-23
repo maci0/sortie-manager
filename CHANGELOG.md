@@ -229,6 +229,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Machines without a name whose repositories share a name, such as a fork and its original, can be told apart: the row shows the owner and the repository.
 - [Fixed] Entries in the activity list carry the weekday. A list that spans days showed only times.
 - [Fixed] **Clone** of a machine on your own SSH server says that the SSH user is missing. sortie lists `deploy@box` as `box`, so the copy signed in as your local user.
+- [Fixed] A desktop opened after the manager stopped or its session ended says that sortie-manager did not accept the connection. It blamed the machine's VNC server, which nobody had asked.
 - [Internal] `config.example` names `SORTIE_MANAGER_OTLP_TOKEN` as the one secret in it instead of saying it holds none, and an interrupted `tests/config.test.ts` run no longer leaves directories in `tests/`.
 - [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown. The server, `sortie` errors, failed launch copies and rejected artifact answers all use it, so long command output is masked over the same window everywhere.
 - [Internal] The desktop delivery notes in the source say what a backed-up socket does with a frame (it is queued, not dropped). No behavior change.

@@ -378,9 +378,14 @@ test("a refused desktop shows the server's reason", async () => {
   Client.last.tell("disconnect", { clean: false });
   expect(d.note()).toBe("No desktop: no VNC server on port 5901. Press Reconnect to try again.");
   expect(d.button("Reconnect").disabled).toBe(false);
-  // Without a reason the likely cause is named.
+  // Without a reason the likely cause is named: the machine was asked only once the socket opened.
   d.button("Reconnect").click();
   await new Promise((r) => setTimeout(r));
+  Client.last.tell("disconnect", { clean: false });
+  expect(d.note()).toBe("No desktop: sortie-manager did not accept the connection. Press Reconnect to try again.");
+  d.button("Reconnect").click();
+  await new Promise((r) => setTimeout(r));
+  Socket.all.at(-1)?.fire("open");
   Client.last.tell("disconnect", { clean: false });
   expect(d.note()).toBe("No desktop: the machine's VNC server did not answer. Press Reconnect to try again.");
 });
