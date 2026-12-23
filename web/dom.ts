@@ -6,6 +6,12 @@ export const natural: (a: string, b: string) => number = new Intl.Collator(undef
 /** `text` without one final period, for error text whose caller adds its own; an ellipsis stays. */
 export const dropPeriod = (text: string): string => text.replace(/(?<!\.)\.$/, "");
 
+/** `e` as a displayable message without trusting its shape: Error message, else String(e). No final period: callers add their own. A failed `import()` gives only the browser's words and a URL; an updated server no longer has the chunks of a page loaded before. */
+export const errMessage = (e: unknown): string => {
+  const text = e instanceof Error ? e.message : String(e);
+  return /imported module|module script/.test(text) ? "this part of the page did not load; if sortie-manager was updated, reload the page" : dropPeriod(text);
+};
+
 /** `text` with no-break spaces inside each comma-separated item, so it wraps only after a comma. */
 export const keepItems = (text: string): string => text.replace(/(?<!,) /g, "\u00a0");
 

@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -84,9 +84,6 @@ class ApiError extends Error {
   }
 }
 
-/** `e` as a displayable message without trusting its shape: Error message, else String(e). No final period: callers add their own. */
-const errMessage = (e: unknown): string => dropPeriod(e instanceof Error ? e.message : String(e));
-
 const serverClock = new ServerClock();
 
 /** The one browser timer queue: production real timers; a seeded harness substitutes its simulated queue so polls, the api() timeout and revoke timers replay from one seed (`web/timers.ts`). */
@@ -163,12 +160,6 @@ function storeSet(k: string, v: string): boolean {
 }
 
 /**
- * One field sample of how this page actually loaded on this device: Navigation Timing, sent
- * once to the server log on first paint. No endpoint, no cookie, no fleet data; a failed send
- * is silent. Future passes judge rewrites against these numbers instead of a fast LAN.
- */
-
-/**
  * Stored presets, or a loud refusal when storage holds unreadable data. A corrupt
  * or wrong-shaped stored value used to parse as "no presets" everywhere, so Save
  * overwrote a damaged-but-recoverable list as if it were empty and Export
@@ -213,6 +204,11 @@ function refuseCorruptTrash(): boolean {
   return true;
 }
 
+/**
+ * One field sample of how this page actually loaded on this device: Navigation Timing, sent
+ * once after the load event to `/api/perf`, which logs it. No fleet data; a failed send warns
+ * in the console only.
+ */
 function reportLoadTiming(): void {
   const run = () => {
     try {
@@ -1223,7 +1219,8 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
   try {
     ({ runBulk } = await import("./bulk.ts"));
   } catch (e) {
-    setStatus("bulk-status", `The bulk actions failed to load: ${errMessage(e)}. Reload the page and try again.`, "bad");
+    console.warn("sortie-manager: bulk import failed", e);
+    setStatus("bulk-status", "The bulk actions failed to load. Reload the page and try again.", "bad");
     return;
   }
   const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];
@@ -2473,9 +2470,11 @@ async function queueLaunch(spec: Record<string, unknown>, count: number) {
   try {
     const { joined } = await api<{ joined?: true }>("provisioning", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
     clearSubmitKey(launchSubmit, "launch");
-    storeSet(LAUNCH_DRAFT_KEY, "{}");
     if (joined) setStatus("fleet-action-status", "Nothing added: the same launch is still in progress. Submit it again when it has finished.");
-    else setStatus("fleet-action-status", `Submitted ${count} ${count === 1 ? "machine" : "machines"} to the provisioning queue`, "good");
+    else {
+      storeSet(LAUNCH_DRAFT_KEY, "{}");
+      setStatus("fleet-action-status", `Submitted ${count} ${count === 1 ? "machine" : "machines"} to the provisioning queue`, "good");
+    }
     void guard(openProvisioning(), "fleet-action-status");
   } catch (e) {
     releaseSubmitKey(launchSubmit, "launch", e);
@@ -2531,8 +2530,11 @@ function applyPreset(name: string) {
   if (ttl) ttl.value = p.form.ttlSeconds === undefined ? "" : String(p.form.ttlSeconds);
   syncLaunchCount();
   syncLaunchFields();
-  // a select keeps no value it has no option for: a removed backend or custom profile
-  const gone = (["backend", "profile"] as const).filter((k) => $<HTMLSelectElement>(`launch-${k}`).value.normalize("NFC") !== p.form[k].normalize("NFC"));
+  // a select keeps no value it has no option for: a removed backend or custom profile, a rendezvous of a newer sortie
+  const gone = (["backend", "profile", "rendezvous"] as const).filter((k) => {
+    const list = $<HTMLSelectElement>(`launch-${k}`);
+    return p.form[k] && !list.closest("label")?.hidden && list.value.normalize("NFC") !== p.form[k].normalize("NFC");
+  });
   setStatus("launch-status", gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ${gone.map((k) => `${k} ${p.form[k]}`).join(", ")} no longer offered` : "", gone.length ? "bad" : "");
 }
 

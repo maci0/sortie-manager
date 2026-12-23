@@ -828,6 +828,18 @@ def races(page: Page, base: str) -> None:
     expect(keep).not_to_be_checked()
     page.keyboard.press("Escape")
 
+    # A preset names the choice this sortie no longer offers, where the backend uses it.
+    form = dict.fromkeys(("host", "provider", "envFile", "image", "message", "args"), "") | dict(dir="/tmp/worker", profile="shell", keep=False)
+    page.evaluate("p => localStorage.setItem('sortie-manager.presets', JSON.stringify(p))", [
+        dict(name="cloud", form=form | dict(backend="grok", rendezvous="carrier")),
+        dict(name="host", form=form | dict(backend="ssh", rendezvous="carrier"))])
+    page.locator("#open-launch").click()
+    page.locator("#launch-preset").select_option("host")
+    expect(page.locator("#launch-status")).to_have_text("")
+    page.locator("#launch-preset").select_option("cloud")
+    expect(page.locator("#launch-status")).to_have_text("Preset cloud: rendezvous carrier no longer offered")
+    page.keyboard.press("Escape")
+
     # A refused launch retries under a new key; a launched machine picked early stays picked.
     for tries, code in enumerate((1, 130, 0), 1):
         page.locator("#open-launch").click()
@@ -870,14 +882,20 @@ def races(page: Page, base: str) -> None:
     expect(title).to_contain_text("delta")
     expect(page.get_by_role("tab", name=re.compile("^attach delta"))).to_be_visible()
 
-    # The same launch is still in the queue and takes this one: the page does not say that a machine was added.
+    # The same launch is still in the queue and takes this one: the page does not say that a machine was added, and keeps the form to submit again.
     page.route("**/api/provisioning", lambda route: route.fulfill(status=202, json=dict(id="job", joined=True))
                if route.request.method == "POST" else route.fulfill(json=dict(jobs=[])))
     page.locator("#open-launch").click()
-    page.locator("#launch-attach").uncheck()
+    count = page.locator("#launch-count")
+    count.fill("2")
     page.locator("#launch-go").click()
     expect(page.locator("#fleet-action-status")).to_contain_text("Nothing added: the same launch is still in progress.")
     expect(page.get_by_role("dialog", name="Provisioning queue")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.locator("#open-launch").click()
+    expect(count).to_be_visible()  # filled before it shows
+    expect(count).to_have_value("2")
+    count.fill("1")
     page.keyboard.press("Escape")
 
     # A probe keeps the place in a scrolled card, and leaves focus that moved on where it went.
@@ -992,6 +1010,12 @@ def races(page: Page, base: str) -> None:
     search.fill("delta")
     page.keyboard.press("Escape")
     expect(page.locator("#fleet-live")).to_have_text("Filter cleared. Showing 1 of 3 machines")
+
+    # A page older than the server asks for chunks that are gone; only a reload gets the new ones.
+    page.route("**/chunk-*.js", lambda route: route.fulfill(status=404))
+    page.locator("#open-resources").click()
+    expect(page.locator("#fleet-action-status")).to_contain_text("if sortie-manager was updated, reload the page")
+    page.unroute("**/chunk-*.js")
 
     # With Notify on, a hidden tab tells of a failed machine; a list that never comes is told although newer reads wait behind it.
     page.add_init_script("""window.notes = [];
