@@ -585,7 +585,8 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     cluster = page.get_by_role("table", name="Kubernetes workers")
     expect(cluster.get_by_text("Kubelet health · ok")).to_have_count(6, timeout=30000)
     expect(page.get_by_text("EC2 peer relay")).to_be_visible()
-    expect(page.get_by_text("Peer observations · Peer relay 24 · DERP 1")).to_be_visible()
+    # Paths appear once every machine is sampled: two rounds of 2 s telemetry frames.
+    expect(page.get_by_text("Peer observations · Peer relay 24 · DERP 1")).to_be_visible(timeout=30000)
     path_filter = page.get_by_label("Workers by peer path")
     path_filter.select_option("DERP")
     expect(cluster.locator("tbody tr:visible")).to_have_count(1)
