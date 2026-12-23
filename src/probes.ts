@@ -255,6 +255,10 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     // From the first brace: a client newer than the running tailscaled prints a warning ahead of the JSON.
     const doc = jsonRecord(statusJSON.slice(Math.max(0, statusJSON.indexOf("{"))));
     if (!doc) throw new Error("tailscale status JSON is not an object");
+    // Stopped, logged out or its key expired: the peers of the last session are still listed, all idle, but none can be reached.
+    if (typeof doc.BackendState === "string" && doc.BackendState !== "Running") {
+      return { kind: "lines", title: "Tailscale paths", lines: [`not connected: ${rawText(doc.BackendState)}`] };
+    }
     // A null or non-object peer is one bad entry, not a reason to drop the card.
     // HostName is parsed JSON text: a "\ud800" escape inside it is a lone surrogate the
     // line-level clean cannot see, so clean the parsed value (see nomadCards).

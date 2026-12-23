@@ -320,6 +320,17 @@ test("k0s: tailscale peers show their path, a peer relay ahead of a direct addre
   expect(mixedCard?.kind === "kv" ? mixedCard.rows.map((r) => r[0]) : []).toEqual(["Zebra", "apple"]);
 });
 
+test("k0s: a tailscaled that is stopped or logged out is not connected, not idle", () => {
+  // After `tailscale down` or once the node key has expired, tailscaled 1.106 still lists its peers.
+  const lines = (BackendState: string, Peer: object | null) =>
+    parseProbe("k0s", `@@tailscale\n${JSON.stringify({ BackendState, Peer })}\n@@end\n`).find((c) => c.title === "Tailscale paths");
+  const peers = { "nodekey:a": { HostName: "worker-two", Online: true, Active: false, CurAddr: "", Relay: "lab", PeerRelay: "" } };
+  expect(lines("NeedsLogin", peers)).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["not connected: NeedsLogin"] });
+  expect(lines("NeedsLogin", null)).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["not connected: NeedsLogin"] });
+  expect(lines("Stopped", peers)).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["not connected: Stopped"] });
+  expect(lines("Running", peers)).toMatchObject({ kind: "kv", rows: [["worker-two", "idle, home DERP lab"]] });
+});
+
 test("the tailscale probe calls the client beside the running tailscaled with its socket, and nothing without one", async () => {
   const script = defined(probeScript("k0s", "20261211-122115"));
   const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
