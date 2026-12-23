@@ -602,6 +602,13 @@ test("a filesystem is as full as df says, not as its raw size suggests", () => {
   expect(s.fs.map((f) => [f.mount, Math.ceil((100 * f.usedKiB) / f.sizeKiB)])).toEqual([["/", 100], ["/data", 76], ["/over", 100]]);
 });
 
+test("a mounted CD image is not storage", () => {
+  // Read-only and always full. The rows are from a Linux guest with an ISO mounted.
+  const df = ["Filesystem Type 1024-blocks Used Available Capacity Mounted on", "/dev/sda1 ext4 1000 500 500 50% /", "/dev/sdf iso9660 3298 3298 0 100% /srv/repo"];
+  const s = defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", df]]), null, 4));
+  expect(s.fs.map((f) => f.mount)).toEqual(["/"]);
+});
+
 test("a running AppImage is not storage", () => {
   // It mounts itself read-only and always full, with its own file name as the device and FUSE type.
   const rows = (...df: string[]) => defined(parseSample(new Map([["uptime", ["1.00 1"]], ["loadavg", ["0 0 0 1/2 3"]], ["df", ["header", ...df]]]), null, 4)).fs.map((f) => f.mount);
@@ -745,6 +752,10 @@ test("traffic of a container counts once in the network total", () => {
   const m = toMetrics(b, a);
   expect([m.netRxBps, m.netTxBps]).toEqual([2e6, 100]);
   expect(m.ifaces.map((i) => i.name)).toEqual(["eth0", "docker0", "veth7bb7984", "vethnew"]); // each still has its row
+  // A VLAN carries its card's bytes under either usual name, and so does the end libvirt gives a VM directly on the card.
+  const names = ["eno1", "eno1.10", "vlan10", "macvtap0"];
+  const v = at(10, names.map((n) => row(n, 0, 0)), null);
+  expect(toMetrics(at(20, names.map((n) => row(n, 20e6, 1000)), v), v).netRxBps).toBe(2e6);
   // Without any other interface these are all there is.
   const c = at(10, [row("tun0", 0, 0)], null);
   expect(toMetrics(at(20, [row("tun0", 5000, 0)], c), c).netRxBps).toBe(500);

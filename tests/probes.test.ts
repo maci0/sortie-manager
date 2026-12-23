@@ -35,6 +35,30 @@ test("bench: the last JSON line of run.log becomes the result card", () => {
   expect(cards[2]).toEqual({ kind: "lines", title: "Run log", lines: ["bench: cpu", "bench: done"] });
 });
 
+test("the reports of sortie's bench and geekbench show what they measured, before the rest", () => {
+  const rows = (profile: string, report: object) => parseProbe(profile, `@@result\n${JSON.stringify(report)}\n@@end\n`).flatMap((c) => (c.kind === "kv" && c.title === "Result" ? c.rows : []));
+  const about = { script_sha256: "4cede76e", started_utc: "2026-12-23T20:50:16Z", system: { vcpus: 32 } };
+  expect(rows("bench", {
+    errors: {}, profile: "bench", scale: "full", ...about, workload: { disk_mib: 256 },
+    metrics: [
+      { name: "cpu_sha256_1_thread", unit: "MiB/s", value: 1234.56789 },
+      { name: "disk_4k_random_read_qd1", unit: "IOPS", value: 9120 },
+      { name: "https_time_to_first_byte", unit: "s", value: 0.081 },
+      "not a metric", { name: "no value", unit: "s" },
+    ],
+  })).toEqual([
+    ["cpu_sha256_1_thread", "1234.56789 MiB/s"], ["disk_4k_random_read_qd1", "9120 IOPS"], ["https_time_to_first_byte", "0.081 s"],
+    ["profile", "bench"], ["scale", "full"], ["script_sha256", "4cede76e"], ["started_utc", "2026-12-23T20:50:16Z"],
+  ]);
+  const rest: [string, string][] = [["profile", "geekbench"], ["script_sha256", "4cede76e"], ["started_utc", "2026-12-23T20:50:16Z"]];
+  const report = { errors: {}, profile: "geekbench", ...about, metrics: [] };
+  expect(rows("geekbench", { ...report, geekbench: { exit_code: 0, multi_core_score: 18400, single_core_score: 3120, version: "6.7.1" } }))
+    .toEqual([["single_core_score", "3120"], ["multi_core_score", "18400"], ...rest]);
+  // Without a license Geekbench uploads the result and prints its address alone.
+  expect(rows("geekbench", { ...report, geekbench: { exit_code: 0, result_url: "https://browser.geekbench.com/v6/cpu/123" } }))
+    .toEqual([["result_url", "https://browser.geekbench.com/v6/cpu/123"], ...rest]);
+});
+
 test("a script still running shows no exit status", () => {
   const cards = parseProbe("k0s", "@@processes\n@@kubelet\nok\n@@datadir\nbin\nmanifests\n@@exit\n@@result\n@@runlog\n@@end\n");
   expect(cards[0]).toEqual({ kind: "kv", title: "Profile", rows: [["Exit status", "still running"]] });
@@ -296,6 +320,17 @@ test("k0s: tailscale peers show their path, a peer relay ahead of a direct addre
   expect(mixedCard?.kind === "kv" ? mixedCard.rows.map((r) => r[0]) : []).toEqual(["Zebra", "apple"]);
 });
 
+test("k0s: a tailscaled that is stopped or logged out is not connected, not idle", () => {
+  // After `tailscale down` or once the node key has expired, tailscaled 1.106 still lists its peers.
+  const lines = (BackendState: string, Peer: object | null) =>
+    parseProbe("k0s", `@@tailscale\n${JSON.stringify({ BackendState, Peer })}\n@@end\n`).find((c) => c.title === "Tailscale paths");
+  const peers = { "nodekey:a": { HostName: "worker-two", Online: true, Active: false, CurAddr: "", Relay: "lab", PeerRelay: "" } };
+  expect(lines("NeedsLogin", peers)).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["not connected: NeedsLogin"] });
+  expect(lines("NeedsLogin", null)).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["not connected: NeedsLogin"] });
+  expect(lines("Stopped", peers)).toEqual({ kind: "lines", title: "Tailscale paths", lines: ["not connected: Stopped"] });
+  expect(lines("Running", peers)).toMatchObject({ kind: "kv", rows: [["worker-two", "idle, home DERP lab"]] });
+});
+
 test("the tailscale probe calls the client beside the running tailscaled with its socket, and nothing without one", async () => {
   const script = defined(probeScript("k0s", "20261211-122115"));
   const section = script.slice(script.indexOf("echo @@tailscale"), script.indexOf("echo @@exit"));
@@ -320,9 +355,13 @@ test("the tailscale probe calls the client beside the running tailscaled with it
       return new Response(proc.stdout).text();
     };
     expect(await busy(`"${dir}/tailscaled --state=/x/s --socket=/x/ts.sock --tun=ts0"`)).toBe('@@tailscale\n{"args":"--socket=/x/ts.sock status --json"}\n');
-    // Byte caps ride `dd bs=1 count=N`, not `head -c N` (`-c` is absent from
-    // POSIX head): the cap is a byte count either way, pinned here.
-    expect(script).toContain("dd bs=1 count=");
+    // A tailnet of 400 devices: tailscaled 1.106 writes at least 1,100 bytes for each.
+    const Peer = Object.fromEntries(Array.from({ length: 400 }, (_, n) => [`nodekey:${n}`, { HostName: `laptop-${n}`, Online: false, PublicKey: "k".repeat(1000) }]));
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ BackendState: "Running", Peer }, null, 2));
+    writeFileSync(join(dir, "tailscale"), `#!/bin/sh\ncat "${dir}/status.json"\n`, { mode: 0o755 });
+    const card = parseProbe("k0s", `${await run(`"${dir}/tailscaled"`)}@@end\n`).find((c) => c.title === "Tailscale paths");
+    expect(card?.kind === "kv" && card.rows.length).toBe(400);
+    // `head -c N` is absent from POSIX head: `cut` and `dd bs=1 count=N` count the bytes.
     expect(script).not.toContain("head -c");
     const nomadScript = defined(probeScript("nomad", "20261211-122115"));
     expect(nomadScript).toContain("dd bs=1 count=");

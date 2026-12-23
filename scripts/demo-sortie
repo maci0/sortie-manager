@@ -319,7 +319,7 @@ components() { # $1 machine index, $2 remote command: every third machine is a g
 }
 
 bench_probe() {
-  printf '@@exit\n0\n@@result\n%s\n@@runlog\nbench: cpu\nbench: memory\nbench: disk\nbench: done\n@@end\n' '{"cpu_events_per_s":4812.5,"mem_mib_s":9120,"disk_write_mib_s":412}'
+  printf '@@exit\n0\n@@result\n%s\n@@runlog\nbench: cpu\nbench: memory\nbench: disk\nbench: done\n@@end\n' '{"errors":{},"metrics":[{"name":"cpu_sha256_1_thread","unit":"MiB/s","value":1874.2},{"name":"memory_copy","unit":"MiB/s","value":9120.4},{"name":"disk_seq_write_direct_sync","unit":"MiB/s","value":412.8}],"profile":"bench","scale":"full"}'
 }
 
 nomad_probe() { # client health + agent self the nomad panel parses

@@ -23,7 +23,8 @@ const K0S_DATA_DIR = "/var/lib/k0s-sortie";
 // combining-mark characters is not halved to 100.
 const PS_ARGS_CHARS = 200;
 const BLENDER_PS_ARGS_CHARS = 300;
-const TAILSCALE_JSON_BYTES = 400_000;
+/** About 1,500 peers. A status cut here is no longer JSON and its card shows raw text. */
+const TAILSCALE_JSON_BYTES = 2_000_000;
 // A job can print a file on one line. All cuts together stay below the server's 8 MiB output cap, past
 // which an answer loses its frame end. A result line cut here is no longer JSON and gets no card.
 const LOG_LINE_BYTES = 100_000;
@@ -95,10 +96,8 @@ const TAILSCALE_STATUS = [
   // UTF-8 collation `[A-Za-z]` is a collation range, not the ASCII letters, so a remote
   // login locale could admit a byte outside the named set (or refuse a name inside it).
   `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p'); printf '%s' "$sock" | LC_ALL=C grep -Eq '^/[A-Za-z0-9_./-]+$' || sock="";`,
-  // Byte cap by `dd bs=1 count=N`, not `head -c N`: `-c` is a GNU/BSD
-  // extension absent from POSIX head (and stripped BusyBox builds), while
-  // `dd` with 1-byte blocks is the POSIX spelling of the same cut.
-  `"$ts" \${sock:+--socket="$sock"} status --json 2>&1 | dd bs=1 count=${TAILSCALE_JSON_BYTES} 2>/dev/null | tr -d '\\n'; echo;`,
+  // Cut by `cut`, not `head -c N` (a GNU/BSD extension absent from POSIX head) or `dd bs=1` (seconds at this size). It ends the line.
+  `"$ts" \${sock:+--socket="$sock"} status --json 2>&1 | tr -d '\\n' | LC_ALL=C cut -c1-${TAILSCALE_JSON_BYTES};`,
   "fi;",
 ].join(" ");
 
@@ -157,8 +156,8 @@ export function probeScript(profile: string, id: string): string | null {
     case "nomad":
       body = [
         `echo @@health; ${nomadFetch(id, "/v1/agent/health?type=client")};`,
-        // `dd bs=1 count=N` byte cap, not `head -c N` (a GNU/BSD extension;
-        // see the Tailscale leg above for the POSIX spelling).
+        // `dd bs=1 count=N` byte cap, not `head -c N` (a GNU/BSD extension
+        // absent from POSIX head).
         `echo @@agent; ${nomadFetch(id, "/v1/agent/self")} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
         scriptRunLog(id),
       ].join(" ");
@@ -187,11 +186,11 @@ type NomadSelf = {
   stats?: { client?: Record<string, unknown> };
 };
 
-/** One remote-JSON document as a record, or `null` when it parses to anything else: a cast alone would let `null`/`"x"` through as an object. */
-function jsonRecord(text: string): Record<string, unknown> | null {
-  const v: unknown = JSON.parse(text);
-  return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-}
+/** A parsed JSON value as a record, or `null` when it is anything else: a cast alone would let `null`/`"x"` through as an object. */
+const record = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+const jsonRecord = (text: string): Record<string, unknown> | null => record(JSON.parse(text));
 
 /** Remote text that should have been JSON, as a card shows it: cleaned and redacted, then cut. */
 const rawText = (text: string): string => headChars(redact(replaceLoneSurrogates(text)), 300);
@@ -255,6 +254,10 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     // From the first brace: a client newer than the running tailscaled prints a warning ahead of the JSON.
     const doc = jsonRecord(statusJSON.slice(Math.max(0, statusJSON.indexOf("{"))));
     if (!doc) throw new Error("tailscale status JSON is not an object");
+    // Stopped, logged out or its key expired: the peers of the last session are still listed, all idle, but none can be reached.
+    if (typeof doc.BackendState === "string" && doc.BackendState !== "Running") {
+      return { kind: "lines", title: "Tailscale paths", lines: [`not connected: ${rawText(doc.BackendState)}`] };
+    }
     // A null or non-object peer is one bad entry, not a reason to drop the card.
     // HostName is parsed JSON text: a "\ud800" escape inside it is a lone surrogate the
     // line-level clean cannot see, so clean the parsed value (see nomadCards).
@@ -322,19 +325,27 @@ function resultValue(key: string, v: unknown): string {
 function resultCard(line: string | undefined): Card | null {
   if (!line) return null;
   try {
-    const parsed: unknown = JSON.parse(line, exactInteger);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-    const r = parsed as Record<string, unknown>;
+    const r = record(JSON.parse(line, exactInteger));
+    if (!r) return null;
     // Parsed keys/values can carry a lone surrogate from a "\ud800" escape in the JSON text,
     // which the line-level clean in parseProbe cannot see (six ASCII chars there): clean here too.
+    // Redacted after parse as well: a JSON `\uXXXX` escape hides the credential shape in the
+    // text, and JSON.parse restores it (`token\u003d…`).
+    const clean = (text: string): string => redact(replaceLoneSurrogates(text));
+    const row = (k: string, v: unknown, unit?: unknown): [string, string][] =>
+      v === null || ["string", "number", "bigint", "boolean"].includes(typeof v)
+        ? [[clean(k), resultValue(k, v) + (typeof unit === "string" ? ` ${clean(unit)}` : "")]]
+        : [];
+    // sortie's `bench` and `geekbench` report what they measured one level down. It leads, in the
+    // report's order: the fleet board shows a card's first rows only.
+    const measured = (Array.isArray(r.metrics) ? r.metrics : []).map(record).flatMap((m) => (typeof m?.name === "string" ? row(m.name, m.value, m.unit) : []));
+    const geekbench = record(r.geekbench);
+    if (geekbench) measured.push(...["single_core_score", "multi_core_score", "result_url"].flatMap((k) => row(k, geekbench[k])));
     // Name order, not JSON key order: the same result object spelled in any key
     // order replays byte-for-byte (a replay cannot fix the writer's key order).
-    const rows: [string, string][] = Object.entries(r)
-      .filter(([, v]) => v === null || ["string", "number", "bigint", "boolean"].includes(typeof v))
-      // Keys and values redacted after parse: a JSON `\uXXXX` escape hides the credential
-      // shape in the text, and JSON.parse restores it (`token\u003d…`).
-      .map(([k, v]) => [redact(replaceLoneSurrogates(k)), resultValue(k, v)] as [string, string])
-      .sort((a, b) => codepoint(a[0], b[0]) || codepoint(a[1], b[1]));
+    const rows = measured.concat(
+      Object.entries(r).flatMap(([k, v]) => row(k, v)).sort((a, b) => codepoint(a[0], b[0]) || codepoint(a[1], b[1])),
+    );
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
     // A non-JSON result line is remote output, not a probe failure; the run log card shows it verbatim.
