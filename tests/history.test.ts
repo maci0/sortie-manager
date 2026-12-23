@@ -1,6 +1,6 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { Database } from "bun:sqlite";
+import { Database, Statement } from "bun:sqlite";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -660,6 +660,25 @@ exit 1
     }
     throw new Error("background collector did not report a disconnect");
   } finally { server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("storing a reading and dropping old ones look workloads up by time, not through a session's whole history", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-plan-"));
+  const store = new MetricHistory(defined(historyConfig(join(dir, "metrics.db"), undefined, undefined)), () => {});
+  try {
+    const { db } = store as unknown as { db: Database };
+    // The hourly cleanup runs on the event loop: a scan per dropped reading held it for 11 s of CPU with one machine and seven days.
+    const steps = Object.values(store).filter((v) => v instanceof Statement).flatMap((s) => {
+      using plan = db.prepare<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${s.toString()}`);
+      return plan.all().map((r) => r.detail);
+    }).filter((d) => d.includes("history_workload"));
+    expect(steps.length).toBeGreaterThan(0);
+    expect(steps.filter((d) => !/\bat[=<]/.test(d))).toEqual([]);
+    store.sample(a, t, metrics());
+    store.sample(b, t, metrics());
+    store.sample(a, t + 8 * 86_400_000, metrics());
+    expect(db.query("SELECT session, at FROM history_workload").all()).toEqual([{ session: a, at: t + 8 * 86_400_000 }]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("a full database drops its oldest readings for new ones and their alerts", () => {
