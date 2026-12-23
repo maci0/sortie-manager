@@ -337,6 +337,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     const dense = L.cell !== null;
     const dot = dotRadius(L);
     routeDrawn = false;
+    let hubZ = 1;
+    const hubStep = 0.5 / L.backends.size;
     for (const [bname, b] of L.backends) {
       const ms = L.groups.get(bname) ?? [];
       // In packed grids only the first dot in each row needs a connector.
@@ -359,8 +361,9 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
         disc(mp, sel ? dot * 1.3 : dot, hex, 1);
         if (!dense) label(m.label, sel ? "selected" : "", { x: mp.x + LABEL_GAP_PX, y: mp.y }, 0, 0.5, m.detail, w - (mp.x + LABEL_GAP_PX) - 8);
       }
-      disc(b, HUB_HALF_PX + HUB_STROKE_PX / 2, COLORS.cyan, 1);
-      disc(b, HUB_HALF_PX - HUB_STROKE_PX / 2, COLORS.night, 2);
+      // Packed hubs overlap: each one goes on top of the one before it, as in the plain map.
+      disc(b, HUB_HALF_PX + HUB_STROKE_PX / 2, COLORS.cyan, hubZ += hubStep);
+      disc(b, HUB_HALF_PX - HUB_STROKE_PX / 2, COLORS.night, hubZ += hubStep);
       label(routeCaption(bname, ms, b.x - 40), "hub", { x: b.x - LABEL_GAP_PX, y: b.y }, 1, 0.5);
     }
     labels.render(scene, camera); // Lay out labels only on rebuild, when they move.

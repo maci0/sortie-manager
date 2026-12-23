@@ -1019,11 +1019,26 @@ async function withMaps(ctx: unknown, body: (gpu: TopologyView, plain: TopologyV
     for (const s of spies) s.mockRestore();
   }
 }
+/** 120 machines on `count` SSH hosts. */
+const onHosts = (count: number): Graph => ({ ...packed(null), machines: packed(null).machines.map((m, i) => ({ ...m, backend: `ssh host-${i % count}` })) });
+
 test("the GPU map keeps a figure whole after a right-to-left name", async () => {
   await withMaps(null, (gpu, _, made) => {
     gpu.render({ machines: [{ id: "a", label: "\u05e9\u05dc\u05d5\u05dd", detail: "13 tok/s", lamp: "running", backend: "grok" }], selected: null, activity: null });
     // Without a direction of its own the figure read "13 <name> tok/s".
     expect(made.filter((e) => e.className === "detail").map((e) => [e.textContent, e.dir])).toEqual([["13 tok/s", "ltr"]]);
+  });
+});
+
+test("the GPU map draws overlapping hub squares one over the other, like the plain map", async () => {
+  await withMaps(null, (gpu, _, __, scene) => {
+    gpu.render(onHosts(9)); // 9 hosts on a 170px map: closer together than a square is tall
+    const plates = scene().children.filter((o) => o.scale.x > 8 && o.scale.x < 10); // an outline and a fill per hub
+    const heights = plates.map((o) => o.position.z);
+    expect(heights).toHaveLength(18);
+    expect(new Set(heights).size).toBe(18); // one height for all of them merged the squares into one tall box
+    expect(heights).toEqual(heights.toSorted((a, b) => a - b));
+    expect(Math.max(...heights)).toBeLessThan(10); // in front of the camera's near plane
   });
 });
 
