@@ -6,6 +6,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 - [Fixed] In Full graphics, the connection map no longer goes blank for a frame or two each time it is redrawn (a keyboard step, a new token rate, a resize), and it stops redrawing 20 to 30 times a second while no selected route is on screen.
 - [Fixed] In Plain graphics, the selected machine's route on a packed connection map runs behind the state squares it passes, as in Full graphics, instead of drawing a line through them.
+- [Fixed] On a profile page with all six machine states present, the smallest group keeps its own state color instead of the red used for failed machines. A fleet of one reads "1 start" and "1 machine".
 
 ## [0.15.0] - 2026-12-23
 

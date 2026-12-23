@@ -50,7 +50,7 @@ function breakdownRow(r: Breakdown, filterText: string, max: number, setFilter: 
   const nameSpan = el("span", { className: "name" }, r.key);
   nameSpan.title = r.key;
   const b = el("button", { type: "button", className: "dash-row" }, nameSpan, el("span", { className: "track" }, bar), el("span", { className: "num" }, String(r.total)));
-  b.setAttribute("aria-label", `${r.key}, ${r.total} machines, filter the fleet to ${filterText}`);
+  b.setAttribute("aria-label", `${r.key}, ${r.total} ${r.total === 1 ? "machine" : "machines"}, filter the fleet to ${filterText}`);
   b.dataset.focusKey = `dash:${filterText}`;
   b.addEventListener("click", () => setFilter(filterText));
   return el("li", {}, b);
@@ -110,9 +110,8 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   // `timeZoneName: "short"` keeps the fall-back repeated hour readable (1:30 AM EDT vs EST);
   // without it two instants an hour apart label identically on the axis that night.
   const label = (age: number) => dateOf(now - age * 1000)?.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }) ?? "n/a";
-  const detail = caption(`Median age ${duration(median)} · ${count} starts${count === items.length ? "" : ` · ${items.length - count} undated`}`);
-  const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img",
-    "aria-label": `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}.` });
+  const detail = caption(`Median age ${duration(median)} · ${count} ${count === 1 ? "start" : "starts"}${count === items.length ? "" : ` · ${items.length - count} undated`}`);
+  const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img" });
   const ticks = el("div", { className: "ticks", "aria-hidden": "true" });
   for (const value of countTicks(count)) {
     const y = 92 - 84 * value / count;
@@ -157,7 +156,7 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   // 2.1.1). Arrow keys move the same cursor; the detail line is a live region only
   // while the chart holds focus, so pointer sweeps do not flood a screen reader.
   chart.tabIndex = 0;
-  chart.setAttribute("aria-label", `${count} current sessions created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}. Arrow keys move through the starts.`);
+  chart.setAttribute("aria-label", `${count} current ${count === 1 ? "session" : "sessions"} created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}. Arrow keys move through the starts.`);
   chart.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); showAt(fraction + 1 / 40); }
     else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); showAt(fraction - 1 / 40); }
@@ -180,22 +179,23 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
   list.setAttribute("role", "region");
   list.setAttribute("aria-label", view ? "Machine state counts" : "Profile counts");
   const groups = breakdown(items, (i) => view ? i.machine : i.profile);
-  const segments = groups.slice(0, 5).map((g) => g.total);
-  if (groups.length > 5) segments.push(groups.slice(5).reduce((a, b) => a + b.total, 0));
+  // Every state keeps its own lamp color; profiles past the fifth share one arc and color.
+  const own = view ? groups.length : 5;
+  const colorOf = (index: number) => view ? LAMP_COLOR[lampOf(defined(groups[index]).key)] : defined(SERIES[Math.min(own, index)]);
+  const segments = groups.slice(0, own).map((g) => g.total);
+  if (groups.length > own) segments.push(groups.slice(own).reduce((a, b) => a + b.total, 0));
   let start = 0;
   segments.forEach((total, index) => {
     const share = 100 * total / items.length;
-    const color = view && index < 5 ? LAMP_COLOR[lampOf(defined(groups[index]).key)] : defined(SERIES[index]);
-    const arc = svg("circle", { cx: 60, cy: 60, r: 49, fill: "none", stroke: color, "stroke-width": 13,
+    const arc = svg("circle", { cx: 60, cy: 60, r: 49, fill: "none", stroke: colorOf(index), "stroke-width": 13,
       pathLength: 100, "stroke-dasharray": `${share - Math.min(share / 8, segments.length > 1 ? 1 : 0)} 100`,
       "stroke-dashoffset": -start, transform: "rotate(-90 60 60)" });
     start += share;
     ring.append(arc);
   });
   groups.forEach(({ key, total }, index) => {
-    const color = view && index < 5 ? LAMP_COLOR[lampOf(key)] : defined(SERIES[Math.min(5, index)]);
     const marker = el("span", { className: "lamp", "aria-hidden": "true" });
-    marker.style.background = color;
+    marker.style.background = colorOf(index);
     const percent = (100 * total / items.length).toFixed(1);
     const button = el("button", { type: "button", className: "dash-row" }, marker,
       el("span", { className: "name", title: key }, key), String(total), el("span", { className: "share" }, `(${Number(percent)}%)`));

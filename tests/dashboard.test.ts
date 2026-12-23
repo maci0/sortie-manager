@@ -1,11 +1,13 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { countTicks, sessionAges } from "../web/insights.ts";
+import { countTicks, overview, sessionAges } from "../web/insights.ts";
 import { compareReading, noReading, profileFocus, renderTotals } from "../web/profile-views.ts";
 import { meanStep } from "../web/mean.ts";
 import { breakdown, head, compareCreated } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
+import { COLORS, LAMP_COLOR, lampOf } from "../web/viz/model.ts";
+import type { Item } from "../web/types.ts";
 
 const fleet = [
   { machine: "running", backend: "grok" },
@@ -129,4 +131,59 @@ test("creation timeline ticks are even whole numbers up to the fleet size", () =
   ];
   for (const [count, ticks] of expected) expect(countTicks(count), String(count)).toEqual(ticks);
   expect(readFileSync("web/insights.ts", "utf8")).toContain("for (const value of countTicks(count)) {");
+});
+
+type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; textContent?: string };
+/** Runs `body` with a document whose elements only record what the dashboard puts on them. */
+function withRecordingDom<T>(body: () => T): T {
+  const make = (tag: string) => ({
+    tag, attrs: {} as Record<string, string>, children: [] as unknown[], style: { setProperty() {} }, dataset: {}, classList: { add() {}, toggle() {} },
+    setAttribute(k: string, v: string) { this.attrs[k] = v; }, getAttribute(k: string) { return this.attrs[k] ?? null; }, addEventListener() {},
+    append(...kids: unknown[]) { this.children.push(...kids); }, replaceChildren(...kids: unknown[]) { this.children = kids; }, remove() {},
+    get childNodes() { return this.children; }, querySelector: () => null,
+  });
+  const had = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { value: { createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, configurable: true });
+  try {
+    return body();
+  } finally {
+    if (had) Object.defineProperty(globalThis, "document", had);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
+}
+const walk = (n: FakeNode | string): FakeNode[] => typeof n === "string" ? [] : [n, ...n.children.flatMap(walk)];
+const words = (n: FakeNode): string => [n.textContent ?? "", ...n.children.map((c) => typeof c === "string" ? c : words(c))].join("");
+
+function dashboard(view: string, machines: Pick<Item, "machine" | "profile">[]): FakeNode[] {
+  const items = machines.map((m, i): Item => ({ id: `s${i}`, backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null, ...m }));
+  return withRecordingDom(() => overview(items, {
+    view, now: Date.parse("2026-12-12T01:00:00Z"), interval: 2, nowMs: () => 0, monoMs: () => 0, runs: {}, api: () => Promise.reject(new Error("no server")),
+    duration: (s) => `${s}s`, since: (at) => at, setFilter() {}, changeView() {}, select() {}, shortName: (i) => i.id, hubOf: (i) => i.backend, tokRate: () => null, tok: String,
+    sorters: { state: () => 0, rate: () => 0, oldest: () => 0 },
+  }) as unknown as FakeNode[]).flatMap(walk);
+}
+
+test("a profile page paints every machine state in its own lamp color, all six at once", () => {
+  // Largest first, so "stopped" is the sixth group: it used to take the sixth series color, the red of a failed machine.
+  const states = ["running", "finished", "unknown", "failed", "refused", "stopped"];
+  // The gauntlet board has no metrics, so this page needs no sampling.
+  const nodes = dashboard("gauntlet", states.flatMap((machine, i) => Array.from({ length: 6 - i }, () => ({ machine, profile: "gauntlet" }))));
+  const wanted = states.map((s) => LAMP_COLOR[lampOf(s)]);
+  expect(nodes.filter((n) => n.tag === "circle").map((n) => n.attrs["stroke"])).toEqual(wanted);
+  expect(nodes.filter((n) => typeof n.style["background"] === "string" && n.style["background"] !== "").map((n) => String(n.style["background"]))).toEqual(wanted);
+});
+
+test("the profile mix still folds profiles past the fifth into one arc", () => {
+  const nodes = dashboard("", Array.from({ length: 8 }, (_, i) => ({ machine: "running", profile: `p${i}` })));
+  const arcs = nodes.filter((n) => n.tag === "circle").map((n) => n.attrs["stroke"]);
+  expect(arcs).toHaveLength(6);
+  expect(arcs.at(-1)).toBe(COLORS.red);
+});
+
+test("a fleet of one reads in the singular", () => {
+  const nodes = dashboard("", [{ machine: "running", profile: "shell" }]);
+  expect(nodes.some((n) => words(n) === "Median age 3600s · 1 start")).toBe(true);
+  const labels = nodes.map((n) => n.attrs["aria-label"] ?? "");
+  expect(labels).toContain("grok, 1 machine, filter the fleet to grok");
+  expect(labels.some((l) => l.startsWith("1 current session created between"))).toBe(true);
 });
