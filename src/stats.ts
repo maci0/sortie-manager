@@ -47,12 +47,16 @@ const PID_FILTER = '{p=$0; sub(/^.*\\) /,"",p); split(p,f," "); c=$0; sub(/^[0-9
 const SECTOR_BYTES = 512; // /proc/diskstats always counts 512-byte sectors
 /** `df` types that are not storage the workload fills. */
 const PSEUDO_FS = new Set(["tmpfs", "devtmpfs", "squashfs", "fuse.squashfuse", "fuse.snapfuse", "proc", "sysfs", "overlay", "efivarfs", "ramfs"]);
+/** Where a running AppImage mounts itself: read-only, always full, its FUSE type named after its file. */
+const APPIMAGE_MOUNT = /\/\.mount_[^/]+$/;
 /** Whole disks only: partitions would double-count their parent's I/O. */
 const PARTITION = /^((sd|vd|xvd|hd)[a-z]+\d+|nvme\d+n\d+p\d+|mmcblk\d+p\d+)$/;
 /** Not disks, or stacked on disks already counted (device mapper, md RAID). */
 const VIRTUAL_DISK = /^(loop|ram|zram|dm-|md|sr)\d*/;
 /** One path (`nvme0c0n1`) to a multipath NVMe drive (`nvme0n1`): the kernel lists both. */
 const NVME_PATH = /^(nvme\d+)c\d+(n\d+)$/;
+/** Bridges, container and VM ends, tunnels, bonds and VLANs: another interface carries their outside traffic too. */
+const STACKED_IFACE = /^(veth|docker|podman|br|virbr|lxdbr|vmbr|vnet|lxc|cni|cali|cilium|flannel|vxlan|kube-|nomad|tailscale|tun|tap|wg|zt|dummy|bond|team)|\.\d+$/;
 
 /**
  * Telemetry stream modes, named once: `full` runs the continuous detailed loop;
@@ -221,6 +225,7 @@ export type Sample = {
   /** TCP segments sent again since boot (`RetransSegs`). */
   tcpRetrans: number | null;
   psi: Record<string, number | null>;
+  /** `sizeKiB` is used plus available, the whole that df's percentage is of: root's reserve and space btrfs cannot allocate are not in it. */
   fs: { mount: string; type: string; sizeKiB: number; usedKiB: number }[];
   /** The last /proc/<pid>/stat walk and the uptime it was read at. */
   procs: { at: number; byPid: Map<number, Proc> } | null;
@@ -501,20 +506,21 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     // (both rows are numeric there), distinguishes the two.
     const capAt = f.findIndex((t) => /^\d+%$/.test(t));
     const hasType = capAt === 5;
-    const [dev = "", type = hasType ? (f[1] ?? "") : "", size = "", used = ""] = hasType ? f : [f[0] ?? "", "", f[1] ?? "", f[2] ?? ""];
+    const [dev = "", type = hasType ? (f[1] ?? "") : "", size = "", used = "", avail = ""] = hasType ? f : [f[0] ?? "", "", f[1] ?? "", f[2] ?? "", f[3] ?? ""];
     const mount = f.slice(hasType ? 6 : 5).join(" ");
     // No type column: a pseudo filesystem shows its name as the device (or the
     // mount, for a tmpfs under /dev/shm whose device column reads `shm`).
-    if (PSEUDO_FS.has(type) || PSEUDO_FS.has(dev) || mount === "/dev/shm" || mount === "/dev" || seen.has(dev)) continue;
+    if (PSEUDO_FS.has(type) || PSEUDO_FS.has(dev) || APPIMAGE_MOUNT.test(mount) || mount === "/dev/shm" || mount === "/dev" || seen.has(dev)) continue;
     seen.add(dev);
     const sizeKiB = numField(size, NaN);
     const usedKiB = numField(used, NaN);
+    const availKiB = Math.max(0, numField(avail, NaN)); // negative once root has written into its reserve
     // Sizes are non-negative whole KiB with used within size: a negative, fractional, or
     // over-full read is malformed, so the filesystem is missing this sample.
-    if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || sizeKiB < 0 || usedKiB < 0 || usedKiB > sizeKiB) continue;
+    if (!Number.isSafeInteger(sizeKiB) || !Number.isSafeInteger(usedKiB) || !Number.isSafeInteger(availKiB) || sizeKiB < 0 || usedKiB < 0 || usedKiB > sizeKiB) continue;
     // Mount/type are displayed remote text (fs rows, disk alerts): redact at parse, like
     // probe lines and journal agents, so a credential-shaped mount never reaches the page.
-    sample.fs.push({ mount: redact(replaceLoneSurrogates(mount).normalize("NFC")), type: redact(replaceLoneSurrogates(type).normalize("NFC")), sizeKiB, usedKiB });
+    sample.fs.push({ mount: redact(replaceLoneSurrogates(mount).normalize("NFC")), type: redact(replaceLoneSurrogates(type).normalize("NFC")), sizeKiB: usedKiB + availKiB, usedKiB });
   }
   const pids = s.get("pids");
   if (pids) {
@@ -629,6 +635,8 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     rxBps: rate(v.rx, prev?.net.get(name)?.rx, dt),
     txBps: rate(v.tx, prev?.net.get(name)?.tx, dt),
   }));
+  const outside = ifaces.filter((i) => !STACKED_IFACE.test(i.name));
+  const counted = outside.length ? outside : ifaces;
   const bad = [...cur.net].map(([name, v]) => rate(v.bad, prev?.net.get(name)?.bad, dt));
   const disks = [...cur.disk].map(([name, v]) => ({
     r: rate(v.read, prev?.disk.get(name)?.read, dt),
@@ -659,8 +667,8 @@ export function toMetrics(cur: Sample, prev: Sample | null): Metrics {
     memUsedKiB: total !== null && avail !== null && Number.isFinite(total - avail) && total - avail >= 0 ? total - avail : null,
     memCachedKiB: m.Cached ?? null,
     swapUsedKiB: m.SwapTotal !== undefined && m.SwapFree !== undefined && Number.isFinite(m.SwapTotal - m.SwapFree) && m.SwapTotal - m.SwapFree >= 0 ? m.SwapTotal - m.SwapFree : null,
-    netRxBps: prev ? sum(ifaces.map((i) => i.rxBps)) : null,
-    netTxBps: prev ? sum(ifaces.map((i) => i.txBps)) : null,
+    netRxBps: prev ? sum(counted.map((i) => i.rxBps)) : null,
+    netTxBps: prev ? sum(counted.map((i) => i.txBps)) : null,
     ifaces,
     diskReadBps: prev ? sum(disks.map((x) => x.r)) : null,
     diskWriteBps: prev ? sum(disks.map((x) => x.w)) : null,

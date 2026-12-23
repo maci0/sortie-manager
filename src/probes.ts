@@ -24,6 +24,10 @@ const K0S_DATA_DIR = "/var/lib/k0s-sortie";
 const PS_ARGS_CHARS = 200;
 const BLENDER_PS_ARGS_CHARS = 300;
 const TAILSCALE_JSON_BYTES = 400_000;
+// A job can print a file on one line. All cuts together stay below the server's 8 MiB output cap, past
+// which an answer loses its frame end. A result line cut here is no longer JSON and gets no card.
+const LOG_LINE_BYTES = 100_000;
+const RESULT_LINE_BYTES = 1_000_000;
 /** Byte cap on the remote `agent/self` fetch: past it the card's JSON is cut rather than buffered unbounded. */
 const NOMAD_SELF_BYTES = 200_000;
 /**
@@ -98,16 +102,23 @@ const TAILSCALE_STATUS = [
   "fi;",
 ].join(" ");
 
+/**
+ * Passes on the process rows that are not another session's: several can run gauntlet on one server. run.sh sets
+ * MICROAGENT_CONFIG in its session's directory and every agent inherits it. A process without it counts as this session's.
+ */
+const notOtherSessions = (id: string): string =>
+  `while IFS= read -r l; do p=\${l#"\${l%%[0-9]*}"}; case $(tr '\\000' '\\n' 2>/dev/null < /proc/\${p%% *}/environ | grep '^MICROAGENT_CONFIG=') in *"/.sortie/${id}/"*) ;; *"/.sortie/"*) continue;; esac; printf '%s\\n' "$l"; done`;
+
 function scriptRunLog(id: string): string {
   const d = `~/.sortie/${id}`;
   return [
     // Without an exit status or tmux session (sortie's `gone`: a reboot, say) nothing runs. Quoted: zsh expands a leading `=`.
     `echo @@exit; cat ${d}/exit-code 2>/dev/null || ! command -v tmux >/dev/null 2>&1 || tmux has-session -t '=sortie-${id}' 2>/dev/null || echo @@gone;`,
-    `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
+    `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1 | LC_ALL=C cut -c1-${RESULT_LINE_BYTES};`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
     // ends a line the job is still writing. A progress bar rewrites its line after a carriage return,
     // for hours: only the last state is sent, or the line outgrows the output cap and takes `@@end` with it.
-    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed -e 's/\r*$//' -e 's/.*\r//' -e 's/^@@/ @@/'; echo;`,
+    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed -e 's/\r*$//' -e 's/.*\r//' -e 's/^@@/ @@/' | LC_ALL=C cut -c1-${LOG_LINE_BYTES}; echo;`,
   ].join(" ");
 }
 
@@ -129,7 +140,7 @@ export function probeScript(profile: string, id: string): string | null {
         // or nothing): list all, keep rows whose command word is exactly the agent.
         // `LC_ALL=C` on the process-match awk (the pslist/socket pins): the
         // field-3 basename test must not ride a UTF-8 login locale's rules.
-        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk '{n=split($3,a,"/"); b=a[n]; if (b=="gauntlet"||b=="microagent") print}' | ${notOtherSessions(id)} | cut -c1-${PS_ARGS_CHARS} | head -n 20;`,
         // cut -c is bytes in a C locale and characters elsewhere: the server re-cuts by grapheme (headGraphemes in parseProbe).
       ].join(" ");
       break;
@@ -290,14 +301,19 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first}..${last}` };
 }
 
+/** Keeps an integer past 2^53 (a time in nanoseconds, a 64-bit seed) exact: a number would change its last digits. */
+const exactInteger = (_key: string, v: unknown, { source = "" }: { source?: string }): unknown =>
+  Number.isInteger(v) && !Number.isSafeInteger(v) && /^-?\d+$/.test(source) ? BigInt(source) : v;
+
 /**
  * A result field's displayed value. A field named like a credential hides its string or number, except a
  * number whose name has only a plural (`tokens_per_s`, `keys_checked`), which counts something.
  */
 function resultValue(key: string, v: unknown): string {
   if (v === null) return "n/a";
-  const name = typeof v === "number" ? key.replace(/tokens|keys/gi, "") : key;
-  const hideable = typeof v === "string" || typeof v === "number";
+  const number = typeof v === "number" || typeof v === "bigint";
+  const name = number ? key.replace(/tokens|keys/gi, "") : key;
+  const hideable = typeof v === "string" || number;
   if (hideable && redact(`${name}: x`) !== `${redact(name)}: x`) return "[redacted]";
   return typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v);
 }
@@ -306,7 +322,7 @@ function resultValue(key: string, v: unknown): string {
 function resultCard(line: string | undefined): Card | null {
   if (!line) return null;
   try {
-    const parsed: unknown = JSON.parse(line);
+    const parsed: unknown = JSON.parse(line, exactInteger);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
     const r = parsed as Record<string, unknown>;
     // Parsed keys/values can carry a lone surrogate from a "\ud800" escape in the JSON text,
@@ -314,7 +330,7 @@ function resultCard(line: string | undefined): Card | null {
     // Name order, not JSON key order: the same result object spelled in any key
     // order replays byte-for-byte (a replay cannot fix the writer's key order).
     const rows: [string, string][] = Object.entries(r)
-      .filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v))
+      .filter(([, v]) => v === null || ["string", "number", "bigint", "boolean"].includes(typeof v))
       // Keys and values redacted after parse: a JSON `\uXXXX` escape hides the credential
       // shape in the text, and JSON.parse restores it (`token\u003d…`).
       .map(([k, v]) => [redact(replaceLoneSurrogates(k)), resultValue(k, v)] as [string, string])

@@ -854,3 +854,35 @@ test("blender progress reads the log lines of Blender 5", () => {
   const cards = parseProbe("blender", `@@processes\n 812 600 blender --background --disable-autoexec /s.blend -o /out/frame-###### -F PNG -x 1 -f 10..12\n@@runlog\n${log(10)}\n${log(11)}\n@@end\n`);
   expect(cards.find((c) => c.kind === "progress")).toEqual({ kind: "progress", title: "Render", done: 2, total: 3, label: "frame 11 of 10..12" });
 });
+
+test("a run log line of many megabytes does not take the panel with it", async () => {
+  // The server keeps the first 8 MiB of an answer, so a longer one loses its frame end and every card.
+  const cards = await runProbe("bench", { files: { "exit-code": "0\n", "run.log": `start\n${JSON.stringify({ rows: "x".repeat(5_000_000) })}\ndone\n` } });
+  expect(JSON.stringify(cards).length).toBeLessThan(8 * 1024 * 1024);
+  expect(cardOf(cards, "Profile")).toMatchObject({ rows: [["Exit status", "0"]] });
+  expect(cardOf(cards, "Run log")).toMatchObject({ lines: ["start", expect.stringMatching(/^\{"rows":"x+$/), "done"] });
+});
+
+test.skipIf(process.platform !== "linux")("the agent list leaves out the agents of another session on the same server", async () => {
+  // run.sh sets MICROAGENT_CONFIG for gauntlet, which passes it on to every agent. One started by hand has none.
+  const agent = (session?: string) => Bun.spawn(["sleep", "60"], { env: { PATH: process.env.PATH ?? "", ...(session && { MICROAGENT_CONFIG: `/home/you/.sortie/${session}/microagent.toml` }) } });
+  const agents = [agent("20261211-122115"), agent("20261211-150000"), agent()] as const;
+  try {
+    const ps = agents.map((a) => `echo "  ${a.pid}     5 /usr/bin/microagent review"`).join("\n");
+    const shown = [agents[0], agents[2]].map((a) => `  ${a.pid}     5 /usr/bin/microagent review`);
+    expect(cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents")).toEqual({ kind: "lines", title: "Agents", lines: shown });
+  } finally {
+    for (const a of agents) a.kill();
+  }
+});
+
+test("a result shows a large integer with the digits the job printed", () => {
+  // A time in nanoseconds or a 64-bit seed is past 2^53, where a parsed number loses its last digits.
+  const rows = (line: string) => {
+    const card = cardOf(parseProbe("bench", `@@result\n${line}\n@@end\n`), "Result");
+    return card?.kind === "kv" ? card.rows : null;
+  };
+  expect(rows('{"start_ns": 1766543210123456789, "low": -9223372036854775808, "mb_per_s": 12.5, "n": 3}')).toEqual([["low", "-9223372036854775808"], ["mb_per_s", "12.5"], ["n", "3"], ["start_ns", "1766543210123456789"]]);
+  expect(rows('{"api_token": 1766543210123456789, "tokens": 1766543210123456789}')).toEqual([["api_token", "[redacted]"], ["tokens", "1766543210123456789"]]);
+  expect(rows(`{"n": ${"9".repeat(500_000)}}`)).toEqual([["n", "Infinity"]]); // never converted, which is slow
+});

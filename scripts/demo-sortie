@@ -259,7 +259,7 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local psi_b=$((rnd_state % 100))
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local psi_c=$((rnd_state % 100))
     printf '@@psi_cpu\nsome avg10=%s.%02d avg60=9.00 avg300=8.00 total=1\n@@psi_memory\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=1\n@@psi_io\nsome avg10=1.%02d avg60=1.00 avg300=1.00 total=1\n' "$psi_a" "$psi_b" "$psi_c"
-    printf '@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 101430960 %s 0 0%% /\n/dev/sdb ext4 206292664 81234567 0 0%% /workspace\n' $((41000000 + n * 3000000))
+    printf '@@df\nFilesystem Type 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 ext4 101430960 %s %s 0%% /\n/dev/sdb ext4 206292664 81234567 125058097 0%% /workspace\n' $((41000000 + n * 3000000)) $((60430960 - n * 3000000))
     # pid utime stime starttime rss comm: ticks rise by a share of the 2 s window (200 ticks per core)
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local pid_jitter=$((rnd_state % 20))
     printf '@@pids\n31201 %s 0 %s 98000 pytest\n31188 %s 0 %s 74000 cargo\n30770 %s 0 %s 189000 node\n7191 %s 0 0 16000 gauntlet\n30912 %s 0 %s 33000 microagent\n' \
