@@ -154,7 +154,8 @@ export function probeScript(profile: string, id: string): string | null {
       break;
     case "blender":
       body = [
-        `echo @@processes; ${PSLIST}pslist | grep '[b]lender ' | cut -c1-${BLENDER_PS_ARGS_CHARS} | head -n 5;`,
+        // Several sessions can render on one machine: launch.sh keeps this one's pid, except in a container.
+        `echo @@processes; ${PSLIST}pslist | LC_ALL=C awk -v p="$(cat ~/.sortie/${id}/profile.pid 2>/dev/null)" '/[b]lender / && (p == "" || $1 == p)' | cut -c1-${BLENDER_PS_ARGS_CHARS} | head -n 5;`,
         scriptRunLog(id),
       ].join(" ");
       break;

@@ -830,6 +830,19 @@ test("tailscale paths survive the client's version warning", () => {
   expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}failed to connect\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "lines", lines: [`${warning}failed to connect`] });
 });
 
+test("blender progress takes the frame range of this session's own render", async () => {
+  // Two sessions on one server: the first process listed is the other one's.
+  const line = (pid: number, range: string) => `echo "  ${pid} 60 blender --background /s.blend -F PNG -x 1 -f ${range}"`;
+  const others = [101, 102, 103, 104, 105].map((pid) => line(pid, "1..100"));
+  const progress = async (ps: string[], files: Record<string, string>) => cardOf(await runProbe("blender", { bin: { ps: ps.join("\n") }, files: { "run.log": "Fra: 550 | Mem: 9M\n", ...files } }), "Render");
+  const own = { kind: "progress", title: "Render", done: 50, total: 100, label: "frame 550 of 501..600" };
+  expect(await progress([...others, line(777, "501..600")], { "profile.pid": "777\n" })).toEqual(own as never);
+  // Once it ended, the other render's range says nothing about this log.
+  expect(await progress(others, { "profile.pid": "777\n", "exit-code": "0\n" })).toBeUndefined();
+  // In a container (--image) sortie writes no pid.
+  expect(await progress([line(777, "501..600")], {})).toEqual(own as never);
+});
+
 test("blender progress reads the log lines of Blender 5", () => {
   const log = (frame: number) => [
     `00:00.594  render           | Rendering frame ${frame}`,
