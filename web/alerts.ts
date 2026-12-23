@@ -162,6 +162,7 @@ export class Activity {
       console.warn("sortie-manager: notification permission request failed", e);
     }
     this.notify.checked = granted;
+    if (on && !granted) this.toast("The browser does not allow notifications from this page.", "caution");
     try {
       localStorage.setItem(NOTIFY_KEY, granted ? "on" : "off");
     } catch (e) {

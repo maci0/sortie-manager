@@ -448,14 +448,11 @@ async function mountGraphics() {
   // hosts only after the old context is freed and its canvas listener dropped.
   // Both disposes run even when the first rejects (a WebGPU device already lost can throw):
   // an unguarded await stranded the second view's live context/canvas in the host and,
-  // with the gen already bumped, left no mounted view at all — the first failure is named
-  // after both frees ran, never substituted for the remount below.
-  let disposeFailure: unknown;
+  // with the gen already bumped, left no mounted view at all.
   const disposeStep = async (run: (() => void | Promise<void>) | null | undefined) => {
     try {
       await run?.();
     } catch (e) {
-      disposeFailure ??= e;
       console.warn("sortie-manager: graphics view dispose failed during remount", e);
     }
   };
@@ -463,7 +460,6 @@ async function mountGraphics() {
   await disposeStep(scope?.dispose.bind(scope));
   topo = null;
   scope = null;
-  if (disposeFailure !== undefined) console.warn("sortie-manager: graphics remount continued after a failed view dispose", disposeFailure);
   document.body.classList.toggle("potato", mode() === "potato");
   const topoHost = $("topology");
   const scopeHost = $("scope");
@@ -3272,9 +3268,10 @@ async function boot() {
   // A reload keeps the machine, unless one was picked while meta loaded: select() would toggle that pick off.
   if (!selected) select(location.hash.slice(1));
   // Hidden tabs do not poll or re-render: ticks check visibility, and returning
-  // refreshes at once so a long-hidden page never shows a stale fleet.
+  // refreshes at once so a long-hidden page never shows a stale fleet. Notify is
+  // the exception: a notification is for a page out of sight.
   everyMs(browserTimers, () => {
-    if (!document.hidden) void refreshFleet();
+    if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet();
   }, FLEET_POLL_MS);
   void refreshGauntlet();
   everyMs(browserTimers, () => {

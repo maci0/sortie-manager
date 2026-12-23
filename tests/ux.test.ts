@@ -1102,3 +1102,8 @@ test("a refused telemetry stream reads as one that could not open", () => {
   expect(watch).toContain(': "Telemetry stream could not open; pick the machine again to retry");');
   expect(watch).not.toContain('addEventListener("error"');
 });
+
+test("with Notify on, a hidden tab still reads the fleet", () => {
+  // It stopped reading, so the notification came when the user was back on the page.
+  expect(app).toContain('if (!document.hidden || $<HTMLInputElement>("activity-notify").checked) void refreshFleet();');
+});
