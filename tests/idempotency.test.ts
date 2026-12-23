@@ -776,7 +776,8 @@ test("component updates coalesce: concurrent duplicates run once, a later update
     expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("component update already in progress for this machine");
   } finally {
     rmSync(gateFile, { force: true });
-    ws.ws.close();
+    // Until the update has ended: a later test writes the gate again and would hold this one, and its claim, with it.
+    await until(() => ws.ws.readyState === WebSocket.CLOSED);
   }
   expect(launches()).toBe(before);
   expect(existsSync(gateFile)).toBe(false);
