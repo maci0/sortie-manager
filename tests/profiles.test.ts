@@ -230,6 +230,20 @@ test("saveProfile overwrite preservation failure refuses the save, leaving the p
   expect((await listProfiles(d)).map((p) => p.script)).toEqual(["#!/bin/sh\necho v1\n"]);
 });
 
+test("a preservation copy cut short by a full disk does not stay in .trash as the newest version", async () => {
+  const d = dir();
+  const v1 = `#!/bin/sh\n# ${"x".repeat(64 * 1024)}\n`;
+  await saveProfile(d, "demo", v1);
+  // A file size limit stands in for the full disk: both fail the write after the file exists.
+  const save = `import { saveProfile } from ${JSON.stringify(join(import.meta.dir, "..", "src", "profiles.ts"))};
+    await saveProfile(process.env.PROFILES_AT ?? "", "demo", "#!/bin/sh\\necho v2\\n").then(() => console.log("saved"), (e: Error) => console.log(e.name, e.message));`;
+  const child = Bun.spawnSync(["sh", "-c", 'trap "" XFSZ; ulimit -f 16; exec "$@"', "sh", process.execPath, "--no-env-file", "-e", save], { env: { ...process.env, PROFILES_AT: d }, timeout: 20_000 });
+  const said = child.stdout.toString();
+  // Where a copy is a clone of the source no byte is written, so the limit cannot fail it.
+  if (!said.includes("saved")) expect(said).toContain("profile overwrite preservation failed, save refused: demo");
+  expect(readdirSync(join(d, ".trash")).map((f) => readFileSync(join(d, ".trash", f), "utf8"))).toEqual(said.includes("saved") ? [v1] : []);
+});
+
 test("saveProfile overwrite with an unreadable prior names the lost restore point instead of treating it as a first save", async () => {
   if (getuid?.() === 0) {
     console.error("SKIP saveProfile unreadable-prior: running as root (uid 0), mode 0o000 stays readable so the premise cannot be constructed");

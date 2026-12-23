@@ -141,6 +141,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In the Nomad dialog, the allocation list comes back after one failed refresh even while the task menu has keyboard focus. It stayed blank with nothing said until you moved away. A failed log read also no longer hides the next failure to refresh the list (`web/nomad.ts`).
 - [Fixed] Starting or stopping a Paseo forward from the keyboard moves focus to the button that undoes it. Focus used to fall back to the page, because the pressed button stays disabled.
 - A failed launch keeps sortie's reason when the provider logged more than 256 KiB first, instead of showing a piece of that log.
+- Saving a profile on a full disk no longer leaves an empty or cut copy in the profile trash.
 
 ## [0.15.0] - 2026-12-23
 
