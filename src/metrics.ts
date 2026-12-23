@@ -59,8 +59,8 @@ const SAMPLE_LABEL = `[ \\t]*[a-zA-Z_][a-zA-Z0-9_]*[ \\t]*=[ \\t]*"(?:[^"\\\\\\n
 const EXEMPLAR = "(?:[ \\t]+#[ \\t]*\\{.*)?";
 const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)([ \\t]+-?\\d+)?${EXEMPLAR}$`);
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
-/** Prometheus sample value (float, ±Inf or NaN). */
-const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
+/** Prometheus sample value (float, ±Inf or NaN). The second `\d*` needs its dot: `\d+\.?\d*` splits a digit run every way (REDoS). */
+const VALUE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
 const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/;
 /** A NAME starting at `pos` when the line opens with one; see fastSeries. Same language as SAMPLE's name (`[a-zA-Z_:][a-zA-Z0-9_:]*`: a colon is valid inside a name). */
 const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
@@ -76,7 +76,7 @@ const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
 const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
-const VALUE_AT = new RegExp(`([+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?|[+-]?Inf|NaN)([ \\t]+-?\\d+)?${EXEMPLAR}$`, "y");
+const VALUE_AT = new RegExp(`([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|[+-]?Inf|NaN)([ \\t]+-?\\d+)?${EXEMPLAR}$`, "y");
 /** Prometheus sample timestamps are epoch milliseconds. A modern seconds-range
  * value (2001-09-09 to 2100 in seconds) would read as 1970 and be dropped as
  * ancient; a negative or far-future stamp is a skewed remote clock that must
@@ -188,11 +188,11 @@ function parseSample(line: string): Sample | null {
   const m = SAMPLE.exec(line);
   if (!m) return null;
   const [, name = "", braces = "{}", , value = "", ts = ""] = m;
-  const inner = braces.slice(1, -1);
+  const inner = braces.slice(1, -1).trimEnd(); // once here: per label, it rescans the padding
   const labels: [string, string][] = [];
   const seen = new Set<string>();
   LABEL.lastIndex = 0;
-  while (inner.slice(LABEL.lastIndex).trim()) {
+  while (LABEL.lastIndex < inner.length) {
     const l = LABEL.exec(inner);
     if (!l?.[1] || seen.has(l[1])) return null; // a missing comma or a repeated name
     seen.add(l[1]);

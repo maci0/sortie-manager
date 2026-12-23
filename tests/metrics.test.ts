@@ -543,3 +543,20 @@ quoted{machine="m",a="b # {c",d="e"} 8
 `);
   expect(counterSum(text, "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBe(1230);
 });
+
+test("a long digit run or a padded label list costs linear time: one machine's page cannot block the server", () => {
+  const labels = Array.from({ length: 12_000 }, (_, i) => `a${i}=""`).join(",");
+  const hostile = [
+    `x ${"1".repeat(32_000)}z`, // fast scan
+    `x{a="\\\\"} ${"1".repeat(32_000)}z`, // full parse
+    `x{b="\\\\",${labels}${" ".repeat(130_000)}} 1`, // full parse, valid labels then padding
+  ];
+  for (const line of hostile) {
+    const start = Date.now();
+    addPage(new Map(), `${line}\n`, { machine: "m" });
+    counterSum(`${line}\n`, "x", {});
+    expect(Date.now() - start, line.slice(0, 20)).toBeLessThan(1000);
+  }
+  // The padded labels still parse.
+  expect(counterSum('x{a="1", b="2" ,  } 3\n', "x", { a: "1", b: "2" })).toBe(3);
+});
