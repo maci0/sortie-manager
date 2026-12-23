@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Fixed] One long remote log line can no longer freeze the server: credential redaction took time quadratic in the length of a dotted or dashed run (64 KiB took about a second, 1 MiB minutes) and now takes under 10 ms for the same line. Redaction also covers values it used to leave on screen: GitHub App installation tokens in the current `ghs_APPID_JWT` format, URL passwords with no user (`redis://:pass@host`) or with an `@` in them, quoted values with an escaped quote, credentials in JSON nested in a JSON string or in a Python dict, `Authorization: ApiKey`/`Key`/`Bot`/`Negotiate` values, and `Bearer` values behind a credential name (`token: Bearer x`).
+
 ## [0.15.0] - 2026-12-23
 
 - [Breaking] Dropped pre-0.17 `sortie up` and `--profile-file` support; `sortie-manager` now targets current `sortie` (`0.31.0+`, `sortie run` schema only). Aligns launch validation with `sortie` `0.31.0+`: `--rendezvous=boot` is restricted to the `grok` backend beside `tailnet`, built-in profiles that take no arguments (`shell`, `docker`, `geekbench`, `code-server`, `devcontainer`, `jupyter`, `ollama`, `paseo`, `playwright`, `postgres`, `redis`, `vllm`) reject extra arguments in the form and server validator, and the demo fleet advertises `0.31.0` `run`.

@@ -47,6 +47,15 @@ function fuzzPlanted(rand: () => number): string {
     `{"${pick(rand, JSON_KEYS)}": "${s}", "ok": 1}`,
     `{"note":"hello","${pick(rand, JSON_KEYS)}":"${s}"}`,
     `https://user:${s}@host/path`,
+    `redis://:${s}@host:6379/0`,
+    `https://user:p@${s}@host/path`,
+    `${pick(rand, FLAG_NAMES)} "a\\"${s}" end`,
+    `password: "a\\"${s}" end`,
+    `{\\"password\\":\\"${s}\\",\\"ok\\":1}`,
+    `{'password': '${s}', 'ok': 1}`,
+    `Authorization: ApiKey ${s}`,
+    `x-auth-token: Bearer ${s}`,
+    `Bearer token: ${s}`,
     `curl -u admin:${s} https://x/`,
     `curl -uadmin:${s} https://x/`,
     `curl --user admin:${s} https://x/`,
@@ -99,6 +108,43 @@ test("fuzz: redact never leaves a planted secret, is idempotent, and leaves ordi
     expect(redact(out), `${where} idempotent`).toBe(out);
     const ordinary = pick(rand, ORDINARY);
     expect(redact(ordinary), `${where} ordinary untouched`).toBe(ordinary);
+  }
+});
+
+test("redact covers URL passwords, escaped quotes, nested JSON, key schemes and GitHub's JWT-shaped tokens", () => {
+  // Redis and AMQP URLs carry a password with no user, and a raw `@` belongs to the password: the last one ends it.
+  expect(redact("redis://:hunter2@cache:6379/0")).toBe("redis://:[redacted]@cache:6379/0");
+  expect(redact("https://user:p@hunter2@host/x")).toBe("https://user:[redacted]@host/x");
+  expect(redact('{"db":"redis://u:hunter2@h","mail":"a@b"}')).toBe('{"db":"redis://u:[redacted]@h","mail":"a@b"}');
+  // An escaped quote does not end the value.
+  expect(redact('msg=denied password="a\\"hunter2" user=x')).toBe("msg=denied password=[redacted] user=x");
+  expect(redact('--token "a\\"hunter2" --port 1')).toBe("--token [redacted] --port 1");
+  expect(redact('password: "a\\"hunter2" # note')).toBe("password: [redacted] # note");
+  // JSON inside a JSON string, and a Python dict: the key's closing quote is escaped or single.
+  expect(redact('{"body":"{\\"password\\":\\"hunter2\\",\\"ok\\":1}"}')).toBe('{"body":"{\\"password\\":[redacted],\\"ok\\":1}"}');
+  expect(redact("{'password': 'hunter2', 'ok': 1}")).toBe("{'password': [redacted], 'ok': 1}");
+  // The scheme word was redacted as the value, leaving the credential after it.
+  expect(redact("Authorization: ApiKey hunter2 done")).toBe("Authorization: ApiKey [redacted] done");
+  // The same loss through a credential-named header or flag in front of `Bearer`.
+  expect(redact("x-auth-token: Bearer hunter2 done")).toBe("x-auth-token: [redacted] done");
+  expect(redact("--token Bearer hunter2 done")).toBe("--token [redacted] done");
+  expect(redact("AUTH_TOKEN=Bearer hunter2 done")).toBe("AUTH_TOKEN=[redacted] done");
+  expect(redact("using Bearer token: hunter2")).toBe("using Bearer [redacted] [redacted]");
+  // GitHub App installation tokens are `ghs_APPID_JWT`: about 520 characters with two dots.
+  const jwt = `ghs_1234567_${"eyJhbGciOiJSUzI1NiJ9"}.${"Ab-_9".repeat(60)}.${"cD_-8".repeat(70)}`;
+  expect(redact(`remote: ${jwt} rejected`)).toBe("remote: [redacted] rejected");
+  // A quote before a glued key is text, not separator: it stays.
+  expect(redact('x"password":"hunter2"')).toBe('x"password":[redacted]');
+});
+
+test("redact stays linear on a long dotted or dashed run beside a URL", () => {
+  // The URL pattern rescanned the rest of the run from every word boundary: 64 KiB took a
+  // second and time grew fourfold per doubling, so one remote line froze every machine's panel.
+  for (const run of ["a.", "a-", "key-", "-token"]) {
+    const line = `${run.repeat(Math.floor(131_072 / run.length))} see https://host/`;
+    const t0 = performance.now();
+    redact(line);
+    expect(performance.now() - t0, JSON.stringify(run)).toBeLessThan(1000);
   }
 });
 
