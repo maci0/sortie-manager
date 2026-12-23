@@ -21,7 +21,7 @@ These limits apply to provisioning. A started profile continues under sortie's l
 
 ## API
 
-- `POST /api/provisioning` accepts `{spec, count}` and returns HTTP 202 with `{id}`. Reusing an `Idempotency-Key` with the same validated spec and count returns the same job while it is retained. A different payload with that key returns HTTP 409.
+- `POST /api/provisioning` accepts `{spec, count}` and returns HTTP 202 with `{id}`, plus `joined: true` when an identical launch in progress took it. Reusing an `Idempotency-Key` with the same validated spec and count returns the same job while it is retained. A different payload with that key returns HTTP 409.
 - `GET /api/provisioning` returns `{jobs}` with each copy's state and, when available, a session ID or error message.
 - `DELETE /api/provisioning/:id` cancels that job's queued copies.
 - `POST /api/launch` uses the same queue and retains its response contract of waiting for per-copy results.
