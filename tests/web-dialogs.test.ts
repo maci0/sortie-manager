@@ -180,6 +180,27 @@ test("a Nomad snapshot held back for the task select is dropped once the list fa
   expect(text("nomad-rows")).toContain("third");
 });
 
+test("a failed Nomad poll keeps the log being read, its task and the keyboard focus", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready", ["app", "db"]);
+  dom.get("nomad-task").choose("db-id/db");
+  dom.get("nomad-read-log").click();
+  n.last().answer.resolve({ text: "line", truncated: false });
+  await settle();
+  dom.get("nomad-log-text").focus();
+  const reading = () => [text("nomad-log-text"), dom.get("nomad-task").value, dom.get("nomad-logs").hidden, dom.document.activeElement.id];
+  const before = ["line", "db-id/db", false, "nomad-log-text"];
+  expect(reading()).toEqual(before);
+  await n.tick();
+  await n.fail("HTTP 502");
+  expect(text("nomad-status")).toContain("Could not load Nomad jobs: HTTP 502.");
+  expect(reading()).toEqual(before);
+  await n.tick();
+  await n.answer("Ready", ["app", "db"]);
+  expect(reading()).toEqual(before);
+});
+
 /** An `api` whose calls are answered by hand, newest last. */
 function heldApi() {
   const calls: Call[] = [];

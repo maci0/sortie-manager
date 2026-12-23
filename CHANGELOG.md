@@ -95,6 +95,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **no repo** in the Repositories card, or typed as a filter, lists the machines that have no repository. It listed none (`web/app.ts`).
 - [Fixed] A machine picked out on the map with the arrow keys keeps its outline when Full graphics replace the interim Plain map (`web/app.ts`).
 - [Fixed] When a desktop ends while you are typing into it, keyboard focus stays in its tab. It fell to the page, where a typed `/` jumped to the fleet filter and the rest of the text hid machines from the list (`web/desktop.ts`).
+- [Fixed] One failed refresh of the **Nomad** dialog no longer erases the allocation log you are reading. It also moved the task choice back to the first allocation, so the next **Read log** read another one (`web/nomad.ts`).
 
 ## [0.15.0] - 2026-12-23
 
