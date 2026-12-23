@@ -45,11 +45,16 @@ release line is supported (`SECURITY.md`); there is no backport promise.
    date) and bump `package.json` `version` in the same commit. Update the
    prose copies in `SECURITY.md` (`running version (X.Y.Z)`) and
    `docs/THREAT_MODEL.md` (`at release X.Y.Z`) in that commit — a test
-   fails when they drift (`tests/release.test.ts`).
-2. Run `make verify` (the tagged-HEAD guards in `tests/release.test.ts`
-   assert `[Unreleased]` is empty and the `vX.Y.Z` tag matches the
-   manifest, so cut the tag only after this passes).
-3. Tag the bump commit `vX.Y.Z`. Never move or reuse a published tag.
+   fails when they drift (`tests/release.test.ts`). Append the release's
+   row to `docs/provenance.md` there too.
+2. Run `make verify`. Cut the tag only after this passes.
+3. Tag the bump commit `vX.Y.Z` and, before pushing, run
+   `make test-one FILE=tests/release.test.ts`: only at a tagged HEAD does it
+   check that `[Unreleased]` is empty and the tag matches the manifest.
+   Never move or reuse a published tag.
+4. Push the commit and the tag. Once CI passes on the tag, publish a GitHub
+   release for it: `sortie manager` installs the latest published release,
+   not the newest tag.
 
 Layout, security rules and invariants: [AGENTS.md](AGENTS.md). Runtime
 configuration: [README.md](README.md#configuration). Release history:
