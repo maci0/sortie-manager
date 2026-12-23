@@ -441,3 +441,71 @@ exec sleep 60
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a Paseo forward ends once a fleet listing shows its session gone, never on a failed or partial listing", async () => {
+  // `sortie port` reconnects forever, so nothing else ends the forward of a session pruned here or removed in a shell.
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-gone-"));
+  const sortie = join(dir, "sortie");
+  const reply = (name: string, value: unknown) => writeFileSync(join(dir, name), JSON.stringify(value));
+  const items = (...ids: string[]) => ({ items: ids.map((id) => ({ id, profile: "paseo", machine: "running" })) });
+  // Each JSON command answers from its file: `{"error"}` on stderr with exit 1, anything else on stdout.
+  writeFileSync(sortie, `#!/usr/bin/env bun
+let a = process.argv.slice(2); const viaJson = a[0] === "-o"; if (viaJson) a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id, spec] = a;
+if (viaJson) {
+  const text = require("node:fs").readFileSync(import.meta.dir + "/" + cmd, "utf8");
+  if (JSON.parse(text).error) { console.error(text); process.exit(1); }
+  console.log(text);
+} else if (cmd === "ssh") {
+  console.log(${JSON.stringify(`${build} 7680`)});
+} else if (cmd === "port") {
+  const [local, remote] = spec.split(":");
+  Bun.serve({ hostname: "127.0.0.1", port: Number(local), fetch: () => new Response("forward") });
+  process.stderr.write("==> 127.0.0.1:" + local + " -> 127.0.0.1:" + remote + " on " + id + "\\n");
+}
+`, { mode: 0o700 });
+  let clock = Date.now();
+  const cfg = { port: 0, sortie, intervalS: 2, profilesDir: dir, now: () => clock };
+  const server = startServer(cfg, { version: "test", launch: "run", profiles: ["paseo"], backends: ["ssh"] }, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const auth = { cookie: "sortie_manager=test-token", origin: base, "content-type": "application/json" };
+  const list = async () => {
+    clock += 60_000; // past the listing cache
+    return (await fetch(`${base}/api/sessions`, { headers: auth })).status;
+  };
+  const start = (localPort: number) => fetch(`${base}/api/sessions/${id}/paseo`, { method: "POST", headers: auth, body: JSON.stringify({ localPort }) });
+  const forwards = async () => (await fetch(`http://127.0.0.1:${local}`)).text();
+  const local = await reservePort();
+  try {
+    reply("ls", items(id, second));
+    reply("prune", { removed: [id] });
+    expect((await start(local)).status).toBe(200);
+
+    // The listing failed: it says nothing about the session.
+    reply("ls", { error: { kind: "internal", message: "state directory unreadable" } });
+    expect(await list()).toBe(502);
+    expect(await forwards()).toBe("forward");
+    // `sortie ls` skips a session file it cannot read and still exits 0.
+    reply("ls", items(second));
+    reply("status", { error: { kind: "internal", message: `session ${id} is corrupt` } });
+    expect(await list()).toBe(200);
+    expect(await forwards()).toBe("forward");
+
+    // Removed outside the manager.
+    reply("status", { error: { kind: "not_found", message: `no session ${id}` } });
+    expect(await list()).toBe(200);
+    await waitClosed(local);
+
+    // Pruned here: the listing after the prune is a fresh one.
+    reply("ls", items(id, second));
+    expect(await list()).toBe(200);
+    expect((await start(local)).status).toBe(200);
+    reply("ls", items(second));
+    expect((await fetch(`${base}/api/prune`, { method: "POST", headers: auth })).status).toBe(200);
+    expect((await fetch(`${base}/api/sessions`, { headers: auth })).status).toBe(200);
+    await waitClosed(local);
+  } finally {
+    server.stopAll();
+    await waitClosed(local);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
