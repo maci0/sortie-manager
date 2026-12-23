@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Fixed] Live tok/s and the fleet `/metrics` page work again for machines whose gauntlet also exports traces: gauntlet 1.66.0 and later then add an exemplar to each counter line, and every such line was dropped.
+
 ## [0.15.0] - 2026-12-23
 
 - [Breaking] Dropped pre-0.17 `sortie up` and `--profile-file` support; `sortie-manager` now targets current `sortie` (`0.31.0+`, `sortie run` schema only). Aligns launch validation with `sortie` `0.31.0+`: `--rendezvous=boot` is restricted to the `grok` backend beside `tailnet`, built-in profiles that take no arguments (`shell`, `docker`, `geekbench`, `code-server`, `devcontainer`, `jupyter`, `ollama`, `paseo`, `playwright`, `postgres`, `redis`, `vllm`) reject extra arguments in the form and server validator, and the demo fleet advertises `0.31.0` `run`.

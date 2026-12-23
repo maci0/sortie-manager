@@ -54,7 +54,10 @@ const FAMILY_SUFFIXES = ["_bucket", "_sum", "_count", "_total", "_created"];
  * page: one `m{ a="x" a="x" …` line hung the event loop). Same accepted language.
  */
 const SAMPLE_LABEL = `[ \\t]*[a-zA-Z_][a-zA-Z0-9_]*[ \\t]*=[ \\t]*"(?:[^"\\\\\\n]|\\\\.)*"[ \\t]*`;
-const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)([ \\t]+-?\\d+)?$`);
+/** An OpenMetrics exemplar after the value (`x 5 # {trace_id="…"} 5`): gauntlet writes them on its 0.0.4 page, where
+ * Prometheus rejects them, so both grammars match and drop it. It follows the value, so a `#` in a label is never one. */
+const EXEMPLAR = "(?:[ \\t]+#[ \\t]*\\{.*)?";
+const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)([ \\t]+-?\\d+)?${EXEMPLAR}$`);
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
 /** Prometheus sample value (float, ±Inf or NaN). */
 const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
@@ -73,7 +76,7 @@ const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
 const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
-const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[ \t]+-?\d+)?$/y;
+const VALUE_AT = new RegExp(`([+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?|[+-]?Inf|NaN)([ \\t]+-?\\d+)?${EXEMPLAR}$`, "y");
 /** Prometheus sample timestamps are epoch milliseconds. A modern seconds-range
  * value (2001-09-09 to 2100 in seconds) would read as 1970 and be dropped as
  * ancient; a negative or far-future stamp is a skewed remote clock that must
@@ -170,15 +173,12 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
   skipSep();
   if (pos === sepStart) return null;
   VALUE_AT.lastIndex = pos;
-  const vt = VALUE_AT.exec(line)?.[0];
-  if (!vt || VALUE_AT.lastIndex !== line.length) return null;
-  const cut = Math.max(vt.lastIndexOf(" "), vt.lastIndexOf("\t"));
-  const value = cut >= 0 ? vt.slice(0, cut) : vt;
-  const ts = cut >= 0 ? promTs(vt.slice(cut)) : "";
+  const [, value, ts = ""] = VALUE_AT.exec(line) ?? [];
+  if (value === undefined) return null;
   // The slow path always renders braces (`x{...}`), even with no labels at all.
   // The prefix carries its own trailing comma, so it joins only when own labels follow.
   const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
-  return { series, value, ts };
+  return { series, value, ts: promTs(ts) };
 }
 
 type Sample = { name: string; labels: [string, string][]; value: string; ts: string };

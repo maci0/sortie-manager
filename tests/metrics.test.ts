@@ -520,3 +520,26 @@ test("fast-path label scan redacts bare provider tokens and addPage skipPrefix d
   expect(typeAt).toBeGreaterThan(-1);
   expect(kindAt).toBe(typeAt + 2);
 });
+
+test("a sample carrying an exemplar keeps its value and loses the exemplar, on both merge paths and in the token sum", () => {
+  // gauntlet 1.66.0+ appends one to its counters and `+Inf` buckets when it also exports spans.
+  const ex = ' # {trace_id="4bf92f3577b34da6a3ce929d0e0e4736",span_id="00f067aa0ba902b7"} 1200';
+  const text = `# TYPE gauntlet_tokens_total counter
+gauntlet_tokens_total{gen_ai_agent_name="microagent",gauntlet_token_type="output"} 1200${ex}
+gauntlet_tokens_total{gen_ai_agent_name="micro\\\\agent",gauntlet_token_type="output"} 30 1796996340000${ex}
+bare 7${ex}
+quoted{a="b # {c",d="e"} 8
+junk 9 # not an exemplar
+`;
+  const page: Page = new Map();
+  addPage(page, text, { machine: "m" });
+  expect(render(page)).toBe(`# TYPE bare untyped
+bare{machine="m"} 7
+# TYPE gauntlet_tokens_total counter
+gauntlet_tokens_total{machine="m",gen_ai_agent_name="micro\\\\agent",gauntlet_token_type="output"} 30 1796996340000
+gauntlet_tokens_total{machine="m",gen_ai_agent_name="microagent",gauntlet_token_type="output"} 1200
+# TYPE quoted untyped
+quoted{machine="m",a="b # {c",d="e"} 8
+`);
+  expect(counterSum(text, "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBe(1230);
+});
