@@ -706,7 +706,7 @@ const foldedFields = new WeakMap<Item, (string | null)[]>();
 function foldFields(i: Item): (string | null)[] {
   let hit = foldedFields.get(i);
   if (!hit) {
-    hit = [i.name, ...(i.labels ?? []), i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].map((f) => (f === null || f === undefined ? null : fold(f)));
+    hit = [i.name, ...(i.labels ?? []), i.repo ?? "no repo", i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].map((f) => (f === null || f === undefined ? null : fold(f)));
     foldedFields.set(i, hit);
   }
   return hit;

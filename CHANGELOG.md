@@ -17,6 +17,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Screen readers announce the machine list, fleet changes, token totals by agent and recent commits as lists with an item count. A `region` role had replaced the list role (`web/index.html`, `web/app.ts`).
 - [Fixed] Importing a good presets backup that would exceed 200 presets says so instead of calling the file invalid. The hint for restoring a deleted preset describes a way that works; saving under the old name stored the current form (`web/presets.ts`, `web/app.ts`).
 - [Fixed] A fleet refresh no longer moves the page. Focus on **Show desktops** fell to the top of the page, and a focused card heading or machine row pulled a scrolled page or list back to it every 15 seconds (`web/app.ts`, `web/dom.ts`).
+- [Fixed] **no repo** in the Repositories card, or typed as a filter, lists the machines that have no repository. It listed none (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

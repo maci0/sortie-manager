@@ -985,3 +985,9 @@ test("a dashboard rebuild restores focus after the wall card is back, and no reb
   expect(fnBody("async function wallCardDeps(")).toContain("return card;");
   expect(fnBody("function refocus(")).toContain("?.focus({ preventScroll: true });");
 });
+
+test("the text filter finds a machine without a repository under the name its group shows", () => {
+  expect(fnBody("function foldFields(")).toContain('i.repo ?? "no repo"');
+  expect(fnBody("function groupOf(")).toContain('i.repo ?? "no repo"');
+  expect(readFileSync("web/insights.ts", "utf8")).toContain('i.repo ?? "no repo"');
+});
