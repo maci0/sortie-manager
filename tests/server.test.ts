@@ -2029,14 +2029,77 @@ test("a component update keeps running past a closed tab, and keeps its claim, u
   }
 }, 15_000);
 
-test("a stats socket closed after a failed release does not stop the collector that replaced the one it subscribed to", async () => {
-  // Regression for the pinned-collector fix: open() pins `d.collector`, close()
-  // detaches from it. The interleaving: a stats socket subscribes to collector
-  // C0; a release stops C0 and deletes it from the map, its rm fails, and the
-  // history watcher installs a successor C1 for the same id; the original
-  // socket then closes. The contract: the close touches only C0 (already
-  // stopped), C1 keeps streaming (live gauge stays 1, C1's proc alive), and
-  // closing a socket subscribed to C1 stops C1 and frees the slot (gauge 0).
+test("a failed release gives an open stats socket its stream back", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "stats-failed-release");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "collector.pid");
+  const gate = join(dir, "rm.hold");
+  const wrapper = join(dir, "fake-sortie-collector");
+  writeFileSync(wrapper, `#!/bin/sh
+if [ "\${1:-}" = ssh ]; then echo $$ >> '${pidFile}'; exec sleep 60; fi
+if [ "\${3:-}" = rm ]; then while [ -e '${gate}' ]; do sleep 0.02; done; fi
+exec '${fake}' "$@"
+`, { mode: 0o755 });
+  const id = "20261211-122115";
+  const relCfg = { ...cfg, sortie: wrapper };
+  const probeRel = startServer(relCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const relPort = defined(probeRel.port);
+  await probeRel.stop(true);
+  const srv = startServer({ ...relCfg, port: relPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const obase = `http://127.0.0.1:${relPort}`;
+  const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim().split("\n").map(Number) : [];
+  const spawned = async (n: number) => {
+    const deadline = Date.now() + 5_000;
+    while (pids().length < n && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(pids().length, "telemetry streams spawned").toBe(n);
+    return defined(pids()[n - 1]);
+  };
+  const openStats = () => new Promise<{ ws: WebSocket; closed: Promise<void> }>((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${relPort}/ws/stats?id=${id}`, { headers: { ...authed, origin: obase } } as unknown as string[]);
+    const closed = new Promise<void>((r) => { ws.onclose = () => r(); });
+    ws.onopen = () => resolve({ ws, closed });
+    ws.onerror = () => reject(new Error("stats socket errored"));
+  });
+  const release = async () => {
+    const res = await fetch(`${obase}/api/sessions/${id}/release`, { method: "POST", headers: { ...authed, origin: obase }, body: "{}" });
+    await res.text();
+    return res.status;
+  };
+  try {
+    const first = await openStats();
+    const before = await spawned(1);
+    expect(await release()).toBe(502);
+    await expectReaped(before);
+    const revived = await spawned(2);
+    // A second socket joins that stream instead of starting its own beside it.
+    const second = await openStats();
+    writeFileSync(gate, "held\n");
+    const held = release();
+    await expectReaped(revived);
+    // Opened while `rm` runs: this one starts a new stream, so the two older sockets are
+    // closed when the release fails, and the page offers to reopen them.
+    const third = await openStats();
+    const successor = await spawned(3);
+    rmSync(gate);
+    expect(await held).toBe(502);
+    await Promise.all([first.closed, second.closed]);
+    expect(() => process.kill(successor, 0)).not.toThrow();
+    expect(third.ws.readyState).toBe(WebSocket.OPEN);
+    third.ws.close();
+    await expectReaped(successor);
+  } finally {
+    srv.stopAll();
+    for (const pid of pids()) { try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ } }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20_000);
+
+test("a stats socket closed after a failed release leaves the history watcher's stream running", async () => {
+  // A stats socket and the history watcher share one collector; a release stops
+  // its proc C0, its rm fails, and the collector restarts as C1; the socket then
+  // closes. The contract: C1 keeps streaming for the history watcher (live gauge
+  // stays 1, C1's proc alive). The test above covers a socket pinned to a
+  // collector that another one replaced.
   const dir = join(import.meta.dir, "..", ".scratch", "stats-close-release");
   mkdirSync(dir, { recursive: true });
   const pidFile = join(dir, "collector.pid");
@@ -2085,7 +2148,7 @@ exec '${fake}' "$@"
     expect(await liveNow(), "one live stream after history start").toBe(1);
     first = await openStats();
     const rel = await fetch(`${obase}/api/sessions/${id}/release`, { method: "POST", headers: { ...authed, origin: obase }, body: "{}" });
-    expect(rel.status, "fake rm fails, so release revives via the history watcher").toBe(502);
+    expect(rel.status, "fake rm fails, so the stream comes back").toBe(502);
     await rel.text();
     await until(() => {
       const procPids = pids();

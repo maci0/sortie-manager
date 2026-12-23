@@ -1343,7 +1343,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // race the first). A key is required to replay: unkeyed duplicates coalesce
       // while in flight, since a later deliberate release is a new logical operation.
       const runRelease = async () => {
-        collectors.get(id)?.stop();
+        const watched = collectors.get(id);
+        watched?.stop();
         collectors.delete(id);
         // Drop cached probe answers too: a scrape finishing after release must not resurrect readings for a gone machine.
         const dropProbeCaches = () => {
@@ -1354,7 +1355,19 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         dropProbeCaches();
         const r = await sortieJSON(cfg, ["rm", ...(b.force === true ? ["--force"] : []), "--", id], undefined, { logFailure: true });
         if (r.ok) paseoTunnels.stop(id);
-        else if (cfg.history?.watch.includes(id)) watchHistory(id);
+        else {
+          // The machine is still there, and its open panes are subscribed to the collector
+          // stopped above: give them their stream back. When a pane opened during `rm`
+          // already runs a new one, close them instead, so the page offers to reopen.
+          if (watched?.subs.size) {
+            if (collectors.has(id)) for (const sub of [...watched.subs]) sub.close?.();
+            else {
+              collectors.set(id, watched);
+              watched.start();
+            }
+          }
+          if (cfg.history?.watch.includes(id)) watchHistory(id);
+        }
         // `rm` awaited above: a poll during that window (the cached `ls` still lists the
         // machine until the bust below) can have started a fresh probe and cached its
         // answer and readings. Drop again so nothing probe-shaped outlives the release:
