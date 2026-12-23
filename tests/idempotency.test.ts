@@ -519,6 +519,15 @@ test("unkeyed identical launches coalesce while in flight, then a later identica
   expect(launches()).toBe(2);
 });
 
+/** Waits until `n` launches have run and every launch client has exited, which is what frees the spec's guard. */
+async function launchesEnded(n: number): Promise<void> {
+  const live = async () => (await (await fetch(`${idemBase}/metrics`)).text()).match(/^sortie_manager_streams_live ([0-9]+)$/m)?.[1];
+  const deadline = Date.now() + 5_000;
+  while ((launches() < n || await live() !== "0") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  expect(launches()).toBe(n);
+  expect(await live()).toBe("0");
+}
+
 test("/ws/launch under one idem key provisions once; other shells are untouched", async () => {
   rmSync(countFile, { force: true });
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
@@ -544,17 +553,15 @@ test("/ws/launch under one idem key provisions once; other shells are untouched"
     ws.onerror = () => resolve(false);
   });
   expect(clash).toBe(false);
-  await new Promise((r) => setTimeout(r, 200));
-  expect(launches()).toBe(1);
+  await launchesEnded(1);
   // No key: a later deliberate socket still provisions (the hash guard freed at exit),
   // and a second one after it exits does too — only overlapping duplicates are refused.
   // The first unkeyed socket is closed on open, so wait for its exit to free the guard
   // before submitting the second (an immediate retry overlaps and is refused).
   expect(await wsOpen("")).toBe(true);
-  await new Promise((r) => setTimeout(r, 300));
+  await launchesEnded(2);
   expect(await wsOpen("")).toBe(true);
-  await new Promise((r) => setTimeout(r, 200));
-  expect(launches()).toBe(3);
+  await launchesEnded(3);
 });
 
 test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a deliberate relaunch after exit runs again", async () => {
@@ -578,10 +585,9 @@ test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a
     expect(await wsOpen("")).toBe(false);
     expect(launches()).toBe(1);
     rmSync(launchGateFile, { force: true });
-    await new Promise((r) => setTimeout(r, 300));
+    await launchesEnded(1);
     expect(await wsOpen("&idem=ws-cross-b")).toBe(true);
-    await new Promise((r) => setTimeout(r, 200));
-    expect(launches()).toBe(2);
+    await launchesEnded(2);
   } finally {
     rmSync(launchGateFile, { force: true });
   }
