@@ -758,6 +758,9 @@ test("uncommitted work reads n/a when git cannot tell, never clean", () => {
   try {
     writeFileSync(join(repo.dir, "a.txt"), "two\n");
     expect(work()).toMatchObject({ lines: [" M a.txt"] });
+    repo.git("checkout", "-q", "a.txt");
+    repo.git("config", "status.branch", "true"); // adds a `## main` line to --short
+    expect(work()).toMatchObject({ lines: ["clean"] });
     writeFileSync(join(repo.dir, ".git", "index"), "junk");
     expect(work()).toMatchObject({ lines: ["n/a"] });
     rmSync(join(repo.dir, ".git"), { recursive: true }); // sortie ssh stays in the home directory until the checkout exists

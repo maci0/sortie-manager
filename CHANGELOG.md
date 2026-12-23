@@ -144,6 +144,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The k0s panel lists Tailscale paths when the `tailscale` command is newer than the running daemon. The command then prints a version warning ahead of its answer, and the card showed both as raw text.
 - [Fixed] Render progress works with Blender 5. It writes its log lines in a new form, so the card stayed at "waiting for the first frame" until the render was over.
 - [Fixed] Disk read and write rates are no longer doubled on machines whose NVMe drives support multipath, as many server drives do. The kernel lists such a drive twice (`nvme0n1` and `nvme0c0n1`) with the same traffic, and both were added up.
+- [Fixed] **Uncommitted work** on the gauntlet panel says "clean" for a clean checkout when git on the machine is set to show the branch in every status (`status.branch`). It listed the branch line as if it were a change.
 
 ## [0.15.0] - 2026-12-23
 
