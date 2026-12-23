@@ -787,7 +787,7 @@ function showFleetCount() {
 
 async function refreshFleet(withStats = false) {
   const gen = ++fleetGen;
-  const goneName = selected ? shortName(items.find((i) => i.id === selected) ?? { repo: null, id: selected } as Item) : null;
+  let was: Item | undefined;
   try {
     const body = await api<{ items: Item[] }>("sessions");
     // A missing/non-array `items` is a protocol failure, not an empty fleet:
@@ -796,6 +796,7 @@ async function refreshFleet(withStats = false) {
     if (!Array.isArray(body.items)) throw new ApiError("sessions: response has no items array", "protocol");
     const fresh = body.items;
     if (gen !== fleetGen) return;
+    was = current(); // read as the answer lands: the pick may have moved since the request
     items = fresh;
     // NFC-folded (see `queried`): one option per profile, not per spelling.
     const active = view.value.normalize("NFC");
@@ -836,8 +837,9 @@ async function refreshFleet(withStats = false) {
     deselect();
     // The machine vanished mid-watch (released elsewhere, pruned, or a failed poll that dropped it):
     // say so where the detail was, instead of silently landing on the summary.
-    activity.toast(`${goneName ?? "The selected machine"} is no longer in the fleet`);
-    $("machine-hint").textContent = `${goneName ?? "That machine"} left the fleet.`;
+    const name = was ? shortName(was) : "That machine";
+    activity.toast(`${name} is no longer in the fleet`);
+    $("machine-hint").textContent = `${name} left the fleet.`;
   }
   renderFleet();
   if (selected) renderFacts(lastStatus);
@@ -1098,6 +1100,14 @@ type BulkVerb = "pull" | "release" | "check" | "update";
 let bulking = false;
 /** True while a single-machine pull/release runs: a second click must not stack a second pull or release (bulk already guards). */
 let acting = false;
+function setActing(on: boolean) {
+  acting = on;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]')) setBusy(b, on);
+}
+function setBusy(b: HTMLButtonElement, on: boolean) {
+  b.disabled = on;
+  b.setAttribute("aria-busy", String(on));
+}
 let bulkCancel: AbortController | undefined;
 let bulkRetry: { verb: BulkVerb; targets: Item[] } | undefined;
 
@@ -1686,9 +1696,7 @@ async function endProcess(pid: number, started: number, comm: string) {
   killing.add(killId);
   const syncBtn = (busy: boolean) => {
     const btn = document.querySelector<HTMLButtonElement>(`[data-focus-key="end-${pid}"]`);
-    if (!btn) return;
-    if (busy) { btn.setAttribute("aria-busy", "true"); btn.disabled = true; }
-    else { btn.removeAttribute("aria-busy"); btn.disabled = false; }
+    if (btn) setBusy(btn, busy);
   };
   syncBtn(true);
   try {
@@ -1699,10 +1707,10 @@ async function endProcess(pid: number, started: number, comm: string) {
     const killPayload = JSON.stringify({ pid, started });
     await api(`sessions/${encodeURIComponent(i.id)}/kill`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, `kill:${i.id}`, killPayload) }, body: killPayload });
     clearSubmitKey(pullSubmits, `kill:${i.id}`);
-    setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
+    setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`, "good");
   } catch (e) {
     releaseSubmitKey(pullSubmits, `kill:${i.id}`, e);
-    setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
+    setStatus("action-status", `Could not end ${comm} (pid ${pid}) on ${shortName(i)}: ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
   } finally {
     killing.delete(killId);
     syncBtn(false);
@@ -1714,10 +1722,7 @@ function endButton(pid: number, started: number, comm: string): HTMLElement {
   const b = el("button", { type: "button", className: "close" }, "×");
   b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
   b.dataset.focusKey = `end-${pid}`;
-  if (selected && killing.has(`${selected}:${pid}:${started}`)) {
-    b.setAttribute("aria-busy", "true");
-    b.disabled = true;
-  }
+  if (selected && killing.has(`${selected}:${pid}:${started}`)) setBusy(b, true);
   b.addEventListener("click", () => void endProcess(pid, started, comm));
   return b;
 }
@@ -2049,21 +2054,18 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       return;
     case "pull": {
       if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }
-      acting = true;
-      const pullBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
-      pullBtns.forEach((b) => { b.setAttribute("aria-busy", "true"); b.disabled = true; });
+      setActing(true);
       setStatus("action-status", `Pulling work from ${shortName(i)}…`);
       try {
         const pullPayload = "{}";
         const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${encodeURIComponent(i.id)}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
         clearSubmitKey(pullSubmits, i.id);
-        if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
+        setStatus("action-status", `Pulled ${r.refs.length} refs from ${shortName(i)}: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
         releaseSubmitKey(pullSubmits, i.id, e);
-        if (selected === i.id) setStatus("action-status", `Could not pull work from ${shortName(i)}: ${errMessage(e)}. Press Pull work to try again.`, "bad");
+        setStatus("action-status", `Could not pull work from ${shortName(i)}: ${errMessage(e)}. Press Pull work to try again.`, "bad");
       } finally {
-        acting = false;
-        pullBtns.forEach((b) => { b.removeAttribute("aria-busy"); b.disabled = false; });
+        setActing(false);
       }
       return;
     }
@@ -2071,10 +2073,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }
       if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) { if (selected === i.id) setStatus("action-status", `Release cancelled. ${shortName(i)} keeps running. Press Release to release it.`); return; }
       if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
-      acting = true;
-      const actBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
-      actBtns.forEach((b) => { b.setAttribute("aria-busy", "true"); b.disabled = true; });
-      const endActing = () => { acting = false; actBtns.forEach((b) => { b.removeAttribute("aria-busy"); b.disabled = false; }); };
+      setActing(true);
       setStatus("action-status", `Releasing ${shortName(i)}…`);
       try {
         // Held across retries under this machine+payload scope: a lost response retried
@@ -2085,9 +2084,9 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       } catch (e) {
         releaseSubmitKey(releaseSubmits, i.id, e);
         const msg = errMessage(e);
-        if (!(await ask("Release failed. Force it?", `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
-          setStatus("action-status", `Release failed: ${msg}. Press Release to try again.`, "bad");
-          endActing();
+        if (!(await ask(`Could not release ${shortName(i)}. Force it?`, `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
+          setStatus("action-status", `Could not release ${shortName(i)}: ${msg}. Press Release to try again.`, "bad");
+          setActing(false);
           return;
         }
         try {
@@ -2096,14 +2095,15 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
           clearSubmitKey(releaseSubmits, i.id);
         } catch (e2) {
           releaseSubmitKey(releaseSubmits, i.id, e2);
-          setStatus("action-status", `Forced release failed: ${errMessage(e2)}. Press Release to try again.`, "bad");
-          endActing();
+          setStatus("action-status", `Could not force release ${shortName(i)}: ${errMessage(e2)}. Press Release to try again.`, "bad");
+          setActing(false);
           return;
         }
       }
-      endActing();
+      setActing(false);
       checked.delete(i.id);
-      deselect();
+      if (selected === i.id) deselect();
+      setStatus("action-status", `Released ${shortName(i)}`, "good");
       void refreshFleet();
     }
   }
@@ -2357,15 +2357,13 @@ async function launch(f: HTMLFormElement) {
   launching = true;
   const go = $<HTMLButtonElement>("launch-go");
   const label = go.textContent;
-  go.disabled = true;
-  go.setAttribute("aria-busy", "true");
+  setBusy(go, true);
   go.textContent = "Launching…";
   try {
     await launchOnce(f);
   } finally {
     launching = false;
-    go.disabled = false;
-    go.removeAttribute("aria-busy");
+    setBusy(go, false);
     go.textContent = label;
   }
 }

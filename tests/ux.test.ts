@@ -594,7 +594,7 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   expect(app).not.toContain(["`status: $", "{e.message}`"].join(""));
   expect(app).toContain("Could not read the " + "${" + "profile} profile:");
   expect(app).toContain("It retries automatically; pick the machine again to retry now");
-  expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}):");
+  expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}) on " + "${" + "shortName(i)}:");
   expect(app).toContain('Press End ${comm}, pid ${pid} to try again');
   expect(app).toContain("Could not load preflight:");
   expect(app).toContain("Press Run checks to try again");
@@ -870,4 +870,28 @@ test("chart frames cover canvas marks outside their corners, and two dialogs kee
   expect(css).toContain("#profile-status, #nomad-status { position: static; min-height: 1lh;");
   // Every other dialog still collapses an empty line.
   expect(css).toContain("dialog .status-line:empty { position: absolute; }");
+});
+
+/** Source of one top-level function in web/app.ts, so a pin cannot match a neighbour. */
+const fnBody = (head: string): string => {
+  const from = app.indexOf(head);
+  expect(from, head).toBeGreaterThan(-1);
+  return app.slice(from, app.indexOf("\n}\n", from));
+};
+
+test("an action that ends after the pick moved names its machine and leaves the new pick alone", () => {
+  const act = fnBody("async function act(");
+  expect(act).toContain("if (selected === i.id) deselect();");
+  expect(act.match(/deselect\(\)/g)).toHaveLength(1);
+  expect(act).toContain("`Released ${shortName(i)}`");
+  expect(act).toContain("`Could not release ${shortName(i)}. Force it?`");
+  expect(act).toContain("`Could not force release ${shortName(i)}: ");
+  // A pull that failed silently could be followed by a release that loses its work.
+  expect(act).toContain("`Pulled ${r.refs.length} refs from ${shortName(i)}: ");
+  expect(act.slice(act.indexOf('case "pull": {'), act.indexOf('case "release"'))).not.toContain("if (selected === i.id) setStatus(");
+  expect(fnBody("async function endProcess(")).toContain("`Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`");
+  // The toast for a machine that left names the pick as the answer lands, not as the request went out.
+  const refresh = fnBody("async function refreshFleet(");
+  expect(refresh.indexOf("was = current()")).toBeGreaterThan(refresh.indexOf("if (gen !== fleetGen) return;"));
+  expect(refresh.indexOf("was = current()")).toBeLessThan(refresh.indexOf("items = fresh;"));
 });
