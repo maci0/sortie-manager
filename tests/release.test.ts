@@ -802,9 +802,9 @@ test("bun pins agree: .bun-version, packageManager, engines, .tool-versions", ()
   expect(pkg.packageManager).toBe(`bun@${pinned}`);
   expect(pkg.engines?.bun).toBe(pinned);
   expect(read(".tool-versions")).toContain(`bun ${pinned}`);
-  // uv is refused unless exactly 0.13.15 by `make test-browser`, so the
+  // uv is refused unless exactly 0.14.0 by `make test-browser`, so the
   // mise/asdf pin must carry it too or that path installs a floating uv.
-  expect(read(".tool-versions")).toContain("uv 0.13.15");
+  expect(read(".tool-versions")).toContain("uv 0.14.0");
 });
 
 // Supply-chain pin beyond versions: no package may run install lifecycle
@@ -1008,7 +1008,7 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   // newer system interpreter from resolving the driver under a different
   // Python than `make test-browser` pinned.
   expect(browser).toContain("PYTHONHASHSEED=0 UV_CACHE_DIR=.scratch/uv-cache PLAYWRIGHT_BROWSERS_PATH=.scratch/ms-playwright uvx --no-sources --no-config --isolated --no-managed-python --python 3.12.3 --default-index=https://pypi.org/simple playwright==1.61.0 pyee==13.0.1 greenlet==3.5.6 typing-extensions==4.16.0 install chromium");
-  expect(browser).toContain("uv 0.13.15");
+  expect(browser).toContain("uv 0.14.0");
   expect(browser).not.toContain("uvx playwright install chromium");
   // The uvx installer resolves playwright's ranges (pyee/greenlet/
   // typing-extensions) fresh unless the PEP 723 exact pins ride along:
@@ -1040,7 +1040,7 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   // a different interpreter (and, by default, downloads a managed CPython
   // into its cache at whatever version upstream ships that month), so the
   // harness resolve is pinned twice over — the tool version refused unless
-  // exactly 0.13.15, and only the declared system python (3.12.3 exactly:
+  // exactly 0.14.0, and only the declared system python (3.12.3 exactly:
   // the `.tool-versions` pin `make test-browser` refuses unless the host
   // matches, `--python 3.12.3` on the uv invocation, and the inline
   // `requires-python` pin) may run it. The check gate's audit lookup takes the
@@ -1058,7 +1058,7 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
 });
 
 test("make test-browser accepts the pinned uv however it prints its build, and passes it no conflicting flags", () => {
-  // uv 0.13.15 appends its target triple to `--version`, and refuses `--no-managed-python` beside
+  // uv 0.14.0 appends its target triple to `--version`, and refuses `--no-managed-python` beside
   // `--python-preference`. Stand-in tools: the gate must admit this uv and hand it a command it accepts.
   const bin = mkdtempSync(join(tmpdir(), "sortie-manager-browser-gate-"));
   try {
@@ -1068,16 +1068,16 @@ test("make test-browser accepts the pinned uv however it prints its build, and p
       tool("uv", `[ "$1" = --version ] && { echo "${version}"; exit 0; }\necho "uv-argv: $*"`);
       return spawnSync("make", ["test-browser"], { cwd: root, env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}`, CHROMIUM: "/dev/null" }, encoding: "utf8", timeout: 20_000 });
     };
-    for (const version of ["uv 0.13.15 (x86_64-unknown-linux-gnu)", "uv 0.13.15"]) {
+    for (const version of ["uv 0.14.0 (x86_64-unknown-linux-gnu)", "uv 0.14.0"]) {
       const r = gate(version);
       expect(r.status, r.stderr).toBe(0);
       expect(r.stdout).toContain("uv-argv: run --no-project --no-sources --no-config --no-managed-python --python 3.12.3 ");
       expect(r.stdout).not.toContain("--python-preference");
     }
-    for (const bad of ["uv 0.13.150 (x86_64-unknown-linux-gnu)", "0.13.15", "other 0.13.15"]) {
+    for (const bad of ["uv 0.14.00 (x86_64-unknown-linux-gnu)", "0.14.0", "other 0.14.0"]) {
       const other = gate(bad);
       expect(other.status, bad).toBe(2);
-      expect(other.stderr, bad).toContain("test-browser: need uv 0.13.15");
+      expect(other.stderr, bad).toContain("test-browser: need uv 0.14.0");
     }
   } finally {
     rmSync(bin, { recursive: true, force: true });
