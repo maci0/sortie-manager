@@ -173,11 +173,32 @@ test("a Nomad snapshot held back for the task select is dropped once the list fa
   await n.answer("second", ["app"]);
   await n.tick();
   await n.fail("HTTP 502");
+  dom.get("nomad-stream").focus();
+  expect(text("nomad-rows")).toBe("");
   await n.tick();
   await n.answer("third", ["app"]);
-  dom.get("nomad-task").focus();
-  dom.get("nomad-stream").focus();
   expect(text("nomad-rows")).toContain("third");
+});
+
+test("a failed Nomad poll keeps the log being read, its task and the keyboard focus", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready", ["app", "db"]);
+  dom.get("nomad-task").choose("db-id/db");
+  dom.get("nomad-read-log").click();
+  n.last().answer.resolve({ text: "line", truncated: false });
+  await settle();
+  dom.get("nomad-log-text").focus();
+  const reading = () => [text("nomad-log-text"), dom.get("nomad-task").value, dom.get("nomad-logs").hidden, dom.document.activeElement.id];
+  const before = ["line", "db-id/db", false, "nomad-log-text"];
+  expect(reading()).toEqual(before);
+  await n.tick();
+  await n.fail("HTTP 502");
+  expect(text("nomad-status")).toContain("Could not load Nomad jobs: HTTP 502.");
+  expect(reading()).toEqual(before);
+  await n.tick();
+  await n.answer("Ready", ["app", "db"]);
+  expect(reading()).toEqual(before);
 });
 
 /** An `api` whose calls are answered by hand, newest last. */
@@ -290,6 +311,31 @@ test("an artifact preview closed mid-read does not leave its busy label on the n
   }
 });
 
+test("a retried artifact listing keeps keyboard focus in the dialog", async () => {
+  const g = globalThis as { fetch: unknown };
+  const real = g.fetch;
+  const replies: ReturnType<typeof held<Response>>[] = [];
+  g.fetch = () => { const r = held<Response>(); replies.push(r); return r.promise; };
+  const answer = async (r: Response) => { replies.at(-1)?.resolve(r); await new Promise((done) => setTimeout(done)); };
+  try {
+    openArtifacts("20261211-122115", null, fakeTimers());
+    for (const [entries, focused] of [[[{ path: "report.txt", size: 18 }], "artifact-file"], [[], "Close"]] as const) {
+      await answer(Response.json({ error: { message: "ssh refused" } }, { status: 502 }));
+      dom.get("artifact-retry").focus();
+      dom.get("artifact-retry").click();
+      await answer(Response.json({ error: { message: "ssh refused" } }, { status: 502 }));
+      expect(dom.document.activeElement.id).toBe("artifact-retry");
+      dom.get("artifact-retry").click();
+      await answer(Response.json({ entries, truncated: false }));
+      expect(dom.document.activeElement.id || dom.document.activeElement.textContent).toBe(focused);
+      dom.get("artifacts").close();
+      openArtifacts("20261211-122115", null, fakeTimers());
+    }
+  } finally {
+    g.fetch = real;
+  }
+});
+
 function doctorDialog() {
   dom.document.body.insertAdjacentHTML("beforeend", `<dialog id="doctor">
     <select id="doctor-backend"><option value="ssh">ssh</option><option value="grok">grok</option></select>
@@ -329,10 +375,11 @@ test("reopening Preflight on another choice marks the earlier rows stale", async
   expect(d.stale()).toEqual([true]);
 });
 
-test("the desktop wall button's accessible name contains its visible label in every state", () => {
-  const item = { id: "20261211-122115", machine: "running" };
+// One test: `web/wall.ts` builds its card once per page.
+test("the desktop wall button's name contains its visible label in every state, and Check again keeps keyboard focus", () => {
+  const visible = [{ id: "20261211-122115", machine: "running" }];
   const card = wallCard({
-    checked: new Set(), items: () => [], visibleItems: () => [item] as never, shortName: () => "ledger",
+    checked: new Set(), items: () => [], visibleItems: () => visible as never, shortName: () => "ledger",
     select: () => {}, openDesktop: () => {}, showDesktopLazy: () => new Promise(() => {}),
   }) as unknown as FakeElement;
   dom.document.body.append(card);
@@ -344,6 +391,18 @@ test("the desktop wall button's accessible name contains its visible label in ev
   hideWall();
   seen.push([toggle.textContent, named()]);
   expect(seen).toEqual([["Show desktops", true], ["Hide desktops", true], ["Show desktops", true]]);
+  const [item] = visible.splice(0);
+  toggle.click();
+  const checkAgain = () => {
+    const b = card.querySelector(".wall .mini") as FakeElement;
+    b.focus();
+    b.click();
+    return dom.document.activeElement.textContent;
+  };
+  expect(checkAgain()).toBe("Check again");
+  if (item) visible.push(item);
+  expect(checkAgain()).toBe("Hide desktops");
+  hideWall();
 });
 
 test("a failed history load prints one period after the server's message", async () => {

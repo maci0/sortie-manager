@@ -262,6 +262,12 @@ export function mountNomad(
         status.textContent = notice ? `${notice} The allocation list could not be reloaded: ${errMessage(e)}. Press Refresh to try again.` : `Could not load Nomad jobs: ${errMessage(e)}. Press Refresh to try again.`;
       }
       rows.textContent = "";
+      if (polling) {
+        // One failed poll says nothing about the log being read, its task or its focus.
+        pendingText = "";
+        pendingChoices = null;
+        return;
+      }
       resetLog();
       logs.hidden = true;
     } finally {

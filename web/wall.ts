@@ -88,7 +88,11 @@ export function wallCard({ checked, items, visibleItems, shortName, select, open
       // Empty-state retry in place: Hide first (so the toggle's end-count guard
       // reads the empty wall), then press Show.
       const checkAgain = el("button", { type: "button", className: "mini" }, "Check again");
-      checkAgain.addEventListener("click", () => { hideWall(); toggle.click(); });
+      checkAgain.addEventListener("click", () => {
+        hideWall(); toggle.click();
+        // The pressed button is gone: focus its replacement, or the toggle once desktops show.
+        (grid.querySelector<HTMLElement>(".mini") ?? toggle).focus({ preventScroll: true });
+      });
       grid.append(el("p", { className: "hint" }, "No running machine in the fleet list. Start a machine, then press Check again."), checkAgain);
     }
     else if (running.length > WALL_MAX) grid.append(el("p", { className: "hint" }, `Showing the first ${WALL_MAX} of ${running.length} running machines. Tick or filter in the fleet list to wall the others.`));

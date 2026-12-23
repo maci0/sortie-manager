@@ -97,6 +97,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine picked out on the map with the arrow keys keeps its outline when Full graphics replace the interim Plain map (`web/app.ts`).
 - [Fixed] Two more line shapes on a machine's metrics page no longer freeze the server while they are parsed: a label followed by a long run of spaces with no closing brace or no value, and help text with a carriage return after a long run of spaces. A help line holding a carriage return is kept, with a space in its place, instead of dropped.
 - [Fixed] Ctrl-C and other keys reach a terminal at once while it prints faster than the page can draw. The server stopped reading the terminal's input until the page had caught up, which held Ctrl-C back for up to two seconds in Chromium.
+- [Fixed] When a desktop ends while you are typing into it, keyboard focus stays in its tab. It fell to the page, where a typed `/` jumped to the fleet filter and the rest of the text hid machines from the list (`web/desktop.ts`).
+- [Fixed] One failed refresh of the **Nomad** dialog no longer erases the allocation log you are reading. It also moved the task choice back to the first allocation, so the next **Read log** read another one (`web/nomad.ts`).
+- [Fixed] **Check again** on an empty Desktops card keeps keyboard focus, so it can be pressed again. Focus fell to the top of the page (`web/wall.ts`).
+- [Fixed] **Retry listing** in the Artifacts dialog keeps keyboard focus in the dialog: on the button when it fails again, else on the file list, or on **Close** when there are no files. It fell to the page (`web/artifacts.ts`).
 
 ## [0.15.0] - 2026-12-23
 
