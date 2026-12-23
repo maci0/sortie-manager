@@ -1,12 +1,12 @@
 import { defined } from "../defined.ts";
 import type { Subprocess } from "bun";
 import { errFields, logLine } from "./log.ts";
+import { redactedHead } from "./redact.ts";
 import { ridField } from "./requestctx.ts";
 import { SESSION_ID, requireSessionId } from "./session.ts";
 import { childEnv } from "./childenv.ts";
 import { cancelReader, GROUP_SPAWN, killGroup, releaseReader } from "./spawn.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
-import { headChars } from "./text.ts";
 
 /**
  * Remote probe for the Paseo daemon under `~/.sortie/<id>/profile.pid`: resolves the
@@ -183,9 +183,10 @@ export class PaseoTunnels {
               if (tunnel.ready || this.tunnels.get(id) !== tunnel) continue;
               const end = value.indexOf(10);
             // Streamed like every other decoder here: a chunk cut inside a multi-byte
-            // character (or this 256-byte cut) must hold its bytes, not emit U+FFFD
-            // halves that no prefix match could ever reassemble.
-              line += decoder.decode(value.subarray(0, end === -1 ? 256 : Math.min(end, 256)), { stream: true });
+            // character must hold its bytes, not emit U+FFFD halves that no prefix
+            // match could ever reassemble. `line` stays bounded: past the expected
+            // text, the first chunk that differs ends the read.
+              line += decoder.decode(end === -1 ? value : value.subarray(0, end), { stream: true });
               // A CRLF startup line (pty/ssh translation) carries one CR before
               // the LF: fold that pair out before the prefix/equality check,
               // as `splitFrames` does, or every forward reads as a mismatch.
@@ -193,10 +194,10 @@ export class PaseoTunnels {
               // the LF arrives so CRLF split between chunks does not fail early.
               if (end !== -1 && line.endsWith("\r")) line = line.slice(0, -1);
               const prefix = end === -1 && line.endsWith("\r") ? line.slice(0, -1) : line;
-              if (!expected.startsWith(prefix) || (end !== -1 && (line !== expected || end > 256))) {
-                // Name the mismatch (line capped to the 256 already read): a
-                // silent stop here left a failed start with only the caller's 502.
-                logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, localPort: local, remotePort: port, line: headChars(line, 256) }, undefined, this.ts);
+              if (!expected.startsWith(prefix) || (end !== -1 && line !== expected)) {
+                // Name the mismatch: a silent stop here left a failed start with
+                // only the caller's 502. The line is a CLI error that can quote a URL.
+                logLine("warn", "paseo tunnel startup line mismatch", { ...ridField(), id, localPort: local, remotePort: port, line: redactedHead(line, 256) }, undefined, this.ts);
                 this.stop(id);
               } else if (end !== -1) {
                 tunnel.ready = true;

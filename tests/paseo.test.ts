@@ -418,3 +418,26 @@ await Bun.sleep(60_000);
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a failed Paseo startup line is redacted before it is cut for the log", async () => {
+  // `sortie port` prints its error where the startup line belongs. A cut at 256 first loses the `@` that marks a password.
+  const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-line-"));
+  const sortie = join(dir, "sortie");
+  writeFileSync(sortie, `#!/bin/sh
+printf 'error: %s https://user:%s@host/ refused\\n' "$(printf '%0200d' 0)" hunter2hunter2hunter2hunter2hunter2hunter2hunter2 >&2
+exec sleep 60
+`, { mode: 0o700 });
+  const { lines, restore } = captureStderr();
+  const tunnels = new PaseoTunnels(sortie);
+  try {
+    expect(await tunnels.start(id, 6767, async () => 7680)).toBe(false);
+    const line = (JSON.parse(defined(lines.find((l) => l.includes("startup line mismatch")))) as { line: string }).line;
+    expect(line).toStartWith("error: 0000");
+    expect(line).toContain("https://user:[redacted]@host/");
+    expect(line.length).toBeLessThanOrEqual(256);
+  } finally {
+    tunnels.stopAll();
+    restore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
