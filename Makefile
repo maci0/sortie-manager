@@ -79,7 +79,7 @@ help:
 	  'make check       bun check, bun test, bun audit, bash/shellcheck lint (see AGENTS.md Gates)' \
 	  'make verify      make check + make validate + make sbom (full pre-commit gate; mirrors CI)' \
 	  'make validate    bun lint --max-warnings=0 (built-in linter)' \
-	  'make fmt         bun fmt (built-in formatter)' \
+	  'make fmt FILE=src/pid.ts   bun fmt on the files you name (the tree as a whole is not kept in its format)' \
 	  'make shellcheck  bash -n plus shellcheck when installed' \
 	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked; regenerates over an existing one)' \
 	  'make clean       remove sbom.cdx.json, dist/sortie-manager and .scratch gate/browser state (node_modules stays)'
@@ -144,7 +144,7 @@ validate: check-bun check-deps
 	bun --no-env-file run validate
 
 fmt: check-bun
-	bun --no-env-file run fmt
+	bun --no-env-file run fmt $(FILE)
 
 demo: check-bun check-deps
 	SORTIE_MANAGER_SORTIE="$(CURDIR)/scripts/demo-sortie" bun start

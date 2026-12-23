@@ -2,7 +2,7 @@ import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -910,6 +910,22 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   expect(pkg.devDependencies.typescript).toBeUndefined();
   expect(pkg.scripts.validate).toContain("bun --no-env-file lint --no-script --max-warnings=0");
   expect(pkg.scripts.fmt).toContain("bun --no-env-file fmt --no-script");
+  // The tree is not kept in this format: without a file named, fmt would rewrite all of it.
+  expect(make).toContain("bun --no-env-file run fmt $(FILE)");
+  const dir = mkdtempSync(join(tmpdir(), "fmt-"));
+  try {
+    for (const name of ["package.json", ".bun-version"]) copyFileSync(join(root, name), join(dir, name));
+    writeFileSync(join(dir, "a.ts"), "export  const a=1\n");
+    const fmt = (...files: string[]) => spawnSync(process.execPath, ["--no-env-file", "run", "--silent", "fmt", ...files], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+    const all = fmt();
+    expect(all.status, all.stderr).toBe(2);
+    expect(all.stderr).toStartWith("fmt: name the files to format");
+    expect(readFileSync(join(dir, "a.ts"), "utf8")).toBe("export  const a=1\n");
+    expect(fmt("a.ts").status).toBe(0);
+    expect(readFileSync(join(dir, "a.ts"), "utf8")).toBe("export const a = 1;\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   // The local `bun run validate`/`sbom` legs print their own gate-step
   // wall time (same subshell shape as the `check` legs above), so growth
   // there shows in a bare `bun run verify` log instead of only inside
