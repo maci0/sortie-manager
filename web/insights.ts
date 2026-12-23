@@ -36,7 +36,7 @@ function caption(text: string): HTMLElement {
 }
 
 /** Group name, bar split by state and count. Click to filter the fleet by group. */
-function breakdownRow(r: Breakdown, filterText: string, max: number, setFilter: (key: string) => void): HTMLElement {
+function breakdownRow(card: string, r: Breakdown, filterText: string, max: number, setFilter: (key: string) => void): HTMLElement {
   const bar = el("span", { className: "stack" });
   for (const lamp of LAMP_ORDER) {
     if (!r.lamps[lamp]) continue;
@@ -51,7 +51,7 @@ function breakdownRow(r: Breakdown, filterText: string, max: number, setFilter: 
   nameSpan.title = r.key;
   const b = el("button", { type: "button", className: "dash-row" }, nameSpan, el("span", { className: "track" }, bar), el("span", { className: "num" }, String(r.total)));
   b.setAttribute("aria-label", `${r.key}, ${r.total} ${r.total === 1 ? "machine" : "machines"}, filter the fleet to ${filterText}`);
-  b.dataset.focusKey = `dash:${filterText}`;
+  b.dataset.focusKey = `dash:${card}:${filterText}`;
   b.addEventListener("click", () => setFilter(filterText));
   return el("li", {}, b);
 }
@@ -82,8 +82,8 @@ function overflowRow(title: string, rest: HTMLElement[], collapsed: string): HTM
 
 function breakdownCard(setFilter: (key: string) => void, title: string, rows: Breakdown[], filterOf: (key: string) => string = (k) => k, empty = "sortie ls returned no machines."): HTMLElement {
   const h = head(rows, DASH_ROWS);
-  const rest = rows.slice(h.shown.length).map((r) => breakdownRow(r, filterOf(r.key), defined(rows[0]).total, setFilter));
-  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${h.restGroups} more with ${h.restMachines} ${h.restMachines === 1 ? "machine" : "machines"}`)] : [])) : el("p", { className: "status-line good" }, empty));
+  const rest = rows.slice(h.shown.length).map((r) => breakdownRow(title, r, filterOf(r.key), defined(rows[0]).total, setFilter));
+  return dashCard(title, rows.length ? el("ul", { className: "dash-list" }, ...h.shown.map((r) => breakdownRow(title, r, filterOf(r.key), defined(rows[0]).total, setFilter)), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${h.restGroups} more with ${h.restMachines} ${h.restMachines === 1 ? "machine" : "machines"}`)] : [])) : el("p", { className: "status-line good" }, empty));
 }
 
 /** Axis values from 0 in even whole-number steps (1, 2, 5, 10, 20, ...), at most four steps, never above `count`. */
@@ -93,6 +93,9 @@ export function countTicks(count: number): number[] {
   for (let i = 0; Math.floor(count / step) > 4; i++) step = defined([2, 5, 10][i % 3]) * 10 ** Math.floor(i / 3);
   return Array.from({ length: Math.floor(count / step) + 1 }, (_, i) => i * step);
 }
+
+/** Where the arrow keys left the chart cursor, while the chart has focus. Kept across the rebuild each poll makes. */
+let cursorAt: number | null = null;
 
 function timeline(items: Session[], now: number, duration: (seconds: number) => string) {
   const card = dashCard("Current sessions by creation time");
@@ -111,14 +114,14 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   // without it two instants an hour apart label identically on the axis that night.
   const label = (age: number) => dateOf(now - age * 1000)?.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short" }) ?? "n/a";
   const detail = caption(`Median age ${duration(median)} · ${count} ${count === 1 ? "start" : "starts"}${count === items.length ? "" : ` · ${items.length - count} undated`}`);
-  const chart = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, role: "img" });
+  const plot = svg("svg", { viewBox: "0 0 600 100", preserveAspectRatio: "none", width: "100%", height: 100, "aria-hidden": "true" });
   const ticks = el("div", { className: "ticks", "aria-hidden": "true" });
   for (const value of countTicks(count)) {
     const y = 92 - 84 * value / count;
     const tick = el("span", {}, String(value));
     tick.style.top = `${y}%`;
     ticks.append(tick);
-    chart.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-opacity": 0.35, "stroke-dasharray": "3 4", "vector-effect": "non-scaling-stroke" }));
+    plot.append(svg("line", { x1: 0, x2: 600, y1: y, y2: y, stroke: "var(--grid)", "stroke-opacity": 0.35, "stroke-dasharray": "3 4", "vector-effect": "non-scaling-stroke" }));
   }
   // Cumulative starts for sessions still listed, never a reconstruction of historical fleet size.
   // The trace stops short of the edge so the end marker fits inside a narrow chart.
@@ -126,7 +129,7 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   let path = "M0 92";
   for (const [j, age] of ages.entries()) path += `H${Math.round(end * (1 - (age - latest) / span))}V${(92 - 84 * (j + 1) / count).toFixed(2)}`;
   path += `H${end}`;
-  chart.append(svg("path", { d: `${path}V92Z`, fill: defined(SERIES[0]), "fill-opacity": 0.12 }),
+  plot.append(svg("path", { d: `${path}V92Z`, fill: defined(SERIES[0]), "fill-opacity": 0.12 }),
     svg("path", { d: path, stroke: defined(SERIES[0]), "stroke-width": 2, "vector-effect": "non-scaling-stroke", fill: "none", "stroke-linejoin": "miter" }),
     // The viewBox stretches with the card; a square cap on a non-scaling stroke stays square.
     svg("path", { d: `M${end} 8h0`, stroke: defined(SERIES[0]), "stroke-width": 9, "stroke-linecap": "square", "vector-effect": "non-scaling-stroke", fill: "none" }));
@@ -134,7 +137,7 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
   axis.className = "time-axis";
   axis.append(caption(label(latest)));
   const cursor = svg("line", { y1: 0, y2: 92, stroke: "var(--text)", "vector-effect": "non-scaling-stroke", visibility: "hidden" });
-  chart.append(cursor);
+  plot.append(cursor);
   const summary = detail.textContent;
   let fraction = 0;
   const showAt = (next: number) => {
@@ -146,27 +149,38 @@ function timeline(items: Session[], now: number, duration: (seconds: number) => 
     cursor.setAttribute("x2", String(fraction * end));
     detail.textContent = `${label(age)} · ${index < 0 ? count : index} of ${count} already created`;
   };
-  chart.onpointermove = (e) => {
-    const rect = chart.getBoundingClientRect();
+  plot.onpointermove = (e) => {
+    const rect = plot.getBoundingClientRect();
     showAt((e.clientX - rect.left) / rect.width * 600 / end);
   };
-  chart.onpointerleave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
+  plot.onpointerleave = () => { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); };
   // Keyboard cursor: the pointer sweep above is the only way to read a point on the
   // cumulative line, so a keyboard/switch user gets only the median summary (WCAG
   // 2.1.1). Arrow keys move the same cursor; the detail line is a live region only
   // while the chart holds focus, so pointer sweeps do not flood a screen reader.
+  const chart = el("div", { className: "plot", role: "img" }, ticks, plot);
   chart.tabIndex = 0;
+  chart.dataset.focusKey = "chart:starts";
   chart.setAttribute("aria-label", `${count} current ${count === 1 ? "session" : "sessions"} created between ${label(latest + span)} and ${label(latest)}. Median age ${duration(median)}. Arrow keys move through the starts.`);
   chart.addEventListener("keydown", (e) => {
     if (e.key === "ArrowRight" || e.key === "ArrowUp") { e.preventDefault(); showAt(fraction + 1 / 40); }
     else if (e.key === "ArrowLeft" || e.key === "ArrowDown") { e.preventDefault(); showAt(fraction - 1 / 40); }
     else if (e.key === "Home") { e.preventDefault(); showAt(0); }
     else if (e.key === "End") { e.preventDefault(); showAt(1); }
-    else if (e.key === "Escape") { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); }
+    else if (e.key === "Escape") { detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); cursorAt = null; return; }
+    else return;
+    cursorAt = fraction;
   });
-  chart.addEventListener("focus", () => detail.setAttribute("role", "status"));
-  chart.addEventListener("blur", () => { detail.removeAttribute("role"); detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); });
-  card.append(detail, el("div", { className: "plot" }, ticks, chart), axis);
+  // Read before the page drops the old chart, whose blur clears it.
+  let resume = cursorAt;
+  chart.addEventListener("focus", () => {
+    detail.setAttribute("role", "status");
+    if (resume !== null) showAt(resume);
+    cursorAt = resume;
+    resume = null;
+  });
+  chart.addEventListener("blur", () => { detail.removeAttribute("role"); detail.textContent = summary; cursor.setAttribute("visibility", "hidden"); cursorAt = null; });
+  card.append(detail, chart, axis);
   return card;
 }
 
@@ -176,6 +190,7 @@ function profiles(items: Session[], filter: (key: string) => void, view: string)
   const ring = svg("svg", { viewBox: "0 0 120 120", width: "44%", height: 144, "aria-hidden": "true" });
   const list = el("div", { className: "legend" });
   list.tabIndex = 0;
+  list.dataset.focusKey = "legend";
   list.setAttribute("role", "region");
   list.setAttribute("aria-label", view ? "Machine state counts" : "Profile counts");
   const groups = breakdown(items, (i) => view ? i.machine : i.profile);
@@ -240,20 +255,20 @@ type Context = Sampling & {
 export function overview(items: Item[], ctx: Context): HTMLElement[] {
   const { view, now, duration, since, setFilter, changeView, select, shortName, hubOf, runs, tokRate, tok, sorters } = ctx;
   /** Start-page machine row with lamp, name, figure and location. Click to open. */
-  function machineRow(i: Item, figure: string): HTMLElement {
+  function machineRow(card: string, i: Item, figure: string): HTMLElement {
     const nameSpan = el("span", { className: "name" }, shortName(i));
     nameSpan.title = shortName(i);
     const whereSpan = el("span", { className: "where" }, hubOf(i));
     whereSpan.title = hubOf(i);
     const b = el("button", { type: "button", className: "dash-row" }, el("span", { className: "visually-hidden" }, `${i.machine}: `), el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), nameSpan, whereSpan, el("span", { className: figure === i.machine ? `num ${lampOf(i.machine)}` : "num" }, figure));
-    b.dataset.focusKey = `machine:${i.id}`;
+    b.dataset.focusKey = `machine:${card}:${i.id}`;
     b.addEventListener("click", (e) => select(i.id, e.detail === 0));
     return el("li", {}, b);
   }
 
   function machineCard(title: string, list: Item[], figure: (i: Item) => string, empty: string): HTMLElement {
-    const rest = list.slice(DASH_ROWS).map((i) => machineRow(i, figure(i)));
-    return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(i, figure(i))), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${rest.length} more`)] : [])) : el("p", { className: "status-line good" }, empty));
+    const rest = list.slice(DASH_ROWS).map((i) => machineRow(title, i, figure(i)));
+    return dashCard(title, list.length ? el("ul", { className: "dash-list" }, ...list.slice(0, DASH_ROWS).map((i) => machineRow(title, i, figure(i))), ...rest, ...(rest.length ? [overflowRow(title, rest, `and ${rest.length} more`)] : [])) : el("p", { className: "status-line good" }, empty));
   }
 
   // Codepoint id tie-break: equal sorter keys must order identically on every replay, never by input order.

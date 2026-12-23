@@ -80,6 +80,7 @@ function network(): HTMLElement {
   label(386, 82, "Public DERP fallback", gold);
   label(658, 40, "Encrypted worker traffic", signal);
   const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": "k0s network diagram" }, diagram);
+  scroll.dataset.focusKey = "k0s-diagram";
   scroll.style.overflowX = "auto";
   card.append(scroll);
   return card;
@@ -299,12 +300,14 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const summary = el("div", { className: "kpis run-card" });
   const status = el("span", { className: "hint", role: "status" });
   const refresh = el("button", { type: "button", className: "mini" }, "Refresh readings");
+  refresh.dataset.focusKey = "readings-refresh";
   const body = el("tbody");
   const columns = ["Machine", focus.field, ...focus.metrics.map(k => metrics[k])];
   const heading = el("tr", {}, ...columns.map(name => el("th", { scope: "col" }, name)));
   const header = el("thead", {}, heading);
   const table = el("table", { className: "grid", "aria-label": focus.title }, header, body);
   const scroll = el("div", { tabIndex: 0, role: "region", "aria-label": `${focus.title} readings` }, table);
+  scroll.dataset.focusKey = "readings";
   scroll.style.overflow = "auto";
   scroll.style.maxHeight = "26rem";
   const panel = dashCard(focus.title, summary, scroll);
@@ -316,6 +319,7 @@ function board(profile: string, items: Item[], runs: Record<string, Run | { erro
   const peerRows = new Map<string, () => void>();
   const paths = el("div", { className: "hint" });
   const filters = el("select", { "aria-label": cluster ? "Workers by peer path" : "Render workers" });
+  filters.dataset.focusKey = "worker-filter";
   const none = el("p", { className: "hint", hidden: true }, "No matching workers. Choose All workers to see the full table.");
   function filterWorkers() {
     let visible = 0;

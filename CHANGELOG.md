@@ -9,6 +9,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] On a profile page with all six machine states present, the smallest group keeps its own state color instead of the red used for failed machines. A fleet of one reads "1 start" and "1 machine".
 - [Fixed] A machine whose telemetry stream the server closes without a reading (for example at the 256-stream cap) is now named as a failed sample, with the reason, in Resources and on profile pages. It used to show `n/a` like a machine that reports no telemetry.
 - [Fixed] The grouped topology panel is no longer rebuilt every two seconds while a machine is open, only when something it shows changes. A click held across a rebuild was lost, and a focused tile was focused, and read out, again each time.
+- [Fixed] Keyboard focus stays on the start-page session chart, the legend, a profile page's readings table, worker filter, Refresh button and the k0s diagram when the fleet refreshes. The chart keeps its cursor position. A machine or group listed in two cards keeps focus in the card it was in.
 
 ## [0.15.0] - 2026-12-23
 

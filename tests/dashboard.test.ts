@@ -7,6 +7,7 @@ import { meanStep } from "../web/mean.ts";
 import { breakdown, head, compareCreated } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
 import { lanes } from "../web/lanes.ts";
+import { REAL_BROWSER_TIMERS } from "../web/timers.ts";
 import { COLORS, LAMP_COLOR, lampOf, type Graph } from "../web/viz/model.ts";
 import type { Item } from "../web/types.ts";
 
@@ -134,16 +135,25 @@ test("creation timeline ticks are even whole numbers up to the fleet size", () =
   expect(readFileSync("web/insights.ts", "utf8")).toContain("for (const value of countTicks(count)) {");
 });
 
-type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; textContent?: string };
+type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; dataset: Record<string, string>; on: Record<string, (e: unknown) => void>; tabIndex?: number; textContent?: string };
 /** Runs `body` with a document whose elements only record what the dashboard puts on them. */
 function withRecordingDom<T>(body: () => T): T {
-  const make = (tag: string) => ({
-    tag, attrs: {} as Record<string, string>, children: [] as unknown[], style: { setProperty() {} }, dataset: {}, classList: { add() {}, toggle() {} },
-    setAttribute(k: string, v: string) { this.attrs[k] = v; }, getAttribute(k: string) { return this.attrs[k] ?? null; }, addEventListener() {},
-    append(...kids: unknown[]) { this.children.push(...kids); }, prepend(...kids: unknown[]) { this.children.unshift(...kids); }, replaceChildren(...kids: unknown[]) { this.children = kids; }, remove() {},
-    get childNodes() { return this.children; }, querySelector: () => null,
-  });
-  const fakes = { document: { createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {} };
+  type Made = ReturnType<typeof make>;
+  function make(tag: string) {
+    const node = {
+      tag, attrs: {} as Record<string, string>, children: [] as unknown[], up: undefined as { children: unknown[] } | undefined,
+      style: { setProperty() {} }, dataset: {}, on: {} as Record<string, unknown>, classList: { add() {}, toggle() {} },
+      setAttribute(k: string, v: string) { node.attrs[k] = v; }, getAttribute: (k: string) => node.attrs[k] ?? null, removeAttribute(k: string) { delete node.attrs[k]; },
+      addEventListener(k: string, f: unknown) { node.on[k] = f; }, querySelector: () => null,
+      append(...kids: unknown[]) { node.replaceChildren(...node.children, ...kids); }, prepend(...kids: unknown[]) { node.replaceChildren(...kids, ...node.children); },
+      replaceChildren(...kids: unknown[]) { node.children = kids; for (const k of kids) if (typeof k === "object") (k as Made).up = node; },
+      after(kid: unknown) { place(1, kid); }, before(kid: unknown) { place(0, kid); }, remove() {},
+      get childNodes() { return node.children; }, get cells() { return node.children; },
+    };
+    const place = (offset: number, kid: unknown) => { node.up?.children.splice(node.up.children.indexOf(node) + offset, 0, kid); (kid as Made).up = node.up; };
+    return node;
+  }
+  const fakes = { document: { createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {}, Option: function Option() { return make("option"); } };
   const had = Object.entries(fakes).map(([name, value]) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
@@ -164,7 +174,7 @@ const words = (n: FakeNode): string => [n.textContent ?? "", ...n.children.map((
 function dashboard(view: string, machines: Pick<Item, "machine" | "profile">[]): FakeNode[] {
   const items = machines.map((m, i): Item => ({ id: `s${i}`, backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null, ...m }));
   return withRecordingDom(() => overview(items, {
-    view, now: Date.parse("2026-12-12T01:00:00Z"), interval: 2, nowMs: () => 0, monoMs: () => 0, runs: {}, api: () => Promise.reject(new Error("no server")),
+    view, now: Date.parse("2026-12-12T01:00:00Z"), interval: 2, nowMs: () => 0, monoMs: () => 0, timers: { ...REAL_BROWSER_TIMERS, setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout> }, runs: {}, api: () => Promise.reject(new Error("no server")),
     duration: (s) => `${s}s`, since: (at) => at, setFilter() {}, changeView() {}, select() {}, shortName: (i) => i.id, hubOf: (i) => i.backend, tokRate: () => null, tok: String,
     sorters: { state: () => 0, rate: () => 0, oldest: () => 0 },
   }) as unknown as FakeNode[]).flatMap(walk);
@@ -216,4 +226,43 @@ test("the lanes panel is rebuilt only when what it shows changes, not on every t
     expect(draw(graph())).toBe(5);
     expect(draw(graph(), items.map((i) => ({ ...i, repo: "acme/site" })))).toBe(6);
   });
+});
+
+test("every keyboard stop the dashboard rebuilds is an HTML element with a focus key", () => {
+  // The page restores focus after a poll only to an HTML element, by its key: without both, focus fell to the body every 15 s.
+  for (const view of ["", "k0s", "blender", "gauntlet"]) {
+    // A failed machine is listed under both "Needs attention" and "Oldest sessions".
+    const nodes = dashboard(view, ["running", "failed"].map((machine) => ({ machine, profile: view || "shell" })));
+    const stops = nodes.filter((n) => n.tabIndex === 0 || ["button", "select", "summary"].includes(n.tag));
+    expect(stops.length).toBeGreaterThan(5);
+    expect(stops.filter((n) => !n.dataset["focusKey"] || n.tag === "svg").map((n) => `${n.tag} ${n.attrs["aria-label"] ?? words(n)}`), view).toEqual([]);
+    const keys = stops.map((n) => n.dataset["focusKey"]);
+    expect(new Set(keys).size, view).toBe(keys.length);
+  }
+});
+
+test("the session chart's keyboard cursor survives the rebuild a poll makes, and leaving it clears it", () => {
+  const draw = () => {
+    const nodes = dashboard("", [{ machine: "running", profile: "shell" }]);
+    const chart = defined(nodes.find((n) => n.dataset["focusKey"] === "chart:starts"));
+    const line = defined(walk(chart).find((n) => n.tag === "line" && "visibility" in n.attrs));
+    return { fire: (type: string, key = "") => defined(chart.on[type])({ key, preventDefault() {} }), at: () => line.attrs["visibility"] === "visible" ? line.attrs["x1"] : null };
+  };
+  const first = draw();
+  first.fire("focus");
+  expect(first.at()).toBeNull();
+  first.fire("keydown", "End");
+  first.fire("keydown", "ArrowLeft");
+  expect(first.at()).toBe(String(584 * 39 / 40));
+  // A browser that blurs a removed element does so after the new chart exists.
+  const second = draw();
+  first.fire("blur");
+  second.fire("focus");
+  expect(second.at()).toBe(first.at() ?? String(584 * 39 / 40));
+  second.fire("keydown", "ArrowRight");
+  expect(second.at()).toBe("584");
+  second.fire("blur");
+  const third = draw();
+  third.fire("focus");
+  expect(third.at()).toBeNull();
 });
