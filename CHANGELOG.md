@@ -222,6 +222,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In a window up to 768 pixels high with a terminal open and the map resized, the machine's heading scrolls with its panel. It stayed in place and left 38 pixels for everything below it, and none at 680.
 - [Fixed] In Firefox, a terminal shows the output and exit code of a program that ends at once, and why the server refused one. Firefox drops whatever arrives together with the close of a socket it is still opening, so a launch the server refused read "Launch outcome unknown". The server now closes a terminal's socket once the page has sent something, or two seconds after the exit code.
 - [Fixed] An emoji in a terminal takes two cells, as the program on the machine counts it. It took one, so the rest of its line stood one cell too far left per emoji: borders of split panes and tables did not line up, and the shell's cursor was not where the next key went.
+- [Fixed] A terminal takes text that arrives without a key press: from the system's emoji picker, dictation or a text tool. It ignored all of it.
 
 ## [0.15.0] - 2026-12-23
 

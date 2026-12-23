@@ -273,7 +273,16 @@ export class Dock {
     // its bare "Terminal input" name does not say which machine it drives, so
     // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled
     // tabpanel; this only disambiguates the one stop inside it.
-    pane.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea")?.setAttribute("aria-label", `Terminal input for ${title}`);
+    const field = pane.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea");
+    field?.setAttribute("aria-label", `Terminal input for ${title}`);
+    // With its accessibility tree on, xterm drops text that comes without a key: from an emoji picker, or dictated.
+    let keyDown = false;
+    field?.addEventListener("keydown", () => { keyDown = true; });
+    field?.addEventListener("keyup", () => { keyDown = false; });
+    field?.addEventListener("input", (e) => {
+      const { data, inputType } = e as InputEvent;
+      if (data && inputType === "insertText" && !keyDown) term.input(data);
+    });
     // Shift+Tab leaves the terminal pane (xterm turns a bare Tab into a literal tab);
     // the pane ring shows focus has arrived here, from where one more Shift+Tab reaches the tab strip.
     term.attachCustomKeyEventHandler((e) => {
