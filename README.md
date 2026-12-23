@@ -107,8 +107,9 @@ make test-one FILE=tests/text.test.ts   # one test file; FILE=tests/text, FILE=t
 make test          # all tests (needs make install first)
 make demo          # serve an invented six-machine fleet (scripts/demo-sortie)
 DEMO_FLEET_SIZE=200 make demo   # the same with 200 machines in mixed states
+make build         # compile the single native binary to dist/sortie-manager
 make validate      # lint application code, tests and scripts with bun lint --no-script --max-warnings=0
-make clean         # remove generated sbom.cdx.json and .scratch gate/browser state (node_modules stays)
+make clean         # remove generated sbom.cdx.json, dist/sortie-manager and .scratch gate/browser state (node_modules stays)
 make help          # list every target
 ```
 

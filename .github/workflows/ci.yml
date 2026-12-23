@@ -160,12 +160,10 @@ jobs:
         id: install-deps
         timeout-minutes: 5
         # Frozen-only: a package.json/bun.lock mismatch must fail this leg,
-        # not repair itself. `make install`'s local unfrozen retry would
-        # resolve and install unpinned-in-tree versions, then discard the
-        # regenerated lockfile with the runner — a green check on a tree
-        # nobody reviewed. The exit code lands in an output so the cache
-        # save below can stay off a failed install (see there) instead of
-        # caching tarballs the frozen tree never named.
+        # not repair itself. `make install` has no unfrozen path and refuses
+        # any value of this variable but `1`. The exit code lands in an
+        # output so the cache save below can stay off a failed install (see
+        # there) instead of caching tarballs the frozen tree never named.
         env:
           MAKE_INSTALL_FROZEN_ONLY: "1"
         run: |

@@ -597,6 +597,15 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
   expect(dep).not.toContain("package-ecosystem: pip");
   expect(dep).not.toContain("package-ecosystem: uv");
   expect(dep).toContain("dependabot-core#11946");
+  // A group pattern naming a package this tree does not depend on (removed
+  // tools stayed listed) groups nothing.
+  const pkg = JSON.parse(read("package.json")) as { dependencies: Record<string, string>; devDependencies: Record<string, string> };
+  const direct = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+  const patterns = [...dep.matchAll(/patterns: \[(.*)\]/g)].flatMap((m) => [...defined(m[1]).matchAll(/"([^"]+)"/g)].map((p) => defined(p[1])));
+  expect(patterns.length).toBeGreaterThan(0);
+  for (const p of patterns) {
+    expect(direct.some((name) => new Bun.Glob(p === "*" ? "**" : p).match(name)), `dependabot pattern ${p}`).toBe(true);
+  }
   // A github-actions bump must never execute a fork/other-repo action
   // during the update job: the deny is Dependabot's default, pinned
   // in-tree like every other CI default here so widening it is reviewed.
@@ -1187,7 +1196,16 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // make clean removes generated gate artifacts (SBOM, browser dirs, gate
   // `.scratch` state), never node_modules.
   expect(make).toContain('test -f "tests/$$f.test.ts"');
-  expect(make).toContain("rm -f sbom.cdx.json");
+  expect(make).toContain("rm -f sbom.cdx.json dist/sortie-manager\n");
+  // Everything that describes clean names the compiled binary it deletes.
+  for (const [name, line] of [
+    ["make help", /'make clean .*'/.exec(make)?.[0]],
+    ["clean's own message", /@echo "clean: removed .*"/.exec(make)?.[0]],
+    ["README.md", /^make clean .*$/m.exec(read("README.md"))?.[0]],
+    ["CONTRIBUTING.md", /`make clean` removes .*$/m.exec(read("CONTRIBUTING.md"))?.[0]]
+  ] as const) {
+    expect(line, name).toContain("dist/sortie-manager");
+  }
   // Clean removes the whole gate `.scratch/` glob set (suites add shards
   // under names the old name-list never covered: collector-*, scrape-*,
   // test-*, native-telemetry-*, the harness bytecode cache), so a stale
@@ -1451,7 +1469,6 @@ test("CI pins its runner, bounds its job, and never persists the checkout token"
   expect(make).toContain('case "$$MAKE_INSTALL_FROZEN_ONLY" in ""|1)');
   expect(make).toContain("refusing to guess unfrozen");
   expect(make).not.toContain('test "$$MAKE_INSTALL_FROZEN_ONLY" != "1" || { bun --no-env-file install');
-  expect(make).toContain("MAKE_INSTALL_FROZEN_ONLY=1 to refuse it");
   expect(ci).toContain("steps.bun-cache-restore.outputs.cache-primary-key");
   expect(ci).not.toContain("uses: actions/cache@");
   // The cache outcome is named in the gate-step vocabulary, key included:

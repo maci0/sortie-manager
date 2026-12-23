@@ -68,7 +68,7 @@ check-tools:
 help:
 	@printf '%s\n' \
 	  'Usage: make [target]   (no target runs this help; exit 0)' \
-	  'make install     bun install --frozen-lockfile only (CI sets MAKE_INSTALL_FROZEN_ONLY=1 to refuse it; bun pinned in .bun-version; a lock mismatch fails naming the regen)' \
+	  'make install     bun install --frozen-lockfile only (bun pinned in .bun-version; a lock mismatch fails naming the regen)' \
 	  'make build       compile single native AOT binary to dist/sortie-manager (Bun 1.5 AOT + trim)' \
 	  'make run         bun start (needs sortie on PATH; see README Run it)' \
 	  'make demo        bun start against scripts/demo-sortie (no sortie needed)' \
@@ -82,7 +82,7 @@ help:
 	  'make fmt         bun fmt (built-in formatter)' \
 	  'make shellcheck  bash -n plus shellcheck when installed' \
 	  'make sbom        CycloneDX SBOM from bun.lock (sbom.cdx.json, untracked; regenerates over an existing one)' \
-	  'make clean       remove generated artifacts (sbom.cdx.json; node_modules stays)'
+	  'make clean       remove sbom.cdx.json, dist/sortie-manager and .scratch gate/browser state (node_modules stays)'
 
 install: check-bun
 # Frozen-only once: CI sets MAKE_INSTALL_FROZEN_ONLY=1 (see the Install
@@ -169,9 +169,9 @@ shellcheck:
 sbom: check-bun check-deps
 	@_t0=$$(date +%s); rm -f sbom.cdx.json && LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=$${SOURCE_DATE_EPOCH:-0} bun --no-env-file scripts/sbom.ts || _rc=$$?; echo "gate-step: sbom $$(( $$(date +%s) - _t0 ))s" >&2; exit $${_rc:-0}
 
-# Generated artifacts a gate run leaves behind: the untracked SBOM, the
-# browser walkthrough per-run screenshot dirs, the harness-parse bytecode
-# cache, and every gate suite's checkout-pinned `.scratch/` shard. The
+# The compiled binary, plus what a gate run leaves behind: the untracked
+# SBOM, the browser walkthrough per-run screenshot dirs, the harness-parse
+# bytecode cache, and every gate suite's checkout-pinned `.scratch/` shard. The
 # shard list is one glob set, not a name list: suites add dirs under
 # `.scratch/` (collector-*, scrape-*, journal-*, *-home, test-*, ts-probe*,
 # desktop-*, fetch-*, ps-*, counting-*) and a name list silently stopped
@@ -182,4 +182,4 @@ sbom: check-bun check-deps
 clean:
 	rm -f sbom.cdx.json dist/sortie-manager
 	@rm -rf .scratch/browser-e2e-* .scratch/uv-cache .scratch/ms-playwright .scratch/pycache .scratch/collector-* .scratch/copies-* .scratch/desktop-* .scratch/fetch-* .scratch/journal-home* .scratch/native-telemetry-* .scratch/ps-* .scratch/scrape-* .scratch/test-* .scratch/ts-probe* .scratch/counting-* .scratch/*-home .scratch/server-clock .scratch/sortie-fake .scratch/repro-profiles
-	@echo "clean: removed sbom.cdx.json, browser-e2e dirs, uv/playwright caches, harness bytecode and gate .scratch state (node_modules stays; rm -rf node_modules for a full reset)"
+	@echo "clean: removed sbom.cdx.json, dist/sortie-manager, browser-e2e dirs, uv/playwright caches, harness bytecode and gate .scratch state (node_modules stays; rm -rf node_modules for a full reset)"
