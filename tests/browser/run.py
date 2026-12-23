@@ -809,6 +809,7 @@ def races(page: Page, base: str) -> None:
     page.keyboard.press("Escape")
     page.reload()
     page.locator("#open-launch").click()
+    expect(checkout).to_have_value("/tmp/worker")  # the form is open: a hidden box is never ticked
     expect(keep).not_to_be_checked()
     page.keyboard.press("Escape")
 
