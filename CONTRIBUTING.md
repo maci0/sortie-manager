@@ -54,7 +54,8 @@ release line is supported (`SECURITY.md`); there is no backport promise.
    Never move or reuse a published tag.
 4. Push the commit and the tag. Once CI passes on the tag, publish a GitHub
    release for it: `sortie manager` installs the latest published release,
-   not the newest tag.
+   not the newest tag. A macOS job that failed without running a step got no
+   runner within 15 minutes; re-run it.
 
 Layout, security rules and invariants: [AGENTS.md](AGENTS.md). Runtime
 configuration: [README.md](README.md#configuration). Release history:
