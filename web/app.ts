@@ -2471,10 +2471,11 @@ async function openProvisioning(opener?: HTMLElement | null) {
 async function queueLaunch(spec: Record<string, unknown>, count: number) {
   const payload = JSON.stringify({ spec, count });
   try {
-    await api("provisioning", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
+    const { joined } = await api<{ joined?: true }>("provisioning", { method: "POST", headers: { "idempotency-key": submitKey(launchSubmit, "launch", payload) }, body: payload });
     clearSubmitKey(launchSubmit, "launch");
     storeSet(LAUNCH_DRAFT_KEY, "{}");
-    setStatus("fleet-action-status", `Submitted ${count} ${count === 1 ? "machine" : "machines"} to the provisioning queue`, "good");
+    if (joined) setStatus("fleet-action-status", "Nothing added: the same launch is still in progress. Submit it again when it has finished.");
+    else setStatus("fleet-action-status", `Submitted ${count} ${count === 1 ? "machine" : "machines"} to the provisioning queue`, "good");
     void guard(openProvisioning(), "fleet-action-status");
   } catch (e) {
     releaseSubmitKey(launchSubmit, "launch", e);

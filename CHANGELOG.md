@@ -221,6 +221,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Keyboard focus in the machine panel stays visible when the heading is tall. A sidebar pulled wide or a name of 63 characters gives the heading three rows of actions or more, and up to 9 controls were completely covered by it.
 - [Fixed] In a window up to 768 pixels high with a terminal open and the map resized, the machine's heading scrolls with its panel. It stayed in place and left 38 pixels for everything below it, and none at 680.
 - [Fixed] A launch submitted again after its waiting copies were cancelled, by hand or by the ten-minute wait limit, starts machines again. While copies of the first submission were still being provisioned, the page said the new one was submitted, but it was joined to the first and nothing started.
+- [Fixed] The page no longer says "Submitted 1 machine" when nothing was added. A launch with **Attach when it starts** off, submitted again while the first still provisions, joins that one. The page now says so, and `POST /api/provisioning` answers `joined`.
 
 ## [0.15.0] - 2026-12-23
 

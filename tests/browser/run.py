@@ -870,6 +870,16 @@ def races(page: Page, base: str) -> None:
     expect(title).to_contain_text("delta")
     expect(page.get_by_role("tab", name=re.compile("^attach delta"))).to_be_visible()
 
+    # The same launch is still in the queue and takes this one: the page does not say that a machine was added.
+    page.route("**/api/provisioning", lambda route: route.fulfill(status=202, json=dict(id="job", joined=True))
+               if route.request.method == "POST" else route.fulfill(json=dict(jobs=[])))
+    page.locator("#open-launch").click()
+    page.locator("#launch-attach").uncheck()
+    page.locator("#launch-go").click()
+    expect(page.locator("#fleet-action-status")).to_contain_text("Nothing added: the same launch is still in progress.")
+    expect(page.get_by_role("dialog", name="Provisioning queue")).to_be_visible()
+    page.keyboard.press("Escape")
+
     # A probe keeps the place in a scrolled card, and leaves focus that moved on where it went.
     probes: list[Route] = []
     page.route("**/probe?*", lambda route: probes.append(route))

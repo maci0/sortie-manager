@@ -72,7 +72,7 @@ export class Provisioning {
     this.timers = timers ?? REAL_TIMERS;
   }
 
-  submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true } | { kind: "full" | "mismatch" | "budget" } {
+  submit(hash: string, key: string | undefined, count: number, run: NonNullable<Job["run"]>, admitted = true): { kind: "ok"; id: string; done: Promise<SortieResult[]>; replay?: true; joined?: true } | { kind: "full" | "mismatch" | "budget" } {
     let hashMatch: [string, Job] | undefined;
     for (const [id, j] of this.jobs) {
       if (j.settled !== undefined && pastMs(this.now(), j.settled, RETAIN_MS)) {
@@ -93,7 +93,7 @@ export class Provisioning {
       const [id, j] = hashMatch;
       if (key && !j.key) j.key = key;
       if (key) { j.keys ??= new Set(); j.keys.add(key); }
-      return { kind: "ok", id, done: j.done, replay: true };
+      return { kind: "ok", id, done: j.done, replay: true, joined: true };
     }
     if (!admitted) return { kind: "budget" };
     if (!Number.isInteger(count) || count < 1 || count > 20 || this.controller.signal.aborted || this.jobs.size >= MAX_JOBS) return { kind: "full" };

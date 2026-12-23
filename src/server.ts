@@ -1647,7 +1647,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         logLine("warn", "provisioning refused", { rid, reason: "queue full" }, undefined, ts);
         return bad("Provisioning queue is full. Try again after queued work finishes or job history expires.", 429);
       }
-      if (route === "provisioning") return json({ id: job.id }, 202);
+      if (route === "provisioning") return json({ id: job.id, ...(job.joined ? { joined: true } : {}) }, 202);
       return json({ results: await job.done });
     }
     if (p[0] === "profiles") {

@@ -105,7 +105,7 @@ test("an unkeyed or keyed duplicate joins an overlapping launch regardless of wh
   };
   const keyedFirst = queue.submit("spec", "page-key", 1, run);
   if (keyedFirst.kind !== "ok") throw new Error(keyedFirst.kind);
-  expect(queue.submit("spec", undefined, 1, run)).toEqual({ ...keyedFirst, replay: true });
+  expect(queue.submit("spec", undefined, 1, run)).toEqual({ ...keyedFirst, replay: true, joined: true });
   const different = queue.submit("different", undefined, 1, run);
   if (different.kind !== "ok") throw new Error(different.kind);
   expect(different.id).not.toBe(keyedFirst.id);
@@ -124,7 +124,7 @@ test("an unkeyed or keyed duplicate joins an overlapping launch regardless of wh
   };
   const unkeyedFirst = reverse.submit("spec", undefined, 1, run2);
   if (unkeyedFirst.kind !== "ok") throw new Error(unkeyedFirst.kind);
-  expect(reverse.submit("spec", "page-key", 1, run2)).toEqual({ ...unkeyedFirst, replay: true });
+  expect(reverse.submit("spec", "page-key", 1, run2)).toEqual({ ...unkeyedFirst, replay: true, joined: true });
   gate2.resolve();
   await unkeyedFirst.done;
   expect(runs2).toBe(1);
@@ -156,7 +156,7 @@ test("a launch submitted again after its waiting copies were cancelled starts it
   if (again.kind !== "ok") throw new Error(again.kind);
   expect(again.id).not.toBe(first.id);
   // With nothing cancelled, the new submission is the one a duplicate joins.
-  expect(queue.submit("spec", undefined, 2, run)).toEqual({ ...again, replay: true });
+  expect(queue.submit("spec", undefined, 2, run)).toEqual({ ...again, replay: true, joined: true });
   gate.resolve();
   expect((await first.done).map((copy) => copy.ok)).toEqual([true, false]);
   expect((await again.done).map((copy) => copy.ok)).toEqual([true, true]);
@@ -283,6 +283,8 @@ test("provisioning HTTP routes authenticate, replay submissions and cancel a bat
     expect(response.status).toBe(202);
     const { id } = await response.json() as { id: string };
     expect(await (await post()).json()).toEqual({ id });
+    const second = await fetch(url, { method: "POST", headers: { ...headers, "idempotency-key": "second-submit" }, body: JSON.stringify({ spec: { dir, profile: "shell" }, count: 5 }) });
+    expect(await second.json()).toEqual({ id, joined: true }); // not a retry: nothing was added for it
     expect((await fetch(`${url}/${id}`, { method: "DELETE", headers: { ...headers, origin: "http://example.invalid" } })).status).toBe(403);
     expect((await fetch(`${url}/${id}`, { method: "DELETE", headers })).status).toBe(200);
     const { jobs } = await (await fetch(url, { headers })).json() as { jobs: { copies: { state: string }[] }[] };
