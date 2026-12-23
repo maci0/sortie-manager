@@ -4,7 +4,7 @@
  * untrusted-input surface with no fuzz target: the sockets are driven by a
  * browser (pauses, drains, closes) and a remote VNC/PTY byte stream, so a
  * wedged or throwing send, a late drain, or a double stall must never strand
- * a waiter, stack timers, fire a teardown twice, or leak a paused socket.
+ * a waiter, stack timers, fire a teardown twice, or pause the page's input.
  * Fixed cases live in `tests/desktop-backpressure.test.ts`; here the send
  * outcome sequence, drain/close/advance order and stall arming are generated
  * and checked against an independent model on the one `fakeTimers()` queue.
@@ -32,13 +32,10 @@ function outcome(rand: () => number): Outcome {
 /**
  * A fake desktop socket: `sendBinary` follows the scripted outcome sequence
  * (the last one repeats) and every effect lands in `events` so the model pins
- * order. `resume` can throw ("already closing": `finish` wraps it, so a
- * throwing resume is in-contract and must still settle the waiter); `pause`
- * never throws here, matching the live-socket contract (its caller catches a
- * rejection either way). `resumeDesktop` is the parked-waiter queue the
- * server's drain and close handlers release.
+ * order. `resumeDesktop` is the parked-waiter queue the server's drain and
+ * close handlers release.
  */
-function fakeSocket(outcomes: readonly Outcome[], throwOnResume: boolean, events: string[]) {
+function fakeSocket(outcomes: readonly Outcome[], events: string[]) {
   let sends = 0;
   const ws = {
     readyState: WebSocket.OPEN as number,
@@ -54,7 +51,6 @@ function fakeSocket(outcomes: readonly Outcome[], throwOnResume: boolean, events
     },
     resume() {
       events.push("resume");
-      if (throwOnResume) throw new Error("already closing");
     },
   };
   return ws;
@@ -79,9 +75,8 @@ test("fuzz: wsDesktopSend settles exactly once per frame and never strands a wai
       const open = rand() < 0.85;
       const sends: number = 1 + Math.floor(rand() * 4);
       const outcomes = Array.from({ length: sends }, () => outcome(rand)) as Outcome[];
-      const throwOnResume = rand() < 0.25;
       const events: string[] = [];
-      const ws = fakeSocket(outcomes, throwOnResume, events);
+      const ws = fakeSocket(outcomes, events);
       if (!open) ws.readyState = WebSocket.CLOSED;
       let stalls = 0;
       const onStall = () => {
@@ -106,10 +101,10 @@ test("fuzz: wsDesktopSend settles exactly once per frame and never strands a wai
       const m = model(outcomes, sends);
       // Throws resolve at once through the stall path (one stall each);
       // queued frames resolve at once; full frames park exactly one waiter
-      // each and pause the socket once per parked frame.
+      // each and leave the socket reading input.
       const parked = [...(ws.data.resumeDesktop ?? [])];
       expect(parked.length, `${where} one waiter per full send`).toBe(m.parked);
-      expect(events.filter((e) => e.startsWith("send:"))).toHaveLength(sends);
+      expect(events, `${where} only sends`).toEqual(Array.from({ length: sends }, () => "send:1"));
       if (m.parked === 0) {
         await settleAll(pending, where);
         expect(settled, `${where} immediate settles`).toBe(sends);
@@ -128,7 +123,7 @@ test("fuzz: wsDesktopSend settles exactly once per frame and never strands a wai
       if (action === "drain") {
         for (const finish of parked) finish();
         await settleAll(pending, where);
-        expect(events.filter((e) => e === "resume"), `${where} one resume per released waiter`).toHaveLength(parked.length);
+        expect(events, `${where} drain leaves the socket alone`).toHaveLength(sends);
         expect(settled, `${where} drain settles all`).toBe(sends);
         expect(stalls, `${where} drain adds no stall`).toBe(m.thrown);
         expect(ws.data.resumeDesktop, `${where} drain unparks`).toBeUndefined();

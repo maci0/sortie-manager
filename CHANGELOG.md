@@ -97,6 +97,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Two more line shapes on a machine's metrics page no longer freeze the server while they are parsed: a label followed by a long run of spaces with no closing brace or no value, and help text with a carriage return after a long run of spaces. A help line holding a carriage return is kept, with a space in its place, instead of dropped.
 - [Fixed] Ctrl-C and other keys reach a terminal at once while it prints faster than the page can draw. The server stopped reading the terminal's input until the page had caught up, which held Ctrl-C back for up to two seconds in Chromium.
 - [Fixed] Opening a machine's details while its telemetry is reconnecting shows live readings again. The restarted stream paused after its first readings, as it does for the fleet overview, and the details froze.
+- [Fixed] Keys, clicks and pointer moves reach a remote desktop at once while the page is still receiving a large screen update. On a slow connection they waited until the update had arrived.
 
 ## [0.15.0] - 2026-12-23
 
