@@ -6,7 +6,7 @@ import { SERIES } from "../web/series.ts";
 import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
 import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
 import { PotatoScope, PotatoTopology } from "../web/viz/potato.ts";
-import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp, type TopologyView } from "../web/viz/model.ts";
+import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp, type Point, type TopologyView } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
   // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
@@ -1068,6 +1068,28 @@ test("both maps end a hub's caption inside its own stack", async () => {
     expect(hubs).toHaveLength(45);
     expect(hubs).toEqual(captions);
     for (const [, room] of captions) expect(room).toBeLessThan(170);
+  });
+});
+
+test("the GPU trace runs straight and at full width between samples, spikes included", async () => {
+  await withMaps(null, async (_, __, ___, scene, host) => {
+    const gpu = await createGpuScope(host, () => { throw new Error("lost"); });
+    const values = [20, 20, 90, 20, 45, 20, 20, 60, 20];
+    const row = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 202, height: 86 }), children: [] } as unknown as HTMLElement;
+    gpu.render([{ key: "cpu", max: 100, series: [{ label: "busy", color: COLORS.trace, values }] }], [row]);
+    const at = defined(scene().children.find((o): o is Mesh => (o as Mesh).isMesh)).geometry.getAttribute("position");
+    const edge = (i: number) => ({ x: at.getX(i), y: at.getY(i) });
+    const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+    for (let i = 0; i + 1 < values.length; i++) {
+      const [up, down, nextUp, nextDown] = [edge(2 * i), edge(2 * i + 1), edge(2 * i + 2), edge(2 * i + 3)];
+      const [from, to] = [mid(up, down), mid(nextUp, nextDown)];
+      const length = Math.hypot(to.x - from.x, to.y - from.y);
+      const off = (p: Point): number => ((p.x - from.x) * (to.y - from.y) - (p.y - from.y) * (to.x - from.x)) / length;
+      // The two triangles share the edge down..nextUp, and the line's centre crosses it halfway.
+      expect(off(mid(down, nextUp))).toBeCloseTo(0, 3);
+      for (const p of [up, down, nextUp, nextDown]) expect(Math.abs(off(p))).toBeCloseTo(2.5, 3);
+    }
+    await gpu.dispose();
   });
 });
 

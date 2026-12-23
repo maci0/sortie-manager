@@ -150,6 +150,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] With Full graphics, the squares of many backends or SSH hosts on the map stay separate, as in Plain. From about 12 hosts on they merged into one tall box.
 - [Fixed] The Connections map shows every machine of a fleet with many backends or SSH hosts. In a 1440x960 window everything from the 19th host on was below the edge, with no way to scroll to it; those hosts now stand beside the first ones.
 - [Fixed] The Connections map and the telemetry charts are readable under a light contrast theme (forced colors). The panel turned white while the canvas kept its light text and lines, so machine names on the Plain map were almost invisible. Both now keep the dark palette.
+- [Fixed] With Full graphics, a telemetry line runs straight from sample to sample at one width. At every sharp corner it bent by up to 2.5 pixels, and beside a load spike it thinned out or broke into dots; Plain graphics were right.
 
 ## [0.15.0] - 2026-12-23
 

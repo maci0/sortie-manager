@@ -31,6 +31,8 @@ import { advancePhase, COLORS, HUB_HALF_PX, HUB_STROKE_PX, LABEL_GAP_PX, LAMP_CO
 
 // The trace's hard edge falls at 46% of the ribbon, so 5 draws a line about 2px wide.
 const TRACE_WIDTH_PX = 5;
+/** Longest corner of a ribbon, in half widths; a sharper spike narrows instead of growing a tip. */
+const MITER_LIMIT = 4;
 /** Gap between a lone-sample plate and the plot edges, so the frame's rounded corner does not cut the plate. */
 const SAMPLE_CLEAR_PX = 2;
 /** Centre of a lone-sample plate, moved only as far as keeps it SAMPLE_CLEAR_PX inside lo..hi; a span too small for it centres it. */
@@ -490,27 +492,32 @@ function ribbon(points: TracePoint[], widthPx: number): BufferGeometry {
   const half = widthPx / 2;
   const last = points.length - 1;
   // Plain index loop, not forEach: no per-point closure call in this per-sample loop.
-  // Neighbour indices clamp exactly as Math.max(i - 1, 0) / Math.min(i + 1, last) did.
   // Tangent state and scratch are invariant-sized locals reused across points: one allocation
   // per ribbon, not one Vector2 per point. Vector2.normalize leaves a zero vector finite
   // (divideScalar(1 / length || 1)), and the length check below still guards every use.
   const prevT = new Vector2(1, 0);
+  const into = new Vector2();
   const t = new Vector2();
   for (let i = 0; i < points.length; i++) {
-    const p = defined(points[i]);
-    const a = i > 0 ? defined(points[i - 1]) : p;
-    const b = i < last ? defined(points[i + 1]) : p;
-    t.set(b.x - a.x, b.y - a.y);
+    const a = defined(points[i]);
+    const b = defined(points[Math.min(i + 1, last)]);
+    into.copy(prevT);
+    t.set(b.x - a.x, b.y - a.y); // zero at the last point, which keeps its segment's direction
     // Finite check must cover the squared length too: a huge finite tangent squares to
     // Infinity (which passes > 0) and normalizes to (0, 0), flipping the ribbon corner
     // to the sample point; a subnormal tangent squares to 0 and must reuse prevT as well.
     const lsq = t.lengthSq();
     if (lsq > 0 && Number.isFinite(lsq) && Number.isFinite(t.x) && Number.isFinite(t.y)) prevT.copy(t.normalize());
     else t.copy(prevT);
-    const nx = -t.y * half;
-    const ny = t.x * half;
-    pos.push(p.x + nx, p.y + ny, 0, p.x - nx, p.y - ny, 0);
-    uvs.push(p.u, 1, p.u, 0);
+    // Miter corner: both segments keep their width up to it. Without the lengthening a spike's segments
+    // pinched at the corner, and the line bent between its samples.
+    t.add(i > 0 ? into : prevT);
+    const c = Math.max(t.dot(prevT), 1e-6); // 1 + cosine of the turn
+    const reach = half * Math.min(1 / c, MITER_LIMIT / Math.sqrt(2 * c));
+    const nx = -t.y * reach;
+    const ny = t.x * reach;
+    pos.push(a.x + nx, a.y + ny, 0, a.x - nx, a.y - ny, 0);
+    uvs.push(a.u, 1, a.u, 0);
     if (i > 0) {
       const k = i * 2;
       idx.push(k - 2, k - 1, k, k - 1, k + 1, k);
