@@ -2140,6 +2140,67 @@ test("a terminal or desktop the server ended counts as ended, and one that died 
   }
 }, 60_000);
 
+test("a terminal closes after its exit code once the page has sent something, but its slot and launch key are free at once", async () => {
+  // Firefox drops every frame it gets together with the close while it is still opening the socket.
+  const dir = join(import.meta.dir, "..", ".scratch", "exit-grace");
+  mkdirSync(dir, { recursive: true });
+  const wrapper = join(dir, "fake-sortie-quick");
+  writeFileSync(wrapper, "#!/bin/sh\nprintf said\ncase $* in *attach*) read -r x ;; esac\nexit 3\n", { mode: 0o755 });
+  const clock = fakeTimers();
+  const registry = new Registry();
+  const srv = startServer({ ...cfg, port: 0, sortie: wrapper, timers: clock, now: clock.now }, parseSchema(schemaDoc.data), token, registry);
+  const open = (path: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${srv.port}${path}`, { headers: { ...authed, origin: `http://127.0.0.1:${srv.port}` } } as unknown as string[]);
+    ws.binaryType = "arraybuffer";
+    const got: string[] = [];
+    ws.onmessage = (e) => got.push(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
+    ws.onclose = (e) => got.push(`closed ${e.code} ${e.reason}`);
+    return { ws, got };
+  };
+  const exit = (code: number) => JSON.stringify({ t: "exit", code });
+  const launch = `/ws/launch?${new URLSearchParams({ spec: JSON.stringify({ dir, profile: "shell" }), idem: "exit-grace" })}`;
+  const { lines, restore } = captureStderr();
+  try {
+    const first = open(launch);
+    await until(() => first.got.includes(exit(3)));
+    const live: string[] = [];
+    registry.renderInto(live);
+    expect(live).toContain("sortie_manager_streams_live 0");
+    const again = open(launch);
+    await until(() => again.got.includes(exit(3)));
+    again.ws.close();
+    await until(() => again.got.length === 3);
+    const refused = open("/ws/term?kind=rm&id=20261211-122115");
+    await until(() => refused.got.includes(exit(2)));
+    clock.advance(1_999);
+    await Bun.sleep(50);
+    expect([first.ws.readyState, refused.ws.readyState]).toEqual([WebSocket.OPEN, WebSocket.OPEN]);
+    first.ws.send(JSON.stringify({ t: "r", c: 80, r: 24 }));
+    await until(() => first.got.length === 3);
+    // Input before the exit counts too: that socket closes with no time passing.
+    const typed = open("/ws/term?kind=attach&id=20261211-122115");
+    await until(() => typed.got.includes("said"));
+    typed.ws.send(JSON.stringify({ t: "i", d: "x\n" }));
+    await until(() => typed.got.includes("closed 1000 process exited"));
+    expect(typed.got).toContain(exit(3));
+    expect(refused.ws.readyState).toBe(WebSocket.OPEN);
+    clock.advance(1);
+    await until(() => refused.got.length === 3);
+    expect(first.got).toEqual(["said", exit(3), "closed 1000 process exited"]);
+    expect(refused.got).toEqual(["unknown terminal kind", exit(2), "closed 1008 unknown terminal kind"]);
+    // Shutdown does not wait for the close.
+    const last = open(launch);
+    await until(() => last.got.includes(exit(3)));
+    srv.stopAll();
+    await until(() => last.got.length === 3);
+  } finally {
+    restore();
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  expect(lines.filter((l) => /"level":"(warn|error)"/.test(l)).map((l) => (JSON.parse(l) as Record<string, unknown>).msg)).toEqual(["terminal exited nonzero", "terminal exited nonzero", "request", "terminal exited nonzero", "terminal exited nonzero"]); // the refused one
+}, 15_000);
+
 test("an update killed by a signal is not killed again ten minutes after its tab closed", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "signal-death");
   mkdirSync(dir, { recursive: true });
@@ -2151,7 +2212,10 @@ test("an update killed by a signal is not killed again ten minutes after its tab
   const signalled: number[] = [];
   try {
     const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/ws/term?kind=components&id=20261211-122115&mode=update`, { headers: { ...authed, origin: `http://127.0.0.1:${srv.port}` } } as unknown as string[]);
-    await new Promise((resolve) => { ws.onclose = resolve; });
+    const closed = new Promise((resolve) => { ws.onclose = resolve; });
+    await new Promise((resolve) => { ws.onmessage = resolve; }); // its exit code
+    clock.advance(2_000);
+    await closed;
     await new Promise((r) => setTimeout(r, 100));
     // By then the system may have given the pid to another process.
     process.kill = (pid) => { signalled.push(pid); return true; };

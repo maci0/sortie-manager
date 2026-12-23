@@ -116,6 +116,8 @@ const STREAMING_MAX = 256;
  * wedged, holding its pty and streaming slot with no socket left to end it.
  */
 const ORPHAN_MS = 10 * 60_000;
+/** The longest a terminal's socket stays open after its exit code for a page that has sent nothing yet (`sendExit`). */
+const EXIT_CLOSE_MS = 2_000;
 
 /**
  * Document policy for one server: same-origin scripts, styles and fonts only; no framing or
@@ -157,7 +159,7 @@ function loginHeaders(port: number): Readonly<Record<string, string>> {
   };
 }
 
-type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; ended?: boolean; refused?: { message: string; status: number } };
+type TermData = { kind: "term"; provisionSlot?: () => void; argv: string[]; cwd?: string; cols: number; rows: number; keepOnClose: boolean; idempotencyKey?: string; launchScopeKey?: string; claimToken?: object; coalesceKey?: string | undefined; coalesceToken?: object | undefined; componentsKey?: string; componentsValue?: Promise<string>; proc?: Subprocess; id?: string; orphan?: unknown; claimRefresh?: (() => void) | null; pipeTerm?: boolean; stopStdout?: () => void; stallTimer?: unknown; inputFailed?: boolean; ended?: boolean; heard?: boolean; end?: () => void; refused?: { message: string; status: number } };
 type DesktopData = { kind: "desktop"; id: string; viewOnly: boolean; carry: Uint8Array; inputFailed?: boolean; ended?: boolean; proc?: Subprocess<"pipe", "pipe", "pipe">; stopStdout?: () => void; resumeDesktop?: Array<() => void> | undefined };
 type WSData = TermData | StatsData | DesktopData;
 /** A WebSocket close reason holds at most 123 bytes of UTF-8 (RFC 6455, section 5.5). */
@@ -380,15 +382,23 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const historySubscriber = {};
   const provisioning = new Provisioning(4, undefined, now, cfg.jobId, ts, cfg.timers);
   const launchBudget = new LocalLaunchBudget(ts);
+  /** Sends a terminal its exit code and closes its socket. Firefox drops every frame it gets together with the close while it
+   *  is still opening the socket, so the page lost both the output and the code of a program that ended at once. The page sends
+   *  its size when the socket opens: the close waits for that. */
+  const sendExit = (ws: ServerWebSocket<WSData>, d: TermData, code: number, close: number, reason: string): void => {
+    ws.send(JSON.stringify({ t: "exit", code }));
+    d.end = () => { if (ws.readyState === WebSocket.OPEN) ws.close(close, reason); };
+    if (d.heard) d.end();
+    else timers.setTimeout(d.end, EXIT_CLOSE_MS);
+  };
   /** Ends a terminal that never ran with the reason. `held`: another run has the claim, so there is no exit
    *  frame, which would make the page drop the submit key that keeps its retry from launching twice. */
-  const refuseTerm = (ws: ServerWebSocket<WSData>, message: string, close: number, held = false): void => {
+  const refuseTerm = (ws: ServerWebSocket<WSData>, d: TermData, message: string, close: number, held = false): void => {
     if (ws.readyState !== WebSocket.OPEN) return;
-    if (!held) {
-      ws.send(encoder.encode(message));
-      ws.send(JSON.stringify({ t: "exit", code: 2 }));
-    }
-    ws.close(close, truncateUtf8(message, CLOSE_REASON_MAX));
+    const reason = truncateUtf8(message, CLOSE_REASON_MAX);
+    if (held) { ws.close(close, reason); return; }
+    ws.send(encoder.encode(message));
+    sendExit(ws, d, 2, close, reason);
   };
   const reserveLaunch = async (count: number) => {
     if (cfg.launchLimits?.maxMachines === undefined) return { release: () => {} };
@@ -2327,7 +2337,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           })();
           return;
         }
-        if (d.refused) return refuseTerm(ws, d.refused.message, 1008, d.refused.status === 409);
+        if (d.refused) return refuseTerm(ws, d, d.refused.message, 1008, d.refused.status === 409);
         if (!streamSlot()) {
           reg.streamRefused("terminal");
           d.provisionSlot?.();
@@ -2336,7 +2346,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
           logLine("warn", "terminal stream refused: streaming cap reached", { ...ridField(), argv0: d.argv[0] ?? null, live: streamingLive }, undefined, ts);
-          return refuseTerm(ws, "too many live streams", 1011);
+          return refuseTerm(ws, d, "too many live streams", 1011);
         }
         // A keyed components retry whose outcome already settled replays it as the
         // exit frame instead of spawning a second install; the claim twins were never
@@ -2352,10 +2362,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           void d.componentsValue.then((value) => {
             streamDone();
             const ok = (JSON.parse(value) as { ok?: unknown }).ok === true;
-            if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ t: "exit", code: ok ? 0 : 1 })); ws.close(1000, "process exited"); }
+            if (ws.readyState === WebSocket.OPEN) sendExit(ws, d, ok ? 0 : 1, 1000, "process exited");
           }, () => {
             streamDone();
-            if (ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify({ t: "exit", code: 1 })); ws.close(1000, "process exited"); }
+            if (ws.readyState === WebSocket.OPEN) sendExit(ws, d, 1, 1000, "process exited");
           });
           return;
         }
@@ -2446,10 +2456,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           if (d.coalesceKey) componentUpdates.release(d.coalesceKey, d.coalesceToken);
           if (d.componentsKey) componentUpdates.release(d.componentsKey, d.coalesceToken);
           logLine("error", "terminal spawn failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), kind: "terminal", outcome: "spawn", ...errFields(e) }, undefined, ts);
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ t: "exit", code: -1 }));
-            ws.close(1011, `cannot run sortie`);
-          }
+          if (ws.readyState === WebSocket.OPEN) sendExit(ws, d, -1, 1011, "cannot run sortie");
           return;
         }
         d.proc = proc;
@@ -2490,15 +2497,13 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             if (d.launchScopeKey) lsBust();
             if (ws.readyState !== WebSocket.OPEN) return;
             try {
-              ws.send(JSON.stringify({ t: "exit", code }));
+              sendExit(ws, d, code, 1000, "process exited");
             } catch (e) {
               // The peer went away between the check and the send: the terminal already
               // ended and its bookkeeping below is done, so this is a lost exit frame,
               // not a failure to report by throwing out of the exited handler.
               logLine("warn", "terminal exit send failed, frame dropped", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
-              return;
             }
-            ws.close(1000, "process exited");
           } catch (e) {
             logLine("error", "terminal exit cleanup failed", { ...ridField(), argv0: d.argv[0] ?? null, ...(d.id ? { id: d.id } : {}), exitCode: code, ...errFields(e) }, undefined, ts);
           } finally {
@@ -2568,6 +2573,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
             onDesktopWriteErr(e);
           }
           return;
+        }
+        if (d.kind === "term") {
+          d.heard = true;
+          d.end?.();
         }
         if (d.kind !== "term" || !d.proc || (!d.proc.terminal && !d.pipeTerm) || d.proc.exitCode !== null || typeof msg !== "string") return;
         const termProc = d.proc;

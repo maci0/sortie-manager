@@ -717,7 +717,7 @@ test("keyed terminal components replays release their streaming-cap slot: 300 lo
       let code: number | null = null;
       let openedNow = false;
       let settled = false;
-      s.onmessage = (e) => { try { const m = JSON.parse(String(e.data)) as { t?: string; code?: number }; if (m.t === "exit") code = m.code ?? null; } catch { /* binary output */ } };
+      s.onmessage = (e) => { try { const m = JSON.parse(String(e.data)) as { t?: string; code?: number }; if (m.t === "exit") { code = m.code ?? null; s.close(); } } catch { /* binary output */ } };
       s.onopen = () => { openedNow = true; };
       s.onerror = () => { if (!settled) { settled = true; resolve({ code, opened: openedNow }); } };
       s.onclose = () => { if (!settled) { settled = true; resolve({ code, opened: openedNow }); } };
