@@ -353,7 +353,7 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
     expect(r.out).toBe("");
     expect((JSON.parse(r.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("usage");
   }
-  // Demo env/session failures keep the one structured stderr object (remote exit 1, usage exit 2).
+  // Demo env/session failures keep the one structured stderr object (not_found exit 1, usage exit 2).
   const badEnv = await run([demo, "-o", "json", "schema"], { DEMO_FLEET_SIZE: "9999" });
   expect(badEnv.code).toBe(2);
   expect(badEnv.out).toBe("");
@@ -361,7 +361,7 @@ test("demo-sortie and fake-sortie: help/version exit 0 on stdout; usage exits 2 
   const badId = await run([demo, "-o", "json", "status", "nosuch"]);
   expect(badId.code).toBe(1);
   expect(badId.out).toBe("");
-  expect((JSON.parse(badId.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("remote");
+  expect((JSON.parse(badId.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("not_found");
 });
 
 test("sbom and browser harness: help/version exit 0 on stdout before reading files; unknown args exit 2 on stderr", async () => {
@@ -530,11 +530,42 @@ test("demo/fake stand-ins: unknown commands suggest the intended spelling; fake 
   for (const args of [["rm", "20261101-090000"], ["rm", "--", "20261101-090000"], ["rm", "--force", "--", "20261101-090000"]]) {
     const r = await run([demo, "-o", "json", ...args]);
     expect(r.code, `demo ${args.join(" ")}`).toBe(0);
-    expect(JSON.parse(r.out) as { run?: string; machine?: string; machine_error?: unknown }).toEqual({ run: "released", machine: "running", machine_error: null });
+    expect(JSON.parse(r.out) as { removed?: string[] }).toEqual({ removed: ["20261101-090000"] });
   }
   const missing = await run([demo, "-o", "json", "rm", "nosuchid"]);
   expect(missing.code).toBe(1);
-  expect((JSON.parse(missing.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("remote");
+  expect((JSON.parse(missing.err.trim().split("\n").pop() ?? "{}") as { error?: { kind?: string } }).error?.kind).toBe("not_found");
+});
+
+test("demo-sortie answers with the fields and values real sortie prints", async () => {
+  // Shapes from sortie's internal/cli (output.go, inspect.go, history.go, doctor.go).
+  // The cockpit shows `run`, the pulled ref names and the error kind as received.
+  const demo = join(root, "scripts", "demo-sortie");
+  const env = { DEMO_NOW: "1796996400", DEMO_FLEET_SIZE: "200" };
+  const answer = async (...args: string[]): Promise<unknown> => {
+    const r = await run([demo, "-o", "json", ...args], env);
+    expect(r.code, args.join(" ")).toBe(0);
+    return JSON.parse(r.out);
+  };
+  const id = "20261101-090000";
+  const about = { id, backend: "grok", profile: "gauntlet" };
+  expect(await answer("status", id)).toEqual({ ...about, name: null, labels: [], repo: "acme/ledger", branch: "main", machine: "running", machine_error: null, run: "running", resumed: false });
+  expect(await answer("pull", id)).toEqual({ id, refs: [{ ref: `sortie-${id}/review-1`, subject: "review: fix retry backoff" }, { ref: `sortie-${id}/review-2`, subject: "review: pin rounding" }] });
+  expect(await answer("history", id)).toEqual({ items: [{ ...about, time: "2026-12-11T11:40:00Z", action: "started", exit_code: null }] });
+  expect(await answer("doctor", "--backend=ssh")).toMatchObject({ backend: "ssh", ok: true });
+  expect(((await answer("ls")) as { items: unknown[] }).items[0]).toMatchObject({ ...about, name: null, labels: [] });
+  // `run` is the workload's state, not a second copy of the machine's.
+  for (const [other, machine, state] of [
+    ["20261101-093006", "running", /^exited 0$/],
+    ["20261101-091503", "stopped", /^unknown \(.+\)$/],
+    ["20261101-092505", "failed", /^unknown \(.+\)$/],
+    ["20261101-093507", "unknown", /^unknown \(.+\)$/]
+  ] as const) {
+    const s = (await answer("status", other)) as { machine: string; machine_error: string | null; run: string };
+    expect(s.machine).toBe(machine);
+    expect(s.run, machine).toMatch(state);
+    expect(s.machine_error === null, `${machine} names its cause only when unknown`).toBe(machine !== "unknown");
+  }
 });
 
 test("demo-sortie and fake-sortie: no-argument commands reject trailing garbage; -o names its format; doctor takes only its flags", async () => {

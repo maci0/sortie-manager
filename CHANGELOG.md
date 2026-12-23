@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Fixed] `make sbom` writes an inventory that validates against the CycloneDX 1.6 schema: components carry `bom-ref` instead of `bomRef`, and development-only packages carry the `excluded` scope and the `cdx:npm:package:development` property instead of a `development` scope the schema does not define.
+- [Fixed] The demo fleet answers `status`, `pull`, `rm`, `history`, `doctor` and `ls` with the fields and error kinds sortie prints, so **Run** shows the workload state instead of repeating the machine state.
 
 ## [0.15.0] - 2026-12-23
 
