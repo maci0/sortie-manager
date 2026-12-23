@@ -101,7 +101,8 @@ const TAILSCALE_STATUS = [
 function scriptRunLog(id: string): string {
   const d = `~/.sortie/${id}`;
   return [
-    `echo @@exit; cat ${d}/exit-code 2>/dev/null;`,
+    // Without an exit status or tmux session (sortie's `gone`: a reboot, say) nothing runs. Quoted: zsh expands a leading `=`.
+    `echo @@exit; cat ${d}/exit-code 2>/dev/null || ! command -v tmux >/dev/null 2>&1 || tmux has-session -t '=sortie-${id}' 2>/dev/null || echo @@gone;`,
     `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
     // ends a line the job is still writing. A progress bar rewrites its line after a carriage return,
@@ -350,7 +351,7 @@ export function parseProbe(profile: string, output: string): Card[] {
   const cards: Card[] = [];
   const exit = get("exit")[0];
   if (s.has("exit")) {
-    cards.push({ kind: "kv", title: "Profile", rows: [["Exit status", exit ?? "still running"]] });
+    cards.push({ kind: "kv", title: "Profile", rows: [["Exit status", exit ?? (s.has("gone") ? "n/a (no tmux session)" : "still running")]] });
   }
   switch (profile) {
     case "gauntlet":

@@ -191,6 +191,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] `make demo` lists all five processes of a machine. Four of them got a new start time with every sample, so the page took them for new ones and left them out (`scripts/demo-sortie`).
 - [Fixed] The panel of a Nomad worker with TLS shows its health and client details. It asked the worker over plain HTTP, so a healthy one showed `The requested URL returned error: 400` twice. With ACLs it uses the token sortie stored on that machine.
 - [Fixed] The Nomad panel names the worker: the node name set with `NODE_NAME`, else its Nomad node ID. It read a field that only servers fill, so "Node" always said `n/a`.
+- [Fixed] A profile panel no longer says "still running" for a run that a reboot or a killed tmux server ended. Such a run leaves no exit status, and its panel now says `n/a (no tmux session)`.
 
 ## [0.15.0] - 2026-12-23
 

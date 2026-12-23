@@ -655,6 +655,15 @@ test("a Nomad worker with TLS is asked over HTTPS with its own certificate and t
   expect(cardOf(without, "Nomad client")).toEqual({ kind: "lines", title: "Nomad client", lines: ["curl: (22) The requested URL returned error: 403"] });
 });
 
+test("a run without an exit status is still running only while its tmux session exists", async () => {
+  // A reboot ends the run and leaves no exit-code; sortie calls that run gone.
+  const tmux = (code: number) => `[ "$*" = "has-session -t =sortie-20261211-122115" ] && exit ${code}; exit 0`;
+  const status = async (code: number, files: Record<string, string>) => cardOf(await runProbe("bench", { bin: { tmux: tmux(code) }, files }), "Profile");
+  expect(await status(1, { "run.log": "x\n" })).toMatchObject({ rows: [["Exit status", "n/a (no tmux session)"]] });
+  expect(await status(0, { "run.log": "x\n" })).toMatchObject({ rows: [["Exit status", "still running"]] });
+  expect(await status(1, { "run.log": "x\n", "exit-code": "3\n" })).toMatchObject({ rows: [["Exit status", "3"]] });
+});
+
 test("a run log holding diff hunks or a literal @@end is shown whole", async () => {
   // `@@ -1,3 +1,4 @@` at a line start read as a section header, so the log stopped there.
   const cards = await runProbe("bench", { files: { "run.log": "before\n@@ -1,3 +1,4 @@ func main\n+added\n@@end\nafter\n" } });
