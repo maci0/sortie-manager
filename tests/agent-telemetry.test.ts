@@ -298,6 +298,10 @@ test("OTLP bearer guesses are throttled like login (10 failures / 60 s)", async 
     const post = (headers: Record<string, string>) => fetch(`${base}/api/otlp/v1/traces`, {
       method: "POST", headers, body: JSON.stringify(exportTrace(session, "gauntlet", review)),
     });
+    // A page on another site can post here too, unasked: it is refused before it counts as a guess.
+    const foreign = [{ origin: "https://evil.example" }, { origin: "null" }, { "sec-fetch-site": "cross-site" }, { origin: `http://localhost:${port + 1}`, "sec-fetch-site": "same-site" }];
+    for (let i = 0; i < 12; i++) expect((await post({ "content-type": "text/plain", ...foreign[i % foreign.length] })).status).toBe(403);
+    expect((await post({ ...good, origin: "https://evil.example" })).status).toBe(403);
     // A success inside the window clears the counter: 9 bad, 1 good, 9 bad
     // more must not trip the cap.
     for (let i = 0; i < 9; i++) expect((await post(badGuess)).status).toBe(401);
