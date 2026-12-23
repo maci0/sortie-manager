@@ -2142,7 +2142,7 @@ function setupNomad(jobs: string[]) {
     button.disabled = true;
     try {
       const { mountNomad } = await import("./nomad.ts");
-      const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(releaseSubmits, s, p), (s) => clearSubmitKey(releaseSubmits, s), browserTimers);
+      const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s), browserTimers);
       button.onclick = () => open(button);
       open(button);
     } catch (e) {
@@ -2326,11 +2326,13 @@ let launching = false;
  * payload or a completed submit mints a new one.
  */
 const launchSubmit = { key: "", payload: "" };
-// Release and bulk-update scopes are session ids; Nomad scopes are `nomad:<job>:<action>` — one map, no clash.
+// Release and update scopes are session ids, dropped once that machine leaves the fleet (`refreshFleet`).
 const releaseSubmits = new Map<string, { key: string; payload: string }>();
 const updateSubmits = new Map<string, { key: string; payload: string }>();
 const pullSubmits = new Map<string, { key: string; payload: string }>();
 const pruneSubmits = new Map<string, { key: string; payload: string }>();
+// Nomad scopes are `nomad:<job>:<action>`: no session id, so never in a map a fleet poll prunes.
+const nomadSubmits = new Map<string, { key: string; payload: string }>();
 // Profile scopes are `profile-put:<name>` / `profile-delete:<name>`.
 const profileSubmits = new Map<string, { key: string; payload: string }>();
 
@@ -2417,11 +2419,15 @@ async function launchOnce(f: HTMLFormElement) {
   }
   await refreshFleet();
   if (code !== 0) {
-    // No exit frame (null: the socket closed mid-launch) or a nonzero one may still have
-    // launched server-side: keep the key so a resubmit replays instead of re-provisioning.
+    // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
+    // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
+    // cannot provision twice. Any other exit is sortie's own answer, and the server refuses its
+    // key for 10 minutes more, so the "try again" below needs a fresh one.
+    const lost = code === null || code > 127;
+    if (!lost) clearSubmitKey(launchSubmit, "launch");
     // The terminal tab already shows the launch output; name it here too, or a refused
     // launch reads as nothing happened once the dialog closes.
-    setStatus("fleet-action-status", code === null ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
+    setStatus("fleet-action-status", lost ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
     return;
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
