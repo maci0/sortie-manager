@@ -6,18 +6,20 @@
  * write refuses to clobber (`wx`, like `history backup()`): a stale
  * inventory reads as current and a symlink at the output path would
  * otherwise overwrite its target. Remove the old file first. A
- * package reached only through devDependencies carries the
- * `development` scope (its transitives included, so scanners do not
- * treat dev-only platform binaries as required); the PEP 723 pins in
- * `tests/browser/run.py` (never in `bun.lock`) carry `excluded`. Aliased `@types/three` transitives record
+ * package reached only through devDependencies (its transitives
+ * included) carries the `excluded` scope, CycloneDX's value for
+ * non-runtime components, plus the npm taxonomy's
+ * `cdx:npm:package:development` property; the PEP 723 pins in
+ * `tests/browser/run.py` (never in `bun.lock`) carry `excluded` and a
+ * `test-harness` property. Aliased `@types/three` transitives record
  * their `@types/stats.js` target as a property and carry the
  * target's purl: the lock key names the aliased-away package
  * (e.g. `fflate`), so a `pkg:npm/fflate@0.17.4` purl would invent a
  * real tarball that was never resolved (0.17.4 is `@types/stats.js`'s
  * version, and scanners would flag the real fflate's CVEs against a
- * types-only download). `bomRef` stays keyed by the lock key: it is
+ * types-only download). `bom-ref` stays keyed by the lock key: it is
  * the per-component unique id, and the five aliased keys plus the
- * real `@types/stats.js` entry must not collide on one bomRef.
+ * real `@types/stats.js` entry must not collide on one bom-ref.
  * Lock integrity is `sha512-<base64>`; CycloneDX hash content must
  * be hex (128 chars for SHA-512), so each value is decoded and
  * re-encoded, refusing any that is not exactly 64 bytes. Likewise a
@@ -120,13 +122,7 @@ const devDirect = new Set(Object.keys(pkg.devDependencies ?? {}));
 const aliased = ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"];
 
 function licenseFor(name: string): string {
-  const base = name.startsWith("@biomejs/cli-")
-    ? "@biomejs/biome"
-    : name.startsWith("@typescript/typescript-")
-      ? "typescript"
-      : new Set(aliased).has(name)
-        ? "@types/stats.js"
-        : name;
+  const base = aliased.includes(name) ? "@types/stats.js" : name;
   let j: { license?: unknown };
   try {
     j = JSON.parse(read("node_modules", base, "package.json")) as { license?: unknown };
@@ -178,8 +174,8 @@ interface Component {
   version: string;
   licenses: { expression?: string; license?: { id?: string; name?: string } }[];
   purl: string;
-  bomRef: string;
-  scope?: string;
+  "bom-ref": string;
+  scope?: "excluded";
   hashes?: { alg: string; content: string }[];
   properties?: { name: string; value: string }[];
 }
@@ -230,19 +226,24 @@ for (const [key, entry] of lockEntries) {
   const lic = licenseFor(key);
   // Aliased lock keys (`fflate` → `@types/stats.js@0.17.4`) carry the
   // resolved target's identity in purl, never the key's: see the header
-  // note. bomRef stays keyed (unique per lock entry); sorting below is
-  // by bomRef, so aliased entries keep their key order.
+  // note. bom-ref stays keyed (unique per lock entry); sorting below is
+  // by bom-ref, so aliased entries keep their key order.
   const c: Component = {
     type: "library",
     name: key,
     version: resolved.slice(at + 1),
     licenses: lic.includes(" OR ") ? [{ expression: lic }] : [licenseChoice(lic)],
     purl: purl(rName, resolved.slice(at + 1)),
-    bomRef: purl(key, resolved.slice(at + 1)),
+    "bom-ref": purl(key, resolved.slice(at + 1)),
     hashes: [{ alg: "SHA-512", content: sha512Hex(integrity) }],
   };
-  if (devOnly.has(key)) c.scope = "development";
-  if (rName !== key) c.properties = [{ name: "aliased-to", value: rName }];
+  const properties: Component["properties"] = [];
+  if (devOnly.has(key)) {
+    c.scope = "excluded";
+    properties.push({ name: "cdx:npm:package:development", value: "true" });
+  }
+  if (rName !== key) properties.push({ name: "aliased-to", value: rName });
+  if (properties.length) c.properties = properties;
   components.push(c);
 }
 // PEP 723 harness pins: read every `name==version` pin from the inline
@@ -270,7 +271,7 @@ for (const pin of pwPins) {
     version: pin.version,
     licenses: lic.includes(" AND ") || lic.includes(" OR ") ? [{ expression: lic }] : [licenseChoice(lic)],
     purl: `pkg:pypi/${pin.name}@${pin.version}`,
-    bomRef: `pkg:pypi/${pin.name}@${pin.version}`,
+    "bom-ref": `pkg:pypi/${pin.name}@${pin.version}`,
     scope: "excluded",
     properties: [{ name: "test-harness", value: "tests/browser/run.py (PEP 723)" }],
   });
@@ -286,7 +287,7 @@ if (components.length !== pkgLines + pwPins.length) {
 // locale (ICU), so the same lockfile could sort differently per host. A
 // plain `<` comparison is locale-free, matching the probe-card ordering
 // rule in src/probes.ts.
-components.sort((a, b) => codepoint(a.bomRef, b.bomRef));
+components.sort((a, b) => codepoint(a["bom-ref"], b["bom-ref"]));
 
 const sbom = {
   bomFormat: "CycloneDX",
@@ -299,7 +300,7 @@ const sbom = {
       version: pkg.version,
       licenses: [licenseChoice(pkg.license ?? "NOASSERTION")],
       purl: `pkg:npm/${pkg.name}@${pkg.version}`,
-      bomRef: `pkg:npm/${pkg.name}@${pkg.version}`,
+      "bom-ref": `pkg:npm/${pkg.name}@${pkg.version}`,
     },
     // Buildinfo: the pinned runtime that parsed the lockfile, so a rebuild
     // names the toolchain it must reproduce (Bun.version, the parsed

@@ -463,7 +463,7 @@ test("floating transitive ranges are overridden to exact versions", () => {
   expect(lockPkgs.length).toBeGreaterThan(0);
   for (const name of lockPkgs) {
     const aliased = ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"];
-    const base = name.startsWith("@biomejs/cli-") ? "@biomejs/biome" : name.startsWith("@typescript/typescript-") ? "typescript" : aliased.includes(name) ? "@types/stats.js" : name;
+    const base = aliased.includes(name) ? "@types/stats.js" : name;
     expect(notice, `${name} in NOTICE`).toContain(base);
   }
   expect(notice).toContain("playwright 1.61.0");
@@ -628,31 +628,44 @@ test("playwright pin, NOTICE and SBOM agree; dependabot covers every ecosystem",
 });
 
 // The SBOM scope must follow dev-only reachability, not direct
-// devDependencies alone: Biome/TypeScript platform binaries and
-// type-only transitives are reachable only through dev tooling, so
-// an unscoped entry reads as a required runtime dependency to every
-// scanner and inflates the production inventory. Run the generator
-// to a temp file and pin the partition: production packages carry
-// no scope, every dev-reached package is `development`.
-test("sbom scopes dev-reached transitives as development, production unscoped", () => {
+// devDependencies alone: type-only transitives are reachable only
+// through dev tooling, so an unscoped entry reads as a required
+// runtime dependency to every scanner and inflates the production
+// inventory. Run the generator to a temp file and pin the partition:
+// production packages carry no scope, every dev-reached package is
+// `excluded` (CycloneDX has no `development` scope) with the npm
+// taxonomy's development property.
+test("sbom scopes dev-reached transitives as excluded, production unscoped", () => {
   const out = join(tmpdir(), `sbom-scope-${process.pid}.json`);
   try {
     execFileSync(process.execPath, [join(root, "scripts/sbom.ts"), out], { cwd: root, encoding: "utf8", timeout: 60_000 });
     const sbom = JSON.parse(readFileSync(out, "utf8")) as {
-      components: { name: string; scope?: string; purl: string; bomRef: string; hashes?: { alg: string; content: string }[]; licenses?: { license?: { id?: string; name?: string }; expression?: string }[] }[];
-      metadata?: { component?: { licenses?: { license?: { id?: string; name?: string } }[] } };
+      components: { name: string; scope?: string; purl: string; "bom-ref": string; hashes?: { alg: string; content: string }[]; licenses?: { license?: { id?: string; name?: string }; expression?: string }[]; properties?: { name: string; value: string }[] }[];
+      metadata?: { component?: { "bom-ref"?: string; licenses?: { license?: { id?: string; name?: string } }[] } };
     };
     const pkg = JSON.parse(read("package.json")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    // The 1.6 schema closes `component` (`additionalProperties: false`) and
+    // enumerates `scope`: one camel-cased or invented value fails the whole BOM.
+    const fields = new Set(["type", "bom-ref", "name", "version", "scope", "hashes", "licenses", "purl", "properties"]);
+    for (const c of [...sbom.components, sbom.metadata?.component ?? {}]) {
+      expect(Object.keys(c).filter((k) => !fields.has(k)), "fields outside the CycloneDX component").toEqual([]);
+      expect(c["bom-ref"], "bom-ref").toStartWith("pkg:");
+    }
+    for (const c of sbom.components) expect([undefined, "required", "optional", "excluded"], `${c.name} scope value`).toContain(c.scope);
     const byName = new Map(sbom.components.map((c) => [c.name, c.scope]));
+    const development = new Set(sbom.components.filter((c) => c.properties?.some((p) => p.name === "cdx:npm:package:development" && p.value === "true")).map((c) => c.name));
     for (const name of Object.keys(pkg.dependencies ?? {})) {
       expect(byName.get(name), `${name} production scope`).toBeUndefined();
+      expect(development.has(name), `${name} development property`).toBe(false);
     }
     for (const name of Object.keys(pkg.devDependencies ?? {})) {
-      expect(byName.get(name), `${name} dev scope`).toBe("development");
+      expect(byName.get(name), `${name} dev scope`).toBe("excluded");
+      expect(development.has(name), `${name} development property`).toBe(true);
     }
     // One representative transitive per dev-only family.
     for (const name of ["bun-types", "undici-types", "@types/node", "@types/webxr", "@types/stats.js"]) {
-      expect(byName.get(name), `${name} transitive dev scope`).toBe("development");
+      expect(byName.get(name), `${name} transitive dev scope`).toBe("excluded");
+      expect(development.has(name), `${name} development property`).toBe(true);
     }
     expect(byName.get("playwright"), "playwright scope").toBe("excluded");
     // Every PEP 723 pin is inventoried, not playwright alone: a
@@ -663,7 +676,7 @@ test("sbom scopes dev-reached transitives as development, production unscoped", 
     // Aliased lock keys carry the resolved target's purl, never the
     // key's: `pkg:npm/fflate@0.17.4` would invent a real fflate
     // tarball that was never downloaded (0.17.4 is stats.js's).
-    const byBomRef = new Map(sbom.components.map((c) => [c.bomRef, c.purl]));
+    const byBomRef = new Map(sbom.components.map((c) => [c["bom-ref"], c.purl]));
     for (const name of ["@dimforge/rapier3d-compat", "@tweenjs/tween.js", "fflate", "meshoptimizer"]) {
       expect(byBomRef.get(`pkg:npm/${name.replace("@", "%40")}@0.17.4`), `${name} aliased purl`).toBe("pkg:npm/%40types/stats.js@0.17.4");
     }

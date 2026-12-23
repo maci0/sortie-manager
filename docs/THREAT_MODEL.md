@@ -263,7 +263,7 @@ pinning Bun via `.bun-version` and the
    CycloneDX `hash-content` shape, decoded from the lockfile's base64
    integrity and refused unless exactly 64 bytes; a license string that is
    no SPDX id (`UNLICENSED`, `NOASSERTION`) is emitted as a license `name`,
-   never an `id`, so strict schema validators accept the BOM; a package reachable only through devDependencies, transitives included, carries `development` scope so scanners do not treat dev-only platform binaries as required, `bc986e7`; Playwright as the
+   never an `id`, so strict schema validators accept the BOM; a package reachable only through devDependencies, transitives included, carries `excluded` scope and the `cdx:npm:package:development` property so scanners do not treat it as required; Playwright as the
    test-only PEP 723 pin, resolved hermetically by `make test-browser`:
    `uv run --no-project --no-sources --no-config --no-managed-python
    --python 3.12.3
