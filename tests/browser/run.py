@@ -695,11 +695,20 @@ def races(page: Page, base: str) -> None:
     page.route("**/release", lambda route: held.append(route))
     page.route_web_socket("**/ws/launch?*", lambda ws: launches.append(ws))
     page.route_web_socket("**/ws/term?*", lambda ws: None)
+    page.route_web_socket("**/ws/stats?*", lambda ws: None)  # the profile pass sends a partial sample
     page.set_viewport_size({"width": 1440, "height": 960})
     page.goto(base + "/")
     title, status = page.locator("#machine-title"), page.locator("#action-status")
     pick = page.locator("#fleet .pick")
     release = page.locator('[data-act="release"]')
+
+    # A poll rebuilds the dashboard: focus stays on the wall's button.
+    wall = page.locator("[data-focus-key=wall-toggle]")
+    wall.focus()
+    with page.expect_response("**/api/sessions"):
+        page.locator("#refresh-fleet").dispatch_event("click")
+    page.wait_for_timeout(500)
+    expect(wall).to_be_focused()
 
     # Enter on the text of a destructive confirm does nothing; a declined force returns focus.
     pick.filter(has_text="alpha").click()
