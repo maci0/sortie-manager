@@ -439,7 +439,6 @@ test("lane titles capitalize the first code point and Nomad id prefixes take who
   // survives only as the no-segmenter fallback.
   expect(readFileSync("grapheme.ts", "utf8")).toContain('granularity: "grapheme"');
   expect(nomad).toContain("if (!graphemeSegmenter) return");
-  expect(app).toContain("meta?.profiles.some");
 });
 
 test("lanes duplicate labels fold to NFC: NFD and NFC spellings of one label both disambiguate", () => {
@@ -727,9 +726,6 @@ test("wall hide-before-reshow, thumbnail failure wording, and history/artifacts/
 test("profile and stored-choice identities fold to NFC at every select/path compare", () => {
   // NFD "cafe\u0301" vs NFC "café": a macOS profiles dir lists NFD while sortie may
   // report NFC, and a stored choice/preset can carry either spelling.
-  const cloneArm = app.slice(app.indexOf('case "clone"'), app.indexOf('case "check"'));
-  expect(cloneArm).toContain('c.path.normalize("NFC") === i.profile.normalize("NFC")');
-  expect(cloneArm).not.toContain("c.path === i.profile");
   const pick = app.slice(app.indexOf("function pickOption"), app.indexOf("function launchProfiles"));
   expect(pick).toContain('v.normalize("NFC") === want.normalize("NFC")');
   expect(pick).not.toContain("values.includes(saved)");
@@ -963,6 +959,14 @@ test("reopening Launch or cloning drops the last launch's name, copies and lifet
   expect(clone).toContain('ttlSeconds: "",');
 });
 
+test("cloning a script machine asks for the script instead of guessing one", () => {
+  // `sortie ls` shows every script as "custom", never its path, and a saved script may be named "custom".
+  const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
+  expect(clone).not.toContain("c.path");
+  expect(clone).toContain('const custom = script || meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile);');
+  expect(clone).toContain("sortie does not say which script ${shortName(i)} runs");
+});
+
 test("totals without one answering machine stay hidden instead of reading zero", () => {
   expect(fnBody("async function refreshGauntlet(")).toContain("box.hidden = !f.machines;");
 });
@@ -1083,7 +1087,7 @@ test("Select all visible leaves out the machines of a folded group", () => {
 });
 
 test("a profile that could not be read is not called removed by Clone or a preset", () => {
-  expect(app).toContain("offers ? `Cloning ${shortName(i)}` : unread || `${i.profile} is no longer offered;");
+  expect(app).toContain("offers ? `Cloning ${shortName(i)}` : unread || `${script ? ");
   expect(fnBody("function applyPreset(")).toContain('gone.length ? (gone.includes("profile") && unread) || `Preset ${name}: ');
 });
 
