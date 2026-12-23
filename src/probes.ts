@@ -127,7 +127,7 @@ export function probeScript(profile: string, id: string): string | null {
         // `grep -v '@@'`: this script's own shell names the kubelet section.
         `echo @@processes; ${PSLIST}pslist | grep -E '[k]0s worker|[k]ubelet|[c]ontainerd' | grep -v '@@' | cut -c1-${PS_ARGS_CHARS} | head -n 10;`,
         `echo @@kubelet; ${fetchCmd(KUBELET_HEALTHZ)};`,
-        `echo @@datadir; ls ${K0S_DATA_DIR} 2>&1 | head -n 20;`,
+        `echo @@datadir; ls ${K0S_DATA_DIR} 2>/dev/null | head -n 20; [ -r ${K0S_DATA_DIR} ] || echo @@nodatadir;`,
         TAILSCALE_STATUS,
         scriptRunLog(id),
       ].join(" ");
@@ -347,7 +347,7 @@ export function parseProbe(profile: string, output: string): Card[] {
       cards.push({ kind: "lines", title: "Agents", lines: get("processes") });
       break;
     case "k0s":
-      cards.push({ kind: "kv", title: "Worker", rows: [["Kubelet health", get("kubelet").join(" ") || "n/a"], ["Data dir entries", String(get("datadir").length)]] });
+      cards.push({ kind: "kv", title: "Worker", rows: [["Kubelet health", get("kubelet").join(" ") || "n/a"], ["Data dir entries", s.has("nodatadir") ? "n/a" : String(get("datadir").length)]] });
       cards.push({ kind: "lines", title: "Processes", lines: get("processes") });
       {
         const ts = tailscaleCard(s.get("tailscale")?.[0]);

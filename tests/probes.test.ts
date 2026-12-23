@@ -669,3 +669,20 @@ test("the k0s probe does not list its own shell or take it for a tailscaled", as
   expect(rows?.kind === "lines" ? rows.lines.map((l) => l.trim()) : null).toEqual(["700    5000 /usr/bin/kubelet --node-ip=10.0.0.2"]);
   expect(cardOf(cards, "Tailscale paths")).toBeUndefined();
 });
+
+test("an unreadable k0s data directory reads n/a, never as one entry", async () => {
+  // The `ls: cannot access …` line was counted as an entry while k0s was still installing.
+  const entries = async (make: string | null) => {
+    const dir = join(import.meta.dir, "..", ".scratch", `k0s-data-${Bun.randomUUIDv7()}`);
+    if (make !== null) mkdirSync(join(dir, make), { recursive: true });
+    try {
+      const worker = cardOf(await runProbe("k0s", { edit: (s) => s.replaceAll("/var/lib/k0s-sortie", dir) }), "Worker");
+      return worker?.kind === "kv" ? worker.rows[1] : null;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  expect(await entries(null)).toEqual(["Data dir entries", "n/a"]);
+  expect(await entries("")).toEqual(["Data dir entries", "0"]);
+  expect(await entries("bin")).toEqual(["Data dir entries", "1"]);
+});
