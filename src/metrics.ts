@@ -48,22 +48,22 @@ const TYPES = new Set(["counter", "gauge", "histogram", "summary", "untyped"]);
 /** Suffixes a histogram or summary family's samples carry beyond the family name. */
 const FAMILY_SUFFIXES = ["_bucket", "_sum", "_count", "_total", "_created"];
 /**
- * Each label owns its surrounding spaces exactly once (`L` below), so no separator
- * position is quantified twice. The old `\s*` inside and around the repeated group let
- * a line with no closing brace backtrack exponentially (REDoS on a hostile metrics
- * page: one `m{ a="x" a="x" …` line hung the event loop). Same accepted language.
+ * Each run of spaces has exactly one owner: the label before it, or the brace or comma. Two
+ * quantifiers on one run try every split of it, so one hostile metrics line with no closing
+ * brace blocks the event loop.
  */
-const SAMPLE_LABEL = `[ \\t]*[a-zA-Z_][a-zA-Z0-9_]*[ \\t]*=[ \\t]*"(?:[^"\\\\\\n]|\\\\.)*"[ \\t]*`;
+const SAMPLE_LABEL = `[a-zA-Z_][a-zA-Z0-9_]*[ \\t]*=[ \\t]*"(?:[^"\\\\\\n]|\\\\.)*"[ \\t]*`;
 /** An OpenMetrics exemplar after the value (`x 5 # {trace_id="…"} 5`): gauntlet writes them on its 0.0.4 page, where
  * Prometheus rejects them, so both grammars match and drop it. It follows the value, so a `#` in a label is never one. */
 const EXEMPLAR = "(?:[ \\t]+#[ \\t]*\\{.*)?";
-const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)([ \\t]+-?\\d+)?${EXEMPLAR}$`);
+const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{[ \\t]*(?:${SAMPLE_LABEL}(?:,[ \\t]*${SAMPLE_LABEL})*(?:,[ \\t]*)?)?\\})?[ \\t]+(\\S+)([ \\t]+-?\\d+)?${EXEMPLAR}$`);
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
 /** Prometheus sample value (float, ±Inf or NaN). The second `\d*` needs its dot: `\d+\.?\d*` splits a digit run every way (REDoS). */
 const VALUE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
 /** False for a number past float64 range (`1e999`): VALUE matches it, but Prometheus refuses the whole page over it. */
 const inRange = (value: string): boolean => Number.isFinite(Number(value)) || value.endsWith("Inf") || value === "NaN";
-const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/;
+/** `s`: a line terminator inside the text would stop `.*` short of `$`, and the spaces before it would be tried at every split (REDoS). */
+const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/s;
 /** A NAME starting at `pos` when the line opens with one; see fastSeries. Same language as SAMPLE's name (`[a-zA-Z_:][a-zA-Z0-9_:]*`: a colon is valid inside a name). */
 const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
 /** A label name at `pos`; see fastSeries. */
@@ -189,7 +189,7 @@ type Sample = { name: string; labels: [string, string][]; value: string; ts: str
 function parseSample(line: string): Sample | null {
   const m = SAMPLE.exec(line);
   if (!m) return null;
-  const [, name = "", braces = "{}", , value = "", ts = ""] = m;
+  const [, name = "", braces = "{}", value = "", ts = ""] = m;
   const inner = braces.slice(1, -1).trimEnd(); // once here: per label, it rescans the padding
   const labels: [string, string][] = [];
   const seen = new Set<string>();

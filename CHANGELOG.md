@@ -94,6 +94,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A fleet refresh no longer moves the page. Focus on **Show desktops** fell to the top of the page, and a focused card heading or machine row pulled a scrolled page or list back to it every 15 seconds (`web/app.ts`, `web/dom.ts`).
 - [Fixed] **no repo** in the Repositories card, or typed as a filter, lists the machines that have no repository. It listed none (`web/app.ts`).
 - [Fixed] A machine picked out on the map with the arrow keys keeps its outline when Full graphics replace the interim Plain map (`web/app.ts`).
+- [Fixed] Two more line shapes on a machine's metrics page no longer freeze the server while they are parsed: a label followed by a long run of spaces with no closing brace or no value, and help text with a carriage return after a long run of spaces. A help line holding a carriage return is kept, with a space in its place, instead of dropped.
 
 ## [0.15.0] - 2026-12-23
 
