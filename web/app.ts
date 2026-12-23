@@ -795,7 +795,7 @@ async function refreshFleet(withStats = false) {
   const gen = ++fleetGen;
   let was: Item | undefined;
   try {
-    const body = await api<{ items: Item[] }>("sessions");
+    const body = await api<{ items: Item[]; warnings?: string[] }>("sessions");
     // A missing/non-array `items` is a protocol failure, not an empty fleet:
     // `?? []` here would blank `items`, prune checked/submits/collapsed state
     // below, and announce "0 machines" for a server that answered garbage.
@@ -805,6 +805,9 @@ async function refreshFleet(withStats = false) {
     fleetShown = gen;
     was = current(); // read as the answer lands: the pick may have moved since the request
     items = fresh;
+    // Such as a session file `sortie ls` cannot read: that machine has no row to say so.
+    const skipped = (body.warnings ?? []).join("; ");
+    if ($("fleet-warnings").textContent !== skipped) $("fleet-warnings").textContent = skipped;
     // NFC-folded (see `queried`): one option per profile, not per spelling.
     const active = view.value.normalize("NFC");
     const profiles = new Set(items.map((i) => i.profile.normalize("NFC")));

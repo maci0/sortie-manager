@@ -214,6 +214,12 @@ test("redact does not take a flag or half a sign for the value", () => {
   }
 });
 
+test("redact leaves what sortie says about a missing GitHub token whole", () => {
+  for (const text of ["no GitHub token: set GH_TOKEN or run gh auth login (gh auth token: exit status 1)", "no GitHub token: set GH_TOKEN or run gh auth login"]) expect(redact(text)).toBe(text);
+  expect(redact("token: set")).toBe("token: [redacted]");
+  expect(redact("password: exit")).toBe("password: [redacted]");
+});
+
 test("redact hides a value assigned to a quoted or bracketed name", () => {
   for (const [text, clean] of [
     ['{"password"=>"hunter2 x", "port"=>22}', '{"password"=>[redacted], "port"=>22}'],

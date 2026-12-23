@@ -409,7 +409,7 @@ test("the ETag follows the bytes, not the buffer: equal bytes in a fresh buffer 
 test("the head preloads the first fleet poll, reusing the bodyless-GET shape", async () => {
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../web/app.ts", import.meta.url), "utf8");
-  expect(src).toContain(`api<{ items: Item[] }>("sessions")`);
+  expect(src).toContain(`api<{ items: Item[]; warnings?: string[] }>("sessions")`);
   const { buildPage } = await import("../src/page.ts");
   const built = await buildPage();
   expect(built.html).toContain(`<link rel="preload" href="/api/sessions" as="fetch" crossorigin fetchpriority="high">`);

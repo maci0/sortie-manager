@@ -99,8 +99,8 @@ moving to a current release. There is no backport promise.
   suppresses it, so `/api/logs` never self-matches, and a `ts: null` line is
   kept whole), a `stopAll` throw on SIGTERM/SIGINT logs `shutdown cleanup failed` and exits 1 instead of a swallowed clean exit 0, and every teardown step still runs after a predecessor throws -- each failure logs `shutdown cleanup step failed` (`0ec5383`, `src/server.ts` `main`); refusal lines for
   fall-through/asset/WebSocket/login/`/metrics`/`/healthz` denials and the
-  OTLP route's bad-Host/bad-bearer refusals (`request denied`, reasons
-  `bad host`/`bad OTLP bearer`, beside the tracked access line), and the
+  OTLP route's bad-Host/cross-site/bad-bearer refusals (`request denied`, reasons
+  `bad host`/`bad origin`/`bad OTLP bearer`, beside the tracked access line), and the
   malformed-request-target 421 `new URL` rejects (`request denied`
   `route=other`, method only, never the raw target — and the reply now
   also counts under `other` on `/metrics` with its `x-request-id`, so a
