@@ -195,6 +195,43 @@ test("redact hides a value that terminal escape sequences separate from its name
   expect(redactDeep({ "\x1b[1mnote\x1b[0m": ["\x1b[36mtoken\x1b[0m=hunter2"] })).toEqual({ note: ["token=[redacted]"] });
 });
 
+test("redact does not take a flag or half a sign for the value", () => {
+  // The value after it stayed.
+  for (const [text, clean] of [
+    ["train.py --use_auth_token --hub_token hunter2 --lr 1", "train.py --use_auth_token --hub_token [redacted] --lr 1"],
+    ["vault read -no-store-token -token=hunter2 x", "vault read -no-store-token -token=[redacted] x"],
+    ["run --no-keyring --show-key --password 'hunter2 x'", "run --no-keyring --show-key --password [redacted]"],
+    ["TOKEN := hunter2 # make", "TOKEN := [redacted] # make"],
+    ["x-api-key := hunter2", "x-api-key := [redacted]"],
+    ['password => "hunter2 x"', "password => [redacted]"],
+    ['if token == "hunter2 x":', "if token == [redacted]:"],
+    ['token === "hunter2" ? 1', "token === [redacted] ? 1"],
+    // Any other word after such a flag may be its value, a dash in front or not.
+    ["run --password -hunter2 --token --hunter2", "run --password [redacted] --token [redacted]"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact hides a value on the line after its name", () => {
+  for (const [text, clean] of [
+    // `Bearer` or the `\` of a wrapped command was taken as the value, and the value after it stayed.
+    ["x-auth-token: Bearer\n  hunter2\nnext", "x-auth-token: Bearer\n  [redacted]\nnext"],
+    ["TOKEN=Bearer \r\nhunter2", "TOKEN=Bearer \r\n[redacted]"],
+    ["--token Bearer\rhunter2", "--token Bearer\r[redacted]"],
+    ["run --token \\\n  hunter2 \\\n  --port 1", "run --token \\\n  [redacted] \\\n  --port 1"],
+    ["run --api-key \\\r\n\t\"hunter2 x\" -v", "run --api-key \\\r\n\t[redacted] -v"],
+    ["curl -u \\\n  me:hunter2 --user \\\n  me:hunter2 x", "curl -u \\\n  me:[redacted] --user \\\n  me:[redacted] x"],
+    ["token:\r\n\thunter2", "token:\r\n\t[redacted]"],
+    // A flag on the next line is not the value.
+    ["run --show-token \\\n  -u me:hunter2", "run --show-token [redacted]\n  -u me:[redacted]"],
+  ] as const) {
+    expect(redact(text), JSON.stringify(text)).toBe(clean);
+    expect(redact(clean), JSON.stringify(text)).toBe(clean);
+  }
+});
+
 test("redact drops an unfinished escape sequence without the lines or the text it does not own", () => {
   // `Bun.stripANSI` reads an unfinished title to the end of the text: one cut-off sequence hid the error after it.
   expect(redact("\x1b]0;build\nssh: refused\nfatal: gave up")).toBe("\nssh: refused\nfatal: gave up");
