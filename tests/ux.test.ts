@@ -1002,3 +1002,10 @@ test("a map that takes over from the interim one draws the keyboard outline", ()
   const publish = fnBody("function publishViews(");
   expect(publish.indexOf("topo?.onFocus?.(topoFocus);")).toBeGreaterThan(publish.indexOf("drawTopology();"));
 });
+
+test("a closed launch form reopens with its backend and profile", () => {
+  expect(fnBody("function storeLaunchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
+  const open = fnBody("async function openLaunch(");
+  expect(open).toContain('draft.backend || last.backend, "grok"');
+  expect(open).toContain('draft.profile || last.profile, "gauntlet"');
+});

@@ -96,6 +96,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine picked out on the map with the arrow keys keeps its outline when Full graphics replace the interim Plain map (`web/app.ts`).
 - [Internal] The launch form no longer carries its own check of invalid fields, which could never run: the browser stops such a launch, focuses the field and says what is wrong (`web/app.ts`).
 - [Fixed] A machine launched in a terminal tab is picked and attached to even when the 15-second fleet refresh, or a return to the tab, falls in the moment the page looks for it. Nothing was picked and nothing was said (`web/app.ts`).
+- [Fixed] A launch form closed before launching reopens with the backend and profile you had chosen. They fell back to those of the last launch, or `grok` and `gauntlet`, while the other fields came back (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

@@ -2222,7 +2222,7 @@ const LAUNCH_DRAFT_FIELDS = ["dir", "host", "provider", "name", "labels", "rende
 function storeLaunchDraft(): void {
   const f = $<HTMLFormElement>("launch-form");
   const d: Record<string, string> = {};
-  for (const k of LAUNCH_DRAFT_FIELDS) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value ?? "";
+  for (const k of ["backend", "profile", ...LAUNCH_DRAFT_FIELDS]) d[k] = (f.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null)?.value ?? "";
   storeSet(LAUNCH_DRAFT_KEY, JSON.stringify(d));
 }
 
@@ -2248,9 +2248,17 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
     // Warn so a repeatedly-corrupt stored value is diagnosable instead of silent.
     console.warn("sortie-manager: invalid launch choices", e);
   }
+  // A draft from a previous close reopens verbatim; the remembered last launch fills only what the draft leaves empty.
+  let draft: Record<string, string> = {};
+  try {
+    const parsedDraft: unknown = JSON.parse(storeGet(LAUNCH_DRAFT_KEY) ?? "{}");
+    if (typeof parsedDraft === "object" && parsedDraft !== null) draft = parsedDraft as Record<string, string>;
+  } catch (e) {
+    console.warn("sortie-manager: invalid launch draft", e);
+  }
   if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return false; }
-  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, last.backend, "grok"));
-  fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), last.profile, "gauntlet"));
+  fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, draft.backend || last.backend, "grok"));
+  fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), draft.profile || last.profile, "gauntlet"));
   const rdvSel = document.getElementById("launch-rendezvous") as HTMLSelectElement | null;
   if (rdvSel && meta.rendezvous?.length) {
     fillSelect(rdvSel, [["", "Default"], ...meta.rendezvous.map((v) => [v, v] as [string, string])], "");
@@ -2260,14 +2268,6 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   // The budget setup creates the TTL input, so it runs before the draft fill below can
   // restore a saved lifetime into it (and must not clear a restored value).
   launchPresets.setupLaunchBudget(form, meta, syncLaunchCount);
-  // A draft from a previous close reopens verbatim; the remembered last launch fills only what the draft leaves empty.
-  let draft: Record<string, string> = {};
-  try {
-    const parsedDraft: unknown = JSON.parse(storeGet(LAUNCH_DRAFT_KEY) ?? "{}");
-    if (typeof parsedDraft === "object" && parsedDraft !== null) draft = parsedDraft as Record<string, string>;
-  } catch (e) {
-    console.warn("sortie-manager: invalid launch draft", e);
-  }
   for (const k of LAUNCH_DRAFT_FIELDS) {
     const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!input) continue;
