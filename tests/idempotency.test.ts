@@ -503,7 +503,9 @@ test("unkeyed identical launches coalesce while in flight, then a later identica
     while (launches() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(launches()).toBe(1);
     const dup = unkeyed();
-    await new Promise((r) => setTimeout(r, 250));
+    // Both requests are at the server, so the second has met the first in flight.
+    while (idemServer.pendingRequests < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(idemServer.pendingRequests).toBe(2);
     expect(launches()).toBe(1); // joined in flight, never started a second copy
     rmSync(launchGateFile, { force: true });
     const [a, b] = await Promise.all([first, dup]);
@@ -621,8 +623,8 @@ test("a launch already in flight on one transport refuses the same spec on the o
     expect(await wsOpen("&idem=ws-vs-http")).toBe(false);
     expect(launches()).toBe(1);
     rmSync(launchGateFile, { force: true });
+    // The job frees the spec before it answers, so nothing is left to wait for.
     expect((await httpFirst).status).toBe(200);
-    await new Promise((r) => setTimeout(r, 100));
 
     // Terminal first: the HTTP launch for the same spec is refused while it runs.
     await Bun.write(launchGateFile, "held");
@@ -633,7 +635,7 @@ test("a launch already in flight on one transport refuses the same spec on the o
     expect(refused.status).toBe(409);
     expect(launches()).toBe(2);
     rmSync(launchGateFile, { force: true });
-    await new Promise((r) => setTimeout(r, 300));
+    await launchesEnded(2);
 
     // Deliberate relaunch after both settled: runs again on HTTP.
     expect((await httpOnce()).status).toBe(200);
