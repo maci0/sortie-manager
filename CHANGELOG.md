@@ -139,6 +139,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Security] A credential assigned to a quoted name is hidden: a hash as Ruby prints it (`{"password"=>"x"}`) or a source line in a traceback (`os.environ["HF_TOKEN"] = "x"`).
 - [Fixed] The gauntlet panel no longer gets in the way of an agent's commit. It asks for `git status` every 30 seconds, which took git's index lock on the machine, and a `git commit` or `git add` in that moment failed with "Unable to create index.lock: File exists".
 - [Fixed] **Uncommitted work** on the gauntlet panel says n/a when git cannot tell: before the checkout exists, or when its index is damaged. It said "clean" in green, as if there were nothing to lose.
+- [Fixed] The profile panel keeps working while a script draws a progress bar for hours. A bar rewrites one line, which grew in the run log until the panel said "the probe printed no complete answer" and lost the exit status and the result too: after about two hours for a Python `tqdm` bar. The run log card now shows each line as a terminal does, with its last state.
 
 ## [0.15.0] - 2026-12-23
 

@@ -766,3 +766,10 @@ test("uncommitted work reads n/a when git cannot tell, never clean", () => {
     rmSync(repo.dir, { recursive: true });
   }
 });
+
+test("a progress bar in the run log shows its last state, as a terminal does", async () => {
+  // Hours of updates are one line of many megabytes: past the probe's output cap the frame end was lost, and every card with it.
+  const bar = Array.from({ length: 200 }, (_, i) => `\rEpoch 1/3: ${i}/200`).join("");
+  const cards = await runProbe("bench", { files: { "run.log": `loading\r\n${bar}\n10%\r@@ 20%\r\n${bar}` } });
+  expect(cardOf(cards, "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["loading", "Epoch 1/3: 199/200", " @@ 20%", "Epoch 1/3: 199/200"] });
+});

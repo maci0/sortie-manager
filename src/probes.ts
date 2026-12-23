@@ -97,8 +97,9 @@ function scriptRunLog(id: string): string {
     `echo @@exit; cat ${d}/exit-code 2>/dev/null;`,
     `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
-    // ends a line the job is still writing.
-    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed 's/^@@/ @@/'; echo;`,
+    // ends a line the job is still writing. A progress bar rewrites its line after a carriage return,
+    // for hours: only the last state is sent, or the line outgrows the output cap and takes `@@end` with it.
+    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed -e 's/\r*$//' -e 's/.*\r//' -e 's/^@@/ @@/'; echo;`,
   ].join(" ");
 }
 
