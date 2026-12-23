@@ -355,9 +355,13 @@ test("the tailscale probe calls the client beside the running tailscaled with it
       return new Response(proc.stdout).text();
     };
     expect(await busy(`"${dir}/tailscaled --state=/x/s --socket=/x/ts.sock --tun=ts0"`)).toBe('@@tailscale\n{"args":"--socket=/x/ts.sock status --json"}\n');
-    // Byte caps ride `dd bs=1 count=N`, not `head -c N` (`-c` is absent from
-    // POSIX head): the cap is a byte count either way, pinned here.
-    expect(script).toContain("dd bs=1 count=");
+    // A tailnet of 400 devices: tailscaled 1.106 writes at least 1,100 bytes for each.
+    const Peer = Object.fromEntries(Array.from({ length: 400 }, (_, n) => [`nodekey:${n}`, { HostName: `laptop-${n}`, Online: false, PublicKey: "k".repeat(1000) }]));
+    writeFileSync(join(dir, "status.json"), JSON.stringify({ BackendState: "Running", Peer }, null, 2));
+    writeFileSync(join(dir, "tailscale"), `#!/bin/sh\ncat "${dir}/status.json"\n`, { mode: 0o755 });
+    const card = parseProbe("k0s", `${await run(`"${dir}/tailscaled"`)}@@end\n`).find((c) => c.title === "Tailscale paths");
+    expect(card?.kind === "kv" && card.rows.length).toBe(400);
+    // `head -c N` is absent from POSIX head: `cut` and `dd bs=1 count=N` count the bytes.
     expect(script).not.toContain("head -c");
     const nomadScript = defined(probeScript("nomad", "20261211-122115"));
     expect(nomadScript).toContain("dd bs=1 count=");

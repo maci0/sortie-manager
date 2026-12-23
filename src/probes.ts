@@ -23,7 +23,8 @@ const K0S_DATA_DIR = "/var/lib/k0s-sortie";
 // combining-mark characters is not halved to 100.
 const PS_ARGS_CHARS = 200;
 const BLENDER_PS_ARGS_CHARS = 300;
-const TAILSCALE_JSON_BYTES = 400_000;
+/** About 1,500 peers. A status cut here is no longer JSON and its card shows raw text. */
+const TAILSCALE_JSON_BYTES = 2_000_000;
 // A job can print a file on one line. All cuts together stay below the server's 8 MiB output cap, past
 // which an answer loses its frame end. A result line cut here is no longer JSON and gets no card.
 const LOG_LINE_BYTES = 100_000;
@@ -95,10 +96,8 @@ const TAILSCALE_STATUS = [
   // UTF-8 collation `[A-Za-z]` is a collation range, not the ASCII letters, so a remote
   // login locale could admit a byte outside the named set (or refuse a name inside it).
   `sock=$(printf '%s' "$tsd" | sed -n 's/.*--socket[= ]\\([^ ]*\\).*/\\1/p'); printf '%s' "$sock" | LC_ALL=C grep -Eq '^/[A-Za-z0-9_./-]+$' || sock="";`,
-  // Byte cap by `dd bs=1 count=N`, not `head -c N`: `-c` is a GNU/BSD
-  // extension absent from POSIX head (and stripped BusyBox builds), while
-  // `dd` with 1-byte blocks is the POSIX spelling of the same cut.
-  `"$ts" \${sock:+--socket="$sock"} status --json 2>&1 | dd bs=1 count=${TAILSCALE_JSON_BYTES} 2>/dev/null | tr -d '\\n'; echo;`,
+  // Cut by `cut`, not `head -c N` (a GNU/BSD extension absent from POSIX head) or `dd bs=1` (seconds at this size). It ends the line.
+  `"$ts" \${sock:+--socket="$sock"} status --json 2>&1 | tr -d '\\n' | LC_ALL=C cut -c1-${TAILSCALE_JSON_BYTES};`,
   "fi;",
 ].join(" ");
 
@@ -157,8 +156,8 @@ export function probeScript(profile: string, id: string): string | null {
     case "nomad":
       body = [
         `echo @@health; ${nomadFetch(id, "/v1/agent/health?type=client")};`,
-        // `dd bs=1 count=N` byte cap, not `head -c N` (a GNU/BSD extension;
-        // see the Tailscale leg above for the POSIX spelling).
+        // `dd bs=1 count=N` byte cap, not `head -c N` (a GNU/BSD extension
+        // absent from POSIX head).
         `echo @@agent; ${nomadFetch(id, "/v1/agent/self")} | dd bs=1 count=${NOMAD_SELF_BYTES} 2>/dev/null; echo;`,
         scriptRunLog(id),
       ].join(" ");

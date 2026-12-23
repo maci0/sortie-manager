@@ -243,6 +243,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The network rate counts a VLAN named `vlan10`, as netplan and systemd-networkd setups name it, and libvirt's `macvtap0` only once, as it already did for `eno1.10`. A 20 MB download over such a VLAN showed as 40 MB.
 - [Fixed] A machine with a CD image mounted, such as an install ISO used as a package source, no longer reports a disk that is 100% full. An `iso9660` filesystem is read-only and always full.
 - [Fixed] "Tailscale paths" of a k0s worker says `not connected: NeedsLogin` when the worker's Tailscale login is missing or expired, and `not connected: Stopped` when it is stopped. Every peer was shown as idle, or the card said "no peers", though the worker could reach none of them.
+- [Fixed] "Tailscale paths" lists the peers of a tailnet with more than about 300 devices. The status was cut at 400,000 bytes, so the card showed the first lines of raw JSON instead. The limit is now 2,000,000 bytes, and reading it no longer takes seconds.
 
 ## [0.15.0] - 2026-12-23
 
