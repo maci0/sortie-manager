@@ -199,3 +199,29 @@ test("sortie 0.31 schema capabilities and run validation: name, labels, rendezvo
     expect(() => launchArgv({ dir, backend: "grok", profile: noArg, args: ["--x"] }, s)).toThrow("takes no arguments");
   }
 });
+
+test("a cloud agent message keeps its line breaks and tabs, as sortie run --message takes them", () => {
+  const argvFor = (message: string) => launchArgv({ dir, backend: "grok", profile: "gauntlet", message }, schema).argv;
+  expect(argvFor("run the review\n\tthen stop")).toEqual(["run", "--backend=grok", "--message=run the review\n\tthen stop", "gauntlet"]);
+  // sortie refuses CR, so a CRLF break (a form post, an imported preset) goes out as LF.
+  expect(argvFor("one\r\ntwo")).toContain("--message=one\ntwo");
+  for (const bad of ["a\rb", "a\u001b\nb", "a\u0000b", "a\u200b\nb"]) {
+    expect(() => argvFor(bad), JSON.stringify(bad)).toThrow("message contains control or invisible characters");
+  }
+  expect(() => argvFor("\n".repeat(4097))).toThrow("longer than 4096 characters");
+  // Only the message is prose: a line break anywhere else is still refused.
+  expect(() => launchArgv({ dir, profile: "k0s", args: ["a\nb"] }, schema)).toThrow("args[0] contains control");
+  expect(() => launchArgv({ dir, profile: "k0s", image: "a\nb" }, schema)).toThrow("image contains control");
+});
+
+test("a symlinked profile file reaches sortie as its target, which sortie opens without following links", async () => {
+  const { mkdtempSync, realpathSync, symlinkSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const d = realpathSync(mkdtempSync(join(resolve(tmpdir()), "sortie-link-")));
+  writeFileSync(join(d, "target.sh"), "#!/bin/sh\necho hi\n");
+  symlinkSync("target.sh", join(d, "linked.sh"));
+  expect(launchArgv({ dir, profileFile: join(d, "linked.sh") }, schema).argv).toEqual(["run", join(d, "target.sh")]);
+  // An env file carries secrets: sortie's own refusal of a symlink there stands.
+  expect(launchArgv({ dir, profileFile: join(d, "target.sh"), envFile: join(d, "linked.sh") }, schema).argv).toEqual(["run", `--env-file=${join(d, "linked.sh")}`, join(d, "target.sh")]);
+});

@@ -5,7 +5,7 @@ import { MAX_TTL_SECONDS, NO_ARGS_PROFILES } from "../launchlimits.ts";
  * shell to prevent extra flags. Terminal argv (`termArgv`, `src/termargv.ts`) is a separate
  * builder beside this one, not in it.
  */
-import { statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { Schema } from "./sortie.ts";
 import { errnoCode } from "./errno.ts";
@@ -48,6 +48,13 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
   if (v.length > MAX_FIELD && headGraphemes(v, MAX_FIELD).length !== v.length) throw new LaunchError(`${name} is longer than ${MAX_FIELD} characters`);
   if (hasInvisible(v)) throw new LaunchError(`${name} contains control or invisible characters`);
   return v;
+}
+
+/** The cloud agent message is prose: line feeds and tabs stay, as `sortie run --message` takes them, and a CRLF break becomes LF. Every other control is refused like in any field. */
+function messageText(v: unknown): string | undefined {
+  if (typeof v !== "string") return text("message", v);
+  const lf = v.replaceAll("\r\n", "\n");
+  return text("message", lf.replace(/[\n\t]/g, " ")) === undefined ? undefined : lf;
 }
 
 function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
@@ -153,7 +160,10 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
   // names): an NFD spelling of a schema profile (macOS-typed) matches, and argv carries the
   // schema's own spelling, never the caller's variant sortie would refuse.
   const profile = profileIn !== undefined ? schema.profiles.find((p) => p.normalize("NFC") === profileIn.normalize("NFC")) : undefined;
-  const profileFile = existing("profileFile", text("profileFile", r.profileFile), "file");
+  const profilePath = existing("profileFile", text("profileFile", r.profileFile), "file");
+  // `listProfiles` offers a symlink to a script, but sortie opens the script without following
+  // links and refuses it: pass the target. `envFile` holds secrets, so sortie's refusal stands there.
+  const profileFile = profilePath !== undefined && lstatSync(profilePath).isSymbolicLink() ? realpathSync(profilePath) : profilePath;
   if (profileIn !== undefined && profileFile !== undefined) throw new LaunchError("choose a profile or a profile file, not both");
   if (profileIn !== undefined && profile === undefined) throw new LaunchError(`profile must be one of ${schema.profiles.join(", ")}`);
   // Sortie rejects --image for gauntlet, shell and docker, and --env-file for shell.
@@ -169,7 +179,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
     if (!scriptProfile || profile === "docker") throw new LaunchError("image applies to script profiles only, not gauntlet, shell or docker");
     argv.push(`--image=${image}`);
   }
-  const message = text("message", r.message);
+  const message = messageText(r.message);
   if (message !== undefined) {
     if (backend === "ssh" || backend === "provider") {
       throw new LaunchError(`message applies to cloud backends only, not ${backend}`);

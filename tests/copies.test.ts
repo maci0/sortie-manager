@@ -200,3 +200,25 @@ test("launchCopies stamps the caller's rid on every failed-copy line", async () 
     restoreStderr();
   }
 });
+
+test("a failed copy's log line masks a credential whose name its cut drops", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "copies-cut");
+  mkdirSync(dir, { recursive: true });
+  const { lines, restore } = captureStderr();
+  try {
+    // The name sits just ahead of the logged 1000 characters, then on the line before the logged one.
+    for (const [i, message] of [`ssh --token hunter2secret-value ${"y".repeat(980)}`, `ssh --token\nhunter2secret-value yyyy`].entries()) {
+      const sortie = join(dir, `sortie-${i}`);
+      writeFileSync(`${sortie}.txt`, JSON.stringify({ error: { kind: "remote", message } }));
+      writeFileSync(sortie, '#!/bin/sh\ncat "$0.txt" >&2; exit 1\n', { mode: 0o755 });
+      expect((await launchCopy({ sortie }, ["run", "shell"], dir, i)).ok).toBe(false);
+    }
+  } finally {
+    restore();
+  }
+  expect(lines).toHaveLength(2);
+  for (const line of lines) {
+    expect(line).toContain("yyyy");
+    expect(line).not.toContain("secret-value");
+  }
+});

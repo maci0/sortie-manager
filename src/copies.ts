@@ -8,8 +8,8 @@ import { errFields, logLine } from "./log.ts";
 import type { LogField } from "./logtypes.ts";
 import { ridField } from "./requestctx.ts";
 import { redactDeep } from "./redact.ts";
-import { sortieJSON, type SortieConfig, type SortieResult } from "./sortie.ts";
-import { lastLines, tailChars } from "./text.ts";
+import { redactedTail, sortieJSON, type SortieConfig, type SortieResult } from "./sortie.ts";
+import { lastLines } from "./text.ts";
 
 const MAX_COPIES = 20;
 
@@ -38,7 +38,7 @@ export async function launchCopy(cfg: SortieConfig, argv: string[], cwd: string,
     const r = await sortieJSON(cfg, detached, cwd, opts && { ...opts, maxBytes: 256 * 1024 });
     // `cancelled` is a shutdown abort, not a copy failure (see logSortieFailure).
     if (!r.ok && r.kind !== "usage" && r.kind !== "cancelled") {
-      failLog(r.kind, r.exitCode, { error: tailChars(lastLines(r.message, 1), 1000) || null });
+      failLog(r.kind, r.exitCode, { error: lastLines(redactedTail(r.message, 1000), 1) || null });
     }
     // The copy result is displayed remote text like every other line redact cleans
     // (probes, journal, doctor): a credential sortie printed rides neither to the

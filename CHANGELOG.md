@@ -56,6 +56,12 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown.
 - [Changed] The server cuts remote text through the shared `redactedTail` and `redactedHead` instead of its own copy, so long command output is masked over the same window everywhere.
 - [Security] When a Paseo connection fails to start, the error line in the server log no longer shows the password of a URL that runs past the 256-character cut.
+- [Fixed] Deleting or overwriting a custom profile keeps its `.trash/` copy when the clock is behind copies an earlier server run made. With 32 copies already kept, the new one sorted oldest and was pruned at once, so the script was gone although the delete reported success. Stamps now follow the newest copy in the trash directory, not a mark held in memory (`src/profiles.ts`).
+- [Fixed] Saving a custom profile over a FIFO, directory or device with that name is refused with a named error. A FIFO left the save waiting for ever, and every later save or delete of that name behind it (`src/profiles.ts`).
+- [Fixed] The launch dialog's cloud agent message may span lines, as its text area suggests and `sortie run --message` accepts. Any line break or tab was refused as a control character. Other controls still are (`src/launch.ts`).
+- [Fixed] A custom profile that is a symlink to a script can be launched. It was listed, but sortie refuses to open a script through a link, so every launch of it failed. The launch now passes the link's target (`src/launch.ts`).
+- [Fixed] **Prune old sessions** works with `sortie` 0.32.0 and later, where `sortie prune` only previews unless it gets `--yes`. Nothing was pruned and the page showed an unexplained error. 0.31.0, which refuses the flag, still prunes. If `sortie` is replaced while the server runs, the page says that nothing was removed and to restart (`src/sortie.ts`, `src/server.ts`).
+- [Security] A long `sortie` error, its log line and a failed launch copy's log line mask credentials before they are cut. A cut just past `--token`, or just ahead of the `@` after a URL password, left the value readable in the page and the log (`src/sortie.ts`, `src/copies.ts`).
 
 ## [0.15.0] - 2026-12-23
 

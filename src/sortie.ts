@@ -51,6 +51,27 @@ export type SortieResult = SortieOk | SortieErr;
 /** The slice of `Config` (`config.ts`) `sortieJSON` reads — sortie path plus the injected clocks — named structurally so this low-level spawner never value-imports `config.ts` (its `bun:sqlite`/Nomad load chain). `clock.ts` already takes the same structural `{now?}`. */
 export type SortieConfig = { sortie: string; now?: (() => number) | undefined; timers?: CollectTimers | undefined };
 
+/** Characters read past a cut so a credential the cut would split is masked whole. Bounded, as `redact` stalls on large hostile text. */
+const REDACT_MARGIN = 4096;
+
+/**
+ * Last `max` characters of `s`, redacted before the cut: cut first, a tail starting just past
+ * `--token` shows its value. The margin itself is dropped again, since a value at its far edge may
+ * have lost its name too; a tail masked down to less than the margin comes back shorter.
+ */
+export function redactedTail(s: string, max: number): string {
+  const near = tailChars(s, max + REDACT_MARGIN);
+  const clean = redact(near);
+  return tailChars(clean, near.length < s.length ? Math.min(max, clean.length - REDACT_MARGIN) : max);
+}
+
+/** First `max` characters of `s`, redacted before the cut like `redactedTail`: a cut ahead of the `@` or closing quote that marks a value would leave it readable. */
+function redactedHead(s: string, max: number): string {
+  const near = headChars(s, max + REDACT_MARGIN);
+  const clean = redact(near);
+  return headChars(clean, near.length < s.length ? Math.min(max, clean.length - REDACT_MARGIN) : max);
+}
+
 /** Parses the error line `-o json` writes on stderr: {"error":{"kind","message"}}. */
 export function parseSortieError(stderr: string, exitCode: number): SortieErr {
   // `\r?\n`: a CRLF-writing host (or a sortie shim under a Windows-style
@@ -71,7 +92,7 @@ export function parseSortieError(stderr: string, exitCode: number): SortieErr {
   // The tail is remote text too: a lone surrogate there is not valid Unicode scalar
   // text and no UTF-8 encoder can emit it, so clean it like the structured arm above
   // (and like the stdout document in `sortieJSON`).
-  const tail = replaceLoneSurrogates(tailChars(stderr, STDERR_TAIL_CHARS)).trim();
+  const tail = replaceLoneSurrogates(redactedTail(stderr, STDERR_TAIL_CHARS)).trim();
   return { ok: false, kind: "error", message: tail || `sortie exited ${exitCode}`, exitCode };
 }
 
@@ -99,7 +120,7 @@ function logSortieFailure(started: number, args: string[], r: SortieResult, now:
     kind: r.kind,
     exitCode: r.exitCode,
     durationMs: durationMsOf(now(), started),
-    error: tailChars(r.message, 1000) || null,
+    error: redactedTail(r.message, 1000) || null,
   };
   logLine("warn", "sortie command failed", fields, undefined, ts);
 }
@@ -167,7 +188,7 @@ export async function sortieJSON(cfg: SortieConfig, args: string[], cwd?: string
     // mid-string, trailing garbage) otherwise read identically from the preview
     // alone, and `logSortieFailure` logs only this message — the SyntaxError's
     // position/reason would be discarded exactly where the operator needs it.
-    return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document (${e instanceof Error ? e.message : String(e)}): ${headChars(stdout, PROTOCOL_PREVIEW_CHARS) || "(empty output)"}`, exitCode });
+    return done({ ok: false, kind: "protocol", message: `sortie printed no JSON document (${e instanceof Error ? e.message : String(e)}): ${stdout ? redactedHead(stdout, PROTOCOL_PREVIEW_CHARS) : "(empty output)"}`, exitCode });
   }
 }
 
@@ -179,6 +200,8 @@ export type Schema = {
   sessionName?: boolean;
   labels?: boolean;
   rendezvous?: string[];
+  /** `prune` lists `--yes` (0.32.0 and later): without it, it only previews. Older builds refuse the flag. */
+  pruneYes?: boolean;
   profiles: string[];
   backends: string[];
 };
@@ -253,6 +276,17 @@ export function cleanLaunchResult(r: SortieResult): SortieResult {
   return { ...r, message: redact(message) };
 }
 
+/** A `sortie prune` answer without its `removed` list is an error, never a finished prune: a build replaced since the schema was read may only have previewed. */
+export function prunedOrError(r: SortieResult): SortieResult {
+  if (!r.ok) return r;
+  const data = r.data as { removed?: unknown; dry_run?: unknown } | null;
+  if (Array.isArray(data?.removed)) return r;
+  const message = data?.dry_run === true
+    ? "sortie only previewed the prune and removed nothing; restart sortie-manager if sortie was updated while it ran"
+    : "sortie prune answered without the list of removed sessions, so what it removed is unknown";
+  return { ok: false, kind: "protocol", message, exitCode: 0 };
+}
+
 function enumOf(doc: SchemaDoc, command: string, name: string): string[] {
   if (!Array.isArray(doc.commands)) throw new Error(`sortie schema: ${command} has no ${name} enum`);
   // Non-array `args` on the matched command reads as no arg list (like the `workloadTTL`
@@ -296,8 +330,11 @@ export function parseSchema(doc: unknown): Schema {
   if (typeof doc !== "object" || doc === null) throw new Error("sortie schema: no version");
   const d = doc as SchemaDoc;
   if (typeof d.version !== "string" || d.version.trim() === "") throw new Error("sortie schema: no version");
-  const run = Array.isArray(d.commands) ? d.commands.find((c) => c !== null && typeof c === "object" && c.name === "run") : undefined;
+  const commands = Array.isArray(d.commands) ? d.commands : [];
+  const run = commands.find((c) => c?.name === "run");
   if (!run) throw new Error("sortie schema: no run command");
+  const pruneArgs = commands.find((c) => c?.name === "prune")?.args;
+  const pruneYes = Array.isArray(pruneArgs) && pruneArgs.some((a) => a?.name === "--yes");
   const runArgs = Array.isArray(run.args) ? run.args : [];
   const workloadTTL = runArgs.some((a) => a?.name === "--ttl");
   const sessionName = runArgs.some((a) => a?.name === "--name");
@@ -310,6 +347,7 @@ export function parseSchema(doc: unknown): Schema {
     ...(sessionName ? { sessionName } : {}),
     ...(labels ? { labels } : {}),
     ...(rendezvous ? { rendezvous } : {}),
+    ...(pruneYes ? { pruneYes } : {}),
     profiles: enumOf(d, "doctor", "--profile"),
     backends: enumOf(d, "run", "--backend"),
   };

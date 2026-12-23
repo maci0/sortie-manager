@@ -36,7 +36,7 @@ import { aggregate, journalScript, parseJournal, type RunStats } from "./gauntle
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page, type Reading } from "./metrics.ts";
 import { deleteProfile, listProfiles, ProfileError, saveProfile } from "./profiles.ts";
 import { errnoCode } from "./errno.ts";
-import { cleanDoctorReport, cleanLaunchResult, jsonDepth, MAX_JSON_DEPTH, parseSchema, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
+import { cleanDoctorReport, cleanLaunchResult, jsonDepth, MAX_JSON_DEPTH, parseSchema, prunedOrError, sortieJSON, type Schema, type SortieResult } from "./sortie.ts";
 import { SESSION_ID } from "./session.ts";
 import { PID_MAX } from "./pid.ts";
 import { Collector, type StatsData } from "./collector.ts";
@@ -1454,7 +1454,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // replays the settled outcome (a second `sortie prune` can only forget sessions
       // archived between the two runs); a failed prune frees its key.
       const pruneKey = idempotencyKey(req.headers);
-      const done = await fleetActions.guarded(pruneKey, "op:prune", "op:prune", async () => sortieJSON(cfg, ["prune"], undefined, { logFailure: true }));
+      const done = await fleetActions.guarded(pruneKey, "op:prune", "op:prune", async () => prunedOrError(await sortieJSON(cfg, ["prune", ...(schema.pruneYes ? ["--yes"] : [])], undefined, { logFailure: true })));
       if (done.kind === "mismatch") return bad(pruneKey ? "idempotency-key was already used with a different prune" : "prune already in progress", 409);
       if (pruneKey && !done.value.ok) fleetActions.forget(pruneKey, done.value);
       lsBust();

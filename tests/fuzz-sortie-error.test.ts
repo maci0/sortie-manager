@@ -85,6 +85,7 @@ test("fuzz: parseSortieError never throws, keeps kind/message lone-surrogate-fre
     // (`{"error":{"message":""}}`), never an invented fallback: either way the
     // pair assertion below pins it across the wire boundary.
     expect(typeof r.message, `${where} message is a string`).toBe("string");
+    if (!stderr.includes('{"error":')) expect(r.message.length, `${where} tail bounded`).toBeLessThanOrEqual(STDERR_TAIL_CHARS);
     // Pair across the wire boundary: kind and message survive JSON unchanged.
     const round = JSON.parse(JSON.stringify(r)) as typeof r;
     expect(round.kind, `${where} kind round-trip`).toBe(r.kind);
@@ -95,7 +96,7 @@ test("fuzz: parseSortieError never throws, keeps kind/message lone-surrogate-fre
   }
 });
 
-test("fuzz: parseSortieError takes the last well-formed error line, else the bounded tail", () => {
+test("fuzz: parseSortieError takes the last well-formed error line, past junk after it", () => {
   const rand = rng(SEED ^ 0x1a57);
   for (let i = 0; i < ITERS; i++) {
     // One well-formed error document, then junk lines after it: the scan walks
@@ -107,16 +108,7 @@ test("fuzz: parseSortieError takes the last well-formed error line, else the bou
     const stderr = `${doc}${tail ? `\n${tail}` : ""}`;
     const r = parseSortieError(stderr, 7);
     const where = `iter ${i} seed ${SEED}`;
-    // The structured arm cleans lone surrogates in kind and message; the expected
-    // values are the same strings with those replaced (never a U+FFFD pass-through).
-    expect(hasLoneSurrogate(r.message), `${where} message wire-clean`).toBe(false);
-    expect(hasLoneSurrogate(r.kind), `${where} kind wire-clean`).toBe(false);
-    expect(r.exitCode, `${where} exitCode`).toBe(7);
-    // Either the document (cleaned) or the bounded tail: never a third text inventing content.
-    expect(r.message.length <= Math.max(message.length, STDERR_TAIL_CHARS), `${where} message bounded by document or tail`).toBe(true);
-    // A lone surrogate in the document cannot survive: the parser's clean step
-    // rewrites it, so a message still carrying one must be the tail arm's text,
-    // which parseSortieError also cleans; either way hasLoneSurrogate
-    // above already failed the iteration if either arm leaked one.
+    // The document's own strings, with lone surrogates replaced: never the tail.
+    expect(r, where).toEqual({ ok: false, kind: kind.toWellFormed(), message: message.toWellFormed(), exitCode: 7 });
   }
 });

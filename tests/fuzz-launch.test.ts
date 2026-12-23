@@ -77,7 +77,8 @@ function assertArgv(spec: Record<string, unknown>, argv: string[], schema: Schem
   expect(argv[0], `${where} argv[0]`).toBe("run");
   for (const el of argv) {
     expect(typeof el, `${where} element type`).toBe("string");
-    expect(CONTROL.test(el), `${where} control char in ${JSON.stringify(el).slice(0, 40)}`).toBe(false);
+    // Only the message is prose and keeps line feeds and tabs.
+    expect(CONTROL.test(el.startsWith("--message=") ? el.replace(/[\n\t]/g, "") : el), `${where} control char in ${JSON.stringify(el).slice(0, 40)}`).toBe(false);
   }
   // Every option element is a known option with its value glued on: no user value
   // may smuggle a bare flag element outside the argument tail.

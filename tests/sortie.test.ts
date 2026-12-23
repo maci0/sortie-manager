@@ -192,3 +192,51 @@ test("sortieJSON stamps the caller's rid on its failure line and counts the call
     restoreStderr();
   }
 });
+
+const SECRET = "hunter2secret-value";
+/** A fake sortie printing `text` on `stream` and exiting `code`; the text comes from a file, so its bytes are exact. */
+function printing(name: string, stream: "stdout" | "stderr", text: string, code: number): string {
+  const path = fakeSortie(name, `cat "$0.txt"${stream === "stderr" ? " >&2" : ""}; exit ${code}`);
+  writeFileSync(`${path}.txt`, text);
+  return path;
+}
+
+test("a cut through a credential in long stderr never leaves its value in the message, wherever it falls", async () => {
+  // The kept tail starts just past `--token `.
+  const text = `start\nssh --token ${SECRET} ${"y ".repeat(4096)}`.slice(0, 18 + 4096);
+  expect(text.slice(-4096).startsWith(SECRET)).toBe(true);
+  const r = await sortieJSON(cfgFor(printing("cut-stderr", "stderr", text, 1)), ["ls"]);
+  expect(r.ok ? "" : r.message).toEndWith(" y y");
+  expect(JSON.stringify(r)).not.toContain("secret-value");
+  for (const shape of [`--token ${SECRET} `, `password : "${SECRET}" `, `Authorization: Basic ${SECRET} `, `https://me:${SECRET}@host `]) {
+    for (let at = 0; at <= shape.length; at++) {
+      const { message } = parseSortieError(`${"x ".repeat(6000)}${shape}${"y".repeat(4096 - at)}`, 1);
+      expect(message, `${shape} cut at ${at}`).not.toContain("secret-value");
+      expect(message).toEndWith("yyyy");
+    }
+  }
+  // A name further back than redaction reads: its value is dropped, even when masking shortens what follows.
+  const far = parseSortieError(`--token ${SECRET} --key ${"k".repeat(5000)} ${"z".repeat(8192 - 5000 - SECRET.length - 8)}`, 1);
+  expect(far.message).not.toContain("secret-value");
+  // Nothing to mask: the tail keeps its full length.
+  expect(parseSortieError(`${"a".repeat(20_000)}TAIL`, 1).message).toBe(`${"a".repeat(4092)}TAIL`);
+});
+
+test("the failure log and the stdout preview mask a credential their cut would split", async () => {
+  const { lines, restore } = captureStderr();
+  try {
+    const message = `ssh --token ${SECRET} ${"y".repeat(1000 - SECRET.length - 1)}`;
+    const failing = printing("cut-log", "stderr", JSON.stringify({ error: { kind: "remote", message } }), 1);
+    expect((await sortieJSON(cfgFor(failing), ["ls"], undefined, { logFailure: true })).ok).toBe(false);
+  } finally {
+    restore();
+  }
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain("yyyy");
+  expect(lines[0]).not.toContain("secret-value");
+  // The 200-character preview ends before the `@` that marks a URL password.
+  const url = `${"n".repeat(200 - 11 - SECRET.length)}\nhttps://m:${SECRET}@host/repo is not json\n`;
+  const r = await sortieJSON(cfgFor(printing("cut-stdout", "stdout", url, 0)), ["ls"]);
+  expect(r.ok ? "" : r.message).toContain("nnnn\nhttps://m:");
+  expect(JSON.stringify(cleanLaunchResult(r))).not.toContain("secret-value");
+});

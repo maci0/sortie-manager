@@ -1,7 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { getuid } from "node:process";
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { runInRequest } from "../src/requestctx.ts";
@@ -143,23 +143,36 @@ test("listProfiles returns every profile in name order past the read-pool width"
   expect(listed.map((p) => p.script)).toEqual(names.map((n) => `#!/bin/sh\necho ${n}\n`));
 });
 
-test("listProfiles tolerates a profile deleted after the directory read", async () => {
+test("listProfiles skips a profile deleted after the directory read, silently", async () => {
   const d = dir();
-  await saveProfile(d, "gone", "#!/bin/sh\necho hi\n");
   await saveProfile(d, "kept", "#!/bin/sh\necho kept\n");
-  // Delete between readdir and read is the race; drive it deterministically by
-  // interposing many saves/deletes of another name while listing.
+  // A dangling link answers like a file deleted mid-list: named by readdir, ENOENT from stat.
+  symlinkSync("deleted.sh", join(d, "gone.sh"));
+  const cap = captureStderr();
+  try {
+    expect((await listProfiles(d)).map((p) => p.name)).toEqual(["kept"]);
+  } finally {
+    cap.restore();
+  }
+  expect(cap.lines).toEqual([]);
+});
+
+test("listProfiles reads whole scripts while a profile is being overwritten", async () => {
+  const d = dir();
+  await saveProfile(d, "busy", "#!/bin/sh\necho hi\n");
+  await saveProfile(d, "kept", "#!/bin/sh\necho kept\n");
   const jobs: Promise<unknown>[] = [];
   for (let i = 0; i < 10; i++) {
     jobs.push(listProfiles(d));
-    jobs.push(saveProfile(d, "gone", `#!/bin/sh\necho v${i}\n`).catch(() => {}));
+    jobs.push(saveProfile(d, "busy", `#!/bin/sh\necho v${i}\n`));
   }
-  const listed = await Promise.all(jobs);
-  // Exactly the 10 list results assert; a non-array (a rejected list) fails here
-  // instead of being silently skipped by a conditional assertion.
-  const lists = listed.filter((l): l is CustomProfile[] => Array.isArray(l));
+  const lists = (await Promise.all(jobs)).filter((l): l is CustomProfile[] => Array.isArray(l));
   expect(lists).toHaveLength(10);
-  for (const l of lists) expect(l.every((p) => p.script.startsWith("#!"))).toBe(true);
+  // The rename is atomic: the name never goes missing and no read is torn.
+  for (const l of lists) {
+    expect(l.map((p) => p.name)).toEqual(["busy", "kept"]);
+    expect(defined(l[0]).script).toMatch(/^#!\/bin\/sh\necho (hi|v\d)\n$/);
+  }
 });
 
 test("saveProfile overwrite preserves the prior version in .trash for rename-back restore", async () => {
@@ -535,4 +548,43 @@ test("a stepped-back wall clock cannot make the newest trash copy prune first", 
   const trash = readdirSync(join(d, ".trash")).sort();
   expect(trash).toHaveLength(32);
   expect(readFileSync(join(d, ".trash", defined(trash.at(-1))), "utf8")).toBe("#!/bin/sh\necho v34\n");
+});
+
+test("a clock behind the copies an earlier server run left cannot prune the newest trash copy", async () => {
+  const d = dir();
+  const trash = join(d, ".trash");
+  mkdirSync(trash);
+  // A full trash stamped by an earlier process: nothing in this process has seen these stamps.
+  const earlier = 1_800_000_000_000;
+  for (let i = 0; i < 32; i++) writeFileSync(join(trash, `demo.${(earlier + i).toString(36).padStart(11, "0")}.sh`), `#!/bin/sh\necho old${i}\n`);
+  const now = () => 1_700_000_000_000;
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n", undefined, now);
+  await saveProfile(d, "demo", "#!/bin/sh\necho v2\n", undefined, now);
+  await deleteProfile(d, "demo", now);
+  const names = readdirSync(trash).sort();
+  expect(names).toHaveLength(32);
+  expect(names.slice(-2).map((f) => readFileSync(join(trash, f), "utf8"))).toEqual(["#!/bin/sh\necho v1\n", "#!/bin/sh\necho v2\n"]);
+});
+
+test("a file in the trash whose name is no stamp neither moves later stamps nor gets overwritten", async () => {
+  const d = dir();
+  const trash = join(d, ".trash");
+  mkdirSync(trash);
+  // "zzzzzzzzzzz" parses as a base36 number past any clock (and past safe integers).
+  writeFileSync(join(trash, "demo.zzzzzzzzzzz.sh"), "#!/bin/sh\necho mine\n");
+  await saveProfile(d, "demo", "#!/bin/sh\necho v1\n");
+  await deleteProfile(d, "demo", () => 1_700_000_000_000);
+  expect(readdirSync(trash).sort()).toEqual(["demo.000loyw3v28.sh", "demo.zzzzzzzzzzz.sh"]);
+  expect(readFileSync(join(trash, "demo.zzzzzzzzzzz.sh"), "utf8")).toBe("#!/bin/sh\necho mine\n");
+});
+
+test("saveProfile refuses a FIFO or directory on the profile path instead of waiting on it", async () => {
+  const d = dir();
+  // Reading a FIFO with no writer never returns, which would hold every later save and delete of that name.
+  expect(Bun.spawnSync(["mkfifo", join(d, "pipe.sh")]).exitCode).toBe(0);
+  mkdirSync(join(d, "folder.sh"));
+  for (const name of ["pipe", "folder"]) {
+    await expect(saveProfile(d, name, "#!/bin/sh\necho hi\n")).rejects.toThrow(`profile path is not a regular file: ${name}`);
+  }
+  expect(readdirSync(d).sort()).toEqual(["folder.sh", "pipe.sh"]);
 });
