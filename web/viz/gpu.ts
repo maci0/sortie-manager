@@ -265,7 +265,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       el.style.overflow = "hidden";
       el.style.textOverflow = "ellipsis";
     }
-    if (detail) el.append(" ", Object.assign(document.createElement("span"), { className: "detail", textContent: detail }));
+    // `dir` isolates it: after a right-to-left name, "13 tok/s" had its number moved in front of the name.
+    if (detail) el.append(" ", Object.assign(document.createElement("span"), { className: "detail", textContent: detail, dir: "ltr" }));
     const o = new CSS2DObject(el);
     o.center.set(cx, cy);
     o.position.set(p.x, -p.y, 1);

@@ -146,6 +146,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Disk read and write rates are no longer doubled on machines whose NVMe drives support multipath, as many server drives do. The kernel lists such a drive twice (`nvme0n1` and `nvme0c0n1`) with the same traffic, and both were added up.
 - [Fixed] **Uncommitted work** on the gauntlet panel says "clean" for a clean checkout when git on the machine is set to show the branch in every status (`status.branch`). It listed the branch line as if it were a change.
 - [Fixed] The GPU line of an open machine shows VRAM in whole MiB. A card that reports bytes, as AMD cards do, read "VRAM 3525.34765625/26608 MiB".
+- [Fixed] With Full graphics, the token rate beside a machine with a Hebrew or Arabic name stays whole on the map. Its number stood in front of the name and "tok/s" behind it; Plain graphics were right.
 
 ## [0.15.0] - 2026-12-23
 

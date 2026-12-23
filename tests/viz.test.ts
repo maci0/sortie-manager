@@ -6,7 +6,7 @@ import { SERIES } from "../web/series.ts";
 import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
 import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
 import { PotatoScope, PotatoTopology } from "../web/viz/potato.ts";
-import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp } from "../web/viz/model.ts";
+import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp, type TopologyView } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
   // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
@@ -990,6 +990,41 @@ test("the GPU map presents a rebuild at once and redraws on ticks only while a r
   } finally {
     for (const s of spies) s.mockRestore();
   }
+});
+
+type Label = { textContent?: string; className?: string; dir?: string; style: Record<string, unknown> };
+/** Both maps on one stubbed host. `made` lists the elements created so far, `scene` is the GPU map's last frame. */
+async function withMaps(ctx: unknown, body: (gpu: TopologyView, plain: TopologyView, made: Label[], scene: () => Object3D, host: HTMLElement) => void | Promise<void>): Promise<void> {
+  const made: Label[] = [];
+  let scene: Object3D | null = null;
+  const spies = [
+    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
+    spyOn(WebGPURenderer.prototype, "render").mockImplementation((s) => { scene = s; }),
+    spyOn(WebGPURenderer.prototype, "setAnimationLoop").mockImplementation(async () => {}),
+    spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
+  ];
+  try {
+    await withDom(ctx, async (host) => {
+      const create = document.createElement.bind(document);
+      Object.assign(document, { createElement: (tag: string) => { const e = create(tag); made.push(e as unknown as Label); return e; } });
+      let lost = false;
+      const gpu = await createGpuTopology(host, () => { lost = true; });
+      const plain = new PotatoTopology(host);
+      await body(gpu, plain, made, () => defined(scene), host);
+      expect(lost).toBe(false);
+      plain.dispose();
+      await gpu.dispose();
+    });
+  } finally {
+    for (const s of spies) s.mockRestore();
+  }
+}
+test("the GPU map keeps a figure whole after a right-to-left name", async () => {
+  await withMaps(null, (gpu, _, made) => {
+    gpu.render({ machines: [{ id: "a", label: "\u05e9\u05dc\u05d5\u05dd", detail: "13 tok/s", lamp: "running", backend: "grok" }], selected: null, activity: null });
+    // Without a direction of its own the figure read "13 <name> tok/s".
+    expect(made.filter((e) => e.className === "detail").map((e) => [e.textContent, e.dir])).toEqual([["13 tok/s", "ltr"]]);
+  });
 });
 
 test("the plain map draws a packed fleet's connectors and outlines under its state squares", async () => {
