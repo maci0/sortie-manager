@@ -1093,3 +1093,12 @@ test("a fleet list that never comes is told although newer reads are already wai
   expect(refresh.match(/if \(gen < fleetShown\) return;/g)).toHaveLength(2);
   expect(refresh).not.toContain("gen !== fleetGen");
 });
+
+test("a refused telemetry stream reads as one that could not open", () => {
+  // An error event is always followed by close, whose text replaced it at once.
+  const watch = fnBody("function watchStats(");
+  expect(watch).toContain('ws.addEventListener("open", () => { opened = true; });');
+  expect(watch).toContain('disconnected(opened ? "Telemetry stream closed;');
+  expect(watch).toContain(': "Telemetry stream could not open; pick the machine again to retry");');
+  expect(watch).not.toContain('addEventListener("error"');
+});

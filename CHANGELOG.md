@@ -138,6 +138,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Clearing the fleet filter with Escape tells a screen reader how many machines are shown. It said "showing all machines" even while a state chip or a view still hid some.
 - [Fixed] Cloning a machine, or picking a preset, with a custom profile says that your profiles could not be read when that is the reason. It said the profile is no longer offered.
 - [Fixed] The fleet list says that it could not be read when every read hangs, as with a stalled SSH tunnel to the manager or a `sortie ls` that waits on its provider. Each read timed out after two minutes, but newer ones were always under way by then, so the page kept showing the old fleet under its last "Updated" time.
+- [Fixed] A telemetry stream that the server refuses, for example after the session expired, says that it could not open. The page wrote that and replaced it at once with "Telemetry stream closed".
 
 ## [0.15.0] - 2026-12-23
 

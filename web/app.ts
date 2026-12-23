@@ -1636,15 +1636,12 @@ function watchStats(id: string) {
     }
   });
   // Name a socket that never opened (refused stream) distinctly from a live
-  // stream lost mid-read: the close that follows says "closed", which reads as
-  // an ended stream when nothing ever ran.
-  ws.addEventListener("error", () => {
-    if (ws !== statsWS) return;
-    disconnected(`Telemetry stream for ${picked ? shortName(picked) : id} could not open; pick the machine again to retry`);
-  });
+  // stream lost mid-read: "closed" reads as an ended stream when nothing ever ran.
+  let opened = false;
+  ws.addEventListener("open", () => { opened = true; });
   ws.addEventListener("close", () => {
     if (ws !== statsWS) return;
-    disconnected("Telemetry stream closed; pick the machine again to reopen it");
+    disconnected(opened ? "Telemetry stream closed; pick the machine again to reopen it" : "Telemetry stream could not open; pick the machine again to retry");
   });
 }
 
