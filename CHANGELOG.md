@@ -8,6 +8,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A desktop whose VNC server has gone closes within a second. A thumbnail, which never types, used to keep its last frame and its connection until the page left it.
 - [Fixed] A desktop on a port other than 5901 opens on machines whose login shell is zsh.
 - [Fixed] Profile panels stay whole when remote text has no final newline or starts a line with `@@`: the k0s and Nomad cards no longer lose the section after a health answer, and a run log caught mid-line or holding a diff no longer empties the panel or cuts the log short.
+- [Fixed] The Tailscale paths, Nomad client and Result cards read real answers again. Field names such as `PublicKey`, `TokenTTL` and `tokens_per_s` were redacted before the JSON was parsed, which showed raw text or dropped the card. A result field named like a credential now shows `[redacted]`.
 
 ## [0.15.0] - 2026-12-23
 

@@ -169,6 +169,10 @@ function jsonRecord(text: string): Record<string, unknown> | null {
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
+/** Remote text that should have been JSON, as a card shows it: cleaned and redacted, then cut. */
+const rawText = (text: string): string => headChars(redact(replaceLoneSurrogates(text)), 300);
+
+/** Takes the answer as received: redacting JSON text first breaks it at fields such as `TokenTTL`. */
 function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
   const cards: Card[] = [{ kind: "lines", title: "Client health", lines: health.length ? health : ["no answer from the client API"] }];
   if (!agentJSON) return cards;
@@ -197,7 +201,7 @@ function nomadCards(agentJSON: string | undefined, health: string[]): Card[] {
       ],
     });
   } catch {
-    cards.push({ kind: "lines", title: "Nomad client", lines: [headChars(agentJSON, 300)] });
+    cards.push({ kind: "lines", title: "Nomad client", lines: [rawText(agentJSON)] });
   }
   return cards;
 }
@@ -219,7 +223,7 @@ function peerPath(p: TailscalePeer): [kind: string, label: string] {
   return relay ? ["DERP", `DERP ${relay}`] : ["Unknown", "n/a"];
 }
 
-/** One row per tailnet peer with its current path, so a worker that fell back from a peer relay to DERP shows. */
+/** One row per tailnet peer with its current path, so a worker that fell back from a peer relay to DERP shows. Takes the status as received (see nomadCards): `PublicKey` is in every peer. */
 function tailscaleCard(statusJSON: string | undefined): Card | null {
   if (!statusJSON) return null; // no tailscaled on the machine
   try {
@@ -243,7 +247,7 @@ function tailscaleCard(statusJSON: string | undefined): Card | null {
     };
   } catch {
     // not JSON: tailscale printed an error (stopped daemon, no permission), shown as it came
-    return { kind: "lines", title: "Tailscale paths", lines: [headChars(statusJSON, 300)] };
+    return { kind: "lines", title: "Tailscale paths", lines: [rawText(statusJSON)] };
   }
 }
 
@@ -271,6 +275,18 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first}..${last}` };
 }
 
+/**
+ * A result field's displayed value. A field named like a credential hides its string or number, except a
+ * number under a plural name (`tokens_per_s`, `keys_checked`), which counts something.
+ */
+function resultValue(key: string, v: unknown): string {
+  if (v === null) return "n/a";
+  const hideable = typeof v === "string" || (typeof v === "number" && !/tokens|keys/i.test(key));
+  if (hideable && redact(`${key}: x`) !== `${key}: x`) return "[redacted]";
+  return typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v);
+}
+
+/** Takes the line as received (see nomadCards): redacted text is not JSON once a field is named like a credential. */
 function resultCard(line: string | undefined): Card | null {
   if (!line) return null;
   try {
@@ -284,8 +300,8 @@ function resultCard(line: string | undefined): Card | null {
     const rows: [string, string][] = Object.entries(r)
       .filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v))
       // Keys and values redacted after parse: a JSON `\uXXXX` escape hides the credential
-      // shape from the line-level redact, and JSON.parse restores it (`token\u003d…`).
-      .map(([k, v]) => [redact(replaceLoneSurrogates(k)), v === null ? "n/a" : typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v)] as [string, string])
+      // shape in the text, and JSON.parse restores it (`token\u003d…`).
+      .map(([k, v]) => [redact(replaceLoneSurrogates(k)), resultValue(k, v)] as [string, string])
       .sort((a, b) => codepoint(a[0], b[0]) || codepoint(a[1], b[1]));
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
@@ -304,10 +320,8 @@ export function parseProbe(profile: string, output: string): Card[] {
   // Credential-flag values are redacted from every displayed remote line (processes, run log,
   // result, commits/worktree): a workload can print a flag-shaped secret anywhere it controls
   // output, not only in `ps` args. Redaction runs before the grapheme cut so a cut cannot
-  // split a flag from its value and show the value alone. `result` JSON values pass through
-  // redact() as text first, then resultCard filters to scalar fields.
-  // Remote JSON (result fields, tailscale/nomad names) can carry a lone surrogate via "\ud800":
-  // clean it at this one ingestion point so no card field reaches the wire with an unpaired half.
+  // split a flag from its value and show the value alone. JSON sections (result, tailscale,
+  // agent) go to their cards as received and are cleaned and redacted there, field by field.
   // Memoized per section: `worktree`/`runlog` are read twice below (length check then card,
   // blender progress then card), and each re-read re-ran 8 regex redactions per line.
   const memo = new Map<string, string[]>();
@@ -334,12 +348,12 @@ export function parseProbe(profile: string, output: string): Card[] {
       cards.push({ kind: "kv", title: "Worker", rows: [["Kubelet health", get("kubelet").join(" ") || "n/a"], ["Data dir entries", String(get("datadir").length)]] });
       cards.push({ kind: "lines", title: "Processes", lines: get("processes") });
       {
-        const ts = tailscaleCard(get("tailscale")[0]);
+        const ts = tailscaleCard(s.get("tailscale")?.[0]);
         if (ts) cards.push(ts);
       }
       break;
     case "nomad":
-      cards.push(...nomadCards(get("agent").join("\n") || undefined, get("health")));
+      cards.push(...nomadCards(s.get("agent")?.join("\n") || undefined, get("health")));
       break;
     case "blender": {
       const p = blenderProgress(get("processes"), get("runlog"));
@@ -347,7 +361,7 @@ export function parseProbe(profile: string, output: string): Card[] {
       break;
     }
   }
-  const result = resultCard(get("result")[0]);
+  const result = resultCard(s.get("result")?.[0]);
   if (result) cards.push(result);
   if (s.has("runlog")) cards.push({ kind: "lines", title: "Run log", lines: get("runlog") });
   return cards;

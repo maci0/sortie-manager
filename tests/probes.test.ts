@@ -630,3 +630,30 @@ test("a run log holding diff hunks or a literal @@end is shown whole", async () 
   const cards = await runProbe("bench", { files: { "run.log": "before\n@@ -1,3 +1,4 @@ func main\n+added\n@@end\nafter\n" } });
   expect(cardOf(cards, "Run log")).toEqual({ kind: "lines", title: "Run log", lines: ["before", " @@ -1,3 +1,4 @@ func main", "+added", " @@end", "after"] });
 });
+
+test("remote JSON is parsed before it is redacted, so credential-named fields cannot break a card", () => {
+  // The shapes real services print. Redacting the text first turned `"PublicKey": "nodekey:…",`
+  // and `"TokenTTL":30000000000}` into invalid JSON, and the card fell back to raw text.
+  const peer = { ID: "n2", PublicKey: "nodekey:bbbb", HostName: "worker", Online: true, Active: true, CurAddr: "198.51.100.7:41641", Relay: "iad" };
+  const status = JSON.stringify({ Version: "1.80.0", HaveNodeKey: true, Self: { PublicKey: "nodekey:aaaa", HostName: "me" }, Peer: { "nodekey:bbbb": peer } }, null, 2).replaceAll("\n", "");
+  expect(cardOf(parseProbe("k0s", `@@tailscale\n${status}\n@@end\n`), "Tailscale paths")).toEqual({
+    kind: "kv", title: "Tailscale paths", rows: [["worker", "direct 198.51.100.7:41641"]], paths: ["Direct"],
+  });
+  const agent = JSON.stringify({ config: { ACL: { ReplicationToken: "", TokenTTL: 30000000000 }, Datacenter: "dc1", Client: { NodeClass: "gpu" } }, member: { Name: "vm-1" }, stats: { client: { num_allocations: "3" } } });
+  expect(cardOf(parseProbe("nomad", `@@agent\n${agent}\n@@end\n`), "Nomad client")).toMatchObject({
+    kind: "kv", rows: [["Node", "vm-1"], ["Datacenter", "dc1"], ["Node class", "gpu"], ["Known servers", "n/a"], ["Allocations", "3"], ["Last heartbeat", "n/a"]],
+  });
+  expect(parseProbe("bench", '@@result\n{"tokens_per_s": 123.4, "wall_s": 9}\n@@end\n')).toEqual([{ kind: "kv", title: "Result", rows: [["tokens_per_s", "123.4"], ["wall_s", "9"]] }]);
+});
+
+test("a result field named like a credential hides its value", () => {
+  const result = { password: "hunter2", api_key: "k-123", admin_password: 4711, has_token: true, secret: null, note: "--token abc123 ok" };
+  expect(parseProbe("bench", `@@result\n${JSON.stringify(result)}\n@@end\n`)).toEqual([{
+    kind: "kv", title: "Result",
+    rows: [["admin_password", "[redacted]"], ["api_key", "[redacted]"], ["has_token", "true"], ["note", "--token [redacted] ok"], ["password", "[redacted]"], ["secret", "n/a"]],
+  }]);
+  // Text that is not JSON is still redacted before it is cut for display.
+  const raw = JSON.stringify(parseProbe("nomad", "@@agent\nPermission denied: token=abc123\n@@end\n"));
+  expect(raw).toContain("token=[redacted]");
+  expect(raw).not.toContain("abc123");
+});
