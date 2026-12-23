@@ -162,6 +162,7 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
         own.push(`${rendered}="${val}"`);
       } else {
         if (renderedSeen?.has(key)) return null;
+        renderedSeen?.add(key);
         own.push(`${key}="${val}"`);
       }
       pos = valEnd + 1;
@@ -348,6 +349,8 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
 
 /** Where a rendered sample's series ends: the value and timestamp after it hold no brace. */
 const seriesEnd = (sample: string): number => sample.lastIndexOf("}");
+const sampleSeries = (sample: string): string => sample.slice(0, seriesEnd(sample));
+const sampleName = (sample: string): string => sample.slice(0, sample.indexOf("{"));
 
 /** Families to render, by name. Pages can disagree on where a suffixed name belongs: `h_count` inside histogram `h` on one
  *  machine, a family of its own on another. Rendered apart, that name spans two groups and strict parsers refuse the page,
@@ -355,6 +358,17 @@ const seriesEnd = (sample: string): number => sample.lastIndexOf("}");
 function families(page: Page): Map<string, Family> {
   const out = new Map<string, Family>();
   const home = new Map<string, Family>(); // every name, a folded one mapped to its base
+  // Read once per base: a page can fold a long chain (`h_sum`, `h_sum_sum`, …) into one large family.
+  const held = new Map<Family, { names: Set<string>; series: Set<string> }>();
+  const heldBy = (base: Family) => {
+    let h = held.get(base);
+    if (!h) {
+      h = { names: new Set(base.samples.map(sampleName)), series: new Set(base.samples.map(sampleSeries)) };
+      held.set(base, h);
+      base.samples = [...base.samples]; // the page keeps its own list
+    }
+    return h;
+  };
   // Code point order puts a base before its suffixed names.
   for (const name of [...page.keys()].sort(codepoint)) {
     const f = defined(page.get(name));
@@ -362,9 +376,14 @@ function families(page: Page): Map<string, Family> {
     const suffix = FAMILY_SUFFIXES.find((x) => name.endsWith(x));
     const base = suffix && home.get(name.slice(0, -suffix.length));
     if (base && (((base.type === "histogram" || base.type === "summary") && /_(?:bucket|sum|count)$/.test(name))
-      || base.samples.some((s) => s.startsWith(`${name}{`)))) {
-      const held = new Set(base.samples.map((s) => s.slice(0, seriesEnd(s)))); // a repeated series keeps the base's sample
-      base.samples = [...base.samples, ...f.samples.filter((s) => !held.has(s.slice(0, seriesEnd(s))))];
+      || heldBy(base).names.has(name))) {
+      const { names, series } = heldBy(base);
+      for (const s of f.samples) {
+        if (series.has(sampleSeries(s))) continue; // a repeated series keeps the base's sample
+        series.add(sampleSeries(s));
+        names.add(sampleName(s));
+        base.samples.push(s);
+      }
       home.set(name, base);
     } else {
       const own = { ...f };

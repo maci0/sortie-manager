@@ -117,6 +117,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] **Submit job** in the Nomad dialog starts the job again after a stop, even when an earlier submit of that job lost its answer within the last ten minutes. The page said "Submitted" and the job stayed stopped; the same held for a repeated stop.
 - [Fixed] A desktop on a machine without bash no longer turns to garbage after its container is paused or its host suspended while the picture is being sent. The Python bridge dropped the rest of a block of screen data when a write was cut short, which misplaced everything after it.
 - [Fixed] The Result card of a custom script hides a number under a name such as `keystore_password`. The letters `keys` in it read as a count, so the number was shown.
+- [Internal] Keeping each metric name in one family on the fleet `/metrics` page takes time in line with the page size, also when one machine sends a long chain of names (`h_sum`, `h_sum_sum`, and so on) that all belong to one large histogram.
+- [Fixed] A sample that carries both of the labels the fleet `/metrics` page adds (`machine` and `repo`) and one already named `exported_machine` or `exported_repo` no longer gets that label twice, which made Prometheus reject the whole page. Such a sample is dropped, as it already was with its labels in another order.
+- [Fixed] After changing `SORTIE_MANAGER_ALERT_ROUTES` from `history` to `log`, a disk that is still full, memory still under pressure or a machine still disconnected is written to the log. Alerts stored under the old setting silenced it for up to seven days.
+- [Fixed] A Nomad task log shows every line again when one of them holds a terminal title or link that was never closed, or text that was encoded twice (`â€` in place of a quote). The log ended at that line with nothing saying so.
 
 ## [0.15.0] - 2026-12-23
 

@@ -231,8 +231,10 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
   // tails read as a dead endpoint. Each `read` mints its own timeout signal.
   const origin = `${cfg.tls ? "https" : "http"}://127.0.0.1:${cfg.port}`;
   function clean(value: string): string {
+    // `stripANSI` sees an escape character to the end of its line, as in `redact`: given the whole log, it drops everything
+    // after a title that was never closed, or after an 8-bit opener (U+0090, U+009D), which text encoded twice contains.
     // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
-    const text = Bun.stripANSI(value).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+    const text = value.replace(/\x1b[^\n]*/g, (rest) => Bun.stripANSI(rest)).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
     return redact(cfg.token ? text.replaceAll(cfg.token, "[redacted]") : text);
   }
   const description = (value: unknown) => typeof value === "string" ? truncateUtf8(clean(value), 512) : "";

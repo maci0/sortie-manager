@@ -328,6 +328,8 @@ export class MetricHistory {
           cpu = excluded.cpu, memory = excluded.memory`);
     this.pruneHost = this.db.query("DELETE FROM history_host WHERE at < ?");
     this.pruneAlert = this.db.query("DELETE FROM history_alert WHERE at < ?");
+    // Without the history route no alert is stored, so any in the file are from an earlier setting.
+    if (!this.routes.has("history")) return;
     // Re-running a sample after a crash-restart (or a long drop) must not
     // re-notify a condition the stored ledger says is already active: prime
     // each watched session's in-memory incident from its newest stored alert,

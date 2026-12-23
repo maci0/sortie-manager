@@ -169,6 +169,20 @@ x{machine="20261211-122115",repo="o/a",a="1"} 7
 `);
 });
 
+test("a renamed label that meets its new name in any order drops the sample, never writes the name twice", () => {
+  // Two injected labels: the first rename is over when the plain `exported_…` label and its namesake arrive.
+  for (const own of [
+    'repo="1",exported_machine="2",machine="3"',
+    'repo="1",machine="2",exported_machine="3"',
+    'exported_machine="1",repo="2",machine="3"',
+    'machine="1",exported_repo="2",a="3",repo="4"',
+  ]) {
+    const page: Page = new Map();
+    addPage(page, `x{${own}} 1\ngood 1\n`, { machine: "m", repo: "o/r" });
+    expect(render(page), own).toBe('# TYPE good untyped\ngood{machine="m",repo="o/r"} 1\n');
+  }
+});
+
 test("a remote page's own label values fold to NFC too: one spelling per agent across machines", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE m gauge\nm{agent=\"cafe\u0301\"} 1\n", { machine: "a" });
@@ -580,6 +594,20 @@ test("a long digit run or a padded label list costs linear time: one machine's p
   const page: Page = new Map();
   addPage(page, "# HELP x one\rtwo\nx 1\n", {});
   expect(render(page)).toBe("# HELP x one two\n# TYPE x untyped\nx{} 1\n");
+});
+
+test("suffixed names that all fold into one large family render in linear time", () => {
+  // `h_sum`, `h_sum_sum`, … each belong to the histogram typed after them.
+  let chain = "";
+  for (let name = "h_sum"; chain.length < 256 * 1024; name += "_sum") chain += `${name} 1\n`;
+  const base = Array.from({ length: 20_000 }, (_, i) => `h{a="${i}"} 1\n`).join("");
+  const page: Page = new Map();
+  addPage(page, `${chain}# TYPE h histogram\n${base}`, { machine: "m" });
+  const start = Date.now();
+  const out = render(page);
+  expect(Date.now() - start).toBeLessThan(1000);
+  expect(out.match(/^# TYPE /gm)).toHaveLength(1);
+  expect(out.split("\n")).toHaveLength(1 + chain.split("\n").length - 1 + 20_000 + 1);
 });
 
 test("a sample Prometheus would refuse is dropped, on both merge paths, instead of voiding the fleet page", () => {

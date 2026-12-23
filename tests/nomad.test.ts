@@ -200,6 +200,23 @@ describe("Nomad job inspection", () => {
       expect(get).toHaveBeenCalledTimes(3);
     } finally { get.mockRestore(); }
   });
+
+  test("a terminal sequence that never ends, or text encoded twice, hides nothing after its line", async () => {
+    let body = "";
+    const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) =>
+      new URL(String(input)).pathname.endsWith("/allocations") ? Response.json(list) : new Response(body), { preconnect: fetch.preconnect }));
+    const read = async (text: string) => {
+      body = text;
+      return nomad(cfg, job, { allocation, task, stream: "stdout" });
+    };
+    try {
+      expect(await read("one\n\x1b]0;title\ntwo\n\x1b[31mthree\x1b[0m\n")).toEqual({ text: "one\n\ntwo\nthree\n", truncated: false });
+      // A closing quote and a Cyrillic letter encoded twice hold U+009D and U+0090, the 8-bit openers of a title and a device string.
+      expect(await read("\u00e2\u0080\u009dsaid\ntwo \u00d0\u0090b\nthree\n")).toEqual({ text: "\u00e2said\ntwo \u00d0b\nthree\n", truncated: false });
+      // Escape sequences still go before redaction.
+      expect(await read("password\x1b[0m=hunter2 \x1b]0;t\x07end\nlocal-\x1b[1mtest-credential\n")).toEqual({ text: "password=[redacted] end\n[redacted]\n", truncated: false });
+    } finally { get.mockRestore(); }
+  });
 });
 
 function tlsFixture(dir: string) {
