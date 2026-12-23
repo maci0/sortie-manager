@@ -442,6 +442,19 @@ test("addPage and render redact credential-shaped remote text from the fleet pag
   expect(out).toContain("[redacted]");
 });
 
+test("a label value with escape sequences renders the same on both merge paths", () => {
+  // The sequence hides the credential word from the fast path's own check, which then copied the value as it was.
+  const labels = (text: string) => {
+    const page: Page = new Map();
+    addPage(page, text, { machine: "m" });
+    return render(page);
+  };
+  for (const [value, clean] of [["pass\x1b[0mword=hunter2", "password=[redacted]"], ["\x1b[36mready\x1b[0m", "ready"]] as const) {
+    expect(labels(`m{path="${value}"} 1\n`)).toContain(`\nm{machine="m",path="${clean}"} 1\n`);
+    expect(labels(`m{path="${value}",x="a\\\\b"} 1\n`)).toContain(`\nm{machine="m",path="${clean}",x="a\\\\b"} 1\n`); // backslash forces the slow path
+  }
+});
+
 test("sample timestamps render in epoch ms: seconds normalized, negative and far-future dropped", () => {
   const page: Page = new Map();
   addPage(page, "# TYPE x gauge\nx{a=\"s\"} 1 1796996340\nx{a=\"ms\"} 2 1796996340000\nx{a=\"neg\"} 3 -1000\nx{a=\"far\"} 4 99999999999999999\nx{a=\"zero\"} 5 0\n", { machine: "m" });

@@ -10,7 +10,7 @@
  */
 import { expect, test } from "bun:test";
 import { fuzzEnv, fuzzIters, pick, rng } from "./fixtures/fuzz-harness.ts";
-import { redact, REDACT_MARGIN, redactedHead, redactedTail } from "../src/redact.ts";
+import { redact, REDACT_MARGIN, redactDeep, redactedHead, redactedTail } from "../src/redact.ts";
 import { headChars, tailChars } from "../src/text.ts";
 
 const SEED = fuzzEnv("FUZZ_SEED", 0x5eed);
@@ -76,6 +76,16 @@ const ORDINARY = [
   "token bucket rate limiter warmed up",
 ] as const;
 
+/** Complete escape sequences as programs write them: colors, erase and cursor, `tput sgr0`, reset, a title, a link, tmux passthrough. */
+const ESCAPES = ["\x1b[0m", "\x1b[36m", "\x1b[34;1m", "\x1b[38;2;1;2;3m", "\x1b[K", "\x1b[2K", "\x1b[1G", "\x1b[?25l", "\x1b(B\x1b[m", "\x1bc", "\x1b]0;a title\x07", "\x1b]8;;https://host/\x1b\\", "\x1bPq#0\x1b\\"] as const;
+
+/** `text` with escape sequences put in at random places, inside words too. */
+function fuzzEscaped(rand: () => number, text: string): string {
+  let out = "";
+  for (const ch of text) out += (rand() < 0.2 ? pick(rand, ESCAPES) : "") + ch;
+  return out + (rand() < 0.5 ? pick(rand, ESCAPES) : "");
+}
+
 const WORD_PIECES = ["token", "secret", "key", "password", "a", "-", "--", "=", ":", " ", '"', "'", "__proto__", "Authorization", "Bearer", "ghp_", "x".repeat(200)] as const;
 
 /** Byte-soup guided by credential vocabulary: long flag/assignment-like words
@@ -110,6 +120,11 @@ test("fuzz: redact never leaves a planted secret, is idempotent, and leaves ordi
     expect(redact(out), `${where} idempotent`).toBe(out);
     const ordinary = pick(rand, ORDINARY);
     expect(redact(ordinary), `${where} ordinary untouched`).toBe(ordinary);
+    // Escape sequences change nothing: neither what is hidden nor the text around it.
+    for (const text of [planted, ordinary]) {
+      const escaped = fuzzEscaped(rand, text);
+      expect(redact(escaped), `${where} escaped ${JSON.stringify(escaped)}`).toBe(redact(text));
+    }
   }
 });
 
@@ -160,6 +175,43 @@ test("redact replaces a JSON number alone and leaves counts, booleans and null",
   for (const s of ["password: 123456", "tokens: 123456", "TOKEN=123456", "--token 123456"]) expect(redact(s), s).not.toContain("123456");
 });
 
+test("redact hides a value that terminal escape sequences separate from its name", () => {
+  // The sequence stood between the name and its `=`, so no pattern matched and the value was shown.
+  for (const [line, clean] of [
+    ["\x1b[36mpassword\x1b[0m=hunter2", "password=[redacted]"],
+    ["\x1b[36mtoken\x1b[0m: hunter2", "token: [redacted]"],
+    ["\x1b[36m--token\x1b[0m hunter2 rest", "--token [redacted] rest"],
+    ['{\x1b[34;1m"password"\x1b[0m\x1b[39m:\x1b[0m \x1b[0;32m"hunter2"\x1b[0m}', '{"password": [redacted]}'],
+    // Here the sequence itself was taken as the value, and the value after it stayed.
+    ["password:\x1b[0m hunter2", "password: [redacted]"],
+    // The `m` that ends a color is a word character: no boundary in front of a bare token.
+    [`\x1b[32mghp_${"hunter2".repeat(5)}\x1b[0m`, "[redacted]"],
+    ["\x1b[1m-u admin:hunter2", "-u admin:[redacted]"],
+    ["token\x1b(B\x1b[m=hunter2", "token=[redacted]"],
+    ["\x1b]8;;https://me:hunter2@host/\x07log\x1b]8;;\x07 ready", "log ready"],
+  ] as const) expect(redact(line), JSON.stringify(line)).toBe(clean);
+  expect(redactDeep({ "\x1b[1mnote\x1b[0m": ["\x1b[36mtoken\x1b[0m=hunter2"] })).toEqual({ note: ["token=[redacted]"] });
+});
+
+test("redact drops an unfinished escape sequence without the lines or the text it does not own", () => {
+  // `Bun.stripANSI` reads an unfinished title to the end of the text: one cut-off sequence hid the error after it.
+  expect(redact("\x1b]0;build\nssh: refused\nfatal: gave up")).toBe("\nssh: refused\nfatal: gave up");
+  expect(redact("ready\x1b[38;5\ntoken=hunter2")).toBe("ready\ntoken=[redacted]");
+  for (const cut of ["\x1b", "\x1b[", "\x1b[3", "\x1b[38;5;1", "\x1b[2 ", "\x1b(", "\x1b]", "\x1b]0;ti", "\x1b]0;title\x1b", "\x1bP"]) expect(redact(`refused${cut}`), JSON.stringify(cut)).toBe("refused");
+  // U+0090 and U+009B are 8-bit introducers to `Bun.stripANSI`, but text that was encoded twice is full of them.
+  const twice = "open \u00d0\u0090\u00d0\u00bd.txt: user \u00d0\u009b token=";
+  expect(redact(`${twice}hunter2`)).toBe(`${twice}[redacted]`);
+});
+
+test("redact stays linear on many or unfinished escape sequences", () => {
+  const fill = (unit: string) => unit.repeat(Math.ceil(131_072 / unit.length));
+  for (const text of [...["\x1b", "\x1b[", "\x1b[1;", "\x1b[36m", "\x1b]0;x", "\x1b]0;x\x07", "\x1bP", "\x1b\n", "\x1b]\n", "\x1b[0mtoken", "\x1b[0mkey-", "\x1b[0ma://"].map(fill), `\x1b]${fill("x")}`, `\x1b[${fill("1;")}`, `${fill("a.")}\x1b[0m=x`]) {
+    const t0 = performance.now();
+    expect(redact(text)).not.toContain("\x1b");
+    expect(performance.now() - t0, JSON.stringify(text.slice(0, 12))).toBeLessThan(1000);
+  }
+});
+
 test("redact stays linear on a long dotted or dashed run beside a URL", () => {
   // The URL pattern rescanned the rest of the run from every word boundary: 64 KiB took a
   // second and time grew fourfold per doubling, so one remote line froze every machine's panel.
@@ -197,6 +249,31 @@ test("redactedTail and redactedHead hide a value the cut would split, wherever i
     expect(head, where).toStartWith("yyyy");
     expect(head.length, where).toBeLessThanOrEqual(500);
   }
+});
+
+test("redactedTail and redactedHead hide a colored value when the cut falls inside a sequence", () => {
+  const shapes = [`\x1b[36m--token\x1b[0m \x1b[1;32m${SECRET}\x1b[0m `, `\x1b[34;1m"password"\x1b[0m: \x1b[0;32m"${SECRET} x"\x1b[0m `, `\x1b[4mhttps://me:\x1b[1m${SECRET}\x1b[0m@host\x1b[0m `, `\x1b]0;a title\x07TOKEN\x1b[0m=${SECRET} `];
+  const pad = (n: number) => `${"\x1b[0m".repeat(Math.floor(n / 4) - 1)}\x1b[${"0".repeat((n % 4) + 1)}m`; // exactly n characters
+  for (const shape of shapes) for (let at = 0; at <= shape.length; at++) {
+    const where = `${JSON.stringify(shape)} cut at ${at}`;
+    // The text read starts, or ends, `at` characters before the end of the shape. All that follows it
+    // is escape sequences, so what is left of the value is close to the text that is returned.
+    const tail = redactedTail(`${"x ".repeat(50)}${shape}${pad(500 + REDACT_MARGIN - 15 - at)}\nfatal: refused`, 500);
+    expect(tail, where).toBe("\nfatal: refused");
+    const head = redactedHead(`refused: ${pad(500 + REDACT_MARGIN - 9 - at)}${shape}${"x ".repeat(50)}`, 500);
+    expect(head, where).toStartWith("refused: ");
+    expect(head, where).not.toMatch(/hunter2|secret-value|\[\d/);
+    expect(head, where).not.toContain("\x1b");
+  }
+});
+
+test("redactedTail and redactedHead keep the message of a log that is mostly escape sequences", () => {
+  // Their margin counts characters read; dropping as many of the stripped text left nothing.
+  const spinner = "\x1b[2K\x1b[1G\x1b[36m|\x1b[0m ".repeat(5000);
+  const tail = redactedTail(`${spinner}\nfatal: refused`, 500);
+  expect(tail).toEndWith("| | \nfatal: refused");
+  expect(tail).toHaveLength(500);
+  expect(redactedHead(`${"\x1b[2K\x1b[1G".repeat(5000)}fatal: refused by host`, 500)).toBe("fatal: refused by host");
 });
 
 test("a value longer than the text read past the cut stays hidden, and other text is not lost", () => {

@@ -101,6 +101,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] One failed refresh of the **Nomad** dialog no longer erases the allocation log you are reading. It also moved the task choice back to the first allocation, so the next **Read log** read another one (`web/nomad.ts`).
 - [Fixed] **Check again** on an empty Desktops card keeps keyboard focus, so it can be pressed again. Focus fell to the top of the page (`web/wall.ts`).
 - [Fixed] **Retry listing** in the Artifacts dialog keeps keyboard focus in the dialog: on the button when it fails again, else on the file list, or on **Close** when there are no files. It fell to the page (`web/artifacts.ts`).
+- [Security] Credentials in colored output are hidden. A terminal color code between a name and its value (`token` in color, then `=value`), or right in front of a bare token such as `ghp_…`, kept redaction from recognizing them, so the value was shown in the run log, component update output, doctor reports, error messages and the log. Displayed text no longer contains terminal escape sequences, which used to show as `[0;36m`.
 
 ## [0.15.0] - 2026-12-23
 
