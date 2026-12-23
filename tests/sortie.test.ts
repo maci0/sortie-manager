@@ -70,6 +70,14 @@ test("sortieJSON logs a non-usage failure once per opt-in call, not on success o
   }
 });
 
+test("sortieJSON keeps what a successful command warned about, redacted, and nothing else it printed", async () => {
+  const corrupt = "session 20261224-020202 is corrupt: bad rendezvous";
+  const warned = fakeSortie("warned", `printf '%s\\n' '==> reading' 'warning: ${corrupt}' 'warning: https://u:hunter2supersecret@host/x' 'no warning: here' >&2; printf '{"items":[]}'`);
+  expect(await sortieJSON(cfgFor(warned), ["ls"])).toEqual({ ok: true, data: { items: [] }, warnings: [corrupt, "https://u:[redacted]@host/x"] });
+  const quiet = fakeSortie("unwarned", `printf '==> done\\n' >&2; printf '{"items":[]}'`);
+  expect(await sortieJSON(cfgFor(quiet), ["ls"])).toEqual({ ok: true, data: { items: [] } });
+});
+
 test("sortieJSON replaces lone surrogates from JSON escapes before they reach the wire", async () => {
   const lone = fakeSortie("lone1", "printf '%s' '{\"repo\":\"\\ud800x\",\"\u00e9\":[\"ok\",\"\\udc00\"]}'");
   const r = await sortieJSON(cfgFor(lone), ["ls"]);

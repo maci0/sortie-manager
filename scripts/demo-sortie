@@ -95,7 +95,7 @@ demo_usage() {
     'Usage: demo-sortie [-o json] <command> [args]' \
     '       demo-sortie --help | --version' \
     '' \
-    'Commands: schema ls status <id> pull <id> history <id> run rm <id> prune doctor ssh <id> <script>' \
+    'Commands: schema info ls status <id> pull <id> history <id> attach <id> logs <id> run rm <id> prune doctor ssh <id> <script>' \
     "Env: DEMO_FLEET_SIZE (1..1000, default 6), DEMO_NOW (epoch seconds), DEMO_SEED (jitter seed), DEMO_CWD (launch cwd echo, default \$PWD)" \
     'Exit codes: 0 ok/help/version · 1 runtime failure · 2 usage error' \
     'Errors: one {"error":{"kind","message"}} JSON object on stderr.'
@@ -263,7 +263,7 @@ collector() { # $1 machine index: an endless /proc-shaped stream, one frame ever
     # pid utime stime starttime rss comm: ticks rise by a share of the 2 s window (200 ticks per core)
     rnd_state=$(( (rnd_state * 1103515245 + 12345) & 2147483647 )); local pid_jitter=$((rnd_state % 20))
     printf '@@pids\n31201 %s 0 %s 98000 pytest\n31188 %s 0 %s 74000 cargo\n30770 %s 0 %s 189000 node\n7191 %s 0 0 16000 gauntlet\n30912 %s 0 %s 33000 microagent\n' \
-      $((t * 95 + pid_jitter)) $(((5400 + t - 40) * 100)) $((t * 88)) $(((5400 + t - 52) * 100)) $((t * 61)) $(((5400 + t - 95) * 100)) $((t * 3 / 2)) $((t * 4 / 5)) $(((5400 + t - 130) * 100))
+      $((t * 95 + pid_jitter)) $(((5400 - 40) * 100)) $((t * 88)) $(((5400 - 52) * 100)) $((t * 61)) $(((5400 - 95) * 100)) $((t * 3 / 2)) $((t * 4 / 5)) $(((5400 - 130) * 100))
     echo @@end
     t=$((t + 2))
     sleep 2
@@ -331,14 +331,54 @@ blender_probe() { # one blender process mid-render: progress card + run log
   printf '@@processes\n  4210   5300 blender -b scene.blend -f "1..250"\n@@exit\n@@result\n@@runlog\nFra:1\nFra:42\nFra:97\n@@end\n'
 }
 
-artifacts_probe() { # the python reader's one JSON line: two listed files under the session dir
-  printf '{"entries":[{"path":"demo-notes.txt","size":42},{"path":"logs/demo.log","size":128}],"truncated":false}\n'
+artifacts_probe() { # the python reader's one JSON line for the request on stdin: two files under the session dir
+  local request='' text notes=$'Demo notes\nTwo fixes pushed, none waiting for review.\n' log=$'demo: artifacts written\n'
+  IFS= read -r request || true
+  case $request in
+    '' | '["list",'*)
+      printf '{"entries":[{"path":"demo-notes.txt","size":%s},{"path":"logs/demo.log","size":%s}],"truncated":false}\n' "${#notes}" "${#log}"
+      return ;;
+    *',"demo-notes.txt"]') text=$notes ;;
+    *',"logs/demo.log"]') text=$log ;;
+    *) printf '{"error":"missing"}\n'; return ;;
+  esac
+  printf '{"data":"%s","truncated":false}\n' "$(printf '%s' "$text" | base64 | tr -d '\n')"
+}
+
+# Terminals print sortie's plain error line, and the demo never opens a shell on this computer.
+no_shell() { cli_err '%s\n' 'sortie: the demo fleet has no shell to open'; exit 1; }
+
+# A followed log stays open until the tab closes or Ctrl-C.
+follow() { exec cat >/dev/null; }
+
+run_log() { # $1 machine index
+  case ${profiles[$1]} in
+    k0s) echo 'k0s worker started' ;;
+    bench) printf 'bench: cpu\nbench: memory\nbench: disk\nbench: done\n' ;;
+    *) printf 'loop 1: /workspace\nloop 1: %s reviews finished, 3 running\n' "$reviews" ;;
+  esac
+  follow
+}
+
+kernel_log() {
+  printf '[    0.000000] Linux version 6.8.0-1021-gcp\n[    1.204518] EXT4-fs (sda1): mounted filesystem with ordered data mode\n'
+  follow
+}
+
+show_commit() { # $1 commit id from the machine's own list
+  local line
+  line=$(probe | grep "^$1 ") || { cli_err 'fatal: bad object %s\n' "$1"; exit 128; }
+  printf 'commit %s\n\n    %s\n\n(the demo fleet has no diffs)\n' "$1" "${line#* }"
 }
 
 case ${1:-} in
   schema)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: schema takes no arguments (try --help)"}}'; exit 2; }
     printf '%s\n' '{"version":"0.33.0","commands":[{"name":"prune","args":[{"name":"--dry-run"},{"name":"--yes"}]},{"name":"run","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--ttl"},{"name":"--name"},{"name":"--label"},{"name":"--rendezvous","enum":["tailcat","ntfy","gitref","tailnet","boot"]},{"name":"PROFILE"}]},{"name":"doctor","args":[{"name":"--backend","enum":["grok","agy","ssh","provider"]},{"name":"--profile","enum":["gauntlet","shell","k0s","nomad","bench","geekbench","blender"]}]}]}'
+    ;;
+  info)
+    [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: info takes no arguments (try --help)"}}'; exit 2; }
+    printf '{"backends":["agy","grok","provider","ssh"],"profiles":["bench","blender","gauntlet","geekbench","k0s","nomad","shell"],"sessions":%s,"version":"0.33.0"}\n' "$size"
     ;;
   ls)
     [[ $# == 1 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ls takes no arguments (try --help)"}}'; exit 2; }
@@ -360,6 +400,7 @@ case ${1:-} in
     n=$(index_of "${2:-}")
     # `run` is the workload's state: a machine that does not answer has no known one.
     case ${states[n]}:${profiles[n]} in
+      *:shell) state=disabled ;;
       running:bench) state="exited 0" ;;
       running:* | finished:*) state=running ;;
       *) state="unknown (demo-sortie: machine did not answer)" ;;
@@ -382,6 +423,15 @@ case ${1:-} in
     [[ -n ${2:-} && $# == 2 ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: history requires exactly one session id (try --help)"}}'; exit 2; }
     n=$(index_of "${2:-}")
     printf '{"items":[{"time":"%s","id":"%s","action":"started","backend":"%s","profile":"%s","exit_code":null}]}\n' "$(iso_or_die $((now - 7200)))" "${ids[n]}" "${backends[n]}" "${profiles[n]}"
+    ;;
+  attach | logs)
+    [[ -n ${2:-} && $# == 2 ]] || { cli_err '{"error":{"kind":"usage","message":"demo-sortie: %s requires exactly one session id (try --help)"}}\n' "$1"; exit 2; }
+    n=$(index_of "$2")
+    if [[ ${profiles[n]} == shell ]]; then
+      [[ $1 == logs ]] || no_shell
+      cli_err '%s\n' 'sortie: this session runs no profile, so it has no log'; exit 1
+    fi
+    run_log "$n"
     ;;
   run)
     detached=false
@@ -425,9 +475,12 @@ case ${1:-} in
     [[ ${2:-} == -- ]] && shift
     id=${2:-}
     if [[ ${3:-} == -- ]]; then script=${4:-}; else script=${3:-}; fi
-    [[ -n $id && -n $script ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id and a remote command (try --help)"}}'; exit 2; }
+    [[ -n $id ]] || { cli_err '%s\n' '{"error":{"kind":"usage","message":"demo-sortie: ssh requires a session id (try --help)"}}'; exit 2; }
     n=$(index_of "$id")
     case $script in
+      '' | *'}" -l') no_shell ;; # no command, or a login shell in the session directory
+      'dmesg '*) kernel_log ;;
+      'git --no-pager show '*) show_commit "${script##* }" ;;
       */dev/tcp/*) cli_err '%s\n' "no VNC server on port 5901"; exit 1 ;; # the demo has no desktops
       *@@info*) collector "$n" ;;
       *@@moved*) journal "$n" ;;
@@ -444,7 +497,7 @@ case ${1:-} in
     esac
     ;;
   *)
-    _hint=$(near_miss "${1:-}" schema ls status pull history run rm prune doctor ssh --help --version -h -V)
+    _hint=$(near_miss "${1:-}" schema info ls status pull history attach logs run rm prune doctor ssh --help --version -h -V)
     if [[ -n $_hint ]]; then _hint=" (did you mean $_hint?)"; else _hint=""; fi
     cli_err '{"error":{"kind":"usage","message":"demo-sortie: unexpected command: %s%s (try --help)"}}\n' "$(json_cwd "${1:-}")" "$_hint"
     exit 2

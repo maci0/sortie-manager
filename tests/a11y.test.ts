@@ -668,6 +668,16 @@ test("in forced colors a focused control that is also pressed or checked looks f
 test("terminal tabs do not widen the page, nor a long name its confirm dialog", () => {
   // An auto column grew to the width of all the tabs, and the page cut off what lay right of the window.
   expect(css).toMatch(/\nbody \{[^}]*grid-template-columns: minmax\(0, 1fr\);/);
+  // xterm sets the width of its screen reader copy inline and keeps the old one when only the columns change.
+  expect(panelsCss).toMatch(/\n\.xterm-accessibility \{[^}]*max-width: 100%;/);
   // Machine names hold underscores, where a line does not break.
   expect(css).toMatch(/\n#confirm :is\(h2, p\) \{[^}]*overflow-wrap: anywhere;/);
+});
+
+test("keyboard focus in the machine panel is not under its sticky header, and the panel keeps some height", () => {
+  // Tabbing scrolls a control into view, and without the padding the header counts as view (WCAG 2.4.11).
+  expect(css).toMatch(/\n\.machine \{[^}]*scroll-padding-top: 8\.25rem;/);
+  expect(css).toContain(".machine:has(#machine-body[hidden]) { scroll-padding-top: 3rem; }");
+  // With a terminal open in a window at most 768 pixels high, a map of at least 18.75rem left the fleet summary nothing.
+  expect(css).toContain("clamp(min(18.75rem, 60%), 43%, 26rem)");
 });

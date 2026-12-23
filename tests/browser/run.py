@@ -704,10 +704,11 @@ def races(page: Page, base: str) -> None:
     """Answers that land after the pick moved, retries, and focus, on a two-machine fleet."""
     fleet = [dict(id=f"20261103-0900{n:02}", name=name, backend="grok", machine="running", repo="acme/worker",
                   profile="shell", created="2026-11-03T09:00:00Z") for n, name in enumerate(("alpha", "bravo"))]
+    warnings: list[str] = []
     held: list[Route] = []
     launches: list[WebSocketRoute] = []
     page.unroute_all()
-    page.route("**/api/sessions", lambda route: route.fulfill(json=dict(items=fleet)))
+    page.route("**/api/sessions", lambda route: route.fulfill(json=dict(items=fleet) | (dict(warnings=warnings) if warnings else {})))
     reads: list[Route] = []
     page.route("**/api/sessions/*", lambda route: reads.append(route))
     page.route("**/release", lambda route: held.append(route))
@@ -913,6 +914,29 @@ def races(page: Page, base: str) -> None:
     fleet[0]["machine"] = "running"
     page.locator("#refresh-fleet").click()
     expect(status).to_have_text("")
+
+    # A machine whose session file sortie cannot read has no row: the list says why, for as long as it holds.
+    warnings.append("session 20261103-090009 is corrupt: bad rendezvous")
+    page.locator("#refresh-fleet").click()
+    expect(page.locator("#fleet-warnings")).to_have_text(warnings[0])
+    warnings.clear()
+    page.locator("#refresh-fleet").click()
+    expect(page.locator("#fleet-warnings")).to_be_hidden()
+
+    # sortie shows every script as "custom": Clone asks which one, and does not take a saved script of that name.
+    fleet[0].update(profile="custom", dir="")  # and an imported session has no checkout
+    same = dict(custom=[dict(name="custom", path="/tmp/custom.sh", script="true")])
+    page.route("**/api/profiles", lambda route: route.fulfill(json=same))
+    page.locator("#refresh-fleet").click()
+    expect(page.locator("#fleet-view option", has_text="custom")).to_be_attached()
+    expect(page.locator("#facts .fact", has_text="Checkout")).to_have_text("Checkoutn/a")
+    page.locator('[data-act="clone"]').click()
+    expect(page.locator("#launch-status")).to_contain_text("sortie does not say which script bravo runs")
+    expect(page.locator("#launch-profile")).to_have_value("")
+    page.keyboard.press("Escape")
+    page.unroute("**/api/profiles")
+    fleet[0]["profile"] = "shell"
+    page.locator("#refresh-fleet").click()
 
     # A long message with a path in it neither covers the machine list nor makes the page scroll sideways.
     denied = "open /home/you/src/customer_checkout_service_integration_tests/.sortie/state.json: permission denied"

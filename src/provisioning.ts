@@ -118,7 +118,10 @@ export class Provisioning {
         if (!result) return { state };
         if (!result.ok) return { state, message: result.message };
         const id = (result.data as { id?: unknown } | null)?.id;
-        return typeof id === "string" && SESSION_ID.test(id) ? { state, session: id } : { state };
+        const session = typeof id === "string" && SESSION_ID.test(id) ? id : undefined;
+        // The page shows a copy's message in place of its session.
+        const message = result.warnings && [...(session ? [session] : []), result.warnings.join("; ")].join(": ");
+        return { state, ...(session ? { session } : {}), ...(message ? { message } : {}) };
       }),
     }));
   }

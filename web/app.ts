@@ -795,7 +795,7 @@ async function refreshFleet(withStats = false) {
   const gen = ++fleetGen;
   let was: Item | undefined;
   try {
-    const body = await api<{ items: Item[] }>("sessions");
+    const body = await api<{ items: Item[]; warnings?: string[] }>("sessions");
     // A missing/non-array `items` is a protocol failure, not an empty fleet:
     // `?? []` here would blank `items`, prune checked/submits/collapsed state
     // below, and announce "0 machines" for a server that answered garbage.
@@ -805,6 +805,9 @@ async function refreshFleet(withStats = false) {
     fleetShown = gen;
     was = current(); // read as the answer lands: the pick may have moved since the request
     items = fresh;
+    // Such as a session file `sortie ls` cannot read: that machine has no row to say so.
+    const skipped = (body.warnings ?? []).join("; ");
+    if ($("fleet-warnings").textContent !== skipped) $("fleet-warnings").textContent = skipped;
     // NFC-folded (see `queried`): one option per profile, not per spelling.
     const active = view.value.normalize("NFC");
     const profiles = new Set(items.map((i) => i.profile.normalize("NFC")));
@@ -1485,7 +1488,7 @@ function renderFacts(status?: Status) {
     ["Session ID", i.id],
     ...(i.name ? [["Name", i.name] as [string, string]] : []),
     ["Labels", i.labels?.length ? i.labels.map((l) => el("span", { className: "label-chip", lang: "und", dir: "auto" }, l)) : na],
-    ["Checkout", i.dir ?? na],
+    ["Checkout", i.dir || na],
     ["Machine", status?.machine_error ? `${i.machine} (status check failed: ${status.machine_error}). The fleet state above is still listed; reload the page to re-check.` : i.machine],
     ["Run", status?.run ?? "asking"],
     ["Started", `${localTime(i.created)} (${age(i.created)})`],
@@ -2030,12 +2033,10 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
     case "clone": {
       if (!(await openLaunch(opener))) return;
       const form = $<HTMLFormElement>("launch-form");
-      // Path identity folds NFC like every other profile identity here: a macOS profiles dir
-      // lists NFD (`listProfiles` readdir) while sortie may report the NFC spelling, and a
-      // byte compare would miss the custom and fall through to the name lookup (also missed),
-      // cloning with no profile instead of the custom one.
-      const custom = customs.find((c) => c.path.normalize("NFC") === i.profile.normalize("NFC")) ?? (meta?.profiles.some((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ? undefined : customs.find((c) => c.name.normalize("NFC") === i.profile.normalize("NFC")));
-      const profile = custom ? `custom:${custom.name}` : (meta?.profiles.find((p) => p.normalize("NFC") === i.profile.normalize("NFC")) ?? i.profile);
+      // sortie lists every script as "custom", never its path: a saved script of that name need not be this one.
+      const script = i.profile === "custom";
+      const custom = script || meta?.profiles.includes(i.profile) ? undefined : customs.find((c) => c.name === i.profile);
+      const profile = custom ? `custom:${custom.name}` : i.profile;
       for (const [k, v] of Object.entries({
         dir: i.dir ?? "",
         backend: i.backend,
@@ -2058,7 +2059,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       const offers = $<HTMLSelectElement>("launch-profile").value === profile;
       syncLaunchFields();
       syncLaunchCount();
-      setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : unread || `${i.profile} is no longer offered; pick a profile before launching`, offers ? "" : "bad");
+      setStatus("launch-status", offers ? `Cloning ${shortName(i)}` : unread || `${script ? `sortie does not say which script ${shortName(i)} runs` : `${i.profile} is no longer offered`}; pick a profile before launching`, offers ? "" : "bad");
       return;
     }
     case "check":
@@ -2440,8 +2441,7 @@ async function launchOnce(f: HTMLFormElement) {
   if (code !== 0) {
     // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
     // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
-    // cannot provision twice. Any other exit is sortie's own answer, and the server refuses its
-    // key for 10 minutes more, so the "try again" below needs a fresh one.
+    // cannot provision twice. Any other exit is sortie's own answer: the server frees the key too.
     const lost = code === null || code > 127;
     if (!lost) clearSubmitKey(launchSubmit, "launch");
     // The terminal tab already shows the launch output; name it here too, or a refused
