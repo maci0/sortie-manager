@@ -64,7 +64,7 @@ test("fuzz: saveProfile writes only accepted names/scripts, inside the dir, byte
   for (let i = 0; i < ITERS; i++) {
     const parent = mkdtempSync(join(resolve(tmpdir()), "sortie-profiles-fuzz-"));
     const dir = join(parent, "profiles");
-    const name = pick(rand, HOSTILE_NAMES);
+    const name = rand() < 0.3 ? "good-name" : pick(rand, HOSTILE_NAMES); // enough accepted saves for the guard below, whatever the seed
     const script = fuzzScript(rand);
     const t0 = Date.now();
     let saved: Awaited<ReturnType<typeof saveProfile>> | null = null;
@@ -120,6 +120,7 @@ test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostil
     const goodScript = "#!/bin/sh\necho good\n";
     await saveProfile(dir, goodName, goodScript);
     const expected = new Map<string, string>([[goodName, goodScript]]);
+    const folders = new Set<string>();
     const n = Math.floor(rand() * 5);
     for (let j = 0; j < n; j++) {
       // Hostile neighbours never target the good profile's own name: overwriting it would be a
@@ -130,6 +131,7 @@ test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostil
       try {
         if (kind === "subdir") {
           mkdirSync(join(dir, file), { recursive: true });
+          folders.add(base);
         } else if (kind === "symlink-out") {
           const outside = join(parent, `outside-${j}${EXT}`);
           writeFileSync(outside, "#!/bin/sh\necho outside\n");
@@ -167,14 +169,14 @@ test("fuzz: listProfiles returns only regular in-cap UTF-8 scripts from a hostil
     const good = listed.find((p) => p.name === goodName);
     expect(good?.script, `${where} good profile survives hostile neighbours`).toBe(goodScript);
     expect(expected.get(goodName)).toBe(goodScript);
-    // deleteProfile refuses hostile names too, and accepts the good one idempotently; never throws non-ProfileError.
+    // deleteProfile refuses hostile names and a folder in a script's place, and accepts the good one idempotently; never throws non-ProfileError.
     const victim = pick(rand, HOSTILE_NAMES);
     try {
       await deleteProfile(dir, victim);
       expect(nameAccepted(victim), `${where} delete accepted only a valid name (${JSON.stringify(victim)})`).toBe(true);
     } catch (e) {
       expect(e, `${where} delete error type`).toBeInstanceOf(ProfileError);
-      expect(nameAccepted(victim), `${where} delete refused only an invalid name`).toBe(false);
+      expect(nameAccepted(victim) && !folders.has(victim), `${where} delete refused only an invalid name or a folder`).toBe(false);
     }
     rmSync(parent, { recursive: true, force: true });
   }
