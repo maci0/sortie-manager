@@ -31,7 +31,7 @@ This repository specifies no security contact, disclosure address or response ti
 ## Supported versions
 
 Only the current release line is supported. `package.json` carries the
-running version (0.14.0); older checkouts get fixes only by
+running version (0.15.0); older checkouts get fixes only by
 moving to a current release. There is no backport promise.
 
 ## Claims, checked

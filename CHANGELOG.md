@@ -4,6 +4,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
 - [Breaking] Dropped pre-0.17 `sortie up` and `--profile-file` support; `sortie-manager` now targets current `sortie` (`0.31.0+`, `sortie run` schema only). Aligns launch validation with `sortie` `0.31.0+`: `--rendezvous=boot` is restricted to the `grok` backend beside `tailnet`, built-in profiles that take no arguments (`shell`, `docker`, `geekbench`, `code-server`, `devcontainer`, `jupyter`, `ollama`, `paseo`, `playwright`, `postgres`, `redis`, `vllm`) reject extra arguments in the form and server validator, and the demo fleet advertises `0.31.0` `run`.
 - [Fixed] The browser tab shows the sortie mark on the cockpit and sign-in pages; the page's content security policy refused it. The policy now admits inline `data:` images and no longer lists `ws://[::1]:<port>`, which browsers ignored with a console error on every load.
 - [Fixed] The page uses its early requests for the server settings and the machine list instead of fetching both twice.
