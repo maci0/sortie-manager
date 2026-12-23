@@ -134,6 +134,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A closed launch form comes back with **Keep the VM** ticked after a page reload, like its other fields. The box was empty, so a cloud machine launched from that form was removed when its profile ended.
 - [Fixed] Starting or stopping a Paseo forward from the keyboard moves focus to the button that undoes it. Focus used to fall back to the page, because the pressed button stays disabled.
 - [Fixed] Deleting a launch preset moves keyboard focus to the preset list. It fell to the page, because **Delete preset** stays disabled until another preset is chosen.
+- [Fixed] "Select all visible" no longer ticks the machines of a folded group. They had no row on screen but were counted as visible, so a bulk release took them too. Machines of a folded group that were ticked before now count as hidden.
 
 ## [0.15.0] - 2026-12-23
 

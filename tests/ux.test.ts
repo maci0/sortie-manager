@@ -1073,3 +1073,10 @@ test("what no click asked for never replaces the line of an action", () => {
   expect(fnBody("function renderDashboard(")).toContain('"action-status", true);');
   expect(fnBody("async function guard(")).toContain("else if (statusId && !(background && $(statusId).textContent)) setStatus(");
 });
+
+test("Select all visible leaves out the machines of a folded group", () => {
+  // It ticked them unseen and counted them as visible, so Release took machines with no row on screen.
+  expect(app).toContain("const unfolded = () => visibleItems().filter((i) => !collapsed.has(groupOf(i)));");
+  expect(fnBody("function syncBulk(")).toContain("const shown = unfolded();");
+  expect(app).toMatch(/const on = .*checked;\n\s*for \(const i of unfolded\(\)\) \{/);
+});

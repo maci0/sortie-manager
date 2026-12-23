@@ -777,6 +777,9 @@ function groupOf(i: Item): string {
   }
 }
 
+/** The machines whose rows are on screen: a folded group hides its own. */
+const unfolded = () => visibleItems().filter((i) => !collapsed.has(groupOf(i)));
+
 /** Bumped per poll: a slow earlier `sessions`/`gauntlet` answer must not overwrite a newer one once it lands. */
 let fleetGen = 0;
 /** Poll whose answer is on screen. An older one still paints until a newer one lands: a launch looks for its machine in its own answer. */
@@ -1128,7 +1131,7 @@ function bulkTargets(verb: BulkVerb, retry?: Item[]) {
 
 function syncBulk() {
   view.disabled = bulking;
-  const shown = visibleItems();
+  const shown = unfolded();
   const all = $<HTMLInputElement>("check-all");
   let visibleChecked = 0;
   for (const i of shown) if (checked.has(i.id)) visibleChecked++;
@@ -2994,7 +2997,7 @@ async function boot() {
   });
   $<HTMLInputElement>("check-all").addEventListener("change", (e) => {
     const on = (e.target as HTMLInputElement).checked;
-    for (const i of visibleItems()) {
+    for (const i of unfolded()) {
       if (on) checked.add(i.id);
       else checked.delete(i.id);
     }
