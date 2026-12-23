@@ -134,6 +134,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Closing a desktop tab in the middle of a paste leaves one warning in the log instead of about two for every piece still on its way. A few such closes used to push every other line out of the 1,024 kept for log search. A terminal on a host without a PTY had the same fault.
 - [Fixed] A launch with **Attach when it starts** works with long instructions in any language. The terminal socket carries the form in its address, which the server cut off at 16 KB: about 1,800 Japanese or Chinese characters, though the form accepts 4,096. The page then said "Launch outcome unknown", and every retry failed the same way.
 - [Fixed] A request for a desktop viewer module with a name of several thousand characters gets a plain 404. It used to get an answer without the security headers, and a raw stack trace in the server's output.
+- [Security] A credential printed in color inside tmux is hidden. There `tput sgr0` ends a color with a shift-in character, which stayed between the name and its value, so `token=…` in a run log kept its value on screen.
+- [Security] Redaction no longer takes something in front of a credential for the credential and leaves the real one on screen. This covers a flag behind a switch named like one (`--use_auth_token --hub_token x`), the signs `:=`, `=>`, `==` and `===`, a `Bearer` at the end of a line under a credential name, and a command wrapped with `\` between a flag and its value.
 
 ## [0.15.0] - 2026-12-23
 

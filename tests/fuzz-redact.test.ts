@@ -76,8 +76,8 @@ const ORDINARY = [
   "token bucket rate limiter warmed up",
 ] as const;
 
-/** Complete escape sequences as programs write them: colors, erase and cursor, `tput sgr0`, reset, a title, a link, tmux passthrough. */
-const ESCAPES = ["\x1b[0m", "\x1b[36m", "\x1b[34;1m", "\x1b[38;2;1;2;3m", "\x1b[K", "\x1b[2K", "\x1b[1G", "\x1b[?25l", "\x1b(B\x1b[m", "\x1bc", "\x1b]0;a title\x07", "\x1b]8;;https://host/\x1b\\", "\x1bPq#0\x1b\\"] as const;
+/** Complete escape sequences as programs write them: colors, erase and cursor, `tput sgr0` (in tmux it ends in a shift-in), reset, a title, a link, tmux passthrough. */
+const ESCAPES = ["\x1b[0m", "\x1b[36m", "\x1b[34;1m", "\x1b[38;2;1;2;3m", "\x1b[K", "\x1b[2K", "\x1b[1G", "\x1b[?25l", "\x1b(B\x1b[m", "\x1b[m\x0f", "\x1bc", "\x1b]0;a title\x07", "\x1b]8;;https://host/\x1b\\", "\x1bPq#0\x1b\\"] as const;
 
 /** `text` with escape sequences put in at random places, inside words too. */
 function fuzzEscaped(rand: () => number, text: string): string {
@@ -188,9 +188,48 @@ test("redact hides a value that terminal escape sequences separate from its name
     [`\x1b[32mghp_${"hunter2".repeat(5)}\x1b[0m`, "[redacted]"],
     ["\x1b[1m-u admin:hunter2", "-u admin:[redacted]"],
     ["token\x1b(B\x1b[m=hunter2", "token=[redacted]"],
+    ["\x1b[1mtoken\x1b[m\x0f=hunter2", "token=[redacted]"],
+    ["\x1b[1mpassword:\x1b[m\x0f hunter2", "password: [redacted]"],
     ["\x1b]8;;https://me:hunter2@host/\x07log\x1b]8;;\x07 ready", "log ready"],
   ] as const) expect(redact(line), JSON.stringify(line)).toBe(clean);
   expect(redactDeep({ "\x1b[1mnote\x1b[0m": ["\x1b[36mtoken\x1b[0m=hunter2"] })).toEqual({ note: ["token=[redacted]"] });
+});
+
+test("redact does not take a flag or half a sign for the value", () => {
+  // The value after it stayed.
+  for (const [text, clean] of [
+    ["train.py --use_auth_token --hub_token hunter2 --lr 1", "train.py --use_auth_token --hub_token [redacted] --lr 1"],
+    ["vault read -no-store-token -token=hunter2 x", "vault read -no-store-token -token=[redacted] x"],
+    ["run --no-keyring --show-key --password 'hunter2 x'", "run --no-keyring --show-key --password [redacted]"],
+    ["TOKEN := hunter2 # make", "TOKEN := [redacted] # make"],
+    ["x-api-key := hunter2", "x-api-key := [redacted]"],
+    ['password => "hunter2 x"', "password => [redacted]"],
+    ['if token == "hunter2 x":', "if token == [redacted]:"],
+    ['token === "hunter2" ? 1', "token === [redacted] ? 1"],
+    // Any other word after such a flag may be its value, a dash in front or not.
+    ["run --password -hunter2 --token --hunter2", "run --password [redacted] --token [redacted]"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact hides a value on the line after its name", () => {
+  for (const [text, clean] of [
+    // `Bearer` or the `\` of a wrapped command was taken as the value, and the value after it stayed.
+    ["x-auth-token: Bearer\n  hunter2\nnext", "x-auth-token: Bearer\n  [redacted]\nnext"],
+    ["TOKEN=Bearer \r\nhunter2", "TOKEN=Bearer \r\n[redacted]"],
+    ["--token Bearer\rhunter2", "--token Bearer\r[redacted]"],
+    ["run --token \\\n  hunter2 \\\n  --port 1", "run --token \\\n  [redacted] \\\n  --port 1"],
+    ["run --api-key \\\r\n\t\"hunter2 x\" -v", "run --api-key \\\r\n\t[redacted] -v"],
+    ["curl -u \\\n  me:hunter2 --user \\\n  me:hunter2 x", "curl -u \\\n  me:[redacted] --user \\\n  me:[redacted] x"],
+    ["token:\r\n\thunter2", "token:\r\n\t[redacted]"],
+    // A flag on the next line is not the value.
+    ["run --show-token \\\n  -u me:hunter2", "run --show-token [redacted]\n  -u me:[redacted]"],
+  ] as const) {
+    expect(redact(text), JSON.stringify(text)).toBe(clean);
+    expect(redact(clean), JSON.stringify(text)).toBe(clean);
+  }
 });
 
 test("redact drops an unfinished escape sequence without the lines or the text it does not own", () => {
