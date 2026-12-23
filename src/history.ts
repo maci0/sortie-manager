@@ -1,8 +1,9 @@
 import { defined } from "../defined.ts";
 import { ageOf } from "./clock.ts";
-import { Database, type Statement } from "bun:sqlite";
-import { constants, closeSync, fsyncSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { Database, constants as sqlite, type Statement } from "bun:sqlite";
+import { constants, closeSync, existsSync, fsyncSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
+import { pathToFileURL } from "node:url";
 import { errnoCode } from "./errno.ts";
 import { errFields, logLine } from "./log.ts";
 import { SESSION_ID } from "./session.ts";
@@ -107,9 +108,9 @@ export function historyConfig(file: string | undefined, watch: string | undefine
  * it) must all pass. The file must also pass the privacy gate (regular,
  * single-link, user-owned, 0600-masked), so a snapshot copied loose-mode,
  * hardlinked, or elsewhere-owned fails here, at verify time, instead of
- * at restore. The readonly SQLite open creates nothing (no WAL sidecars,
- * no tables laid down), so a live file verified while the manager runs
- * is never restamped or checkpointed under it. Throws naming the first
+ * at restore. The open is readonly, so a live file verified while the
+ * manager runs is never restamped or checkpointed under it, and nothing is
+ * created beside a file that has no `-wal`. Throws naming the first
  * failure; returns void. This is the recurring restore-proof primitive
  * behind `--verify-history` (`docs/recovery.md`): the scheduled job
  * checks exactly what the restore open (`privateDatabase`) checks,
@@ -125,7 +126,11 @@ export function verifyHistoryFile(path: string): void {
     }
     if (stat.size === 0) throw new Error("history verify source is empty");
   } finally { closeSync(fd); }
-  const db = new Database(path, { readonly: true });
+  // A stopped database keeps its WAL header, and a plain readonly open of one creates `-wal` and `-shm`
+  // beside it, or fails where it cannot (macOS, see `backup`). With no `-wal` there is no log to read
+  // and `immutable` skips both; a live file has one and opens normally.
+  const db = existsSync(`${path}-wal`) ? new Database(path, { readonly: true })
+    : new Database(`${pathToFileURL(path).href}?immutable=1`, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI);
   try {
     const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
       .map((r) => Object.values(r)[0])

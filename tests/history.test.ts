@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HISTORY_SCHEMA_VERSION, historyConfig, MetricHistory, parseHistoryQuery, verifyHistoryFile, type HistoryResult } from "../src/history.ts";
@@ -697,4 +698,25 @@ test("a disconnect after a restart alerts when stored readings show the last one
     store.disconnect(b, t + 3_600_000);
     expect(logged).toEqual([`${a}:disconnect`]);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("verifying the copy of a stopped database leaves nothing beside it; a live one still reads through its log", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-verify # ?%-"));
+  const file = join(dir, "metrics.db");
+  const cfg = defined(historyConfig(file, undefined, undefined));
+  try {
+    const store = new MetricHistory(cfg, () => {});
+    store.sample(a, t, metrics());
+    expect(existsSync(`${file}-wal`)).toBe(true);
+    expect(() => verifyHistoryFile(file)).not.toThrow();
+    store.close();
+    expect(readdirSync(dir)).toEqual(["metrics.db"]);
+    verifyHistoryFile(file);
+    expect(readdirSync(dir)).toEqual(["metrics.db"]);
+    // The checks still run on this path.
+    const raw = new Database(file);
+    raw.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION + 1}`);
+    raw.close();
+    expect(() => verifyHistoryFile(file)).toThrow(/schema version/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

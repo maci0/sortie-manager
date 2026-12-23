@@ -13,6 +13,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Metric history that reached its 256 MiB limit starts recording again on its own once old readings expire. It used to drop every new reading and alert until someone opened a history chart.
 - [Fixed] After a manager restart, a machine that disconnects raises its alert even if it had an earlier disconnect in the last seven days that it recovered from.
 - [Fixed] `SORTIE_MANAGER_HISTORY` naming a symlink whose target does not exist is refused at startup with exit 2 and the variable named, like any other symlink there. The server used to bind its port and then exit 1.
+- [Fixed] `--verify-history` leaves no `-wal` or `-shm` file beside the copy of a stopped database it checks. On macOS, where such a copy may not open read-only at all, it can now be verified.
 
 ## [0.15.0] - 2026-12-23
 
