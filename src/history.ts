@@ -338,11 +338,13 @@ export class MetricHistory {
     // newest-per-detail rows, so iteration order must be alert order — an
     // unordered scan seeds whichever count the scan reaches last, and a
     // replayed frame at the true latest count re-alerts after restart.
+    // A stored reading newer than the disconnect proves that outage ended, so the next one must alert.
+    const recovered = this.db.query<unknown, [string, number]>("SELECT 1 FROM history_host WHERE session = ? AND at > ? LIMIT 1");
     for (const row of this.db.query<{ session: string; kind: AlertKind; detail: string; at: number }, []>(
       "SELECT session, kind, detail, at FROM history_alert WHERE seq IN (SELECT MAX(seq) FROM history_alert GROUP BY session, kind, detail) ORDER BY seq",
     ).all()) {
       const state = this.incident(row.session, row.at);
-      if (row.kind === "disconnect") state.down = true;
+      if (row.kind === "disconnect") state.down = recovered.get(row.session, row.at) === null;
       else if (row.kind === "memory-pressure") state.active.add("memory");
       // The detail is `${mount} is ${pct}% full`: take the mount at the LAST " is " (the
       // separator before the digits), not the first: a mount path containing " is "

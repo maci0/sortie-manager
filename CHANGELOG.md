@@ -11,6 +11,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The fleet `/metrics` page keeps each metric name in one family even when machines disagree on its type, repeats no series, and lists histogram buckets and summary quantiles in increasing order as the Prometheus text format requires. A bucket whose bound is not a number is dropped.
 - [Fixed] The fleet `/metrics` page no longer fails with an error once a single metric reaches several hundred thousand samples across the fleet.
 - [Fixed] Metric history that reached its 256 MiB limit starts recording again on its own once old readings expire. It used to drop every new reading and alert until someone opened a history chart.
+- [Fixed] After a manager restart, a machine that disconnects raises its alert even if it had an earlier disconnect in the last seven days that it recovered from.
 
 ## [0.15.0] - 2026-12-23
 

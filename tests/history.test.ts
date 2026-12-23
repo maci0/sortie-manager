@@ -674,3 +674,24 @@ test("a full database records again once its old rows expire, with no browser re
     expect(db.query("SELECT COUNT(*) AS n, MIN(at) AS at FROM history_host").get()).toEqual({ n: 1, at: later });
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a disconnect after a restart alerts when stored readings show the last one ended", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-alerts-recovered-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
+  const logged: string[] = [];
+  const open = () => new MetricHistory(cfg, (id, kind) => logged.push(`${id}:${kind}`));
+  let store = open();
+  try {
+    for (const id of [a, b]) {
+      store.sample(id, t, { ...metrics(), fs: [] });
+      store.disconnect(id, t + 1000);
+    }
+    store.sample(a, t + 60_000, { ...metrics(), fs: [] }); // a came back, b did not
+    store.close();
+    logged.length = 0;
+    store = open();
+    store.disconnect(a, t + 3_600_000);
+    store.disconnect(b, t + 3_600_000);
+    expect(logged).toEqual([`${a}:disconnect`]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
