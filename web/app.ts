@@ -2884,7 +2884,7 @@ async function boot() {
   logDetails.addEventListener("toggle", loadOperations);
   timelineDetails.addEventListener("toggle", loadOperations);
   // Activity stamps read the same server-anchored instant as `since` ages: the browser wall clock alone would stamp a fleet event by its skew (see ServerClock).
-  activity = new Activity(select, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers);
+  activity = new Activity((id) => { if (id !== selected) select(id); }, () => serverClock.now(browserClocks.wall(), browserClocks.mono()), browserTimers);
   // Meta and the fleet fetch in parallel: the head preloads both, but boot used to await meta before
   // the first sessions poll below, waterfalling the fleet behind a response it does not need.
   // Fleet rendering tolerates meta unset (version suffix omitted until it lands); dialogs that

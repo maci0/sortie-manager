@@ -139,7 +139,10 @@ export class Activity {
     this.log = [...events.map((event) => ({ at, event })), ...this.log].slice(0, LOG_MAX);
     if (this.list.hidden) this.unseen += events.length;
     this.renderHead();
+    const buttons = () => [...this.list.querySelectorAll("button")];
+    const focused = buttons().indexOf(document.activeElement as HTMLButtonElement);
     this.renderList(new Set(fleet.map((m) => m.id.normalize("NFC"))));
+    if (focused >= 0) buttons()[focused + events.length]?.focus({ preventScroll: true }); // the same entry, further down
     const lines = toastLines(events);
     for (const line of lines) this.toast(line.text, line.severity);
     if (lines.length && this.notify.checked && Notification.permission === "granted") {
