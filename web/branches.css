@@ -69,6 +69,7 @@
 }
 @media (pointer: coarse) {
   #refresh-fleet, .render-mode label { min-height: 2.75rem; display: grid; place-items: center; }
+  .bar button[aria-expanded] { min-height: 2.75rem; }
   #refresh-fleet { min-width: 2.75rem; }
 }
 

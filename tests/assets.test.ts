@@ -474,6 +474,50 @@ test("a throwing codec logs before the identity fallback, assets and JSON alike"
   expect(objs.find((o) => o.msg === "asset compression failed, falling back")).toMatchObject({ level: "warn", key: "codec-wedged-key", encoding: "br", error: "codec wedged" });
 });
 
+// A media rule placed before a base rule of the same selector and property never applies:
+// the later one wins the tie. That silently undid the 44px touch targets, the narrow-screen
+// toast position and the forced-colors progress border.
+test("no media-query declaration is undone by a later base rule with the same selector", async () => {
+  const { readFileSync } = await import("node:fs");
+  type Decl = { media: string; selector: string; prop: string; value: string; line: number };
+  const parse = (css: string): Decl[] => {
+    const text = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ""));
+    const out: Decl[] = [];
+    const stack: string[] = [];
+    let buf = "";
+    let line = 1;
+    for (const ch of text) {
+      if (ch === "\n") line++;
+      if (ch === "{") { stack.push(buf.trim()); buf = ""; }
+      else if (ch === "}") {
+        const head = defined(stack.pop());
+        if (!head.startsWith("@") && !stack.some((s) => s.startsWith("@keyframes"))) {
+          for (const d of buf.split(";")) {
+            const at = d.indexOf(":");
+            if (at < 0) continue;
+            // Commas inside :is()/:has() do not separate selectors.
+            for (const sel of head.split(/,(?![^(]*\))/)) {
+              out.push({ media: stack.join(" "), selector: sel.trim().replace(/\s+/g, " "), prop: d.slice(0, at).trim(), value: d.slice(at + 1).trim(), line });
+            }
+          }
+        }
+        buf = "";
+      } else buf += ch;
+    }
+    return out;
+  };
+  // `.core` and the topology ring only name system colors, which forced colors apply anyway.
+  const allowed = new Set([".core border", '.topology[tabindex="0"]:focus-visible outline']);
+  for (const file of ["style", "panels", "insights", "branches", "desktop"]) {
+    const decls = parse(readFileSync(new URL(`../web/${file}.css`, import.meta.url), "utf8"));
+    expect(decls.length, file).toBeGreaterThan(10);
+    const undone = decls.flatMap((d, i) => d.media === "" || d.value.includes("!important") ? [] : decls.slice(i + 1)
+      .filter((b) => b.media === "" && b.selector === d.selector && b.prop === d.prop && b.value !== d.value && !allowed.has(`${d.selector} ${d.prop}`))
+      .map((b) => `${file}.css ${d.media} ${d.selector} { ${d.prop}: ${d.value} } loses to line ${b.line}`));
+    expect(undone).toEqual([]);
+  }
+});
+
 // The sign-in page tells the operator to paste the startup link into the address bar. In a
 // tab already on /login that is a fragment-only navigation: without a handler nothing signed
 // in, and the token stayed in the address bar.
