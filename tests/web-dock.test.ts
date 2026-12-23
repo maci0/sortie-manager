@@ -37,18 +37,38 @@ class Client extends EventTarget {
 }
 void mock.module("/novnc/core/rfb.js", () => ({ default: Client }));
 
+/** A constructed sheet, and the style-block watchers of `web/term.ts` with what each observes. */
+class Sheet { text = ""; replaceSync(css: string) { this.text = css; } }
+class Watcher {
+  static all: Watcher[] = [];
+  readonly on = new Set<unknown>();
+  readonly run: () => void;
+  constructor(run: () => void) { this.run = run; Watcher.all.push(this); }
+  observe(target: unknown) { this.on.add(target); }
+  disconnect() { this.on.clear(); }
+}
+const sheets = () => (dom.document as unknown as { adoptedStyleSheets: Sheet[] }).adoptedStyleSheets;
+/** Xterm's `open` puts a screen element, with style blocks, into the pane. */
+const openXterm = () => spyOn(Terminal.prototype, "open").mockImplementation((pane) => {
+  pane.insertAdjacentHTML("beforeend", `<div class="xterm-screen"><style>.xterm-fg-1 {}</style></div>`);
+});
+
 let dom: ReturnType<typeof installDom>;
 let clipboard: PromiseWithResolvers<string>;
 beforeEach(() => {
   Socket.all = [];
+  Watcher.all = [];
   clipboard = Promise.withResolvers<string>();
   dom = installDom({
     WebSocket: Socket,
     location: { origin: "http://127.0.0.1:7777" },
     navigator: { clipboard: { readText: () => clipboard.promise } },
     ResizeObserver: class { observe() {} disconnect() {} },
+    CSSStyleSheet: Sheet,
+    MutationObserver: Watcher,
     requestAnimationFrame: (fn: () => void) => { fn(); return 0; },
   });
+  Object.assign(dom.document, { adoptedStyleSheets: [] });
 });
 afterEach(() => { mock.restore(); dom.restore(); });
 
@@ -101,7 +121,7 @@ test("closing the last tab returns focus to what opened the dock, or to the mach
 
 test("a terminal resized while its socket was connecting sends its size when the socket opens", () => {
   let size: [number, number] = [80, 24];
-  spyOn(Terminal.prototype, "open").mockImplementation(() => {});
+  openXterm();
   spyOn(FitAddon.prototype, "fit").mockImplementation(function (this: FitAddon) {
     (this as unknown as { _terminal: Terminal })._terminal.resize(size[0], size[1]);
   });
@@ -114,6 +134,32 @@ test("a terminal resized while its socket was connecting sends its size when the
   ws.fire("open");
   expect(ws.sent.map((f) => JSON.parse(f))).toEqual([{ t: "r", c: 120, r: 40 }]);
   k.close("shell");
+});
+
+test("xterm's style blocks, which the page's policy blocks, apply through an adopted sheet", () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const k = dock();
+  void k.d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const css = () => sheets().map((s) => s.text);
+  expect(css()).toEqual([".xterm-fg-1 {}"]);
+  const [watch] = Watcher.all;
+  const screen = dom.document.querySelector(".xterm-screen") as FakeElement;
+  // A new theme rewrites the block; a lost WebGL context brings a renderer with another one.
+  const block = screen.querySelector("style") as FakeElement;
+  block.textContent = ".xterm-fg-2 {}";
+  expect(watch?.on.has(block)).toBe(true);
+  watch?.run();
+  expect(css()).toEqual([".xterm-fg-2 {}"]);
+  const late = dom.document.createElement("style");
+  late.textContent = ".xterm-cursor {}";
+  screen.append(late);
+  expect(watch?.on.has(screen)).toBe(true);
+  watch?.run();
+  expect(css()).toEqual([".xterm-fg-2 {}\n.xterm-cursor {}"]);
+  expect(watch?.on.has(late)).toBe(true);
+  k.close("shell");
+  expect([css(), watch?.on.size]).toEqual([[], 0]);
 });
 
 async function desktop(thumbnail = false) {

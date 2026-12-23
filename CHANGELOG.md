@@ -136,6 +136,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Deleting a launch preset moves keyboard focus to the preset list. It fell to the page, because **Delete preset** stays disabled until another preset is chosen.
 - [Fixed] A healthy trace export from gauntlet or microagent no longer logs `OTLP spans dropped`. Their spans that are neither a review nor an agent run, such as tool calls, now count as `sortie_manager_otlp_spans_total{outcome="ignored"}` instead of `dropped`.
 - [Fixed] A Nomad catalog made as `docs/nomad.md` describes loads again. `nomad job run -output` prints the fields a job file leaves out as null, and since 0.11.0 a null `Stop`, `Namespace` or `Region` stopped the server at startup with "invalid catalog". `"Stop": false` is accepted too; `true` is still refused.
+- [Fixed] Terminals in Plain mode, and wherever WebGL2 is missing or lost, have their monospace font, colors, cursor and selection. The page's content policy blocked the style rules the terminal library writes, so text ran in a proportional font, in one color and without a cursor. The scrollbar is visible in every mode.
 
 ## [0.15.0] - 2026-12-23
 

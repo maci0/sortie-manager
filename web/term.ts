@@ -1,6 +1,7 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { defined } from "../defined.ts";
 import { showDesktop } from "./desktop.ts";
 import { adoptStyles, el } from "./dom.ts";
 import panels from "./panels.css" with { type: "text" };
@@ -32,6 +33,28 @@ function loadXtermCss(): void {
     console.warn("sortie-manager: terminal stylesheet failed to load, terminals will be unstyled");
   }, { once: true });
   document.head.append(link);
+}
+
+/**
+ * xterm writes the rules of its DOM renderer and scrollbar into style blocks, which this page's policy
+ * (`style-src 'self'`) blocks: text had no monospace font, colors, cursor or selection. The policy allows
+ * an adopted sheet, so one carries the same text. Returns the function that removes it.
+ */
+function adoptXtermStyles(screen: Element): () => void {
+  const sheet = new CSSStyleSheet();
+  const copy = () => {
+    const blocks = [...screen.querySelectorAll("style")];
+    for (const b of blocks) watch.observe(b, { childList: true });
+    sheet.replaceSync(blocks.map((b) => b.textContent).join("\n"));
+  };
+  const watch = new MutationObserver(copy);
+  watch.observe(screen, { childList: true }); // a lost WebGL context brings a new renderer with its own blocks
+  copy();
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  return () => {
+    watch.disconnect();
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
+  };
 }
 
 /**
@@ -214,6 +237,7 @@ export class Dock {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(pane);
+    const dropStyles = adoptXtermStyles(defined(pane.querySelector(".xterm-screen")));
     // Xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
     // its bare "Terminal input" name does not say which machine it drives, so
     // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled
@@ -269,6 +293,7 @@ export class Dock {
       ro.disconnect();
       ws.close();
       term.dispose();
+      dropStyles();
     });
     term.onData((d) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "i", d })));
 
