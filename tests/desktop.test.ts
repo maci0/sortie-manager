@@ -304,6 +304,38 @@ test("desktop script ends when either side of the bridge closes", async () => {
   }
 }, 25_000);
 
+test("the python bridge keeps a large paste whole while the VNC server is busy", async () => {
+  // A 0.5 s socket timeout covered sends too: a server that stopped reading for that long with
+  // more waiting than the kernel holds lost the rest of the paste and all input after it.
+  const py = Bun.which("python3");
+  if (!py) throw new Error("test prerequisite missing from PATH: python3");
+  const code = /exec \$py -c '([^']+)' "\$port"/.exec(DESKTOP_SCRIPT)?.[1];
+  if (!code) throw new Error("DESKTOP_SCRIPT has no python connector");
+  const { createServer } = await import("node:net");
+  const paste = 24 * 1024 * 1024; // past what loopback buffers hold
+  let got = 0;
+  const ended = Promise.withResolvers<void>();
+  const srv = createServer({ allowHalfOpen: true }, (sock) => {
+    setTimeout(() => {
+      sock.on("data", (d) => { got += d.length; if (got >= paste) sock.end("done"); });
+      sock.on("end", () => { sock.end(); });
+      sock.on("close", () => { ended.resolve(); });
+    }, 1_000);
+  });
+  await new Promise<void>((resolve) => { srv.listen(0, "127.0.0.1", () => { resolve(); }); });
+  const bridge = Bun.spawn([py, "-c", code, String((srv.address() as { port: number }).port)], { stdin: "pipe", stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+  try {
+    void Promise.resolve(bridge.stdin.write(new Uint8Array(paste))).catch(() => {});
+    void Promise.resolve(bridge.stdin.flush()).catch(() => {});
+    expect([await new Response(bridge.stdout).text(), await bridge.exited]).toEqual(["done", 0]);
+    await ended.promise;
+    expect(got).toBe(paste);
+  } finally {
+    bridge.kill();
+    srv.close();
+  }
+}, 25_000);
+
 test("desktop script reads the VNC port without word splitting, so a zsh login shell finds it too", async () => {
   // zsh does not split an unquoted `$a`: the scan saw one word and dialed the 5901 default.
   if (!existsSync("/proc/self/cmdline")) {

@@ -98,6 +98,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Ctrl-C and other keys reach a terminal at once while it prints faster than the page can draw. The server stopped reading the terminal's input until the page had caught up, which held Ctrl-C back for up to two seconds in Chromium.
 - [Fixed] Opening a machine's details while its telemetry is reconnecting shows live readings again. The restarted stream paused after its first readings, as it does for the fleet overview, and the details froze.
 - [Fixed] Keys, clicks and pointer moves reach a remote desktop at once while the page is still receiving a large screen update. On a slow connection they waited until the update had arrived.
+- [Fixed] On machines without bash, a remote desktop keeps working after a paste of several megabytes that the VNC server takes more than half a second to read. The rest of the paste was lost and the session ended or ignored all further input.
 
 ## [0.15.0] - 2026-12-23
 
