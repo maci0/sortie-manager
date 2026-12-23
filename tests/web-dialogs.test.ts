@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { openArtifacts } from "../web/artifacts.ts";
+import { runDoctor } from "../web/doctor.ts";
+import { byId, el } from "../web/dom.ts";
 import { mountNomad } from "../web/nomad.ts";
 import { provisioningPanel } from "../web/provisioning.ts";
 import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
@@ -259,4 +262,67 @@ test("cancelling queued copies keeps keyboard focus in the dialog, whether it la
   await p.net.answer(jobs("cancelled"));
   expect(p.dialog.contains(dom.document.activeElement)).toBe(true);
   p.dialog.close();
+});
+
+test("an artifact preview closed mid-read does not leave its busy label on the next open", async () => {
+  const g = globalThis as { fetch: unknown };
+  const real = g.fetch;
+  const replies: ReturnType<typeof held<Response>>[] = [];
+  g.fetch = () => { const r = held<Response>(); replies.push(r); return r.promise; };
+  const list = async () => { replies.at(-1)?.resolve(Response.json({ entries: [{ path: "report.txt", size: 18 }], truncated: false })); await new Promise((r) => setTimeout(r)); };
+  try {
+    openArtifacts("20261211-122115", null, fakeTimers());
+    await list();
+    for (const [button, idle] of [["artifact-read", "Preview text"], ["artifact-download", "Download"]] as const) {
+      expect(text(button)).toBe(idle);
+      dom.get(button).click();
+      expect(text(button)).not.toBe(idle);
+      dom.get("artifacts").close();
+      openArtifacts("20261211-130000", null, fakeTimers());
+      await list();
+      expect(text(button)).toBe(idle);
+      expect(dom.get(button).disabled).toBe(false);
+    }
+  } finally {
+    g.fetch = real;
+  }
+});
+
+function doctorDialog() {
+  dom.document.body.insertAdjacentHTML("beforeend", `<dialog id="doctor">
+    <select id="doctor-backend"><option value="ssh">ssh</option><option value="grok">grok</option></select>
+    <select id="doctor-profile"><option value="shell">shell</option></select>
+    <input id="doctor-dir"><p id="doctor-status"></p><ul id="doctor-checks"></ul>
+    <button type="button" id="doctor-run">Run checks</button></dialog>`);
+  dom.get("doctor").showModal();
+  const net = heldApi();
+  const run = () => void runDoctor(byId, el, net.api, errMessage);
+  const ok = { ok: true, checks: [{ name: "cli", status: "ok", message: null }] };
+  return { net, run, ok, stale: () => dom.get("doctor-checks").children.map((row) => row.classList.contains("stale")) };
+}
+
+test("preflight rows are marked stale when a choice changed while the checks ran", async () => {
+  const d = doctorDialog();
+  d.run();
+  dom.get("doctor-backend").choose("grok");
+  await d.net.answer(d.ok);
+  expect(d.stale()).toEqual([true]);
+  expect(text("doctor-status")).toBe("Checks are stale. Press Run checks to check the current choices.");
+  // Checking the current choice clears the mark.
+  d.run();
+  await d.net.answer(d.ok);
+  expect(d.stale()).toEqual([false]);
+  expect(text("doctor-status")).toBe("all preflight checks passed");
+});
+
+test("reopening Preflight on another choice marks the earlier rows stale", async () => {
+  const d = doctorDialog();
+  d.run();
+  await d.net.answer(d.ok);
+  dom.get("doctor").close();
+  // `app.ts` refills the selects without a change event, opens, then focuses the directory.
+  dom.get("doctor-backend").value = "grok";
+  dom.get("doctor").showModal();
+  dom.get("doctor-dir").focus();
+  expect(d.stale()).toEqual([true]);
 });
