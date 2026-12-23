@@ -800,11 +800,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     const fleet = (ls.data as { items?: LsItem[] }).items ?? [];
     const items = fleet.filter((i) => i.profile === "gauntlet" && i.machine === "running");
     const pages = await Promise.all(items.map((i) => scrape(i.id)));
-    // A scrape failure cached by ttlCached (evicted only on spawn-shaped answers, so a
-    // remote exit replays for SCRAPE_TTL_MS) replays with no fresh probe and no fresh
-    // ssh line: name each dead machine's replayed answer under this scrape's rid — the
-    // gauntlet journal answers and lsCached replays do the same, and scrape_up 0
-    // otherwise pivots to nothing. sshProbe already warned on the fresh probe.
+    // Requests that overlap share one probe, and sshProbe's own line carries only the first one's rid:
+    // name each dead machine under this rid too, or its scrape_up 0 pivots to nothing. No failure is cached.
     items.forEach((i, n) => {
       const p = pages[n];
       if (p && !p.ok) logLine("warn", "gauntlet scrape probe failed", { ...ridField(), id: i.id, error: p.spawn ? "spawn" : tailChars(p.error, 1000) || null }, undefined, ts);
