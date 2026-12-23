@@ -1306,13 +1306,11 @@ test("a launch websocket carries the validated spec with --detach second, and re
     bad.close();
     // The upgrade is refused before open; Bun reports it as an error, so fall back to the HTTP status check below.
     expect(badStatus).toBe(400); // a bad spec is a client error, never a 5xx and never an open socket (200)
-    // An over-cap spec is refused before parsing (413), like an oversized JSON body.
-    // The cap is UTF-8 bytes, not UTF-16 units: 200k astral chars are 400k units
-    // (under a unit-count gate) but 800k bytes, past the 512 KiB byte cap.
-    const huge = wsOf({ dir: import.meta.dir, profile: "shell", message: "\u{1F600}".repeat(200 * 1024) });
-    const hugeStatus = await new Promise<number>((resolve) => { huge.onerror = () => resolve(413); huge.onopen = () => resolve(200); });
-    huge.close();
-    expect(hugeStatus).toBe(413);
+    // An over-cap spec is refused before parsing (413), like an oversized JSON body. Asked over
+    // plain HTTP: a socket that fails to open reports no status.
+    const huge = await fetch(`${lauBase}/ws/launch?spec=${"a".repeat(512 * 1024 + 1)}`, { headers: { ...authed, origin: lauBase } });
+    expect(huge.status).toBe(413);
+    expect(((await huge.json()) as { error: { message: string } }).error.message).toBe("launch spec too large");
     const ws = wsOf({ dir: import.meta.dir, profile: "shell" });
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("launch socket failed")); });
     // Wait for the launch frame, not merely 2 s: resolving on a timeout passed
@@ -1331,6 +1329,40 @@ test("a launch websocket carries the validated spec with --detach second, and re
     rmSync(dir, { recursive: true, force: true });
   }
 }, 10000);
+
+test("a long path of hyphens is refused at once, before sign-in", async () => {
+  // Any site the user has open can request this. Scanned once per hyphen, it held the server for seconds.
+  const started = performance.now();
+  expect((await fetch(`${base}/${"a-".repeat(100_000)}`)).status).toBe(401);
+  expect(performance.now() - started).toBeLessThan(2000);
+}, 30_000);
+
+test("a terminal launch carries the longest message the form accepts, whatever its script", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "launch-long");
+  mkdirSync(dir, { recursive: true });
+  const got = join(dir, "message");
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\nfor a in "$@"; do case "$a" in --message=*) printf %s "$a" > '${got}';; esac; done\n`, { mode: 0o755 });
+  const probeLong = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const longPort = defined(probeLong.port);
+  await probeLong.stop(true);
+  const srv = startServer({ ...cfg, sortie: wrapper, port: longPort }, parseSchema(schemaDoc.data), token, new Registry());
+  try {
+    // Nine bytes a character in the URL: 36 KiB of spec.
+    const message = "\u5b57".repeat(4096);
+    const query = new URLSearchParams({ spec: JSON.stringify({ dir, backend: "grok", profile: "gauntlet", message }) });
+    const ws = new WebSocket(`ws://127.0.0.1:${longPort}/ws/launch?${query}`, { headers: { ...authed, origin: `http://127.0.0.1:${longPort}` } } as unknown as string[]);
+    const ended = await new Promise<string>((resolve) => {
+      ws.onmessage = (e) => { if (typeof e.data === "string") resolve(e.data); };
+      ws.onclose = (e) => resolve(`closed ${e.code}`);
+    });
+    expect(ended).toBe(JSON.stringify({ t: "exit", code: 0 }));
+    expect(readFileSync(got, "utf8")).toBe(`--message=${message}`);
+  } finally {
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 10_000);
 
 test("page assets negotiate encoding, carry a strong ETag with Vary, and revalidate to 304", async () => {
   const doc = await fetch(`${base}/`, { headers: { ...authed, "accept-encoding": "gzip" } });

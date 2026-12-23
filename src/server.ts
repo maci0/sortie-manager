@@ -9,6 +9,7 @@ import { nomad, nomadLog } from "./nomad.ts";
 import type { Server, ServerWebSocket, Subprocess } from "bun";
 import { timingSafeEqual } from "node:crypto";
 import { existsSync, statSync, writeSync } from "node:fs";
+import http from "node:http";
 import { isAbsolute, join } from "node:path";
 import { assetResponse as assetResponseBase, ifNoneMatchHits, IMMUTABLE_CC, negotiateJson, REVALIDATE_CC, type AssetCache } from "./assets.ts";
 import { buildPage, type BuiltPage } from "./page.ts";
@@ -61,6 +62,8 @@ const COMPONENTS_TIMEOUT_MS = 10 * 60_000;
 const PULL_TIMEOUT_MS = 20 * 60_000;
 /** Kept output per probe. The scrape script caps its page at 2 MB remotely; a journal's 5,000 tail events are the largest answer. */
 const SSH_STDOUT_KEEP_BYTES = 8 * 1024 * 1024;
+/** Ceiling for one request's line and headers, past which Bun answers 431: a `/ws/launch` spec at the body cap, plus the 16 KiB Bun allows by default. A socket has no body, so its URL carries the spec, and percent-encoding makes one Japanese or Chinese character nine bytes: under the default a long message could not launch in a terminal. */
+const MAX_HEAD_BYTES = MAX_BODY_BYTES + 16 * 1024;
 const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 32;
 /** Journal cache lifetime. Open pages share one SSH call per machine. */
@@ -875,8 +878,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
   const fontByName = new Map(Object.values(FONTS).map((f) => [f, f]));
   const fontBaseOf = (base: string): string | null => {
     if (fontByName.has(base)) return base;
-    const m = /^(.+)-[A-Za-z0-9_-]+\.woff2$/.exec(base);
-    return m && fontByName.has(`${m[1]}.woff2`) ? `${m[1]}.woff2` : null;
+    // One pass: this runs on any path before sign-in, and a `(.+)-` pattern rescans the name at every hyphen.
+    const stem = base.slice(0, Math.max(0, base.lastIndexOf("-", base.length - ".woff2".length - 2)));
+    return fontByName.has(`${stem}.woff2`) && /^-[A-Za-z0-9_-]+\.woff2$/.test(base.slice(stem.length)) ? `${stem}.woff2` : null;
   };
   // Cache by resolved file name, never by request pathname: hashed-variant URLs are
   // attacker-chosen (any [A-Za-z0-9_-]+ suffix before .woff2 matches fontBaseOf), so a pathname key
@@ -1655,6 +1659,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     }
     return bundlePromise;
   };
+  // Process-wide in Bun, which has no per-server option for it.
+  Object.assign(http, { maxHeaderSize: MAX_HEAD_BYTES });
   const server = Bun.serve<WSData>({
     hostname: BIND_HOST,
     port: cfg.port,
@@ -1922,11 +1928,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           data = { kind: "desktop", id, viewOnly: url.searchParams.get("viewOnly") === "1", carry: new Uint8Array(0) };
         } else if (url.pathname === "/ws/launch") {
           // WebSocket upgrades have no body, so the query carries the spec. Bound its
-          // length before parsing (the HTTP twin streams through `parseBody`'s byte cap):
-          // URL length / header limits alone leave a multi-MB spec to decode and parse
-          // per upgrade attempt. The cap is bytes, like `parseBody`: `specText.length`
-          // counts UTF-16 units, so an astral-heavy spec slipped up to 4 bytes per unit
-          // (2 MiB of text) past a "512 KiB" gate.
+          // length before parsing, at the byte cap its HTTP twin gets from `parseBody`
+          // (`MAX_HEAD_BYTES` bounds the encoded URL).
           let spec: { argv: string[]; cwd: string };
           const specText = url.searchParams.get("spec") ?? "null";
           if (utf8ByteLengthCapped(specText, MAX_BODY_BYTES) > MAX_BODY_BYTES) return finish(bad("launch spec too large", 413));

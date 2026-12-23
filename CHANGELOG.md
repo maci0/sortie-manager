@@ -125,6 +125,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In Plain graphics on a packed map, the selected machine keeps its whole outline when the machine next to it is picked out with the arrow keys. The dark square behind the keyboard outline covered part of it (`web/viz/potato.ts`).
 - [Internal] The comment on the chart time axis no longer says Plain draws each trace twice. It draws one line (`web/viz/model.ts`).
 - [Fixed] Closing a desktop tab in the middle of a paste leaves one warning in the log instead of about two for every piece still on its way. A few such closes used to push every other line out of the 1,024 kept for log search. A terminal on a host without a PTY had the same fault.
+- [Fixed] A launch with **Attach when it starts** works with long instructions in any language. The terminal socket carries the form in its address, which the server cut off at 16 KB: about 1,800 Japanese or Chinese characters, though the form accepts 4,096. The page then said "Launch outcome unknown", and every retry failed the same way.
 
 ## [0.15.0] - 2026-12-23
 
