@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
+import { readFileSync } from "node:fs";
 import { showDesktop } from "../web/desktop.ts";
 import { Dock } from "../web/term.ts";
 import { type FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
@@ -134,6 +135,14 @@ test("a terminal resized while its socket was connecting sends its size when the
   ws.fire("open");
   expect(ws.sent.map((f) => JSON.parse(f))).toEqual([{ t: "r", c: 120, r: 40 }]);
   k.close("shell");
+});
+
+test("a full tab strip scrolls to a new tab and never widens the page", () => {
+  const k = dock();
+  Object.assign(dom.get("tabs"), { scrollWidth: 1578, scrollLeft: 0 });
+  k.d.desktop("twelfth", "20261211-122115");
+  expect((dom.get("tabs") as unknown as { scrollLeft: number }).scrollLeft).toBe(1578);
+  expect(readFileSync("web/panels.css", "utf8")).toContain(".dock { min-width: 0;");
 });
 
 test("xterm's style blocks, which the page's policy blocks, apply through an adopted sheet", () => {

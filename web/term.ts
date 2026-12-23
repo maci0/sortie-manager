@@ -196,6 +196,7 @@ export class Dock {
     this.panes.append(pane);
     this.root.classList.add("open");
     this.fold(false);
+    this.tablist.scrollLeft = this.tablist.scrollWidth; // the new tab is last, and a full strip scrolls
     const entry: Tab = { tab, pane, shown: () => {}, dispose };
     this.tabs.set(n, entry);
     select.addEventListener("click", () => this.activate(n));

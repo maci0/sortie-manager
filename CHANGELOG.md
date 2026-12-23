@@ -138,6 +138,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A Nomad catalog made as `docs/nomad.md` describes loads again. `nomad job run -output` prints the fields a job file leaves out as null, and since 0.11.0 a null `Stop`, `Namespace` or `Region` stopped the server at startup with "invalid catalog". `"Stop": false` is accepted too; `true` is still refused.
 - [Fixed] Terminals in Plain mode, and wherever WebGL2 is missing or lost, have their monospace font, colors, cursor and selection. The page's content policy blocked the style rules the terminal library writes, so text ran in a proportional font, in one color and without a cursor. The scrollbar is visible in every mode.
 - [Fixed] A terminal the server refuses says why. At the limit of 256 live streams, or when sortie could not run, it read `[exited -1] See the output above` with no output above. A component update that never started no longer claims to keep running, and one that does is no longer said to reopen from the machine, which the server refuses.
+- [Fixed] Many open terminals no longer push the page past the window. From the ninth tab at 1280 pixels the tab strip widened the whole page, which cannot scroll sideways, and by the twelfth **Launch** and **Hide terminals** were out of reach. The strip now scrolls, and scrolls to a new tab.
 
 ## [0.15.0] - 2026-12-23
 
