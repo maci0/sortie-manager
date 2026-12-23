@@ -135,7 +135,7 @@ test("creation timeline ticks are even whole numbers up to the fleet size", () =
   expect(readFileSync("web/insights.ts", "utf8")).toContain("for (const value of countTicks(count)) {");
 });
 
-type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; dataset: Record<string, string>; on: Record<string, (e: unknown) => void>; tabIndex?: number; role?: string; scrollTop?: number; scrollLeft?: number; textContent?: string };
+type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; dataset: Record<string, string>; on: Record<string, (e: unknown) => void>; tabIndex?: number; role?: string; scrollTop?: number; scrollLeft?: number; textContent?: string; value?: string; onclick?: () => void };
 /** What `document.querySelectorAll` finds: the dashboard now on the page, reduced to its scroll regions. */
 let page: FakeNode[] = [];
 let frames: (() => void)[] = [];
@@ -156,7 +156,7 @@ function withRecordingDom<T>(body: () => T): T {
     const place = (offset: number, kid: unknown) => { node.up?.children.splice(node.up.children.indexOf(node) + offset, 0, kid); (kid as Made).up = node.up; };
     return node;
   }
-  const fakes = { requestAnimationFrame: (f: () => void) => frames.push(f), document: { querySelectorAll: () => page, createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {}, Option: function Option() { return make("option"); } };
+  const fakes = { requestAnimationFrame: (f: () => void) => frames.push(f), document: { querySelectorAll: () => page, createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {}, Option: function Option(_: string, value: string) { return Object.assign(make("option"), { value }); } };
   const had = Object.entries(fakes).map(([name, value]) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
@@ -290,4 +290,25 @@ test("scroll regions keep their position over a poll, and start at the top on an
     page = [];
     frames = [];
   }
+});
+
+test("a readings table keeps its sort and worker filter when the fleet changes, and drops them on another page", () => {
+  const show = (machines: string[], profile = "k0s") => {
+    const nodes = dashboard(profile, machines.map((machine) => ({ machine, profile })));
+    const keyed = (key: string) => defined(nodes.find((n) => n.dataset["focusKey"] === key));
+    const cpu = keyed("metric:cpu"), filter = keyed("worker-filter");
+    const column = defined(nodes.find((n) => n.tag === "th" && n.children.includes(cpu)));
+    return { filter, press: () => withRecordingDom(() => defined(cpu.onclick)()),
+      state: () => [column.attrs["aria-sort"], cpu.attrs["aria-label"], (defined(filter.children[0]) as FakeNode).value] };
+  };
+  const first = show(["running", "running"]);
+  first.press();
+  first.press();
+  first.filter.value = "Direct"; // a real select reads this from its options
+  const kept = ["ascending", "Sort by CPU, ascending", "Direct"];
+  const second = show(["running", "stopped"]);
+  expect(second.state()).toEqual(kept);
+  second.filter.value = "Direct";
+  expect(show(["running", "stopped", "running"]).state()).toEqual(kept);
+  expect(show(["running"], "blender").state()).toEqual([undefined, "Sort by CPU", ""]);
 });
