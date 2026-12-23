@@ -657,3 +657,20 @@ exit 1
     throw new Error("background collector did not report a disconnect");
   } finally { server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a full database records again once its old rows expire, with no browser read to trigger the cleanup", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-full-"));
+  const store = new MetricHistory(defined(historyConfig(join(dir, "metrics.db"), undefined, undefined)), () => {});
+  try {
+    // Stand in for the 256 MiB cap: no page past the ones already used.
+    const { db } = store as unknown as { db: import("bun:sqlite").Database };
+    db.exec("PRAGMA synchronous = OFF"); // 400 commits, no durability under test
+    for (let i = 0; i < 100; i++) store.sample(a, t + i * 15_000, metrics());
+    db.exec(`PRAGMA max_page_count = ${defined(db.query<{ page_count: number }, []>("PRAGMA page_count").get()).page_count}`);
+    expect(() => { for (let i = 100; i < 400; i++) store.sample(a, t + i * 15_000, metrics()); }).toThrow(/full/);
+    const later = t + 8 * 86_400_000;
+    store.sample(a, later, metrics());
+    store.disconnect(a, later + 15_000);
+    expect(db.query("SELECT COUNT(*) AS n, MIN(at) AS at FROM history_host").get()).toEqual({ n: 1, at: later });
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});

@@ -451,6 +451,7 @@ export class MetricHistory {
   disconnect(session: string, now: number): void {
     const state = this.incident(session, now);
     if (state.down) return;
+    this.prune(now);
     // Ledger first, notification second: the history row is the dedup proof a
     // restart seeds `down` from, so the log emit runs only once that row is
     // durable. Emitting first (the old order) notified, then failed the insert,
@@ -460,11 +461,12 @@ export class MetricHistory {
     if (this.routes.has("history")) this.insertAlert.run(now, session, "disconnect", "Telemetry disconnected");
     state.down = true;
     if (this.routes.has("log")) this.emit(session, "disconnect", "Telemetry disconnected");
-    this.prune(now);
   }
 
   sample(session: string, now: number, m: Metrics): void {
     const state = this.incident(session, now);
+    // Before the write: a database at its page cap fails every insert, so a cleanup that waits for one never runs.
+    this.prune(now);
     // Snapshot the dedup guard before this sample mutates it: alerts are queued
     // below and emitted only after the transaction commits (ledger-first, like
     // `disconnect`), so a failed write must restore the guard — otherwise the
@@ -563,7 +565,6 @@ export class MetricHistory {
       throw e;
     }
     if (this.routes.has("log")) for (const p of pending) this.emit(session, p.kind, p.detail);
-    this.prune(now);
   }
 
   private prune(now: number): void {
