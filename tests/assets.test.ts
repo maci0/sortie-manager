@@ -506,8 +506,8 @@ test("no media-query declaration is undone by a later base rule with the same se
     }
     return out;
   };
-  // `.core` and the topology ring only name system colors, which forced colors apply anyway.
-  const allowed = new Set([".core border", '.topology[tabindex="0"]:focus-visible outline']);
+  // `.core` only names a system color, which forced colors apply anyway.
+  const allowed = new Set([".core border"]);
   for (const file of ["style", "panels", "insights", "branches", "desktop"]) {
     const decls = parse(readFileSync(new URL(`../web/${file}.css`, import.meta.url), "utf8"));
     expect(decls.length, file).toBeGreaterThan(10);

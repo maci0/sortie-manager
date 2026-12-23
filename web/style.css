@@ -109,10 +109,6 @@ button[aria-disabled="true"] { cursor: not-allowed; }
   .bar-actions button[aria-current] { border-bottom: 2px solid Highlight; }
   .deck [role="separator"] > span { forced-color-adjust: none; color: CanvasText; }
   .stack, .progress, progress, .bar-meter, .core { border: 1px solid CanvasText; }
-  /* The topology host is the keyboard stop for the machine map; its canvas is
-     forced to opaque Canvas, so the ring must ride the host, not the bitmap,
-     and the chart gridlines need a system edge to keep the 3:1 floor. */
-  .topology[tabindex="0"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
   svg.icon { stroke: CanvasText; }
   button:is(#prune, #activity-toggle) { padding-inline: 0.375rem; }
 }
