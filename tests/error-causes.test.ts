@@ -93,7 +93,7 @@ test("page build failure is logged once by the awaiting route, not twice", () =>
 test("preset import names a file read failure apart from an invalid backup", () => {
   const app = readFileSync("web/app.ts", "utf8");
   expect(app).toContain("that file could not be read");
-  expect(app).toContain("it is not a valid presets backup");
+  expect(app).toContain("importRefusal(raw,");
 });
 
 // Three silent discards named nothing on their failure paths: the profile-views
@@ -139,6 +139,8 @@ test("telemetry chunk failure retries on next pick and names its cause", () => {
   const app = readFileSync("web/app.ts", "utf8");
   expect(app).toContain("telemetryPromise = null");
   expect(app).toContain("telemetry chart import failed");
+  // A second failed pick says so again: a latched flag returned early and left "Opening telemetry…" up.
+  expect(app).not.toContain("telemetryFailed");
   // The wall moved to its lazy chunk (web/wall.ts); its stoppers name failures there.
   const wall = readFileSync("web/wall.ts", "utf8");
   expect(wall).toContain("desktop view failed to load");

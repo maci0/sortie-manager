@@ -1065,6 +1065,10 @@ test("web launch and release submits hold one key per logical submit instead of 
   expect(nomad).toContain("clearSubmitKey(");
   expect(nomad).toContain("nomad:${job}:${action}");
   expect(app).toContain("mountNomad(jobs, api, ask, fillSelect, errMessage");
+  // Nomad keys live in their own map: a fleet poll prunes the release and update maps to session
+  // ids, which dropped `nomad:<job>:<action>` and let a lost-response retry run twice.
+  expect(app).toContain("(s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s)");
+  expect(app.match(/nomadSubmits/g)).toHaveLength(3);
   // A lost Nomad response holds its key: the only clear is after a successful
   // submit above, never in the catch, so the retry replays server-side.
   const submit = nomad.indexOf('"idempotency-key": submitKey(');

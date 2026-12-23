@@ -6,7 +6,7 @@
 
 import { afterAll, expect, test } from "bun:test";
 import { disclosure } from "../web/disclosure.ts";
-import { el, keepItems, svg } from "../web/dom.ts";
+import { el, keepFocus, keepItems, svg, withRestoredFocus } from "../web/dom.ts";
 
 type FakeEl = {
   tag: string;
@@ -147,4 +147,60 @@ test("disclosure remembers a folded card across rebuilds, by title, until re-ope
 test("keepItems wraps only after a comma, never inside an item", () => {
   expect(keepItems("216 ok, 6 timed out, 18 skipped")).toBe("216\u00a0ok, 6\u00a0timed\u00a0out, 18\u00a0skipped");
   expect(keepItems("")).toBe("");
+});
+
+test("a disabled control gets focus back once enabled, unless focus moved on", async () => {
+  type Control = { name: string; disabled: boolean; isConnected: boolean; focus(): void };
+  const body = { name: "body" };
+  const page: { body: unknown; activeElement: unknown } = { body, activeElement: body };
+  let fire = (_: { target: unknown }[]): void => {};
+  const control = (name: string): Control => ({ name, disabled: false, isConnected: true, focus() { if (!this.disabled) page.activeElement = this; } });
+  // The browser drops focus from a disabled control after the observer has run.
+  const set = (c: Control, disabled: boolean) => {
+    c.disabled = disabled;
+    fire([{ target: c }]);
+    if (disabled && page.activeElement === c) page.activeElement = body;
+  };
+  const names = ["document", "MutationObserver", "HTMLElement"] as const;
+  const had = names.map((n) => Object.getOwnPropertyDescriptor(globalThis, n));
+  const fakes = { document: page, MutationObserver: class { constructor(f: typeof fire) { fire = f; } observe() {} }, HTMLElement: Object };
+  for (const n of names) Object.defineProperty(globalThis, n, { configurable: true, writable: true, value: fakes[n] });
+  try {
+    keepFocus();
+    const [refresh, other] = [control("refresh"), control("other")];
+    refresh.focus();
+    set(refresh, true);
+    set(other, true);
+    set(other, false);
+    expect(page.activeElement).toBe(body);
+    set(refresh, false);
+    expect(page.activeElement).toBe(refresh);
+    // Focus the user moved meanwhile stays where it is, now and at the next cycle.
+    set(refresh, true);
+    other.focus();
+    set(refresh, false);
+    expect(page.activeElement).toBe(other);
+    page.activeElement = body;
+    set(refresh, true);
+    set(refresh, false);
+    expect(page.activeElement).toBe(body);
+    // A button that disables itself and then asks: the dialog closes while it is still disabled.
+    let close = (): void => {};
+    const cancel = { name: "cancel", blur() { page.activeElement = body; } };
+    const dialog = { contains: (e: unknown) => e === cancel, addEventListener: (_: string, f: () => void) => { close = f; } };
+    refresh.focus();
+    refresh.disabled = true;
+    await withRestoredFocus(dialog as unknown as HTMLDialogElement, () => { page.activeElement = cancel; });
+    fire([{ target: refresh }]);
+    // Focus is still on the closed dialog's button here.
+    close();
+    set(refresh, false);
+    expect(page.activeElement).toBe(refresh);
+  } finally {
+    names.forEach((n, k) => {
+      const d = had[k];
+      if (d) Object.defineProperty(globalThis, n, d);
+      else Reflect.deleteProperty(globalThis, n);
+    });
+  }
 });

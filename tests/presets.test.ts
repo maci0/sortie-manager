@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
-import { deletePreset, decodePresetBytes, mergePresets, parsePresets, parseTrash, presetName, setupLaunchBudget, trashCorrupt, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
+import { deletePreset, decodePresetBytes, importRefusal, mergePresets, parsePresets, parseTrash, presetName, setupLaunchBudget, trashCorrupt, PRESET_TRASH_KEEP, savePreset, serializePresets, trashPreset, validName, type PresetForm } from "../web/presets.ts";
 import { MAX_TTL_SECONDS } from "../launchlimits.ts";
 
 const form: PresetForm = { dir: "/src/app", backend: "ssh", host: "me@box", provider: "", profile: "k0s", envFile: "/src/k0s.env", image: "", message: "", args: "--labels\na=b", keep: true };
@@ -288,4 +288,25 @@ test("preset import bytes decode as fatal UTF-8, never lossy File.text()", () =>
   expect(decodePresetBytes(bytes)).toBeNull();
   expect(decodePresetBytes(null)).toBeNull();
   expect(decodePresetBytes(new TextEncoder().encode(JSON.stringify(savePreset([], "café", form))))).toContain("café");
+});
+
+test("a refused import names the cap apart from a bad file, and only a restore that works", () => {
+  const preset = (name: string) => ({ name, form });
+  const live = Array.from({ length: 200 }, (_, n) => preset(`p${n}`));
+  const backup = serializePresets([preset("extra")]);
+  expect(mergePresets(live, backup)).toBeNull();
+  expect(importRefusal(backup, live, [preset("gone")])).toBe("Could not import presets: together with the saved ones they exceed 200. Nothing was changed. Delete some presets, then Import it again.");
+  const bad = "Could not import presets: that file is not a valid presets backup. Export the current presets file again, then Import it.";
+  for (const raw of [null, "", "{not json", "null", JSON.stringify([{ name: "b" }])]) expect(importRefusal(raw, live, []), String(raw)).toBe(bad);
+  // A trashed copy of a preset that is still listed needs no restore.
+  expect(importRefusal("{", live, [preset("p1")])).toBe(bad);
+  const trash = [preset("old"), preset("gone"), preset("p1")];
+  const text = importRefusal("{", live, trash);
+  expect(text).toStartWith(bad);
+  expect(text).toContain("Deleted preset gone is still in the browser trash.");
+  expect(text).toContain("copy its entry from sortie-manager.presets.trash");
+  expect(text).toContain("as a one-item JSON list, then Import that file.");
+  // Saving under the old name stores the current form, so the text must not offer it.
+  expect(text).not.toContain("re-save");
+  expect(mergePresets([], JSON.stringify([trash[1]]))).toEqual([preset("gone")]);
 });

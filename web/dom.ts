@@ -62,6 +62,23 @@ export function meter(fraction: number): HTMLElement {
   return share(f, f > 0.9 ? "failed" : f > 0.75 ? "caution" : "");
 }
 
+/** The control that held focus when it was disabled, or that opened a dialog and is disabled as it closes. */
+let parked: Element | undefined;
+/** Disabling the focused control drops keyboard focus to body (WCAG 2.4.3): hand it back once the control is enabled, unless focus moved on. */
+export function keepFocus(): void {
+  new MutationObserver((records) => {
+    for (const { target } of records) {
+      const t = target as HTMLButtonElement;
+      if (t.disabled) {
+        if (t === document.activeElement) parked = t;
+      } else if (t === parked) {
+        parked = undefined;
+        if (document.activeElement === document.body) t.focus({ preventScroll: true });
+      }
+    }
+  }).observe(document, { subtree: true, attributeFilter: ["disabled"] });
+}
+
 /**
  * Runs `fn` (which opens `dialog` via showModal) and restores focus to the opener on
  * close (WCAG 2.4.3). Native showModal only auto-restores when opened synchronously
@@ -75,7 +92,13 @@ export async function withRestoredFocus<T>(dialog: HTMLDialogElement, fn: () => 
   // after the await would miss the close event entirely.
   const restore = () => {
     const active = document.activeElement;
-    if (opener?.isConnected && (!active || active === document.body || dialog.contains(active))) opener.focus({ preventScroll: true });
+    if (opener?.isConnected && (!active || active === document.body || dialog.contains(active))) {
+      if ((opener as HTMLButtonElement).disabled) {
+        parked = opener;
+        (active as HTMLElement | null)?.blur(); // still the closed dialog's button until the next frame
+      }
+      opener.focus({ preventScroll: true });
+    }
   };
   dialog.addEventListener("close", restore, { once: true });
   try {

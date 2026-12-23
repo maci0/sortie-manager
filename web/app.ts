@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepItems, meter, missing, natural, num, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -92,11 +92,13 @@ const serverClock = new ServerClock();
 /** The one browser timer queue: production real timers; a seeded harness substitutes its simulated queue so polls, the api() timeout and revoke timers replay from one seed (`web/timers.ts`). */
 const browserTimers: BrowserTimers = REAL_BROWSER_TIMERS;
 
-/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. Two server probe bounds (SSH_PROBE_TIMEOUT_MS 60 s each): an api() call never legitimately outlives two probes. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
+/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. A read gets two server probe bounds (SSH_PROBE_TIMEOUT_MS 60 s each). An action (any call naming a method) gets the server's longest bound, a 20 min pull (PULL_TIMEOUT_MS), plus a minute: giving up sooner called a running pull failed and unlocked Release over it. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
 const API_TIMEOUT_MS = 120_000;
+const ACTION_TIMEOUT_MS = 21 * 60_000;
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = new AbortController();
-  const timer = browserTimers.setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
+  const timeoutMs = init?.method ? ACTION_TIMEOUT_MS : API_TIMEOUT_MS;
+  const timer = browserTimers.setTimeout(() => timeout.abort(), timeoutMs);
   // Join caller and timeout signals: spreading `init` after an own `signal`
   // key would silently drop the timeout for any caller passing a signal,
   // letting that call hang forever.
@@ -122,7 +124,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // Name a timeout distinctly: an aborted fetch otherwise reads as a
     // generic network failure, indistinguishable from a dead server.
     const timedOut = timeout.signal.aborted && init?.signal?.aborted !== true;
-    throw new ApiError(timedOut ? `${path}: timed out after ${API_TIMEOUT_MS / 1000}s` : `${path}: ${errMessage(e)}`, "network");
+    throw new ApiError(timedOut ? `${path}: timed out after ${timeoutMs / 1000}s` : `${path}: ${errMessage(e)}`, "network");
   }
   let body: T & { error?: { kind: string; message: string } };
   try {
@@ -337,7 +339,7 @@ let fleetLoaded = false;
 /** True once the first fleet poll has failed: the empty state names the retry, never "Reading…" forever. */
 let fleetFailed = false;
 let selected: string | null = null;
-/** Last `status` answer for the selected machine; kept across fleet refreshes. */
+/** Last `status` answer for the selected machine; kept across fleet refreshes until its machine state changes. */
 let lastStatus: Status | undefined;
 let statsWS: WebSocket | null = null;
 let stopProbePoll: (() => void) | null = null;
@@ -349,19 +351,11 @@ let telemetryView: ReturnType<TelemetryModule["mountTelemetry"]> | null = null;
 /** Samples that arrived while the telemetry chunk was loading: replayed in order once it lands, so deferring the chunk loses no sample (the first paint is the fleet list, never telemetry). Bounded to the chart's own window (`HISTORY`, `viz/model.ts`): a chunk that never lands (offline, failed load) must not buffer one sample per tick for the page's life, and replaying more than the window would only be shifted out of `TelemetryHistory` anyway. */
 let telemetryBuffer: Metrics[] = [];
 const TELEMETRY_BUFFER_MAX = 150;
-let telemetryFailed = false;
-function telemetryMissing(): void {
-  if (telemetryFailed) return;
-  telemetryFailed = true;
-  telemetryBuffer = [];
-  setStatus("telemetry-state", "Telemetry chart failed to load. Pick the machine again to retry.", "bad");
-}
 function ensureTelemetry(): Promise<void> {
   telemetryPromise ??= import("./telemetry.ts").then((mod) => {
     telemetryMod = mod;
     telemetry = new mod.TelemetryHistory();
     telemetryView = mod.mountTelemetry($("scope"));
-    telemetryFailed = false;
     if (selected) {
       telemetry?.select(selected);
       const buffered = telemetryBuffer;
@@ -371,12 +365,12 @@ function ensureTelemetry(): Promise<void> {
   }, (e: unknown) => {
     // A rejected chunk load must not cache forever: drop the promise (like
     // dock()/insightsModule()) so the next pick retries the import instead of
-    // replaying the same rejection while telemetryFailed stays set for the
-    // page's life. Name the cause in the console beside the status line:
-    // telemetryMissing() itself records only the visible outcome.
+    // replaying the same rejection. Every failed pick says so: the pick reset
+    // the line to "Opening telemetry…".
     telemetryPromise = null;
+    telemetryBuffer = [];
     console.warn("sortie-manager: telemetry chart import failed", e);
-    telemetryMissing();
+    setStatus("telemetry-state", "Telemetry chart failed to load. Pick the machine again to retry.", "bad");
   });
   return telemetryPromise;
 }
@@ -384,6 +378,8 @@ function ensureTelemetry(): Promise<void> {
 let runs: Record<string, Run | { error: string }> = {};
 let agentTraces: Record<string, AgentTelemetry> = {};
 let topo: TopologyView | null = null;
+/** Machine the arrow keys stand on while the map has focus. */
+let topoFocus: string | null = null;
 let scope: ScopeView | null = null;
 const mode = () => (storeGet(MODE_KEY) === "potato" ? "potato" : "auto");
 const gpuAllowed = () => mode() === "auto" && (topo?.renderer ?? "") !== "Canvas 2D";
@@ -407,6 +403,7 @@ function publishViews(topoHost: HTMLElement, scopeHost: HTMLElement) {
   hideCanvases(scopeHost);
   $("renderer").textContent = topo?.renderer ?? "";
   drawTopology();
+  topo?.onFocus?.(topoFocus); // a machine picked out by keyboard keeps its outline when Full replaces Plain
   drawScope();
 }
 
@@ -712,7 +709,7 @@ const foldedFields = new WeakMap<Item, (string | null)[]>();
 function foldFields(i: Item): (string | null)[] {
   let hit = foldedFields.get(i);
   if (!hit) {
-    hit = [i.name, ...(i.labels ?? []), i.repo, i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].map((f) => (f === null || f === undefined ? null : fold(f)));
+    hit = [i.name, ...(i.labels ?? []), i.repo ?? "no repo", i.profile, i.backend, i.branch, i.machine, i.host, i.id, i.gauntlet_version].map((f) => (f === null || f === undefined ? null : fold(f)));
     foldedFields.set(i, hit);
   }
   return hit;
@@ -787,7 +784,7 @@ function showFleetCount() {
 
 async function refreshFleet(withStats = false) {
   const gen = ++fleetGen;
-  const goneName = selected ? shortName(items.find((i) => i.id === selected) ?? { repo: null, id: selected } as Item) : null;
+  let was: Item | undefined;
   try {
     const body = await api<{ items: Item[] }>("sessions");
     // A missing/non-array `items` is a protocol failure, not an empty fleet:
@@ -796,6 +793,7 @@ async function refreshFleet(withStats = false) {
     if (!Array.isArray(body.items)) throw new ApiError("sessions: response has no items array", "protocol");
     const fresh = body.items;
     if (gen !== fleetGen) return;
+    was = current(); // read as the answer lands: the pick may have moved since the request
     items = fresh;
     // NFC-folded (see `queried`): one option per profile, not per spelling.
     const active = view.value.normalize("NFC");
@@ -836,11 +834,16 @@ async function refreshFleet(withStats = false) {
     deselect();
     // The machine vanished mid-watch (released elsewhere, pruned, or a failed poll that dropped it):
     // say so where the detail was, instead of silently landing on the summary.
-    activity.toast(`${goneName ?? "The selected machine"} is no longer in the fleet`);
-    $("machine-hint").textContent = `${goneName ?? "That machine"} left the fleet.`;
+    const name = was ? shortName(was) : "That machine";
+    activity.toast(`${name} is no longer in the fleet`);
+    $("machine-hint").textContent = `${name} left the fleet.`;
   }
   renderFleet();
-  if (selected) renderFacts(lastStatus);
+  if (selected) {
+    renderFacts(lastStatus);
+    // The run's state was read for the old machine state: a stopped machine must not keep "Run running".
+    if (was?.id === selected && was.machine !== current()?.machine) readStatus(selected);
+  }
   if (withStats) await refreshGauntlet();
 }
 
@@ -851,6 +854,7 @@ function fleetRow(i: Item): HTMLLIElement {
   const rate = tokRate(i.id);
   const box = el("input", { type: "checkbox", checked: checked.has(i.id) });
   box.setAttribute("aria-label", `Select ${shortName(i)} ${i.id}`);
+  box.dataset.focusKey = `check:${i.id}`;
   // Shift-click ticks or unticks every row from the last clicked one to this one.
   box.addEventListener("click", (e) => {
     const shown = Array.from($("fleet").querySelectorAll<HTMLElement>(".pick"), (x) => defined(x.dataset.id));
@@ -930,7 +934,7 @@ function renderFleet() {
       const groupName = el("span", { className: "group-name" }, name);
       groupName.title = name;
       const head = el("button", { type: "button", className: "group-head" }, el("span", { className: "visually-hidden" }, collapsed.has(name) ? "Collapsed: " : "Expanded: "), groupName, el("span", { className: "count" }, String(ms.length)), ...(failed && groupBy !== "state" ? [el("span", { className: "bad" }, `${failed} failed`)] : []));
-      head.dataset.group = name;
+      head.dataset.focusKey = `group:${name}`;
       head.setAttribute("aria-expanded", String(!collapsed.has(name)));
       head.addEventListener("click", () => {
         if (!collapsed.delete(name)) collapsed.add(name);
@@ -940,23 +944,19 @@ function renderFleet() {
       if (!collapsed.has(name)) rows.push(...ms.map(fleetRow));
     }
   }
-  // Restore keyboard focus after each list rebuild, including the per-machine checkbox.
-  const focusEl = document.activeElement instanceof HTMLElement && $("fleet").contains(document.activeElement) ? document.activeElement : null;
-  const focusIsCheckbox = focusEl?.getAttribute("type") === "checkbox";
-  const focusId = focusEl?.closest<HTMLElement>("[data-id]")?.dataset.id ?? (focusIsCheckbox ? focusEl?.parentElement?.querySelector<HTMLElement>(".pick")?.dataset.id : undefined);
-  const focusGroup = focusEl?.classList.contains("group-head") ? focusEl.dataset.group : undefined;
+  // Restore keyboard focus after each list rebuild: every control in it carries a focus key.
+  const listFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const emptyNote = el("li", { className: "fleet-empty" }, items.length ? "No machines match the filter or state." : emptyFleetText());
   if (fleetLoaded && !items.length) {
     const launchBtn = el("button", { type: "button", className: "mini" }, "Launch a machine");
+    launchBtn.dataset.focusKey = "launch";
     launchBtn.addEventListener("click", () => void guard(openLaunch(), "action-status"));
     emptyNote.append(" ", launchBtn);
   }
   $("fleet-scope").hidden = !(fleetQuery || view.value || stateFilter);
   $("filter-count").textContent = `${shown.length} of ${items.length} machines${stateFilter ? ` · ${LAMP_NAME[stateFilter]}` : ""}`;
   $("fleet").replaceChildren(...(rows.length ? rows : [emptyNote]));
-  const restore = focusId ? $("fleet").querySelector<HTMLElement>(`.pick[data-id="${CSS.escape(focusId)}"]`) : undefined;
-  if (restore) (focusIsCheckbox ? restore.parentElement?.querySelector<HTMLInputElement>('input[type="checkbox"]') : restore)?.focus();
-  else if (focusGroup !== undefined) [...$("fleet").querySelectorAll<HTMLElement>(".group-head")].find((h) => h.dataset.group === focusGroup)?.focus();
+  refocus(listFocus, $("fleet"));
   syncBulk();
   // Announce only when the count changed (polls rebuild every 2 s; re-setting identical text
   // would re-announce the same count forever) and only while the filter holds focus.
@@ -1043,7 +1043,7 @@ function clearFilters() {
     return;
   }
   stateFilter = null;
-  view.value = "";
+  activeView = view.value = "";
   setFilter("");
   $<HTMLInputElement>("fleet-filter").focus();
 }
@@ -1083,13 +1083,14 @@ async function paintDashboard({ overview }: typeof import("./insights.ts")) {
     timers: browserTimers,
   }) : [emptyDashboard()]));
 
-  refocus(dashFocus, box);
   void wallCardDeps().then((wall) => {
     if (box.hidden) {
       hideWall();
       return;
     }
     box.append(wall);
+    // Only now: the wall holds focusable controls too, and without it the page is shorter, so focusing sooner scrolled it.
+    if (document.activeElement === document.body) refocus(dashFocus, box);
   });
 }
 
@@ -1098,6 +1099,14 @@ type BulkVerb = "pull" | "release" | "check" | "update";
 let bulking = false;
 /** True while a single-machine pull/release runs: a second click must not stack a second pull or release (bulk already guards). */
 let acting = false;
+function setActing(on: boolean) {
+  acting = on;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]')) setBusy(b, on);
+}
+function setBusy(b: HTMLButtonElement, on: boolean) {
+  b.disabled = on;
+  b.setAttribute("aria-busy", String(on));
+}
 let bulkCancel: AbortController | undefined;
 let bulkRetry: { verb: BulkVerb; targets: Item[] } | undefined;
 
@@ -1308,8 +1317,8 @@ async function refreshGauntlet() {
   if (gen !== gauntletGen) return;
   runs = r.machines;
   agentTraces = r.traces;
-  box.hidden = false;
   const f = r.fleet;
+  box.hidden = !f.machines; // no machine answered: the note says so, and zeros would read as measured
   $("totals-rate").textContent = tok(f.live ?? f.tokPerS);
   const failedMachines = ids.filter((x) => "error" in (runs[x] ?? { error: "" }));
   const note = failedMachines.length ? `${failedMachines.length} of ${ids.length} machines gave no journal stats; totals cover ${f.machines}` : `${f.machines} machine${f.machines === 1 ? "" : "s"}; ${f.live === null ? "rate counts reviews that finished in the last 10 minutes" : "live rate from gauntlet's token counters"}`;
@@ -1426,6 +1435,8 @@ const LIVE_ACTIONS: ReadonlySet<string> = new Set(Object.entries(MACHINE_ACTIONS
 const ACTION_VERB: Record<MachineAction, string> = Object.fromEntries(Object.entries(MACHINE_ACTIONS).map(([k, a]) => [k, a.verb])) as Record<MachineAction, string>;
 
 function syncGauntletActions(i: Item) {
+  // Every poll, not only the pick: the heading's lamp must not stay green over a machine that failed since.
+  $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
   const live = i.profile === "gauntlet" && i.machine === "running";
   for (const a of ["check", "update"]) {
     const b = document.querySelector<HTMLButtonElement>(`[data-act="${a}"]`);
@@ -1481,6 +1492,17 @@ function renderFacts(status?: Status) {
   );
 }
 
+function readStatus(id: string) {
+  void api<Status>(`sessions/${encodeURIComponent(id)}`).then(
+    (s) => {
+      if (id !== selected) return;
+      lastStatus = s;
+      renderFacts(s);
+    },
+    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
+  );
+}
+
 let openerKey: string | undefined;
 
 function select(id: string, focusDetail = false) {
@@ -1493,7 +1515,7 @@ function select(id: string, focusDetail = false) {
   document.getElementById("job-timeline-results")?.replaceChildren();
   const timelineStatus = document.getElementById("job-timeline-status");
   if (timelineStatus) timelineStatus.textContent = "";
-  $("machine-title").replaceChildren(el("span", { className: `lamp ${lampOf(i.machine)}`, "aria-hidden": "true" }), el("span", { className: "visually-hidden" }, `${i.machine}: `), shortName(i));
+  syncGauntletActions(i); // names the heading before it takes focus
   // Keyboard selection (map Enter, dashboard/launch flows) moves focus to the detail heading so the
   // new content is in reading order; a plain fleet-row click keeps focus on the row the user is on (WCAG 2.4.3).
   if (focusDetail) $("machine-title").focus();
@@ -1511,8 +1533,8 @@ function select(id: string, focusDetail = false) {
   $("machine").scrollTop = 0;
   history.replaceState(null, "", `#${id}`);
   for (const b of document.querySelectorAll<HTMLButtonElement>("[data-profile]")) b.hidden = b.dataset.profile !== i.profile;
-  syncGauntletActions(i);
   $("profile-title").textContent = `Profile: ${i.profile}`;
+  $("profile-cards").replaceChildren(); // the last machine's cards must not stand under this one's name while its probe runs
   for (const b of $("fleet").querySelectorAll<HTMLButtonElement>(".pick")) {
     if (b.dataset.id === id) b.setAttribute("aria-current", "true");
     else b.removeAttribute("aria-current");
@@ -1521,14 +1543,7 @@ function select(id: string, focusDetail = false) {
   lastStatus = undefined;
   renderFacts();
   setStatus("action-status", "");
-  void api<Status>(`sessions/${encodeURIComponent(id)}`).then(
-    (s) => {
-      if (id !== selected) return;
-      lastStatus = s;
-      renderFacts(s);
-    },
-    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
-  );
+  readStatus(id);
   renderRunCard();
   watchStats(id);
   paseo?.connection(null);
@@ -1563,8 +1578,7 @@ function watchStats(id: string) {
   statsWS?.close();
   telemetry?.select(id);
   void ensureTelemetry().then(() => {
-    if (selected !== id || telemetryFailed) return;
-    if (telemetry && telemetryMod) drawScope();
+    if (selected === id && telemetry && telemetryMod) drawScope();
   });
   clearLiveTelemetry();
   $("kernel").replaceChildren();
@@ -1686,9 +1700,7 @@ async function endProcess(pid: number, started: number, comm: string) {
   killing.add(killId);
   const syncBtn = (busy: boolean) => {
     const btn = document.querySelector<HTMLButtonElement>(`[data-focus-key="end-${pid}"]`);
-    if (!btn) return;
-    if (busy) { btn.setAttribute("aria-busy", "true"); btn.disabled = true; }
-    else { btn.removeAttribute("aria-busy"); btn.disabled = false; }
+    if (btn) setBusy(btn, busy);
   };
   syncBtn(true);
   try {
@@ -1699,10 +1711,10 @@ async function endProcess(pid: number, started: number, comm: string) {
     const killPayload = JSON.stringify({ pid, started });
     await api(`sessions/${encodeURIComponent(i.id)}/kill`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, `kill:${i.id}`, killPayload) }, body: killPayload });
     clearSubmitKey(pullSubmits, `kill:${i.id}`);
-    setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid})`, "good");
+    setStatus("action-status", `Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`, "good");
   } catch (e) {
     releaseSubmitKey(pullSubmits, `kill:${i.id}`, e);
-    setStatus("action-status", `Could not end ${comm} (pid ${pid}): ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
+    setStatus("action-status", `Could not end ${comm} (pid ${pid}) on ${shortName(i)}: ${errMessage(e)}. Press End ${comm}, pid ${pid} to try again.`, "bad");
   } finally {
     killing.delete(killId);
     syncBtn(false);
@@ -1714,20 +1726,17 @@ function endButton(pid: number, started: number, comm: string): HTMLElement {
   const b = el("button", { type: "button", className: "close" }, "×");
   b.setAttribute("aria-label", `End ${comm}, pid ${pid}`);
   b.dataset.focusKey = `end-${pid}`;
-  if (selected && killing.has(`${selected}:${pid}:${started}`)) {
-    b.setAttribute("aria-busy", "true");
-    b.disabled = true;
-  }
+  if (selected && killing.has(`${selected}:${pid}:${started}`)) setBusy(b, true);
   b.addEventListener("click", () => void endProcess(pid, started, comm));
   return b;
 }
 
-/** Focused element detached by a rebuild below: restored by identity after, so a telemetry tick never drops keyboard focus to body (WCAG 2.4.3). */
+/** Focused element detached by a rebuild below: restored by identity after, so a telemetry tick never drops keyboard focus to body (WCAG 2.4.3). Never scrolls: the user may have scrolled away from it. */
 function refocus(before: HTMLElement | null, container: HTMLElement): void {
   if (!before || before === document.activeElement) return;
   const key = before.getAttribute("data-focus-key");
   if (!key) return;
-  container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus();
+  container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 function renderMetrics(m: Metrics, counted = false) {
@@ -1812,7 +1821,7 @@ const COMMIT_LINE = /^([0-9a-f]{7,40}) (.*)$/;
 function linesBody(lines: string[]): HTMLElement {
   if (lines.length === 1 && lines[0] === "clean") return el("p", { className: "status-line good" }, "clean");
   const commits = lines.map((l) => COMMIT_LINE.exec(l));
-  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits", tabIndex: 0, role: "region", "aria-label": "Recent commits. Scrollable.", lang: "und", dir: "auto" }, ...commits.map((m) => {
+  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits", tabIndex: 0, "aria-label": "Recent commits. Scrollable.", lang: "und", dir: "auto" }, ...commits.map((m) => {
         const sha = m?.[1] ?? "";
         const open = el("button", { type: "button", className: "sha" }, sha);
         open.setAttribute("aria-label", `Show commit ${sha}: ${m?.[2] ?? ""}`);
@@ -2027,6 +2036,8 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
         image: "",
         message: "",
         args: "",
+        count: "1",
+        ttlSeconds: "",
       })) {
         const ctl = form.elements.namedItem(k) as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
         if (ctl) ctl.value = v;
@@ -2049,21 +2060,18 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       return;
     case "pull": {
       if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }
-      acting = true;
-      const pullBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
-      pullBtns.forEach((b) => { b.setAttribute("aria-busy", "true"); b.disabled = true; });
+      setActing(true);
       setStatus("action-status", `Pulling work from ${shortName(i)}…`);
       try {
         const pullPayload = "{}";
         const r = await api<{ refs: { ref: string; subject: string }[] }>(`sessions/${encodeURIComponent(i.id)}/pull`, { method: "POST", headers: { "idempotency-key": submitKey(pullSubmits, i.id, pullPayload) }, body: pullPayload });
         clearSubmitKey(pullSubmits, i.id);
-        if (selected === i.id) setStatus("action-status", `Pulled ${r.refs.length} refs: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
+        setStatus("action-status", `Pulled ${r.refs.length} refs from ${shortName(i)}: ${r.refs.map((x) => x.ref).join(", ") || "none"}`, "good");
       } catch (e) {
         releaseSubmitKey(pullSubmits, i.id, e);
-        if (selected === i.id) setStatus("action-status", `Could not pull work from ${shortName(i)}: ${errMessage(e)}. Press Pull work to try again.`, "bad");
+        setStatus("action-status", `Could not pull work from ${shortName(i)}: ${errMessage(e)}. Press Pull work to try again.`, "bad");
       } finally {
-        acting = false;
-        pullBtns.forEach((b) => { b.removeAttribute("aria-busy"); b.disabled = false; });
+        setActing(false);
       }
       return;
     }
@@ -2071,10 +2079,7 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       if (acting) { setStatus("action-status", ACTION_BUSY, "bad"); return; }
       if (!(await ask(`Release ${shortName(i)}?`, `This stops the run on ${i.id}, releases the machine and deletes its deploy key. Work you have not pulled is lost.`, "Release", true))) { if (selected === i.id) setStatus("action-status", `Release cancelled. ${shortName(i)} keeps running. Press Release to release it.`); return; }
       if (selected !== i.id) return; // confirm awaited: do not release a machine the user no longer views as confirmed
-      acting = true;
-      const actBtns = document.querySelectorAll<HTMLButtonElement>('[data-act="pull"], [data-act="release"]');
-      actBtns.forEach((b) => { b.setAttribute("aria-busy", "true"); b.disabled = true; });
-      const endActing = () => { acting = false; actBtns.forEach((b) => { b.removeAttribute("aria-busy"); b.disabled = false; }); };
+      setActing(true);
       setStatus("action-status", `Releasing ${shortName(i)}…`);
       try {
         // Held across retries under this machine+payload scope: a lost response retried
@@ -2085,9 +2090,9 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
       } catch (e) {
         releaseSubmitKey(releaseSubmits, i.id, e);
         const msg = errMessage(e);
-        if (!(await ask("Release failed. Force it?", `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
-          setStatus("action-status", `Release failed: ${msg}. Press Release to try again.`, "bad");
-          endActing();
+        if (!(await ask(`Could not release ${shortName(i)}. Force it?`, `${msg}. Forcing makes sortie forget the session even if the machine could not confirm.`, "Force release", true))) {
+          setStatus("action-status", `Could not release ${shortName(i)}: ${msg}. Press Release to try again.`, "bad");
+          setActing(false);
           return;
         }
         try {
@@ -2096,14 +2101,15 @@ async function act(what: MachineAction, opener?: HTMLElement | null) {
           clearSubmitKey(releaseSubmits, i.id);
         } catch (e2) {
           releaseSubmitKey(releaseSubmits, i.id, e2);
-          setStatus("action-status", `Forced release failed: ${errMessage(e2)}. Press Release to try again.`, "bad");
-          endActing();
+          setStatus("action-status", `Could not force release ${shortName(i)}: ${errMessage(e2)}. Press Release to try again.`, "bad");
+          setActing(false);
           return;
         }
       }
-      endActing();
+      setActing(false);
       checked.delete(i.id);
-      deselect();
+      if (selected === i.id) deselect();
+      setStatus("action-status", `Released ${shortName(i)}`, "good");
       void refreshFleet();
     }
   }
@@ -2130,7 +2136,7 @@ function setupNomad(jobs: string[]) {
     button.disabled = true;
     try {
       const { mountNomad } = await import("./nomad.ts");
-      const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(releaseSubmits, s, p), (s) => clearSubmitKey(releaseSubmits, s), browserTimers);
+      const open = mountNomad(jobs, api, ask, fillSelect, errMessage, (s, p) => submitKey(nomadSubmits, s, p), (s) => clearSubmitKey(nomadSubmits, s), browserTimers);
       button.onclick = () => open(button);
       open(button);
     } catch (e) {
@@ -2262,10 +2268,10 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   for (const k of LAUNCH_DRAFT_FIELDS) {
     const input = form.elements.namedItem(k) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null;
     if (!input) continue;
-    // A non-empty draft value reopens verbatim; an emptied draft field falls back to the remembered launch.
-    const fromDraft = typeof draft[k] === "string" ? draft[k] : "";
-    if (fromDraft) input.value = fromDraft;
-    else if (typeof last[k] === "string") input.value = last[k];
+    // A non-empty draft value reopens verbatim; an emptied draft field falls back to the remembered
+    // launch, then to blank: the page still holds the last launch's session name, which sortie refuses twice.
+    const saved = draft[k] || last[k];
+    input.value = typeof saved === "string" ? saved : k === "count" ? "1" : "";
   }
   syncLaunchFields();
   fillPresets("");
@@ -2314,11 +2320,13 @@ let launching = false;
  * payload or a completed submit mints a new one.
  */
 const launchSubmit = { key: "", payload: "" };
-// Release and bulk-update scopes are session ids; Nomad scopes are `nomad:<job>:<action>` — one map, no clash.
+// Release and update scopes are session ids, dropped once that machine leaves the fleet (`refreshFleet`).
 const releaseSubmits = new Map<string, { key: string; payload: string }>();
 const updateSubmits = new Map<string, { key: string; payload: string }>();
 const pullSubmits = new Map<string, { key: string; payload: string }>();
 const pruneSubmits = new Map<string, { key: string; payload: string }>();
+// Nomad scopes are `nomad:<job>:<action>`: no session id, so never in a map a fleet poll prunes.
+const nomadSubmits = new Map<string, { key: string; payload: string }>();
 // Profile scopes are `profile-put:<name>` / `profile-delete:<name>`.
 const profileSubmits = new Map<string, { key: string; payload: string }>();
 
@@ -2357,15 +2365,13 @@ async function launch(f: HTMLFormElement) {
   launching = true;
   const go = $<HTMLButtonElement>("launch-go");
   const label = go.textContent;
-  go.disabled = true;
-  go.setAttribute("aria-busy", "true");
+  setBusy(go, true);
   go.textContent = "Launching…";
   try {
     await launchOnce(f);
   } finally {
     launching = false;
-    go.disabled = false;
-    go.removeAttribute("aria-busy");
+    setBusy(go, false);
     go.textContent = label;
   }
 }
@@ -2407,18 +2413,24 @@ async function launchOnce(f: HTMLFormElement) {
   }
   await refreshFleet();
   if (code !== 0) {
-    // No exit frame (null: the socket closed mid-launch) or a nonzero one may still have
-    // launched server-side: keep the key so a resubmit replays instead of re-provisioning.
+    // No exit frame (null: the socket closed mid-launch) or a client killed by signal (128 and
+    // up: the server's provisioning cap) may still have launched: keep the key so a resubmit
+    // cannot provision twice. Any other exit is sortie's own answer, and the server refuses its
+    // key for 10 minutes more, so the "try again" below needs a fresh one.
+    const lost = code === null || code > 127;
+    if (!lost) clearSubmitKey(launchSubmit, "launch");
     // The terminal tab already shows the launch output; name it here too, or a refused
     // launch reads as nothing happened once the dialog closes.
-    setStatus("fleet-action-status", code === null ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
+    setStatus("fleet-action-status", lost ? "Launch outcome unknown: the terminal closed without reporting. Check the fleet, and if the new machine is not listed, press Launch to resubmit; resubmitting keeps the same key and will not start it twice." : `Launch failed (exit ${code}). See the terminal output, fix the problem, then press Launch to try again.`, "bad");
     return;
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
   storeSet(LAUNCH_DRAFT_KEY, "{}"); // launched: the remembered last launch, not this draft, seeds the next open
-  const fresh = items.find((i) => !before.has(i.id));
-  if (fresh) {
-    select(fresh.id, true);
+  const [fresh, other] = items.filter((i) => !before.has(i.id));
+  // The queue or another tab can add machines meanwhile and nothing ties one to this launch: never attach to a guess.
+  if (other) setStatus("fleet-action-status", "Launched. Other machines appeared too, so pick yours to attach.", "good");
+  else if (fresh) {
+    if (selected !== fresh.id) select(fresh.id, true); // already picked while it started: select() would toggle it off
     if (attach) void term("attach");
   }
 }
@@ -2598,13 +2610,15 @@ function exportPresets() {
 // same parse gate as stored data, so a corrupt file refuses loudly instead
 // of silently restoring nothing.
 async function importPresets(file: File) {
-  const { decodePresetBytes, mergePresets, parseTrash, trashPreset, presetName } = launchPresets;
+  const { decodePresetBytes, importRefusal, mergePresets, parseTrash, trashPreset, presetName } = launchPresets;
   if (refuseCorruptPresets() || refuseCorruptTrash()) return;
   let merged: ReturnType<typeof mergePresets>;
+  let raw: string | null;
   try {
     // Fatal UTF-8 (`decodePresetBytes`), not `file.text()`: the latter decodes
     // lossily, so a latin-1 backup merged as U+FFFD names instead of refusing.
-    merged = mergePresets(storedPresets().list, decodePresetBytes(new Uint8Array(await file.arrayBuffer())));
+    raw = decodePresetBytes(new Uint8Array(await file.arrayBuffer()));
+    merged = mergePresets(storedPresets().list, raw);
   } catch (e) {
     // `mergePresets` never throws (it returns null on a bad backup); the only
     // throw left is reading the chosen file. Naming it
@@ -2614,18 +2628,7 @@ async function importPresets(file: File) {
     return;
   }
   if (!merged) {
-    // A mistaken-delete restore rides the same import: an exported file is
-    // the backup unit, but the in-browser trash (docs/recovery.md) is the
-    // first restore point — when the chosen file is invalid, offer the
-    // newest trashed copy of a preset this browser no longer lists, if any.
-    const trash = parseTrash(storeGet(PRESET_TRASH_KEY));
-    const live = new Set(storedPresets().list.map((p) => p.name));
-    const restored = [...trash].reverse().find((p) => !live.has(p.name));
-    if (restored) {
-      setStatus("launch-status", `Could not import that file: it is not a valid presets backup. Export the current presets file again, then Import it. (Deleted preset ${restored.name} is still kept in the browser trash; re-save a preset with that name to restore it.)`, "bad");
-      return;
-    }
-    setStatus("launch-status", "Could not import presets: that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");
+    setStatus("launch-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");
     return;
   }
   // Preserve the live form an import overwrites (import wins by name): trash it
@@ -2743,7 +2746,6 @@ async function saveProfile(remove: boolean) {
   const delBtn = $<HTMLButtonElement>("profile-delete");
   if (saveBtn.disabled) return;
   saveBtn.disabled = delBtn.disabled = true;
-  $("profile-unsaved-row").hidden = true;
   const form = $<HTMLFormElement>("profiles-form");
   const nameEl = form.elements.namedItem("name") as HTMLInputElement;
   const name = nameEl.value.trim();
@@ -2752,7 +2754,12 @@ async function saveProfile(remove: boolean) {
   const busyLabel = busyBtn.textContent;
   busyBtn.setAttribute("aria-busy", "true");
   busyBtn.textContent = remove ? "Deleting…" : "Saving…";
-  const unbusy = () => { busyBtn.removeAttribute("aria-busy"); busyBtn.textContent = busyLabel; };
+  const unbusy = () => {
+    busyBtn.removeAttribute("aria-busy");
+    busyBtn.textContent = busyLabel;
+    saveBtn.disabled = false;
+    delBtn.disabled = !name;
+  };
   // Save/Delete are button clicks, so the name pattern never runs natively (unlike the
   // launch submit path): name the first validity failure in the live status, mark the
   // field invalid, and focus it instead of round-tripping a server reject (WCAG 3.3.1/3.3.3).
@@ -2766,8 +2773,6 @@ async function saveProfile(remove: boolean) {
     describeByStatus(nameEl, "profile-status");
     nameEl.focus();
     unbusy();
-    saveBtn.disabled = false;
-    delBtn.disabled = !name;
     return;
   }
   try {
@@ -2778,11 +2783,9 @@ async function saveProfile(remove: boolean) {
         describeByStatus(nameEl, "profile-status");
         nameEl.focus();
         unbusy();
-        saveBtn.disabled = false;
-        delBtn.disabled = !name;
         return;
       }
-      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); saveBtn.disabled = false; delBtn.disabled = !name; setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
+      if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
       const delPayload = "{}";
       await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, `profile-delete:${name}`, delPayload) }, body: delPayload });
       clearSubmitKey(profileSubmits, `profile-delete:${name}`);
@@ -2806,30 +2809,26 @@ async function saveProfile(remove: boolean) {
     // Delete: focus was on the clicked Delete button, which the catch re-enables
     // below; leaving it there keeps the retry one press away, so only save moves.
     if (!remove) {
-      const nameEl = form.elements.namedItem("name") as HTMLInputElement;
       nameEl.setAttribute("aria-invalid", "true");
       describeByStatus(nameEl, "profile-status");
       nameEl.focus();
     }
-    saveBtn.disabled = false;
-    delBtn.disabled = !name;
     unbusy();
     return;
   }
   unbusy();
-  saveBtn.disabled = false;
   // Stay in the editor with the saved script; closing first would strand the user at the fleet.
   if (remove) {
-    profileLoaded = null;
-    (form.elements.namedItem("name") as HTMLInputElement).value = "";
+    nameEl.value = "";
     (form.elements.namedItem("script") as HTMLTextAreaElement).value = "#!/usr/bin/env bash\nset -euo pipefail\n";
     delBtn.disabled = true;
-  } else delBtn.disabled = false;
+  }
   syncProfileUnsaved();
   await openProfiles(true);
 }
 
 async function boot() {
+  keepFocus();
   const pulse = "M2 12h5l3-9 4 18 3-9h5";
   const layers = "M12 3 2 8l10 5 10-5z M2 12l10 5 10-5M2 16l10 5 10-5";
   const shield = "M12 3 4 6v5q0 6 8 10 8-4 8-10V6z M8.5 11.5l2.5 2.5 5-5";
@@ -2988,7 +2987,6 @@ async function boot() {
   // Keyboard on the map: arrows step through machines (layout order), Enter selects the focused one.
   // Focus rests on the host; stepMachine walks the layout, and the tip names the machine. The detail
   // pane is also reached with the "/" filter arrows or the fleet list; every machine stays there.
-  let topoFocus: string | null = null;
   const topoHost = $("topology");
   topoHost.dataset.focusKey = "map";
   const topoName = (id: string | null) => {
@@ -3037,7 +3035,12 @@ async function boot() {
   topoHost.addEventListener("focusout", () => { topoFocus = null; topo?.onFocus?.(null); $("topo-tip").hidden = true; $("topo-live").textContent = ""; });
   topoHost.addEventListener("focus", () => { if (topoFocus) topo?.onFocus?.(topoFocus); });
   $("topology").addEventListener("mousemove", hoverTopology);
-  $("topology").addEventListener("mouseleave", () => ($("topo-tip").hidden = true));
+  $("topology").addEventListener("mouseleave", () => {
+    // A frame still pending from the last move would show the tip again after the pointer left.
+    if (hoverFrame !== null) cancelAnimationFrame(hoverFrame);
+    hoverFrame = null;
+    $("topo-tip").hidden = true;
+  });
   // "/" jumps to the filter, Escape clears it, and the arrow keys walk the list from there.
   document.addEventListener("keydown", (e) => {
     // Single-character shortcut (WCAG 2.1.4): never hijack a modified keystroke (Ctrl+/ etc.).
@@ -3220,7 +3223,6 @@ async function boot() {
   bindDialogKey($<HTMLDialogElement>("launch"), "launch-go");
   bindDialogKey($<HTMLDialogElement>("profiles"), "profile-save");
   bindDialogKey($<HTMLDialogElement>("doctor"), "doctor-run");
-  bindDialogKey($<HTMLDialogElement>("confirm"), "confirm-ok");
   $("back-to-summary").onclick = async () => {
     const pending = deselect();
     const before = document.activeElement;
@@ -3266,7 +3268,8 @@ async function boot() {
     refresh.disabled = true;
     void guard(refreshFleet(true), "fleet-action-status").finally(() => { refresh.disabled = false; });
   };
-  if (items.some((i) => i.id === location.hash.slice(1))) select(location.hash.slice(1)); // a reload keeps the machine
+  // A reload keeps the machine, unless one was picked while meta loaded: select() would toggle that pick off.
+  if (!selected) select(location.hash.slice(1));
   // Hidden tabs do not poll or re-render: ticks check visibility, and returning
   // refreshes at once so a long-hidden page never shows a stale fleet.
   everyMs(browserTimers, () => {

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { defined } from "../defined.ts";
 import { dd, dropPeriod, fillRows, isProcessList, num } from "../web/dom.ts";
 
 // Goal: pin the friction fixes from the UX pass so a rebuild cannot silently
@@ -187,7 +188,8 @@ test("api() timeout covers the body read, not only the headers", () => {
   // Ordering alone passed with the arm dead (a setTimeout whose callback was
   // emptied) or with the success-path clear deleted (only the error-path clears
   // remained, after the read): pin the live arm and exactly one clear per exit.
-  expect(fn).toContain("const timer = browserTimers.setTimeout(() => timeout.abort(), API_TIMEOUT_MS);");
+  expect(fn).toContain("const timer = browserTimers.setTimeout(() => timeout.abort(), timeoutMs);");
+  expect(fn).toContain("const timeoutMs = init?.method ? ACTION_TIMEOUT_MS : API_TIMEOUT_MS;");
   expect(fn.indexOf("await res.json()")).toBeGreaterThan(fn.indexOf("await fetch"));
   expect(fn.lastIndexOf("browserTimers.clearTimeout(timer)")).toBeGreaterThan(fn.indexOf("await res.json()"));
   expect(fn.split("browserTimers.clearTimeout(timer)").length - 1).toBe(3);
@@ -458,7 +460,8 @@ test("an attach launch whose terminal chunk fails to load says so on the fleet p
 });
 
 test("preset import/delete and the failed status probe name the recovery, not a bare cause", () => {
-  expect(app).toContain('setStatus("launch-status", "Could not import presets: that file is not a valid presets backup. Export the current presets file again, then Import it.", "bad");');
+  // The texts live beside `mergePresets` and are tested in tests/presets.test.ts.
+  expect(app).toContain('setStatus("launch-status", importRefusal(raw, storedPresets().list, parseTrash(storeGet(PRESET_TRASH_KEY))), "bad");');
   expect(app).toContain('setStatus("launch-status", "Could not import presets: browser storage is unavailable, so nothing was saved. Allow this site to store data, then Import again.", "bad");');
   expect(app).toContain('"Could not delete the preset: browser storage is unavailable, so no restore copy could be kept. The preset is still listed; allow this site to store data, then press Delete preset again."');
   expect(app).toContain('"Could not delete the preset: browser storage is unavailable. The preset is still listed (and kept in the trash); allow this site to store data, then press Delete preset again."');
@@ -473,7 +476,6 @@ test("preset import/delete and the failed status probe name the recovery, not a 
   expect(app).toContain("function refuseCorruptTrash()");
   expect(app).toContain("Stored preset trash is unreadable in this browser, so nothing was changed");
   expect(app).toContain("refuseCorruptPresets() || refuseCorruptTrash()");
-  expect(app).toContain("is still kept in the browser trash");
   // A preset import preserves the live form it overwrites in the same trash before
   // the live write (docs/recovery.md), and refuses the import whole when that
   // write fails — the save/delete preservation rule on the import path.
@@ -594,7 +596,7 @@ test("failed status, probe, kill, preflight-load and gauntlet reads name the nex
   expect(app).not.toContain(["`status: $", "{e.message}`"].join(""));
   expect(app).toContain("Could not read the " + "${" + "profile} profile:");
   expect(app).toContain("It retries automatically; pick the machine again to retry now");
-  expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}):");
+  expect(app).toContain("Could not end " + "${" + "comm} (pid " + "${" + "pid}) on " + "${" + "shortName(i)}:");
   expect(app).toContain('Press End ${comm}, pid ${pid} to try again');
   expect(app).toContain("Could not load preflight:");
   expect(app).toContain("Press Run checks to try again");
@@ -870,4 +872,127 @@ test("chart frames cover canvas marks outside their corners, and two dialogs kee
   expect(css).toContain("#profile-status, #nomad-status { position: static; min-height: 1lh;");
   // Every other dialog still collapses an empty line.
   expect(css).toContain("dialog .status-line:empty { position: absolute; }");
+});
+
+/** Source of one top-level function in web/app.ts, so a pin cannot match a neighbour. */
+const fnBody = (head: string): string => {
+  const from = app.indexOf(head);
+  expect(from, head).toBeGreaterThan(-1);
+  return app.slice(from, app.indexOf("\n}\n", from));
+};
+
+test("an action outlives the server's longest bound before the page calls it failed", () => {
+  // At 120 s the page reported a running 20 min pull as failed and unlocked Release over it.
+  const ms = (src: string, name: string): number => {
+    const m = src.match(new RegExp(`const ${name} = (\\d+) \\* 60_000`));
+    expect(m, name).not.toBeNull();
+    return Number(defined(m)[1]) * 60_000;
+  };
+  const server = readFileSync("src/server.ts", "utf8");
+  const action = ms(app, "ACTION_TIMEOUT_MS");
+  expect(action).toBeGreaterThan(ms(server, "PULL_TIMEOUT_MS"));
+  expect(action).toBeGreaterThan(ms(server, "COMPONENTS_TIMEOUT_MS"));
+});
+
+test("an action that ends after the pick moved names its machine and leaves the new pick alone", () => {
+  const act = fnBody("async function act(");
+  expect(act).toContain("if (selected === i.id) deselect();");
+  expect(act.match(/deselect\(\)/g)).toHaveLength(1);
+  expect(act).toContain("`Released ${shortName(i)}`");
+  expect(act).toContain("`Could not release ${shortName(i)}. Force it?`");
+  expect(act).toContain("`Could not force release ${shortName(i)}: ");
+  // A pull that failed silently could be followed by a release that loses its work.
+  expect(act).toContain("`Pulled ${r.refs.length} refs from ${shortName(i)}: ");
+  expect(act.slice(act.indexOf('case "pull": {'), act.indexOf('case "release"'))).not.toContain("if (selected === i.id) setStatus(");
+  expect(fnBody("async function endProcess(")).toContain("`Sent SIGTERM to ${comm} (pid ${pid}) on ${shortName(i)}`");
+  // The toast for a machine that left names the pick as the answer lands, not as the request went out.
+  const refresh = fnBody("async function refreshFleet(");
+  expect(refresh.indexOf("was = current()")).toBeGreaterThan(refresh.indexOf("if (gen !== fleetGen) return;"));
+  expect(refresh.indexOf("was = current()")).toBeLessThan(refresh.indexOf("items = fresh;"));
+});
+
+test("the machine page never shows another machine's cards, a stale lamp or a stale run", () => {
+  const pick = fnBody("function select(");
+  expect(pick.indexOf('$("profile-cards").replaceChildren();')).toBeGreaterThan(-1);
+  expect(pick.indexOf('$("profile-cards").replaceChildren();')).toBeLessThan(pick.indexOf("watchStats(id)"));
+  // The heading takes its name before it takes focus, and its lamp follows every poll.
+  expect(pick.indexOf("syncGauntletActions(i)")).toBeLessThan(pick.indexOf('$("machine-title").focus()'));
+  expect(fnBody("function syncGauntletActions(")).toContain('$("machine-title").replaceChildren(');
+  expect(fnBody("function renderFacts(")).toContain("syncGauntletActions(i)");
+  expect(fnBody("async function refreshFleet(")).toContain("if (was?.id === selected && was.machine !== current()?.machine) readStatus(selected);");
+});
+
+test("select() toggles, so a launch or a reload never re-selects the machine already picked", () => {
+  const launch = fnBody("async function launchOnce(");
+  expect(launch).toContain("if (selected !== fresh.id) select(fresh.id, true);");
+  // Two new machines: attaching to the first could open a shell on someone else's.
+  expect(launch).toContain("const [fresh, other] = items.filter((i) => !before.has(i.id));");
+  expect(launch).toContain("Launched. Other machines appeared too, so pick yours to attach.");
+  expect(app).toContain("if (!selected) select(location.hash.slice(1));");
+});
+
+test("a launch sortie refused gets a fresh key, and one with no answer keeps its key", () => {
+  // The server refuses a finished launch's key for 10 minutes, so "try again" needs a new one.
+  const launch = fnBody("async function launchOnce(");
+  expect(launch).toContain("const lost = code === null || code > 127;");
+  expect(launch).toContain('if (!lost) clearSubmitKey(launchSubmit, "launch");');
+});
+
+test("reopening Launch or cloning drops the last launch's name, copies and lifetime", () => {
+  const open = fnBody("async function openLaunch(");
+  expect(open).toContain("const saved = draft[k] || last[k];");
+  expect(open).toContain('input.value = typeof saved === "string" ? saved : k === "count" ? "1" : "";');
+  const clone = app.slice(app.indexOf('case "clone": {'), app.indexOf('case "check":'));
+  expect(clone).toContain('count: "1",');
+  expect(clone).toContain('ttlSeconds: "",');
+});
+
+test("totals without one answering machine stay hidden instead of reading zero", () => {
+  expect(fnBody("async function refreshGauntlet(")).toContain("box.hidden = !f.machines;");
+});
+
+test("a list rebuild keeps focus on every control in it", () => {
+  const render = fnBody("function renderFleet(");
+  for (const key of ["group:${name}", '"launch"']) expect(render, key).toContain(key);
+  expect(render).toContain('refocus(listFocus, $("fleet"))');
+  expect(fnBody("function fleetRow(")).toContain("box.dataset.focusKey = `check:${i.id}`;");
+});
+
+test("a refused view change keeps the cleared view, and a failed save keeps the unsaved marker", () => {
+  expect(fnBody("function clearFilters(")).toContain('activeView = view.value = "";');
+  // A failed or declined save leaves the edits unsaved: only openProfile's own check hides the marker.
+  expect(fnBody("async function saveProfile(")).not.toContain('$("profile-unsaved-row").hidden = true');
+});
+
+test("a control that disables itself for an action gets its keyboard focus back", () => {
+  // Refresh, Pull, a failed Release and a cancelled profile delete all left focus on body (WCAG 2.4.3).
+  // Behaviour: tests/dom-disclosure.test.ts.
+  expect(fnBody("async function boot(")).toContain("\n  keepFocus();\n");
+});
+
+test("Enter confirms only on the focused button, never from the text of a confirm", () => {
+  // Clicking the text focuses the dialog; its Enter shortcut then ran the release that Cancel guards.
+  for (const id of ["launch", "profiles", "doctor"]) expect(app).toContain(`bindDialogKey($<HTMLDialogElement>("${id}")`);
+  expect(app).not.toContain('bindDialogKey($<HTMLDialogElement>("confirm")');
+});
+
+test("a dashboard rebuild restores focus after the wall card is back, and no rebuild scrolls the page", () => {
+  // Restoring first missed the wall's own button, and focusing on the shorter page scrolled it at every poll.
+  const paint = fnBody("async function paintDashboard(");
+  expect(paint.match(/refocus\(/g)).toHaveLength(1);
+  expect(paint.indexOf("if (document.activeElement === document.body) refocus(dashFocus, box);")).toBeGreaterThan(paint.indexOf("box.append(wall);"));
+  // The wall loader answers with a card on failure too, so focus comes back without the chunk.
+  expect(fnBody("async function wallCardDeps(")).toContain("return card;");
+  expect(fnBody("function refocus(")).toContain("?.focus({ preventScroll: true });");
+});
+
+test("the text filter finds a machine without a repository under the name its group shows", () => {
+  expect(fnBody("function foldFields(")).toContain('i.repo ?? "no repo"');
+  expect(fnBody("function groupOf(")).toContain('i.repo ?? "no repo"');
+  expect(readFileSync("web/insights.ts", "utf8")).toContain('i.repo ?? "no repo"');
+});
+
+test("a map that takes over from the interim one draws the keyboard outline", () => {
+  const publish = fnBody("function publishViews(");
+  expect(publish.indexOf("topo?.onFocus?.(topoFocus);")).toBeGreaterThan(publish.indexOf("drawTopology();"));
 });

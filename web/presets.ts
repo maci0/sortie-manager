@@ -201,6 +201,16 @@ export function mergePresets(all: Preset[], raw: string | null): Preset[] | null
   return [...byName.values()].sort((a, b) => codepoint(a.name, b.name)); // codepoint, like savePreset
 }
 
+/** What to tell the user about a file `mergePresets` refused. One that parses held good presets, so only
+ * the cap refused it. For any other, name the newest trashed copy of a preset that is no longer listed. */
+export function importRefusal(raw: string | null, live: Preset[], trash: Preset[]): string {
+  if (parsePresets(raw).length) return `Could not import presets: together with the saved ones they exceed ${MAX_PRESETS}. Nothing was changed. Delete some presets, then Import it again.`;
+  const text = "Could not import presets: that file is not a valid presets backup. Export the current presets file again, then Import it.";
+  const names = new Set(live.map((p) => p.name));
+  const kept = trash.findLast((p) => !names.has(p.name));
+  return kept ? `${text} Deleted preset ${kept.name} is still in the browser trash. To restore it, copy its entry from sortie-manager.presets.trash in this site's storage into a file as a one-item JSON list, then Import that file.` : text;
+}
+
 /** Decode imported backup bytes as fatal UTF-8, or null when they are not valid
  * UTF-8 (null input stays null). File.text() decodes lossily, so a latin-1 backup
  * parsed as U+FFFD instead of refusing; fatal decoding refuses it whole, like
