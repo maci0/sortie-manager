@@ -131,6 +131,9 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] "Could not read this machine's status" goes away once the page has read the status again after the machine changed state. It stayed beside the run state it called unreadable, until the next pick (`web/app.ts`).
 - [Fixed] The readings table on a profile page keeps its sort order and worker filter when a machine in it changes state, joins or leaves. Both went back to the default each time.
 - [Fixed] The worker filter of a readings table keeps keyboard focus when the fleet changes. The rebuilt filter is disabled until its first check ends, so focus fell to the page body.
+- [Fixed] Closing a desktop tab in the middle of a paste leaves one warning in the log instead of about two for every piece still on its way. A few such closes used to push every other line out of the 1,024 kept for log search. A terminal on a host without a PTY had the same fault.
+- [Fixed] A launch with **Attach when it starts** works with long instructions in any language. The terminal socket carries the form in its address, which the server cut off at 16 KB: about 1,800 Japanese or Chinese characters, though the form accepts 4,096. The page then said "Launch outcome unknown", and every retry failed the same way.
+- [Fixed] A request for a desktop viewer module with a name of several thousand characters gets a plain 404. It used to get an answer without the security headers, and a raw stack trace in the server's output.
 
 ## [0.15.0] - 2026-12-23
 

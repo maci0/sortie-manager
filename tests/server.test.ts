@@ -754,7 +754,7 @@ test("noVNC modules are served to the session only, and nothing else under that 
   expect(ok.headers.get("content-type")).toStartWith("text/javascript");
   expect(await ok.text()).toContain("export default class RFB");
   expect((await fetch(`${base}/novnc/core/rfb.js`)).status).toBe(401);
-  for (const p of ["/novnc/package.json", "/novnc/core/../package.json", "/novnc/core/%2e%2e/package.json", "/novnc/docs/API.md", "/novnc/core/nope.js"]) {
+  for (const p of ["/novnc/package.json", "/novnc/core/../package.json", "/novnc/core/%2e%2e/package.json", "/novnc/docs/API.md", "/novnc/core/nope.js", `/novnc/core/${"a".repeat(5000)}.js`]) {
     expect((await fetch(`${base}${p}`, { headers: authed })).status).toBe(404);
   }
 });
@@ -1306,13 +1306,11 @@ test("a launch websocket carries the validated spec with --detach second, and re
     bad.close();
     // The upgrade is refused before open; Bun reports it as an error, so fall back to the HTTP status check below.
     expect(badStatus).toBe(400); // a bad spec is a client error, never a 5xx and never an open socket (200)
-    // An over-cap spec is refused before parsing (413), like an oversized JSON body.
-    // The cap is UTF-8 bytes, not UTF-16 units: 200k astral chars are 400k units
-    // (under a unit-count gate) but 800k bytes, past the 512 KiB byte cap.
-    const huge = wsOf({ dir: import.meta.dir, profile: "shell", message: "\u{1F600}".repeat(200 * 1024) });
-    const hugeStatus = await new Promise<number>((resolve) => { huge.onerror = () => resolve(413); huge.onopen = () => resolve(200); });
-    huge.close();
-    expect(hugeStatus).toBe(413);
+    // An over-cap spec is refused before parsing (413), like an oversized JSON body. Asked over
+    // plain HTTP: a socket that fails to open reports no status.
+    const huge = await fetch(`${lauBase}/ws/launch?spec=${"a".repeat(512 * 1024 + 1)}`, { headers: { ...authed, origin: lauBase } });
+    expect(huge.status).toBe(413);
+    expect(((await huge.json()) as { error: { message: string } }).error.message).toBe("launch spec too large");
     const ws = wsOf({ dir: import.meta.dir, profile: "shell" });
     await new Promise<void>((resolve, reject) => { ws.onopen = () => resolve(); ws.onerror = () => reject(new Error("launch socket failed")); });
     // Wait for the launch frame, not merely 2 s: resolving on a timeout passed
@@ -1331,6 +1329,40 @@ test("a launch websocket carries the validated spec with --detach second, and re
     rmSync(dir, { recursive: true, force: true });
   }
 }, 10000);
+
+test("a long path of hyphens is refused at once, before sign-in", async () => {
+  // Any site the user has open can request this. Scanned once per hyphen, it held the server for seconds.
+  const started = performance.now();
+  expect((await fetch(`${base}/${"a-".repeat(100_000)}`)).status).toBe(401);
+  expect(performance.now() - started).toBeLessThan(2000);
+}, 30_000);
+
+test("a terminal launch carries the longest message the form accepts, whatever its script", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "launch-long");
+  mkdirSync(dir, { recursive: true });
+  const got = join(dir, "message");
+  const wrapper = join(dir, "fake-sortie");
+  writeFileSync(wrapper, `#!/bin/sh\nfor a in "$@"; do case "$a" in --message=*) printf %s "$a" > '${got}';; esac; done\n`, { mode: 0o755 });
+  const probeLong = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const longPort = defined(probeLong.port);
+  await probeLong.stop(true);
+  const srv = startServer({ ...cfg, sortie: wrapper, port: longPort }, parseSchema(schemaDoc.data), token, new Registry());
+  try {
+    // Nine bytes a character in the URL: 36 KiB of spec.
+    const message = "\u5b57".repeat(4096);
+    const query = new URLSearchParams({ spec: JSON.stringify({ dir, backend: "grok", profile: "gauntlet", message }) });
+    const ws = new WebSocket(`ws://127.0.0.1:${longPort}/ws/launch?${query}`, { headers: { ...authed, origin: `http://127.0.0.1:${longPort}` } } as unknown as string[]);
+    const ended = await new Promise<string>((resolve) => {
+      ws.onmessage = (e) => { if (typeof e.data === "string") resolve(e.data); };
+      ws.onclose = (e) => resolve(`closed ${e.code}`);
+    });
+    expect(ended).toBe(JSON.stringify({ t: "exit", code: 0 }));
+    expect(readFileSync(got, "utf8")).toBe(`--message=${message}`);
+  } finally {
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 10_000);
 
 test("page assets negotiate encoding, carry a strong ETag with Vary, and revalidate to 304", async () => {
   const doc = await fetch(`${base}/`, { headers: { ...authed, "accept-encoding": "gzip" } });
@@ -2033,6 +2065,44 @@ test("a page that fell behind on output still gets its keys through, so Ctrl-C c
     rmSync(dir, { recursive: true, force: true });
   }
 }, 20_000);
+
+test("a page that closes mid-paste leaves one input warning, not one per queued frame", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "paste-close");
+  mkdirSync(dir, { recursive: true });
+  const wrapper = join(dir, "fake-sortie-deaf");
+  writeFileSync(wrapper, "#!/bin/sh\necho ready\nexec sleep 60\n", { mode: 0o755 });
+  const probePaste = startServer({ ...cfg, sortie: wrapper }, parseSchema(schemaDoc.data), token, new Registry());
+  const pastePort = defined(probePaste.port);
+  await probePaste.stop(true);
+  const srv = startServer({ ...cfg, sortie: wrapper, port: pastePort }, parseSchema(schemaDoc.data), token, new Registry());
+  const spawn = Bun.spawn;
+  const { lines, restore } = captureStderr();
+  const warnings = async (path: string, frame: string | Uint8Array<ArrayBuffer>, warning: string, ended: string) => {
+    lines.length = 0;
+    const ws = new WebSocket(`ws://127.0.0.1:${pastePort}${path}`, { headers: { ...authed, origin: `http://127.0.0.1:${pastePort}` } } as unknown as string[]);
+    await new Promise<void>((resolve, reject) => { ws.onmessage = () => resolve(); ws.onerror = () => reject(new Error(`${path} failed`)); });
+    for (let i = 0; i < 32; i++) ws.send(frame);
+    ws.close();
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline && !lines.some((l) => l.includes(ended))) await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setTimeout(r, 100));
+    return lines.filter((l) => l.includes(warning)).length;
+  };
+  try {
+    expect(await warnings("/ws/desktop?id=20261211-122115", new Uint8Array(65_536), "desktop input write failed", "desktop stream ended")).toBe(1);
+    // A host without a PTY gives the terminal the same kind of pipe.
+    Bun.spawn = ((argv: string[], opts: { terminal?: unknown }) => {
+      if (opts.terminal) throw new Error("Failed to open PTY");
+      return spawn(argv, opts as Parameters<typeof spawn>[1]);
+    }) as typeof Bun.spawn;
+    expect(await warnings("/ws/term?kind=shell&id=20261211-122115", JSON.stringify({ t: "i", d: "x".repeat(65_536) }), "terminal input write failed", "terminal exited nonzero")).toBe(1);
+  } finally {
+    Bun.spawn = spawn;
+    restore();
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
 
 test("a component update keeps running past a closed tab, and keeps its claim, until the ten-minute bound", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "orphan-bound");
