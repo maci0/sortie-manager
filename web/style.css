@@ -250,7 +250,7 @@ h2 .icon { color: var(--route); width: 1.25rem; height: 1.25rem; }
 #bulk-hint { margin-block: 0; font-size: var(--step--1); }
 .bulk:not(.has-selection) button, .bulk:not(.has-selection) + #bulk-hint,
 #bulk-cancel:disabled, .fleet > .row:has(#bulk-progress[hidden] + #bulk-cancel:disabled + #bulk-retry[hidden]),
-#fleet-action-status:empty, #bulk-status:empty, #totals-note:empty { display: none; }
+.fleet > .status-line:empty, #action-status:empty, #totals-note:empty { display: none; }
 .status-line:empty { min-height: 0; margin: 0; }
 .bulk button:disabled, .bulk button[aria-disabled="true"] { background: transparent; color: var(--dim); border-color: var(--hair); }
 #bulk-status { margin-block: 0; }
@@ -348,7 +348,6 @@ p, .hint { text-wrap: pretty; }
 .fleet > .status-line { flex: none; }
 .status-line.bad { color: var(--red); }
 .status-line.good { color: var(--green); }
-#action-status:empty { display: none; }
 
 .machine-head {
   position: sticky; top: 0; z-index: 3;

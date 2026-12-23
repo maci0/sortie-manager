@@ -681,3 +681,11 @@ test("keyboard focus in the machine panel is not under its sticky header, and th
   // With a terminal open in a window at most 768 pixels high, a map of at least 18.75rem left the fleet summary nothing.
   expect(css).toContain("clamp(min(18.75rem, 60%), 43%, 26rem)");
 });
+
+test("many unreadable session files do not push the machine list out of the sidebar", () => {
+  // One warning per file: ten took 565px. The line scrolls instead, by keyboard too (WCAG 2.1.1).
+  expect(readFileSync("web/branches.css", "utf8")).toContain("#fleet-warnings { max-height: 6rem; overflow: auto; }");
+  expect(html).toContain('id="fleet-warnings" role="status" tabindex="0"');
+  // Without a warning it is no tab stop and leaves no gap above the list.
+  expect(css).toMatch(/\n\.fleet > \.status-line:empty, [^{]*\{ display: none; \}/);
+});
