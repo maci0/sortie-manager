@@ -11,6 +11,7 @@ import { parseSample, toMetrics, type Metrics } from "../src/stats.ts";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { until } from "./fixtures/until.ts";
 
 const a = "20261211-122115";
 const b = "20261211-130000";
@@ -647,18 +648,15 @@ exit 1
     expect((await fetch(`${url}?metric=unknown`, { headers })).status).toBe(400);
     const meta = await (await fetch(url.replace("/history", "/meta"), { headers })).json();
     expect(meta).toMatchObject({ metricHistory: true });
-    for (let i = 0; i < 50; i++) {
+    let data: HistoryResult | undefined;
+    await until(async () => {
       const response = await fetch(`${url}?alerts=1&metric=gpuMemory&ids=${a}`, { headers });
       expect(response.status).toBe(200);
-      const data = await response.json() as HistoryResult;
-      if (data.events.length) {
-        expect(data.events[0]?.kind).toBe("disconnect");
-        expect(data.points).toMatchObject([{ id: a, value: 50 }]);
-        return;
-      }
-      await Bun.sleep(20);
-    }
-    throw new Error("background collector did not report a disconnect");
+      data = await response.json() as HistoryResult;
+      return data.events.length > 0;
+    });
+    expect(data?.events[0]?.kind).toBe("disconnect");
+    expect(data?.points).toMatchObject([{ id: a, value: 50 }]);
   } finally { server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
 });
 

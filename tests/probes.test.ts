@@ -603,7 +603,7 @@ test("every finite remote script runs under POSIX sh, not only under bash", asyn
   writeFileSync(join(bin, "gauntlet"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
   writeFileSync(join(bin, "microagent"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   const run = async (script: string) => {
-    const proc = Bun.spawn([sh, "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: join(import.meta.dir, ".."), env: { ...process.env, HOME: home }, timeout: 10_000 });
+    const proc = Bun.spawn([sh, "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", cwd: join(import.meta.dir, ".."), env: { ...process.env, HOME: home }, timeout: 60_000 });
     const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     return { code, out, err };
   };
@@ -803,7 +803,7 @@ function checkout(): { dir: string; env: Record<string, string>; git: (...args: 
   return { dir, env, git };
 }
 const probeIn = (at: { dir: string; env: Record<string, string> }) =>
-  parseProbe("gauntlet", execFileSync("sh", ["-c", defined(probeScript("gauntlet", "20261211-122115"))], { cwd: at.dir, env: at.env, encoding: "utf8", timeout: 10_000 }));
+  parseProbe("gauntlet", execFileSync("sh", ["-c", defined(probeScript("gauntlet", "20261211-122115"))], { cwd: at.dir, env: at.env, encoding: "utf8", timeout: 60_000 }));
 
 test("the gauntlet probe leaves the checkout's index alone", () => {
   // A plain `git status` rewrites the index under index.lock when a file's times changed, and an

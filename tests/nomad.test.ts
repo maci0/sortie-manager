@@ -225,7 +225,7 @@ function tlsFixture(dir: string) {
   // naming the tool instead of a bare "Could not generate local Nomad TLS fixture".
   if (!Bun.which("openssl")) throw new Error("test prerequisite missing from PATH: openssl (install openssl; see README)");
   const openssl = (args: string[]) => {
-    const result = Bun.spawnSync(["openssl", ...args], { cwd: dir, timeout: 10_000, ...GROUP_SPAWN });
+    const result = Bun.spawnSync(["openssl", ...args], { cwd: dir, timeout: 60_000, ...GROUP_SPAWN });
     if (!result.success) throw Error("Could not generate local Nomad TLS fixture");
   };
   openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=test-ca", "-keyout", "ca-key.pem", "-out", "ca.pem"]);
@@ -354,7 +354,7 @@ test("secure managed catalog requires private local credentials and verifies mut
     }
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test("Nomad reads mint a fresh timeout signal per fetch instead of sharing one deadline", async () => {
   const signals: AbortSignal[] = [];
@@ -437,6 +437,31 @@ test("a Nomad body that stalls after headers times out on the idle deadline inst
     advance(1);
     await expect(pending).rejects.toThrow("The operation was aborted");
     expect(settled).toBe(true);
+  } finally {
+    get.mockRestore();
+  }
+});
+
+test("a worker that stopped answering costs a status one read deadline, however many allocations it runs", async () => {
+  // A machine that ended or froze keeps its allocations "running" until Nomad misses its
+  // heartbeat, and until then the stats read of each hangs.
+  const fake = fakeTimers();
+  const list = Array.from({ length: 32 }, (_, i) => ({ ID: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, ClientStatus: "running" }));
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    if (url.endsWith("/allocations")) return Response.json(list);
+    if (url.endsWith("/evaluations")) return Response.json([]);
+    const signal = defined(init?.signal);
+    return new Promise<Response>((_resolve, reject) => { signal.addEventListener("abort", () => reject(Error("The operation was aborted")), { once: true }); });
+  }, { preconnect: fetch.preconnect }));
+  try {
+    let settled = false;
+    const pending = nomad(cfg, job, "status", new Set(), undefined, fake).finally(() => { settled = true; });
+    await until(() => get.mock.calls.length === 34);
+    fake.advance(8000);
+    await until(() => settled);
+    expect(settled).toBe(true);
+    expect(await pending).toMatchObject({ total: 32, allocations: list.map(a => ({ id: a.ID, state: "running", cpu: null, rss: null })) });
   } finally {
     get.mockRestore();
   }

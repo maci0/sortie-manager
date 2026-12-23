@@ -7,6 +7,7 @@ import { Registry } from "../src/registry.ts";
 import { COMPONENTS_TIMEOUT_S, componentsScript } from "../src/components.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
+import { until } from "./fixtures/until.ts";
 
 // Check componentsScript literally for gauntlet-first order, its exit code even on
 // microagent success and --check reaching both. A fake sortie executable feeds real @@framed
@@ -64,8 +65,9 @@ test("componentsScript exit plumbing: gauntlet failure survives microagent succe
   try {
     // A terminal sends Ctrl-C to its foreground group: GNU timeout moved the updater out of it.
     const both = script("update", 0, 0);
-    writeFileSync(join(bin, "gauntlet"), "#!/bin/sh\nps -o pgid= -p $$\n");
-    const p = Bun.spawn(["bash", "-c", `ps -o pgid= -p $$; ${both}`], { env: { ...process.env, HOME: dir }, stdout: "pipe", stderr: "pipe" });
+    const group = "python3 -c 'import os; print(os.getpgrp())'"; // not `ps`: a minimal Linux has none
+    writeFileSync(join(bin, "gauntlet"), `#!/bin/sh\n${group}\n`);
+    const p = Bun.spawn(["bash", "-c", `${group}; ${both}`], { env: { ...process.env, HOME: dir }, stdout: "pipe", stderr: "pipe" });
     const [shell, updater] = (await new Response(p.stdout).text()).split("\n").map((l) => l.trim());
     expect(shell).toMatch(/^\d+$/);
     expect(updater).toBe(shell);
@@ -103,8 +105,7 @@ test("Collector streams parsed info and metrics to subscribers and stops without
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (sent.length < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => sent.length >= 2);
     expect(sent).toHaveLength(2);
     const first = JSON.parse(defined(sent[0])) as { t: string; info: { hostname: string; cpus: number } };
     expect(first.t).toBe("info");
@@ -146,8 +147,7 @@ test("Collector stops a stream whose only subscriber died on send", async () => 
   });
   try {
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (c.subs.size > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => c.subs.size === 0);
     expect(c.subs.size).toBe(0);
     await new Promise((r) => setTimeout(r, 100));
     // A stop detaches the stream (no live proc a restart could race); the
@@ -187,9 +187,7 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     // 100 ms or the private slot count: on a loaded CI host the spawn had not
     // happened yet at 100 ms, so released==0 then stop()==1 passed even if
     // start() never spawned (stop would still release once).
-    const tick = () => new Promise((r) => setTimeout(r, 10));
-    const deadline = Date.now() + 5_000;
-    while (spawns() < 1 && Date.now() < deadline) await tick();
+    await until(() => spawns() >= 1);
     expect(spawns()).toBe(1);
     expect(released).toBe(0);
     // The server-side claim fires with the spawn, once per acquire.
@@ -203,7 +201,7 @@ test("Collector releases its streaming slot once: on stop, and on a dead stream 
     // A fresh stream on the same collector re-takes the slot and spawns again.
     c.subs.add({ send: () => {} });
     c.start();
-    while (spawns() < 2 && Date.now() < deadline) await tick();
+    await until(() => spawns() >= 2);
     expect(spawns()).toBe(2);
     expect(released).toBe(1);
     // Revive re-claims server-side too: without the mirror claim the server's
@@ -243,8 +241,7 @@ test("a refused server slot claim defers the spawn instead of overshooting the s
     // Admission opens: the deferred retry claims and spawns normally, exactly one release.
     admit = true;
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (spawns() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => spawns() >= 1);
     expect(spawns()).toBe(1);
     c.stop();
     expect(released).toBe(1);
@@ -303,8 +300,7 @@ test("Collector kills a stream that stalls without samples and reports down", as
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (!sent.some((s) => s.includes("stalled")) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => sent.some((s) => s.includes("stalled")));
     expect(sent.some((s) => s.includes("stalled"))).toBe(true);
     const down = JSON.parse(defined(sent.find((s) => s.includes("stalled")))) as { t: string; message: string };
     expect(down.t).toBe("down");
@@ -342,8 +338,7 @@ test("Collector clears replay state on down, so a re-subscribe in the retry wind
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (!sent.some((s) => s.includes('"down"')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => sent.some((s) => s.includes('"down"')));
     expect(sent.some((s) => s.includes('"down"'))).toBe(true);
     expect(c.info).toBeNull();
     expect(c.last).toBeNull();
@@ -367,8 +362,7 @@ test("Collector does not resurrect state from the next frame of a chunk whose se
   c.subs.add({ send: () => { throw new Error("dead socket"); }, close: () => { closes++; } });
   try {
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (c.subs.size > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => c.subs.size === 0);
     expect(c.subs.size).toBe(0);
     // The dead socket is closed at drop time, not left counted live until a
     // close event that may never arrive for a half-dead peer.
@@ -431,8 +425,7 @@ test("Collector ends the live gauge on a clean stop, counted once as ended", asy
   try {
     c.start();
     const live0 = () => { const ls: string[] = []; reg.renderInto(ls); return ls.join("\n"); };
-    const liveDeadline = Date.now() + 5_000;
-    while (Date.now() < liveDeadline && !live0().includes("sortie_manager_streams_live 1")) await new Promise((r) => setTimeout(r, 10));
+    await until(() => live0().includes("sortie_manager_streams_live 1"));
     const live = () => {
       const lines: string[] = [];
       reg.renderInto(lines);
@@ -440,8 +433,7 @@ test("Collector ends the live gauge on a clean stop, counted once as ended", asy
     };
     expect(live()).toContain("sortie_manager_streams_live 1");
     c.stop();
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline && !live().includes('outcome="ended"')) await new Promise((r) => setTimeout(r, 10));
+    await until(() => live().includes('outcome="ended"'));
     expect(live()).toContain('sortie_manager_streams_total{kind="telemetry",outcome="ended"} 1');
     expect(live()).toContain("sortie_manager_streams_live 0");
     // A second stop must not end the gauge twice.
@@ -468,15 +460,7 @@ test("repeat telemetry deaths log at debug after the first warn (flapping stream
   try {
     c.start();
     // First death (attempt 1) warns; force two more by restarting into the same collector.
-    const waitEnded = async (n: number) => {
-      const deadline = Date.now() + 5_000;
-      while (Date.now() < deadline) {
-        const ended = seen.filter((l) => l.includes("telemetry stream ended")).length;
-        if (ended >= n) return;
-        await new Promise((r) => setTimeout(r, 10));
-      }
-      throw new Error(`timeout waiting for telemetry stream ended x${n}`);
-    };
+    const waitEnded = (n: number) => until(() => seen.filter((l) => l.includes("telemetry stream ended")).length >= n);
     await waitEnded(1);
     c.start();
     await waitEnded(2);
@@ -519,8 +503,7 @@ test("a stop+start restart counts the superseded stream as ended, not error", as
     // Re-watch at once: start() runs before the killed proc's exit path settles.
     c.subs.add({ send: () => {} });
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline && !live().includes('outcome="ended"')) await new Promise((r) => setTimeout(r, 10));
+    await until(() => live().includes('outcome="ended"'));
     expect(live()).toContain('sortie_manager_streams_total{kind="telemetry",outcome="ended"} 1');
     expect(live()).not.toContain('outcome="error"');
     expect(live()).toContain("sortie_manager_streams_live 1");
@@ -579,8 +562,7 @@ test("a stream whose exited promise rejects still runs the exit path: down, slot
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (!sent.some((s) => s.includes('"t":"down"')) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => sent.some((s) => s.includes('"t":"down"')));
     expect(sent.some((s) => s.includes('"t":"down"'))).toBe(true);
     // The exit path detached the dead proc (below) and cleared replay state.
     expect((c as unknown as { proc: unknown }).proc).toBeNull();
@@ -638,10 +620,10 @@ test("stall watchdog fires off the injected timers, so one seed replays the stal
   try {
     c.start();
     // Let the spawn happen and the watchdog arm on the fake queue.
-    for (let i = 0; i < 100 && timers.length === 0; i++) await new Promise((r) => setTimeout(r, 2));
+    await until(() => timers.length > 0);
     expect(timers.length).toBeGreaterThan(0);
     advance(100); // watchdog fires: kill group, exit path sends down
-    for (let i = 0; i < 100 && !sent.some((s) => s.includes("stalled")); i++) await new Promise((r) => setTimeout(r, 2));
+    await until(() => sent.some((s) => s.includes("stalled")));
     expect(sent.some((s) => s.includes("stalled"))).toBe(true);
   } finally {
     c.stop();
@@ -662,8 +644,7 @@ test("a failed stream's message hides credentials in the remote stderr", async (
   c.subs.add({ send: (s: string) => sent.push(s) });
   try {
     c.start();
-    const deadline = Date.now() + 5_000;
-    while (!sent.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => sent.length > 0);
     expect(JSON.parse(defined(sent[0]))).toMatchObject({ t: "down", message: "dial failed: --token [redacted] refused" });
     expect(cap.lines.join("")).not.toContain("hunter2");
   } finally {
@@ -679,7 +660,6 @@ test("a detail subscriber joining between retries gets the full stream, not the 
   const dir = join(import.meta.dir, "..", ".scratch", `collector-resume-retry-${Bun.randomUUIDv7()}`);
   mkdirSync(dir, { recursive: true });
   const fake = join(dir, "fake-sortie");
-  const until = async (ok: () => boolean) => { for (const end = Date.now() + 10_000; !ok() && Date.now() < end;) await new Promise((r) => setTimeout(r, 10)); };
   const run = async (admitFirst: boolean) => {
     const modes = join(dir, `modes-${admitFirst}`);
     // Records which script it was handed; dies while the first subscriber is alone.

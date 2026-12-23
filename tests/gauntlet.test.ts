@@ -323,9 +323,28 @@ test("reviews in flight are those the checkout's lock names: gauntlet holds a re
     expect(await read(note("idle"), first)).toEqual([at, 1, 0]);
     expect(await read(note("b-review (claude)", `${run}1`), first)).toEqual([at, 1, 0]); // a later run's lock
     expect(await read("", first)).toEqual([at, 1, 0]); // released
-    expect(await read(note("b-review (claude)", run, 4194304), first)).toEqual([at, 1, 0]); // killed: past the highest pid
     expect(await read(null, first)).toEqual([at, 1, 0]);
+    // Killed (past the highest pid): the lanes the journal still has open died with it.
+    const lanes = [...first, start("b-review"), start("c-review")];
+    expect(await read(note("b-review (claude), c-review (claude)", run, 4194304), lanes)).toEqual([at, 1, 0]);
+    // One review's name begins another's.
+    expect(await read(note("b (claude), b-review (claude)"), [...first, start("b-review"), start("b")])).toEqual([at, 1, 2]);
+    // Resumed: the successor's `run_start` ends them too, one directory at a time.
+    const again = (dir: string) => ev({ ev: "run_start", ts: at, dir });
+    expect(await read(note("d-review (claude)"), [...lanes, again(checkout)])).toEqual([at, 1, 1]);
+    expect(await read(null, [...lanes, again(`${checkout}-2`)])).toEqual([at, 1, 2]);
+    // The same review in two directories, open in the journal for one of them.
+    mkdirSync(join(home, ".sortie", id, "beta"));
+    writeFileSync(join(home, ".sortie", id, "beta", ".gauntlet.lock"), note("b-review (claude)"));
+    expect(await read(note("b-review (claude)"), [...first, start("b-review")])).toEqual([at, 1, 2]);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("two passes of one review in two lanes are two reviews in flight", () => {
+  const pass = (e: string, lane: number) => ev({ ev: e, ts: iso(60), dir: "/x", review: "sec-review", loop: 1, lane, attempt: 1 });
+  const inFlight = (...lines: string[]) => (parseJournal(`@@now\n${now}\n@@journal\n${lines.join("\n")}\n@@end\n`) as RunStats).inFlight;
+  expect(inFlight(pass("review_start", 1), pass("review_start", 2))).toBe(2);
+  expect(inFlight(pass("review_start", 1), pass("review_start", 2), pass("review_end", 1))).toBe(1);
 });
 
 test("an env file that moves gauntlet's state is an error, not an empty run", async () => {

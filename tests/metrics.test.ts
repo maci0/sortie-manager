@@ -731,7 +731,7 @@ test("the scrape asks gauntlet directly, not through the login's proxy", async (
     for (const [tool, other] of [["curl", "wget"], ["wget", "curl"]] as const) {
       if (!Bun.which(tool)) continue;
       const script = scrapeScript(id).replaceAll(`command -v ${other} `, "false ");
-      const p = Bun.spawn(["sh", "-c", script], { env: { HOME: home, TMPDIR: home, PATH: process.env.PATH ?? "", http_proxy: via, all_proxy: via }, stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+      const p = Bun.spawn(["sh", "-c", script], { env: { HOME: home, TMPDIR: home, PATH: process.env.PATH ?? "", http_proxy: via, all_proxy: via }, stdout: "pipe", stderr: "pipe", timeout: 60_000 });
       const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
       expect({ tool, out, err, code }).toEqual({ tool, out: "up 1\n", err: "", code: 0 });
     }

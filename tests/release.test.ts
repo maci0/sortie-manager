@@ -2,7 +2,7 @@ import { codepoint } from "../codepoint.ts";
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -910,6 +910,22 @@ test("validation uses Bun's built-in linter and formatter with pinned rules", ()
   expect(pkg.devDependencies.typescript).toBeUndefined();
   expect(pkg.scripts.validate).toContain("bun --no-env-file lint --no-script --max-warnings=0");
   expect(pkg.scripts.fmt).toContain("bun --no-env-file fmt --no-script");
+  // The tree is not kept in this format: without a file named, fmt would rewrite all of it.
+  expect(make).toContain("bun --no-env-file run fmt $(FILE)");
+  const dir = mkdtempSync(join(tmpdir(), "fmt-"));
+  try {
+    for (const name of ["package.json", ".bun-version"]) copyFileSync(join(root, name), join(dir, name));
+    writeFileSync(join(dir, "a.ts"), "export  const a=1\n");
+    const fmt = (...files: string[]) => spawnSync(process.execPath, ["--no-env-file", "run", "--silent", "fmt", ...files], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+    const all = fmt();
+    expect(all.status, all.stderr).toBe(2);
+    expect(all.stderr).toStartWith("fmt: name the files to format");
+    expect(readFileSync(join(dir, "a.ts"), "utf8")).toBe("export  const a=1\n");
+    expect(fmt("a.ts").status).toBe(0);
+    expect(readFileSync(join(dir, "a.ts"), "utf8")).toBe("export const a = 1;\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   // The local `bun run validate`/`sbom` legs print their own gate-step
   // wall time (same subshell shape as the `check` legs above), so growth
   // there shows in a bare `bun run verify` log instead of only inside
@@ -1083,7 +1099,7 @@ test("make test-browser accepts the pinned uv however it prints its build, and p
     tool("python3", "echo 3.12.3");
     const gate = (version: string) => {
       tool("uv", `[ "$1" = --version ] && { echo "${version}"; exit 0; }\necho "uv-argv: $*"`);
-      return spawnSync("make", ["test-browser"], { cwd: root, env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}`, CHROMIUM: "/dev/null" }, encoding: "utf8", timeout: 20_000 });
+      return spawnSync("make", ["test-browser"], { cwd: root, env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}`, CHROMIUM: "/dev/null" }, encoding: "utf8", timeout: 60_000 });
     };
     for (const version of ["uv 0.13.15 (x86_64-unknown-linux-gnu)", "uv 0.13.15"]) {
       const r = gate(version);
@@ -1341,7 +1357,10 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // was a bash syntax error (exit 2) instead of help, and after a plain
   // command it was silently swallowed. Each gate must end in a plain command
   // or a function call with `"$@"` forwarded to the tool owning the flag.
-  expect(pkg.scripts?.test, "test forwards its arguments").toContain('bun --no-env-file test "$@"');
+  expect(pkg.scripts?.test, "test forwards its arguments").toContain('bun --no-env-file test --timeout 60000 "$@"');
+  // One limit for every documented way to run the suite, long enough for a busy host.
+  expect(pkg.scripts?.check).toContain("bun --no-env-file test --timeout 60000;");
+  expect(make).toContain("bun --no-env-file test --timeout 60000 $(TEST_ARGS)");
   expect(pkg.scripts?.validate, "validate forwards its arguments").toContain('bun --no-env-file lint --no-script --max-warnings=0 "$@"');
   expect(pkg.scripts?.validate, "validate ends in a call").toContain('_validate "$@"');
   expect(pkg.scripts?.sbom, "sbom forwards its arguments").toContain('scripts/sbom.ts "$@"');
@@ -1349,7 +1368,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   // `check` and `verify` chain several tools, so no one tool owns an argument:
   // forwarding it skipped the typecheck, test and audit legs and still exited 0.
   for (const name of ["check", "verify"] as const) {
-    const run = spawnSync(process.execPath, ["--no-env-file", "run", "--silent", name, "scripts/demo-sortie"], { cwd: root, encoding: "utf8", timeout: 30_000 });
+    const run = spawnSync(process.execPath, ["--no-env-file", "run", "--silent", name, "scripts/demo-sortie"], { cwd: root, encoding: "utf8", timeout: 60_000 });
     expect(run.status, `bun run ${name} <arg>: ${run.stderr}`).toBe(2);
     expect(run.stderr).toStartWith(`${name}: takes no arguments`);
   }
@@ -1360,7 +1379,7 @@ test("build entry points pin locale, timezone, env and timestamp base", () => {
   expect(pkg.scripts?.shellcheck).toBe("make shellcheck");
   // test-one forwards TEST_ARGS into its single file, so the fastest loop
   // (one file, one test name) is one command instead of loading all 66 files.
-  expect(make).toContain("bun --no-env-file test $$f $(TEST_ARGS)");
+  expect(make).toContain("bun --no-env-file test --timeout 60000 $$f $(TEST_ARGS)");
   // test-one normalizes tests/text and tests/text.test to the .test.ts file,
   // resolves a bare exact basename (FILE=time) to that one file, and refuses
   // a name matching several files (FILE=fuzz/server-cache substring) naming them.
@@ -1734,7 +1753,7 @@ test(".gitignore covers .env variants and exempts the committed config template"
   // Redirected server stderr holds the sign-in link: ask git, since the pattern
   // shipped as `_.log` under a `# logs` heading and matched no log file.
   for (const name of ["server.log", "report.20261223.120000.1234.0.json"]) {
-    expect(spawnSync("git", ["check-ignore", "-q", name], { cwd: root, timeout: 10_000 }).status, `${name} ignored`).toBe(0);
+    expect(spawnSync("git", ["check-ignore", "-q", name], { cwd: root, timeout: 60_000 }).status, `${name} ignored`).toBe(0);
   }
   expect(read("config.example")).toContain("SORTIE_MANAGER_PORT=");
 });

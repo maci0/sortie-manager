@@ -464,13 +464,12 @@ export function parseSample(s: Sections, prev: Sample | null, pageKiB: number | 
     const drive = sample.disk.get(name.replace(NVME_PATH, "$1$2"));
     if (NVME_PATH.test(name) && drive && drive.read + drive.written > 0) sample.disk.delete(name);
   }
-  // One file per address family; a kernel without IPv6 has only the first. A server on `[::]` holds its IPv4 clients in the second.
   // Same whole-count rule as meminfo: "inuse 19.9" is malformed, never a truncated 19.
   // Same overflow as meminfo: a digit run past the float range is missing, never a fabricated 0 sockets.
-  for (const [file, label] of [["sockstat", "TCP:"], ["sockstat6", "TCP6:"]] as const) {
-    const inUse = numField(s.get(file)?.find((l) => l.startsWith(label))?.match(/inuse (\d+)(?=\s|$)/)?.[1], NaN);
-    if (Number.isFinite(inUse)) sample.tcpInUse = (sample.tcpInUse ?? 0) + inUse;
-  }
+  const tcp = (file: string) => numField(s.get(file)?.find((l) => /^TCP6?:/.test(l))?.match(/inuse (\d+)(?=\s|$)/)?.[1], NaN);
+  // The IPv6 file holds a listener on [::] and all it accepts, over IPv4 too. A kernel without IPv6 has no such file.
+  const tcpInUse = tcp("sockstat") + (s.get("sockstat6")?.length ? tcp("sockstat6") : 0);
+  if (Number.isFinite(tcpInUse)) sample.tcpInUse = tcpInUse;
   // /proc/net/snmp gives a line of names and a line of values per protocol.
   const [names, values] = (s.get("snmp") ?? []).map((l) => l.split(" "));
   const at = names?.indexOf("RetransSegs") ?? -1;

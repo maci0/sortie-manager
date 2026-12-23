@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { parsePaseoProbe, paseoProbe, PaseoTunnels } from "../src/paseo.ts";
 import { startServer } from "../src/server.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { until } from "./fixtures/until.ts";
 
 const id = "20261212-140000";
 const second = "20261212-140001";
@@ -201,11 +202,9 @@ await Bun.sleep(60_000);
     try {
       expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
       wait.reject(new Error("exit-wait-boom"));
-      const deadline = Date.now() + 5_000;
-      while (tunnels.port(id) !== null && Date.now() < deadline) await Bun.sleep(10);
+      await until(() => tunnels.port(id) === null);
       expect(tunnels.port(id)).toBeNull();
-      const deadline2 = Date.now() + 5_000;
-      while (!seen.some((l) => l.includes("paseo tunnel exited promise rejected")) && Date.now() < deadline2) await Bun.sleep(10);
+      await until(() => seen.some((l) => l.includes("paseo tunnel exited promise rejected")));
       expect(seen.some((l) => l.includes("paseo tunnel exited promise rejected") && l.includes("exit-wait-boom"))).toBe(true);
     } finally {
       tunnels.stopAll();
@@ -224,18 +223,14 @@ const reservePort = async () => {
   return port;
 };
 
-async function waitClosed(port: number) {
-  for (let i = 0; i < 50; i++) {
-    try {
-      const listener = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() });
-      await listener.stop(true);
-      return;
-    } catch {
-      await Bun.sleep(20);
-    }
+const waitClosed = (port: number) => until(async () => {
+  try {
+    await Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response() }).stop(true);
+    return true;
+  } catch {
+    return false;
   }
-  throw new Error("forward listener did not shut down");
-}
+});
 
 test("authenticated Paseo routes validate the session and manage loopback forwards", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-paseo-"));
@@ -330,11 +325,9 @@ process.exit(7);
   const tunnels = new PaseoTunnels(sortie);
   try {
     expect(await tunnels.start(id, 6767, async () => 7680)).toBe(true);
-    const deadline = Date.now() + 5_000;
-    while (tunnels.port(id) !== null && Date.now() < deadline) await Bun.sleep(10);
+    await until(() => tunnels.port(id) === null);
     expect(tunnels.port(id)).toBeNull();
-    const deadline2 = Date.now() + 5_000;
-    while (!seen.some((l) => l.includes("paseo tunnel exited") && l.includes('"exitCode":7')) && Date.now() < deadline2) await Bun.sleep(10);
+    await until(() => seen.some((l) => l.includes("paseo tunnel exited") && l.includes('"exitCode":7')));
     expect(seen.some((l) => l.includes("paseo tunnel exited") && l.includes('"exitCode":7'))).toBe(true);
   } finally {
     process.stderr.write = origWrite;

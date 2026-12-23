@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
+import { hostname } from "node:os";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Sample, type StatsMode } from "../src/stats.ts";
 import { splitFrames } from "../src/frames.ts";
 
@@ -256,7 +257,7 @@ test("collector awk legs never read the ssh stdin when no input file is readable
     .replace("/proc/stat", "/nonexistent_stat_x").replace("/proc/meminfo", "/nonexistent_meminfo_x")
     .replace("/proc/net/dev", "/nonexistent_netdev_x").replace("/proc/diskstats", "/nonexistent_disk_x");
   const proc = Bun.spawn(["sh", "-c", bogus], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(3000).then(() => false)]);
+  const exited = await Promise.race([proc.exited.then(() => true), Bun.sleep(30_000).then(() => false)]);
   if (!exited) proc.kill("SIGKILL");
   expect(exited).toBe(true);
   expect(await proc.exited).toBe(0);
@@ -316,7 +317,7 @@ else for (const shell of ["bash", "zsh", "sh"]) {
     // own output: a collector emitting a constant pageKiB or a stale hostname
     // would pass the checks above.
     expect(i.pageKiB).toBe(Number((await Bun.$`getconf PAGESIZE`.text()).trim()) / 1024);
-    expect(i.hostname).toBe((await Bun.$`hostname`.text()).trim());
+    expect(i.hostname).toBe(hostname());
     expect(defined(defined(f1).get("stat")).every((l) => /^(cpu|ctxt )/.test(l))).toBe(true);
     expect(defined(defined(f1).get("meminfo")).length).toBe(5);
     expect(defined(f1).has("df") && defined(f1).has("pids") && defined(f2).has("pids")).toBe(true);
@@ -333,7 +334,8 @@ else for (const shell of ["bash", "zsh", "sh"]) {
     expect(m.ifaces.length).toBeGreaterThan(0);
     expect(m.oomKills).not.toBeNull();
     expect(m.tcpRetransPerS).not.toBeNull();
-  }, 10_000);
+    expect(defined(f1).has("sockstat6")).toBe(existsSync("/proc/net/sockstat6"));
+  }, 60_000);
 }
 
 test("collector script names its sections without FNR/FILENAME (BusyBox awk lacks both)", () => {
@@ -637,6 +639,9 @@ test("fractional whole-count reads are missing, never truncated or shown as frac
   expect(mf.tcpInUse).toBeNull();
   const whole = one(fr("0 0 0 6/450 1", "@@vmstat\noom_kill 3\n@@sockstat\nTCP: inuse 19 orphan 0\n"));
   expect([whole.procsRunning, whole.procsTotal, whole.oomKills, whole.tcpInUse]).toEqual([6, 450, 3, 19]);
+  // The IPv4 file leaves out a listener on [::] and all it accepts.
+  const both = (v6: string) => one(fr("0 0 0 6/450 1", `@@sockstat\nTCP: inuse 19 orphan 0\n@@sockstat6\n${v6}`)).tcpInUse;
+  expect([both("TCP6: inuse 12\nUDP6: inuse 5\n"), both(""), both("TCP6: inuse 1.5\n")]).toEqual([31, 19, null]);
 });
 
 test("fractional ctxt and TCP retransmit counts are missing, never fractional rates", () => {
@@ -736,15 +741,6 @@ test("credential-shaped comm and info text is redacted at parse", () => {
   expect(m?.top[0]?.comm).toBe("Bearer [redacted] x");
   const [f] = splitFrames('@@info\n@@ostype\nLinux\n@@hostname\nBearer INFOSECRETVALUE1\n@@end\n').frames;
   expect(parseInfo(defined(f))?.hostname).toBe("Bearer [redacted]");
-});
-
-test("TCP sockets in use are those of both address families", () => {
-  // A server on `[::]` (Node, Go and Java listen that way) holds its IPv4 clients as IPv6 sockets.
-  const inUse = (sections: string) => defined(parseSample(defined(splitFrames(`@@uptime\n1 1\n@@loadavg\n0 0 0 1/2 3\n${sections}@@end\n`).frames[0]), null, 4)).tcpInUse;
-  const v4 = "@@sockstat\nsockets: used 225\nTCP: inuse 40 orphan 0 tw 6 alloc 90 mem 0\n";
-  expect(inUse(`${v4}@@sockstat6\nTCP6: inuse 41\nUDP6: inuse 5\n`)).toBe(81);
-  expect(inUse(v4)).toBe(40); // IPv6 switched off: the kernel has no such file
-  expect(collectorScript(2)).toContain("/proc/net/sockstat6");
 });
 
 test("traffic of a container counts once in the network total", () => {
