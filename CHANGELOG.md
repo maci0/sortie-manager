@@ -241,6 +241,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The Result card of a `bench` or `geekbench` session shows what was measured, with its unit. It listed only the profile, the scale, the script's checksum and the start time, because sortie writes the measurements one level deeper in the report. They come first, so the fleet board shows them too.
 - [Fixed] The TCP count beside the network rate covers IPv6 sockets. It read the kernel's IPv4 list only, and a server that listens on `[::]`, as Node, Go and Java programs do, holds its IPv4 clients in the other one: on one host `ss -s` listed 334 sockets where the page said 169.
 - [Fixed] The network rate counts a VLAN named `vlan10`, as netplan and systemd-networkd setups name it, and libvirt's `macvtap0` only once, as it already did for `eno1.10`. A 20 MB download over such a VLAN showed as 40 MB.
+- [Fixed] A machine with a CD image mounted, such as an install ISO used as a package source, no longer reports a disk that is 100% full. An `iso9660` filesystem is read-only and always full.
 
 ## [0.15.0] - 2026-12-23
 
