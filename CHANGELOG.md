@@ -239,6 +239,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A filesystem is shown as full as `df` says. The page divided used by the raw size, but ext4 keeps 5% for root and btrfs has space it cannot allocate: a full ext4 disk read 94%, and a btrfs disk can run full without ever reaching the 90% at which the disk alert is raised. The Size column now shows what can be used: used plus available.
 - [Fixed] The preview of a desktop whose VNC server wants a password says so and ends. It said "Connecting" for as long as the wall was open and kept an SSH connection busy.
 - [Fixed] A gauntlet that was killed no longer counts its open reviews as in flight, a resumed one no longer counts them twice, and one review running in two lanes or two directories counts as two. A killed run with several lanes stayed "2 in flight" for good, so its machine never appeared under "Idle gauntlet machines".
+- [Fixed] The Nomad dialog answers within 8 seconds when a worker has stopped responding. Usage was read for four allocations at a time, each read waiting its full 8 seconds, so for a job with 32 allocations on such a worker, Refresh disabled the buttons for half a minute and then showed the job as running after Nomad had marked it lost.
 
 ## [0.15.0] - 2026-12-23
 

@@ -1,10 +1,8 @@
 import { codepoint } from "../codepoint.ts";
-import { defined } from "../defined.ts";
 import { X509Certificate } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { createSecureContext } from "node:tls";
-import { bounded } from "./concurrency.ts";
 import { releaseReader } from "./spawn.ts";
 import { REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { mapJsonStrings, redact, withoutEscapes } from "./redact.ts";
@@ -344,8 +342,8 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
     }
     return result;
   }
-  const allocations = await bounded(rows.length, 4, async i => {
-    const a = defined(rows[i]);
+  // All at once: a worker that stopped answering then costs one read deadline, not one per batch.
+  const allocations = await Promise.all(rows.map(async a => {
     const node = typeof a.NodeID === "string" && uuid.test(a.NodeID) ? a.NodeID : null;
     const [stats, session] = await Promise.all([
       a.ClientStatus === "running" ? optional(`allocation ${a.ID} stats`, () => call<Stats>(`client/allocation/${a.ID}/stats`)) : null,
@@ -365,7 +363,7 @@ export async function nomad(cfg: Nomad, job: Job, action: "run" | "stop" | "stat
       reason: a.ClientStatus === "running" ? "" : description(event?.DisplayMessage) || description(a.ClientDescription),
       cpu: finite(usage?.CpuStats?.Percent), rss: finite(usage?.MemoryStats?.RSS),
     };
-  });
+  }));
   const history = await evaluations;
   const sorted = history?.sort((a, b) => byIndexDesc(a.CreateIndex, b.CreateIndex)) ?? [];
   const latest = sorted[0];
