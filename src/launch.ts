@@ -50,6 +50,13 @@ function text(name: string, v: unknown, allowEmpty = false): string | undefined 
   return v;
 }
 
+/** The cloud agent message is prose: line feeds and tabs stay, as `sortie run --message` takes them, and a CRLF break becomes LF. Every other control is refused like in any field. */
+function messageText(v: unknown): string | undefined {
+  if (typeof v !== "string") return text("message", v);
+  const lf = v.replaceAll("\r\n", "\n");
+  return text("message", lf.replace(/[\n\t]/g, " ")) === undefined ? undefined : lf;
+}
+
 function existing(name: string, path: string | undefined, kind: "dir" | "file"): string | undefined {
   if (path === undefined) return undefined;
   if (!isAbsolute(path)) throw new LaunchError(`${name} must be an absolute path`);
@@ -169,7 +176,7 @@ export function launchArgv(raw: unknown, schema: Schema, opts?: { ttlLimit: numb
     if (!scriptProfile || profile === "docker") throw new LaunchError("image applies to script profiles only, not gauntlet, shell or docker");
     argv.push(`--image=${image}`);
   }
-  const message = text("message", r.message);
+  const message = messageText(r.message);
   if (message !== undefined) {
     if (backend === "ssh" || backend === "provider") {
       throw new LaunchError(`message applies to cloud backends only, not ${backend}`);
