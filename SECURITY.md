@@ -211,8 +211,8 @@ moving to a current release. There is no backport promise.
   `childEnv` and terminals pass `sessionEnv` (`src/childenv.ts`): both strip
   every folded `SORTIE_MANAGER_*` spelling (case variant, Turkish İ,
   padded name, and — via `foldedManagerKey` — separator variant
-  `SORTIE__MANAGER_PORT`/`SORTIE-MANAGER-PORT`/`SORTIE.MANAGER.PORT`)
-  plus `XDG_CONFIG_HOME`, terminals additionally pin `TERM`.
+  `SORTIE__MANAGER_PORT`/`SORTIE-MANAGER-PORT`/`SORTIE.MANAGER.PORT`);
+  terminals additionally pin `TERM`.
   The OTLP ingest bearer therefore never reaches a `sortie`/`ssh` child
   from the parent env, and the per-start session token is never stamped
   into any child env (the parent-env strip memoizes by env-object

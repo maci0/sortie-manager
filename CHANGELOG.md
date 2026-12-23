@@ -24,6 +24,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The gauntlet panel lists its agents on machines whose BusyBox `ps` prints a STAT column; it read that column as the command and stayed empty.
 - [Security] A failed telemetry stream's message no longer shows credentials from the remote error text, and the log line for a rejected artifact answer is redacted before it is shortened, so the cut cannot leave a credential's value without its name.
 - [Changed] The desktop delivery notes in the source say what a backed-up socket does with a frame (it is queued, not dropped). No behavior change.
+- [Fixed] One long remote log line can no longer freeze the server: credential redaction took time quadratic in the length of a dotted or dashed run (64 KiB took about a second, 1 MiB minutes) and now takes under 10 ms for the same line. Redaction also covers values it used to leave on screen: GitHub App installation tokens in the current `ghs_APPID_JWT` format, URL passwords with no user (`redis://:pass@host`) or with an `@` in them, quoted values with an escaped quote, credentials in JSON nested in a JSON string or in a Python dict, `Authorization: ApiKey`/`Key`/`Bot`/`Negotiate` values, and `Bearer` values behind a credential name (`token: Bearer x`).
+- [Fixed] A `sortie` call or SSH probe whose process cannot be killed (stuck in the kernel, or running as another user) now ends two seconds after its deadline as timed out. It used to wait for that process for good and keep its probe slot.
+- [Fixed] The server keeps running when whatever reads its log goes away (`bun start 2>&1 | head`, a log collector that dies). The next log line used to end it with exit 1, without stopping its telemetry and terminal processes.
+- [Fixed] sortie commands run by the manager see `XDG_CONFIG_HOME`, so they use the same backend defaults and contexts (`$XDG_CONFIG_HOME/sortie/config.yaml`) as sortie in your shell. The manager used to remove the variable, and sortie fell back to `~/.config`. If you set it only to move the profiles directory, use `SORTIE_MANAGER_PROFILES_DIR` instead.
+- [Internal] `config.example` names `SORTIE_MANAGER_OTLP_TOKEN` as the one secret in it instead of saying it holds none, and an interrupted `tests/config.test.ts` run no longer leaves directories in `tests/`.
+- [Fixed] A credential whose closing quote was cut off, as in the last line of a truncated error, is hidden whole. Only its first word was.
+- [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown.
 
 ## [0.15.0] - 2026-12-23
 

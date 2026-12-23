@@ -7,7 +7,7 @@ import { defined } from "../defined.ts";
  * invisible-infested names and values, huge numerics) and request paths (mutated session IDs, overlong profile segments).
  * `loadConfig` must match an independent model of documented acceptance and values,
  * rejecting with its own `ConfigError` naming the expected variable. `sessionEnv` strips
- * exactly keys folding to the manager prefix or `XDG_CONFIG_HOME`, keeping rejected
+ * exactly keys folding to the manager prefix, keeping rejected
  * spellings out of terminal children; invisible/control characters in free-text
  * path/sortie values are rejected by name in both model and code. `routeOf` must
  * return only enumerated labels even for
@@ -190,16 +190,14 @@ test("fuzz: loadConfig matches an independent model and sessionEnv strips exactl
     const expected: Record<string, string> = {};
     for (const [k, v] of Object.entries(childEnv)) {
       if (v === undefined) continue;
-      const f = fold(k);
-      if (f === "XDG_CONFIG_HOME" || f.startsWith("SORTIE_MANAGER_")) continue;
+      if (fold(k).startsWith("SORTIE_MANAGER_")) continue;
       expected[k] = v;
     }
     expected.TERM = "xterm-256color";
     const child = sessionEnv(childEnv);
     expect(child, `${where} sessionEnv`).toEqual(expected);
     for (const k of Object.keys(child)) {
-      const f = fold(k);
-      expect(f.startsWith("SORTIE_MANAGER_") || f === "XDG_CONFIG_HOME", `${where} no manager key reaches a terminal: ${JSON.stringify(k)}`).toBe(false);
+      expect(fold(k).startsWith("SORTIE_MANAGER_"), `${where} no manager key reaches a terminal: ${JSON.stringify(k)}`).toBe(false);
     }
   }
 });

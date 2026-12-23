@@ -1,7 +1,7 @@
 # sortie-manager placeholders only. This template never loads. Copy needed lines to your
 # shell or a .env beside the checkout. Bun loads .env from the working directory before
-# startup. The real environment wins. No variable here is secret. Each start mints a session
-# token, never read from the environment. Invalid values or unknown SORTIE_MANAGER_* names
+# startup. The real environment wins. SORTIE_MANAGER_OTLP_TOKEN is the only secret here. Each
+# start mints a session token, never read from the environment. Invalid values or unknown SORTIE_MANAGER_* names
 # stop startup and identify the variable.
 
 # Port to bind on 127.0.0.1. Default 7777, range 1..65535.
@@ -22,10 +22,11 @@ SORTIE_MANAGER_INTERVAL=2
 # use that other path instead of your own default profiles dir.
 #SORTIE_MANAGER_PROFILES_DIR=/home/you/.config/sortie-manager/profiles
 
-# Only relocates the default profiles dir above; validated only when
-# SORTIE_MANAGER_PROFILES_DIR is unset. Default $HOME/.config. HOME is
+# For the manager, only relocates the default profiles dir above; validated only
+# when SORTIE_MANAGER_PROFILES_DIR is unset. sortie inherits it and reads its
+# config.yaml from $XDG_CONFIG_HOME/sortie. Default $HOME/.config. HOME is
 # validated the same way when XDG_CONFIG_HOME is unset. Leave commented
-# while SORTIE_MANAGER_PROFILES_DIR above is set: it is ignored then, so
+# while SORTIE_MANAGER_PROFILES_DIR above is set: the manager ignores it then, so
 # editing this line alone moves no profiles (unset the line above first).
 #XDG_CONFIG_HOME=/home/you/.config
 
