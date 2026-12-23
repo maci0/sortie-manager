@@ -187,11 +187,11 @@ type NomadSelf = {
   stats?: { client?: Record<string, unknown> };
 };
 
-/** One remote-JSON document as a record, or `null` when it parses to anything else: a cast alone would let `null`/`"x"` through as an object. */
-function jsonRecord(text: string): Record<string, unknown> | null {
-  const v: unknown = JSON.parse(text);
-  return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-}
+/** A parsed JSON value as a record, or `null` when it is anything else: a cast alone would let `null`/`"x"` through as an object. */
+const record = (v: unknown): Record<string, unknown> | null =>
+  typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+
+const jsonRecord = (text: string): Record<string, unknown> | null => record(JSON.parse(text));
 
 /** Remote text that should have been JSON, as a card shows it: cleaned and redacted, then cut. */
 const rawText = (text: string): string => headChars(redact(replaceLoneSurrogates(text)), 300);
@@ -322,19 +322,27 @@ function resultValue(key: string, v: unknown): string {
 function resultCard(line: string | undefined): Card | null {
   if (!line) return null;
   try {
-    const parsed: unknown = JSON.parse(line, exactInteger);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-    const r = parsed as Record<string, unknown>;
+    const r = record(JSON.parse(line, exactInteger));
+    if (!r) return null;
     // Parsed keys/values can carry a lone surrogate from a "\ud800" escape in the JSON text,
     // which the line-level clean in parseProbe cannot see (six ASCII chars there): clean here too.
+    // Redacted after parse as well: a JSON `\uXXXX` escape hides the credential shape in the
+    // text, and JSON.parse restores it (`token\u003d…`).
+    const clean = (text: string): string => redact(replaceLoneSurrogates(text));
+    const row = (k: string, v: unknown, unit?: unknown): [string, string][] =>
+      v === null || ["string", "number", "bigint", "boolean"].includes(typeof v)
+        ? [[clean(k), resultValue(k, v) + (typeof unit === "string" ? ` ${clean(unit)}` : "")]]
+        : [];
+    // sortie's `bench` and `geekbench` report what they measured one level down. It leads, in the
+    // report's order: the fleet board shows a card's first rows only.
+    const measured = (Array.isArray(r.metrics) ? r.metrics : []).map(record).flatMap((m) => (typeof m?.name === "string" ? row(m.name, m.value, m.unit) : []));
+    const geekbench = record(r.geekbench);
+    if (geekbench) measured.push(...["single_core_score", "multi_core_score", "result_url"].flatMap((k) => row(k, geekbench[k])));
     // Name order, not JSON key order: the same result object spelled in any key
     // order replays byte-for-byte (a replay cannot fix the writer's key order).
-    const rows: [string, string][] = Object.entries(r)
-      .filter(([, v]) => v === null || ["string", "number", "bigint", "boolean"].includes(typeof v))
-      // Keys and values redacted after parse: a JSON `\uXXXX` escape hides the credential
-      // shape in the text, and JSON.parse restores it (`token\u003d…`).
-      .map(([k, v]) => [redact(replaceLoneSurrogates(k)), resultValue(k, v)] as [string, string])
-      .sort((a, b) => codepoint(a[0], b[0]) || codepoint(a[1], b[1]));
+    const rows = measured.concat(
+      Object.entries(r).flatMap(([k, v]) => row(k, v)).sort((a, b) => codepoint(a[0], b[0]) || codepoint(a[1], b[1])),
+    );
     return rows.length ? { kind: "kv", title: "Result", rows } : null;
   } catch {
     // A non-JSON result line is remote output, not a probe failure; the run log card shows it verbatim.

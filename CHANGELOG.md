@@ -238,6 +238,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The Result card shows an integer past 2^53, such as a time in nanoseconds or a 64-bit seed, with the digits the job printed. `1766543210123456789` was shown as `1766543210123456800`.
 - [Fixed] A filesystem is shown as full as `df` says. The page divided used by the raw size, but ext4 keeps 5% for root and btrfs has space it cannot allocate: a full ext4 disk read 94%, and a btrfs disk can run full without ever reaching the 90% at which the disk alert is raised. The Size column now shows what can be used: used plus available.
 - [Fixed] The preview of a desktop whose VNC server wants a password says so and ends. It said "Connecting" for as long as the wall was open and kept an SSH connection busy.
+- [Fixed] The Result card of a `bench` or `geekbench` session shows what was measured, with its unit. It listed only the profile, the scale, the script's checksum and the start time, because sortie writes the measurements one level deeper in the report. They come first, so the fleet board shows them too.
 
 ## [0.15.0] - 2026-12-23
 

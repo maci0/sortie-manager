@@ -35,6 +35,30 @@ test("bench: the last JSON line of run.log becomes the result card", () => {
   expect(cards[2]).toEqual({ kind: "lines", title: "Run log", lines: ["bench: cpu", "bench: done"] });
 });
 
+test("the reports of sortie's bench and geekbench show what they measured, before the rest", () => {
+  const rows = (profile: string, report: object) => parseProbe(profile, `@@result\n${JSON.stringify(report)}\n@@end\n`).flatMap((c) => (c.kind === "kv" && c.title === "Result" ? c.rows : []));
+  const about = { script_sha256: "4cede76e", started_utc: "2026-12-23T20:50:16Z", system: { vcpus: 32 } };
+  expect(rows("bench", {
+    errors: {}, profile: "bench", scale: "full", ...about, workload: { disk_mib: 256 },
+    metrics: [
+      { name: "cpu_sha256_1_thread", unit: "MiB/s", value: 1234.56789 },
+      { name: "disk_4k_random_read_qd1", unit: "IOPS", value: 9120 },
+      { name: "https_time_to_first_byte", unit: "s", value: 0.081 },
+      "not a metric", { name: "no value", unit: "s" },
+    ],
+  })).toEqual([
+    ["cpu_sha256_1_thread", "1234.56789 MiB/s"], ["disk_4k_random_read_qd1", "9120 IOPS"], ["https_time_to_first_byte", "0.081 s"],
+    ["profile", "bench"], ["scale", "full"], ["script_sha256", "4cede76e"], ["started_utc", "2026-12-23T20:50:16Z"],
+  ]);
+  const rest: [string, string][] = [["profile", "geekbench"], ["script_sha256", "4cede76e"], ["started_utc", "2026-12-23T20:50:16Z"]];
+  const report = { errors: {}, profile: "geekbench", ...about, metrics: [] };
+  expect(rows("geekbench", { ...report, geekbench: { exit_code: 0, multi_core_score: 18400, single_core_score: 3120, version: "6.7.1" } }))
+    .toEqual([["single_core_score", "3120"], ["multi_core_score", "18400"], ...rest]);
+  // Without a license Geekbench uploads the result and prints its address alone.
+  expect(rows("geekbench", { ...report, geekbench: { exit_code: 0, result_url: "https://browser.geekbench.com/v6/cpu/123" } }))
+    .toEqual([["result_url", "https://browser.geekbench.com/v6/cpu/123"], ...rest]);
+});
+
 test("a script still running shows no exit status", () => {
   const cards = parseProbe("k0s", "@@processes\n@@kubelet\nok\n@@datadir\nbin\nmanifests\n@@exit\n@@result\n@@runlog\n@@end\n");
   expect(cards[0]).toEqual({ kind: "kv", title: "Profile", rows: [["Exit status", "still running"]] });
