@@ -72,9 +72,9 @@ const JOURNAL_TTL_MS = 45_000;
 const MAX_FLEET_IDS = 512;
 /** `sortie ssh` probes running at once: a 200-machine fleet asks for 400 per refresh, and each is an SSH handshake. */
 const SSH_PARALLEL = 16;
-/** Probes queued behind SSH_PARALLEL. Past this a probe is refused at once (a spawn-shaped failure, so TTL caches evict it) instead of queueing without bound: queued probes hold HTTP handlers, and a wedged fleet would pile them up for the server's lifetime. */
-const SSH_MAX_WAITING = 512;
-/** How long a queued probe waits for a free ssh slot before it is refused (spawn-shaped, like the full-queue refusal). The queue is FIFO, so a waiter behind 512 probes at the 60 s probe bound could otherwise wait ~32 probe-times holding its HTTP handler; the bound turns that into a prompt spawn-shaped answer the TTL caches evict, and the slot accounting below removes the timed-out waiter from the queue so no slot is ever handed to a dead waiter. */
+/** Probes queued behind SSH_PARALLEL: a journal and a scrape for each machine of one full `/api/gauntlet` ask. Past this a probe is refused at once (a spawn-shaped failure, so TTL caches evict it) instead of queueing without bound: queued probes hold HTTP handlers, and a wedged fleet would pile them up for the server's lifetime. */
+const SSH_MAX_WAITING = 2 * MAX_FLEET_IDS;
+/** How long a queued probe waits for a free ssh slot before it is refused (spawn-shaped, like the full-queue refusal). The queue is FIFO, so a waiter behind a full queue of probes at the 60 s probe bound could otherwise wait an hour holding its HTTP handler; the bound turns that into a prompt spawn-shaped answer the TTL caches evict, and the slot accounting below removes the timed-out waiter from the queue so no slot is ever handed to a dead waiter. */
 const SSH_WAIT_TIMEOUT_MS = 60_000;
 /** Output tail shown for non-interactive component updates. */
 const COMPONENTS_LINES = 20;
