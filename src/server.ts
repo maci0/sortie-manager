@@ -107,13 +107,12 @@ const NOMAD_DEDUP_MAX = 512;
  */
 const STREAMING_MAX = 256;
 /**
- * Grace for a keepOnClose terminal's local client (detached launch, components update) after
- * its socket closes: the client exits on its own once provisioned, and if it has not exited
- * within the grace it is wedged, holding its pty, fd and streaming slot with no socket left
- * to end it (`close` below cannot kill it by design). The exited handler reaps it past the
- * grace; a client that exits first just clears the timer.
+ * How long a keepOnClose terminal's local client (detached launch, components update) may run
+ * after its socket closes. It is still provisioning or installing, and the group kill skips
+ * sortie's rollback, so the bound is the one the same work gets over HTTP. Past it the client
+ * is wedged, holding its pty and streaming slot with no socket left to end it.
  */
-const ORPHAN_MS = 30_000;
+const ORPHAN_MS = PROVISION_RUNTIME_MS;
 
 /**
  * Document policy for one server: same-origin scripts, styles and fonts only; no framing or
@@ -2557,23 +2556,20 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           }
           return;
         }
-        // Attach/logs/shell end with their tab (the remote run keeps going in tmux).
-        // The components claim heartbeat must stop with the socket too: left running,
-        // it would refresh the dedup claim forever for a process whose client is gone
-        // (the exited handler clears it only when the proc actually exits, and a
-        // keepOnClose install keeps running remotely past this close).
-        if (d.claimRefresh) { d.claimRefresh(); d.claimRefresh = null; }
         clearTermStall(d, timers);
-        // Cancel pipe-term readers first, as the desktop arm does: the child's
-        // pipes outlive the group kill when a grandchild holds them, and a reader
-        // left pending pins its stream past the tab's life.
-        d.stopStdout?.();
-        if (!d.keepOnClose) { streamProcs.delete(d); if (d.proc) killGroup(d.proc); }
-        else if (d.proc && d.proc.exitCode === null) {
-          // `keepOnClose`: the remote run (tmux) outlives the tab by design, and the
-          // detached local client exits once provisioned. A client still running
-          // past the grace is wedged holding its pty and streaming slot with no
-          // socket left to end it, so reap the local group (never the remote run).
+        if (!d.keepOnClose) {
+          // Attach/logs/shell end with their tab (the remote run keeps going in tmux).
+          // Cancel pipe-term readers first, as the desktop arm does: the child's
+          // pipes outlive the group kill when a grandchild holds them, and a reader
+          // left pending pins its stream past the tab's life.
+          d.stopStdout?.();
+          streamProcs.delete(d);
+          if (d.proc) killGroup(d.proc);
+        } else if (d.proc && d.proc.exitCode === null) {
+          // `keepOnClose`: the local client works on without its tab, so its claim
+          // heartbeat and pipe readers stay until it exits (a cancelled reader would
+          // break its next write). Past `ORPHAN_MS` reap the local group (never the
+          // remote run).
           // Clear any timer a duplicate close armed first: overwriting it would
           // strand the earlier timer (uncancellable) and kill the group twice.
           if (d.orphan) timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>);

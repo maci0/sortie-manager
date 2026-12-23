@@ -7,6 +7,7 @@ import { startServer } from "../src/server.ts";
 import { Registry } from "../src/registry.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
@@ -1978,6 +1979,52 @@ test("a keepOnClose terminal left running by a closed tab is reaped after the or
     await expectReaped(pid);
   } finally {
     try { srv.stop(true); } catch { /* already stopped */ }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 15_000);
+
+test("a component update keeps running past a closed tab, and keeps its claim, until the ten-minute bound", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "orphan-bound");
+  mkdirSync(dir, { recursive: true });
+  const pidFile = join(dir, "child.pid");
+  const wrapper = join(dir, "fake-sortie-sleep");
+  writeFileSync(wrapper, `#!/bin/sh\necho $$ > "${pidFile}"\nexec sleep 60\n`, { mode: 0o755 });
+  const clock = fakeTimers();
+  const boundCfg = { ...cfg, sortie: wrapper, timers: clock, now: clock.now };
+  const probeBound = startServer(boundCfg, parseSchema(schemaDoc.data), token);
+  const boundPort = defined(probeBound.port);
+  await probeBound.stop(true);
+  const srv = startServer({ ...boundCfg, port: boundPort }, parseSchema(schemaDoc.data), token);
+  const update = () => new Promise<WebSocket | null>((resolve) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${boundPort}/ws/term?kind=components&id=20261211-122115&mode=update`, { headers: { ...authed, origin: `http://127.0.0.1:${boundPort}` } } as unknown as string[]);
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => resolve(null);
+  });
+  const until = async (cond: () => boolean) => {
+    const deadline = Date.now() + 5_000;
+    while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(cond()).toBe(true);
+  };
+  try {
+    const ws = await update();
+    expect(ws).not.toBeNull();
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"));
+    const pid = Number(readFileSync(pidFile, "utf8").trim());
+    // Two-minute steps, so the claim's heartbeat fires on its own schedule. Closing two
+    // minutes after a beat puts the bound past the claim's own ten-minute life.
+    for (let i = 0; i < 3; i++) clock.advance(2 * 60_000);
+    const armed = clock.timers.length;
+    defined(ws ?? undefined).close();
+    await until(() => clock.timers.length > armed);
+    for (let i = 0; i < 4; i++) clock.advance(2 * 60_000);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(() => process.kill(pid, 0), "alive eight minutes after the tab closed").not.toThrow();
+    clock.advance(2 * 60_000 - 1);
+    expect(await update(), "its claim still refuses a second update").toBeNull();
+    clock.advance(1);
+    await expectReaped(pid);
+  } finally {
+    srv.stopAll();
     rmSync(dir, { recursive: true, force: true });
   }
 }, 15_000);
