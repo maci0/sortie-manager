@@ -2164,6 +2164,66 @@ test("an update killed by a signal is not killed again ten minutes after its tab
   expect(signalled).toEqual([]);
 });
 
+test("a launch may take as long as sortie allows it, and its key refuses a retry after it", async () => {
+  // sortie ends a launch after an hour and needs up to two minutes to remove the machine. Killed sooner, it leaves it behind.
+  const dir = join(import.meta.dir, "..", ".scratch", "launch-bound");
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const pids = join(dir, "pids");
+  const wrapper = join(dir, "fake-sortie-slow");
+  // Each launch runs in its own directory and ends well once that holds `done`.
+  writeFileSync(wrapper, `#!/bin/sh\necho $$ >> "${pids}"\nwhile [ ! -e done ]; do sleep 0.05; done\n`, { mode: 0o755 });
+  const clock = fakeTimers();
+  const slowCfg = { ...cfg, sortie: wrapper, timers: clock, now: clock.now };
+  const probeSlow = startServer(slowCfg, parseSchema(schemaDoc.data), token);
+  const slowPort = defined(probeSlow.port);
+  await probeSlow.stop(true);
+  const srv = startServer({ ...slowCfg, port: slowPort }, parseSchema(schemaDoc.data), token);
+  const at = `http://127.0.0.1:${slowPort}`;
+  const spec = (name: string) => {
+    mkdirSync(join(dir, name), { recursive: true });
+    return { backend: "ssh", host: "box", profile: "shell", dir: join(dir, name) };
+  };
+  const launch = (name: string, idem: string) => new Promise<WebSocket | null>((resolve) => {
+    const ws = new WebSocket(`${at.replace("http", "ws")}/ws/launch?idem=${idem}&spec=${encodeURIComponent(JSON.stringify(spec(name)))}`, { headers: { ...authed, origin: at } } as unknown as string[]);
+    ws.onopen = () => resolve(ws);
+    ws.onerror = () => resolve(null);
+  });
+  const started = () => (existsSync(pids) ? readFileSync(pids, "utf8").split("\n").filter(Boolean).map(Number) : []);
+  const alive = () => started().filter((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+  const { lines, restore } = captureStderr();
+  try {
+    const armed = clock.timers.length;
+    const tab = defined(await launch("in-a-tab", "key-of-the-slow-launch") ?? undefined);
+    await until(() => started().length === 1);
+    const queued = await fetch(`${at}/api/provisioning`, { method: "POST", headers: { ...authed, origin: at }, body: JSON.stringify({ count: 1, spec: spec("queued") }) });
+    expect(queued.status).toBe(202);
+    await until(() => started().length === 2);
+    tab.close();
+    await until(() => clock.timers.length > armed + 3);
+    for (let minute = 0; minute < 12; minute += 2) clock.advance(2 * 60_000);
+    const other = defined(await launch("another", "key-of-another-launch") ?? undefined); // drops the keys that have expired
+    await until(() => started().length === 3);
+    other.close();
+    for (let minute = 12; minute < 62; minute += 2) clock.advance(2 * 60_000);
+    await Bun.sleep(100);
+    expect(alive()).toHaveLength(3);
+    writeFileSync(join(dir, "in-a-tab", "done"), "");
+    await until(() => lines.some((l) => l.includes('"terminal stream ended"') && l.includes('"exitCode":0')));
+    const retry = defined(await launch("in-a-tab", "key-of-the-slow-launch") ?? undefined);
+    let code = 0;
+    retry.onclose = (e) => { code = e.code; };
+    await until(() => code !== 0 || started().length > 3);
+    expect({ code, started: started().length }, "the retry starts no second machine").toEqual({ code: 1008, started: 3 });
+    for (let minute = 62; minute < 80; minute += 2) clock.advance(2 * 60_000);
+    await until(() => alive().length === 0); // a sortie that hangs still ends
+  } finally {
+    restore();
+    srv.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("a component update keeps running past a closed tab, and keeps its claim, until the ten-minute bound", async () => {
   const dir = join(import.meta.dir, "..", ".scratch", "orphan-bound");
   mkdirSync(dir, { recursive: true });

@@ -14,7 +14,7 @@ Detached submissions appear in **Provisioning queue**. The queue lists the statu
 | 4 concurrent provisioning processes | All REST submissions and attached WebSocket launches in one manager |
 | 80 waiting copies | One manager |
 | 10 minutes waiting | A queued copy is cancelled when its submission reaches the wait limit |
-| 10 minutes running | The manager terminates the local provisioning process group at its deadline |
+| 65 minutes running | The manager terminates the local provisioning process group at its deadline. sortie ends a launch itself after an hour (15 minutes for `shell`) and then removes the machine; the manager's limit is only for a sortie that hangs |
 | 64 tracked jobs | Active jobs and completed jobs retained for up to 30 minutes |
 
 These limits apply to provisioning. A started profile continues under sortie's lifecycle. When a limit prevents admission, the API returns HTTP 429. An attached launch needs an immediate slot, while a detached launch can wait. Queue state and the request replay window live in memory and expire when the manager restarts.

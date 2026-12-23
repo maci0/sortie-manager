@@ -9,7 +9,10 @@ import { redact } from "./redact.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { tailChars } from "./text.ts";
 
-export const PROVISION_RUNTIME_MS: number = 10 * 60_000;
+/** Past sortie's own limits for a launch, an hour and two minutes to undo a failed one: a client killed sooner leaves its machine and deploy key behind. */
+export const PROVISION_RUNTIME_MS: number = 65 * 60_000;
+/** How long a copy may wait for a free slot. */
+const QUEUE_WAIT_MS = 10 * 60_000;
 const RETAIN_MS = 30 * 60_000;
 const MAX_JOBS = 64;
 
@@ -56,7 +59,7 @@ export class Provisioning {
   // `ts` is the wall clock stamping log lines — `now` above measures retention on a monotonic
   // clock and must never stamp a log line (see clock.ts); it defaults to the real wall clock
   // (ALS-bound per-request `ts` still wins inside a request via logLine's bound clock).
-  constructor(parallel = 4, waitMs: number = PROVISION_RUNTIME_MS, now: () => number = () => performance.now(), mintId: () => string = () => Bun.randomUUIDv7(), ts: () => number = () => Date.now(), timers?: CollectTimers) {
+  constructor(parallel = 4, waitMs: number = QUEUE_WAIT_MS, now: () => number = () => performance.now(), mintId: () => string = () => Bun.randomUUIDv7(), ts: () => number = () => Date.now(), timers?: CollectTimers) {
     // The slot cap and the queue-wait bound are this aggregate's own invariants, guarded here
     // like `bounded()` guards its parallel: a NaN parallel admits unlimited terminal slots
     // (`active >= NaN` never holds), a fractional one admits its ceiling, and a non-positive

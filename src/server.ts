@@ -111,12 +111,11 @@ const NOMAD_DEDUP_MAX = 512;
  */
 const STREAMING_MAX = 256;
 /**
- * How long a keepOnClose terminal's local client (detached launch, components update) may run
- * after its socket closes. It is still provisioning or installing, and the group kill skips
- * sortie's rollback, so the bound is the one the same work gets over HTTP. Past it the client
- * is wedged, holding its pty and streaming slot with no socket left to end it.
+ * How long a component update's local client may run after its socket closes, the bound the same
+ * work gets over HTTP; a launch gets `PROVISION_RUNTIME_MS` there and here. Past it the client is
+ * wedged, holding its pty and streaming slot with no socket left to end it.
  */
-const ORPHAN_MS = PROVISION_RUNTIME_MS;
+const ORPHAN_MS = 10 * 60_000;
 
 /**
  * Document policy for one server: same-origin scripts, styles and fonts only; no framing or
@@ -398,6 +397,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       // line here read as two failures for one `info` call and doubled every outage.
       const r = await sortieJSON(cfg, ["info"], undefined, { timeoutMs: 5_000, maxBytes: 8192, logFailure: true });
       if (!r.ok) return null;
+      // sortie after 0.33.0 counts the records it can read and warns about the rest; each of those can be a machine.
+      if (r.warnings) throw new Error(r.warnings.join("; "));
       const sessions = (r.data as { sessions?: unknown } | null)?.sessions;
       return typeof sessions === "number" && Number.isSafeInteger(sessions) && sessions >= 0 ? sessions : null;
     });
@@ -2457,6 +2458,8 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         // A components install can outrun the claim TTL: heartbeat the claim while it runs,
         // or a duplicate terminal admitted past the TTL would race the same renames.
         if (d.coalesceKey) { const coalesceKey = d.coalesceKey; d.claimRefresh = everyMs(timers, () => componentUpdates.refresh(coalesceKey, d.coalesceToken), Math.floor(COMPONENTS_DEDUP_TTL_MS / 3)); }
+        // So can a launch: a keyed retry after it succeeded would start a second machine.
+        if (d.launchScopeKey) { const scopeKey = d.launchScopeKey; d.claimRefresh = everyMs(timers, () => wsLaunches.refresh(scopeKey, d.claimToken), Math.floor(LAUNCH_DEDUP_TTL_MS / 3)); }
         const provisionTimer = d.provisionSlot && timers.setTimeout(() => endOverdue(d), PROVISION_RUNTIME_MS);
         // `exited` can reject (a wait failure; see collectOutput in spawn.ts): settle
         // it with the runtime's exit code (-1) so the slot, provision slot and socket
@@ -2658,12 +2661,12 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
         } else if (streamProcs.has(d)) { // still running: `exitCode` is null after a death by signal too
           // `keepOnClose`: the local client works on without its tab, so its claim
           // heartbeat and pipe readers stay until it exits (a cancelled reader would
-          // break its next write). Past `ORPHAN_MS` reap the local group (never the
+          // break its next write). Past its bound reap the local group (never the
           // remote run).
           // Clear any timer a duplicate close armed first: overwriting it would
           // strand the earlier timer (uncancellable) and kill the group twice.
           if (d.orphan) timers.clearTimeout(d.orphan as ReturnType<typeof setTimeout>);
-          d.orphan = timers.setTimeout(() => { d.orphan = null; endOverdue(d); }, cfg.orphanMs ?? ORPHAN_MS);
+          d.orphan = timers.setTimeout(() => { d.orphan = null; endOverdue(d); }, cfg.orphanMs ?? (d.provisionSlot ? PROVISION_RUNTIME_MS : ORPHAN_MS));
         } else {
           clearOrphan(d);
           streamProcs.delete(d);

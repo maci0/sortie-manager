@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig } from "../src/config.ts";
@@ -8,6 +8,7 @@ import { LocalLaunchBudget } from "../src/launch-budget.ts";
 import { parseSchema, type Schema } from "../src/sortie.ts";
 import { startServer } from "../src/server.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
+import { until } from "./fixtures/until.ts";
 
 const schema: Schema = { version: "test", launch: "run", workloadTTL: true, profiles: ["shell", "bench"], backends: ["ssh"] };
 const spec = { dir: import.meta.dir, profile: "bench" };
@@ -143,6 +144,26 @@ test("a failing budget info probe logs sortie command failed once, not twice", a
   expect(objs.filter((o) => o.msg === "launch budget refused").length).toBeGreaterThanOrEqual(1);
 });
 
+test("a session count that leaves records out blocks a launch under the machine budget", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "sortie-infopart-"));
+  const sortie = join(dir, "sortie");
+  // sortie after 0.33.0: exit 0, the readable records counted, the others named on stderr.
+  writeFileSync(sortie, "#!/bin/sh\necho 'warning: session 20261211-122115: written by a newer sortie' >&2\nprintf '%s\\n' '{\"sessions\":1}'\n", { mode: 0o700 });
+  const server = startServer({ ...loadConfig({}), launchLimits: { maxMachines: 2 }, port: 0, sortie, profilesDir: dir }, schema, "test-token");
+  const base = `http://127.0.0.1:${server.port}`;
+  const { lines, restore } = captureStderr();
+  try {
+    const res = await fetch(`${base}/api/launch`, { method: "POST", headers: { origin: base, cookie: "sortie_manager=test-token" }, body: JSON.stringify({ count: 1, spec: { ...spec, dir } }) });
+    expect(res.status).toBe(503);
+    expect(await res.text()).toContain("Cannot read the local sortie session count");
+  } finally {
+    restore();
+    server.stopAll();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  expect(lines.join("")).toContain("session 20261211-122115: written by a newer sortie");
+});
+
 test("an invalid sortie history response logs warn with the session id", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sortie-badhistory-"));
   const sortie = join(dir, "sortie");
@@ -197,7 +218,9 @@ exec sleep 30
     const job = await first.json();
     expect(await (await post("provisioning", "accepted-job", { ttlSeconds: 60 })).json()).toEqual(job);
     expect((await post("launch", "over-budget")).status).toBe(429);
-    expect(await Bun.file(join(dir, "ttl")).text()).toBe("--ttl=60s\n");
+    const ttl = join(dir, "ttl"); // the answer comes before the launch has written it
+    await until(() => existsSync(ttl) && readFileSync(ttl, "utf8").endsWith("\n"));
+    expect(readFileSync(ttl, "utf8")).toBe("--ttl=60s\n");
   } finally {
     server.stopAll();
     rmSync(dir, { recursive: true, force: true });
