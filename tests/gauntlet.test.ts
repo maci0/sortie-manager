@@ -286,7 +286,7 @@ test("sessions that share one SSH server each read their own run, and a new one 
     // `one` starts again: until its first review ends the journal is empty and only its lock names the run.
     writeFileSync(join(runs, "20261211T121800Z-abc.jsonl"), "");
     mkdirSync(join(home, ".sortie", one, "alpha"), { recursive: true });
-    writeFileSync(join(home, ".sortie", one, "alpha", ".gauntlet.lock"), "gauntlet 1.69.0 (pid 2748, run 20261211T121800Z-abc): starting\n");
+    writeFileSync(join(home, ".sortie", one, "alpha", ".gauntlet.lock"), `gauntlet 1.69.0 (pid ${process.pid}, run 20261211T121800Z-abc): starting\n`);
     expect(await started(one)).toEqual(["2026-12-11T12:18:00Z", 0]);
     expect(await started(two)).toEqual(["2026-12-11T12:16:00Z", 1]);
     // A Grok VM checks out at /workspace, outside any session directory.
@@ -314,7 +314,7 @@ test("reviews in flight are those the checkout's lock names: gauntlet holds a re
   const first = [ev({ ev: "run_start", ts: at, dir: checkout }), ev({ ev: "review_start", ts: at, dir: checkout, review: "a-review", loop: 1, attempt: 1 }),
     ev({ ev: "review_end", ts: at, dir: checkout, review: "a-review", loop: 1, attempt: 1, status: "ok" })];
   const start = (review: string) => ev({ ev: "review_start", ts: at, dir: checkout, review, loop: 1, attempt: 1 });
-  const note = (what: string, name = run) => `gauntlet 1.69.0 (pid 43690, run ${name}): ${what}\n`;
+  const note = (what: string, name = run, pid = process.pid) => `gauntlet 1.69.0 (pid ${pid}, run ${name}): ${what}\n`;
   try {
     expect(await read(note("a-review (claude)"), [])).toEqual(["2026-12-11T12:01:00Z", 0, 1]);
     expect(await read(note("b-review (claude:opus@high), c-review (codex)"), first)).toEqual([at, 1, 2]);
@@ -323,6 +323,7 @@ test("reviews in flight are those the checkout's lock names: gauntlet holds a re
     expect(await read(note("idle"), first)).toEqual([at, 1, 0]);
     expect(await read(note("b-review (claude)", `${run}1`), first)).toEqual([at, 1, 0]); // a later run's lock
     expect(await read("", first)).toEqual([at, 1, 0]); // released
+    expect(await read(note("b-review (claude)", run, 4194304), first)).toEqual([at, 1, 0]); // killed: past the highest pid
     expect(await read(null, first)).toEqual([at, 1, 0]);
   } finally { rmSync(home, { recursive: true, force: true }); }
 });

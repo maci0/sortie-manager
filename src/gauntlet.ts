@@ -81,7 +81,8 @@ export function journalScript(id: string): string {
     // used for the `ls` pick above and the tail below.
     `grep '"ev":"run_start"' "$f" | head -n 1; echo @@reviews; grep -E ${REVIEW_EVENTS} "$f" | tail -n ${MAX_EVENTS + 1};`,
     // In a subshell: zsh ends the script over a pattern that matches no file. A Grok VM checks out at /workspace.
-    `echo @@lock; (grep -h ${RUN_NOTE} ~/.sortie/${id}/*/.gauntlet.lock /workspace/.gauntlet.lock 2>/dev/null); break; done;`,
+    // A killed gauntlet leaves its note behind, so only the note of a process that still runs counts.
+    `echo @@lock; (grep -h ${RUN_NOTE} ~/.sortie/${id}/*/.gauntlet.lock /workspace/.gauntlet.lock 2>/dev/null | while IFS= read -r n; do p=\${n#*"(pid "}; kill -0 "\${p%%,*}" 2>/dev/null && printf '%s\\n' "$n"; done); break; done;`,
     "echo @@end",
   ].join(" ");
 }

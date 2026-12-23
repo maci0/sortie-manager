@@ -756,8 +756,8 @@ function checkout(): { dir: string; env: Record<string, string>; git: (...args: 
   const dir = join(import.meta.dir, "..", ".scratch", `checkout-${Bun.randomUUIDv7()}`);
   mkdirSync(dir, { recursive: true });
   const env = { PATH: process.env.PATH ?? "", HOME: dir, GIT_CEILING_DIRECTORIES: join(dir, ".."), GIT_CONFIG_NOSYSTEM: "1" };
-  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, env, encoding: "utf8", timeout: 10_000 });
-  git("init", "-q");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
+  git("init", "-q", "--template="); // without the sample hooks: a dozen files, seconds on a busy host
   writeFileSync(join(dir, "a.txt"), "one\n");
   git("add", "a.txt");
   git("commit", "-q", "-m", "first");
