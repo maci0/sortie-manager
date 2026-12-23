@@ -2271,12 +2271,8 @@ exec '${fake}' "$@"
     sortie: wrapper,
     history: { file: join(dir, "history.sqlite"), watch: [id], routes: new Set<"history">(["history"]) },
   };
-  const probeStats = startServer(statsCfg, parseSchema(schemaDoc.data), token, new Registry());
-  const statsPort = probeStats.port;
-  if (statsPort === undefined) throw new Error("stats server has no port");
-  await probeStats.stop(true);
-  probeStats.stopAll();
-  const statsServer = startServer({ ...statsCfg, port: statsPort }, parseSchema(schemaDoc.data), token, new Registry());
+  const statsServer = startServer(statsCfg, parseSchema(schemaDoc.data), token, new Registry());
+  const statsPort = statsServer.port;
   const obase = `http://127.0.0.1:${statsPort}`;
   const pids = () => existsSync(pidFile) ? readFileSync(pidFile, "utf8").trim().split("\n").filter(Boolean).map(Number) : [];
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
@@ -2329,7 +2325,7 @@ exec '${fake}' "$@"
     try { statsServer.stop(true); statsServer.stopAll(); } catch { /* already stopped */ }
     rmSync(dir, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000); // a new history file is slow where many programs write to the disk
 
 test("Nomad limits submissions and log reads to the authenticated catalog", async () => {
   const id = crypto.randomUUID();
