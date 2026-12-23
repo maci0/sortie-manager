@@ -11,6 +11,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The Tailscale paths, Nomad client and Result cards read real answers again. Field names such as `PublicKey`, `TokenTTL` and `tokens_per_s` were redacted before the JSON was parsed, which showed raw text or dropped the card. A result field named like a credential now shows `[redacted]`.
 - [Fixed] The k0s panel lists only the worker's processes. It also listed the shell running the probe, and showed a `tailscale: not found` card on machines without Tailscale.
 - [Fixed] The k0s panel shows `n/a` for a data directory that is missing or unreadable. It showed 1 entry, the error line itself.
+- [Fixed] The gauntlet panel lists its agents on machines whose BusyBox `ps` prints a STAT column; it read that column as the command and stayed empty.
 
 ## [0.15.0] - 2026-12-23
 

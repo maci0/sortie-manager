@@ -686,3 +686,20 @@ test("an unreadable k0s data directory reads n/a, never as one entry", async () 
   expect(await entries("")).toEqual(["Data dir entries", "0"]);
   expect(await entries("bin")).toEqual(["Data dir entries", "1"]);
 });
+
+test("process panels read BusyBox ps built without -o, whose columns are PID USER VSZ STAT COMMAND", async () => {
+  // BusyBox prints these columns exactly on the builds that reject `-o` (procps/ps.c without
+  // ENABLE_DESKTOP); taking field 4 as the command read STAT and matched no agent.
+  const ps = [
+    'case "$*" in *-*) echo "ps: invalid option" >&2; exit 1;; esac',
+    "cat <<'ROWS'",
+    "  PID USER       VSZ STAT COMMAND",
+    "    2 root         0 SW   [kthreadd]",
+    "  123 root      1216 S    /bin/gauntlet -j 6",
+    "  124 root      1216 S N  /usr/bin/microagent review",
+    "123456 root      1216 S    /bin/gauntlet -j 7",
+    "ROWS",
+  ].join("\n");
+  const rows = cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents");
+  expect(rows?.kind === "lines" ? rows.lines.map((l) => l.replace(/\s+/g, " ")) : null).toEqual(["123 0 /bin/gauntlet -j 6", "124 0 /usr/bin/microagent review", "123456 0 /bin/gauntlet -j 7"]);
+});

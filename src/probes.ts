@@ -31,11 +31,12 @@ const NOMAD_SELF_BYTES = 200_000;
  * `etimes` is procps-only (BSD ps has `etime`, BusyBox ps has neither, and BusyBox is what
  * a musl/Alpine machine ships): where it is missing, fall back to pid+args with elapsed 0.
  * BusyBox `ps` also rejects `-o` outright on common builds, so a third leg falls back
- * to bare `ps` (whose `PID USER ... COMMAND` columns still carry the command last,
- * with `0` elapsed substituted): otherwise every process panel is empty forever on
- * such a machine. Each leg's output is captured and tested non-empty rather than
- * trusting its exit status — an empty listing still exits 0 through the awk pipe
- * in POSIX sh (no pipefail). Header rows drop out on the numeric-pid test either way.
+ * to bare `ps`, with `0` elapsed substituted: otherwise every process panel is empty
+ * forever on such a machine. Its columns differ by build (`PID USER TIME COMMAND`, or
+ * `PID USER VSZ STAT COMMAND` where `-o` is compiled out), so the command starts at the
+ * header's COMMAND column, or at the fourth field where the header has none. Each leg's
+ * output is captured and tested non-empty rather than trusting its exit status — an empty
+ * listing still exits 0 through the awk pipe in POSIX sh (no pipefail). Header rows drop out on the numeric-pid test either way.
  */
 const PSLIST =
   // `LC_ALL=C` on every awk leg (the Tailscale socket grep's pin below): the
@@ -43,7 +44,7 @@ const PSLIST =
   // and `substr` counts characters under a multibyte gawk but bytes under
   // mawk/BusyBox, so the args column start (and the byte cap the server
   // re-cuts by grapheme) would otherwise depend on the remote awk+locale.
-  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$4))}'; }; ";
+  "pslist() { out=$(ps -eo pid,etimes,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; out=$(ps -eo pid,args 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, index($0,$2))}'); if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; return 0; fi; ps 2>/dev/null | LC_ALL=C awk '$1 ~ /^[0-9]+$/ {print $1, 0, substr($0, c ? c : index($0,$4)); next} !c {c=index($0,\"COMMAND\")}'; }; ";
 /**
  * Loopback HTTP fetch for the kubelet/nomad cards, by capability probe: curl where present,
  * else wget (BusyBox/musl images ship wget without curl; without the fallback the card would
