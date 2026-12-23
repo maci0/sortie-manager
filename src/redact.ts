@@ -27,8 +27,8 @@ const WORD = String.raw`(?:[^\s\\]+|\\(?!n(?:(?:[\w-]{1,64}-)?Authorization\s*:|
  * (busybox, Python's `shlex`), and so is a quote inside the value.
  */
 const SHELL_QUOTED = String.raw`'\\''(?:[^'\n]|'(?!\\''))*(?:'\\''|$)|'"'"'(?:[^'\n]|'(?!"'"'))*(?:'"'"'|$)|'(?:[^'\n]|'(?:\\'|"'")')*(?:'|$)`;
-/** Not a map with a credential's name first (`{'credentials': {'password': 'x'}}`): that name is no value, and its own value is matched next. Nor the `>` of a `=>` in front of one. Nor the first word of what `sortie` says after "token:" when there is none (`set GH_TOKEN or …`, `exit status 1`), nor the placeholder of its hints (`must be KEY=VALUE`). */
-const NOT_INNER = String.raw`(?!(?<==)>|set [A-Z]|exit status \d|VALUE(?=[,)]?(?:\s|$))|[[{(]+\\*["']?[\w.-]{0,64}(?:token|secret|password|passwd|key|credential)[\w-]{0,64}(?:\\*["'])?\s*[:=]>?\s*\S)`;
+/** Not a map with a credential's name first (`{'credentials': {'password': 'x'}}`): that name is no value, and its own value is matched next. Nor the `>` of a `=>` in front of one. Nor the first word of what `sortie` says after "token:" when there is none (`set GH_TOKEN or …`, `exit status 1`, `exec: "gh": …`, `no GitHub token: …`) or no value (`-e K0S_TOKEN: K0S_TOKEN is unset or empty`), nor the placeholder of its hints (`must be KEY=VALUE`). */
+const NOT_INNER = String.raw`(?!(?<==)>|set [A-Z]|exit status \d|exec: \\*"|no GitHub token|\w{1,64} is unset or empty|VALUE(?=[,)]?(?:\s|$))|[[{(]+\\*["']?[\w.-]{0,64}(?:token|secret|password|passwd|key|credential)[\w-]{0,64}(?:\\*["'])?\s*[:=]>?\s*\S)`;
 
 /**
  * Credential shapes in a command text, identified by name: a secret-bearing flag
