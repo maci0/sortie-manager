@@ -29,7 +29,7 @@ The JSON file contains the local API port and an array of Nomad Job objects. Eac
 
 ### Managed TLS and ACLs
 
-Configure Sortie's controller and workers first using [Secure managed Nomad](https://github.com/maci0/sortie/blob/main/docs/nomad-security.md). Start the managed server once with the controller's TLS settings so Sortie saves them for future starts. Add an absolute `tlsDir` to the managed catalog and point it to the controller's Nomad TLS directory:
+Configure Sortie's controller and workers first using [Secure managed Nomad](https://github.com/maci0/sortie/blob/main/docs/nomad/security.md). Start the managed server once with the controller's TLS settings so Sortie saves them for future starts. Add an absolute `tlsDir` to the managed catalog and point it to the controller's Nomad TLS directory:
 
 ```sh
 jq -e --arg tlsDir /absolute/path/to/nomad-tls \
@@ -44,7 +44,7 @@ For TLS without ACLs, omit `tokenFile`. For a plaintext managed server, omit bot
 
 ## Run and monitor
 
-Open **Nomad**, choose a job and click **Submit**. The evaluation ID confirms acceptance. Placement may still be pending. The dialog refreshes every five seconds and shows the latest 32 allocations, pending reasons and scheduler placement failures. CPU is Nomad's reported percentage and RSS is resident memory in MiB. Missing readings are omitted. Check status before retrying a timed-out request.
+Open **Nomad**, choose a job and click **Submit job**. The evaluation ID confirms acceptance. Placement may still be pending. The dialog refreshes every five seconds and shows the latest 32 allocations, pending reasons and scheduler placement failures. CPU is Nomad's reported percentage and RSS is resident memory in MiB. Missing readings are omitted. Check status before retrying a timed-out request.
 
 A worker can publish the Sortie session ID as Nomad client metadata `sortie_session_id`. The manager matches the allocation's node UUID to that metadata and shows the session only when its ID appears as a Nomad session in `sortie ls`. Tag each client with the session that started it. Untagged and external workers still show their node IDs.
 

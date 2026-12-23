@@ -13,7 +13,7 @@ restored once, treat an instance loss as total loss of the stores below.
 | Store | Path | Written by | Regenerable? |
 | --- | --- | --- | --- |
 | Custom profile scripts | `$SORTIE_MANAGER_PROFILES_DIR` (default `$XDG_CONFIG_HOME/sortie-manager/profiles`), one `<name>.sh` per profile, plus `.trash/` | `src/profiles.ts` (`saveProfile`) | No — operator-authored launch scripts, may embed secrets |
-| Metric history + recorded alerts | `$SORTIE_MANAGER_HISTORY` (opt-in SQLite file, WAL sidecars `-wal`/`-shm` beside it) | `src/history.ts` (`MetricHistory`) | No — samples are 15 s readings with a 7-day retention; no backfill exists |
+| Metric history + recorded alerts | `$SORTIE_MANAGER_HISTORY` (opt-in SQLite file, WAL sidecars `-wal`/`-shm` beside it) | `src/history.ts` (`MetricHistory`) | No — samples are 15 s readings kept at most 7 days; no backfill exists |
 | Nomad job catalog (+ its credential files) | `$SORTIE_MANAGER_NOMAD` (opt-in file), plus the `tlsDir` files it names (`ca.pem`, `cli.pem`/`cli-key.pem`, `server.pem`) and `tokenFile` when set | Operator edits; manager only reads/submits (`src/nomad.ts`) | No — jobs, placement and credentials live only there; a managed catalog restores only with the TLS directory and scoped token beside it (`docs/nomad.md`) |
 | Operator config | Environment / `.env` beside the checkout (`config.example`) | Operator | No — includes `SORTIE_MANAGER_OTLP_TOKEN`; the per-start session token is never stored |
 | Launch presets | Browser `localStorage` (`sortie-manager.presets`, plus the `sortie-manager.presets.trash` soft-delete copy, `web/presets.ts`) | Browser (`web/app.ts`) | No — full launch forms exist only in that browser until exported; export downloads `sortie-manager-presets.json`, import merges it back by name |
@@ -33,12 +33,12 @@ it loses the profiles used to launch new ones and the local history record.
   normal file backup and restore it verbatim. Without an off-host copy,
   RPO is unbounded: a disk loss takes every custom profile with it.
 - **History: RPO = snapshot interval (total loss until the first snapshot),
-  RTO = minutes.** Retention already discards everything older than seven
-  days, so the *floor* bounded by the design is seven days of samples and
-  recorded alerts — the snapshot interval sets the real objective, and
-  with no snapshot a host loss takes the whole retained window, not one
-  interval of it. A snapshot older than the retention window restores to
-  an empty database, not a partial one.
+  RTO = minutes.** Retention discards everything older than seven days,
+  sooner at the 256 MiB limit: 16 watched machines with eight workloads each
+  keep about three days ([metric history](metric-history.md)). The snapshot
+  interval sets the real objective, and with no snapshot a host loss takes
+  the whole retained window, not one interval of it. A snapshot older than the
+  retention window restores to an empty database, not a partial one.
 - **Config/catalog: RPO = last synced copy.** Both are plain files an
   operator already edits; keep them under whatever backs up the checkout and
   the profiles directory.
