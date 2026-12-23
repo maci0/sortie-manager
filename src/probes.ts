@@ -113,7 +113,8 @@ export function probeScript(profile: string, id: string): string | null {
       // sortie ssh already cd's into the gauntlet checkout.
       body = [
         `echo @@commits; git log --oneline -n ${GIT_LOG_LINES} 2>/dev/null;`,
-        `echo @@worktree; git status --short 2>/dev/null | head -n ${GIT_STATUS_LINES};`,
+        // Without optional locks: a plain status takes index.lock, and an agent's commit in that moment fails.
+        `echo @@worktree; GIT_OPTIONAL_LOCKS=0 git status --short 2>/dev/null | head -n ${GIT_STATUS_LINES};`,
         // Match command names. Searching args also matched paths containing "gauntlet".
         // No `ps -C` (procps-only; BSD/BusyBox ps have no -C and would print usage
         // or nothing): list all, keep rows whose command word is exactly the agent.

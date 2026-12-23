@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { componentsScript } from "../src/components.ts";
@@ -717,4 +718,36 @@ test("process panels read BusyBox ps built without -o, whose columns are PID USE
   ].join("\n");
   const rows = cardOf(await runProbe("gauntlet", { bin: { ps } }), "Agents");
   expect(rows?.kind === "lines" ? rows.lines.map((l) => l.replace(/\s+/g, " ")) : null).toEqual(["123 0 /bin/gauntlet -j 6", "124 0 /usr/bin/microagent review", "123456 0 /bin/gauntlet -j 7"]);
+});
+
+/** A checkout with one commit, for the gauntlet probe to run in, and the environment that keeps git off the host's configuration. */
+function checkout(): { dir: string; env: Record<string, string>; git: (...args: string[]) => string } {
+  const dir = join(import.meta.dir, "..", ".scratch", `checkout-${Bun.randomUUIDv7()}`);
+  mkdirSync(dir, { recursive: true });
+  const env = { PATH: process.env.PATH ?? "", HOME: dir, GIT_CEILING_DIRECTORIES: join(dir, ".."), GIT_CONFIG_NOSYSTEM: "1" };
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, env, encoding: "utf8", timeout: 10_000 });
+  git("init", "-q");
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  git("add", "a.txt");
+  git("commit", "-q", "-m", "first");
+  return { dir, env, git };
+}
+const probeIn = (at: { dir: string; env: Record<string, string> }) =>
+  parseProbe("gauntlet", execFileSync("sh", ["-c", defined(probeScript("gauntlet", "20261211-122115"))], { cwd: at.dir, env: at.env, encoding: "utf8", timeout: 10_000 }));
+
+test("the gauntlet probe leaves the checkout's index alone", () => {
+  // A plain `git status` rewrites the index under index.lock when a file's times changed, and an
+  // agent's `git commit` in that moment fails with "Unable to create index.lock: File exists".
+  const repo = checkout();
+  try {
+    const index = join(repo.dir, ".git", "index");
+    utimesSync(join(repo.dir, "a.txt"), 1_700_000_000, 1_700_000_000);
+    const before = readFileSync(index);
+    expect(cardOf(probeIn(repo), "Uncommitted work")).toEqual({ kind: "lines", title: "Uncommitted work", lines: ["clean"] });
+    expect(readFileSync(index).equals(before)).toBe(true);
+    repo.git("status", "--short");
+    expect(readFileSync(index).equals(before), "premise: a plain status rewrites it").toBe(false);
+  } finally {
+    rmSync(repo.dir, { recursive: true });
+  }
 });
