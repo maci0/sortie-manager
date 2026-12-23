@@ -27,7 +27,7 @@
 .dash-row .num.caution { color: var(--amber); }
 .track { flex: 0 0 25%; background: var(--seam); }
 .wall-bar { margin-bottom: 0.5rem; }
-.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: var(--gap); margin-top: 0.5rem; }
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: var(--gap); margin-top: 0.5rem; }
 .wall:empty { display: none; }
 .wall-tile { display: flex; flex-direction: column; gap: 0.25rem; }
 .wall-screen { aspect-ratio: 16 / 10; border: 1px solid var(--seam); border-radius: var(--radius); overflow: hidden; }

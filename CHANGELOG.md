@@ -223,6 +223,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Two comments in `src/redact.ts` give the actual reason for the order of its patterns, and a test holds it.
 - [Fixed] A text that names many machines is at most 6rem high and scrolls, as the line about unreadable session files does. After **Check updates** or **Update** on 41 machines the result took 415 pixels and pushed the machine list off a 1366x768 screen. With 41 machines out of reach, "Could not sample ..." took 565 pixels in **Resources** and 791 in a profile view, above the table. The question before releasing about 50 or more machines opens with its title and the warning about work not pulled in view; it was scrolled to the end of the session list (`web/branches.css`, `web/index.html`).
 - [Fixed] The keyboard focus ring shows in full on a machine's name and buttons, the cards at the edge of its panel, the machine list and its rows, the entries under **Activity**, the tiles of the grouped map and the commits of a machine. The panels they are in scroll and cut off one to three sides (`web/branches.css`).
+- [Fixed] The desktops wall fits a narrow window with large text. With the browser's text at twice its size, a window less than about 550 pixels wide scrolled sideways (`web/insights.css`).
 
 ## [0.15.0] - 2026-12-23
 

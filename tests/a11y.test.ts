@@ -154,6 +154,8 @@ test("desktop tools enable only while connected", () => {
 test("dialogs and card grids reflow at 200% zoom", () => {
   expect(css).toContain("max-height: calc(100dvh - 2rem); overflow: auto;");
   expect(css).toContain("minmax(min(21rem, 100%), 1fr)");
+  // With large text a tile's 15rem were wider than the card, and the desktops wall widened the page.
+  expect(readFileSync("web/insights.css", "utf8")).toMatch(/\n\.wall \{[^}]*minmax\(min\(15rem, 100%\), 1fr\)/);
   expect(css).not.toContain("box-shadow: inset 2px 0 0 Highlight");
 });
 
