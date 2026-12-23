@@ -69,6 +69,17 @@ function allowXtermColors(term: Terminal): void {
   if (rows?._addStyle) Object.getPrototypeOf(rows)._addStyle = (e: HTMLElement, css: string) => { e.style.cssText += `${css};`; };
 }
 
+/** The emoji that programs count as two cells (glibc `wcwidth`). A flag is two of these characters, one cell each. */
+const WIDE_EMOJI = /(?!\p{RI})\p{Emoji_Presentation}/u;
+
+/** xterm's width table is Unicode 6 and gives an emoji one cell, so the rest of its line stood left of where the program had it. */
+function widenEmoji(term: Terminal): void {
+  const table = (term as unknown as { _core?: { unicodeService?: { _activeProvider?: { wcwidth: (c: number) => number } } } })._core?.unicodeService?._activeProvider;
+  if (!table) return;
+  const { wcwidth } = table;
+  table.wcwidth = (c) => c > 0x2300 && WIDE_EMOJI.test(String.fromCodePoint(c)) ? 2 : wcwidth(c);
+}
+
 /** The most output one terminal keeps waiting for xterm, twice: handed over, and still queued. */
 const BACKLOG_BYTES = 8_000_000;
 
@@ -257,6 +268,7 @@ export class Dock {
     const screen = defined(pane.querySelector(".xterm-screen"));
     const dropStyles = adoptXtermStyles(screen);
     allowXtermColors(term);
+    widenEmoji(term);
     // Xterm's off-screen helper textarea is the keyboard/IME stop for the pane;
     // its bare "Terminal input" name does not say which machine it drives, so
     // name it after the tab (WCAG 4.1.2). The pane itself stays the labeled

@@ -219,6 +219,19 @@ test("24-bit colors, which the page's policy blocks as style attributes, apply t
   expect([span.style.cssText, span.getAttribute("style")]).toEqual(["background-color:#faf0c8;color:#ff7800;", null]);
 });
 
+test("an emoji takes the two cells that programs count for it", async () => {
+  const opened = openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  void dock().d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const term = opened.mock.contexts.at(-1) as unknown as Terminal;
+  const cells = async (text: string) => {
+    await new Promise<void>((done) => { term.write(`\r${text}`, done); });
+    return term.buffer.active.cursorX;
+  };
+  // What glibc's `wcwidth` says of each. A flag is two characters of one cell, and a joined emoji the sum of its parts.
+  for (const [text, width] of [["✅", 2], ["🙂🚀", 4], ["日本", 4], ["é→│", 3], ["⚠", 1], ["🇩🇪", 2], ["👩\u200d👧", 4]] as const) expect([text, await cells(text)]).toEqual([text, width]);
+});
+
 test("the shown tab scrolls into a full strip", () => {
   const k = dock();
   const strip = dom.get("tabs");
