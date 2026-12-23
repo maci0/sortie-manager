@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mountNomad } from "../web/nomad.ts";
+import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
+
+// The lazily loaded dialogs run here against their own markup and a held network,
+// so each test orders the responses, poll ticks and key presses it is about.
+
+let dom: ReturnType<typeof installDom>;
+beforeEach(() => { dom = installDom(); });
+afterEach(() => dom.restore());
+
+const errMessage = (e: unknown) => e instanceof Error ? e.message : String(e);
+const text = (id: string) => dom.get(id).textContent;
+const isBad = (id: string) => dom.get(id).classList.contains("bad");
+
+/** `app.ts` `fillSelect` without its language marks. */
+function fillSelect(select: HTMLSelectElement, options: [string, string][], chosen?: string): void {
+  (select as unknown as FakeElement).replaceChildren(...options.map(([value, label]) => {
+    const o = dom.document.createElement("option");
+    o.value = value;
+    o.textContent = label;
+    o.selected = value === chosen;
+    return o;
+  }));
+}
+
+type Call = { path: string; method: string; answer: ReturnType<typeof held<unknown>> };
+
+function nomadDialog() {
+  const calls: Call[] = [];
+  const asked: ReturnType<typeof held<boolean>>[] = [];
+  const timers = fakeTimers();
+  const open = mountNomad(
+    ["web", "batch"],
+    <T>(path: string, init?: RequestInit) => {
+      const answer = held<unknown>();
+      calls.push({ path, method: init?.method ?? "GET", answer });
+      return answer.promise as Promise<T>;
+    },
+    () => { const a = held<boolean>(); asked.push(a); return a.promise; },
+    fillSelect, errMessage, () => "key", () => {}, timers,
+  );
+  const last = () => calls.at(-1) as Call;
+  return {
+    calls, asked, open, last,
+    async tick() { timers.advance(5000); await settle(); },
+    async answer(rows: string, tasks: string[] = [], call = last()) {
+      call.answer.resolve({ total: tasks.length, scheduling: { reason: rows, failures: [] }, allocations: tasks.map((t) => ({ id: `${t}-id`, node: null, session: null, tasks: [t], state: "running", reason: "", cpu: null, rss: null })) });
+      await settle();
+    },
+    async fail(message: string, call = last()) { call.answer.reject(new Error(message)); await settle(); },
+    async confirm(ok: boolean) { asked.at(-1)?.resolve(ok); await settle(); },
+  };
+}
+
+test("a Nomad poll tick during a slow first load leaves that load's outcome on screen", async () => {
+  const n = nomadDialog();
+  n.open();
+  expect(text("nomad-status")).toBe("Reading Nomad jobs…");
+  await n.tick();
+  expect(n.calls).toHaveLength(1);
+  await n.answer("Ready");
+  expect(text("nomad-status")).toBe("");
+  expect(text("nomad-rows")).toContain("Ready");
+});
+
+test("a slow first Nomad load that fails after a poll tick still names its failure", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.tick();
+  await n.fail("HTTP 502");
+  expect(text("nomad-status")).toBe("Could not load Nomad jobs: HTTP 502. Press Refresh to try again.");
+  expect(isBad("nomad-status")).toBe(true);
+});
+
+test("a refused Nomad submit or stop names the action, keeps the list and survives later polls", async () => {
+  for (const [button, failure] of [
+    ["nomad-run", "Could not submit web to Nomad: HTTP 502. Press Submit job to try again."],
+    ["nomad-stop", "Could not stop web in Nomad: HTTP 502. Press Stop job to try again."],
+  ] as const) {
+    dom.restore();
+    dom = installDom();
+    const n = nomadDialog();
+    n.open();
+    await n.answer("Ready");
+    dom.get(button).click();
+    // The confirmation stays open past a poll tick.
+    await n.tick();
+    await n.confirm(true);
+    expect(n.last().method).toBe("POST");
+    await n.fail("HTTP 502");
+    expect(text("nomad-status")).toBe(failure);
+    expect(isBad("nomad-status")).toBe(true);
+    expect(text("nomad-rows")).toContain("Ready");
+    await n.tick();
+    await n.answer("Ready");
+    expect(text("nomad-status")).toBe(failure);
+    expect(isBad("nomad-status")).toBe(true);
+  }
+});
+
+test("a Nomad poll that fails while an outcome is shown says so once, and the next good poll clears it", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready");
+  dom.get("nomad-run").click();
+  await n.confirm(true);
+  n.last().answer.resolve({ evaluation: "e1" });
+  await settle();
+  await n.answer("Placed");
+  const outcome = "Submitted web to Nomad (evaluation e1). Press Refresh to see its allocations.";
+  expect(text("nomad-status")).toBe(outcome);
+  await n.tick();
+  await n.fail("HTTP 502");
+  expect(text("nomad-status")).toBe(`${outcome} The allocation list could not be reloaded: HTTP 502. Press Refresh to try again.`);
+  await n.tick();
+  await n.fail("HTTP 503");
+  expect(text("nomad-status")).toContain("HTTP 502");
+  await n.tick();
+  await n.answer("Placed");
+  expect(text("nomad-status")).toBe(outcome);
+  expect(isBad("nomad-status")).toBe(false);
+});
+
+test("a Nomad poll leaves the controls usable, and a choice made during it wins", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("web is ready");
+  const select = dom.get("nomad-job");
+  select.focus();
+  await n.tick();
+  const poll = n.last();
+  expect(dom.document.activeElement.id).toBe("nomad-job");
+  expect(["nomad-job", "nomad-run", "nomad-stop", "nomad-refresh"].filter((id) => dom.get(id).disabled)).toEqual([]);
+  select.choose("batch");
+  expect(n.last().path).toBe("nomad?job=batch");
+  await n.answer("batch is ready");
+  await n.answer("web is late", [], poll);
+  expect(text("nomad-rows")).toContain("batch is ready");
+  // The load the choice started gives the select its focus back.
+  expect(dom.document.activeElement.id).toBe("nomad-job");
+});
+
+test("a Nomad poll does not re-enable Read log while a read is in flight", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready", ["app"]);
+  dom.get("nomad-read-log").click();
+  const read = n.last();
+  await n.tick();
+  await n.answer("Ready", ["app"]);
+  expect(text("nomad-read-log")).toBe("Reading…");
+  expect(dom.get("nomad-read-log").disabled).toBe(true);
+  read.answer.resolve({ text: "line", truncated: false });
+  await settle();
+  expect(text("nomad-log-text")).toBe("line");
+  expect(dom.get("nomad-read-log").disabled).toBe(false);
+});
+
+test("a Nomad snapshot held back for the task select is dropped once the list fails to load", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("first", ["app"]);
+  dom.get("nomad-task").focus();
+  await n.tick();
+  await n.answer("second", ["app"]);
+  await n.tick();
+  await n.fail("HTTP 502");
+  await n.tick();
+  await n.answer("third", ["app"]);
+  dom.get("nomad-task").focus();
+  dom.get("nomad-stream").focus();
+  expect(text("nomad-rows")).toContain("third");
+});
