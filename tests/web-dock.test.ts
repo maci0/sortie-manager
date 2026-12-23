@@ -216,6 +216,17 @@ test("focus rings inside scrolling panels are drawn inside, and a selected tab i
   expect(forced.slice(0, forced.indexOf("\n}"))).toContain('.tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }');
 });
 
+test("in forced colors the history chart, its color keys and a terminal keep their own palette", () => {
+  // Under a light contrast theme the chart's near-white line vanished and every key had the same color.
+  // A terminal without Full graphics lost its cursor, selection, reverse video and colors.
+  const css = readFileSync("web/panels.css", "utf8");
+  const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
+  const rules = forced.slice(0, forced.indexOf("\n}"));
+  expect(rules).toContain(".history-graph, .history-list > li > span, .pane .xterm { forced-color-adjust: none; background: var(--night); }");
+  // The terminal's own background would cover a ring drawn inside the pane.
+  expect(rules).toContain("\n  .pane:focus-within { outline: 2px solid Highlight; }");
+});
+
 test("selected reverse video stays readable in both renderers", () => {
   const opened = openXterm();
   const webgl = spyOn(WebglAddon.prototype, "activate").mockImplementation(() => {});

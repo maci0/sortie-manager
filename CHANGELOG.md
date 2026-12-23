@@ -196,6 +196,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The fleet summary keeps some height when a terminal is open. In windows of about 673 to 780 pixels high the map took all the room, and the summary showed nothing below its heading.
 - [Fixed] Terminals show 24-bit colors in Plain graphics too, as `btop` and other programs print them. xterm puts them in `style` attributes, which the page's own policy blocks, so such text had the default color and no background.
 - [Fixed] Selected reverse video and black text in a terminal can be read in Plain graphics. The selection kept the dark text on its dark background.
+- [Fixed] The metric history and the terminals can be read in forced colors (contrast themes). The chart keeps its dark background, and each line and its key keep their color: under a light theme one line was white on white, and all keys had one color. A terminal showed no cursor, no selection, no reverse video and no colors.
 
 ## [0.15.0] - 2026-12-23
 
