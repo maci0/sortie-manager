@@ -403,6 +403,27 @@ test("an artifact preview closed mid-read does not leave its busy label on the n
   }
 });
 
+test("artifacts reopened after a listing keep focus in the dialog when the next one is empty or fails", async () => {
+  const g = globalThis as { fetch: unknown };
+  const real = g.fetch;
+  const listing = Response.json({ entries: [{ path: "report.txt", size: 18 }], truncated: false });
+  const empty = Response.json({ entries: [], truncated: false });
+  const refused = Response.json({ error: { message: "ssh refused" } }, { status: 502 });
+  const open = async (r: Response) => { g.fetch = async () => r; openArtifacts("20261211-122115", null, fakeTimers()); const at = dom.document.activeElement.textContent; await new Promise((done) => setTimeout(done)); return at; };
+  try {
+    for (const next of [empty, refused]) {
+      await open(listing.clone());
+      expect(dom.get("artifact-file").disabled).toBe(false);
+      dom.get("artifacts").close();
+      expect(await open(next)).toBe("Close");
+      expect(dom.document.activeElement.textContent).toBe("Close");
+      dom.get("artifacts").close();
+    }
+  } finally {
+    g.fetch = real;
+  }
+});
+
 test("a retried artifact listing keeps keyboard focus in the dialog", async () => {
   const g = globalThis as { fetch: unknown };
   const real = g.fetch;
