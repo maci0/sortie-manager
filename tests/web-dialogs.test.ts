@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { openArtifacts } from "../web/artifacts.ts";
 import { runDoctor } from "../web/doctor.ts";
-import { byId, el } from "../web/dom.ts";
+import { byId, el, keepFocus } from "../web/dom.ts";
 import { mountHistory } from "../web/history.ts";
 import { mountNomad } from "../web/nomad.ts";
+import { mountPaseo } from "../web/paseo.ts";
 import { provisioningPanel } from "../web/provisioning.ts";
 import { hideWall, wallCard } from "../web/wall.ts";
 import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
@@ -479,4 +480,30 @@ test("a failed history load prints one period after the server's message", async
   mountHistory(net.api)();
   await net.fail("History is off.");
   expect((dom.document.querySelector("[role=status]") as FakeElement).textContent).toBe("Could not load history: History is off. Press Refresh to try again.");
+});
+
+test("starting or stopping a Paseo forward moves focus to the button that undoes it", async () => {
+  dom.restore();
+  let observed = (_: { target: FakeElement }[]): void => {};
+  dom = installDom({ MutationObserver: class { constructor(f: typeof observed) { observed = f; } observe() {} } });
+  dom.document.body.insertAdjacentHTML("beforeend", `<div id="paseo-controls"></div>`);
+  const net = heldApi();
+  const item = { id: "20261211-122115", profile: "paseo", machine: "running" };
+  const paseo = mountPaseo(net.api, () => item, () => {}, (id, message) => { dom.get(id).textContent = message; }, errMessage);
+  const [start, stop] = [dom.get("paseo-connect"), dom.get("paseo-disconnect")];
+  Object.assign(dom.get("paseo-port"), { checkValidity: () => true });
+  // The browser drops focus from a disabled button after the observer has run.
+  for (const b of [start, stop]) {
+    let off = b.disabled;
+    Object.defineProperty(b, "disabled", { get: () => off, set(on: boolean) { off = on; observed([{ target: b }]); dom.document.settleFocus(); } });
+  }
+  keepFocus();
+  paseo.connection(null);
+  start.focus();
+  start.click();
+  await net.answer({ localPort: 6767 });
+  expect(dom.document.activeElement.id).toBe(stop.id);
+  stop.click();
+  await net.answer({ localPort: null });
+  expect(dom.document.activeElement.id).toBe(start.id);
 });

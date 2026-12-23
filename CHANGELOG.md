@@ -130,6 +130,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] When the launch form cannot read your custom profiles, it says so and keeps the one you last chose. It showed `gauntlet` without a word, and closing the form stored that as your choice (`web/app.ts`).
 - [Fixed] "Could not read this machine's status" goes away once the page has read the status again after the machine changed state. It stayed beside the run state it called unreadable, until the next pick (`web/app.ts`).
 - [Fixed] In the Nomad dialog, the allocation list comes back after one failed refresh even while the task menu has keyboard focus. It stayed blank with nothing said until you moved away. A failed log read also no longer hides the next failure to refresh the list (`web/nomad.ts`).
+- [Fixed] Starting or stopping a Paseo forward from the keyboard moves focus to the button that undoes it. Focus used to fall back to the page, because the pressed button stays disabled.
 
 ## [0.15.0] - 2026-12-23
 
