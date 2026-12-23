@@ -983,6 +983,10 @@ test("the GPU map presents a rebuild at once and redraws on ticks only while a r
       topo.render(packed("m50"));
       expect(frames).toBe(3);
       expect(ticks()).toBe(5);
+      const before = frames;
+      for (let i = 1; i <= 60; i++) tick(now + Math.round(i * 10_000 / 60) / 10); // a second of a 60 Hz screen, 16.6 or 16.7 ms apart
+      now += 1000;
+      expect(frames - before).toBe(30);
       topo.render(packed("not listed")); // selected, but filtered out of the map
       expect(ticks()).toBe(0);
       expect(lost).toBe(false);

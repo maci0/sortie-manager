@@ -189,6 +189,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine missing from the fleet because `sortie` cannot read its session file is no longer missing without a reason. This happens when a newer `sortie` wrote the file, or when it was cut short. The log names the session and the cause once, and `GET /api/sessions` has them in `warnings` for as long as they hold (`src/sortie.ts`, `src/server.ts`).
 - [Fixed] A queued launch shows what `sortie` warned about, in the provisioning queue and in the log. When GitHub refuses a deploy key, a Grok machine loses its access to the repository an hour after boot, and only a launch in a terminal said so (`src/server.ts`, `src/provisioning.ts`).
 - [Fixed] A page left open in Full graphics no longer grows without end. Every telemetry sample and every redraw of the map kept the drawing data of the one before: about 90 MB an hour with one machine open, and 0.3 MB for each redraw of a 60-machine map.
+- [Fixed] The pulse on the selected route of the Full map moves at 30 frames a second on a 60 Hz screen. It ran at about 22, unevenly.
 
 ## [0.15.0] - 2026-12-23
 

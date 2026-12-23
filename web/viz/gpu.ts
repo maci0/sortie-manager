@@ -49,8 +49,11 @@ const PULSES_PER_LINK = 3;
 /** Selected-route pulse speed baseline and full-traffic span, in link lengths per second. */
 const IDLE_FLOW = 0.12;
 const BUSY_FLOW = 1.2;
-/** The topology animates at this rate: pulses read the same, and the page keeps frames for scrolling. */
-const FRAME_MS = 1000 / 30;
+/**
+ * The topology animates at 30 frames a second: pulses read the same, and the page keeps frames for scrolling.
+ * One millisecond short of that: two frames of a 60 Hz screen are stamped 33.3 ms apart, and a longer wait skips to the third.
+ */
+const FRAME_MS = 1000 / 30 - 1;
 /**
  * Return CSS pixels or null to retain the last picture for zero (@4) or non-finite sizes
  * (@3). Live clientWidth/clientHeight are finite, but guard projected floats before setSize,
