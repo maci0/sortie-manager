@@ -215,6 +215,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The network rate of a machine with containers, bridges or a VPN counts each byte once. A container downloading 20 MB used to show as 40 MB going out, because the bridge and the container's own interface carry the same bytes again. The interface list still shows every interface.
 - [Fixed] The Agents card of a gauntlet session on a shared SSH server no longer lists the agents of another session there. A finished session looked as if it were still working.
 - [Fixed] A script that prints a file of several megabytes on one line, such as a minified JSON document, no longer replaces its whole panel, exit status included, with "the probe printed no complete answer". The run log shows the first 100,000 bytes of such a line, and a result line past 1,000,000 bytes gets no card.
+- [Fixed] The Result card shows an integer past 2^53, such as a time in nanoseconds or a 64-bit seed, with the digits the job printed. `1766543210123456789` was shown as `1766543210123456800`.
 
 ## [0.15.0] - 2026-12-23
 

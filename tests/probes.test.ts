@@ -875,3 +875,14 @@ test.skipIf(process.platform !== "linux")("the agent list leaves out the agents 
     for (const a of agents) a.kill();
   }
 });
+
+test("a result shows a large integer with the digits the job printed", () => {
+  // A time in nanoseconds or a 64-bit seed is past 2^53, where a parsed number loses its last digits.
+  const rows = (line: string) => {
+    const card = cardOf(parseProbe("bench", `@@result\n${line}\n@@end\n`), "Result");
+    return card?.kind === "kv" ? card.rows : null;
+  };
+  expect(rows('{"start_ns": 1766543210123456789, "low": -9223372036854775808, "mb_per_s": 12.5, "n": 3}')).toEqual([["low", "-9223372036854775808"], ["mb_per_s", "12.5"], ["n", "3"], ["start_ns", "1766543210123456789"]]);
+  expect(rows('{"api_token": 1766543210123456789, "tokens": 1766543210123456789}')).toEqual([["api_token", "[redacted]"], ["tokens", "1766543210123456789"]]);
+  expect(rows(`{"n": ${"9".repeat(500_000)}}`)).toEqual([["n", "Infinity"]]); // never converted, which is slow
+});

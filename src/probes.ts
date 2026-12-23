@@ -102,10 +102,6 @@ const TAILSCALE_STATUS = [
   "fi;",
 ].join(" ");
 
-function scriptRunLog(id: string): string {
-  const d = `~/.sortie/${id}`;
-  return [
-    // Without an exit status or tmux session (sortie's `gone`: a reboot, say) nothing runs. Quoted: zsh expands a leading `=`.
 /**
  * Passes on the process rows that are not another session's: several can run gauntlet on one server. run.sh sets
  * MICROAGENT_CONFIG in its session's directory and every agent inherits it. A process without it counts as this session's.
@@ -113,6 +109,10 @@ function scriptRunLog(id: string): string {
 const notOtherSessions = (id: string): string =>
   `while IFS= read -r l; do p=\${l#"\${l%%[0-9]*}"}; case $(tr '\\000' '\\n' 2>/dev/null < /proc/\${p%% *}/environ | grep '^MICROAGENT_CONFIG=') in *"/.sortie/${id}/"*) ;; *"/.sortie/"*) continue;; esac; printf '%s\\n' "$l"; done`;
 
+function scriptRunLog(id: string): string {
+  const d = `~/.sortie/${id}`;
+  return [
+    // Without an exit status or tmux session (sortie's `gone`: a reboot, say) nothing runs. Quoted: zsh expands a leading `=`.
     `echo @@exit; cat ${d}/exit-code 2>/dev/null || ! command -v tmux >/dev/null 2>&1 || tmux has-session -t '=sortie-${id}' 2>/dev/null || echo @@gone;`,
     `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1 | LC_ALL=C cut -c1-${RESULT_LINE_BYTES};`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
@@ -301,14 +301,19 @@ function blenderProgress(processes: string[], log: string[]): Card | null {
   return { kind: "progress", title: "Render", done, total, label: current === null ? "waiting for the first frame" : `frame ${current} of ${first}..${last}` };
 }
 
+/** Keeps an integer past 2^53 (a time in nanoseconds, a 64-bit seed) exact: a number would change its last digits. */
+const exactInteger = (_key: string, v: unknown, { source = "" }: { source?: string }): unknown =>
+  Number.isInteger(v) && !Number.isSafeInteger(v) && /^-?\d+$/.test(source) ? BigInt(source) : v;
+
 /**
  * A result field's displayed value. A field named like a credential hides its string or number, except a
  * number whose name has only a plural (`tokens_per_s`, `keys_checked`), which counts something.
  */
 function resultValue(key: string, v: unknown): string {
   if (v === null) return "n/a";
-  const name = typeof v === "number" ? key.replace(/tokens|keys/gi, "") : key;
-  const hideable = typeof v === "string" || typeof v === "number";
+  const number = typeof v === "number" || typeof v === "bigint";
+  const name = number ? key.replace(/tokens|keys/gi, "") : key;
+  const hideable = typeof v === "string" || number;
   if (hideable && redact(`${name}: x`) !== `${redact(name)}: x`) return "[redacted]";
   return typeof v === "string" ? redact(replaceLoneSurrogates(v)) : String(v);
 }
@@ -317,7 +322,7 @@ function resultValue(key: string, v: unknown): string {
 function resultCard(line: string | undefined): Card | null {
   if (!line) return null;
   try {
-    const parsed: unknown = JSON.parse(line);
+    const parsed: unknown = JSON.parse(line, exactInteger);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
     const r = parsed as Record<string, unknown>;
     // Parsed keys/values can carry a lone surrogate from a "\ud800" escape in the JSON text,
@@ -325,7 +330,7 @@ function resultCard(line: string | undefined): Card | null {
     // Name order, not JSON key order: the same result object spelled in any key
     // order replays byte-for-byte (a replay cannot fix the writer's key order).
     const rows: [string, string][] = Object.entries(r)
-      .filter(([, v]) => v === null || ["string", "number", "boolean"].includes(typeof v))
+      .filter(([, v]) => v === null || ["string", "number", "bigint", "boolean"].includes(typeof v))
       // Keys and values redacted after parse: a JSON `\uXXXX` escape hides the credential
       // shape in the text, and JSON.parse restores it (`token\u003d…`).
       .map(([k, v]) => [redact(replaceLoneSurrogates(k)), resultValue(k, v)] as [string, string])
