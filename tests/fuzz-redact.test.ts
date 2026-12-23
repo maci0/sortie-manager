@@ -311,6 +311,57 @@ test("redact does not take a credential's name inside a map for the value", () =
   }
 });
 
+test("redact hides a quoted value inside a quoted shell word", () => {
+  for (const [text, clean] of [
+    // bash, zsh, git and `${x@Q}`, then busybox sh and Python's `shlex.join`.
+    ["+ sh -c 'TOKEN='\\''hunter2 x'\\'' run'", "+ sh -c 'TOKEN=[redacted] run'"],
+    ["+ sh -c 'run --token '\\''hunter2'\\'''", "+ sh -c 'run --token [redacted]'"],
+    [`+ sh -c 'TOKEN='"'"'hunter2 x'"'"' run'`, "+ sh -c 'TOKEN=[redacted] run'"],
+    [`sh -c 'run --token '"'"'hunter2 x'"'"''`, "sh -c 'run --token [redacted]'"],
+    ["+ ssh h 'echo \"password: '\\''hunter2 x'\\''\" > f.yml'", "+ ssh h 'echo \"password: [redacted]\" > f.yml'"],
+    // A value with a quote in it.
+    ["+ run --secret 'hunter'\\''2 x' -v", "+ run --secret [redacted] -v"],
+    [`+ TOKEN='hunter'"'"'2 x' run`, "+ TOKEN=[redacted] run"],
+    // Cut inside the value.
+    ["+ sh -c 'TOKEN='\\''hunter2 x", "+ sh -c 'TOKEN=[redacted]"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact hides a value assigned to a name in brackets, as programs print it", () => {
+  for (const [text, clean] of [
+    // `bash -x` and `zsh -x`.
+    ["+ cfg[password]=hunter2", "+ cfg[password]=[redacted]"],
+    ["+a.sh:1> cfg[api_key]='hunter2 x' ", "+a.sh:1> cfg[api_key]=[redacted] "],
+    ["+ cfg=([password]=hunter2 [a]=b)", "+ cfg=([password]=[redacted] [a]=b)"],
+    // `nomad job plan`, for a new and for a changed value.
+    ['    + Env[TOKEN]:       "hunter2 x"', "    + Env[TOKEN]:       [redacted]"],
+    ['+/- Meta[api_key]: "hunter2" => "hunter3 x"', "+/- Meta[api_key]: [redacted]"],
+    // Ordinary code, and an index held in a variable.
+    ["d[key] = first", "d[key] = first"],
+    ["seen[$key]=1", "seen[$key]=1"],
+    ["n[e.key]=t", "n[e.key]=t"],
+    ["if [[ $a[key]==x ]]", "if [[ $a[key]==x ]]"],
+    ["type A = { [key: string]: B[key]; c: d[key] }", "type A = { [key: [redacted] B[key]; c: d[key] }"],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
+test("redact hides the registry token npm prints beside its setting", () => {
+  for (const [text, clean] of [
+    ["npm verbose title npm config set //h:9/:_authToken hunter2", "npm verbose title npm config set //h:9/:_authToken [redacted]"],
+    ['npm info config set "//h:9/:_authToken" "hunter2"', 'npm info config set "//h:9/:_authToken" "[redacted]"'],
+    ['npm verbose argv "view" "--//h:9/:_authToken" "hunter2" "-v"', 'npm verbose argv "view" "--//h:9/:_authToken" "[redacted]" "-v"'],
+  ] as const) {
+    expect(redact(text), text).toBe(clean);
+    expect(redact(clean), text).toBe(clean);
+  }
+});
+
 test("redact hides a value on the line after its name", () => {
   for (const [text, clean] of [
     // `Bearer` or the `\` of a wrapped command was taken as the value, and the value after it stayed.
