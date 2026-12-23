@@ -92,11 +92,13 @@ const serverClock = new ServerClock();
 /** The one browser timer queue: production real timers; a seeded harness substitutes its simulated queue so polls, the api() timeout and revoke timers replay from one seed (`web/timers.ts`). */
 const browserTimers: BrowserTimers = REAL_BROWSER_TIMERS;
 
-/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. Two server probe bounds (SSH_PROBE_TIMEOUT_MS 60 s each): an api() call never legitimately outlives two probes. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
+/** A stalled /api reply (server wedged mid-probe) must fail as "network", not hang the poll forever: the caller sets status/toast text. A read gets two server probe bounds (SSH_PROBE_TIMEOUT_MS 60 s each). An action (any call naming a method) gets the server's longest bound, a 20 min pull (PULL_TIMEOUT_MS), plus a minute: giving up sooner called a running pull failed and unlocked Release over it. A caller passing its own signal keeps it too: joined through `AbortSignal.any`, never replaced, so the call still times out and still cancels with the caller. */
 const API_TIMEOUT_MS = 120_000;
+const ACTION_TIMEOUT_MS = 21 * 60_000;
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const timeout = new AbortController();
-  const timer = browserTimers.setTimeout(() => timeout.abort(), API_TIMEOUT_MS);
+  const timeoutMs = init?.method ? ACTION_TIMEOUT_MS : API_TIMEOUT_MS;
+  const timer = browserTimers.setTimeout(() => timeout.abort(), timeoutMs);
   // Join caller and timeout signals: spreading `init` after an own `signal`
   // key would silently drop the timeout for any caller passing a signal,
   // letting that call hang forever.
@@ -122,7 +124,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
     // Name a timeout distinctly: an aborted fetch otherwise reads as a
     // generic network failure, indistinguishable from a dead server.
     const timedOut = timeout.signal.aborted && init?.signal?.aborted !== true;
-    throw new ApiError(timedOut ? `${path}: timed out after ${API_TIMEOUT_MS / 1000}s` : `${path}: ${errMessage(e)}`, "network");
+    throw new ApiError(timedOut ? `${path}: timed out after ${timeoutMs / 1000}s` : `${path}: ${errMessage(e)}`, "network");
   }
   let body: T & { error?: { kind: string; message: string } };
   try {

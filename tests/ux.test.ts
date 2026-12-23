@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { defined } from "../defined.ts";
 import { dd, dropPeriod, fillRows, isProcessList, num } from "../web/dom.ts";
 
 // Goal: pin the friction fixes from the UX pass so a rebuild cannot silently
@@ -187,7 +188,8 @@ test("api() timeout covers the body read, not only the headers", () => {
   // Ordering alone passed with the arm dead (a setTimeout whose callback was
   // emptied) or with the success-path clear deleted (only the error-path clears
   // remained, after the read): pin the live arm and exactly one clear per exit.
-  expect(fn).toContain("const timer = browserTimers.setTimeout(() => timeout.abort(), API_TIMEOUT_MS);");
+  expect(fn).toContain("const timer = browserTimers.setTimeout(() => timeout.abort(), timeoutMs);");
+  expect(fn).toContain("const timeoutMs = init?.method ? ACTION_TIMEOUT_MS : API_TIMEOUT_MS;");
   expect(fn.indexOf("await res.json()")).toBeGreaterThan(fn.indexOf("await fetch"));
   expect(fn.lastIndexOf("browserTimers.clearTimeout(timer)")).toBeGreaterThan(fn.indexOf("await res.json()"));
   expect(fn.split("browserTimers.clearTimeout(timer)").length - 1).toBe(3);
@@ -878,6 +880,19 @@ const fnBody = (head: string): string => {
   expect(from, head).toBeGreaterThan(-1);
   return app.slice(from, app.indexOf("\n}\n", from));
 };
+
+test("an action outlives the server's longest bound before the page calls it failed", () => {
+  // At 120 s the page reported a running 20 min pull as failed and unlocked Release over it.
+  const ms = (src: string, name: string): number => {
+    const m = src.match(new RegExp(`const ${name} = (\\d+) \\* 60_000`));
+    expect(m, name).not.toBeNull();
+    return Number(defined(m)[1]) * 60_000;
+  };
+  const server = readFileSync("src/server.ts", "utf8");
+  const action = ms(app, "ACTION_TIMEOUT_MS");
+  expect(action).toBeGreaterThan(ms(server, "PULL_TIMEOUT_MS"));
+  expect(action).toBeGreaterThan(ms(server, "COMPONENTS_TIMEOUT_MS"));
+});
 
 test("an action that ends after the pick moved names its machine and leaves the new pick alone", () => {
   const act = fnBody("async function act(");

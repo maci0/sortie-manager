@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Fixed] A release, pull or **End process** that finishes after you picked another machine names the machine it ran on. A finished release closed whichever machine was open, and a pull that failed said nothing, so a release could follow and lose its work. The toast for a machine that left the fleet names the right one too (`web/app.ts`).
+- [Fixed] A pull, release or component update that takes longer than two minutes is no longer reported as failed while it still runs. The page gave up at 120 s and unlocked **Release** over a running pull; actions now wait past the server's own 20 minute limit (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 
