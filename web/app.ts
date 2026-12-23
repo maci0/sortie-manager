@@ -2331,7 +2331,7 @@ const pullSubmits = new Map<string, { key: string; payload: string }>();
 const pruneSubmits = new Map<string, { key: string; payload: string }>();
 // Nomad scopes are `nomad:<job>:<action>`: no session id, so never in a map a fleet poll prunes.
 const nomadSubmits = new Map<string, { key: string; payload: string }>();
-// Profile scopes are `profile-put:<name>` / `profile-delete:<name>`.
+// Profile scopes are names. A save and a delete share one, so either drops a lost answer's key of the other: the server would replay it.
 const profileSubmits = new Map<string, { key: string; payload: string }>();
 
 /** Production submit-key mint (see `submitKey`). */
@@ -2792,14 +2792,14 @@ async function saveProfile(remove: boolean) {
       }
       if (!(await ask(`Delete the profile ${name}?`, "The script file is removed from your profiles directory.", "Delete", true))) { unbusy(); setStatus("profile-status", `Delete cancelled. The profile ${name} is kept. Press Delete profile to delete it.`); return; }
       const delPayload = "{}";
-      await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, `profile-delete:${name}`, delPayload) }, body: delPayload });
-      clearSubmitKey(profileSubmits, `profile-delete:${name}`);
+      await api(`profiles/${encodeURIComponent(name)}`, { method: "DELETE", headers: { "idempotency-key": submitKey(profileSubmits, name, delPayload) }, body: delPayload });
+      clearSubmitKey(profileSubmits, name);
       setStatus("profile-status", `Deleted ${name}`, "good");
       profileLoaded = null;
     } else {
       const putPayload = JSON.stringify({ script });
-      const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", headers: { "idempotency-key": submitKey(profileSubmits, `profile-put:${name}`, putPayload) }, body: putPayload });
-      clearSubmitKey(profileSubmits, `profile-put:${name}`);
+      const p = await api<Custom>(`profiles/${encodeURIComponent(name)}`, { method: "PUT", headers: { "idempotency-key": submitKey(profileSubmits, name, putPayload) }, body: putPayload });
+      clearSubmitKey(profileSubmits, name);
       setStatus("profile-status", `Saved ${p.path}`, "good");
       profileLoaded = { name: p.name, script: p.script };
       nameEl.removeAttribute("aria-invalid");
@@ -2808,7 +2808,7 @@ async function saveProfile(remove: boolean) {
   } catch (e) {
     // A lost response keeps its key, so the retry replays instead of re-trashing
     // (save) or re-deleting (delete) past the restore point.
-    releaseSubmitKey(profileSubmits, remove ? `profile-delete:${name}` : `profile-put:${name}`, e);
+    releaseSubmitKey(profileSubmits, name, e);
     setStatus("profile-status", `Could not ${remove ? "delete" : "save"} the profile: ${errMessage(e)}. Press ${remove ? "Delete profile" : "Save profile"} to try again.`, "bad");
     // Validation-style failures name the field: mark it invalid and move focus there (WCAG 3.3.1, 3.3.3).
     // Delete: focus was on the clicked Delete button, which the catch re-enables
