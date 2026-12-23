@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { addPage, addReading, counterSum, ratePerS, render, scrapeScript, type Page } from "../src/metrics.ts";
 import { escLabel } from "../src/promlabel.ts";
 
-test("escLabel escapes backslash, quote, LF and CR in that order; everything else passes through", () => {
+test("escLabel escapes backslash, quote and LF, spells CR out, and passes everything else through", () => {
   // Shared by the fleet page merge and this process's registry: an order regression
   // (escaping backslash after quote/newline) double-escapes the inserted escapes, and
   // a missing CR/LF escape breaks the exposition line itself. Pin exact output.
@@ -14,11 +14,12 @@ test("escLabel escapes backslash, quote, LF and CR in that order; everything els
   expect(escLabel("a\\b")).toBe("a\\\\b");
   expect(escLabel('say "hi"')).toBe('say \\"hi\\"');
   expect(escLabel("a\nb")).toBe("a\\nb");
-  expect(escLabel("a\rb")).toBe("a\\rb");
-  expect(escLabel("a\r\nb")).toBe("a\\r\\nb");
+  // The format has no `\r` escape and strict parsers refuse the page over one, so CR becomes the text `\r`.
+  expect(escLabel("a\rb")).toBe("a\\\\rb");
+  expect(escLabel("a\r\nb")).toBe("a\\\\r\\nb");
   // All four at once, backslash-adjacent: proves backslash-first ordering (a later
   // backslash pass would re-escape the \", \n, \r just inserted).
-  expect(escLabel("\\\"\n\r")).toBe('\\\\\\"\\n\\r');
+  expect(escLabel("\\\"\n\r")).toBe('\\\\\\"\\n\\\\r');
   // A literal backslash-n in the value stays a two-char sequence escaped once, distinct
   // from a real newline's \n: "\n" (backslash+n) -> "\\n", LF -> "\n".
   expect(escLabel("\\n")).toBe("\\\\n");
@@ -35,7 +36,7 @@ test("the in-place sample scan decides exactly what the full parse decides", () 
     return render(page);
   };
   expect(render1('x{a="1"}5\n', { machine: "m" })).toBe("");
-  expect(render1('x{a="a\rb"} 5\n', { machine: "m" })).toBe('# TYPE x untyped\nx{machine="m",a="a\\rb"} 5\n');
+  expect(render1('x{a="a\rb"} 5\n', { machine: "m" })).toBe('# TYPE x untyped\nx{machine="m",a="a\\\\rb"} 5\n');
   expect(render1('x{a="a\x00b"} 5\n', { machine: "m" })).toBe('# TYPE x untyped\nx{machine="m",a="a\\\\b"} 5\n');
   expect(render1("x 5\n")).toBe("# TYPE x untyped\nx{} 5\n");
   expect(render1('x{a="-uuser:hunter2"} 5\n')).not.toContain("hunter2");
@@ -218,7 +219,7 @@ test("label values escape CR, fold to NFC, and replace lone surrogates: one spel
   expect(render(page)).toBe("# TYPE m gauge\nm{machine=\"20261211-122115\",repo=\"caf\u00e9\"} 1\n");
   const page2: Page = new Map();
   addPage(page2, "# TYPE m gauge\nm 1\n", { machine: "x", repo: "a\rb\ud800c" });
-  expect(render(page2)).toContain('repo="a\\rb\uFFFDc"');
+  expect(render(page2)).toContain('repo="a\\\\rb\uFFFDc"');
 });
 
 test("token readings: a failed scrape forgets them, a scrape that finished late is dropped", () => {
@@ -519,4 +520,153 @@ test("fast-path label scan redacts bare provider tokens and addPage skipPrefix d
   const kindAt = lines.indexOf('sortie_manager_ssh_probes_waiting{kind="journal"} 1');
   expect(typeAt).toBeGreaterThan(-1);
   expect(kindAt).toBe(typeAt + 2);
+});
+
+test("a sample carrying an exemplar keeps its value and loses the exemplar, on both merge paths and in the token sum", () => {
+  // gauntlet 1.66.0+ appends one to its counters and `+Inf` buckets when it also exports spans.
+  const ex = ' # {trace_id="4bf92f3577b34da6a3ce929d0e0e4736",span_id="00f067aa0ba902b7"} 1200';
+  const text = `# TYPE gauntlet_tokens_total counter
+gauntlet_tokens_total{gen_ai_agent_name="microagent",gauntlet_token_type="output"} 1200${ex}
+gauntlet_tokens_total{gen_ai_agent_name="micro\\\\agent",gauntlet_token_type="output"} 30 1796996340000${ex}
+bare 7${ex}
+quoted{a="b # {c",d="e"} 8
+junk 9 # not an exemplar
+`;
+  const page: Page = new Map();
+  addPage(page, text, { machine: "m" });
+  expect(render(page)).toBe(`# TYPE bare untyped
+bare{machine="m"} 7
+# TYPE gauntlet_tokens_total counter
+gauntlet_tokens_total{machine="m",gen_ai_agent_name="micro\\\\agent",gauntlet_token_type="output"} 30 1796996340000
+gauntlet_tokens_total{machine="m",gen_ai_agent_name="microagent",gauntlet_token_type="output"} 1200
+# TYPE quoted untyped
+quoted{machine="m",a="b # {c",d="e"} 8
+`);
+  expect(counterSum(text, "gauntlet_tokens_total", { gauntlet_token_type: "output" })).toBe(1230);
+});
+
+test("a long digit run or a padded label list costs linear time: one machine's page cannot block the server", () => {
+  const labels = Array.from({ length: 12_000 }, (_, i) => `a${i}=""`).join(",");
+  const hostile = [
+    `x ${"1".repeat(32_000)}z`, // fast scan
+    `x{a="\\\\"} ${"1".repeat(32_000)}z`, // full parse
+    `x{b="\\\\",${labels}${" ".repeat(130_000)}} 1`, // full parse, valid labels then padding
+  ];
+  for (const line of hostile) {
+    const start = Date.now();
+    addPage(new Map(), `${line}\n`, { machine: "m" });
+    counterSum(`${line}\n`, "x", {});
+    expect(Date.now() - start, line.slice(0, 20)).toBeLessThan(1000);
+  }
+  // The padded labels still parse.
+  expect(counterSum('x{a="1", b="2" ,  } 3\n', "x", { a: "1", b: "2" })).toBe(3);
+});
+
+test("a sample Prometheus would refuse is dropped, on both merge paths, instead of voiding the fleet page", () => {
+  const page: Page = new Map();
+  addPage(page, `good 1
+over 1e999
+over{a="b\\\\c"} -1e999
+over ${"9".repeat(400)}
+name{__name__="y"} 1
+name{a="b\\\\c",__name__="y"} 1
+edge{a="1"} 1.7976931348623157e308
+edge{a="2"} +Inf
+edge{a="3"} -Inf
+edge{a="4"} NaN
+edge{a="5"} 1e-999
+`, { machine: "m" });
+  expect(render(page)).toBe(`# TYPE edge untyped
+edge{machine="m",a="1"} 1.7976931348623157e308
+edge{machine="m",a="2"} +Inf
+edge{machine="m",a="3"} -Inf
+edge{machine="m",a="4"} NaN
+edge{machine="m",a="5"} 1e-999
+# TYPE good untyped
+good{machine="m"} 1
+`);
+  // An unusable token total stays unusable: skipping the line would report a partial sum.
+  expect(counterSum('t{a="1"} 5\nt{a="2"} 1e999\n', "t", {})).toBeNull();
+});
+
+test("a merged page holds only escapes the format defines, so strict parsers accept it", () => {
+  // Labels: `\\`, `\"`, `\n`. HELP: `\\`, `\n`. Merging the output again changes nothing.
+  const page: Page = new Map();
+  addPage(page, `# HELP x C:\\path\\new one\\\\two \\"q\\" tail\\
+# TYPE x gauge
+x{a="cr\\rlf\\nend"} 1
+`, { machine: "m" });
+  const out = render(page);
+  expect(out).toBe(`# HELP x C:\\\\path\\new one\\\\two \\\\"q\\\\" tail\\\\
+# TYPE x gauge
+x{machine="m",a="cr\\\\rlf\\nend"} 1
+`);
+  const again: Page = new Map();
+  addPage(again, out, {});
+  expect(render(again)).toBe(out);
+});
+
+test("each metric name renders in one family with one TYPE, whatever the pages disagree on", () => {
+  const hist = '# TYPE h histogram\nh_bucket{le="+Inf"} 2\nh_sum 3\nh_count 2\n';
+  const build = (pages: string[]) => {
+    const page: Page = new Map();
+    for (const p of pages) addPage(page, p, { machine: `m${p.length}` });
+    return render(page);
+  };
+  for (const pages of [
+    [hist, "# TYPE h_count gauge\nh_count 9\n"], // another machine types the suffixed name
+    [hist, "h_count 9\n"], // or leaves it untyped
+    [`${hist}# TYPE h_count gauge\nh_count 9\n`], // one page does both, repeating the series
+    [`h_count 9\n${hist}`], // or writes a sample before its TYPE
+    ["# TYPE c counter\nc_total 1\n", "# TYPE c_total counter\nc_total 22\n"],
+  ]) {
+    const out = build(pages);
+    expect(out.match(/^# TYPE /gm), out).toHaveLength(1);
+    const series = out.split("\n").filter((l) => l && !l.startsWith("#")).map((l) => l.slice(0, l.indexOf("}")));
+    expect(new Set(series).size, out).toBe(series.length);
+    expect(build([...pages].reverse()), "order independent").toBe(out);
+  }
+  // A counter beside a histogram of the same stem is its own family and keeps its type.
+  expect(build([`${hist}# TYPE h_total counter\nh_total 1\n`])).toContain("# TYPE h_total counter\nh_total{");
+});
+
+test("histogram buckets and summary quantiles render in increasing numeric order; an unreadable bound is dropped", () => {
+  const page: Page = new Map();
+  const bounds = ["+Inf", "10", "0.5", "5"];
+  addPage(page, `# TYPE h histogram
+${["b", "a"].flatMap((v) => bounds.map((le) => `h_bucket{v="${v}",le="${le}",z="1"} 1`)).join("\n")}
+h_bucket{le="abc"} 1
+h_bucket{le="x\\\\y"} 1
+h_sum 3
+h_count 2
+# TYPE s summary
+s{quantile="0.99"} 1
+s{quantile="0.5"} 100
+s{quantile="NaN"} 1
+s{quantile=""} 1
+s_sum 3
+# HELP all A family left with no sample is omitted whole.
+# TYPE all histogram
+all_bucket{le="abc"} 1
+# TYPE g gauge
+g{le="abc"} 1
+`, {});
+  expect(render(page)).toBe(`# TYPE g gauge
+g{le="abc"} 1
+# TYPE h histogram
+${["a", "b"].flatMap((v) => ["0.5", "5", "10", "+Inf"].map((le) => `h_bucket{v="${v}",le="${le}",z="1"} 1`)).join("\n")}
+h_count{} 2
+h_sum{} 3
+# TYPE s summary
+s_sum{} 3
+s{quantile="0.5"} 100
+s{quantile="0.99"} 1
+s{quantile="NaN"} 1
+`);
+});
+
+test("a family of a million samples renders", () => {
+  // Machines times lines can pass the engine's argument limit, so samples are never spread into one call.
+  const samples = Array.from({ length: 1_000_000 }, () => "x{} 1");
+  expect(render(new Map([["x", { samples }]])).length).toBe("# TYPE x untyped\n".length + samples.length * 6);
 });

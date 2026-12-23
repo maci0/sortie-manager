@@ -1,8 +1,9 @@
 import { defined } from "../defined.ts";
 import { ageOf } from "./clock.ts";
-import { Database, type Statement } from "bun:sqlite";
-import { constants, closeSync, fsyncSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { Database, constants as sqlite, type Statement } from "bun:sqlite";
+import { constants, closeSync, existsSync, fsyncSync, fstatSync, lstatSync, openSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
+import { pathToFileURL } from "node:url";
 import { errnoCode } from "./errno.ts";
 import { errFields, logLine } from "./log.ts";
 import { SESSION_ID } from "./session.ts";
@@ -72,8 +73,8 @@ export function historyConfig(file: string | undefined, watch: string | undefine
   // with `O_NOFOLLOW` and refuses it ELOOP only after `Bun.serve` has bound:
   // refuse it here, at loadConfig naming the variable, like the directory
   // case below — `lstatSync` never follows, so the link itself is refused
-  // even when its target is a private regular file.
-  if (st !== undefined && lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a symlink");
+  // even when its target is a private regular file or does not exist.
+  if (lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a symlink");
   if (st !== undefined && !st.isFile()) {
     throw new Error("SORTIE_MANAGER_HISTORY must name a regular file, not a directory");
   }
@@ -107,9 +108,9 @@ export function historyConfig(file: string | undefined, watch: string | undefine
  * it) must all pass. The file must also pass the privacy gate (regular,
  * single-link, user-owned, 0600-masked), so a snapshot copied loose-mode,
  * hardlinked, or elsewhere-owned fails here, at verify time, instead of
- * at restore. The readonly SQLite open creates nothing (no WAL sidecars,
- * no tables laid down), so a live file verified while the manager runs
- * is never restamped or checkpointed under it. Throws naming the first
+ * at restore. The open is readonly, so a live file verified while the
+ * manager runs is never restamped or checkpointed under it, and nothing is
+ * created beside a file that has no `-wal`. Throws naming the first
  * failure; returns void. This is the recurring restore-proof primitive
  * behind `--verify-history` (`docs/recovery.md`): the scheduled job
  * checks exactly what the restore open (`privateDatabase`) checks,
@@ -125,7 +126,11 @@ export function verifyHistoryFile(path: string): void {
     }
     if (stat.size === 0) throw new Error("history verify source is empty");
   } finally { closeSync(fd); }
-  const db = new Database(path, { readonly: true });
+  // A stopped database keeps its WAL header, and a plain readonly open of one creates `-wal` and `-shm`
+  // beside it, or fails where it cannot (macOS, see `backup`). With no `-wal` there is no log to read
+  // and `immutable` skips both; a live file has one and opens normally.
+  const db = existsSync(`${path}-wal`) ? new Database(path, { readonly: true })
+    : new Database(`${pathToFileURL(path).href}?immutable=1`, sqlite.SQLITE_OPEN_READONLY | sqlite.SQLITE_OPEN_URI);
   try {
     const bad = db.query<(string | number), []>("PRAGMA quick_check").all()
       .map((r) => Object.values(r)[0])
@@ -338,11 +343,13 @@ export class MetricHistory {
     // newest-per-detail rows, so iteration order must be alert order — an
     // unordered scan seeds whichever count the scan reaches last, and a
     // replayed frame at the true latest count re-alerts after restart.
+    // A stored reading newer than the disconnect proves that outage ended, so the next one must alert.
+    const recovered = this.db.query<unknown, [string, number]>("SELECT 1 FROM history_host WHERE session = ? AND at > ? LIMIT 1");
     for (const row of this.db.query<{ session: string; kind: AlertKind; detail: string; at: number }, []>(
       "SELECT session, kind, detail, at FROM history_alert WHERE seq IN (SELECT MAX(seq) FROM history_alert GROUP BY session, kind, detail) ORDER BY seq",
     ).all()) {
       const state = this.incident(row.session, row.at);
-      if (row.kind === "disconnect") state.down = true;
+      if (row.kind === "disconnect") state.down = recovered.get(row.session, row.at) === null;
       else if (row.kind === "memory-pressure") state.active.add("memory");
       // The detail is `${mount} is ${pct}% full`: take the mount at the LAST " is " (the
       // separator before the digits), not the first: a mount path containing " is "
@@ -451,6 +458,7 @@ export class MetricHistory {
   disconnect(session: string, now: number): void {
     const state = this.incident(session, now);
     if (state.down) return;
+    this.prune(now);
     // Ledger first, notification second: the history row is the dedup proof a
     // restart seeds `down` from, so the log emit runs only once that row is
     // durable. Emitting first (the old order) notified, then failed the insert,
@@ -460,11 +468,12 @@ export class MetricHistory {
     if (this.routes.has("history")) this.insertAlert.run(now, session, "disconnect", "Telemetry disconnected");
     state.down = true;
     if (this.routes.has("log")) this.emit(session, "disconnect", "Telemetry disconnected");
-    this.prune(now);
   }
 
   sample(session: string, now: number, m: Metrics): void {
     const state = this.incident(session, now);
+    // Before the write: a database at its page cap fails every insert, so a cleanup that waits for one never runs.
+    this.prune(now);
     // Snapshot the dedup guard before this sample mutates it: alerts are queued
     // below and emitted only after the transaction commits (ledger-first, like
     // `disconnect`), so a failed write must restore the guard — otherwise the
@@ -563,7 +572,6 @@ export class MetricHistory {
       throw e;
     }
     if (this.routes.has("log")) for (const p of pending) this.emit(session, p.kind, p.detail);
-    this.prune(now);
   }
 
   private prune(now: number): void {

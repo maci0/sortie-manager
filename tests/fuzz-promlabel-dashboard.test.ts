@@ -43,13 +43,13 @@ function expectedEsc(v: string): string {
     if (c === "\\") out += "\\\\";
     else if (c === '"') out += '\\"';
     else if (c === "\n") out += "\\n";
-    else if (c === "\r") out += "\\r";
+    else if (c === "\r") out += "\\\\r"; // no CR escape exists: the text `\r`
     else out += c;
   }
   return out;
 }
 
-/** Prometheus label-value unescape: `\\`, `\"`, `\n`, `\r`; any other escape keeps its char dropped of the backslash check below. */
+/** Prometheus label-value unescape: `\\`, `\"`, `\n`; any other escape throws, as strict parsers refuse it. */
 function unescLabel(v: string): string {
   let out = "";
   for (let i = 0; i < v.length; i++) {
@@ -60,7 +60,6 @@ function unescLabel(v: string): string {
     }
     const n = v[i + 1];
     if (n === "n") out += "\n";
-    else if (n === "r") out += "\r";
     else if (n === "\\" || n === '"') out += n;
     else throw new Error(`invalid escape at ${i}`);
     i++;
@@ -68,19 +67,19 @@ function unescLabel(v: string): string {
   return out;
 }
 
-test("fuzz: escLabel escapes exactly backslash/quote/LF/CR and round-trips", () => {
+test("fuzz: escLabel escapes exactly backslash/quote/LF, spells CR out, and round-trips", () => {
   const rand = rng(SEED);
   for (let i = 0; i < ITERS; i++) {
     const where = `iter ${i} seed ${SEED}`;
     const v = fuzzText(rand);
     const got = escLabel(v);
     expect(got, `${where} byte-exact escape`).toBe(expectedEsc(v));
-    // Round-trip through an independent Prometheus unescaper recovers the input.
-    expect(unescLabel(got), `${where} round-trip`).toBe(v);
+    // Round-trip through an independent Prometheus unescaper recovers the input, CR as the text `\r`.
+    expect(unescLabel(got), `${where} round-trip`).toBe(v.replaceAll("\r", "\\r"));
     // No escapable survives unescaped: stripping every escape sequence
-    // (`\\`, `\"`, `\\n`, `\\r`) leaves no quote/LF/CR behind (a raw one
+    // (`\\`, `\"`, `\\n`) leaves no quote/LF/CR behind (a raw one
     // would terminate or split the label value on the wire).
-    const stripped = got.replace(/\\[\\"nr]/g, "");
+    const stripped = got.replace(/\\[\\"n]/g, "");
     for (const raw of ['"', "\n", "\r"] as const) {
       expect(stripped.includes(raw), `${where} no unescaped ${JSON.stringify(raw)}`).toBe(false);
     }

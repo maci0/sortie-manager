@@ -54,10 +54,15 @@ const FAMILY_SUFFIXES = ["_bucket", "_sum", "_count", "_total", "_created"];
  * page: one `m{ a="x" a="x" …` line hung the event loop). Same accepted language.
  */
 const SAMPLE_LABEL = `[ \\t]*[a-zA-Z_][a-zA-Z0-9_]*[ \\t]*=[ \\t]*"(?:[^"\\\\\\n]|\\\\.)*"[ \\t]*`;
-const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)([ \\t]+-?\\d+)?$`);
+/** An OpenMetrics exemplar after the value (`x 5 # {trace_id="…"} 5`): gauntlet writes them on its 0.0.4 page, where
+ * Prometheus rejects them, so both grammars match and drop it. It follows the value, so a `#` in a label is never one. */
+const EXEMPLAR = "(?:[ \\t]+#[ \\t]*\\{.*)?";
+const SAMPLE = new RegExp(`^([a-zA-Z_:][a-zA-Z0-9_:]*)(\\{(${SAMPLE_LABEL}(?:,${SAMPLE_LABEL})*,?)?[ \\t]*\\})?[ \\t]+(\\S+)([ \\t]+-?\\d+)?${EXEMPLAR}$`);
 const LABEL = /\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"((?:[^"\\\n]|\\.)*)"\s*(?:,|$)/y;
-/** Prometheus sample value (float, ±Inf or NaN). */
-const VALUE = /^(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
+/** Prometheus sample value (float, ±Inf or NaN). The second `\d*` needs its dot: `\d+\.?\d*` splits a digit run every way (REDoS). */
+const VALUE = /^(?:[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)$/;
+/** False for a number past float64 range (`1e999`): VALUE matches it, but Prometheus refuses the whole page over it. */
+const inRange = (value: string): boolean => Number.isFinite(Number(value)) || value.endsWith("Inf") || value === "NaN";
 const META_LINE = /^#\s+(HELP|TYPE)\s+([a-zA-Z_:][a-zA-Z0-9_:]*)\s*(.*)$/;
 /** A NAME starting at `pos` when the line opens with one; see fastSeries. Same language as SAMPLE's name (`[a-zA-Z_:][a-zA-Z0-9_:]*`: a colon is valid inside a name). */
 const NAME_AT = /[a-zA-Z_:][a-zA-Z0-9_:]*/y;
@@ -66,14 +71,14 @@ const LABEL_NAME_AT = /[a-zA-Z_][a-zA-Z0-9_]*/y;
 /**
  * Label values needing the full parseSample path (unescape+escapeLabel), not the verbatim scan.
  * A credential-shaped value (`--api-key=x`) also needs it: verbatim would leak past redact.
- * `\r` and NUL need it too: escapeLabel renders CR as `\r` and folds a literal NUL to `\`
+ * `\r` and NUL need it too: escapeLabel renders CR as the text `\r` and folds a literal NUL to `\`
  * (the unescape placeholder), so copying them verbatim would emit raw control bytes the
  * slow path never emits. The `-u` hint subsumes the attached `-uuser:pass` spelling.
  */
 // eslint-disable-next-line no-control-regex -- match control bytes explicitly at the input boundary
 const NEEDS_REESCAPE = /\\|\r|\x00|\p{M}|[^\x00-\x7f]|token|secret|password|passwd|key|credential|authoriz|bearer|:\/\/|--user|(?<!\S)-u|gh[opusr]_|github_pat|sk-|xox[bpras]-|AKIA|ASIA/iu;
 /** Numeric sample value plus optional integer timestamp, at `pos`; see fastSeries. */
-const VALUE_AT = /(?:[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?Inf|NaN)(?:[ \t]+-?\d+)?$/y;
+const VALUE_AT = new RegExp(`([+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][+-]?\\d+)?|[+-]?Inf|NaN)([ \\t]+-?\\d+)?${EXEMPLAR}$`, "y");
 /** Prometheus sample timestamps are epoch milliseconds. A modern seconds-range
  * value (2001-09-09 to 2100 in seconds) would read as 1970 and be dropped as
  * ancient; a negative or far-future stamp is a skewed remote clock that must
@@ -140,7 +145,7 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
       const valEnd = line.indexOf('"', valStart);
       if (valEnd < 0) return null;
       const val = line.slice(valStart, valEnd);
-      if (seen.has(key) || NEEDS_REESCAPE.test(val) || isCredentialLabel(key)) return null;
+      if (seen.has(key) || key === "__name__" || NEEDS_REESCAPE.test(val) || isCredentialLabel(key)) return null;
       seen.add(key);
       // A page carrying both `machine` and its rename target `exported_machine` would render
       // the label twice, which Prometheus rejects (voiding the scrape): fall back so the slow
@@ -170,15 +175,12 @@ function fastSeries(line: string, extraPrefix: string, conflict: ReadonlySet<str
   skipSep();
   if (pos === sepStart) return null;
   VALUE_AT.lastIndex = pos;
-  const vt = VALUE_AT.exec(line)?.[0];
-  if (!vt || VALUE_AT.lastIndex !== line.length) return null;
-  const cut = Math.max(vt.lastIndexOf(" "), vt.lastIndexOf("\t"));
-  const value = cut >= 0 ? vt.slice(0, cut) : vt;
-  const ts = cut >= 0 ? promTs(vt.slice(cut)) : "";
+  const [, value, ts = ""] = VALUE_AT.exec(line) ?? [];
+  if (value === undefined || !inRange(value)) return null;
   // The slow path always renders braces (`x{...}`), even with no labels at all.
   // The prefix carries its own trailing comma, so it joins only when own labels follow.
   const series = `${name}{${own.length ? `${extraPrefix}${own.join(",")}` : extraPrefix.replace(/,$/, "")}}`;
-  return { series, value, ts };
+  return { series, value, ts: promTs(ts) };
 }
 
 type Sample = { name: string; labels: [string, string][]; value: string; ts: string };
@@ -188,13 +190,14 @@ function parseSample(line: string): Sample | null {
   const m = SAMPLE.exec(line);
   if (!m) return null;
   const [, name = "", braces = "{}", , value = "", ts = ""] = m;
-  const inner = braces.slice(1, -1);
+  const inner = braces.slice(1, -1).trimEnd(); // once here: per label, it rescans the padding
   const labels: [string, string][] = [];
   const seen = new Set<string>();
   LABEL.lastIndex = 0;
-  while (inner.slice(LABEL.lastIndex).trim()) {
+  while (LABEL.lastIndex < inner.length) {
     const l = LABEL.exec(inner);
-    if (!l?.[1] || seen.has(l[1])) return null; // a missing comma or a repeated name
+    // A missing comma, a repeated name, or a second metric name.
+    if (!l?.[1] || seen.has(l[1]) || l[1] === "__name__") return null;
     seen.add(l[1]);
     labels.push([l[1], l[2] ?? ""]);
   }
@@ -315,7 +318,7 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
       continue;
     }
     const s = parseSample(line);
-    if (!s) continue;
+    if (!s || !inRange(s.value)) continue;
     const owner = current && (s.name === current || FAMILY_SUFFIXES.some((x) => s.name === current + x)) ? current : s.name;
     if (skipPrefix && (s.name.startsWith(skipPrefix) || owner.startsWith(skipPrefix))) continue;
     // Own label values fold to NFC like the injected ones (escapeLabel): gauntlet pages are
@@ -342,6 +345,59 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
   }
 }
 
+/** Where a rendered sample's series ends: the value and timestamp after it hold no brace. */
+const seriesEnd = (sample: string): number => sample.lastIndexOf("}");
+
+/** Families to render, by name. Pages can disagree on where a suffixed name belongs: `h_count` inside histogram `h` on one
+ *  machine, a family of its own on another. Rendered apart, that name spans two groups and strict parsers refuse the page,
+ *  so its family folds into the base that owns the suffix or already holds the name. */
+function families(page: Page): Map<string, Family> {
+  const out = new Map<string, Family>();
+  const home = new Map<string, Family>(); // every name, a folded one mapped to its base
+  // Code point order puts a base before its suffixed names.
+  for (const name of [...page.keys()].sort(codepoint)) {
+    const f = defined(page.get(name));
+    if (!f.samples.length) continue;
+    const suffix = FAMILY_SUFFIXES.find((x) => name.endsWith(x));
+    const base = suffix && home.get(name.slice(0, -suffix.length));
+    if (base && (((base.type === "histogram" || base.type === "summary") && /_(?:bucket|sum|count)$/.test(name))
+      || base.samples.some((s) => s.startsWith(`${name}{`)))) {
+      const held = new Set(base.samples.map((s) => s.slice(0, seriesEnd(s)))); // a repeated series keeps the base's sample
+      base.samples = [...base.samples, ...f.samples.filter((s) => !held.has(s.slice(0, seriesEnd(s))))];
+      home.set(name, base);
+    } else {
+      const own = { ...f };
+      out.set(name, own);
+      home.set(name, own);
+    }
+  }
+  return out;
+}
+
+/** The bound label of a histogram or summary sample: what precedes it, then its value. */
+const BOUND: Record<string, RegExp> = {
+  histogram: /^([^{]*\{(?:\w+="(?:[^"\\]|\\.)*",)*?)le="((?:[^"\\]|\\.)*)"/,
+  summary: /^([^{]*\{(?:\w+="(?:[^"\\]|\\.)*",)*?)quantile="((?:[^"\\]|\\.)*)"/,
+};
+
+/** Samples in render order: by code point, except that the format wants buckets and quantiles by increasing number (code
+ *  points put `+Inf` first). A bound that is no number drops its sample: strict parsers refuse the page over it. */
+function sampleOrder({ type = "", samples }: Family): string[] {
+  const label = BOUND[type];
+  if (!label) return [...samples].sort(codepoint);
+  const keyed: { s: string; rest: string; at: number }[] = [];
+  for (const s of samples) {
+    const [head = "", before = "", bound] = label.exec(s) ?? [];
+    if (bound === undefined) {
+      keyed.push({ s, rest: s, at: 0 });
+    } else if (VALUE.test(bound) && inRange(bound)) {
+      const at = Number(bound.replace("Inf", "Infinity"));
+      keyed.push({ s, rest: before + s.slice(head.length, seriesEnd(s)), at: Number.isNaN(at) ? Infinity : at });
+    }
+  }
+  return keyed.sort((a, b) => codepoint(a.rest, b.rest) || a.at - b.at || codepoint(a.s, b.s)).map((x) => x.s);
+}
+
 /** Renders a merged page in exposition format 0.0.4. Families and samples are sorted so the
  *  bytes are a pure function of the merged sample set: `addPage` insertion order follows the
  *  fleet's scrape/`ls` order, but HELP/TYPE keep the smallest spelling seen (see addPage), so
@@ -349,12 +405,13 @@ export function addPage(into: Page, text: string, labels: Record<string, string>
  *  machines disagree on HELP text or TYPE for one family. */
 export function render(page: Page): string {
   const out: string[] = [];
-  for (const name of [...page.keys()].sort(codepoint)) {
-    const f = defined(page.get(name));
-    if (!f.samples.length) continue;
-    if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ")}`);
+  for (const [name, f] of families(page)) {
+    const samples = sampleOrder(f);
+    if (!samples.length) continue;
+    // HELP defines two escapes, `\\` and `\n`: any other backslash doubles, or a strict parser refuses the page.
+    if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ").replace(/\\([\\n]?)/g, (m, c) => (c ? m : "\\\\"))}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
-    out.push(...[...f.samples].sort(codepoint));
+    for (const sample of samples) out.push(sample);
   }
   return out.length ? `${out.join("\n")}\n` : "";
 }

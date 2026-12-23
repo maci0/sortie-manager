@@ -1,6 +1,7 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HISTORY_SCHEMA_VERSION, historyConfig, MetricHistory, parseHistoryQuery, verifyHistoryFile, type HistoryResult } from "../src/history.ts";
@@ -601,6 +602,9 @@ test("history rejects invalid filters and private file violations", () => {
     writeFileSync(linkTarget, "", { mode: 0o600 });
     symlinkSync(linkTarget, join(dir, "linked.db"));
     expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "linked.db") })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file, not a symlink/);
+    // A dangling link too: its target is absent to `statSync`, but the open refuses it ELOOP all the same.
+    symlinkSync(join(dir, "absent.db"), join(dir, "dangling.db"));
+    expect(() => loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "dangling.db") })).toThrow(/SORTIE_MANAGER_HISTORY must name a regular file, not a symlink/);
     expect(loadConfig({ SORTIE_MANAGER_HISTORY: join(dir, "ok.db") }).history?.file).toBe(join(dir, "ok.db"));
     for (const params of [{ metric: "cpu FROM elsewhere" }, { range: "constructor" }, { ids: "invalid" }, { workload: "worker" }]) {
       expect(parseHistoryQuery(new URLSearchParams({ ids: a, ...params }))).toBeNull();
@@ -656,4 +660,63 @@ exit 1
     }
     throw new Error("background collector did not report a disconnect");
   } finally { server.stopAll(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a full database records again once its old rows expire, with no browser read to trigger the cleanup", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-full-"));
+  const store = new MetricHistory(defined(historyConfig(join(dir, "metrics.db"), undefined, undefined)), () => {});
+  try {
+    // Stand in for the 256 MiB cap: no page past the ones already used.
+    const { db } = store as unknown as { db: import("bun:sqlite").Database };
+    db.exec("PRAGMA synchronous = OFF"); // 400 commits, no durability under test
+    for (let i = 0; i < 100; i++) store.sample(a, t + i * 15_000, metrics());
+    db.exec(`PRAGMA max_page_count = ${defined(db.query<{ page_count: number }, []>("PRAGMA page_count").get()).page_count}`);
+    expect(() => { for (let i = 100; i < 400; i++) store.sample(a, t + i * 15_000, metrics()); }).toThrow(/full/);
+    const later = t + 8 * 86_400_000;
+    store.sample(a, later, metrics());
+    store.disconnect(a, later + 15_000);
+    expect(db.query("SELECT COUNT(*) AS n, MIN(at) AS at FROM history_host").get()).toEqual({ n: 1, at: later });
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a disconnect after a restart alerts when stored readings show the last one ended", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-alerts-recovered-"));
+  const cfg = defined(historyConfig(join(dir, "metrics.db"), undefined, "log,history"));
+  const logged: string[] = [];
+  const open = () => new MetricHistory(cfg, (id, kind) => logged.push(`${id}:${kind}`));
+  let store = open();
+  try {
+    for (const id of [a, b]) {
+      store.sample(id, t, { ...metrics(), fs: [] });
+      store.disconnect(id, t + 1000);
+    }
+    store.sample(a, t + 60_000, { ...metrics(), fs: [] }); // a came back, b did not
+    store.close();
+    logged.length = 0;
+    store = open();
+    store.disconnect(a, t + 3_600_000);
+    store.disconnect(b, t + 3_600_000);
+    expect(logged).toEqual([`${a}:disconnect`]);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("verifying the copy of a stopped database leaves nothing beside it; a live one still reads through its log", () => {
+  const dir = mkdtempSync(join(tmpdir(), "manager-history-verify # ?%-"));
+  const file = join(dir, "metrics.db");
+  const cfg = defined(historyConfig(file, undefined, undefined));
+  try {
+    const store = new MetricHistory(cfg, () => {});
+    store.sample(a, t, metrics());
+    expect(existsSync(`${file}-wal`)).toBe(true);
+    expect(() => verifyHistoryFile(file)).not.toThrow();
+    store.close();
+    expect(readdirSync(dir)).toEqual(["metrics.db"]);
+    verifyHistoryFile(file);
+    expect(readdirSync(dir)).toEqual(["metrics.db"]);
+    // The checks still run on this path.
+    const raw = new Database(file);
+    raw.exec(`PRAGMA user_version = ${HISTORY_SCHEMA_VERSION + 1}`);
+    raw.close();
+    expect(() => verifyHistoryFile(file)).toThrow(/schema version/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

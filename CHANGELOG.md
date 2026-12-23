@@ -4,6 +4,19 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 ## [Unreleased]
 
+- [Fixed] Live tok/s and the fleet `/metrics` page work again for machines whose gauntlet also exports traces: gauntlet 1.66.0 and later then add an exemplar to each counter line, and every such line was dropped.
+- [Fixed] A machine whose metrics page holds one very long number, or many labels followed by padding, no longer freezes the server for minutes to hours while that line is parsed.
+- [Fixed] One machine reporting a number too large for a float, or a sample with a `__name__` label, no longer makes Prometheus reject the whole fleet `/metrics` page; only that sample is dropped.
+- [Fixed] `/metrics` writes only the escapes the Prometheus text format defines, so `promtool` and other strict parsers no longer reject the page over a backslash in a machine's help text or a carriage return in a label. A carriage return shows as the text `\r`, the value Prometheus already stored.
+- [Fixed] The fleet `/metrics` page keeps each metric name in one family even when machines disagree on its type, repeats no series, and lists histogram buckets and summary quantiles in increasing order as the Prometheus text format requires. A bucket whose bound is not a number is dropped.
+- [Fixed] The fleet `/metrics` page no longer fails with an error once a single metric reaches several hundred thousand samples across the fleet.
+- [Fixed] Metric history that reached its 256 MiB limit starts recording again on its own once old readings expire. It used to drop every new reading and alert until someone opened a history chart.
+- [Fixed] After a manager restart, a machine that disconnects raises its alert even if it had an earlier disconnect in the last seven days that it recovered from.
+- [Fixed] `SORTIE_MANAGER_HISTORY` naming a symlink whose target does not exist is refused at startup with exit 2 and the variable named, like any other symlink there. The server used to bind its port and then exit 1.
+- [Fixed] `--verify-history` leaves no `-wal` or `-shm` file beside the copy of a stopped database it checks. On macOS, where such a copy may not open read-only at all, it can now be verified.
+- [Security] A Nomad catalog job that carries `id` beside `ID`, in any letter case, is refused at startup. Nomad reads both as the job's ID and keeps the last, so starting the listed job could register or replace a different one.
+- [Fixed] Agent telemetry counts spans whose trace and span ids arrive in uppercase hex, which OTLP/JSON allows, and links them to the same ids in lowercase.
+- [Internal] The fleet `/metrics` page omits a metric whose every bucket or quantile was dropped, instead of printing its header alone.
 - [Fixed] One long remote log line can no longer freeze the server: credential redaction took time quadratic in the length of a dotted or dashed run (64 KiB took about a second, 1 MiB minutes) and now takes under 10 ms for the same line. Redaction also covers values it used to leave on screen: GitHub App installation tokens in the current `ghs_APPID_JWT` format, URL passwords with no user (`redis://:pass@host`) or with an `@` in them, quoted values with an escaped quote, credentials in JSON nested in a JSON string or in a Python dict, `Authorization: ApiKey`/`Key`/`Bot`/`Negotiate` values, and `Bearer` values behind a credential name (`token: Bearer x`).
 - [Fixed] A `sortie` call or SSH probe whose process cannot be killed (stuck in the kernel, or running as another user) now ends two seconds after its deadline as timed out. It used to wait for that process for good and keep its probe slot.
 - [Fixed] The server keeps running when whatever reads its log goes away (`bun start 2>&1 | head`, a log collector that dies). The next log line used to end it with exit 1, without stopping its telemetry and terminal processes.
@@ -42,6 +55,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A credential whose closing quote was cut off, as in the last line of a truncated error, is hidden whole. Only its first word was.
 - [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown.
 - [Changed] The server cuts remote text through the shared `redactedTail` and `redactedHead` instead of its own copy, so long command output is masked over the same window everywhere.
+- [Security] When a Paseo connection fails to start, the error line in the server log no longer shows the password of a URL that runs past the 256-character cut.
 
 ## [0.15.0] - 2026-12-23
 
