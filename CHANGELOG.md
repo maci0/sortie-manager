@@ -9,6 +9,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The provisioning queue no longer rewrites its status line every second, which made screen readers repeat it. A queue that cannot be read is reported once and keeps Retry loading jobs on screen until it recovers, and cancelling copies leaves keyboard focus in the dialog.
 - [Fixed] Closing Session artifacts during a preview or download no longer leaves the button reading "Reading…" or "Downloading…" the next time it opens. Preflight marks its rows stale when a choice changed while the checks ran, or when it reopens on another backend or profile.
 - [Fixed] The desktop wall button is announced as it reads, "Show desktops" or "Hide desktops", so voice control can press it by its visible label. A failed history load no longer ends the server message with two periods.
+- [Fixed] Closing a background terminal or desktop tab leaves the tab you are reading in front, and closing the last one returns keyboard focus to the button that opened it. A terminal resized while it was still connecting uses its new size at once.
 
 ## [0.15.0] - 2026-12-23
 

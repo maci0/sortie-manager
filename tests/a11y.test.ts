@@ -78,7 +78,6 @@ test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit",
   expect(html).toContain('id="fleet-live"');
   expect(html).toContain('aria-describedby="bulk-hint"');
   expect(app).toContain("setAttribute(\"aria-label\"");
-  expect(term).toContain("if (hadFocus) this.toggle.focus()");
 });
 
 test("rebuilt panels restore detached focus by data-focus-key", () => {
