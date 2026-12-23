@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -1036,6 +1036,7 @@ function renderDashboard() {
 
 function emptyDashboard(): HTMLElement {
   const clear = el("button", { type: "button", className: "mini" }, "Clear filters");
+  clear.dataset.focusKey = "clear-filters";
   clear.addEventListener("click", clearFilters);
   return el("p", { className: "hint" }, "No machines match the current filter, profile view or state. ", clear);
 }
@@ -1732,14 +1733,6 @@ function endButton(pid: number, started: number, comm: string): HTMLElement {
   if (selected && killing.has(`${selected}:${pid}:${started}`)) setBusy(b, true);
   b.addEventListener("click", () => void endProcess(pid, started, comm));
   return b;
-}
-
-/** Focused element detached by a rebuild below: restored by identity after, so a telemetry tick never drops keyboard focus to body (WCAG 2.4.3). Never scrolls: the user may have scrolled away from it. */
-function refocus(before: HTMLElement | null, container: HTMLElement): void {
-  if (!before || before === document.activeElement) return;
-  const key = before.getAttribute("data-focus-key");
-  if (!key) return;
-  container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 function renderMetrics(m: Metrics, counted = false) {
@@ -2560,6 +2553,7 @@ function savePresetAs() {
   if (ids.length) nameEl.setAttribute("aria-describedby", ids.join(" "));
   else nameEl.removeAttribute("aria-describedby");
   fillPresets(name);
+  $("preset-save").focus(); // fillPresets hid the name row that held it
   setStatus("launch-status", `Saved preset ${name}`, "good");
 }
 

@@ -98,6 +98,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine launched in a terminal tab is picked and attached to even when the 15-second fleet refresh, or a return to the tab, falls in the moment the page looks for it. Nothing was picked and nothing was said (`web/app.ts`).
 - [Fixed] A launch form closed before launching reopens with the backend and profile you had chosen. They fell back to those of the last launch, or `grok` and `gauntlet`, while the other fields came back (`web/app.ts`).
 - [Fixed] The profile cards of an open machine keep their scroll position and keyboard focus when they refresh every 30 seconds. A run log jumped back to its first line, and focus on a commit was pulled back from a field you had moved to while a slow probe ran (`web/app.ts`).
+- [Fixed] Keyboard focus is no longer lost when the page refreshes behind a dialog: declining **End process**, or closing **Launch** opened from an empty list, returns to that button. **Clear filters** and the **Open desktop** buttons keep focus over a refresh, and saving a preset returns to **Save as preset** (`web/app.ts`, `web/dom.ts`).
 
 ## [0.15.0] - 2026-12-23
 

@@ -989,7 +989,7 @@ test("a dashboard rebuild restores focus after the wall card is back, and no reb
   expect(paint.indexOf("if (document.activeElement === document.body) refocus(dashFocus, box);")).toBeGreaterThan(paint.indexOf("box.append(wall);"));
   // The wall loader answers with a card on failure too, so focus comes back without the chunk.
   expect(fnBody("async function wallCardDeps(")).toContain("return card;");
-  expect(fnBody("function refocus(")).toContain("?.focus({ preventScroll: true });");
+  expect(readFileSync("web/dom.ts", "utf8")).not.toMatch(/\.focus\(\)/);
 });
 
 test("the text filter finds a machine without a repository under the name its group shows", () => {
@@ -1019,4 +1019,13 @@ test("a closed launch form reopens with its backend and profile", () => {
   const open = fnBody("async function openLaunch(");
   expect(open).toContain('draft.backend || last.backend, "grok"');
   expect(open).toContain('draft.profile || last.profile, "gauntlet"');
+});
+
+test("saving a preset hands focus back to the button that opened its name field", () => {
+  const save = fnBody("function savePresetAs(");
+  expect(save.indexOf('$("preset-save").focus();')).toBeGreaterThan(save.indexOf("fillPresets(name);"));
+});
+
+test("Clear filters keeps focus across a dashboard rebuild", () => {
+  expect(fnBody("function emptyDashboard(")).toContain('clear.dataset.focusKey = "clear-filters";');
 });

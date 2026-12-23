@@ -81,7 +81,6 @@ test("a11y round 2: dashboard headings, canvas hides, bulk busy, terminal exit",
 });
 
 test("rebuilt panels restore detached focus by data-focus-key", () => {
-  expect(app).toContain("function refocus(");
   expect(app).toContain("refocus(statsFocus");
   expect(app).toContain("refocus(probeFocus");
   expect(app).toContain("refocus(dashFocus");
