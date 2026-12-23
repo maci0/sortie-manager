@@ -222,3 +222,20 @@ test("a failed copy's log line masks a credential whose name its cut drops", asy
     expect(line).not.toContain("secret-value");
   }
 });
+
+test("a failed launch keeps sortie's reason after a long provider log", async () => {
+  const dir = join(import.meta.dir, "..", ".scratch", "copies-provider-log");
+  mkdirSync(dir, { recursive: true });
+  const sortie = join(dir, "sortie");
+  // sortie relays up to 256 KiB of a provider's log, a prefix on each line, before its error object.
+  const log = `==> provider-lab: ${"p".repeat(80)}\n`.repeat(3_000);
+  writeFileSync(`${sortie}.txt`, `${log}${JSON.stringify({ error: { kind: "internal", message: "provision failed: quota exceeded" } })}\n`);
+  writeFileSync(sortie, '#!/bin/sh\ncat "$0.txt" >&2; exit 1\n', { mode: 0o755 });
+  const { restore } = captureStderr();
+  try {
+    expect(await launchCopy({ sortie }, ["run", "shell"], dir, 0, { signal: new AbortController().signal, timeoutMs: 20_000 }))
+      .toEqual({ ok: false, kind: "internal", message: "provision failed: quota exceeded", exitCode: 1 });
+  } finally {
+    restore();
+  }
+});
