@@ -56,7 +56,7 @@ function leakCheck(s: string): void {
 type ModelCopy = { state: "cancelled" | "failed" | "queued" | "running" | "started"; message?: string; session?: string };
 type ModelJob = {
   id: string;
-  key?: string;
+  keys: Set<string>;
   hash: string;
   copies: ModelCopy[];
   settled?: number;
@@ -147,7 +147,9 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
         for (let op = 0; op < ops; op++) {
           const action = Math.floor(rand() * 7);
           if (action === 0) {
-            // Advance the retention clock, sometimes past a settled window.
+            // Advance the retention clock, sometimes past a settled window; what already
+            // settled did so before the step.
+            await sync();
             t += pick(rand, [0, 60_000, RETAIN_MS + 1] as const);
             continue;
           }
@@ -191,9 +193,7 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
             const mj = jobs[j] as ModelJob;
             if (mj.settled !== undefined && t - mj.settled >= RETAIN_MS) jobs.splice(j, 1);
           }
-          const joining = jobs.find((j) =>
-            key ? j.key === key || (j.hash === hash && j.settled === undefined) : j.hash === hash && j.settled === undefined,
-          );
+          const joining = (key ? jobs.find((j) => j.keys.has(key)) : undefined) ?? jobs.find((j) => j.hash === hash && j.settled === undefined);
           const outcome = pick(rand, ["ok", "fail", "throw"] as const);
           const ran: number[] = [];
           const run = async (index: number): Promise<SortieResult> => {
@@ -208,7 +208,7 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
               expect(got, `${where} mismatch`).toEqual({ kind: "mismatch" });
             } else {
               if (got.kind !== "ok" || !got.replay || got.id !== joining.id) throw new Error(`${where} expected replay of ${joining.id}, got ${JSON.stringify(got)}`);
-              if (key && !joining.key) joining.key = key;
+              if (key) joining.keys.add(key);
             }
           } else if (!admitted) {
             expect(got, `${where} budget`).toEqual({ kind: "budget" });
@@ -218,7 +218,7 @@ test("fuzz: provisioning admits, joins, schedules and retains exactly as its mod
             if (got.replay) throw new Error(`${where} fresh submit marked replay`);
             const mj: ModelJob = {
               id: got.id,
-              ...(key ? { key } : {}),
+              keys: new Set(key ? [key] : []),
               hash,
               copies: Array.from({ length: count }, () => ({ state: "queued" }) as ModelCopy),
               outcome,

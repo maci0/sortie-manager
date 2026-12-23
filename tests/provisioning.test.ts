@@ -138,6 +138,31 @@ test("an unkeyed or keyed duplicate joins an overlapping launch regardless of wh
   reverse.stop();
 });
 
+test("a launch submitted again after its waiting copies were cancelled starts its own copies", async () => {
+  const queue = new Provisioning(1);
+  const gate = Promise.withResolvers<void>();
+  let runs = 0;
+  const run = async () => {
+    runs++;
+    await gate.promise;
+    return { ok: true as const, data: { id: "20261212-140000" } };
+  };
+  const first = queue.submit("spec", "first", 2, run);
+  if (first.kind !== "ok") throw new Error(first.kind);
+  queue.cancel(first.id);
+  // A retry of the cancelled submission still gets that submission.
+  expect(queue.submit("spec", "first", 2, run)).toEqual({ ...first, replay: true });
+  const again = queue.submit("spec", "again", 2, run);
+  if (again.kind !== "ok") throw new Error(again.kind);
+  expect(again.id).not.toBe(first.id);
+  // With nothing cancelled, the new submission is the one a duplicate joins.
+  expect(queue.submit("spec", undefined, 2, run)).toEqual({ ...again, replay: true });
+  gate.resolve();
+  expect((await first.done).map((copy) => copy.ok)).toEqual([true, false]);
+  expect((await again.done).map((copy) => copy.ok)).toEqual([true, true]);
+  expect(runs).toBe(3);
+});
+
 test("a terminal slot release is idempotent, so duplicate frees cannot exceed the parallel cap", () => {
   const queue = new Provisioning(1);
   const slot = defined(queue.terminalSlot());

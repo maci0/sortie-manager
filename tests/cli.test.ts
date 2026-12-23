@@ -652,7 +652,7 @@ test("demo-sortie's processes keep their start time, so the page lists all five"
   const dir = mkdtempSync(join(tmpdir(), "demo-stream-"));
   writeFileSync(join(dir, "sleep"), "#!/bin/sh\n", { mode: 0o755 }); // two frames without the wait between them
   const proc = Bun.spawn([join(root, "scripts", "demo-sortie"), "ssh", "--", "20261101-090000", collectorScript(2)], {
-    stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, DEMO_NOW: "1796996400" }, ...GROUP_SPAWN,
+    stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}`, DEMO_NOW: "1796996400", DEMO_SEED: "42" }, ...GROUP_SPAWN,
   });
   try {
     let text = "";
