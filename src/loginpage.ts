@@ -37,7 +37,7 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
 ::-webkit-scrollbar-thumb { background: #929db5; }
 ::-webkit-scrollbar-track { background: transparent; }
 @media (forced-colors: active) { a:focus-visible, button:focus-visible { outline: 2px solid Highlight; } }
-@media (pointer: coarse) { button { min-height: 2.75rem; min-width: 2.75rem; } }
+@media (pointer: coarse) { #signin-retry { min-height: 2.75rem; min-width: 2.75rem; } }
 </style>
 </head>
 <body>
@@ -59,6 +59,9 @@ a:focus-visible, button:focus-visible { outline: 2px solid #f8c46a; outline-offs
     if (retryBtn) { retryBtn.hidden = false; retryBtn.focus(); }
   }
   if (retryBtn) retryBtn.addEventListener("click", function () { location.reload(); });
+  // A startup link pasted into this tab's address bar only changes the fragment, which
+  // loads nothing: reload so the new token is read, and cleared from the address bar.
+  addEventListener("hashchange", function () { location.reload(); });
   // Clear the fragment token from the address bar before it can be copied or
   // left in history; a strip failure leaves a credential in the URL, so it is
   // named in the status line instead of swallowed.

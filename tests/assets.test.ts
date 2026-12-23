@@ -473,3 +473,34 @@ test("a throwing codec logs before the identity fallback, assets and JSON alike"
   expect(objs.find((o) => o.msg === "response compression failed, falling back")).toMatchObject({ level: "warn", encoding: "br", error: "codec wedged" });
   expect(objs.find((o) => o.msg === "asset compression failed, falling back")).toMatchObject({ level: "warn", key: "codec-wedged-key", encoding: "br", error: "codec wedged" });
 });
+
+// The sign-in page tells the operator to paste the startup link into the address bar. In a
+// tab already on /login that is a fragment-only navigation: without a handler nothing signed
+// in, and the token stayed in the address bar.
+test("a startup link pasted into an open sign-in tab is read and cleared", async () => {
+  const { LOGIN_PAGE } = await import("../src/loginpage.ts");
+  const { runInNewContext } = await import("node:vm");
+  const script = defined(/<script>([\s\S]*)<\/script>/.exec(LOGIN_PAGE)?.[1]);
+  const run = (hash: string) => {
+    const seen = { reloads: 0, urls: [] as string[], posts: [] as string[], onHash: undefined as undefined | (() => void) };
+    const node = { textContent: "", hidden: true, focus() {}, addEventListener() {} };
+    const scope = {
+      location: { hash, pathname: "/login", href: "", reload: () => { seen.reloads++; } },
+      history: { replaceState: (_s: unknown, _t: string, url: string) => { seen.urls.push(url); } },
+      document: { getElementById: () => node },
+      addEventListener: (type: string, fn: () => void) => { if (type === "hashchange") seen.onHash = fn; },
+      fetch: (_url: string, init: { body: string }) => { seen.posts.push(init.body); return new Promise(() => {}); },
+      setTimeout: () => 0,
+    };
+    runInNewContext(script, scope);
+    return seen;
+  };
+  const idle = run("");
+  expect(idle.posts).toEqual([]);
+  defined(idle.onHash)();
+  expect(idle.reloads).toBe(1);
+  // The reloaded page reads the fragment, clears it and posts the token.
+  const pasted = run("#tok");
+  expect(pasted.urls).toEqual(["/login"]);
+  expect(pasted.posts).toEqual([JSON.stringify({ t: "tok" })]);
+});

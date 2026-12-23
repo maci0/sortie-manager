@@ -176,7 +176,8 @@ alerts when enabled.
    the token in its fragment (`/login#<token>`); fragments are never sent to
    the server, logged, or put in a `Referer`, and the bare login page posts
    the fragment back same-origin (`POST /login`, Origin-checked) to set the
-   cookie. A query `?t=` token is refused outright (401), even when correct
+   cookie, clearing it from the address bar first, also when the link is pasted
+   into a tab already on `/login` (`hashchange` reload, `src/loginpage.ts`). A query `?t=` token is refused outright (401), even when correct
    (`src/server.ts`). Every
    `/api` and `/ws` request then passes `denied()`: Host allowlist always (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`, the IPv6 loopback spelling, `9d4bd4a`, `src/server.ts`; compares fold case (`LOCALHOST:<port>` admitted, trailing-dot/non-loopback still refuse, `2cbccc6`, `hostAllowed`/`originAllowed`),
    Origin allowlist for writes (non-GET/HEAD `/api`) and WebSockets, cookie always — a read refuses a present foreign `Origin` and a cross-site fetch stamp (`Sec-Fetch-Site: cross-site`/`same-site`, value compared per comma-separated element, trimmed and case-insensitively via `crossSiteFetch` — Bun lowercases the header name, not the value, so `Cross-Site`/`SAME-SITE` and a duplicated `same-site, cross-site` pair refuse like the lone spellings, `10bf70c`, `src/server.ts`) but passes with neither header (the `denied()` `acts` flag, `src/server.ts`; a non-browser client sending neither still reads). Refused logins and bad OTLP bearers are throttled alike (10 failures/60 s sliding window each, claimed before the compare/body read; past the cap even the right credential gets the same 401 — restart for a fresh login window, bearer rotation for ingest). There is no TLS;
