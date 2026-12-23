@@ -2601,6 +2601,7 @@ async function deleteChosenPreset() {
       return;
     }
     fillPresets("");
+    $("launch-preset").focus(); // Delete stays disabled: nothing is chosen now
     setStatus("launch-status", `Deleted preset ${name}`);
   } finally {
     delBtn.disabled = !$<HTMLSelectElement>("launch-preset").value;

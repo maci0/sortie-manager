@@ -1047,6 +1047,11 @@ test("saving a preset hands focus back to the button that opened its name field"
   expect(save.indexOf('$("preset-save").focus();')).toBeGreaterThan(save.indexOf("fillPresets(name);"));
 });
 
+test("deleting a preset hands focus to the preset list", () => {
+  const remove = fnBody("async function deleteChosenPreset(");
+  expect(remove.indexOf('$("launch-preset").focus();')).toBeGreaterThan(remove.indexOf('fillPresets("");'));
+});
+
 test("Clear filters keeps focus across a dashboard rebuild", () => {
   expect(fnBody("function emptyDashboard(")).toContain('clear.dataset.focusKey = "clear-filters";');
 });
