@@ -564,3 +564,14 @@ test("a file in the trash whose name is no stamp neither moves later stamps nor 
   expect(readdirSync(trash).sort()).toEqual(["demo.000loyw3v28.sh", "demo.zzzzzzzzzzz.sh"]);
   expect(readFileSync(join(trash, "demo.zzzzzzzzzzz.sh"), "utf8")).toBe("#!/bin/sh\necho mine\n");
 });
+
+test("saveProfile refuses a FIFO or directory on the profile path instead of waiting on it", async () => {
+  const d = dir();
+  // Reading a FIFO with no writer never returns, which would hold every later save and delete of that name.
+  expect(Bun.spawnSync(["mkfifo", join(d, "pipe.sh")]).exitCode).toBe(0);
+  mkdirSync(join(d, "folder.sh"));
+  for (const name of ["pipe", "folder"]) {
+    await expect(saveProfile(d, name, "#!/bin/sh\necho hi\n")).rejects.toThrow(`profile path is not a regular file: ${name}`);
+  }
+  expect(readdirSync(d).sort()).toEqual(["folder.sh", "pipe.sh"]);
+});

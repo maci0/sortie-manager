@@ -165,6 +165,17 @@ async function trashDest(trash: string, name: string, now: () => number): Promis
   return join(trash, `${name}.${stamp.toString(36).padStart(11, "0")}${suffix}${EXT}`);
 }
 
+/** Whether a profile exists at `path`: a regular file, or a symlink to one. Anything else there (a directory, a FIFO whose read never returns) is refused, as `listProfiles` skips it. */
+async function profileExists(path: string, name: string): Promise<boolean> {
+  try {
+    if (!(await stat(path)).isFile()) throw new ProfileError(`profile path is not a regular file: ${name}`);
+    return true;
+  } catch (e) {
+    if (errnoCode(e) === "ENOENT") return false;
+    throw e;
+  }
+}
+
 /** Writes `script` as profile `name` in `dir` and returns it as stored. Serialized per profile path against a concurrent delete; `mintTmp` is the test seam for the tmp-file name. When a different script already lives at the path, the prior version is first copied to `<dir>/.trash/` (newest `TRASH_KEEP` kept per name) so an overwrite stays recoverable by renaming it back, like a delete; a failed preservation copy refuses the save (`ProfileError`, live file untouched) rather than destroying the only restore point and reporting success; see `docs/recovery.md`. `now` stamps that copy. */
 export async function saveProfile(dir: string, name: string, script: unknown, mintTmp?: () => string, now: () => number = () => Date.now()): Promise<CustomProfile> {
   const path = pathOf(dir, name);
@@ -193,9 +204,9 @@ async function saveProfileLocked(dir: string, name: string, script: unknown, min
   // read failure other than ENOENT falls through to the preservation block
   // below, which names it and refuses the save like a first overwrite.
   const lfBytes = new TextEncoder().encode(lf);
-  const priorBytes = await Bun.file(path).bytes().catch((e: unknown) => {
-    if (errnoCode(e) === "ENOENT") return undefined;
-    return null;
+  const priorBytes = await profileExists(path, name).then((there) => (there ? Bun.file(path).bytes() : undefined)).catch((e: unknown) => {
+    if (e instanceof ProfileError) throw e;
+    return errnoCode(e) === "ENOENT" ? undefined : null;
   });
   if (priorBytes !== undefined && priorBytes !== null && Buffer.compare(priorBytes, lfBytes) === 0) return { name, path, script: lf };
   // Write then rename + fsync(file, dir), so a crash never leaves a half-written or
@@ -315,18 +326,7 @@ export async function deleteProfile(dir: string, name: string, now: () => number
 
 async function deleteProfileLocked(dir: string, name: string, now: () => number): Promise<void> {
   const path = pathOf(dir, name);
-  // A non-file squatting on the profile path (a directory named `demo.sh` in a profiles dir
-  // the operator or another tool populated) is not a profile this call may remove: report it
-  // gone-for-listing purposes only by refusing cleanly, instead of an unhandled EISDIR 500.
-  // `listProfiles` already skips non-regular files; DELETE mirrors that: no profile there.
-  try {
-    const st = await stat(path);
-    if (!st.isFile() && !st.isSymbolicLink()) throw new ProfileError(`profile path is not a regular file: ${name}`);
-  } catch (e) {
-    if (e instanceof ProfileError) throw e;
-    if (errnoCode(e) === "ENOENT") return;
-    throw e;
-  }
+  if (!(await profileExists(path, name))) return;
   // Soft-delete to the trash, never an unlink: a mistaken DELETE (or a fat-fingered
   // one) stays recoverable until the operator removes `.trash`. The destination is
   // unique per call; a failed move refuses the delete (below), never hard-removes.

@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Fixed] Deleting or overwriting a custom profile keeps its `.trash/` copy when the clock is behind copies an earlier server run made. With 32 copies already kept, the new one sorted oldest and was pruned at once, so the script was gone although the delete reported success. Stamps now follow the newest copy in the trash directory, not a mark held in memory (`src/profiles.ts`).
+- [Fixed] Saving a custom profile over a FIFO, directory or device with that name is refused with a named error. A FIFO left the save waiting for ever, and every later save or delete of that name behind it (`src/profiles.ts`).
 
 ## [0.15.0] - 2026-12-23
 
