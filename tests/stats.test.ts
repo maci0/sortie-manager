@@ -731,6 +731,15 @@ test("credential-shaped comm and info text is redacted at parse", () => {
   expect(parseInfo(defined(f))?.hostname).toBe("Bearer [redacted]");
 });
 
+test("TCP sockets in use are those of both address families", () => {
+  // A server on `[::]` (Node, Go and Java listen that way) holds its IPv4 clients as IPv6 sockets.
+  const inUse = (sections: string) => defined(parseSample(defined(splitFrames(`@@uptime\n1 1\n@@loadavg\n0 0 0 1/2 3\n${sections}@@end\n`).frames[0]), null, 4)).tcpInUse;
+  const v4 = "@@sockstat\nsockets: used 225\nTCP: inuse 40 orphan 0 tw 6 alloc 90 mem 0\n";
+  expect(inUse(`${v4}@@sockstat6\nTCP6: inuse 41\nUDP6: inuse 5\n`)).toBe(81);
+  expect(inUse(v4)).toBe(40); // IPv6 switched off: the kernel has no such file
+  expect(collectorScript(2)).toContain("/proc/net/sockstat6");
+});
+
 test("traffic of a container counts once in the network total", () => {
   // A container downloads 20 MB: the same bytes enter by eth0 and leave through the bridge and the container's interface.
   const row = (name: string, rx: number, tx: number) => `${name}: ${rx} 0 0 0 0 0 0 0 ${tx} 0 0 0 0 0 0 0`;
