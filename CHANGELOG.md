@@ -122,6 +122,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] After changing `SORTIE_MANAGER_ALERT_ROUTES` from `history` to `log`, a disk that is still full, memory still under pressure or a machine still disconnected is written to the log. Alerts stored under the old setting silenced it for up to seven days.
 - [Fixed] A Nomad task log shows every line again when one of them holds a terminal title or link that was never closed, or text that was encoded twice (`â€` in place of a quote). The log ended at that line with nothing saying so.
 - [Fixed] The preview of an artifact shows every line again when one of them holds a terminal title or link that was never closed, or text that was encoded twice. It ended at that line with nothing saying so, like the Nomad task log.
+- [Fixed] In Plain graphics on a packed map, the selected machine keeps its whole outline when the machine next to it is picked out with the arrow keys. The dark square behind the keyboard outline covered part of it (`web/viz/potato.ts`).
+- [Internal] The comment on the chart time axis no longer says Plain draws each trace twice. It draws one line (`web/viz/model.ts`).
 
 ## [0.15.0] - 2026-12-23
 

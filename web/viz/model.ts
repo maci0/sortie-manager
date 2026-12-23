@@ -428,12 +428,10 @@ export function warpX(j: number, n: number): number {
 }
 
 /**
- * Warped x for every sample of one series, computed once per draw. Both scope renderers
- * place samples through `warpRow` (built via `warpX` once per length and memoised below);
- * potato strokes each series twice (wide under thin), so the per-sample log1p ran twice
- * per sample per draw before the row memo.
+ * Warped x for every sample of one series. Both scope renderers place samples through
+ * `warpRow`, built via `warpX` once per length and memoised below.
  *
- * Series lengths run from the 30-sample pad to HISTORY (app.ts pad/push). Rows depend only
+ * Series lengths run from the 30-sample pad to HISTORY (`TelemetryHistory` in `web/telemetry.ts`). Rows depend only
  * on `n`, so cache frozen arrays for read-only sharing and pay per-sample log1p only on the
  * first draw per cached length. Cache only `n <= HISTORY` and clear the whole memo when full
  * to bound storage.
