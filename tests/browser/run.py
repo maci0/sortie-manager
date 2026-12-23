@@ -694,8 +694,8 @@ def races(page: Page, base: str) -> None:
     launches: list[WebSocketRoute] = []
     page.unroute_all()
     page.route("**/api/sessions", lambda route: route.fulfill(json=dict(items=fleet)))
-    # The demo server does not know these machines: its late "no session" replaced the line a step waits for.
-    page.route("**/api/sessions/*", lambda route: route.fulfill(json=dict(run="running", machine="running", machine_error=None)))
+    reads: list[Route] = []
+    page.route("**/api/sessions/*", lambda route: reads.append(route))
     page.route("**/release", lambda route: held.append(route))
     page.route_web_socket("**/ws/launch?*", lambda ws: launches.append(ws))
     page.route_web_socket("**/ws/term?*", lambda ws: None)
@@ -721,6 +721,12 @@ def races(page: Page, base: str) -> None:
     page.keyboard.press("Enter")
     expect(page.locator("#confirm")).to_be_visible()
     page.locator("#confirm-ok").click()
+    expect(status).to_contain_text("Releasing alpha")
+    # The status read that the pick started fails only now: it is told without taking the release's line.
+    page.route("**/api/sessions/*", lambda route: route.fulfill(json=dict(run="running", machine="running", machine_error=None)))
+    for route in reads:
+        route.fulfill(status=502, json=dict(error=dict(kind="remote", message="ssh timed out")))
+    expect(page.locator("#toasts")).to_contain_text("Could not read this machine's status: ssh timed out")
     expect(status).to_contain_text("Releasing alpha")
     held.pop().fulfill(status=502, json=dict(error=dict(kind="remote", message="host down")))
     expect(page.locator("#confirm-title")).to_have_text("Could not release alpha. Force it?")

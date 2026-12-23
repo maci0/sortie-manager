@@ -101,6 +101,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Keyboard focus is no longer lost when the page refreshes behind a dialog: declining **End process**, or closing **Launch** opened from an empty list, returns to that button. **Clear filters** and the **Open desktop** buttons keep focus over a refresh, and saving a preset returns to **Save as preset** (`web/app.ts`, `web/dom.ts`).
 - [Fixed] Clicking a fleet change that names the machine already open leaves it open; it closed the machine. Keyboard focus stays on its entry when another change arrives (`web/app.ts`, `web/alerts.ts`).
 - [Fixed] Saving a profile again after deleting it writes the file, and deleting it again after saving removes it, even when the first answer was lost. Within ten minutes the server repeated the old answer instead, and the page said it was saved or deleted (`web/app.ts`).
+- [Fixed] A failure you did not ask for no longer replaces the line of an action. When a machine's status could not be read, "Releasing storefront…" or "Pulled 3 refs" turned into that error; it now shows as a toast while the line is in use, and so does a lost GPU. If part of the page had failed to load, a finished release read "Could not complete the action". A slow status answer also no longer overwrites a newer one (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

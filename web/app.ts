@@ -327,6 +327,12 @@ function setStatus(id: string, text: string, tone: "" | "good" | "bad" = "") {
   s.textContent = text;
 }
 
+/** A failure no click asked for. It goes to a toast while the line holds an action's message, which may still be running. */
+function report(text: string) {
+  if ($("action-status").textContent) activity.toast(text, "caution");
+  else setStatus("action-status", text, "bad");
+}
+
 /**
  * Set by boot's meta fetch; `undefined` until it lands. Fleet rendering reads it
  * only for the version suffix, so boot fetches meta and sessions in parallel
@@ -427,7 +433,7 @@ async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: n
   } catch (e) {
     if (gen !== graphicsGen) return;
     console.warn("sortie-manager: plain graphics failed to load, topology unavailable", e);
-    setStatus("action-status", "Plain graphics failed to load, so the topology map is unavailable. Reload the page to try again.", "bad");
+    report("Plain graphics failed to load, so the topology map is unavailable. Reload the page to try again.");
     return;
   }
   if (gen !== graphicsGen) return;
@@ -507,7 +513,7 @@ async function mountGraphics() {
       if (gen !== graphicsGen) return; // a newer mount owns the hosts now
       const lost = () => {
         storeSet(MODE_KEY, "potato");
-        setStatus("action-status", "GPU lost. Using plain graphics.", "bad");
+        report("GPU lost. Using plain graphics.");
         syncModeRadios();
         void mountGraphics().catch((e: unknown) => console.warn("sortie-manager: graphics mount failed", e));
       };
@@ -604,7 +610,7 @@ function drawTopology() {
   );
   void guard(lanesPromise.then((lanes) => {
     if (lastGraph === g) lanes(g, visibleItems(), select, drawTopology, items.length ? "" : emptyFleetText());
-  }), "action-status");
+  }), "action-status", true);
   topo?.render(g, layoutOf(g, host.clientWidth, host.clientHeight));
 }
 
@@ -1031,7 +1037,7 @@ function renderDashboard() {
   box.hidden = selected !== null || items.length === 0;
   if (box.hidden || !view.value) stopWorkload();
   if (box.hidden) return hideWall();
-  return guard(insightsModule().then(paintDashboard), "action-status");
+  return guard(insightsModule().then(paintDashboard), "action-status", true);
 }
 
 function emptyDashboard(): HTMLElement {
@@ -1496,14 +1502,18 @@ function renderFacts(status?: Status) {
   );
 }
 
+/** Bumped per status read: a slow earlier one must not overwrite a newer answer. */
+let statusGen = 0;
+
 function readStatus(id: string) {
+  const gen = ++statusGen;
   void api<Status>(`sessions/${encodeURIComponent(id)}`).then(
     (s) => {
-      if (id !== selected) return;
+      if (id !== selected || gen !== statusGen) return;
       lastStatus = s;
       renderFacts(s);
     },
-    (e: Error) => id === selected && setStatus("action-status", `Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`, "bad"),
+    (e: Error) => id === selected && gen === statusGen && report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`),
   );
 }
 
@@ -3274,8 +3284,8 @@ async function boot() {
   });
 }
 
-/** Event-handler promises: a rejection they do not handle themselves is shown, not dropped as an unhandled rejection. */
-async function guard(p: Promise<unknown>, statusId?: string) {
+/** Event-handler promises: a rejection they do not handle themselves is shown, not dropped as an unhandled rejection. A `background` one runs at every redraw and leaves a line in use alone. */
+async function guard(p: Promise<unknown>, statusId?: string, background = false) {
   try {
     await p;
   } catch (e) {
@@ -3287,7 +3297,7 @@ async function guard(p: Promise<unknown>, statusId?: string) {
       announceDoctor.textContent = `Could not load preflight: ${errMessage(e)}. Press Run checks to try again.`;
       $("doctor-checks").replaceChildren(el("li", { className: "status-line bad", "aria-hidden": "true" }, `Could not load preflight: ${errMessage(e)}.`));
     }
-    else if (statusId) setStatus(statusId, `Could not complete the action: ${errMessage(e)}. Check the connection, then try again.`, "bad");
+    else if (statusId && !(background && $(statusId).textContent)) setStatus(statusId, `Could not complete the action: ${errMessage(e)}. Check the connection, then try again.`, "bad");
   }
 }
 

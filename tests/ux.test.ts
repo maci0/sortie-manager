@@ -1031,3 +1031,19 @@ test("saving a preset hands focus back to the button that opened its name field"
 test("Clear filters keeps focus across a dashboard rebuild", () => {
   expect(fnBody("function emptyDashboard(")).toContain('clear.dataset.focusKey = "clear-filters";');
 });
+
+test("what no click asked for never replaces the line of an action", () => {
+  // A status read that failed late put its error over "Releasing storefront…" and over the result of a pull.
+  expect(fnBody("function report(")).toContain('if ($("action-status").textContent) activity.toast(text, "caution");');
+  const read = fnBody("function readStatus(");
+  expect(read).toContain("report(`Could not read this machine's status: ");
+  expect(read).not.toContain("setStatus(");
+  // Two reads of one machine overlap when its state changes: the older answer must not win.
+  expect(read.match(/gen (!==|===) statusGen/g)).toHaveLength(2);
+  expect(app).toContain('report("GPU lost. Using plain graphics.")');
+  expect(app).toContain('report("Plain graphics failed to load, ');
+  // Every redraw retries these two chunks, so their failure would come back over the line at each poll.
+  expect(fnBody("function drawTopology(")).toContain('}), "action-status", true);');
+  expect(fnBody("function renderDashboard(")).toContain('"action-status", true);');
+  expect(fnBody("async function guard(")).toContain("else if (statusId && !(background && $(statusId).textContent)) setStatus(");
+});
