@@ -222,6 +222,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In Firefox, a terminal shows the output and exit code of a program that ends at once, and why the server refused one. Firefox drops whatever arrives together with the close of a socket it is still opening, so a launch the server refused read "Launch outcome unknown". The server now closes a terminal's socket once the page has sent something, or two seconds after the exit code.
 - [Fixed] An emoji in a terminal takes two cells, as the program on the machine counts it. It took one, so the rest of its line stood one cell too far left per emoji: borders of split panes and tables did not line up, and the shell's cursor was not where the next key went.
 - [Fixed] A terminal takes text that arrives without a key press: from the system's emoji picker, dictation or a text tool. It ignored all of it.
+- [Fixed] **End** beside a process works when a telemetry sample arrives while it is pressed. The sample replaced the row under the mouse button or the key, and the press was lost.
+- [Fixed] The desktop previews of the summary close as soon as a machine is opened. They kept running behind it for up to 15 seconds.
+- [Fixed] A screen reader says that the fleet cannot be read. It said nothing about it, and it repeated the unchanged note under the gauntlet totals every minute and every message still on screen with each new one.
+- [Fixed] While a pull or release runs, its line stays when another machine is opened. The buttons there are disabled until it ends, and nothing said why.
+- [Fixed] Machines without a name whose repositories share a name, such as a fork and its original, can be told apart: the row shows the owner and the repository.
+- [Fixed] Entries in the activity list carry the weekday. A list that spans days showed only times.
+- [Fixed] **Clone** of a machine on your own SSH server says that the SSH user is missing. sortie lists `deploy@box` as `box`, so the copy signed in as your local user.
 - [Internal] `config.example` names `SORTIE_MANAGER_OTLP_TOKEN` as the one secret in it instead of saying it holds none, and an interrupted `tests/config.test.ts` run no longer leaves directories in `tests/`.
 - [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown. The server, `sortie` errors, failed launch copies and rejected artifact answers all use it, so long command output is masked over the same window everywhere.
 - [Internal] The desktop delivery notes in the source say what a backed-up socket does with a frame (it is queued, not dropped). No behavior change.
