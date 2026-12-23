@@ -275,7 +275,8 @@ export function parseJournal(output: string): RunStats | { error: string } | nul
     st.started ??= parseInstantMs(ts) !== null ? ts : null;
     if (doing === "starting" || doing === "idle") continue;
     for (const name of doing.split(", ").map((r) => r.replace(/ \(.*|…$/, ""))) {
-      const at = known.findIndex((k) => k.startsWith(name));
+      const same = known.indexOf(name);
+      const at = same < 0 ? known.findIndex((k) => k.startsWith(name)) : same; // the last name can be cut
       if (at < 0) unknown++;
       else known.splice(at, 1); // another directory can run the same review
     }

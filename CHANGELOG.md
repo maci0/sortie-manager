@@ -200,6 +200,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The Result card shows an integer past 2^53, such as a time in nanoseconds or a 64-bit seed, with the digits the job printed. `1766543210123456789` was shown as `1766543210123456800`.
 - [Fixed] A filesystem is shown as full as `df` says. The page divided used by the raw size, but ext4 keeps 5% for root and btrfs has space it cannot allocate: a full ext4 disk read 94%, and a btrfs disk can run full without ever reaching the 90% at which the disk alert is raised. The Size column now shows what can be used: used plus available.
 - [Fixed] The preview of a desktop whose VNC server wants a password says so and ends. It said "Connecting" for as long as the wall was open and kept an SSH connection busy.
+- [Fixed] A gauntlet that was killed no longer counts its open reviews as in flight, a resumed one no longer counts them twice, and one review running in two lanes or two directories counts as two. A killed run with several lanes stayed "2 in flight" for good, so its machine never appeared under "Idle gauntlet machines".
+- [Fixed] The Nomad dialog answers within 8 seconds when a worker has stopped responding. Usage was read for four allocations at a time, each read waiting its full 8 seconds, so for a job with 32 allocations on such a worker, Refresh disabled the buttons for half a minute and then showed the job as running after Nomad had marked it lost.
 - [Internal] `config.example` names `SORTIE_MANAGER_OTLP_TOKEN` as the one secret in it instead of saying it holds none, and an interrupted `tests/config.test.ts` run no longer leaves directories in `tests/`.
 - [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown. The server, `sortie` errors, failed launch copies and rejected artifact answers all use it, so long command output is masked over the same window everywhere.
 - [Internal] The desktop delivery notes in the source say what a backed-up socket does with a frame (it is queued, not dropped). No behavior change.
@@ -219,8 +221,6 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Two comments in `src/server.ts` no longer say that a refused launch keeps its key (it frees it) and that a failed scrape is cached.
 - [Internal] Two comments in `web/alerts.ts` and `web/app.ts` name the right module for the timer type and say what the page-load timing report does.
 - [Internal] Two comments in `src/redact.ts` give the actual reason for the order of its patterns, and a test holds it.
-- [Fixed] A gauntlet that was killed no longer counts its open reviews as in flight, a resumed one no longer counts them twice, and one review running in two lanes or two directories counts as two. A killed run with several lanes stayed "2 in flight" for good, so its machine never appeared under "Idle gauntlet machines".
-- [Fixed] The Nomad dialog answers within 8 seconds when a worker has stopped responding. Usage was read for four allocations at a time, each read waiting its full 8 seconds, so for a job with 32 allocations on such a worker, Refresh disabled the buttons for half a minute and then showed the job as running after Nomad had marked it lost.
 
 ## [0.15.0] - 2026-12-23
 

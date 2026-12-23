@@ -327,6 +327,8 @@ test("reviews in flight are those the checkout's lock names: gauntlet holds a re
     // Killed (past the highest pid): the lanes the journal still has open died with it.
     const lanes = [...first, start("b-review"), start("c-review")];
     expect(await read(note("b-review (claude), c-review (claude)", run, 4194304), lanes)).toEqual([at, 1, 0]);
+    // One review's name begins another's.
+    expect(await read(note("b (claude), b-review (claude)"), [...first, start("b-review"), start("b")])).toEqual([at, 1, 2]);
     // Resumed: the successor's `run_start` ends them too, one directory at a time.
     const again = (dir: string) => ev({ ev: "run_start", ts: at, dir });
     expect(await read(note("d-review (claude)"), [...lanes, again(checkout)])).toEqual([at, 1, 1]);
