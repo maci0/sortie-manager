@@ -231,6 +231,18 @@ test("the lanes panel is rebuilt only when what it shows changes, not on every t
   });
 });
 
+test("a map view the browser brings back after a reload shows its panel without a change event", () => {
+  withRecordingDom(() => {
+    const picker = { value: "links", options: [{}], onchange: () => {} };
+    const panel = { hidden: false, style: {}, querySelectorAll: () => [], replaceChildren() {} }, map = { hidden: true };
+    Object.assign(document, { activeElement: null, querySelector: () => picker, getElementById: (id: string) => id === "lanes" ? panel : map });
+    const shown = () => { lanes({ selected: null, activity: null, machines: [] }, [], () => {}, () => {}, ""); return { panel: !panel.hidden, map: !map.hidden }; };
+    expect(shown()).toEqual({ panel: false, map: true });
+    picker.value = "repo";
+    expect(shown()).toEqual({ panel: true, map: false });
+  });
+});
+
 test("every keyboard stop the dashboard rebuilds is an HTML element with a focus key", () => {
   // The page restores focus after a poll only to an HTML element, by its key: without both, focus fell to the body every 15 s.
   for (const view of ["", "k0s", "blender", "gauntlet"]) {
