@@ -219,6 +219,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Two comments in `src/server.ts` no longer say that a refused launch keeps its key (it frees it) and that a failed scrape is cached.
 - [Internal] Two comments in `web/alerts.ts` and `web/app.ts` name the right module for the timer type and say what the page-load timing report does.
 - [Internal] Two comments in `src/redact.ts` give the actual reason for the order of its patterns, and a test holds it.
+- [Fixed] A gauntlet that was killed no longer counts its open reviews as in flight, a resumed one no longer counts them twice, and one review running in two lanes or two directories counts as two. A killed run with several lanes stayed "2 in flight" for good, so its machine never appeared under "Idle gauntlet machines".
+- [Fixed] The Nomad dialog answers within 8 seconds when a worker has stopped responding. Usage was read for four allocations at a time, each read waiting its full 8 seconds, so for a job with 32 allocations on such a worker, Refresh disabled the buttons for half a minute and then showed the job as running after Nomad had marked it lost.
 
 ## [0.15.0] - 2026-12-23
 

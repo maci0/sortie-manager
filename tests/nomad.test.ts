@@ -442,6 +442,31 @@ test("a Nomad body that stalls after headers times out on the idle deadline inst
   }
 });
 
+test("a worker that stopped answering costs a status one read deadline, however many allocations it runs", async () => {
+  // A machine that ended or froze keeps its allocations "running" until Nomad misses its
+  // heartbeat, and until then the stats read of each hangs.
+  const fake = fakeTimers();
+  const list = Array.from({ length: 32 }, (_, i) => ({ ID: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`, ClientStatus: "running" }));
+  const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : input.toString();
+    if (url.endsWith("/allocations")) return Response.json(list);
+    if (url.endsWith("/evaluations")) return Response.json([]);
+    const signal = defined(init?.signal);
+    return new Promise<Response>((_resolve, reject) => { signal.addEventListener("abort", () => reject(Error("The operation was aborted")), { once: true }); });
+  }, { preconnect: fetch.preconnect }));
+  try {
+    let settled = false;
+    const pending = nomad(cfg, job, "status", new Set(), undefined, fake).finally(() => { settled = true; });
+    await until(() => get.mock.calls.length === 34);
+    fake.advance(8000);
+    await until(() => settled);
+    expect(settled).toBe(true);
+    expect(await pending).toMatchObject({ total: 32, allocations: list.map(a => ({ id: a.ID, state: "running", cpu: null, rss: null })) });
+  } finally {
+    get.mockRestore();
+  }
+});
+
 test("Nomad optional status reads log their failure instead of vanishing silently", async () => {
   const { lines: seen, restore: restoreStderr } = captureStderr();
   const get = spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: URL | RequestInfo) => {
