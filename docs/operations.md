@@ -12,4 +12,4 @@ Select a running machine with the built-in **paseo** profile. The profile card s
 
 Enter an available local TCP port and choose **Start Paseo forward**. The manager runs `sortie port` over the session's SSH connection. Both ends bind to loopback. The manager displays the address on the host where it runs. Pass that address to a Paseo client on that host, for example `paseo --host 127.0.0.1:6767 ls`. This requires a sortie build with `port` and an SSH server that permits direct TCP forwarding.
 
-The forward allows local processes on the manager host to contact the daemon. Use it on a trusted host. **Stop Paseo forward** closes the forward while the remote daemon keeps running. A successful release or graceful manager shutdown also closes it.
+The forward allows local processes on the manager host to contact the daemon. Use it on a trusted host. **Stop Paseo forward** closes the forward while the remote daemon keeps running. A successful release or graceful manager shutdown also closes it, and so does the first fleet refresh after the session was pruned or removed outside the manager.

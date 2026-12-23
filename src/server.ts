@@ -709,11 +709,24 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
     return info;
   };
 
+  /** `sortie port` reconnects forever, so each listing ends the forwards of sessions pruned here or removed elsewhere. `ls` skips a session file it cannot read and still succeeds: a missing row counts only once `status` answers `not_found`. */
+  async function lsFresh(): Promise<SortieResult> {
+    const forwards = paseoTunnels.ids();
+    const r = await sortieJSON(cfg, ["ls"], undefined, { logFailure: true });
+    const rows = r.ok ? (r.data as { items?: { id?: unknown }[] } | null)?.items : undefined;
+    if (!Array.isArray(rows)) return r;
+    await Promise.all(forwards.filter((id) => !rows.some((row) => row?.id === id)).map(async (id) => {
+      const s = await sortieJSON(cfg, ["status", "--", id]);
+      if (!s.ok && s.kind === "not_found") paseoTunnels.stop(id);
+    }));
+    return r;
+  }
+
   const lsCache = new Map<string, { at: number; answer: Promise<SortieResult> }>();
   function lsCached(): Promise<SortieResult> {
     // Was this ask served from an already-settled cache entry? Captured synchronously, before ttlCached can settle a fresh probe under this same call.
     const replay = (lsCache.get("ls") as { settled?: boolean } | undefined)?.settled === true;
-    const answer = ttlCached(lsCache, "ls", LS_TTL_MS, () => sortieJSON(cfg, ["ls"], undefined, { logFailure: true }), (r) => !r.ok && r.kind === "spawn");
+    const answer = ttlCached(lsCache, "ls", LS_TTL_MS, lsFresh, (r) => !r.ok && r.kind === "spawn");
     // A cached non-spawn failure (remote/internal/protocol) replays for LS_TTL_MS with no fresh probe and no fresh sortie line: each replay re-logs under the asking request's rid so its 502 pivots to the cause (the fresh serve already logged inside sortieJSON under the probing request's rid; a falsy replay joins that flight and adds nothing). Spawn failures evict at once and never replay.
     return answer.then((r) => {
       if (replay && !r.ok && r.kind !== "spawn") {

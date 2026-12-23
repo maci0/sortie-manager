@@ -117,6 +117,11 @@ export class PaseoTunnels {
     return tunnel?.ready ? tunnel.port : null;
   }
 
+  /** Sessions with a forward, starting or live. */
+  ids(): string[] {
+    return [...this.tunnels.keys()];
+  }
+
   async start(id: string, local: number, remote: () => Promise<number | null>): Promise<boolean> {
     if (this.closed || !SESSION_ID.test(id) || !validPort(local)) return false;
     // Idempotent start: a retry (lost response, double-click) for the same requested
