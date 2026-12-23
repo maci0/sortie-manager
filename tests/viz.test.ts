@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import { draw } from "../web/history.ts";
 import { SERIES } from "../web/series.ts";
 import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
-import { createGpuScope } from "../web/viz/gpu.ts";
+import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
 import { PotatoScope } from "../web/viz/potato.ts";
-import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart } from "../web/viz/model.ts";
+import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
   // A huge finite tangent squares to Infinity, which passes a bare > 0 check and
@@ -279,7 +279,9 @@ test("both scope paths guard zero-size hosts, bad maxima and non-finite samples"
   expect(potato).toContain("if (!scale) return;");
   expect(gpu).toContain("if (!scale) return;");
   // The GPU topology guards zero-size before clearing, so minimizing holds the last picture instead of blanking the scene.
-  expect(gpu.indexOf("if (!graph || !size) return;")).toBeLessThan(gpu.indexOf("clear();", gpu.indexOf("function rebuild()")));
+  const guard = gpu.indexOf("if (!graph || !size) {");
+  expect(guard).toBeGreaterThan(-1);
+  expect(guard).toBeLessThan(gpu.indexOf("clear();", gpu.indexOf("function rebuild()")));
   expect(potato).toContain("if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;");
 });
 
@@ -531,7 +533,9 @@ test("the idle GPU import is probed first, so a browser with no WebGL2/WebGPU ne
   const probe = app.indexOf('getContext("webgl2")');
   const gpuImport = app.indexOf('import("./viz/gpu.ts")');
   expect(probe).toBeGreaterThan(-1);
-  expect(app.indexOf("mountPotato(topoHost, scopeHost)")).toBeLessThan(probe);
+  const potatoFirst = app.indexOf("await mountPotato(topoHost, scopeHost, gen);");
+  expect(potatoFirst).toBeGreaterThan(-1);
+  expect(potatoFirst).toBeLessThan(probe);
   expect(probe).toBeLessThan(gpuImport);
   expect(app).toContain("if (!gpuCapable) return;");
 });
@@ -760,7 +764,7 @@ test("the potato renderer is split from the entry chunk and names a failed load"
   // Statically importing potato priced its bytes into the entry every visit parses
   // before first paint; mountPotato now awaits the dynamic chunk (modulepreloaded
   // low by src/server.ts), and a failed chunk names itself on the status line.
-  expect(app).not.toContain('import { PotatoScope, PotatoTopology } from "./viz/potato.ts";');
+  expect(app).not.toContain('import { PotatoScope } from "./viz/potato.ts";');
   expect(app).toContain('import("./viz/potato.ts")');
   expect(app).toContain("Plain graphics failed to load");
   expect(app).toContain("async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: number)");
@@ -922,5 +926,68 @@ test("a lone sample's plate stays inside the plot and sits on its sample away fr
   } finally {
     for (const s of spies) s.mockRestore();
     for (const [k, d] of saved) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
+  }
+});
+
+/** Runs `body` against a stubbed DOM whose every element is `node()`, then restores the globals. */
+async function withDom(ctx: unknown, body: (host: HTMLElement) => void | Promise<void>): Promise<void> {
+  class Element {}
+  const node = (): object => Object.assign(new Element(), {
+    style: { setProperty() {} }, setAttribute() {}, addEventListener() {}, removeEventListener() {}, remove() {}, append() {}, appendChild() {}, prepend() {}, replaceChildren() {},
+    parentNode: null, ownerDocument: { defaultView: { Element } }, clientWidth: 900, clientHeight: 170, width: 0, height: 0, getContext: () => ctx,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 900, height: 170 }), matches: () => false, contains: () => false,
+  });
+  const stubs: Record<string, unknown> = {
+    document: { createElement: node, createElementNS: node, activeElement: null },
+    window: { devicePixelRatio: 1 },
+    ResizeObserver: class { observe() {} disconnect() {} },
+  };
+  const saved = Object.keys(stubs).map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const);
+  for (const [k, value] of Object.entries(stubs)) Object.defineProperty(globalThis, k, { value, configurable: true, writable: true });
+  try {
+    await body(node() as HTMLElement);
+  } finally {
+    for (const [k, d] of saved) if (d) Object.defineProperty(globalThis, k, d); else Reflect.deleteProperty(globalThis, k);
+  }
+}
+
+const LAMPS: Lamp[] = ["failed", "caution", "running", "idle"];
+/** 120 machines on one hub: too many for labelled rows, so `layout` packs them into rows of squares. */
+const packed = (selected: string | null): Graph => ({
+  machines: Array.from({ length: 120 }, (_, i) => ({ id: `m${i}`, label: `m${i}`, detail: "", lamp: defined(LAMPS[i % 4]), backend: "grok" })), selected, activity: null,
+});
+
+test("the GPU map presents a rebuild at once and redraws on ticks only while a route pulses", async () => {
+  let frames = 0;
+  let lost = false;
+  let tick: (now: number) => void = () => {};
+  const spies = [
+    spyOn(WebGPURenderer.prototype, "init").mockImplementation(async function (this: WebGPURenderer) { return this; }),
+    spyOn(WebGPURenderer.prototype, "render").mockImplementation(() => { frames++; }),
+    spyOn(WebGPURenderer.prototype, "setAnimationLoop").mockImplementation(async (cb) => { if (cb) tick = cb as typeof tick; }),
+    spyOn(WebGPURenderer.prototype, "dispose").mockImplementation(async () => {}),
+  ];
+  try {
+    await withDom(null, async (host) => {
+      const topo = await createGpuTopology(host, () => { lost = true; });
+      let now = 0;
+      const ticks = () => { const before = frames; for (let i = 0; i < 5; i++) tick(now += 40); return frames - before; };
+      // Sizing the canvas clears it: each rebuild must present before it returns, not on a later tick.
+      topo.render(packed(null));
+      expect(frames).toBe(1);
+      expect(ticks()).toBe(0); // no route, so no motion to draw
+      topo.onFocus?.("m3");
+      expect(frames).toBe(2);
+      expect(ticks()).toBe(0);
+      topo.render(packed("m50"));
+      expect(frames).toBe(3);
+      expect(ticks()).toBe(5);
+      topo.render(packed("not listed")); // selected, but filtered out of the map
+      expect(ticks()).toBe(0);
+      expect(lost).toBe(false);
+      await topo.dispose();
+    });
+  } finally {
+    for (const s of spies) s.mockRestore();
   }
 });
