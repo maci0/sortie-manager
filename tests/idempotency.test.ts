@@ -260,6 +260,24 @@ test("a guarded run that outlives the retention window still joins duplicates, a
   expect(await ledger.guarded("client-a", "op", "h", async () => "again")).toEqual({ kind: "ran", value: "again" });
 });
 
+test("a caller's own finished key replays even while the same operation runs again elsewhere", async () => {
+  const ledger = new DedupLedger<string>(60_000, 8, () => 0);
+  const again = async () => "ran twice";
+  expect(await ledger.guarded("client-a", "op", "h", async () => "first")).toEqual({ kind: "ran", value: "first" });
+  // A terminal holds the operation (no outcome to join): the retry was refused as a reused key.
+  const held = ledger.claimScoped(null, "op", "h");
+  expect(await ledger.guarded("client-a", "op", "h", again)).toEqual({ kind: "ran", value: "first" });
+  if (held.verdict === "claimed") ledger.release("op", held.token);
+  // Another caller's run holds it: the retry must get its own outcome, not that run's.
+  const other = ledger.guarded("client-b", "op", "h", async () => "second");
+  expect(await ledger.guarded("client-a", "op", "h", again)).toEqual({ kind: "ran", value: "first" });
+  expect(await other).toEqual({ kind: "ran", value: "second" });
+  // A key already spent on another payload conflicts instead of joining the running one.
+  const third = ledger.guarded(null, "op", "h3", async () => "third");
+  expect(await ledger.guarded("client-a", "op", "h3", again)).toEqual({ kind: "mismatch" });
+  expect(await third).toEqual({ kind: "ran", value: "third" });
+});
+
 test("settled guarded operations do not use up the replay capacity", async () => {
   // Each settled operation left a spent claim the cap could not evict, so after
   // `maxEntries` operations every call evicted all retained replays instead.

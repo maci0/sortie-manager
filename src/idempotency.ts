@@ -172,6 +172,10 @@ export class DedupLedger<T> {
   async guarded(clientKey: string | null, opKey: string, hash: string, run: () => Promise<T>): Promise<DedupResult<T>> {
     const t = this.now();
     this.prune(t);
+    // The caller's own key first: its outcome is the answer to its retry, whatever run of
+    // the same operation holds `opKey` by then.
+    const own = clientKey ? this.entries.get(clientKey) : undefined;
+    if (own && !own.claim) return own.hash !== hash ? { kind: "mismatch" } : { kind: "ran", value: await defined(own.promise) };
     const opHit = this.entries.get(opKey);
     if (opHit) {
       // A claim without a promise is a run outside this ledger (a terminal), with no
@@ -189,15 +193,8 @@ export class DedupLedger<T> {
       });
       return { kind: "ran", value };
     }
-    if (clientKey) {
-      const hit = this.entries.get(clientKey);
-      if (hit) {
-        if (hit.claim && !pastMs(t, hit.at, this.ttlMs)) return { kind: "mismatch" };
-        if (hit.hash !== hash) return { kind: "mismatch" };
-        if (hit.claim) this.entries.delete(clientKey);
-        else return { kind: "ran", value: await defined(hit.promise) };
-      }
-    }
+    // A terminal's claim on this key alone (its operation already ended) has no outcome to replay.
+    if (own) return { kind: "mismatch" };
     this.cap();
     const token = {};
     const { promise: entryPromise, resolve: settleEntry, reject: failEntry } = Promise.withResolvers<T>();

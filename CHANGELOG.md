@@ -6,6 +6,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 
 - [Fixed] A pull, release, prune, kill or component update that runs longer than the ten-minute retry window is still joined by a duplicate request instead of being started a second time, its retry window counts from when it finishes, and finished actions no longer push other retained replies out of the window early.
 - [Fixed] Retrying a finished component update in a terminal tab that fails to open no longer lets another update start on a machine that is already updating, or runs the finished one again.
+- [Fixed] Retrying a finished action with its own `Idempotency-Key` returns its own reply while the same action is running again elsewhere. A keyed component update retried during a terminal update was refused with a 409 saying the key belonged to a different update.
 
 ## [0.15.0] - 2026-12-23
 
