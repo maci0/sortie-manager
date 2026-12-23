@@ -214,10 +214,11 @@ test("redact does not take a flag or half a sign for the value", () => {
   }
 });
 
-test("redact leaves what sortie says about a missing GitHub token whole", () => {
-  for (const text of ["no GitHub token: set GH_TOKEN or run gh auth login (gh auth token: exit status 1)", "no GitHub token: set GH_TOKEN or run gh auth login"]) expect(redact(text)).toBe(text);
+test("redact leaves sortie's hints about tokens and keys whole", () => {
+  for (const text of ["labels[0] must be KEY=VALUE (valid key, 256 byte value)", "--provider-opt must be KEY=VALUE", "regenerate it with ssh-keygen -y -f ~/.ssh/id_ed25519 > ~/.ssh/id_ed25519.pub", "no GitHub token: set GH_TOKEN or run gh auth login (gh auth token: exit status 1)", "no GitHub token: set GH_TOKEN or run gh auth login"]) expect(redact(text)).toBe(text);
   expect(redact("token: set")).toBe("token: [redacted]");
   expect(redact("password: exit")).toBe("password: [redacted]");
+  expect(redact("KEY=VALUE1 KEY=VALUE,hunter2 --api-keygen hunter2 -keygen hunter2")).toBe("KEY=[redacted] KEY=[redacted] --api-keygen [redacted] -keygen [redacted]");
 });
 
 test("redact hides a value assigned to a quoted or bracketed name", () => {
