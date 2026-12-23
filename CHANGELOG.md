@@ -8,6 +8,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Removed font-renaming branches from the page build that could not run, and corrected its comments. The built page is byte-identical.
 - [Fixed] Pasting the startup link into a tab that already shows the sign-in page signs in, as that page says it does. It did nothing and left the token in the address bar. The Try again button is 44px tall on touch screens.
 - [Internal] Removed two ids and the `h4` selectors that nothing on the page uses.
+- [Fixed] Fleet topology tiles are no longer cut off at the bottom in windows about 680 to 720px tall. On narrow screens, table numbers no longer break in the middle (`719/1`), profile names in the chart legend stay whole, and the workload lifetime hint has a gap above it.
 
 ## [0.15.0] - 2026-12-23
 
