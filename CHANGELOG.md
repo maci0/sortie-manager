@@ -183,6 +183,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The keyboard focus ring shows in full on terminal tabs, their close buttons and the log search results. Their panels scroll and cut it off. In forced colors the selected terminal tab now looks different with focus.
 - [Internal] Link curves and pulse phase moved from `web/viz/model.ts` to `web/viz/flow.ts`. Only Full graphics use them, and they were part of the first page load, which had outgrown its size limit.
 - [Security] A website open in the same browser can no longer switch off trace counts. It could post to the trace endpoint without a token, and after ten such posts the server refused the real exporter too, for up to a minute. Posts from other sites are now refused before they count as an attempt (`src/server.ts`).
+- [Fixed] A machine missing from the fleet because `sortie` cannot read its session file is no longer missing without a reason. This happens when a newer `sortie` wrote the file, or when it was cut short. The log names the session and the cause once, and `GET /api/sessions` has them in `warnings` for as long as they hold (`src/sortie.ts`, `src/server.ts`).
 
 ## [0.15.0] - 2026-12-23
 
