@@ -11,6 +11,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The grouped topology panel is no longer rebuilt every two seconds while a machine is open, only when something it shows changes. A click held across a rebuild was lost, and a focused tile was focused, and read out, again each time.
 - [Fixed] Keyboard focus stays on the start-page session chart, the legend, a profile page's readings table, worker filter, Refresh button and the k0s diagram when the fleet refreshes. The chart keeps its cursor position. A machine or group listed in two cards keeps focus in the card it was in.
 - [Changed] Removed an unused origin point from the topology layout.
+- [Fixed] The profile legend, a profile page's readings table and the k0s diagram keep their scroll position when the fleet refreshes, instead of jumping back to the start every 15 seconds. Another profile page starts at the top.
 
 ## [0.15.0] - 2026-12-23
 

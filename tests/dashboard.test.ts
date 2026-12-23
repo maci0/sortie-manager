@@ -135,7 +135,10 @@ test("creation timeline ticks are even whole numbers up to the fleet size", () =
   expect(readFileSync("web/insights.ts", "utf8")).toContain("for (const value of countTicks(count)) {");
 });
 
-type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; dataset: Record<string, string>; on: Record<string, (e: unknown) => void>; tabIndex?: number; textContent?: string };
+type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; dataset: Record<string, string>; on: Record<string, (e: unknown) => void>; tabIndex?: number; role?: string; scrollTop?: number; scrollLeft?: number; textContent?: string };
+/** What `document.querySelectorAll` finds: the dashboard now on the page, reduced to its scroll regions. */
+let page: FakeNode[] = [];
+let frames: (() => void)[] = [];
 /** Runs `body` with a document whose elements only record what the dashboard puts on them. */
 function withRecordingDom<T>(body: () => T): T {
   type Made = ReturnType<typeof make>;
@@ -148,12 +151,12 @@ function withRecordingDom<T>(body: () => T): T {
       append(...kids: unknown[]) { node.replaceChildren(...node.children, ...kids); }, prepend(...kids: unknown[]) { node.replaceChildren(...kids, ...node.children); },
       replaceChildren(...kids: unknown[]) { node.children = kids; for (const k of kids) if (typeof k === "object") (k as Made).up = node; },
       after(kid: unknown) { place(1, kid); }, before(kid: unknown) { place(0, kid); }, remove() {},
-      get childNodes() { return node.children; }, get cells() { return node.children; },
+      get childNodes() { return node.children; }, get cells() { return node.children; }, get rows() { return node.children; },
     };
     const place = (offset: number, kid: unknown) => { node.up?.children.splice(node.up.children.indexOf(node) + offset, 0, kid); (kid as Made).up = node.up; };
     return node;
   }
-  const fakes = { document: { createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {}, Option: function Option() { return make("option"); } };
+  const fakes = { requestAnimationFrame: (f: () => void) => frames.push(f), document: { querySelectorAll: () => page, createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {}, Option: function Option() { return make("option"); } };
   const had = Object.entries(fakes).map(([name, value]) => {
     const old = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
@@ -265,4 +268,26 @@ test("the session chart's keyboard cursor survives the rebuild a poll makes, and
   const third = draw();
   third.fire("focus");
   expect(third.at()).toBeNull();
+});
+
+test("scroll regions keep their position over a poll, and start at the top on another page", () => {
+  const show = (view: string, profile = view) => {
+    const nodes = dashboard(view, [{ machine: "running", profile }]);
+    page = nodes.filter((n) => (n.attrs["role"] ?? n.role) === "region");
+    // Replacing or re-attaching an element puts its scroll back to the start.
+    for (const n of page) n.scrollTop = n.scrollLeft = 0;
+    withRecordingDom(() => { for (const f of frames.splice(0)) f(); });
+    return page;
+  };
+  const at = () => page.map((n) => [n.dataset["focusKey"], n.scrollTop, n.scrollLeft]);
+  try {
+    for (const n of show("k0s")) { n.scrollTop = 90; n.scrollLeft = 40; }
+    show("k0s");
+    expect(at()).toEqual([["readings", 90, 40], ["k0s-diagram", 90, 40], ["legend", 90, 40]]);
+    show("bench");
+    expect(at()).toEqual([["readings", 0, 0], ["legend", 0, 0]]);
+  } finally {
+    page = [];
+    frames = [];
+  }
 });

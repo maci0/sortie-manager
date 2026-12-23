@@ -252,8 +252,26 @@ type Context = Sampling & {
   sorters: Record<"state" | "rate" | "oldest", (a: Item, b: Item) => number>;
 };
 
+const scrollRegions = () => [...document.querySelectorAll<HTMLElement>('#dashboard [role="region"][data-focus-key]')];
+let shownView: string | undefined;
+
+/** Scrolls each region back to where it was once the page has swapped the new cards in. A replaced or re-attached element starts at the top. */
+function keepScroll(view: string): void {
+  const same = view === shownView;
+  shownView = view;
+  const kept = new Map(same ? scrollRegions().filter((r) => r.scrollTop || r.scrollLeft).map((r) => [r.dataset.focusKey, [r.scrollTop, r.scrollLeft] as const]) : []);
+  if (!kept.size) return;
+  requestAnimationFrame(() => {
+    for (const region of scrollRegions()) {
+      const at = kept.get(region.dataset.focusKey);
+      if (at) [region.scrollTop, region.scrollLeft] = at;
+    }
+  });
+}
+
 export function overview(items: Item[], ctx: Context): HTMLElement[] {
   const { view, now, duration, since, setFilter, changeView, select, shortName, hubOf, runs, tokRate, tok, sorters } = ctx;
+  keepScroll(view);
   /** Start-page machine row with lamp, name, figure and location. Click to open. */
   function machineRow(card: string, i: Item, figure: string): HTMLElement {
     const nameSpan = el("span", { className: "name" }, shortName(i));

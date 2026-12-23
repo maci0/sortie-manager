@@ -284,12 +284,9 @@ export function profilePanel(profile: string, items: Item[], runs: Record<string
   // the common same-order poll compares fields in place with no allocation.
   const seen = items.map((i) => ({ ...i }));
   if (!active || !sameBoard(active.seen, seen) || profile === "gauntlet") {
-    const offset = active?.panel.querySelector("table")?.parentElement?.scrollTop ?? 0;
     stopSampling();
     const controller = new AbortController();
     active = { seen, controller, ...board(profile, items, runs, select, context, controller.signal) };
-    const scroll = active.panel.querySelector("table")?.parentElement;
-    if (scroll && offset) requestAnimationFrame(() => { scroll.scrollTop = offset; });
   } else active.reorder(items);
   active.update();
   return profile === "k0s" ? [active.panel, network()] : [active.panel];
