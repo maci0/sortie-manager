@@ -286,8 +286,9 @@ export class Dock {
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: term.cols, r: term.rows }));
     };
     const ro = new ResizeObserver(resize);
+    let opened = false;
     // The URL carries the size from before the socket opened.
-    ws.addEventListener("open", resize);
+    ws.addEventListener("open", () => { opened = true; resize(); });
     ro.observe(pane);
     setDispose(() => {
       ro.disconnect();
@@ -326,13 +327,14 @@ export class Dock {
         console.warn("sortie-manager: terminal websocket error");
       });
       ws.addEventListener("close", (e) => {
-        // `e.reason` carries the server's refusal (for example, "component update already in progress");
-        // a bare numeric code tells the user nothing about what to do next.
-        // A components update whose tab closes is detached server-side (keepOnClose):
-        // "try again" there would invite a duplicate install racing the first.
-        const detached = params.kind === "components" && params.mode !== "check";
-        const why = code === null ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
-        const hint = detached && code === null ? " The update keeps running without this tab; reopen it from the machine to watch it." : code === null ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
+        // `e.reason` carries the server's refusal (for example, "too many live streams");
+        // a bare numeric code tells the user nothing about what to do next. With 1011 the server
+        // refused or ended the stream, so an exit code before it is no process's.
+        const cut = code === null || e.code === 1011;
+        const why = cut ? (e.reason || `connection closed (${e.code})`) : `exited ${code}`;
+        // A components update the server took is detached from its tab (keepOnClose), and a second one is refused while it runs.
+        const detached = opened && code === null && e.code !== 1011 && params.kind === "components" && params.mode !== "check";
+        const hint = detached ? " The update keeps running without this tab. Press Check updates later to see whether it finished." : cut ? " Close this tab and try again, or open Shell instead." : code !== 0 ? " See the output above; close this tab when done." : " Close this tab to finish.";
         // The session is over: hide the cursor too. Every open() builds a new Terminal, which shows its own.
         term.write(`\x1b[?25l\r\n\x1b[2m[${why}]${hint}\x1b[0m\r\n`);
         resolve(code);

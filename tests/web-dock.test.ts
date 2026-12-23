@@ -162,6 +162,32 @@ test("xterm's style blocks, which the page's policy blocks, apply through an ado
   expect([css(), watch?.on.size]).toEqual([[], 0]);
 });
 
+test("a terminal the server refuses says why, and only an update it started is said to keep running", () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const wrote = spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  const k = dock();
+  const ending = (params: Record<string, string>, opened: boolean, exit: number | null, close: { code: number; reason: string }) => {
+    void k.d.open("tab", "/ws/term", params);
+    const ws = Socket.all.at(-1);
+    if (opened) ws?.fire("open");
+    if (exit !== null) ws?.fire("message", { data: JSON.stringify({ t: "exit", code: exit }) });
+    ws?.fire("close", close);
+    return /\[(?!\d+m|\?)(.*?)\](.*?)\./.exec(String(wrote.mock.lastCall?.[0]))?.slice(1, 3);
+  };
+  const update = { kind: "components", mode: "update" };
+  const again = " Close this tab and try again, or open Shell instead";
+  // `src/server.ts` at `STREAMING_MAX`, and a sortie that cannot run.
+  expect(ending({ kind: "shell" }, true, -1, { code: 1011, reason: "too many live streams" })).toEqual(["too many live streams", again]);
+  expect(ending(update, true, -1, { code: 1011, reason: "cannot run sortie" })).toEqual(["cannot run sortie", again]);
+  // Refused before the upgrade, or no server: nothing was started.
+  expect(ending(update, false, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", again]);
+  // A stalled reader: the server ends the update with its socket.
+  expect(ending(update, true, null, { code: 1011, reason: "terminal reader stalled" })).toEqual(["terminal reader stalled", again]);
+  expect(ending(update, true, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", " The update keeps running without this tab"]);
+  expect(ending({ kind: "shell" }, true, 1, { code: 1000, reason: "process exited" })).toEqual(["exited 1", " See the output above; close this tab when done"]);
+});
+
 async function desktop(thumbnail = false) {
   const pane = dom.document.createElement("div");
   pane.tabIndex = -1;
