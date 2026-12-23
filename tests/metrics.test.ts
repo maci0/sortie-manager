@@ -582,6 +582,20 @@ test("a long digit run or a padded label list costs linear time: one machine's p
   expect(render(page)).toBe("# HELP x one two\n# TYPE x untyped\nx{} 1\n");
 });
 
+test("suffixed names that all fold into one large family render in linear time", () => {
+  // `h_sum`, `h_sum_sum`, … each belong to the histogram typed after them.
+  let chain = "";
+  for (let name = "h_sum"; chain.length < 256 * 1024; name += "_sum") chain += `${name} 1\n`;
+  const base = Array.from({ length: 20_000 }, (_, i) => `h{a="${i}"} 1\n`).join("");
+  const page: Page = new Map();
+  addPage(page, `${chain}# TYPE h histogram\n${base}`, { machine: "m" });
+  const start = Date.now();
+  const out = render(page);
+  expect(Date.now() - start).toBeLessThan(1000);
+  expect(out.match(/^# TYPE /gm)).toHaveLength(1);
+  expect(out.split("\n")).toHaveLength(1 + chain.split("\n").length - 1 + 20_000 + 1);
+});
+
 test("a sample Prometheus would refuse is dropped, on both merge paths, instead of voiding the fleet page", () => {
   const page: Page = new Map();
   addPage(page, `good 1
