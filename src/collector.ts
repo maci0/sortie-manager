@@ -15,6 +15,7 @@ import type { StreamKind } from "./registry.ts";
 import { MAX_TIMER_MS, REAL_TIMERS, type CollectTimers } from "./timers.ts";
 import { collectorScript, parseInfo, parseSample, toMetrics, type Info, type Metrics, type Sample, type StatsMode } from "./stats.ts";
 import { requireSessionId } from "./session.ts";
+import { redact } from "./redact.ts";
 import { lastLines, tailChars } from "./text.ts";
 
 /** The stats socket's payload shape; `src/server.ts` builds it and the Collector sends on it. `collector` pins the subscribed collector at open so `close` detaches from it (never a successor installed by a release) even after it leaves the server's map. */
@@ -361,7 +362,9 @@ export class Collector {
       // the retry's start() is not blocked by its own guard, nor by a re-entrant start().
       if (this.proc === proc) { this.proc = null; this.waiting = false; this.armStallFn = null; }
       else return;
-      const tail = tailChars(lastLines(drained.text(), 3), STDERR_KEEP);
+      // Redacted here, not only by the log sink: `down` carries it to the page. Before the cut, which
+      // could drop a credential's name and keep its value.
+      const tail = tailChars(redact(lastLines(drained.text(), 3)), STDERR_KEEP);
       // The stream is down: drop its readings before `down` (and before the retry's
       // start clears them), or a re-subscribe during the 5 s retry window is replayed
       // the dead stream's last sample as if fresh (server open() replays c.info/c.last).

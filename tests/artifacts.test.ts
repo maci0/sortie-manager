@@ -200,3 +200,28 @@ process.exit(await child.exited);
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("an invalid artifact answer is redacted before its logged tail is cut", async () => {
+  // The cut could fall between a credential's name and its value, and the log then showed the value alone.
+  const secret = "hunter2secretvalue";
+  const { captureStderr } = await import("./fixtures/capture-stderr.ts");
+  const tailOf = async (out: string): Promise<unknown> => {
+    const { lines, restore } = captureStderr();
+    try {
+      expect(await readArtifacts("20261212-120000", new URLSearchParams(), async () => ({ out, code: 0 }))).toMatchObject({ status: 502 });
+    } finally {
+      restore();
+    }
+    return (JSON.parse(lines.find((l) => l.includes("artifact response invalid")) ?? "{}") as { stdoutTail?: unknown }).stdoutTail;
+  };
+  const line = `python3 reader.py --token ${secret} ${"x".repeat(499 - secret.length)}`;
+  const tail = await tailOf(line);
+  expect(tail).toBeString();
+  expect(tail).not.toContain("hunter2");
+  expect(String(tail).length).toBeLessThanOrEqual(500);
+  // A torn answer is megabytes on one line. Only its end is scanned, so a value that runs past
+  // the scan has no name left to match and is left out whole.
+  expect(await tailOf(`{"token":"${"hunter2".repeat(200_000)}`)).toBeNull();
+  // Short output still shows as it came.
+  expect(await tailOf("sh: python3: not found")).toBe("sh: python3: not found");
+});

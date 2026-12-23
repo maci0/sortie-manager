@@ -12,6 +12,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The k0s panel lists only the worker's processes. It also listed the shell running the probe, and showed a `tailscale: not found` card on machines without Tailscale.
 - [Fixed] The k0s panel shows `n/a` for a data directory that is missing or unreadable. It showed 1 entry, the error line itself.
 - [Fixed] The gauntlet panel lists its agents on machines whose BusyBox `ps` prints a STAT column; it read that column as the command and stayed empty.
+- [Security] A failed telemetry stream's message no longer shows credentials from the remote error text, and the log line for a rejected artifact answer is redacted before it is shortened, so the cut cannot leave a credential's value without its name.
 
 ## [0.15.0] - 2026-12-23
 
