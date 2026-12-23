@@ -855,6 +855,14 @@ test("blender progress reads the log lines of Blender 5", () => {
   expect(cards.find((c) => c.kind === "progress")).toEqual({ kind: "progress", title: "Render", done: 2, total: 3, label: "frame 11 of 10..12" });
 });
 
+test("a run log line of many megabytes does not take the panel with it", async () => {
+  // The server keeps the first 8 MiB of an answer, so a longer one loses its frame end and every card.
+  const cards = await runProbe("bench", { files: { "exit-code": "0\n", "run.log": `start\n${JSON.stringify({ rows: "x".repeat(5_000_000) })}\ndone\n` } });
+  expect(JSON.stringify(cards).length).toBeLessThan(8 * 1024 * 1024);
+  expect(cardOf(cards, "Profile")).toMatchObject({ rows: [["Exit status", "0"]] });
+  expect(cardOf(cards, "Run log")).toMatchObject({ lines: ["start", expect.stringMatching(/^\{"rows":"x+$/), "done"] });
+});
+
 test.skipIf(process.platform !== "linux")("the agent list leaves out the agents of another session on the same server", async () => {
   // run.sh sets MICROAGENT_CONFIG for gauntlet, which passes it on to every agent. One started by hand has none.
   const agent = (session?: string) => Bun.spawn(["sleep", "60"], { env: { PATH: process.env.PATH ?? "", ...(session && { MICROAGENT_CONFIG: `/home/you/.sortie/${session}/microagent.toml` }) } });

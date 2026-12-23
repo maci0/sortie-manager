@@ -214,6 +214,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A machine on which someone runs an AppImage no longer reports a disk that is 100% full. The program mounts itself, read-only and always full, on `/tmp/.mount_…`; that mount was listed as a filesystem and raised the disk alert for as long as it ran.
 - [Fixed] The network rate of a machine with containers, bridges or a VPN counts each byte once. A container downloading 20 MB used to show as 40 MB going out, because the bridge and the container's own interface carry the same bytes again. The interface list still shows every interface.
 - [Fixed] The Agents card of a gauntlet session on a shared SSH server no longer lists the agents of another session there. A finished session looked as if it were still working.
+- [Fixed] A script that prints a file of several megabytes on one line, such as a minified JSON document, no longer replaces its whole panel, exit status included, with "the probe printed no complete answer". The run log shows the first 100,000 bytes of such a line, and a result line past 1,000,000 bytes gets no card.
 
 ## [0.15.0] - 2026-12-23
 

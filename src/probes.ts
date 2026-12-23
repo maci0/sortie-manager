@@ -24,6 +24,10 @@ const K0S_DATA_DIR = "/var/lib/k0s-sortie";
 const PS_ARGS_CHARS = 200;
 const BLENDER_PS_ARGS_CHARS = 300;
 const TAILSCALE_JSON_BYTES = 400_000;
+// A job can print a file on one line. All cuts together stay below the server's 8 MiB output cap, past
+// which an answer loses its frame end. A result line cut here is no longer JSON and gets no card.
+const LOG_LINE_BYTES = 100_000;
+const RESULT_LINE_BYTES = 1_000_000;
 /** Byte cap on the remote `agent/self` fetch: past it the card's JSON is cut rather than buffered unbounded. */
 const NOMAD_SELF_BYTES = 200_000;
 /**
@@ -110,11 +114,11 @@ const notOtherSessions = (id: string): string =>
   `while IFS= read -r l; do p=\${l#"\${l%%[0-9]*}"}; case $(tr '\\000' '\\n' 2>/dev/null < /proc/\${p%% *}/environ | grep '^MICROAGENT_CONFIG=') in *"/.sortie/${id}/"*) ;; *"/.sortie/"*) continue;; esac; printf '%s\\n' "$l"; done`;
 
     `echo @@exit; cat ${d}/exit-code 2>/dev/null || ! command -v tmux >/dev/null 2>&1 || tmux has-session -t '=sortie-${id}' 2>/dev/null || echo @@gone;`,
-    `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1;`,
+    `echo @@result; grep '^{' ${d}/run.log 2>/dev/null | tail -n 1 | LC_ALL=C cut -c1-${RESULT_LINE_BYTES};`,
     // A log line starting `@@` (a diff hunk) would read as a header, so it gains a space; `echo`
     // ends a line the job is still writing. A progress bar rewrites its line after a carriage return,
     // for hours: only the last state is sent, or the line outgrows the output cap and takes `@@end` with it.
-    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed -e 's/\r*$//' -e 's/.*\r//' -e 's/^@@/ @@/'; echo;`,
+    `echo @@runlog; tail -n ${LOG_TAIL_LINES} ${d}/run.log 2>/dev/null | LC_ALL=C sed -e 's/\r*$//' -e 's/.*\r//' -e 's/^@@/ @@/' | LC_ALL=C cut -c1-${LOG_LINE_BYTES}; echo;`,
   ].join(" ");
 }
 
