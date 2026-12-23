@@ -183,6 +183,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The keyboard focus ring shows in full on terminal tabs, their close buttons and the log search results. Their panels scroll and cut it off. In forced colors the selected terminal tab now looks different with focus.
 - [Internal] Link curves and pulse phase moved from `web/viz/model.ts` to `web/viz/flow.ts`. Only Full graphics use them, and they were part of the first page load, which had outgrown its size limit.
 - [Fixed] In a narrow window the page no longer scrolls sideways after a terminal gets narrower, as when a phone turns upright. The terminal's hidden copy for screen readers kept its old width: 654 pixels in a 390 pixel window.
+- [Fixed] Keyboard focus in the machine panel is no longer hidden behind its sticky heading. With a terminal open in a 1280x720 window, 13 of 18 stops on a machine were completely covered.
+- [Fixed] The fleet summary keeps some height when a terminal is open. In windows of about 673 to 780 pixels high the map took all the room, and the summary showed nothing below its heading.
 
 ## [0.15.0] - 2026-12-23
 
