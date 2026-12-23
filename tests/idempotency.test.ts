@@ -404,6 +404,7 @@ import { join } from "node:path";
 import { startServer } from "../src/server.ts";
 import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import type { Config as ServerConfig } from "../src/config.ts";
+import { until } from "./fixtures/until.ts";
 
 // Counting wrapper: records each `run|up` the server actually executes, then delegates.
 const countFile = join(import.meta.dir, "..", ".scratch", "test-launch-count");
@@ -509,12 +510,11 @@ test("unkeyed identical launches coalesce while in flight, then a later identica
   writeFileSync(launchGateFile, "held\n");
   try {
     const first = unkeyed();
-    const deadline = Date.now() + 5_000;
-    while (launches() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => launches() >= 1);
     expect(launches()).toBe(1);
     const dup = unkeyed();
     // Both requests are at the server, so the second has met the first in flight.
-    while (idemServer.pendingRequests < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => idemServer.pendingRequests >= 2);
     expect(idemServer.pendingRequests).toBe(2);
     expect(launches()).toBe(1); // joined in flight, never started a second copy
     rmSync(launchGateFile, { force: true });
@@ -534,8 +534,7 @@ test("unkeyed identical launches coalesce while in flight, then a later identica
 /** Waits until `n` launches have run and every launch client has exited, which is what frees the spec's guard. */
 async function launchesEnded(n: number): Promise<void> {
   const live = async () => (await (await fetch(`${idemBase}/metrics`)).text()).match(/^sortie_manager_streams_live ([0-9]+)$/m)?.[1];
-  const deadline = Date.now() + 5_000;
-  while ((launches() < n || await live() !== "0") && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+  await until(async () => launches() >= n && await live() === "0");
   expect(launches()).toBe(n);
   expect(await live()).toBe("0");
 }
@@ -566,8 +565,8 @@ test("/ws/launch frees the key of a launch that sortie refused, so a page that l
   rmSync(countFile, { force: true });
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
   try {
-    // 1 to 127 is sortie's own answer; 143 is a client killed by a signal, which may have started the machine.
-    for (const [i, [code, retry]] of ([[1, ""], [127, ""], [143, "launch already in progress or completed under this idempotency-key"]] as const).entries()) {
+    // 1 to 127 and 130 (Ctrl-C) are sortie's own answer; 143 is a client killed by a signal, which may have started the machine.
+    for (const [i, [code, retry]] of ([[1, ""], [127, ""], [130, ""], [143, "launch already in progress or completed under this idempotency-key"]] as const).entries()) {
       writeFileSync(launchExitFile, String(code));
       expect(await refusal(`/ws/launch?spec=${spec}&idem=ws-exit-${code}`)).toBe("");
       await launchesEnded(2 * i + 1);
@@ -587,7 +586,7 @@ test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a
     const wsOpen = async (suffix: string) => await refusal(`/ws/launch?spec=${spec}${suffix}`) === "";
     const first = wsOpen("&idem=ws-cross-a");
     expect(await first).toBe(true);
-    for (let i = 0; i < 100 && launches() < 1; i++) await new Promise((r) => setTimeout(r, 20));
+    await until(() => launches() >= 1);
     expect(launches()).toBe(1);
     expect(await wsOpen("&idem=ws-cross-b")).toBe(false);
     expect(await wsOpen("")).toBe(false);
@@ -617,7 +616,7 @@ test("a launch already in flight on one transport refuses the same spec on the o
   try {
     // HTTP first: the attached terminal for the same spec is refused while it runs.
     const httpFirst = httpOnce();
-    for (let i = 0; i < 100 && launches() < 1; i++) await new Promise((r) => setTimeout(r, 20));
+    await until(() => launches() >= 1);
     expect(launches()).toBe(1);
     expect(await wsOpen("&idem=ws-vs-http")).toBe(false);
     expect(launches()).toBe(1);
@@ -628,7 +627,7 @@ test("a launch already in flight on one transport refuses the same spec on the o
     // Terminal first: the HTTP launch for the same spec is refused while it runs.
     await Bun.write(launchGateFile, "held");
     expect(await wsOpen("&idem=http-vs-ws")).toBe(true);
-    for (let i = 0; i < 100 && launches() < 2; i++) await new Promise((r) => setTimeout(r, 20));
+    await until(() => launches() >= 2);
     expect(launches()).toBe(2);
     const refused = await httpOnce();
     expect(refused.status).toBe(409);
@@ -769,8 +768,7 @@ test("component updates coalesce: concurrent duplicates run once, a later update
     // Wait until the gated update has actually started (wrapper recorded it), so the
     // claim is certainly held, then pin both refusals: HTTP coalesce sees the claim
     // entry and answers 409 mismatch; a second terminal is told the same and ends.
-    const deadline = Date.now() + 5_000;
-    while (updates() < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => updates() >= 3);
     expect(updates()).toBe(3);
     const during = await post("update");
     expect(during.status).toBe(409);
@@ -840,8 +838,7 @@ test("pull keyed and unkeyed duplicates arriving together run once: only the fir
   writeFileSync(launchGateFile, "held\n");
   try {
     const keyed = fetch(`${idemBase}/api/sessions/20261211-122115/pull`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "pull-cross-1" }, body: "{}" });
-    const deadline = Date.now() + 5_000;
-    while (pulls() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => pulls() >= 1);
     expect(pulls()).toBe(1);
     const unkeyed = fetch(`${idemBase}/api/sessions/20261211-122115/pull`, { method: "POST", headers: idemAuthed, body: "{}" });
     const otherKeyed = fetch(`${idemBase}/api/sessions/20261211-122115/pull`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "pull-cross-2" }, body: "{}" });
@@ -864,8 +861,7 @@ test("a keyed HTTP components update during a terminal update is refused: the te
   });
   expect(ws.ok).toBe(true);
   try {
-    const deadline = Date.now() + 5_000;
-    while (updates() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => updates() >= 1);
     expect(updates()).toBe(1);
     const during = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-cross-1" }, body: JSON.stringify({ mode: "update" }) });
     expect(during.status).toBe(409);
@@ -875,16 +871,9 @@ test("a keyed HTTP components update during a terminal update is refused: the te
     ws.ws.close();
     // Draining wait: the gated wrapper of the terminal above polls the gate file
     // every 50 ms and exits once it is gone; its exit handler then releases the
-    // claim. Poll a guarded keyed update until it runs (200, not 409) — bounded,
-    // and each probe that runs finishes instantly now that the gate is open.
-    const exitDeadline = Date.now() + 5_000;
-    let freed = false;
-    while (!freed && Date.now() < exitDeadline) {
-      const probe = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": `comp-probe-${Date.now()}` }, body: JSON.stringify({ mode: "update" }) });
-      freed = probe.status === 200;
-      if (!freed) await new Promise((r) => setTimeout(r, 25));
-    }
-    expect(freed).toBe(true);
+    // claim. Poll a guarded keyed update until it runs (200, not 409); each
+    // probe that runs finishes instantly now that the gate is open.
+    await until(async () => (await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": `comp-probe-${Date.now()}` }, body: JSON.stringify({ mode: "update" }) })).status === 200);
     // The probe's own guarded claim is settled and spent, so the next test's
     // terminal claim takes over immediately (see DedupLedger.claim).
   }
@@ -895,8 +884,7 @@ test("a terminal components update during a keyed HTTP update is refused: the ke
   writeFileSync(gateFile, "held\n");
   try {
     const httpP = fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-cross-2" }, body: JSON.stringify({ mode: "update" }) });
-    const deadline = Date.now() + 5_000;
-    while (updates() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => updates() >= 1);
     expect(updates()).toBe(1);
     expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("component update already in progress for this machine");
     expect(updates()).toBe(1);
@@ -923,8 +911,7 @@ test("a replayed components retry that never upgrades leaves a running update's 
   const running = await openWs("");
   try {
     expect(running.ok).toBe(true);
-    const deadline = Date.now() + 5_000;
-    while (updates() < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    await until(() => updates() >= 2);
     expect(updates()).toBe(2);
     // The settled key's retry reaches the route as a plain GET: nothing to upgrade, nothing claimed.
     expect((await fetch(`${idemBase}${url}&idem=comp-replay-1`, { headers: idemAuthed })).status).toBe(400);

@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startServer } from "../src/server.ts";
@@ -7,6 +7,7 @@ import { parseSchema, sortieJSON } from "../src/sortie.ts";
 import type { Config as ServerConfig } from "../src/config.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
+import { until } from "./fixtures/until.ts";
 
 const fake = join(import.meta.dir, "fixtures", "fake-sortie");
 chmodSync(fake, 0o755);
@@ -80,11 +81,10 @@ test("a queued ssh probe whose slot never frees is refused at the wait bound, no
   // (the timed-out waiter removed itself, so no slot is handed to a dead waiter).
   const dir = mkdtempSync(join(tmpdir(), "sortie-sshwait-"));
   const sortie = join(dir, "sortie");
-  writeFileSync(sortie, `#!/usr/bin/env bun
-let a = process.argv.slice(2); if (a[0] === "-o") a = a.slice(2); if (a[1] === "--") a.splice(1,1); const [cmd, id] = a;
-if (a[0] === "-o" || cmd !== "ssh") { console.log("{}"); process.exit(0); }
-require("node:fs").appendFileSync(import.meta.dir + "/started", "s");
-await Bun.sleep(60_000);
+  writeFileSync(sortie, `#!/bin/sh
+[ "$1" = ssh ] || { echo '{}'; exit 0; }
+printf s >> "\${0%/*}/started"
+exec sleep 60
 `, { mode: 0o700 });
   const fake = fakeTimers();
   const { advance } = fake;
@@ -99,23 +99,13 @@ await Bun.sleep(60_000);
     const pending = ids.map((target) => fetch(`${localBase}/api/gauntlet?ids=${target}`, { headers: localAuth }));
     // Wait until all 16 running probes have spawned their fake sortie.
     const startedFile = join(dir, "started");
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      try {
-        if ((readFileSync(startedFile, "utf8").match(/s/g) ?? []).length >= 16) break;
-      } catch { /* not yet */ }
-      await Bun.sleep(20);
-    }
-    expect((readFileSync(startedFile, "utf8").match(/s/g) ?? []).length).toBeGreaterThanOrEqual(16);
+    await until(() => existsSync(startedFile) && readFileSync(startedFile, "utf8").length >= 16);
     // The 17th probe is queued behind the 16: firing the wait bound refuses it
     // spawn-shaped (the gauntlet answer carries the per-machine error) while the
     // 16 parked probes are still running — no handler waits out the drain.
     advance(60_000);
-    const many = await Promise.race([
-      Promise.all(pending),
-      Bun.sleep(2000).then(() => { throw new Error("queued probe was not refused at the wait bound"); }),
-    ]);
-    // No queued handler hung past the race above: every answer settled at the
+    const many = await Promise.all(pending);
+    // No queued handler hung: every answer settled at the
     // shared fake-clock bound (the 16 parked collects hit their own 60 s bound
     // on the same advance; the queued waiters hit SSH_WAIT_TIMEOUT_MS and were
     // refused spawn-shaped, which the gauntlet route folds — all-spawn — to
