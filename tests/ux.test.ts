@@ -715,7 +715,7 @@ test("wall hide-before-reshow, thumbnail failure wording, and history/artifacts/
   // task/stream change restores the idle label instead of leaving "Reading…".
   expect(nomadSrc).toContain('readLog.textContent = "Reading…"');
   expect(nomadSrc).toContain('readLog.setAttribute("aria-busy", "true")');
-  expect(nomadSrc).toContain("mine === logFlight");
+  expect(nomadSrc).toContain("if (request === logRequest) idleReadLog();");
   expect(artifacts).toContain('"Downloading…"');
   expect(artifacts).toContain('b.setAttribute("aria-busy", "true")');
   expect(nomadSrc).toContain('action === "run" ? "Submitting…"');

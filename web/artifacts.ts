@@ -133,8 +133,7 @@ export function openArtifacts(id: string, opener?: HTMLElement | null, timers: B
   defined(dialog.querySelector<HTMLElement>("#artifact-session")).textContent = id;
   files.replaceChildren();
   preview.textContent = "";
-  listFailed = false;
-  retry.hidden = true;
+  controls(); // before focus is placed: controls left enabled by the last machine's listing took it, then lost it to the read below
   files.onchange = () => { preview.textContent = ""; status.textContent = ""; status.classList.remove("bad"); controls(); };
   show.onclick = () => { preview.textContent = ""; void load("preview"); };
   download.onclick = () => void load("download");

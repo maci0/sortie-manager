@@ -174,6 +174,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The Connections map shows every machine of a fleet with many backends or SSH hosts. In a 1440x960 window everything from the 19th host on was below the edge, with no way to scroll to it; those hosts now stand beside the first ones.
 - [Fixed] The Connections map and the telemetry charts are readable under a light contrast theme (forced colors). The panel turned white while the canvas kept its light text and lines, so machine names on the Plain map were almost invisible. Both now keep the dark palette.
 - [Fixed] With Full graphics, a telemetry line runs straight from sample to sample at one width. At every sharp corner it bent by up to 2.5 pixels, and beside a load spike it thinned out or broke into dots; Plain graphics were right.
+- [Fixed] Terminals in Plain mode, and wherever WebGL2 is missing or lost, have their monospace font, colors, cursor and selection. The page's content policy blocked the style rules the terminal library writes, so text ran in a proportional font, in one color and without a cursor. The scrollbar is visible in every mode.
+- [Fixed] A terminal the server refuses says why. At the limit of 256 live streams, or when sortie could not run, it read `[exited -1] See the output above` with no output above. A component update that never started no longer claims to keep running, and one that does is no longer said to reopen from the machine, which the server refuses.
+- [Fixed] Many open terminals no longer push the page past the window. From the ninth tab at 1280 pixels the tab strip widened the whole page, which cannot scroll sideways, and by the twelfth **Launch** and **Hide terminals** were out of reach. The strip now scrolls, and scrolls to a new tab.
+- [Fixed] **Read log** in the Nomad dialog is ready again as soon as another job is chosen, the dialog is reopened or the allocation is gone. It stayed on "Reading…" and disabled until the old read settled.
+- [Fixed] **Artifacts** reopened after a listing keeps keyboard focus in the dialog when the next listing is empty or fails. Focus went to the file list, which the new read disabled at once, and stayed lost.
+- [Fixed] A terminal tab that is partly or wholly out of its strip scrolls into view when it is shown, not only when it is new.
+- [Fixed] The keyboard focus ring shows in full on terminal tabs, their close buttons and the log search results. Their panels scroll and cut it off. In forced colors the selected terminal tab now looks different with focus.
 
 ## [0.15.0] - 2026-12-23
 

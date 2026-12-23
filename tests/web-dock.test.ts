@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
+import { readFileSync } from "node:fs";
 import { showDesktop } from "../web/desktop.ts";
 import { Dock } from "../web/term.ts";
-import { type FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
+import { FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 // The terminal dock and the desktop pane, with their sockets and the noVNC client driven by hand.
@@ -37,18 +38,38 @@ class Client extends EventTarget {
 }
 void mock.module("/novnc/core/rfb.js", () => ({ default: Client }));
 
+/** A constructed sheet, and the style-block watchers of `web/term.ts` with what each observes. */
+class Sheet { text = ""; replaceSync(css: string) { this.text = css; } }
+class Watcher {
+  static all: Watcher[] = [];
+  readonly on = new Set<unknown>();
+  readonly run: () => void;
+  constructor(run: () => void) { this.run = run; Watcher.all.push(this); }
+  observe(target: unknown) { this.on.add(target); }
+  disconnect() { this.on.clear(); }
+}
+const sheets = () => (dom.document as unknown as { adoptedStyleSheets: Sheet[] }).adoptedStyleSheets;
+/** Xterm's `open` puts a screen element, with style blocks, into the pane. */
+const openXterm = () => spyOn(Terminal.prototype, "open").mockImplementation((pane) => {
+  pane.insertAdjacentHTML("beforeend", `<div class="xterm-screen"><style>.xterm-fg-1 {}</style></div>`);
+});
+
 let dom: ReturnType<typeof installDom>;
 let clipboard: PromiseWithResolvers<string>;
 beforeEach(() => {
   Socket.all = [];
+  Watcher.all = [];
   clipboard = Promise.withResolvers<string>();
   dom = installDom({
     WebSocket: Socket,
     location: { origin: "http://127.0.0.1:7777" },
     navigator: { clipboard: { readText: () => clipboard.promise } },
     ResizeObserver: class { observe() {} disconnect() {} },
+    CSSStyleSheet: Sheet,
+    MutationObserver: Watcher,
     requestAnimationFrame: (fn: () => void) => { fn(); return 0; },
   });
+  Object.assign(dom.document, { adoptedStyleSheets: [] });
 });
 afterEach(() => { mock.restore(); dom.restore(); });
 
@@ -101,7 +122,7 @@ test("closing the last tab returns focus to what opened the dock, or to the mach
 
 test("a terminal resized while its socket was connecting sends its size when the socket opens", () => {
   let size: [number, number] = [80, 24];
-  spyOn(Terminal.prototype, "open").mockImplementation(() => {});
+  openXterm();
   spyOn(FitAddon.prototype, "fit").mockImplementation(function (this: FitAddon) {
     (this as unknown as { _terminal: Terminal })._terminal.resize(size[0], size[1]);
   });
@@ -114,6 +135,87 @@ test("a terminal resized while its socket was connecting sends its size when the
   ws.fire("open");
   expect(ws.sent.map((f) => JSON.parse(f))).toEqual([{ t: "r", c: 120, r: 40 }]);
   k.close("shell");
+});
+
+test("the shown tab scrolls into a full strip, and many tabs never widen the page", () => {
+  const k = dock();
+  const strip = dom.get("tabs");
+  // A strip 250 px wide from x = 12, tabs of 100 px.
+  strip.getBoundingClientRect = () => ({ left: 12, right: 262 });
+  spyOn(FakeElement.prototype, "getBoundingClientRect").mockImplementation(function (this: FakeElement) {
+    const left = 12 + strip.children.indexOf(this) * 100 - strip.scrollLeft;
+    return { left, right: left + 100 };
+  });
+  const at = (step: () => void) => { step(); return strip.scrollLeft; };
+  expect(at(() => k.d.desktop("one", "20261211-122115"))).toBe(0);
+  expect(at(() => k.d.desktop("two", "20261211-122115"))).toBe(0);
+  expect(at(() => k.d.desktop("three", "20261211-122115"))).toBe(50);
+  expect(at(() => k.d.desktop("four", "20261211-122115"))).toBe(150);
+  expect(at(() => k.select("three"))).toBe(150);
+  expect(at(() => k.select("one"))).toBe(0);
+  // The next shown tab is the last one, out of view on the right.
+  expect(at(() => k.close("one"))).toBe(50);
+  expect(readFileSync("web/panels.css", "utf8")).toContain(".dock { min-width: 0;");
+});
+
+test("focus rings inside scrolling panels are drawn inside, and a selected tab in forced colors shows focus", () => {
+  const css = readFileSync("web/panels.css", "utf8");
+  expect(css).toContain("\n.tab :focus-visible { outline-offset: -2px; }");
+  expect(css).toContain("\n#log-search-results:focus-visible { outline-offset: -2px; }");
+  const forced = css.slice(css.indexOf("@media (forced-colors: active)"));
+  expect(forced.slice(0, forced.indexOf("\n}"))).toContain('.tab-select[aria-selected="true"]:focus-visible { outline-width: 4px; outline-offset: -4px; }');
+});
+
+test("xterm's style blocks, which the page's policy blocks, apply through an adopted sheet", () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const k = dock();
+  void k.d.open("shell", "/ws/term", { kind: "shell", id: "20261211-122115" });
+  const css = () => sheets().map((s) => s.text);
+  expect(css()).toEqual([".xterm-fg-1 {}"]);
+  const [watch] = Watcher.all;
+  const screen = dom.document.querySelector(".xterm-screen") as FakeElement;
+  // A new theme rewrites the block; a lost WebGL context brings a renderer with another one.
+  const block = screen.querySelector("style") as FakeElement;
+  block.textContent = ".xterm-fg-2 {}";
+  expect(watch?.on.has(block)).toBe(true);
+  watch?.run();
+  expect(css()).toEqual([".xterm-fg-2 {}"]);
+  const late = dom.document.createElement("style");
+  late.textContent = ".xterm-cursor {}";
+  screen.append(late);
+  expect(watch?.on.has(screen)).toBe(true);
+  watch?.run();
+  expect(css()).toEqual([".xterm-fg-2 {}\n.xterm-cursor {}"]);
+  expect(watch?.on.has(late)).toBe(true);
+  k.close("shell");
+  expect([css(), watch?.on.size]).toEqual([[], 0]);
+});
+
+test("a terminal the server refuses says why, and only an update it started is said to keep running", () => {
+  openXterm();
+  spyOn(FitAddon.prototype, "fit").mockImplementation(() => {});
+  const wrote = spyOn(Terminal.prototype, "write").mockImplementation(() => {});
+  const k = dock();
+  const ending = (params: Record<string, string>, opened: boolean, exit: number | null, close: { code: number; reason: string }) => {
+    void k.d.open("tab", "/ws/term", params);
+    const ws = Socket.all.at(-1);
+    if (opened) ws?.fire("open");
+    if (exit !== null) ws?.fire("message", { data: JSON.stringify({ t: "exit", code: exit }) });
+    ws?.fire("close", close);
+    return /\[(?!\d+m|\?)(.*?)\](.*?)\./.exec(String(wrote.mock.lastCall?.[0]))?.slice(1, 3);
+  };
+  const update = { kind: "components", mode: "update" };
+  const again = " Close this tab and try again, or open Shell instead";
+  // `src/server.ts` at `STREAMING_MAX`, and a sortie that cannot run.
+  expect(ending({ kind: "shell" }, true, -1, { code: 1011, reason: "too many live streams" })).toEqual(["too many live streams", again]);
+  expect(ending(update, true, -1, { code: 1011, reason: "cannot run sortie" })).toEqual(["cannot run sortie", again]);
+  // Refused before the upgrade, or no server: nothing was started.
+  expect(ending(update, false, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", again]);
+  // A stalled reader: the server ends the update with its socket.
+  expect(ending(update, true, null, { code: 1011, reason: "terminal reader stalled" })).toEqual(["terminal reader stalled", again]);
+  expect(ending(update, true, null, { code: 1006, reason: "" })).toEqual(["connection closed (1006)", " The update keeps running without this tab"]);
+  expect(ending({ kind: "shell" }, true, 1, { code: 1000, reason: "process exited" })).toEqual(["exited 1", " See the output above; close this tab when done"]);
 });
 
 async function desktop(thumbnail = false) {

@@ -212,6 +212,30 @@ test("a Nomad snapshot held back for the task select is dropped once the list fa
   expect(text("nomad-rows")).toContain("third");
 });
 
+test("Read log is ready again once its read no longer counts", async () => {
+  // Each of these drops the answer of the read in flight.
+  const drops: ((n: ReturnType<typeof nomadDialog>) => Promise<void> | void)[] = [
+    () => dom.get("nomad-job").choose("batch"),
+    async (n) => { dom.get("nomad").close(); await settle(); n.open(); },
+    (n) => n.tick(), // the allocation being read is gone from the next list
+  ];
+  for (const drop of drops) {
+    const n = nomadDialog();
+    n.open();
+    await n.answer("Ready", ["app"]);
+    dom.get("nomad-read-log").click();
+    const read = n.last();
+    await drop(n);
+    await n.answer("Ready", ["db"]);
+    expect([text("nomad-read-log"), dom.get("nomad-read-log").disabled]).toEqual(["Read log", false]);
+    dom.get("nomad-read-log").click();
+    read.answer.resolve({ text: "stale", truncated: false });
+    await settle();
+    expect([text("nomad-read-log"), text("nomad-log-text")]).toEqual(["Reading…", "Reading allocation log…"]);
+    dom.get("nomad").remove();
+  }
+});
+
 test("a failed Nomad poll keeps the log being read, its task and the keyboard focus", async () => {
   const n = nomadDialog();
   n.open();
@@ -373,6 +397,27 @@ test("an artifact preview closed mid-read does not leave its busy label on the n
       await list();
       expect(text(button)).toBe(idle);
       expect(dom.get(button).disabled).toBe(false);
+    }
+  } finally {
+    g.fetch = real;
+  }
+});
+
+test("artifacts reopened after a listing keep focus in the dialog when the next one is empty or fails", async () => {
+  const g = globalThis as { fetch: unknown };
+  const real = g.fetch;
+  const listing = Response.json({ entries: [{ path: "report.txt", size: 18 }], truncated: false });
+  const empty = Response.json({ entries: [], truncated: false });
+  const refused = Response.json({ error: { message: "ssh refused" } }, { status: 502 });
+  const open = async (r: Response) => { g.fetch = async () => r; openArtifacts("20261211-122115", null, fakeTimers()); const at = dom.document.activeElement.textContent; await new Promise((done) => setTimeout(done)); return at; };
+  try {
+    for (const next of [empty, refused]) {
+      await open(listing.clone());
+      expect(dom.get("artifact-file").disabled).toBe(false);
+      dom.get("artifacts").close();
+      expect(await open(next)).toBe("Close");
+      expect(dom.document.activeElement.textContent).toBe("Close");
+      dom.get("artifacts").close();
     }
   } finally {
     g.fetch = real;
