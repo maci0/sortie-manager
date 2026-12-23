@@ -232,7 +232,8 @@ function peerPath(p: TailscalePeer): [kind: string, label: string] {
 function tailscaleCard(statusJSON: string | undefined): Card | null {
   if (!statusJSON) return null; // no tailscaled on the machine
   try {
-    const doc = jsonRecord(statusJSON);
+    // From the first brace: a client newer than the running tailscaled prints a warning ahead of the JSON.
+    const doc = jsonRecord(statusJSON.slice(Math.max(0, statusJSON.indexOf("{"))));
     if (!doc) throw new Error("tailscale status JSON is not an object");
     // A null or non-object peer is one bad entry, not a reason to drop the card.
     // HostName is parsed JSON text: a "\ud800" escape inside it is a lone surrogate the

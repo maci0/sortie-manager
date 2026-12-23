@@ -787,3 +787,11 @@ test("the kubelet and Nomad APIs are asked directly, not through the login's pro
   if (Bun.which("curl")) expect(await health("wget")).toEqual(["Kubelet health", "ok"]);
   if (Bun.which("wget")) expect(await health("curl")).toEqual(["Kubelet health", "ok"]);
 });
+
+test("tailscale paths survive the client's version warning", () => {
+  // The client writes it to stderr, ahead of the JSON, while a tailscaled from before an upgrade still runs.
+  const warning = 'Warning: client version "1.90.1" != tailscaled server version "1.88.0"';
+  const status = '{  "Peer": {"p": {"HostName": "worker", "Online": true, "Active": true, "CurAddr": "198.51.100.7:41641"}}}';
+  expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}${status}\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "kv", rows: [["worker", "direct 198.51.100.7:41641"]] });
+  expect(cardOf(parseProbe("k0s", `@@tailscale\n${warning}failed to connect\n@@end\n`), "Tailscale paths")).toMatchObject({ kind: "lines", lines: [`${warning}failed to connect`] });
+});
