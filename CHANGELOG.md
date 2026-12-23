@@ -149,6 +149,13 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - Saving a profile on a full disk no longer leaves an empty or cut copy in the profile trash.
 - [Security] Redaction hides an `Authorization` value in more of the forms programs print: `OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20…`, which is how `docs/agents.md` has a launch pass this server's ingest token, a Go header map (`Authorization:[Bearer …]`), a Python dict, a JSON list or JSON inside a string, `headers["Authorization"] = "Basic …"`, and a request printed with its line breaks written out (`\r\nAuthorization: Basic …`).
 - [Security] Redaction hides a credential inside quoted text in more places: a flag and its value as two words of an argument list (`['--token', 'x']` in a Python error, `"--api-key","x"` in a container's JSON), a token or a bare `Bearer` after a line break written out in a JSON string (`\nghp_…`), every word of a value in escaped quotes (`--token \"two words\"`), and the `Secret ID` that `nomad acl` prints.
+- [Fixed] "Select all visible" no longer ticks the machines of a folded group. They had no row on screen but were counted as visible, so a bulk release took them too. Machines of a folded group that were ticked before now count as hidden.
+- [Fixed] Clearing the fleet filter with Escape tells a screen reader how many machines are shown. It said "showing all machines" even while a state chip or a view still hid some.
+- [Fixed] Cloning a machine, or picking a preset, with a custom profile says that your profiles could not be read when that is the reason. It said the profile is no longer offered.
+- [Fixed] The fleet list says that it could not be read when every read hangs, as with a stalled SSH tunnel to the manager or a `sortie ls` that waits on its provider. Each read timed out after two minutes, but newer ones were always under way by then, so the page kept showing the old fleet under its last "Updated" time.
+- [Fixed] A telemetry stream that the server refuses, for example after the session expired, says that it could not open. The page wrote that and replaced it at once with "Telemetry stream closed".
+- [Fixed] With Notify ticked, the browser notification for a failed machine comes while the tab is in the background. A hidden tab did not read the fleet, so the notification waited until you were back on the page. Where the browser blocks notifications, ticking Notify now says so instead of only unticking itself.
+- [Fixed] Choosing Plain graphics works in a browser whose site storage is full or blocked, until the page is reloaded. The page read the choice back from storage and kept the GPU view.
 
 ## [0.15.0] - 2026-12-23
 

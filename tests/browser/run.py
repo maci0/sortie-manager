@@ -904,6 +904,39 @@ def races(page: Page, base: str) -> None:
     page.locator("#refresh-fleet").click()
     expect(status).to_have_text("")
 
+    # A folded group stays out of "Select all visible"; Escape in the filter tells the count that a state chip leaves.
+    fleet[1]["repo"] = "acme/site"
+    page.locator("#fleet-group").select_option("repo")
+    page.locator("#refresh-fleet").click()
+    page.locator("#fleet .group-head", has_text="acme/site").click()
+    page.locator("#check-all").check()
+    expect(page.locator("#bulk-count")).to_have_text("2 of 2 visible selected")
+    page.locator("#check-all").uncheck()
+    page.locator("#fleet-group").select_option("none")
+    page.locator("#state-chips [data-lamp=failed]").click()
+    search.fill("delta")
+    page.keyboard.press("Escape")
+    expect(page.locator("#fleet-live")).to_have_text("Filter cleared. Showing 1 of 3 machines")
+
+    # With Notify on, a hidden tab tells of a failed machine; a list that never comes is told although newer reads wait behind it.
+    page.add_init_script("""window.notes = [];
+        window.Notification = class { static permission = "granted"; constructor(title, o) { notes.push(o.body); } };
+        Object.defineProperty(document, "hidden", { get: () => Boolean(window.away) });""")
+    page.clock.install()
+    page.reload()
+    page.locator("#activity-notify").check()
+    page.evaluate("window.away = true")
+    fleet[0]["machine"] = "failed"
+    page.clock.run_for(16_000)
+    expect(page).to_have_title("(2 failed) sortie manager")
+    assert page.evaluate("notes") == ["bravo: running to failed"], "no notification from a hidden tab"
+    lists.clear()
+    page.route("**/api/sessions", hold)
+    page.clock.run_for(150_000)
+    expect(page.locator("#sync-time")).to_have_text("Refresh failed")
+    for route in lists:
+        route.abort()
+
 
 def main() -> None:
     scratch = ROOT / ".scratch"

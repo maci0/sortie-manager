@@ -189,3 +189,18 @@ test("an activity entry of the machine already open leaves it open", () => {
   // select() toggles, so the entry that names the open machine used to close it.
   expect(readFileSync("web/app.ts", "utf8")).toContain("new Activity((id) => { if (id !== selected) select(id); }, ");
 });
+
+test("ticking Notify where the browser denies notifications says why the box is empty again", async () => {
+  const Notification = { permission: "denied", requestPermission: () => Promise.resolve("denied") };
+  const dom = installDom({ window: { Notification }, Notification, localStorage: { getItem: () => null, setItem() {} }, matchMedia: () => ({ matches: false }) });
+  try {
+    dom.document.body.insertAdjacentHTML("beforeend", `<button id="activity-toggle"><span class="activity-newest"></span><span class="activity-unseen"></span></button>
+      <input id="activity-notify"><ol id="activity-list"></ol><div id="toasts"></div>`);
+    new Activity(() => {}, () => 0, fakeTimers());
+    const box = Object.assign(dom.get("activity-notify"), { checked: true });
+    box.fire("change");
+    await Bun.sleep(0);
+    expect(box.checked).toBe(false);
+    expect(dom.get("toasts").textContent).toContain("does not allow notifications");
+  } finally { dom.restore(); }
+});
