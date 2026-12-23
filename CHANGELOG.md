@@ -77,6 +77,14 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The desktop wall button is announced as it reads, "Show desktops" or "Hide desktops", so voice control can press it by its visible label. A failed history load no longer ends the server message with two periods.
 - [Fixed] Closing a background terminal or desktop tab leaves the tab you are reading in front, and closing the last one returns keyboard focus to the button that opened it. A terminal resized while it was still connecting uses its new size at once.
 - [Fixed] A desktop that cannot be shown says why: the reason the server gives ("no VNC server on port 5901"), a VNC server that asks for a password (which used to stay at "Connecting" with no way on), or one that refuses the handshake. Send clipboard no longer reports success when the desktop ended first, and disconnecting or reconnecting keeps keyboard focus in the pane.
+- [Fixed] In Full graphics, the connection map no longer goes blank for a frame or two each time it is redrawn (a keyboard step, a new token rate, a resize), and it stops redrawing 20 to 30 times a second while no selected route is on screen.
+- [Fixed] In Plain graphics, the selected machine's route on a packed connection map runs behind the state squares it passes, as in Full graphics, instead of drawing a line through them.
+- [Fixed] On a profile page with all six machine states present, the smallest group keeps its own state color instead of the red used for failed machines. A fleet of one reads "1 start" and "1 machine".
+- [Fixed] A machine whose telemetry stream the server closes without a reading (for example at the 256-stream cap) is now named as a failed sample, with the reason, in Resources and on profile pages. It used to show `n/a` like a machine that reports no telemetry.
+- [Fixed] The grouped topology panel is no longer rebuilt every two seconds while a machine is open, only when something it shows changes. A click held across a rebuild was lost, and a focused tile was focused, and read out, again each time.
+- [Fixed] Keyboard focus stays on the start-page session chart, the legend, a profile page's readings table, worker filter, Refresh button and the k0s diagram when the fleet refreshes. The chart keeps its cursor position. A machine or group listed in two cards keeps focus in the card it was in.
+- [Changed] Removed an unused origin point from the topology layout.
+- [Fixed] The profile legend, a profile page's readings table and the k0s diagram keep their scroll position when the fleet refreshes, instead of jumping back to the start every 15 seconds. Another profile page starts at the top.
 
 ## [0.15.0] - 2026-12-23
 

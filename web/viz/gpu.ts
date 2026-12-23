@@ -228,9 +228,8 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
   let L: Layout | null = null;
   let pick: ((id: string) => void) | null = null;
   let focused: string | null = null;
-  // Set by rebuild(): the scene changed since the last presented frame, so the next loop
-  // tick must render even when nothing animates. Cleared once a frame presents.
-  let sceneDirty = true;
+  // Set by rebuild(): the scene holds the selected route, whose pulses are the only motion in the map.
+  let routeDrawn = false;
   // The drawing-buffer ratio setPixelRatio last applied (rebuild sets it; null before the first
   // rebuild). A display-scale change alone (window moved across displays, browser zoom at the
   // same CSS size) fires no ResizeObserver, so the loop re-reads the ratio each tick and rebuilds
@@ -336,6 +335,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
     pendingLayout = null;
     const dense = L.cell !== null;
     const dot = dotRadius(L);
+    routeDrawn = false;
     for (const [bname, b] of L.backends) {
       const ms = L.groups.get(bname) ?? [];
       // In packed grids only the first dot in each row needs a connector.
@@ -344,6 +344,7 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
         const hex = LAMP_COLOR[m.lamp];
+        if (sel) routeDrawn = true;
         if (!dense || sel) wire(b, mp, sel ? COLORS.route : COLORS.rule, sel ? LINK_PX.route : LINK_PX.link, sel ? "route" : null);
         else if (mp.x === firstX) wire(b, mp, COLORS.ruleFaint, LINK_PX.dense, null);
         if (m.id === focused) {
@@ -362,7 +363,9 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       label(routeCaption(bname, ms, b.x - 40), "hub", { x: b.x - LABEL_GAP_PX, y: b.y }, 1, 0.5);
     }
     labels.render(scene, camera); // Lay out labels only on rebuild, when they move.
-    sceneDirty = true; // the animation loop presents this rebuild on its next tick (also while reduced-motion still)
+    // Present here, not on the loop's next tick: setSize cleared the canvas, and the throttled tick can be
+    // one or two painted frames away, which showed the map blank on every rebuild.
+    r.render(scene, camera);
   }
 
   // A rebuild failure (geometry or label layout) must drop to potato like a frame failure: the
@@ -413,13 +416,11 @@ async function createGpuTopologyLive(host: HTMLElement, onLost: () => void, part
       // forcing 0 teleported every pulse on resume — the phase jump read as a frame of double-bright
       // pulses scattered along the route instead of the frozen picture starting to flow again.
       routeFlow.value = routePhase;
-      // A still or paused picture with an unchanged scene has nothing new to present:
-      // re-rendering submits the same frame at up to 30 fps for no visible change. A rebuild
-      // (fleet, focus, or resize) sets sceneDirty so the new picture still presents once.
-      if (paused && !sceneDirty) return;
+      // rebuild() presents its own frame, so a tick has something new to show only while pulses move:
+      // re-rendering a paused or routeless picture submits the same frame at up to 30 fps.
+      if (paused || !routeDrawn) return;
       if (!hostSize(host)) return; // minimized or detached: hold the last frame instead of sizing targets to zero
       r.render(scene, camera);
-      sceneDirty = false;
     } catch (e) {
       console.warn("sortie-manager: GPU topology frame failed, using Canvas 2D", e);
       fireLost(); // a failed frame must not present as a stale picture or kill the loop silently

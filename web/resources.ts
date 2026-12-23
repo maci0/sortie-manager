@@ -109,21 +109,17 @@ export function sampleMachine(id: string, timeout: number, signal: AbortSignal, 
     const timer = timers.setTimeout(expire, timeout);
     signal.addEventListener("abort", finish, { once: true });
     ws.addEventListener("open", () => { opened = true; });
-    ws.addEventListener("close", () => {
+    ws.addEventListener("close", (event) => {
       if (settled) return;
       settled = true;
       timers.clearTimeout(timer);
       signal.removeEventListener("abort", finish);
-      // A socket that closed before it ever opened never ran a sample: resolving
-      // the empty snapshot here made a refused stats stream read exactly like a
-      // machine with no telemetry (n/a, no warning). Reject so callers name it.
-      if (!opened && count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} closed before opening`));
+      // A socket that closed with no sample is a failure, before opening or after: the
+      // server opens a stream past its cap only to close it with the reason, and an
+      // empty snapshot reads exactly like a machine with no telemetry (n/a, no warning).
+      // No error listener: a close event always follows an error and settles it here.
+      if (count === 0 && !signal.aborted) reject(new Error(`stats stream for ${id} closed before ${opened ? "a sample" : "opening"}${event.reason ? `: ${event.reason}` : ""}`));
       else resolve(sample);
-    }, { once: true });
-    ws.addEventListener("error", () => {
-      if (opened) finish();
-      // Pre-open error: the close event that follows rejects above; resolving an
-      // empty sample here would swallow the failure into n/a.
     }, { once: true });
     ws.addEventListener("message", (event) => {
       try {

@@ -121,7 +121,6 @@ const GRID_HUB_GAP_PX = 22;
 const PAD_GRID_RIGHT_PX = 20;
 
 export type Layout = {
-  local: Point;
   backends: Map<string, Point>;
   machines: Map<string, Point>;
   /** Dot pitch in pixels when machines are packed into a grid without labels; null in the labeled diagram. */
@@ -168,7 +167,6 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
   const groups = new Map<string, MachineNode[]>(names.map((n, i) => [n, defined(ordered[i])]));
   const count = g.machines.length;
   const x0 = w < 560 ? 24 : PAD_LEFT_PX;
-  const local = { x: x0, y: h / 2 };
   const machines = new Map<string, Point>();
   const backends = new Map<string, Point>();
   const room = h - 2 * PAD_Y_PX;
@@ -192,9 +190,8 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
       }
       backends.set(defined(names[n]), { x: x0 + (x1 - x0) * BACKEND_COLUMN, y: sum / ms.length });
     }
-    return { local, backends, machines, cell: null, groups };
+    return { backends, machines, cell: null, groups };
   }
-  if (w < 760) local.x = 24;
   // Reserve roughly half of narrow panels for dots so the grid still has multiple columns.
   const gx = Math.min(x0 + GRID_LABEL_PX, Math.max(x0, Math.round(w * 0.53)));
   const gw = Math.max(MIN_CELL_PX, w - PAD_GRID_RIGHT_PX - gx);
@@ -239,7 +236,7 @@ export function layout(g: Graph, wIn: number, hIn: number): Layout {
     backends.set(defined(names[n]), { x: gx - GRID_HUB_GAP_PX, y: y + b / 2 });
     y += b + GROUP_GAP_PX;
   }
-  return { local, backends, machines, cell, groups };
+  return { backends, machines, cell, groups };
 }
 
 const DOT_RADIUS_PX = 5;

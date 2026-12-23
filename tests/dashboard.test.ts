@@ -1,11 +1,15 @@
 import { defined } from "../defined.ts";
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { countTicks, sessionAges } from "../web/insights.ts";
+import { countTicks, overview, sessionAges } from "../web/insights.ts";
 import { compareReading, noReading, profileFocus, renderTotals } from "../web/profile-views.ts";
 import { meanStep } from "../web/mean.ts";
 import { breakdown, head, compareCreated } from "../web/dashboard.ts";
 import { natural } from "../web/dom.ts";
+import { lanes } from "../web/lanes.ts";
+import { REAL_BROWSER_TIMERS } from "../web/timers.ts";
+import { COLORS, LAMP_COLOR, lampOf, type Graph } from "../web/viz/model.ts";
+import type { Item } from "../web/types.ts";
 
 const fleet = [
   { machine: "running", backend: "grok" },
@@ -129,4 +133,161 @@ test("creation timeline ticks are even whole numbers up to the fleet size", () =
   ];
   for (const [count, ticks] of expected) expect(countTicks(count), String(count)).toEqual(ticks);
   expect(readFileSync("web/insights.ts", "utf8")).toContain("for (const value of countTicks(count)) {");
+});
+
+type FakeNode = { tag: string; attrs: Record<string, string>; children: (FakeNode | string)[]; style: Record<string, unknown>; dataset: Record<string, string>; on: Record<string, (e: unknown) => void>; tabIndex?: number; role?: string; scrollTop?: number; scrollLeft?: number; textContent?: string };
+/** What `document.querySelectorAll` finds: the dashboard now on the page, reduced to its scroll regions. */
+let page: FakeNode[] = [];
+let frames: (() => void)[] = [];
+/** Runs `body` with a document whose elements only record what the dashboard puts on them. */
+function withRecordingDom<T>(body: () => T): T {
+  type Made = ReturnType<typeof make>;
+  function make(tag: string) {
+    const node = {
+      tag, attrs: {} as Record<string, string>, children: [] as unknown[], up: undefined as { children: unknown[] } | undefined,
+      style: { setProperty() {} }, dataset: {}, on: {} as Record<string, unknown>, classList: { add() {}, toggle() {} },
+      setAttribute(k: string, v: string) { node.attrs[k] = v; }, getAttribute: (k: string) => node.attrs[k] ?? null, removeAttribute(k: string) { delete node.attrs[k]; },
+      addEventListener(k: string, f: unknown) { node.on[k] = f; }, querySelector: () => null,
+      append(...kids: unknown[]) { node.replaceChildren(...node.children, ...kids); }, prepend(...kids: unknown[]) { node.replaceChildren(...kids, ...node.children); },
+      replaceChildren(...kids: unknown[]) { node.children = kids; for (const k of kids) if (typeof k === "object") (k as Made).up = node; },
+      after(kid: unknown) { place(1, kid); }, before(kid: unknown) { place(0, kid); }, remove() {},
+      get childNodes() { return node.children; }, get cells() { return node.children; }, get rows() { return node.children; },
+    };
+    const place = (offset: number, kid: unknown) => { node.up?.children.splice(node.up.children.indexOf(node) + offset, 0, kid); (kid as Made).up = node.up; };
+    return node;
+  }
+  const fakes = { requestAnimationFrame: (f: () => void) => frames.push(f), document: { querySelectorAll: () => page, createElement: make, createElementNS: (_: string, tag: string) => make(tag) }, HTMLElement: class {}, Option: function Option() { return make("option"); } };
+  const had = Object.entries(fakes).map(([name, value]) => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    return [name, old] as const;
+  });
+  try {
+    return body();
+  } finally {
+    for (const [name, old] of had) {
+      if (old) Object.defineProperty(globalThis, name, old);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+}
+const walk = (n: FakeNode | string): FakeNode[] => typeof n === "string" ? [] : [n, ...n.children.flatMap(walk)];
+const words = (n: FakeNode): string => [n.textContent ?? "", ...n.children.map((c) => typeof c === "string" ? c : words(c))].join("");
+
+function dashboard(view: string, machines: Pick<Item, "machine" | "profile">[]): FakeNode[] {
+  const items = machines.map((m, i): Item => ({ id: `s${i}`, backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null, ...m }));
+  return withRecordingDom(() => overview(items, {
+    view, now: Date.parse("2026-12-12T01:00:00Z"), interval: 2, nowMs: () => 0, monoMs: () => 0, timers: { ...REAL_BROWSER_TIMERS, setTimeout: () => 0 as unknown as ReturnType<typeof setTimeout> }, runs: {}, api: () => Promise.reject(new Error("no server")),
+    duration: (s) => `${s}s`, since: (at) => at, setFilter() {}, changeView() {}, select() {}, shortName: (i) => i.id, hubOf: (i) => i.backend, tokRate: () => null, tok: String,
+    sorters: { state: () => 0, rate: () => 0, oldest: () => 0 },
+  }) as unknown as FakeNode[]).flatMap(walk);
+}
+
+test("a profile page paints every machine state in its own lamp color, all six at once", () => {
+  // Largest first, so "stopped" is the sixth group: it used to take the sixth series color, the red of a failed machine.
+  const states = ["running", "finished", "unknown", "failed", "refused", "stopped"];
+  // The gauntlet board has no metrics, so this page needs no sampling.
+  const nodes = dashboard("gauntlet", states.flatMap((machine, i) => Array.from({ length: 6 - i }, () => ({ machine, profile: "gauntlet" }))));
+  const wanted = states.map((s) => LAMP_COLOR[lampOf(s)]);
+  expect(nodes.filter((n) => n.tag === "circle").map((n) => n.attrs["stroke"])).toEqual(wanted);
+  expect(nodes.filter((n) => typeof n.style["background"] === "string" && n.style["background"] !== "").map((n) => String(n.style["background"]))).toEqual(wanted);
+});
+
+test("the profile mix still folds profiles past the fifth into one arc", () => {
+  const nodes = dashboard("", Array.from({ length: 8 }, (_, i) => ({ machine: "running", profile: `p${i}` })));
+  const arcs = nodes.filter((n) => n.tag === "circle").map((n) => n.attrs["stroke"]);
+  expect(arcs).toHaveLength(6);
+  expect(arcs.at(-1)).toBe(COLORS.red);
+});
+
+test("a fleet of one reads in the singular", () => {
+  const nodes = dashboard("", [{ machine: "running", profile: "shell" }]);
+  expect(nodes.some((n) => words(n) === "Median age 3600s · 1 start")).toBe(true);
+  const labels = nodes.map((n) => n.attrs["aria-label"] ?? "");
+  expect(labels).toContain("grok, 1 machine, filter the fleet to grok");
+  expect(labels.some((l) => l.startsWith("1 current session created between"))).toBe(true);
+});
+
+test("the lanes panel is rebuilt only when what it shows changes, not on every telemetry tick", () => {
+  const items = ["a", "b"].map((id): Item => ({ id, machine: "running", profile: "shell", backend: "grok", repo: "acme/docs", branch: null, created: "2026-12-12T00:00:00Z", sortie_version: null, gauntlet_version: null, microagent_version: null }));
+  const graph = (over: Partial<Graph> = {}): Graph => ({ selected: "a", activity: 0,
+    machines: items.map((i) => ({ id: i.id, label: i.id, detail: i.profile, lamp: "running", backend: i.backend, rate: null })), ...over });
+  withRecordingDom(() => {
+    let builds = 0;
+    const picker = { value: "auto", options: [{}], onchange: () => {} };
+    const panel = { hidden: false, style: {}, querySelectorAll: () => [], replaceChildren() { builds++; } };
+    Object.assign(document, { activeElement: null, querySelector: () => picker, getElementById: (id: string) => id === "lanes" ? panel : {} });
+    const draw = (g: Graph, list = items) => { lanes(g, list, () => {}, () => {}, ""); return builds; };
+    expect(draw(graph())).toBe(1);
+    // A tick of the open machine only moves its traffic figure, which the lanes do not show.
+    // A rebuild here drops a click held across it and focuses the focused tile again.
+    expect(draw(graph({ activity: 0.7 }))).toBe(1);
+    expect(draw(graph({ selected: "b" }))).toBe(2);
+    expect(draw(graph({ selected: "b", machines: graph().machines.map((m) => ({ ...m, rate: 5, detail: "5 tok/s" })) }))).toBe(3);
+    expect(draw(graph())).toBe(4);
+    picker.value = "repo";
+    expect(draw(graph())).toBe(5);
+    expect(draw(graph(), items.map((i) => ({ ...i, repo: "acme/site" })))).toBe(6);
+  });
+});
+
+test("every keyboard stop the dashboard rebuilds is an HTML element with a focus key", () => {
+  // The page restores focus after a poll only to an HTML element, by its key: without both, focus fell to the body every 15 s.
+  for (const view of ["", "k0s", "blender", "gauntlet"]) {
+    // A failed machine is listed under both "Needs attention" and "Oldest sessions".
+    const nodes = dashboard(view, ["running", "failed"].map((machine) => ({ machine, profile: view || "shell" })));
+    const stops = nodes.filter((n) => n.tabIndex === 0 || ["button", "select", "summary"].includes(n.tag));
+    expect(stops.length).toBeGreaterThan(5);
+    expect(stops.filter((n) => !n.dataset["focusKey"] || n.tag === "svg").map((n) => `${n.tag} ${n.attrs["aria-label"] ?? words(n)}`), view).toEqual([]);
+    const keys = stops.map((n) => n.dataset["focusKey"]);
+    expect(new Set(keys).size, view).toBe(keys.length);
+  }
+});
+
+test("the session chart's keyboard cursor survives the rebuild a poll makes, and leaving it clears it", () => {
+  const draw = () => {
+    const nodes = dashboard("", [{ machine: "running", profile: "shell" }]);
+    const chart = defined(nodes.find((n) => n.dataset["focusKey"] === "chart:starts"));
+    const line = defined(walk(chart).find((n) => n.tag === "line" && "visibility" in n.attrs));
+    return { fire: (type: string, key = "") => defined(chart.on[type])({ key, preventDefault() {} }), at: () => line.attrs["visibility"] === "visible" ? line.attrs["x1"] : null };
+  };
+  const first = draw();
+  first.fire("focus");
+  expect(first.at()).toBeNull();
+  first.fire("keydown", "End");
+  first.fire("keydown", "ArrowLeft");
+  expect(first.at()).toBe(String(584 * 39 / 40));
+  // A browser that blurs a removed element does so after the new chart exists.
+  const second = draw();
+  first.fire("blur");
+  second.fire("focus");
+  expect(second.at()).toBe(first.at() ?? String(584 * 39 / 40));
+  second.fire("keydown", "ArrowRight");
+  expect(second.at()).toBe("584");
+  second.fire("blur");
+  const third = draw();
+  third.fire("focus");
+  expect(third.at()).toBeNull();
+});
+
+test("scroll regions keep their position over a poll, and start at the top on another page", () => {
+  const show = (view: string, profile = view) => {
+    const nodes = dashboard(view, [{ machine: "running", profile }]);
+    page = nodes.filter((n) => (n.attrs["role"] ?? n.role) === "region");
+    // Replacing or re-attaching an element puts its scroll back to the start.
+    for (const n of page) n.scrollTop = n.scrollLeft = 0;
+    withRecordingDom(() => { for (const f of frames.splice(0)) f(); });
+    return page;
+  };
+  const at = () => page.map((n) => [n.dataset["focusKey"], n.scrollTop, n.scrollLeft]);
+  try {
+    for (const n of show("k0s")) { n.scrollTop = 90; n.scrollLeft = 40; }
+    show("k0s");
+    expect(at()).toEqual([["readings", 90, 40], ["k0s-diagram", 90, 40], ["legend", 90, 40]]);
+    show("bench");
+    expect(at()).toEqual([["readings", 0, 0], ["legend", 0, 0]]);
+  } finally {
+    page = [];
+    frames = [];
+  }
 });
