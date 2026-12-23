@@ -8,6 +8,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The Nomad dialog names a refused submit or stop ("Could not submit web to Nomad: ... Press Submit job to try again.") instead of reporting it as a failed job list, and keeps that line until the next action. A load or submit that outlasts a background refresh no longer loses its result, and a refresh that fails while an outcome is shown says so. Background refreshes leave the job select and buttons usable, so they no longer take keyboard focus every five seconds or re-enable Read log during a read.
 - [Fixed] The provisioning queue no longer rewrites its status line every second, which made screen readers repeat it. A queue that cannot be read is reported once and keeps Retry loading jobs on screen until it recovers, and cancelling copies leaves keyboard focus in the dialog.
 - [Fixed] Closing Session artifacts during a preview or download no longer leaves the button reading "Reading…" or "Downloading…" the next time it opens. Preflight marks its rows stale when a choice changed while the checks ran, or when it reopens on another backend or profile.
+- [Fixed] The desktop wall button is announced as it reads, "Show desktops" or "Hide desktops", so voice control can press it by its visible label. A failed history load no longer ends the server message with two periods.
 
 ## [0.15.0] - 2026-12-23
 

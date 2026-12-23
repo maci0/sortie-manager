@@ -161,10 +161,9 @@ test("dialogs and card grids reflow at 200% zoom", () => {
   expect(css).not.toContain("box-shadow: inset 2px 0 0 Highlight");
 });
 
-test("wall toggle exposes expanded state and a descriptive name", () => {
+test("wall toggle exposes expanded state", () => {
   const wall = readFileSync("web/wall.ts", "utf8");
   expect(wall).toContain('toggle.setAttribute("aria-expanded", "false")');
-  expect(wall).toContain('toggle.setAttribute("aria-label", "Hide live desktops")');
   expect(wall).toContain('b.setAttribute("aria-expanded", "false")');
 });
 

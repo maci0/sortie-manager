@@ -2,8 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { openArtifacts } from "../web/artifacts.ts";
 import { runDoctor } from "../web/doctor.ts";
 import { byId, el } from "../web/dom.ts";
+import { mountHistory } from "../web/history.ts";
 import { mountNomad } from "../web/nomad.ts";
 import { provisioningPanel } from "../web/provisioning.ts";
+import { hideWall, wallCard } from "../web/wall.ts";
 import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
 import { fakeTimers } from "./fixtures/fake-timers.ts";
 
@@ -325,4 +327,30 @@ test("reopening Preflight on another choice marks the earlier rows stale", async
   dom.get("doctor").showModal();
   dom.get("doctor-dir").focus();
   expect(d.stale()).toEqual([true]);
+});
+
+test("the desktop wall button's accessible name contains its visible label in every state", () => {
+  const item = { id: "20261211-122115", machine: "running" };
+  const card = wallCard({
+    checked: new Set(), items: () => [], visibleItems: () => [item] as never, shortName: () => "ledger",
+    select: () => {}, openDesktop: () => {}, showDesktopLazy: () => new Promise(() => {}),
+  }) as unknown as FakeElement;
+  dom.document.body.append(card);
+  const toggle = card.querySelector(".wall-bar button") as FakeElement;
+  const named = () => (toggle.getAttribute("aria-label") ?? toggle.textContent).includes(toggle.textContent);
+  const seen = [[toggle.textContent, named()]];
+  toggle.click();
+  seen.push([toggle.textContent, named()]);
+  hideWall();
+  seen.push([toggle.textContent, named()]);
+  expect(seen).toEqual([["Show desktops", true], ["Hide desktops", true], ["Show desktops", true]]);
+});
+
+test("a failed history load prints one period after the server's message", async () => {
+  dom.restore();
+  dom = installDom({ ResizeObserver: class { observe() {} disconnect() {} } });
+  const net = heldApi();
+  mountHistory(net.api)();
+  await net.fail("History is off.");
+  expect((dom.document.querySelector("[role=status]") as FakeElement).textContent).toBe("Could not load history: History is off. Press Refresh to try again.");
 });
