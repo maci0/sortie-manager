@@ -5,7 +5,7 @@ import { draw } from "../web/history.ts";
 import { SERIES } from "../web/series.ts";
 import { AdditiveBlending, type Mesh, type MeshBasicNodeMaterial, NormalBlending, type Object3D, WebGPURenderer } from "three/webgpu";
 import { createGpuScope, createGpuTopology } from "../web/viz/gpu.ts";
-import { PotatoScope } from "../web/viz/potato.ts";
+import { PotatoScope, PotatoTopology } from "../web/viz/potato.ts";
 import { advancePhase, canvasScale, chartScale, COLORS, GRID_ALPHA, LAMP_COLOR, layout, warpRow, type Chart, type Graph, type Lamp } from "../web/viz/model.ts";
 
 test("ribbon tangents reject non-finite squared lengths, not only zero ones", () => {
@@ -764,7 +764,7 @@ test("the potato renderer is split from the entry chunk and names a failed load"
   // Statically importing potato priced its bytes into the entry every visit parses
   // before first paint; mountPotato now awaits the dynamic chunk (modulepreloaded
   // low by src/server.ts), and a failed chunk names itself on the status line.
-  expect(app).not.toContain('import { PotatoScope } from "./viz/potato.ts";');
+  expect(app).not.toContain('import { PotatoScope, PotatoTopology } from "./viz/potato.ts";');
   expect(app).toContain('import("./viz/potato.ts")');
   expect(app).toContain("Plain graphics failed to load");
   expect(app).toContain("async function mountPotato(topoHost: HTMLElement, scopeHost: HTMLElement, gen: number)");
@@ -990,4 +990,29 @@ test("the GPU map presents a rebuild at once and redraws on ticks only while a r
   } finally {
     for (const s of spies) s.mockRestore();
   }
+});
+
+test("the plain map draws a packed fleet's connectors and outlines under its state squares", async () => {
+  const drawn: string[] = [];
+  let shape = "";
+  const ctx = new Proxy({} as Record<string, unknown>, {
+    get: (t, k) => k === "rect" ? () => { shape = "plate"; } : k === "bezierCurveTo" ? () => { shape = "wire"; }
+      : k === "fill" || k === "stroke" ? () => { drawn.push(`${k} ${shape} ${t[`${k}Style`]}`); }
+      : k === "measureText" ? () => ({ width: 0 }) : t[String(k)] ?? (() => {}),
+  });
+  await withDom(ctx, (host) => {
+    const topo = new PotatoTopology(host);
+    topo.render(packed("m50"));
+    drawn.length = 0;
+    topo.onFocus("m50");
+    const squares = new Set(Object.values(LAMP_COLOR).map((c) => `fill plate ${c}`));
+    const first = drawn.findIndex((d) => squares.has(d));
+    expect(drawn.filter((d) => squares.has(d))).toHaveLength(120);
+    const under = [`stroke wire ${COLORS.route}`, `stroke plate ${COLORS.amber}`, `stroke plate ${COLORS.route}`].map((d) => drawn.lastIndexOf(d));
+    expect(under).toEqual(under.toSorted((a, b) => a - b)); // route, then keyboard outline, then selected outline
+    expect(under[0]).toBeGreaterThanOrEqual(0);
+    expect(under.at(-1)).toBeLessThan(first);
+    expect(drawn.lastIndexOf(`stroke wire ${COLORS.ruleFaint}`)).toBeLessThan(first);
+    topo.dispose();
+  });
 });

@@ -97,6 +97,8 @@ export class PotatoTopology implements TopologyView {
       ctx.font = "13px 'B612', system-ui, sans-serif";
       // In packed grids only the first dot in each row needs a connector.
       const firstX = ms.length ? L.machines.get(defined(ms[0]).id)?.x : undefined;
+      // Connectors, then outlines, then squares, the GPU scene's depth order: a route crossing a
+      // packed row must not strike through the state colors of the machines in front of it.
       for (const m of ms) {
         const mp = L.machines.get(m.id) ?? b;
         const sel = m.id === g.selected;
@@ -109,23 +111,33 @@ export class PotatoTopology implements TopologyView {
           ctx.lineWidth = LINK_PX.dense;
           curve(b, mp);
         }
-        ctx.fillStyle = LAMP_COLOR[m.lamp];
-        plate(ctx, mp.x, mp.y, sel ? dot * 1.3 : dot);
-        ctx.fill();
+      }
+      for (const m of ms) {
+        const mp = L.machines.get(m.id) ?? b;
+        ctx.fillStyle = COLORS.night;
         if (m.id === this.focused) {
           ctx.strokeStyle = COLORS.amber;
           ctx.lineWidth = 2;
           ctx.setLineDash([4, 3]);
           plate(ctx, mp.x, mp.y, dot * 2.2 + 4);
+          ctx.fill();
           ctx.stroke();
           ctx.setLineDash([]);
         }
-        if (sel) {
+        if (m.id === g.selected) {
           ctx.strokeStyle = COLORS.route;
           ctx.lineWidth = 1.5;
           plate(ctx, mp.x, mp.y, dot * 2.2);
+          ctx.fill();
           ctx.stroke();
         }
+      }
+      for (const m of ms) {
+        const mp = L.machines.get(m.id) ?? b;
+        const sel = m.id === g.selected;
+        ctx.fillStyle = LAMP_COLOR[m.lamp];
+        plate(ctx, mp.x, mp.y, sel ? dot * 1.3 : dot);
+        ctx.fill();
         if (dense) continue; // Show names on hover to save grid space.
         ctx.fillStyle = sel ? COLORS.route : COLORS.text;
         ctx.textAlign = "left";
