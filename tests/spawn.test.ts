@@ -3,6 +3,7 @@ import { cancelReader, endStdin, GROUP_SPAWN, collectOutput, drainStderr, killGr
 import { everyMs, type CollectTimers } from "../src/timers.ts";
 import { bounded } from "../src/concurrency.ts";
 import { REDACT_MARGIN } from "../src/redact.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 const sh = (script: string) =>
   Bun.spawn(["sh", "-c", script], { stdin: "ignore", stdout: "pipe", stderr: "pipe", ...GROUP_SPAWN });
@@ -192,11 +193,20 @@ test("collectOutput settles when a grandchild holds the pipes past the child's e
 });
 
 test("collectOutput kills the whole group at the deadline", async () => {
-  const t0 = Date.now();
-  const r = await collectOutput(sh("(sleep 30) & echo MAIN; sleep 30"), { timeoutMs: 300, maxBytes: 1 << 20 });
+  // Simulated timers, so the deadline comes once the child has printed, however long the shell took to start.
+  // No grace timer fires either: only the end of both sleeps closes the pipes and settles the call.
+  const p = sh("(sleep 90) & echo MAIN; sleep 90");
+  let printed!: () => void;
+  const print = new Promise<void>((done) => (printed = done));
+  const stdout = p.stdout.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({ transform(chunk, out) { out.enqueue(chunk); printed(); } }));
+  const fake = fakeTimers();
+  const pending = collectOutput({ pid: p.pid, kill: (signal) => p.kill(signal), stdout, stderr: p.stderr, exited: p.exited, get exitCode() { return p.exitCode; } }, { timeoutMs: 300, maxBytes: 1 << 20, timers: fake });
+  await print;
+  fake.advance(300);
+  const r = await pending;
   expect(r.timedOut).toBe(true);
   expect(r.out).toBe("MAIN\n");
-  expect(Date.now() - t0).toBeLessThan(5_000);
+  expect(fake.now()).toBe(300);
 });
 
 test("collectOutput keeps read output when a detached grandchild holds the pipes past the grace", async () => {
@@ -267,7 +277,7 @@ test("drainStderr flushes a sequence truncated at EOF as U+FFFD instead of dropp
   const proc = sh("printf 'tail \\303' >&2");
   const drained = drainStderr(proc.stderr, () => true, () => {});
   await proc.exited;
-  for (let i = 0; i < 200 && !drained.text().includes("tail"); i++) await Bun.sleep(5);
+  for (let i = 0; i < 200 && drained.text() !== "tail �"; i++) await Bun.sleep(5);
   expect(drained.text()).toBe("tail �");
   drained.cancel();
 });

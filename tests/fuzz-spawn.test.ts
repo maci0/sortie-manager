@@ -30,7 +30,7 @@ function fakeProc(outChunks: Uint8Array[], errChunks: Uint8Array[]): FakeProc {
 		},
 	});
 	return {
-		pid: 999999,
+		pid: 4194304, // past every real pid: a group kill reaches nobody
 		kill: () => {},
 		stdout: mk(outChunks),
 		stderr: mk(errChunks),
