@@ -804,9 +804,10 @@ test("shift-click range ticking is named in the hint and Escape filter-clear nam
   // the list now showed everything, so the restored rows read as the filter
   // silently failing.
   expect(html).toContain("Shift-click a tick box to tick the rows between it and the last ticked row.");
-  const esc = app.slice(app.indexOf("const hadQuery"), app.indexOf("showing all machines."));
+  const esc = app.slice(app.indexOf("const hadQuery"), app.indexOf("Filter cleared. "));
   expect(esc).toContain("const hadQuery = Boolean(fleetQuery);");
-  expect(app).toContain('if (hadQuery) $("fleet-live").textContent = "Filter cleared, showing all machines.";');
+  // The state chips or a view may still hide machines, so the count that the render wrote stays.
+  expect(app).toContain('if (hadQuery) $("fleet-live").prepend("Filter cleared. ");');
 });
 
 test("an empty machine table reads n/a across its own header columns, and rows replace it", () => {

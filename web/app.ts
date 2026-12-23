@@ -3086,7 +3086,7 @@ async function boot() {
       // The hint promises Escape clears (index.html fleet-filter-hint): name the clear
       // when it removed a query, so a cleared filter reads as an action, not a vanished
       // list with no reason in its live line (fleet-live already speaks for renderFleet).
-      if (hadQuery) $("fleet-live").textContent = "Filter cleared, showing all machines.";
+      if (hadQuery) $("fleet-live").prepend("Filter cleared. "); // a view or state may still hide machines: keep the count behind it
     } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && (t === filter || t.classList.contains("pick"))) {
       const picks = [...$("fleet").querySelectorAll<HTMLButtonElement>(".pick")];
       const at = picks.indexOf(t as HTMLButtonElement);
