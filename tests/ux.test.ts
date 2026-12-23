@@ -39,7 +39,9 @@ test("boot fetches meta in parallel with the first fleet paint, not before it", 
   // behind a response only dialogs and the version suffix need.
   expect(boot).toContain("const metaReady = (async");
   expect(boot.indexOf("bootMeta = metaReady")).toBeGreaterThan(boot.indexOf("const metaReady = (async"));
-  expect(boot.indexOf("await refreshFleet()")).toBeLessThan(boot.indexOf("await metaReady"));
+  const firstRead = boot.indexOf("const fleetReady = refreshFleet();");
+  expect(firstRead).toBeGreaterThan(-1);
+  expect(firstRead).toBeLessThan(boot.indexOf("await metaReady"));
   expect(app).toContain('${meta ? ` · v${meta.version}` : ""}`');
 });
 
