@@ -184,6 +184,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Link curves and pulse phase moved from `web/viz/model.ts` to `web/viz/flow.ts`. Only Full graphics use them, and they were part of the first page load, which had outgrown its size limit.
 - [Security] A website open in the same browser can no longer switch off trace counts. It could post to the trace endpoint without a token, and after ten such posts the server refused the real exporter too, for up to a minute. Posts from other sites are now refused before they count as an attempt (`src/server.ts`).
 - [Fixed] A machine missing from the fleet because `sortie` cannot read its session file is no longer missing without a reason. This happens when a newer `sortie` wrote the file, or when it was cut short. The log names the session and the cause once, and `GET /api/sessions` has them in `warnings` for as long as they hold (`src/sortie.ts`, `src/server.ts`).
+- [Fixed] A queued launch shows what `sortie` warned about, in the provisioning queue and in the log. When GitHub refuses a deploy key, a Grok machine loses its access to the repository an hour after boot, and only a launch in a terminal said so (`src/server.ts`, `src/provisioning.ts`).
 
 ## [0.15.0] - 2026-12-23
 

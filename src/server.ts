@@ -1621,7 +1621,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       const job = provisioning.submit(hash, idempotencyKey(req.headers) ?? undefined, count, (index, signal) => inRequest(async (): Promise<SortieResult> => {
         const result = cleanLaunchResult(await launchCopy(cfg, argv, cwd, index, { signal, timeoutMs: PROVISION_RUNTIME_MS }));
         lsBust();
-        if (result.ok) return result;
+        if (result.ok) {
+          if (result.warnings) logLine("warn", "sortie launch warning", { rid, copy: index, warning: result.warnings.join("; ") }, undefined, ts);
+          return result;
+        }
         return { ok: false, kind: result.kind, exitCode: result.exitCode, message: tailChars(result.message, 2048) };
       }), "release" in admission);
       if ("release" in admission) {
