@@ -210,7 +210,8 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
     expect(page.locator("#visible-count")).to_have_text("6")
     expect(page.locator("#sync-time")).to_contain_text("Updated")
     bars = page.locator("#lanes .bar-meter > span")
-    expect(bars).to_have_count(6)
+    # Rates come from one journal probe per machine, which the server gives 60 s, not the default 5.
+    expect(bars).to_have_count(6, timeout=60_000)
     assert bars.evaluate_all("els => Math.max(...els.map(el => parseFloat(el.style.width))) === 100")
     tiles.first.hover()
     expect(page.locator("#lanes path.highlight")).to_have_count(1)
