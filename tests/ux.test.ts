@@ -975,3 +975,13 @@ test("Enter confirms only on the focused button, never from the text of a confir
   for (const id of ["launch", "profiles", "doctor"]) expect(app).toContain(`bindDialogKey($<HTMLDialogElement>("${id}")`);
   expect(app).not.toContain('bindDialogKey($<HTMLDialogElement>("confirm")');
 });
+
+test("a dashboard rebuild restores focus after the wall card is back, and no rebuild scrolls the page", () => {
+  // Restoring first missed the wall's own button, and focusing on the shorter page scrolled it at every poll.
+  const paint = fnBody("async function paintDashboard(");
+  expect(paint.match(/refocus\(/g)).toHaveLength(1);
+  expect(paint.indexOf("if (document.activeElement === document.body) refocus(dashFocus, box);")).toBeGreaterThan(paint.indexOf("box.append(wall);"));
+  // The wall loader answers with a card on failure too, so focus comes back without the chunk.
+  expect(fnBody("async function wallCardDeps(")).toContain("return card;");
+  expect(fnBody("function refocus(")).toContain("?.focus({ preventScroll: true });");
+});

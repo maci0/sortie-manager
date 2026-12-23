@@ -73,7 +73,7 @@ export function keepFocus(): void {
         if (t === document.activeElement) parked = t;
       } else if (t === parked) {
         parked = undefined;
-        if (document.activeElement === document.body) t.focus();
+        if (document.activeElement === document.body) t.focus({ preventScroll: true });
       }
     }
   }).observe(document, { subtree: true, attributeFilter: ["disabled"] });

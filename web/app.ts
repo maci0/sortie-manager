@@ -1080,13 +1080,14 @@ async function paintDashboard({ overview }: typeof import("./insights.ts")) {
     timers: browserTimers,
   }) : [emptyDashboard()]));
 
-  refocus(dashFocus, box);
   void wallCardDeps().then((wall) => {
     if (box.hidden) {
       hideWall();
       return;
     }
     box.append(wall);
+    // Only now: the wall holds focusable controls too, and without it the page is shorter, so focusing sooner scrolled it.
+    if (document.activeElement === document.body) refocus(dashFocus, box);
   });
 }
 
@@ -1727,12 +1728,12 @@ function endButton(pid: number, started: number, comm: string): HTMLElement {
   return b;
 }
 
-/** Focused element detached by a rebuild below: restored by identity after, so a telemetry tick never drops keyboard focus to body (WCAG 2.4.3). */
+/** Focused element detached by a rebuild below: restored by identity after, so a telemetry tick never drops keyboard focus to body (WCAG 2.4.3). Never scrolls: the user may have scrolled away from it. */
 function refocus(before: HTMLElement | null, container: HTMLElement): void {
   if (!before || before === document.activeElement) return;
   const key = before.getAttribute("data-focus-key");
   if (!key) return;
-  container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus();
+  container.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
 }
 
 function renderMetrics(m: Metrics, counted = false) {
