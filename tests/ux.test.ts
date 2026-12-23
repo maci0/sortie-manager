@@ -967,6 +967,11 @@ test("cloning a script machine asks for the script instead of guessing one", () 
   expect(clone).toContain("sortie does not say which script ${shortName(i)} runs");
 });
 
+test("a machine without a checkout reads n/a, not an empty value", () => {
+  // `sortie session import` keeps no local path, and `sortie ls` then prints "dir":"".
+  expect(fnBody("function renderFacts(")).toContain('["Checkout", i.dir || na]');
+});
+
 test("totals without one answering machine stay hidden instead of reading zero", () => {
   expect(fnBody("async function refreshGauntlet(")).toContain("box.hidden = !f.machines;");
 });

@@ -184,6 +184,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] Link curves and pulse phase moved from `web/viz/model.ts` to `web/viz/flow.ts`. Only Full graphics use them, and they were part of the first page load, which had outgrown its size limit.
 - [Fixed] Gauntlet sessions that share one SSH server each show their own run. All of them showed the newest run on the server, counted once per session in the fleet totals, and `/metrics` could label one session's counters with another session's name and repository. A session launched again on that server no longer shows the numbers of the removed one until its own run starts.
 - [Fixed] **Clone** of a machine that runs a script asks you to pick the script. sortie lists every script as `custom`, so the form said that "custom is no longer offered", or silently chose a saved script that happens to be named `custom`.
+- [Fixed] The **Checkout** of a session registered with `sortie session import` reads `n/a`. Such a session has no local path, and the value was empty.
 
 ## [0.15.0] - 2026-12-23
 

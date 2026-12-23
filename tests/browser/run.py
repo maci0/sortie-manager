@@ -915,11 +915,12 @@ def races(page: Page, base: str) -> None:
     expect(status).to_have_text("")
 
     # sortie shows every script as "custom": Clone asks which one, and does not take a saved script of that name.
-    fleet[0]["profile"] = "custom"
+    fleet[0].update(profile="custom", dir="")  # and an imported session has no checkout
     same = dict(custom=[dict(name="custom", path="/tmp/custom.sh", script="true")])
     page.route("**/api/profiles", lambda route: route.fulfill(json=same))
     page.locator("#refresh-fleet").click()
     expect(page.locator("#fleet-view option", has_text="custom")).to_be_attached()
+    expect(page.locator("#facts .fact", has_text="Checkout")).to_have_text("Checkoutn/a")
     page.locator('[data-act="clone"]').click()
     expect(page.locator("#launch-status")).to_contain_text("sortie does not say which script bravo runs")
     expect(page.locator("#launch-profile")).to_have_value("")

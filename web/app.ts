@@ -1485,7 +1485,7 @@ function renderFacts(status?: Status) {
     ["Session ID", i.id],
     ...(i.name ? [["Name", i.name] as [string, string]] : []),
     ["Labels", i.labels?.length ? i.labels.map((l) => el("span", { className: "label-chip", lang: "und", dir: "auto" }, l)) : na],
-    ["Checkout", i.dir ?? na],
+    ["Checkout", i.dir || na],
     ["Machine", status?.machine_error ? `${i.machine} (status check failed: ${status.machine_error}). The fleet state above is still listed; reload the page to re-check.` : i.machine],
     ["Run", status?.run ?? "asking"],
     ["Started", `${localTime(i.created)} (${age(i.created)})`],
