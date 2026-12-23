@@ -1960,7 +1960,10 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           const componentsKey = kind === "components" && url.searchParams.get("mode") !== "check" ? validIdempotencyKey(url.searchParams.get("idem")) : null;
           const cc = coalesceKey ? componentUpdates.claimScoped(componentsKey, coalesceKey, coalesceKey) : undefined;
           if (cc?.verdict === "hit" || cc?.verdict === "mismatch") return finish(bad("component update already in progress for this machine", 409));
-          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", coalesceKey, coalesceToken: cc?.verdict === "claimed" ? cc.token : undefined, ...(componentsKey ? { componentsKey } : {}), ...(cc?.verdict === "replay" ? { componentsValue: cc.value } : {}), id };
+          // A replay claims nothing, so it names no keys: a release without a token is
+          // unconditional and would free a running update's claim and this key's own replay.
+          const claim = cc?.verdict === "claimed" ? { coalesceKey, coalesceToken: cc.token, ...(componentsKey ? { componentsKey } : {}) } : {};
+          data = { kind: "term", argv, cols, rows, keepOnClose: kind === "components" && url.searchParams.get("mode") !== "check", ...claim, ...(cc?.verdict === "replay" ? { componentsValue: cc.value } : {}), id };
         } else {
           return finish(bad("no such endpoint", 404));
         }

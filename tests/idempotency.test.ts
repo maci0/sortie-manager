@@ -904,6 +904,38 @@ test("a terminal components update during a keyed HTTP update is refused: the ke
   }
 });
 
+test("a replayed components retry that never upgrades leaves a running update's claim and its own replay alone", async () => {
+  rmSync(updateFile, { force: true });
+  const url = `/ws/term?id=20261211-122115&kind=components&mode=update`;
+  const openWs = (suffix: string) => new Promise<{ ws: WebSocket; ok: boolean }>((resolve) => {
+    const s = new WebSocket(`ws://127.0.0.1:${port}${url}${suffix}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+    s.onopen = () => resolve({ ws: s, ok: true });
+    s.onerror = () => resolve({ ws: s, ok: false });
+  });
+  const keyed = () => fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-replay-1" }, body: JSON.stringify({ mode: "update" }) });
+  expect((await keyed()).status).toBe(200);
+  expect(updates()).toBe(1);
+  writeFileSync(gateFile, "held\n");
+  const running = await openWs("");
+  try {
+    expect(running.ok).toBe(true);
+    const deadline = Date.now() + 5_000;
+    while (updates() < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    expect(updates()).toBe(2);
+    // The settled key's retry reaches the route as a plain GET: nothing to upgrade, nothing claimed.
+    expect((await fetch(`${idemBase}${url}&idem=comp-replay-1`, { headers: idemAuthed })).status).toBe(400);
+    const dup = await openWs("");
+    dup.ws.close();
+    expect(dup.ok, "a second update while the first still runs").toBe(false);
+    const replay = await openWs("&idem=comp-replay-1");
+    await new Promise((r) => { replay.ws.onclose = r; });
+    expect(updates(), "the settled key still replays").toBe(2);
+  } finally {
+    rmSync(gateFile, { force: true });
+    running.ws.close();
+  }
+});
+
 const prunes = () => {
   try {
     return readFileSync(pruneFile, "utf8").split("\n").filter(Boolean).length;

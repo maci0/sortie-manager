@@ -5,6 +5,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 ## [Unreleased]
 
 - [Fixed] A pull, release, prune, kill or component update that runs longer than the ten-minute retry window is still joined by a duplicate request instead of being started a second time, its retry window counts from when it finishes, and finished actions no longer push other retained replies out of the window early.
+- [Fixed] Retrying a finished component update in a terminal tab that fails to open no longer lets another update start on a machine that is already updating, or runs the finished one again.
 
 ## [0.15.0] - 2026-12-23
 
