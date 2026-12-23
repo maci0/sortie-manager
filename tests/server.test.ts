@@ -480,13 +480,18 @@ test("session/profile path segments percent-decode once before validation; verbs
 });
 
 test("a terminal websocket needs a known kind and a valid id", async () => {
-  const h = { ...authed, origin: base, upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
-  expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(400);
-  expect((await fetch(`${base}/ws/term?kind=shell&id=x`, { headers: h })).status).toBe(400);
+  // Without upgrade headers, so the refusal is the answer; a valid terminal would say "websocket upgrade failed".
+  const why = async (query: string) => {
+    const res = await fetch(`${base}/ws/term?${query}`, { headers: { ...authed, origin: base } });
+    return [res.status, ((await res.json()) as { error: { message: string } }).error.message];
+  };
+  expect(await why("kind=rm&id=20261211-122115")).toEqual([400, "unknown terminal kind"]);
+  expect(await why("kind=shell&id=x")).toEqual([400, "invalid session id"]);
   for (const mode of ["", "HEAD", "abc123", "4be81c2;id", "4be81c2 --output=x"]) {
-    expect((await fetch(`${base}/ws/term?kind=show&id=20261211-122115&mode=${encodeURIComponent(mode)}`, { headers: h })).status).toBe(400);
+    expect(await why(`kind=show&id=20261211-122115&mode=${encodeURIComponent(mode)}`), mode).toEqual([400, "unknown terminal kind"]);
   }
-  expect((await fetch(`${base}/ws/term?kind=show&id=20261211-122115`, { headers: h })).status).toBe(400);
+  expect(await why("kind=show&id=20261211-122115")).toEqual([400, "unknown terminal kind"]);
+  expect(await why("kind=shell&id=20261211-122115")).toEqual([400, "websocket upgrade failed"]);
 });
 
 test("a non-object terminal frame is logged redacted, never verbatim", async () => {
@@ -987,7 +992,7 @@ test("denied page/login/ws failures count in RED under their bounded route, succ
   expect(count("other", "4xx")).toBe(loginBefore + 1);
   const wsBefore = count("/ws/term", "4xx");
   const h = { ...authed, origin: base, upgrade: "websocket", connection: "Upgrade", "sec-websocket-version": "13", "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==" };
-  expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(400);
+  expect((await fetch(`${base}/ws/term?kind=rm&id=20261211-122115`, { headers: h })).status).toBe(101); // let in to be told why, still counted
   expect(count("/ws/term", "4xx")).toBe(wsBefore + 1);
   const okBefore = count("other", "2xx");
   expect((await fetch(`${base}/`, { headers: authed })).status).toBe(200);
@@ -1301,13 +1306,21 @@ test("a launch websocket carries the validated spec with --detach second, and re
   try {
     const lauBase = `http://127.0.0.1:${lauPort}`;
     const wsOf = (spec: unknown) => new WebSocket(`ws://127.0.0.1:${lauPort}/ws/launch?spec=${encodeURIComponent(JSON.stringify(spec))}`, { headers: { ...authed, origin: lauBase } } as unknown as string[]);
-    const bad = wsOf({ dir: import.meta.dir, profile: "nope" });
-    const badStatus = await new Promise<number>((resolve) => { bad.onerror = () => resolve(400); bad.onopen = () => resolve(200); });
-    bad.close();
-    // The upgrade is refused before open; Bun reports it as an error, so fall back to the HTTP status check below.
-    expect(badStatus).toBe(400); // a bad spec is a client error, never a 5xx and never an open socket (200)
-    // An over-cap spec is refused before parsing (413), like an oversized JSON body. Asked over
-    // plain HTTP: a socket that fails to open reports no status.
+    // A browser gives a page no answer to a refused socket, so the terminal itself says why and that nothing ran.
+    const refused = async (ws: WebSocket) => {
+      ws.binaryType = "arraybuffer";
+      const said: string[] = [];
+      ws.onmessage = (e) => said.push(typeof e.data === "string" ? e.data : new TextDecoder().decode(e.data as ArrayBuffer));
+      const { code, reason } = await new Promise<CloseEvent>((resolve) => { ws.onclose = resolve; });
+      return { said, code, reason };
+    };
+    const exit = JSON.stringify({ t: "exit", code: 2 });
+    const missing = `dir does not exist: /${"é".repeat(80)}`; // over the 123 bytes a close reason holds
+    expect(await refused(wsOf({ dir: missing.slice(20), profile: "shell" }))).toEqual({ said: [missing, exit], code: 1008, reason: `dir does not exist: /${"é".repeat(51)}` });
+    expect(await refused(new WebSocket(`ws://127.0.0.1:${lauPort}/ws/term?kind=rm&id=20261211-122115`, { headers: { ...authed, origin: lauBase } } as unknown as string[]))).toEqual({ said: ["unknown terminal kind", exit], code: 1008, reason: "unknown terminal kind" });
+    // Only a signed-in page is told: any other socket stays refused.
+    expect((await refused(new WebSocket(`ws://127.0.0.1:${lauPort}/ws/launch?spec=null`, { headers: { origin: lauBase } } as unknown as string[]))).said).toEqual([]);
+    // An over-cap spec is refused before parsing (413), like an oversized JSON body. A plain request gets the status.
     const huge = await fetch(`${lauBase}/ws/launch?spec=${"a".repeat(512 * 1024 + 1)}`, { headers: { ...authed, origin: lauBase } });
     expect(huge.status).toBe(413);
     expect(((await huge.json()) as { error: { message: string } }).error.message).toBe("launch spec too large");
@@ -2141,7 +2154,10 @@ test("a component update keeps running past a closed tab, and keeps its claim, u
     await new Promise((r) => setTimeout(r, 100));
     expect(() => process.kill(pid, 0), "alive eight minutes after the tab closed").not.toThrow();
     clock.advance(2 * 60_000 - 1);
-    expect(await update(), "its claim still refuses a second update").toBeNull();
+    const second = defined(await update());
+    second.close();
+    const code = await new Promise<number>((resolve) => { second.onclose = (e) => resolve(e.code); });
+    expect(code, "its claim still refuses a second update").toBe(1008);
     clock.advance(1);
     await expectReaped(pid);
   } finally {

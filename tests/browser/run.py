@@ -491,6 +491,16 @@ def exercise(page: Page, base: str, token: str, checkout: Path, output: Path) ->
 
     page.locator("#open-launch").click()
     launch = page.get_by_role("dialog", name="Launch a machine")
+    # A refused launch says why: the browser hides the server's answer to a refused socket.
+    launch.get_by_label("Checkout on this computer").fill(str(checkout / "missing"))
+    launch.locator("#launch-backend").select_option("grok")
+    launch.locator("#launch-profile").select_option("shell")
+    launch.get_by_role("button", name="Launch", exact=True).click()
+    expect(page.locator("#fleet-action-status")).to_contain_text("Launch failed (exit 2)", timeout=ANSWER_MS)
+    expect(page.locator(".xterm-accessibility-tree")).to_contain_text("dir does not exist")
+    page.get_by_role("button", name="Close launch missing").click()
+
+    page.locator("#open-launch").click()
     launch.get_by_label("Checkout on this computer").fill(str(checkout))
     launch.locator("#launch-backend").select_option("grok")
     launch.locator("#launch-profile").select_option("shell")

@@ -145,8 +145,11 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Render progress works with Blender 5. It writes its log lines in a new form, so the card stayed at "waiting for the first frame" until the render was over.
 - [Fixed] Disk read and write rates are no longer doubled on machines whose NVMe drives support multipath, as many server drives do. The kernel lists such a drive twice (`nvme0n1` and `nvme0c0n1`) with the same traffic, and both were added up.
 - [Fixed] **Uncommitted work** on the gauntlet panel says "clean" for a clean checkout when git on the machine is set to show the branch in every status (`status.branch`). It listed the branch line as if it were a change.
-- A failed launch keeps sortie's reason when the provider logged more than 256 KiB first, instead of showing a piece of that log.
-- Saving a profile on a full disk no longer leaves an empty or cut copy in the profile trash.
+- [Fixed] A failed launch keeps sortie's reason when the provider logged more than 256 KiB first, instead of showing a piece of that log.
+- [Fixed] Saving a profile on a full disk no longer leaves an empty or cut copy in the profile trash.
+- [Fixed] A launch the server refuses, for example for a mistyped folder, says why with **Attach when it starts** on, which is the default. The terminal said "connection closed (1006)" and the page "Launch outcome unknown", because a browser hides the answer to a refused socket. The same goes for a launch or component update that is already running, and for too many open terminals.
+- [Fixed] A launch folder you may not enter is refused by name. The page said "cannot run sortie".
+- [Fixed] An API call that reuses an idempotency key for another action gets a readable answer. It read "idempotency-key [redacted] already used".
 
 ## [0.15.0] - 2026-12-23
 

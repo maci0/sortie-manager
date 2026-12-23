@@ -448,6 +448,13 @@ afterAll(async () => {
 });
 const idemBase = `http://127.0.0.1:${port}`;
 const idemAuthed = { cookie: `sortie_manager=${token}`, origin: idemBase, "content-type": "application/json" };
+/** Why a terminal socket was refused, "" when it was let in. A refused one opens too, then ends with code 1008. */
+const refusal = (path: string) => new Promise<string>((resolve) => {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
+  ws.onopen = () => ws.close();
+  ws.onmessage = (e) => resolve(`frame before the close: ${String(e.data)}`);
+  ws.onclose = (e) => resolve(e.code === 1008 ? e.reason : "");
+});
 const updates = () => {
   try {
     return readFileSync(updateFile, "utf8").split("\n").filter(Boolean).length;
@@ -533,29 +540,15 @@ async function launchesEnded(n: number): Promise<void> {
 test("/ws/launch under one idem key provisions once; other shells are untouched", async () => {
   rmSync(countFile, { force: true });
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
-  const wsOpen = (suffix: string) =>
-    new Promise<boolean>((resolve) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${spec}${suffix}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
-      ws.onopen = () => {
-        ws.close();
-        resolve(true);
-      };
-      ws.onerror = () => resolve(false);
-    });
+  const wsOpen = async (suffix: string) => await refusal(`/ws/launch?spec=${spec}${suffix}`) === "";
   const [a, b] = await Promise.all([wsOpen("&idem=ws-op-1"), wsOpen("&idem=ws-op-1")]);
   expect([a, b].filter(Boolean)).toHaveLength(1);
   expect(await wsOpen("&idem=ws-op-1")).toBe(false); // sequential retry under the spent key
   const clashSpec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell", message: "other" }));
-  const clash = await new Promise<boolean>((resolve) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${clashSpec}&idem=ws-op-1`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
-    ws.onopen = () => {
-      ws.close();
-      resolve(true);
-    };
-    ws.onerror = () => resolve(false);
-  });
-  expect(clash).toBe(false);
+  expect(await refusal(`/ws/launch?spec=${clashSpec}&idem=ws-op-1`)).toBe("a different launch already used this idempotency-key");
   await launchesEnded(1);
+  // Told why, without an exit frame: the page then keeps its key.
+  expect(await refusal(`/ws/launch?spec=${spec}&idem=ws-op-1`)).toBe("launch already in progress or completed under this idempotency-key");
   // No key: a later deliberate socket still provisions (the hash guard freed at exit),
   // and a second one after it exits does too — only overlapping duplicates are refused.
   // The first unkeyed socket is closed on open, so wait for its exit to free the guard
@@ -571,14 +564,7 @@ test("/ws/launch overlapping duplicates across keys or unkeyed provision once; a
   await Bun.write(launchGateFile, "held");
   try {
     const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
-    const wsOpen = (suffix: string) =>
-      new Promise<boolean>((resolve) => {
-        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${spec}${suffix}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
-        let settled = false;
-        ws.onopen = () => { settled = true; resolve(true); };
-        ws.onerror = () => { if (!settled) resolve(false); };
-        ws.onclose = () => { if (!settled) resolve(false); };
-      });
+    const wsOpen = async (suffix: string) => await refusal(`/ws/launch?spec=${spec}${suffix}`) === "";
     const first = wsOpen("&idem=ws-cross-a");
     expect(await first).toBe(true);
     for (let i = 0; i < 100 && launches() < 1; i++) await new Promise((r) => setTimeout(r, 20));
@@ -605,14 +591,7 @@ test("a launch already in flight on one transport refuses the same spec on the o
   rmSync(countFile, { force: true });
   await Bun.write(launchGateFile, "held");
   const spec = encodeURIComponent(JSON.stringify({ dir: import.meta.dir, profile: "shell" }));
-  const wsOpen = (suffix: string) =>
-    new Promise<boolean>((resolve) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/launch?spec=${spec}${suffix}`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
-      let settled = false;
-      ws.onopen = () => { settled = true; resolve(true); };
-      ws.onerror = () => { if (!settled) resolve(false); };
-      ws.onclose = () => { if (!settled) resolve(false); };
-    });
+  const wsOpen = async (suffix: string) => await refusal(`/ws/launch?spec=${spec}${suffix}`) === "";
   const httpOnce = () =>
     fetch(`${idemBase}/api/launch`, { method: "POST", headers: idemAuthed, body: JSON.stringify({ spec: { dir: import.meta.dir, profile: "shell" }, count: 1 }) });
   try {
@@ -695,12 +674,7 @@ test("a keyed terminal components update replays on a lost-socket retry: no seco
   expect(redo.code).toBe(0);
   expect(updates()).toBe(1);
   // Same key, different machine: conflicts, never runs.
-  const clash = await new Promise<boolean>((resolve) => {
-    const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-130000&kind=components&mode=update&idem=comp-term-1`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
-    s.onopen = () => { s.close(); resolve(true); };
-    s.onerror = () => resolve(false);
-  });
-  expect(clash).toBe(false);
+  expect(await refusal("/ws/term?id=20261211-130000&kind=components&mode=update&idem=comp-term-1")).toBe("component update already in progress for this machine");
   expect(updates()).toBe(1);
   // A keyed HTTP retry of the terminal run replays the same outcome: both transports share the ledger.
   const httpRedo = await fetch(`${idemBase}/api/sessions/20261211-122115/components`, { method: "POST", headers: { ...idemAuthed, "idempotency-key": "comp-term-1" }, body: JSON.stringify({ mode: "update" }) });
@@ -774,22 +748,14 @@ test("component updates coalesce: concurrent duplicates run once, a later update
   try {
     // Wait until the gated update has actually started (wrapper recorded it), so the
     // claim is certainly held, then pin both refusals: HTTP coalesce sees the claim
-    // entry and answers 409 mismatch; a second terminal socket never opens.
+    // entry and answers 409 mismatch; a second terminal is told the same and ends.
     const deadline = Date.now() + 5_000;
     while (updates() < 3 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(updates()).toBe(3);
     const during = await post("update");
     expect(during.status).toBe(409);
     expect(updates()).toBe(3); // refused, not run: a second remote update would race the renames
-    const dup = await new Promise<boolean>((resolve) => {
-      const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
-      s.onopen = () => {
-        s.close();
-        resolve(true);
-      };
-      s.onerror = () => resolve(false);
-    });
-    expect(dup).toBe(false);
+    expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("component update already in progress for this machine");
   } finally {
     rmSync(gateFile, { force: true });
     ws.ws.close();
@@ -912,15 +878,7 @@ test("a terminal components update during a keyed HTTP update is refused: the ke
     const deadline = Date.now() + 5_000;
     while (updates() < 1 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     expect(updates()).toBe(1);
-    const opened = await new Promise<boolean>((resolve) => {
-      const s = new WebSocket(`ws://127.0.0.1:${port}/ws/term?id=20261211-122115&kind=components&mode=update`, { headers: { cookie: `sortie_manager=${token}`, origin: idemBase } } as unknown as string[]);
-      s.onopen = () => {
-        s.close();
-        resolve(true);
-      };
-      s.onerror = () => resolve(false);
-    });
-    expect(opened).toBe(false);
+    expect(await refusal("/ws/term?id=20261211-122115&kind=components&mode=update")).toBe("component update already in progress for this machine");
     expect(updates()).toBe(1);
     rmSync(gateFile, { force: true });
     expect((await httpP).status).toBe(200);
@@ -950,9 +908,7 @@ test("a replayed components retry that never upgrades leaves a running update's 
     expect(updates()).toBe(2);
     // The settled key's retry reaches the route as a plain GET: nothing to upgrade, nothing claimed.
     expect((await fetch(`${idemBase}${url}&idem=comp-replay-1`, { headers: idemAuthed })).status).toBe(400);
-    const dup = await openWs("");
-    dup.ws.close();
-    expect(dup.ok, "a second update while the first still runs").toBe(false);
+    expect(await refusal(url), "a second update while the first still runs").toBe("component update already in progress for this machine");
     const replay = await openWs("&idem=comp-replay-1");
     await new Promise((r) => { replay.ws.onclose = r; });
     expect(updates(), "the settled key still replays").toBe(2);

@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { chmodSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { getuid } from "node:process";
 import { launchArgv } from "../src/launch.ts";
 import { parseSchema, type Schema } from "../src/sortie.ts";
 
@@ -12,6 +16,18 @@ test("a full spec becomes one argv element per value", () => {
   );
   expect(cwd).toBe(dir);
   expect(argv).toEqual(["run", "--backend=grok", `--env-file=${import.meta.path}`, "--message=x; rm -rf /", "--keep", "k0s", "--labels", "a=b c"]);
+});
+
+test("a folder that cannot be entered is refused by name, not left to fail as sortie", () => {
+  if (getuid?.() === 0) {
+    console.error("SKIP launch folder without search permission: running as root (uid 0), every folder can be entered");
+    return;
+  }
+  const shut = mkdtempSync(join(tmpdir(), "sortie-launch-shut-"));
+  chmodSync(shut, 0o600);
+  expect(() => launchArgv({ dir: shut, backend: "grok", profile: "shell" }, schema)).toThrow(`dir cannot be checked: ${shut}: EACCES`);
+  chmodSync(shut, 0o100);
+  expect(launchArgv({ dir: shut, backend: "grok", profile: "shell" }, schema).cwd).toBe(shut);
 });
 
 test("unknown enum values, relative paths and cross-backend fields are refused", () => {
