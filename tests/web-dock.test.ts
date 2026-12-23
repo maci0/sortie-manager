@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
+import { showDesktop } from "../web/desktop.ts";
 import { Dock } from "../web/term.ts";
-import { type FakeElement, installDom } from "./fixtures/fake-dom.ts";
+import { type FakeElement, installDom, settle } from "./fixtures/fake-dom.ts";
+import { fakeTimers } from "./fixtures/fake-timers.ts";
 
 // The terminal dock and the desktop pane, with their sockets and the noVNC client driven by hand.
 
@@ -112,4 +114,87 @@ test("a terminal resized while its socket was connecting sends its size when the
   ws.fire("open");
   expect(ws.sent.map((f) => JSON.parse(f))).toEqual([{ t: "r", c: 120, r: 40 }]);
   k.close("shell");
+});
+
+async function desktop(thumbnail = false) {
+  const pane = dom.document.createElement("div");
+  pane.tabIndex = -1;
+  dom.document.body.append(pane);
+  showDesktop(pane as unknown as HTMLElement, "20261211-122115", thumbnail, fakeTimers());
+  await settle();
+  await new Promise((r) => setTimeout(r));
+  const button = (label: string) => pane.querySelectorAll("button").find((b) => b.textContent === label) as FakeElement;
+  return { pane, button, note: () => pane.querySelector(".desktop-note")?.textContent, said: () => pane.querySelector("[role=alert]")?.textContent };
+}
+
+test("a refused desktop shows the server's reason", async () => {
+  const d = await desktop();
+  Socket.all.at(-1)?.fire("close", { code: 1011, reason: "no VNC server on port 5901" });
+  Client.last.tell("disconnect", { clean: false });
+  expect(d.note()).toBe("No desktop: no VNC server on port 5901. Press Reconnect to try again.");
+  expect(d.button("Reconnect").disabled).toBe(false);
+  // Without a reason the likely cause is named.
+  d.button("Reconnect").click();
+  await new Promise((r) => setTimeout(r));
+  Client.last.tell("disconnect", { clean: false });
+  expect(d.note()).toBe("No desktop: the machine's VNC server did not answer. Press Reconnect to try again.");
+});
+
+test("a desktop that ends after connecting says so, with the reason when there is one", async () => {
+  const d = await desktop();
+  Client.last.tell("connect");
+  Client.last.tell("disconnect", { clean: true });
+  expect(d.note()).toBe("Desktop disconnected. Press Reconnect to reconnect.");
+  d.button("Reconnect").click();
+  await new Promise((r) => setTimeout(r));
+  Client.last.tell("connect");
+  Socket.all.at(-1)?.fire("close", { code: 1011, reason: "desktop reader stalled" });
+  Client.last.tell("disconnect", { clean: false });
+  expect(d.note()).toBe("Desktop disconnected: desktop reader stalled. Press Reconnect to reconnect.");
+});
+
+test("a VNC server that wants a password ends the attempt and says why", async () => {
+  const d = await desktop();
+  const client = Client.last;
+  client.tell("credentialsrequired", { types: ["password"] });
+  expect(client.ended).toBe(true);
+  client.tell("disconnect", { clean: true });
+  expect(d.note()).toBe("No desktop: the VNC server asks for a password, which this page cannot send. Press Reconnect to try again.");
+  expect(d.button("Reconnect").disabled).toBe(false);
+});
+
+test("a VNC server that refuses the handshake shows its reason", async () => {
+  const d = await desktop();
+  Client.last.tell("securityfailure", { status: 1, reason: "Too many security failures" });
+  Client.last.tell("disconnect", { clean: false });
+  expect(d.note()).toBe("No desktop: Too many security failures. Press Reconnect to try again.");
+});
+
+test("a wall preview names why it has no picture", async () => {
+  const d = await desktop(true);
+  Socket.all.at(-1)?.fire("close", { code: 1011, reason: "no VNC server on port 5901" });
+  Client.last.tell("disconnect", { clean: false });
+  expect(d.note()).toBe("No desktop preview: no VNC server on port 5901.");
+});
+
+test("Send clipboard claims nothing when the desktop ended before the clipboard was read", async () => {
+  const d = await desktop();
+  const client = Client.last;
+  client.tell("connect");
+  d.button("Send clipboard").click();
+  client.tell("disconnect", { clean: true });
+  clipboard.resolve("secret");
+  await settle();
+  expect(client.pasted).toEqual([]);
+  expect(d.said()).toBe("The desktop disconnected before the clipboard was read. Nothing was sent. Press Reconnect, then Send clipboard.");
+});
+
+test("keyboard focus stays in the desktop pane when it reconnects or disconnects", async () => {
+  const d = await desktop();
+  Client.last.tell("connect");
+  d.button("Ctrl+Alt+Del").focus();
+  Client.last.tell("disconnect", { clean: true });
+  expect(dom.document.activeElement.textContent).toBe("Reconnect");
+  d.button("Reconnect").click();
+  expect(dom.document.activeElement).toBe(d.pane);
 });

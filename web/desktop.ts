@@ -1,5 +1,5 @@
 /** A machine's desktop: noVNC speaking RFB to `/ws/desktop`, which the server pipes to the machine's VNC server. */
-import { adoptStyles } from "./dom.ts";
+import { adoptStyles, dropPeriod } from "./dom.ts";
 import styles from "./desktop.css" with { type: "text" };
 import type { RFB } from "./novnc.d.ts";
 import { COLORS } from "./viz/model.ts";
@@ -57,7 +57,12 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
   const ended = (text: string) => {
     note.hidden = false;
     note.textContent = text;
-    if (!thumbnail) reconnect.disabled = false;
+    const held = bar.contains(document.activeElement);
+    setToolsEnabled(false);
+    if (thumbnail) return;
+    reconnect.disabled = false;
+    // A disabled tool drops the keyboard focus it holds (WCAG 2.4.3).
+    if (held) reconnect.focus({ preventScroll: true });
   };
   const tools: HTMLButtonElement[] = [];
   // Connection-dependent tools start disabled with a visible reason in `note`; noVNC
@@ -105,7 +110,11 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
     tool("Ctrl+Alt+Del", (c) => c.sendCtrlAltDel()),
     tool("Send clipboard", (c) => {
       navigator.clipboard.readText().then(
-        (text) => { c.clipboardPasteFrom(text); refused.textContent = "Clipboard text sent to the machine."; },
+        (text) => {
+          if (rfb !== c) { refused.textContent = "The desktop disconnected before the clipboard was read. Nothing was sent. Press Reconnect, then Send clipboard."; return; }
+          c.clipboardPasteFrom(text);
+          refused.textContent = "Clipboard text sent to the machine.";
+        },
         (e: unknown) => { console.warn("sortie-manager: desktop clipboard read refused", e); refused.textContent = "The browser refused to read the clipboard. Nothing was sent. Allow clipboard access, then press Send clipboard to try again."; },
       );
     }),
@@ -132,6 +141,8 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
     const mine = ++attempt;
     note.hidden = false;
     note.textContent = `Connecting to the desktop of ${id}…`;
+    // Reconnect is about to be disabled: keep its keyboard focus in the pane.
+    if (document.activeElement === reconnect) target.focus({ preventScroll: true });
     setReconnect(false);
     setToolsEnabled(false);
     screen.replaceChildren();
@@ -140,7 +151,12 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
     (import(NOVNC_URL) as Promise<{ default: typeof RFB }>).then(
       ({ default: Client }) => {
         if (disposed || mine !== attempt) return;
-        const client = new Client(screen, `${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}${thumbnail ? "&viewOnly=1" : ""}`, { shared: true });
+        const socket = new WebSocket(`${location.origin.replace(/^http/, "ws")}/ws/desktop?id=${encodeURIComponent(id)}${thumbnail ? "&viewOnly=1" : ""}`);
+        let connected = false;
+        // noVNC's disconnect event has no reason. The server names one in its close frame.
+        let why = "";
+        socket.addEventListener("close", (e) => { why ||= e.reason; });
+        const client = new Client(screen, socket, { shared: true });
         rfb = client;
         client.scaleViewport = true;
         client.background = COLORS.night;
@@ -151,26 +167,26 @@ export function showDesktop(target: HTMLElement, id: string, thumbnail: boolean,
         }
         client.addEventListener("connect", () => {
           if (mine !== attempt) return;
+          connected = true;
           // Clear the stale "Connecting to the desktop of …" text: described-by on the disabled tools
           // must not keep announcing a connection state that has passed (WCAG 4.1.2).
           note.textContent = "";
           note.hidden = true;
           setReconnect(false);
           setToolsEnabled(true);
-          // No focus steal: a screen-reader or keyboard user who just activated
-          // Reconnect/Attach keeps the pointer at their control; the desktop is
-          // one Tab away and its group is labeled (WCAG 2.4.3, 3.2.1).
+          // No focus steal: the desktop is one Tab away and its group is labeled (WCAG 2.4.3, 3.2.1).
         });
-        client.addEventListener("error", () => {
-          if (mine !== attempt) return;
-          setToolsEnabled(false);
-          ended(thumbnail ? "No desktop preview: the machine's VNC server did not answer." : "No desktop: the machine's VNC server did not answer, or the connection ended. Press Reconnect to try again.");
+        client.addEventListener("credentialsrequired", () => {
+          why = "the VNC server asks for a password, which this page cannot send";
+          client.disconnect();
         });
+        client.addEventListener("securityfailure", (e) => { why ||= (e as CustomEvent<{ reason?: string }>).detail.reason ?? ""; });
         client.addEventListener("disconnect", () => {
           if (mine !== attempt) return;
-          setToolsEnabled(false);
           if (rfb === client) rfb = null; // ended attempts stay available for Reconnect, and hold no reference here
-          ended(thumbnail ? "Preview ended." : "Desktop disconnected. Press Reconnect to reconnect.");
+          const cause = dropPeriod(why);
+          if (!connected) ended(`No desktop${thumbnail ? " preview" : ""}: ${cause || "the machine's VNC server did not answer"}.${thumbnail ? "" : " Press Reconnect to try again."}`);
+          else ended(thumbnail ? "Preview ended." : `Desktop disconnected${cause && `: ${cause}`}. Press Reconnect to reconnect.`);
         });
       },
       () => {

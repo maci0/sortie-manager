@@ -10,6 +10,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Closing Session artifacts during a preview or download no longer leaves the button reading "Reading…" or "Downloading…" the next time it opens. Preflight marks its rows stale when a choice changed while the checks ran, or when it reopens on another backend or profile.
 - [Fixed] The desktop wall button is announced as it reads, "Show desktops" or "Hide desktops", so voice control can press it by its visible label. A failed history load no longer ends the server message with two periods.
 - [Fixed] Closing a background terminal or desktop tab leaves the tab you are reading in front, and closing the last one returns keyboard focus to the button that opened it. A terminal resized while it was still connecting uses its new size at once.
+- [Fixed] A desktop that cannot be shown says why: the reason the server gives ("no VNC server on port 5901"), a VNC server that asks for a password (which used to stay at "Connecting" with no way on), or one that refuses the handshake. Send clipboard no longer reports success when the desktop ended first, and disconnecting or reconnecting keeps keyboard focus in the pane.
 
 ## [0.15.0] - 2026-12-23
 
