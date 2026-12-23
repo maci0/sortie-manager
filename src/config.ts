@@ -181,7 +181,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // up an option of the spawner, never an executable, so `-rf`/`--help` would
   // pass every shape check and fail only at the first spawn with a message
   // blaming the missing binary. An absolute path starts with `/`, never `-`.
-  if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) {
+  // A space in a PATH name is a command line (`sortie --verbose`); in an absolute path it is part of the path.
+  if ((/\s/.test(sortie) && !isAbsolute(sortie)) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) {
     throw new ConfigError(`SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path, got ${JSON.stringify(env.SORTIE_MANAGER_SORTIE)}`);
   }
   // Both separators, not the host's `sep`: a relative path written with the

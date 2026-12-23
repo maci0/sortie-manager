@@ -195,6 +195,8 @@ test("loadConfig rejects relative directories and a sortie that is neither PATH 
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "bin\\sortie" })).toThrow("SORTIE_MANAGER_SORTIE must be a PATH name or an absolute path");
   expect(() => loadConfig({ SORTIE_MANAGER_SORTIE: "my sortie" })).toThrow("SORTIE_MANAGER_SORTIE");
   expect(loadConfig({ SORTIE_MANAGER_SORTIE: "/opt/my-sortie/bin/sortie" }).sortie).toBe("/opt/my-sortie/bin/sortie");
+  // `make demo` in a checkout below such a directory.
+  expect(loadConfig({ SORTIE_MANAGER_SORTIE: "/home/me/My Projects/sortie-manager/scripts/demo-sortie" }).sortie).toBe("/home/me/My Projects/sortie-manager/scripts/demo-sortie");
 });
 
 test("loadConfig rejects separator-variant known keys and strips them from children", () => {

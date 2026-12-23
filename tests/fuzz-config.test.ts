@@ -84,7 +84,7 @@ function modelLoadConfig(env: Record<string, string>): ModelLoad {
   }
   const sortie = trimmed(env.SORTIE_MANAGER_SORTIE) ?? "sortie";
   if (cpHasInvisible(sortie)) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
-  if (/\s/.test(sortie) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
+  if ((/\s/.test(sortie) && !isAbsolute(sortie)) || sortie === "." || sortie === ".." || sortie.startsWith("-") || sortie.includes("\u0000")) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
   if ((sortie.includes("/") || sortie.includes("\\")) && !isAbsolute(sortie)) return { ok: false, name: "SORTIE_MANAGER_SORTIE" };
   let profilesDir: string;
   if (profilesDirRaw !== undefined) {
