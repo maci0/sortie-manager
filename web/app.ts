@@ -3,7 +3,7 @@ import { defined } from "../defined.ts";
 import "@fontsource/b612/400.css";
 import "@fontsource/b612/700.css";
 import "@fontsource/b612-mono/400.css";
-import { byId, dd, dropPeriod, el, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
+import { byId, dd, el, errMessage, fillRows, isProcessList, keepFocus, keepItems, meter, missing, natural, num, refocus, remoteText, share, svg, showDialogRestoringFocus, withRestoredFocus } from "./dom.ts";
 import { compareCreated, LAMP_NAME, LAMP_ORDER } from "./dashboard.ts";
 import { disclosure as dashCard } from "./disclosure.ts";
 import type { Dock } from "./term.ts";
@@ -83,9 +83,6 @@ class ApiError extends Error {
     this.kind = kind;
   }
 }
-
-/** `e` as a displayable message without trusting its shape: Error message, else String(e). No final period: callers add their own. */
-const errMessage = (e: unknown): string => dropPeriod(e instanceof Error ? e.message : String(e));
 
 const serverClock = new ServerClock();
 
@@ -1223,7 +1220,8 @@ async function bulkOnce(verb: BulkVerb, retry?: Item[]) {
   try {
     ({ runBulk } = await import("./bulk.ts"));
   } catch (e) {
-    setStatus("bulk-status", `The bulk actions failed to load: ${errMessage(e)}. Reload the page and try again.`, "bad");
+    console.warn("sortie-manager: bulk import failed", e);
+    setStatus("bulk-status", "The bulk actions failed to load. Reload the page and try again.", "bad");
     return;
   }
   const [doing, did] = { pull: ["pulling", "Pulled"], release: ["releasing", "Released"], check: ["checking", "Checked"], update: ["updating", "Updated"] }[verb];

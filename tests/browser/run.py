@@ -993,6 +993,12 @@ def races(page: Page, base: str) -> None:
     page.keyboard.press("Escape")
     expect(page.locator("#fleet-live")).to_have_text("Filter cleared. Showing 1 of 3 machines")
 
+    # A page older than the server asks for chunks that are gone; only a reload gets the new ones.
+    page.route("**/chunk-*.js", lambda route: route.fulfill(status=404))
+    page.locator("#open-resources").click()
+    expect(page.locator("#fleet-action-status")).to_contain_text("if sortie-manager was updated, reload the page")
+    page.unroute("**/chunk-*.js")
+
     # With Notify on, a hidden tab tells of a failed machine; a list that never comes is told although newer reads wait behind it.
     page.add_init_script("""window.notes = [];
         window.Notification = class { static permission = "granted"; constructor(title, o) { notes.push(o.body); } };

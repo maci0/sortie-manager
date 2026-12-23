@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { defined } from "../defined.ts";
-import { dd, dropPeriod, fillRows, isProcessList, num } from "../web/dom.ts";
+import { dd, dropPeriod, errMessage, fillRows, isProcessList, num } from "../web/dom.ts";
 
 // Goal: pin the friction fixes from the UX pass so a rebuild cannot silently
 // reintroduce them. Static source pins (the harness has no DOM), in the style
@@ -545,11 +545,18 @@ test("remaining fleet-page failures name the action and the retry, not a bare ca
 test("error text drops one final period and keeps an ellipsis", () => {
   expect(dropPeriod("Wait before retrying.")).toBe("Wait before retrying");
   for (const text of ["no period", "still going...", "still going…", "sortie 0.29"]) expect(dropPeriod(text)).toBe(text);
-  expect(app).toContain("=> dropPeriod(e instanceof Error ? e.message : String(e));");
+  expect(errMessage(new Error("Wait before retrying."))).toBe("Wait before retrying");
+  expect(errMessage("Down.")).toBe("Down");
   expect(prov).toContain("=> dropPeriod(");
   expect(ops).toContain("dropPeriod(e.message)");
   expect(artifacts).toContain('${dropPeriod(e instanceof Error ? e.message : "Artifact request failed")}. ${');
   expect(nomad).toContain("status.textContent = `Could not read this allocation log:");
+});
+
+test("a chunk that did not load says to reload, in every browser's words", () => {
+  for (const text of ["Failed to fetch dynamically imported module: http://127.0.0.1:7777/chunk-abc.js", "error loading dynamically imported module: http://127.0.0.1:7777/chunk-abc.js", "Importing a module script failed."]) {
+    expect(errMessage(new TypeError(text))).toBe("this part of the page did not load; if sortie-manager was updated, reload the page");
+  }
 });
 
 test("dialog failures use the bad tone and the footer comes last", () => {
