@@ -232,6 +232,42 @@ test("a failed Nomad poll keeps the log being read, its task and the keyboard fo
   expect(reading()).toEqual(before);
 });
 
+test("a Nomad list a failed poll emptied comes back while the task select holds focus", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("first", ["app", "db"]);
+  dom.get("nomad-task").focus();
+  await n.tick();
+  await n.fail("HTTP 502");
+  expect(text("nomad-rows")).toBe("");
+  await n.tick();
+  await n.answer("second", ["app", "db"]);
+  expect(text("nomad-status")).toBe("");
+  expect(text("nomad-rows")).toContain("second");
+  // A list on screen still waits for focus to leave the select.
+  await n.tick();
+  await n.answer("third", ["app", "db"]);
+  expect(text("nomad-rows")).toContain("second");
+  expect(dom.document.activeElement.id).toBe("nomad-task");
+});
+
+test("a failed Nomad log read does not silence the next list failure", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready", ["app"]);
+  await n.tick();
+  await n.fail("HTTP 502");
+  dom.get("nomad-read-log").click();
+  await n.fail("HTTP 502");
+  expect(text("nomad-status")).toContain("Could not read this allocation log: HTTP 502.");
+  await n.tick();
+  await n.answer("Ready", ["app"]);
+  await n.tick();
+  await n.fail("HTTP 503");
+  expect(text("nomad-rows")).toBe("");
+  expect(text("nomad-status")).toBe("Could not load Nomad jobs: HTTP 503. Press Refresh to try again.");
+});
+
 /** An `api` whose calls are answered by hand, newest last. */
 function heldApi() {
   const calls: Call[] = [];
