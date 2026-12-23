@@ -406,10 +406,12 @@ function sampleOrder({ type = "", samples }: Family): string[] {
 export function render(page: Page): string {
   const out: string[] = [];
   for (const [name, f] of families(page)) {
+    const samples = sampleOrder(f);
+    if (!samples.length) continue;
     // HELP defines two escapes, `\\` and `\n`: any other backslash doubles, or a strict parser refuses the page.
     if (f.help !== undefined) out.push(`# HELP ${name} ${replaceLoneSurrogates(redact(f.help)).replaceAll("\r", " ").replaceAll("\n", " ").replace(/\\([\\n]?)/g, (m, c) => (c ? m : "\\\\"))}`);
     out.push(`# TYPE ${name} ${f.type ?? "untyped"}`);
-    for (const sample of sampleOrder(f)) out.push(sample);
+    for (const sample of samples) out.push(sample);
   }
   return out.length ? `${out.join("\n")}\n` : "";
 }

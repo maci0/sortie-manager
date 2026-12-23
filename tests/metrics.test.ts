@@ -645,6 +645,9 @@ s{quantile="0.5"} 100
 s{quantile="NaN"} 1
 s{quantile=""} 1
 s_sum 3
+# HELP all A family left with no sample is omitted whole.
+# TYPE all histogram
+all_bucket{le="abc"} 1
 # TYPE g gauge
 g{le="abc"} 1
 `, {});
