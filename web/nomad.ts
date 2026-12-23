@@ -144,6 +144,7 @@ export function mountNomad(
       if (request === logRequest && dialog.open) {
         logText.textContent = "";
         logFailed = true;
+        loadFailed = false; // this line replaces a list failure: the next one says so again
         status.classList.add("bad");
         status.textContent = `Could not read this allocation log: ${errMessage(e)}. Try again, or pick another allocation.`;
       }
@@ -236,6 +237,8 @@ export function mountNomad(
       const taskFocused = dialog.contains(task) && task.contains(document.activeElement);
       if (taskFocused) {
         // Defer: remember the fresh snapshot and apply it when focus leaves the select.
+        // Rows that a failed load emptied come back at once.
+        if (!rows.textContent) rows.textContent = text;
         pendingText = text;
         pendingChoices = r.allocations.flatMap(a => a.tasks.map(t => [`${a.id}/${t}`, `${head8(a.id)} · ${t}`] as [string, string]));
       } else {

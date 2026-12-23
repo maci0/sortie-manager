@@ -138,6 +138,8 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Security] Redaction no longer takes something in front of a credential for the credential and leaves the real one on screen. This covers a flag behind a switch named like one (`--use_auth_token --hub_token x`), the signs `:=`, `=>`, `==` and `===`, a `Bearer` at the end of a line under a credential name, and a command wrapped with `\` between a flag and its value.
 - [Security] A credential assigned to a quoted name is hidden: a hash as Ruby prints it (`{"password"=>"x"}`) or a source line in a traceback (`os.environ["HF_TOKEN"] = "x"`).
 - [Fixed] A closed launch form comes back with **Keep the VM** ticked after a page reload, like its other fields. The box was empty, so a cloud machine launched from that form was removed when its profile ended.
+- [Fixed] In the Nomad dialog, the allocation list comes back after one failed refresh even while the task menu has keyboard focus. It stayed blank with nothing said until you moved away. A failed log read also no longer hides the next failure to refresh the list (`web/nomad.ts`).
+- [Fixed] Starting or stopping a Paseo forward from the keyboard moves focus to the button that undoes it. Focus used to fall back to the page, because the pressed button stays disabled.
 
 ## [0.15.0] - 2026-12-23
 

@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { openArtifacts } from "../web/artifacts.ts";
 import { runDoctor } from "../web/doctor.ts";
-import { byId, el } from "../web/dom.ts";
+import { byId, el, keepFocus } from "../web/dom.ts";
 import { mountHistory } from "../web/history.ts";
 import { mountNomad } from "../web/nomad.ts";
+import { mountPaseo } from "../web/paseo.ts";
 import { provisioningPanel } from "../web/provisioning.ts";
 import { hideWall, wallCard } from "../web/wall.ts";
 import { FakeElement, held, installDom, settle } from "./fixtures/fake-dom.ts";
@@ -232,6 +233,42 @@ test("a failed Nomad poll keeps the log being read, its task and the keyboard fo
   expect(reading()).toEqual(before);
 });
 
+test("a Nomad list a failed poll emptied comes back while the task select holds focus", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("first", ["app", "db"]);
+  dom.get("nomad-task").focus();
+  await n.tick();
+  await n.fail("HTTP 502");
+  expect(text("nomad-rows")).toBe("");
+  await n.tick();
+  await n.answer("second", ["app", "db"]);
+  expect(text("nomad-status")).toBe("");
+  expect(text("nomad-rows")).toContain("second");
+  // A list on screen still waits for focus to leave the select.
+  await n.tick();
+  await n.answer("third", ["app", "db"]);
+  expect(text("nomad-rows")).toContain("second");
+  expect(dom.document.activeElement.id).toBe("nomad-task");
+});
+
+test("a failed Nomad log read does not silence the next list failure", async () => {
+  const n = nomadDialog();
+  n.open();
+  await n.answer("Ready", ["app"]);
+  await n.tick();
+  await n.fail("HTTP 502");
+  dom.get("nomad-read-log").click();
+  await n.fail("HTTP 502");
+  expect(text("nomad-status")).toContain("Could not read this allocation log: HTTP 502.");
+  await n.tick();
+  await n.answer("Ready", ["app"]);
+  await n.tick();
+  await n.fail("HTTP 503");
+  expect(text("nomad-rows")).toBe("");
+  expect(text("nomad-status")).toBe("Could not load Nomad jobs: HTTP 503. Press Refresh to try again.");
+});
+
 /** An `api` whose calls are answered by hand, newest last. */
 function heldApi() {
   const calls: Call[] = [];
@@ -443,4 +480,30 @@ test("a failed history load prints one period after the server's message", async
   mountHistory(net.api)();
   await net.fail("History is off.");
   expect((dom.document.querySelector("[role=status]") as FakeElement).textContent).toBe("Could not load history: History is off. Press Refresh to try again.");
+});
+
+test("starting or stopping a Paseo forward moves focus to the button that undoes it", async () => {
+  dom.restore();
+  let observed = (_: { target: FakeElement }[]): void => {};
+  dom = installDom({ MutationObserver: class { constructor(f: typeof observed) { observed = f; } observe() {} } });
+  dom.document.body.insertAdjacentHTML("beforeend", `<div id="paseo-controls"></div>`);
+  const net = heldApi();
+  const item = { id: "20261211-122115", profile: "paseo", machine: "running" };
+  const paseo = mountPaseo(net.api, () => item, () => {}, (id, message) => { dom.get(id).textContent = message; }, errMessage);
+  const [start, stop] = [dom.get("paseo-connect"), dom.get("paseo-disconnect")];
+  Object.assign(dom.get("paseo-port"), { checkValidity: () => true });
+  // The browser drops focus from a disabled button after the observer has run.
+  for (const b of [start, stop]) {
+    let off = b.disabled;
+    Object.defineProperty(b, "disabled", { get: () => off, set(on: boolean) { off = on; observed([{ target: b }]); dom.document.settleFocus(); } });
+  }
+  keepFocus();
+  paseo.connection(null);
+  start.focus();
+  start.click();
+  await net.answer({ localPort: 6767 });
+  expect(dom.document.activeElement.id).toBe(stop.id);
+  stop.click();
+  await net.answer({ localPort: null });
+  expect(dom.document.activeElement.id).toBe(start.id);
 });

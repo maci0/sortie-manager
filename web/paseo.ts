@@ -1,9 +1,10 @@
 import { byId } from "./dom.ts";
 
+// One focus key for both buttons: pressing one leaves it disabled, and `keepFocus` moves focus to the other.
 const markup = `<div class="row">
   <label>Local Paseo port <input id="paseo-port" type="number" min="1" max="65535" step="1" value="6767" required aria-describedby="paseo-connect-hint"></label>
-  <button type="button" id="paseo-connect" aria-describedby="paseo-connect-hint">Start Paseo forward</button>
-  <button type="button" id="paseo-disconnect" disabled>Stop Paseo forward</button>
+  <button type="button" id="paseo-connect" data-focus-key="paseo-forward" aria-describedby="paseo-connect-hint">Start Paseo forward</button>
+  <button type="button" id="paseo-disconnect" data-focus-key="paseo-forward" disabled>Stop Paseo forward</button>
 </div>
 <p class="hint" id="paseo-connect-hint">The forward needs a running machine. Start the machine, then start the forward on a free loopback port.</p>
 <p id="paseo-status" class="status-line" role="status"></p>`;
