@@ -115,6 +115,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Saving a profile again after deleting it writes the file, and deleting it again after saving removes it, even when the first answer was lost. Within ten minutes the server repeated the old answer instead, and the page said it was saved or deleted (`web/app.ts`).
 - [Fixed] A failure you did not ask for no longer replaces the line of an action. When a machine's status could not be read, "Releasing storefront…" or "Pulled 3 refs" turned into that error; it now shows as a toast while the line is in use, and so does a lost GPU. If part of the page had failed to load, a finished release read "Could not complete the action". A slow status answer also no longer overwrites a newer one (`web/app.ts`).
 - [Fixed] **Submit job** in the Nomad dialog starts the job again after a stop, even when an earlier submit of that job lost its answer within the last ten minutes. The page said "Submitted" and the job stayed stopped; the same held for a repeated stop.
+- [Fixed] A desktop on a machine without bash no longer turns to garbage after its container is paused or its host suspended while the picture is being sent. The Python bridge dropped the rest of a block of screen data when a write was cut short, which misplaced everything after it.
 
 ## [0.15.0] - 2026-12-23
 
