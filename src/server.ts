@@ -2092,6 +2092,9 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
       if (url.pathname === "/api/otlp/v1/traces" && req.method === "POST") {
         if (!hostAllowed(req.headers.get("host"))) { logLine("warn", "request denied", { rid, route, reason: "bad host" }, undefined, ts); return finish(bad("unexpected Host header", 421)); }
         if (!otlpDigest) return finish(bad("OTLP ingestion is disabled", 404));
+        // Any website can make the browser post here. No exporter is one, and its guesses would use up the exporter's attempts.
+        const otlpOrigin = req.headers.get("origin");
+        if ((otlpOrigin !== null && !originAllowed(otlpOrigin)) || crossSiteFetch(req)) { logLine("warn", "request denied", { rid, route, reason: "bad origin" }, undefined, ts); return finish(bad("cross-origin request refused", 403)); }
         // Throttle like /login: prune, refuse while the window is full (same
         // 401 as a bad bearer), else claim this attempt before the compare so
         // concurrent guesses cannot all read below-cap. A success clears the
