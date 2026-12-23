@@ -125,6 +125,10 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] In Plain graphics on a packed map, the selected machine keeps its whole outline when the machine next to it is picked out with the arrow keys. The dark square behind the keyboard outline covered part of it (`web/viz/potato.ts`).
 - [Internal] The comment on the chart time axis no longer says Plain draws each trace twice. It draws one line (`web/viz/model.ts`).
 - [Internal] `web/style.css` no longer carries a forced-colors focus ring for the topology map that a later rule always replaced. The ring looks the same: forced colors give the remaining rule a system color.
+- [Fixed] A launch clears the line about the one before it. After a refused launch, "Launch failed (exit 1) … press Launch to try again" stayed above the fleet while the machine of the next launch was already running, and following it started another one (`web/app.ts`).
+- [Fixed] When **End process** fails, keyboard focus returns to that process's button even if a telemetry sample arrived in between. It fell to the top of the page (`web/dom.ts`).
+- [Fixed] When the launch form cannot read your custom profiles, it says so and keeps the one you last chose. It showed `gauntlet` without a word, and closing the form stored that as your choice (`web/app.ts`).
+- [Fixed] "Could not read this machine's status" goes away once the page has read the status again after the machine changed state. It stayed beside the run state it called unreadable, until the next pick (`web/app.ts`).
 
 ## [0.15.0] - 2026-12-23
 

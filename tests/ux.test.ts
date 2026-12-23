@@ -946,6 +946,13 @@ test("a launch sortie refused gets a fresh key, and one with no answer keeps its
   expect(launch).toContain('if (!lost) clearSubmitKey(launchSubmit, "launch");');
 });
 
+test("a new launch clears the line about the last one", () => {
+  // A launched machine stood open and running under "Launch failed (exit 1). … press Launch to try again."
+  const launch = fnBody("async function launchOnce(");
+  expect(launch.indexOf('setStatus("fleet-action-status", "");')).toBeGreaterThan(-1);
+  expect(launch.indexOf('setStatus("fleet-action-status", "");')).toBeLessThan(launch.indexOf("return queueLaunch("));
+});
+
 test("reopening Launch or cloning drops the last launch's name, copies and lifetime", () => {
   const open = fnBody("async function openLaunch(");
   expect(open).toContain("const saved = draft[k] || last[k];");
@@ -1020,7 +1027,16 @@ test("a closed launch form reopens with its backend and profile", () => {
   expect(fnBody("function storeLaunchDraft(")).toContain('["backend", "profile", ...LAUNCH_DRAFT_FIELDS]');
   const open = fnBody("async function openLaunch(");
   expect(open).toContain('draft.backend || last.backend, "grok"');
-  expect(open).toContain('draft.profile || last.profile, "gauntlet"');
+  expect(open).toContain("const profile = draft.profile || last.profile;");
+  expect(open).toContain('profile, "gauntlet"');
+});
+
+test("a launch form that could not read the custom profiles says so and keeps the chosen one", () => {
+  // It showed gauntlet without a word, and closing it stored gauntlet over the remembered profile.
+  const open = fnBody("async function openLaunch(");
+  expect(open).toContain("unread = `Could not read your profiles: ${errMessage(e)}.");
+  expect(open).toContain('if (unread && profile?.startsWith("custom:")) offers.push([profile, profile.slice(7)]);');
+  expect(open).toContain('setStatus("launch-status", unread, unread ? "bad" : "");');
 });
 
 test("saving a preset hands focus back to the button that opened its name field", () => {
@@ -1037,7 +1053,9 @@ test("what no click asked for never replaces the line of an action", () => {
   expect(fnBody("function report(")).toContain('if ($("action-status").textContent) activity.toast(text, "caution");');
   const read = fnBody("function readStatus(");
   expect(read).toContain("report(`Could not read this machine's status: ");
-  expect(read).not.toContain("setStatus(");
+  // The page reads again when the machine's state changes: once that works, its own error goes, and no other line.
+  expect(read.match(/setStatus\(/g)).toHaveLength(1);
+  expect(read).toContain('if ($("action-status").textContent.startsWith("Could not read this machine\'s status")) setStatus("action-status", "");');
   // Two reads of one machine overlap when its state changes: the older answer must not win.
   expect(read.match(/gen (!==|===) statusGen/g)).toHaveLength(2);
   expect(app).toContain('report("GPU lost. Using plain graphics.")');

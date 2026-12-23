@@ -1512,6 +1512,7 @@ function readStatus(id: string) {
       if (id !== selected || gen !== statusGen) return;
       lastStatus = s;
       renderFacts(s);
+      if ($("action-status").textContent.startsWith("Could not read this machine's status")) setStatus("action-status", "");
     },
     (e: Error) => id === selected && gen === statusGen && report(`Could not read this machine's status: ${errMessage(e)}. The fleet state above is still listed; pick the machine again to re-check.`),
   );
@@ -2242,11 +2243,13 @@ let launchPresets: typeof import("./presets.ts");
 async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   const gen = ++customsGen;
   customs = [];
+  let unread = "";
   try {
     const list = (await api<{ custom: Custom[] }>("profiles")).custom;
     if (gen === customsGen) customs = list;
   } catch (e) {
     console.warn("sortie-manager: custom profiles unavailable", e);
+    unread = `Could not read your profiles: ${errMessage(e)}. Close this form, then press Launch again to use one.`;
   }
   // The last launch's choices come back, so launching the next machine of a batch is one click.
   let last: Record<string, string> = {};
@@ -2269,7 +2272,11 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   }
   if (!(await needMeta()) || !meta) { setStatus("action-status", bootFailed ? META_LOAD_FAILED : "Launch options did not load. Press Launch again.", "bad"); return false; }
   fillSelect($("launch-backend"), meta.backends.map((b) => [b, b]), pickOption(meta.backends, draft.backend || last.backend, "grok"));
-  fillSelect($("launch-profile"), launchProfiles(), pickOption(launchProfiles().map(([v]) => v), draft.profile || last.profile, "gauntlet"));
+  const profile = draft.profile || last.profile;
+  const offers = launchProfiles();
+  // A failed read does not say the script is gone. Keep the choice, which the server refuses without its file, or closing the form would forget it.
+  if (unread && profile?.startsWith("custom:")) offers.push([profile, profile.slice(7)]);
+  fillSelect($("launch-profile"), offers, pickOption(offers.map(([v]) => v), profile, "gauntlet"));
   const rdvSel = document.getElementById("launch-rendezvous") as HTMLSelectElement | null;
   if (rdvSel && meta.rendezvous?.length) {
     fillSelect(rdvSel, [["", "Default"], ...meta.rendezvous.map((v) => [v, v] as [string, string])], "");
@@ -2290,7 +2297,7 @@ async function openLaunch(opener?: HTMLElement | null): Promise<boolean> {
   syncLaunchFields();
   fillPresets("");
   syncLaunchCount();
-  setStatus("launch-status", "");
+  setStatus("launch-status", unread, unread ? "bad" : "");
   const dialog = $<HTMLDialogElement>("launch");
   showDialogRestoringFocus(dialog, opener);
   (form.elements.namedItem("dir") as HTMLInputElement).focus();
@@ -2391,6 +2398,7 @@ async function launch(f: HTMLFormElement) {
 }
 
 async function launchOnce(f: HTMLFormElement) {
+  setStatus("fleet-action-status", ""); // "Launch failed" about the last try must not stand over a machine this one starts
   const spec = launchSpec(f);
   const d = new FormData(f);
   const attach = d.get("attach") === "on";

@@ -778,6 +778,24 @@ def races(page: Page, base: str) -> None:
     backend.select_option("grok")
     page.keyboard.press("Escape")
 
+    # A failed profile read is told, and the closed form still knows its custom profile.
+    mine = dict(custom=[dict(name="mine", path="/tmp/mine.sh", script="true")])
+    page.route("**/api/profiles", lambda route: route.fulfill(json=mine))
+    page.locator("#open-launch").click()
+    page.locator("#launch-profile").select_option("custom:mine")
+    page.keyboard.press("Escape")
+    page.route("**/api/profiles", lambda route: route.fulfill(status=500, json=dict(error=dict(kind="internal", message="down"))))
+    page.locator("#open-launch").click()
+    expect(page.locator("#launch-status")).to_contain_text("Could not read your profiles: down")
+    page.keyboard.press("Escape")
+    page.unroute("**/api/profiles")
+    page.route("**/api/profiles", lambda route: route.fulfill(json=mine))
+    page.locator("#open-launch").click()
+    expect(page.locator("#launch-profile")).to_have_value("custom:mine")
+    page.locator("#launch-profile").select_option("shell")
+    page.keyboard.press("Escape")
+    page.unroute("**/api/profiles")
+
     # A refused launch retries under a new key; a launched machine picked early stays picked.
     for tries, code in enumerate((1, 0), 1):
         page.locator("#open-launch").click()
@@ -794,6 +812,7 @@ def races(page: Page, base: str) -> None:
             expect(page.locator("#fleet-action-status")).to_contain_text("Launch failed (exit 1)")
     expect(page.get_by_role("tab", name=re.compile("^attach charlie"))).to_be_visible()
     expect(title).to_contain_text("charlie")
+    expect(page.locator("#fleet-action-status")).to_have_text("")
     keys = [re.search(r"idem=([^&]+)", ws.url) for ws in launches]
     assert len(keys) == 2 and all(keys) and keys[0][1] != keys[1][1], "a refused launch reused its key"
 
@@ -852,6 +871,18 @@ def races(page: Page, base: str) -> None:
     page.keyboard.press("Enter")
     expect(title).to_contain_text("delta")
     expect(page.locator("#machine-body")).to_be_visible()
+
+    # The error of a failed status read goes once the read after a state change works.
+    def refuse(route: Route) -> None:
+        route.fulfill(status=502, json=dict(error=dict(kind="remote", message="ssh timed out")))
+
+    page.route("**/api/sessions/*", refuse)
+    pick.filter(has_text="bravo").click()
+    expect(status).to_contain_text("Could not read this machine's status")
+    page.unroute("**/api/sessions/*", refuse)
+    fleet[0]["machine"] = "running"
+    page.locator("#refresh-fleet").click()
+    expect(status).to_have_text("")
 
 
 def main() -> None:

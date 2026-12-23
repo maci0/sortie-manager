@@ -151,11 +151,11 @@ test("keepItems wraps only after a comma, never inside an item", () => {
 });
 
 test("a disabled control gets focus back once enabled, unless focus moved on", async () => {
-  type Control = { name: string; disabled: boolean; isConnected: boolean; focus(): void };
+  type Control = { name: string; disabled: boolean; isConnected: boolean; dataset: { focusKey?: string }; focus(): void };
   const body = { name: "body" };
   const page: { body: unknown; activeElement: unknown } = { body, activeElement: body };
   let fire = (_: { target: unknown }[]): void => {};
-  const control = (name: string): Control => ({ name, disabled: false, isConnected: true, focus() { if (!this.disabled) page.activeElement = this; } });
+  const control = (name: string, focusKey?: string): Control => ({ name, disabled: false, isConnected: true, dataset: focusKey ? { focusKey } : {}, focus() { if (!this.disabled) page.activeElement = this; } });
   // The browser drops focus from a disabled control after the observer has run.
   const set = (c: Control, disabled: boolean) => {
     c.disabled = disabled;
@@ -197,6 +197,16 @@ test("a disabled control gets focus back once enabled, unless focus moved on", a
     close();
     set(refresh, false);
     expect(page.activeElement).toBe(refresh);
+    // A telemetry sample replaces the End button while its kill runs: only the new button of that process takes focus.
+    const [end, next, rebuilt] = [control("end", "end-7"), control("next", "end-8"), control("rebuilt", "end-7")];
+    end.focus();
+    set(end, true);
+    end.isConnected = false;
+    next.disabled = rebuilt.disabled = true;
+    set(next, false);
+    expect(page.activeElement).toBe(body);
+    set(rebuilt, false);
+    expect(page.activeElement).toBe(rebuilt);
   } finally {
     names.forEach((n, k) => {
       const d = had[k];
