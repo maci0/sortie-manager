@@ -143,6 +143,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] The k0s and Nomad panels show the worker's health on a machine that sets `http_proxy` without an exception for its own address. They asked the proxy, which refused, so a healthy worker read "403".
 - [Fixed] The k0s panel lists Tailscale paths when the `tailscale` command is newer than the running daemon. The command then prints a version warning ahead of its answer, and the card showed both as raw text.
 - [Fixed] Render progress works with Blender 5. It writes its log lines in a new form, so the card stayed at "waiting for the first frame" until the render was over.
+- [Fixed] Disk read and write rates are no longer doubled on machines whose NVMe drives support multipath, as many server drives do. The kernel lists such a drive twice (`nvme0n1` and `nvme0c0n1`) with the same traffic, and both were added up.
 
 ## [0.15.0] - 2026-12-23
 
