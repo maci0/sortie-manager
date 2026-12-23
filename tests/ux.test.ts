@@ -922,6 +922,15 @@ test("the machine page never shows another machine's cards, a stale lamp or a st
   expect(fnBody("async function refreshFleet(")).toContain("if (was?.id === selected && was.machine !== current()?.machine) readStatus(selected);");
 });
 
+test("select() toggles, so a launch or a reload never re-selects the machine already picked", () => {
+  const launch = fnBody("async function launchOnce(");
+  expect(launch).toContain("if (selected !== fresh.id) select(fresh.id, true);");
+  // Two new machines: attaching to the first could open a shell on someone else's.
+  expect(launch).toContain("const [fresh, other] = items.filter((i) => !before.has(i.id));");
+  expect(launch).toContain("Launched. Other machines appeared too, so pick yours to attach.");
+  expect(app).toContain("if (!selected) select(location.hash.slice(1));");
+});
+
 test("a launch sortie refused gets a fresh key, and one with no answer keeps its key", () => {
   // The server refuses a finished launch's key for 10 minutes, so "try again" needs a new one.
   const launch = fnBody("async function launchOnce(");

@@ -2423,9 +2423,11 @@ async function launchOnce(f: HTMLFormElement) {
   }
   clearSubmitKey(launchSubmit, "launch"); // completed: the next submit is a new logical launch
   storeSet(LAUNCH_DRAFT_KEY, "{}"); // launched: the remembered last launch, not this draft, seeds the next open
-  const fresh = items.find((i) => !before.has(i.id));
-  if (fresh) {
-    select(fresh.id, true);
+  const [fresh, other] = items.filter((i) => !before.has(i.id));
+  // The queue or another tab can add machines meanwhile and nothing ties one to this launch: never attach to a guess.
+  if (other) setStatus("fleet-action-status", "Launched. Other machines appeared too, so pick yours to attach.", "good");
+  else if (fresh) {
+    if (selected !== fresh.id) select(fresh.id, true); // already picked while it started: select() would toggle it off
     if (attach) void term("attach");
   }
 }
@@ -3273,7 +3275,8 @@ async function boot() {
     refresh.disabled = true;
     void guard(refreshFleet(true), "fleet-action-status").finally(() => { refresh.disabled = false; });
   };
-  if (items.some((i) => i.id === location.hash.slice(1))) select(location.hash.slice(1)); // a reload keeps the machine
+  // A reload keeps the machine, unless one was picked while meta loaded: select() would toggle that pick off.
+  if (!selected) select(location.hash.slice(1));
   // Hidden tabs do not poll or re-render: ticks check visibility, and returning
   // refreshes at once so a long-hidden page never shows a stale fleet.
   everyMs(browserTimers, () => {
