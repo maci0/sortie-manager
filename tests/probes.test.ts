@@ -751,3 +751,18 @@ test("the gauntlet probe leaves the checkout's index alone", () => {
     rmSync(repo.dir, { recursive: true });
   }
 });
+
+test("uncommitted work reads n/a when git cannot tell, never clean", () => {
+  const repo = checkout();
+  const work = () => cardOf(probeIn(repo), "Uncommitted work");
+  try {
+    writeFileSync(join(repo.dir, "a.txt"), "two\n");
+    expect(work()).toMatchObject({ lines: [" M a.txt"] });
+    writeFileSync(join(repo.dir, ".git", "index"), "junk");
+    expect(work()).toMatchObject({ lines: ["n/a"] });
+    rmSync(join(repo.dir, ".git"), { recursive: true }); // sortie ssh stays in the home directory until the checkout exists
+    expect(work()).toMatchObject({ lines: ["n/a"] });
+  } finally {
+    rmSync(repo.dir, { recursive: true });
+  }
+});
