@@ -13,6 +13,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Internal] `src/redact.ts` has the one helper for showing the end or the start of remote text, `redactedTail` and `redactedHead`: it redacts before it cuts, so a value that lost its name or its `@` to the cut is not shown.
 - [Fixed] The message of a failed telemetry or desktop stream no longer shows a credential whose name fell outside the 2,048 characters kept of its error output, or whose value was still arriving.
 - [Fixed] Token counts in displayed JSON (`"tokens_per_s": 12.5`, `"total_tokens": 4096`) are shown again. Redaction hid them together with the comma or brace that followed. A number under any other credential name, such as `"password": 123456`, stays hidden, now without damaging the JSON around it; `true`, `false` and `null` are no longer hidden.
+- [Fixed] `--help` of the standalone binary shows `sortie-manager` as the command. It showed `bun src/server.ts`, `bun start` and `make demo`, which that binary does not have.
 
 ## [0.15.0] - 2026-12-23
 

@@ -7,7 +7,7 @@ import { defined } from "../defined.ts";
 import { loadConfig } from "../src/config.ts";
 import { MetricHistory, historyConfig } from "../src/history.ts";
 import { expandSeparator } from "../src/argv.ts";
-import { installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
+import { CLI_HELP, installGlobalErrorCapture, parseCliArgs, readyFields } from "../src/cli.ts";
 import { captureStderr } from "./fixtures/capture-stderr.ts";
 import { parseSchema } from "../src/sortie.ts";
 import { collectOutput, GROUP_SPAWN } from "../src/spawn.ts";
@@ -206,6 +206,18 @@ test("server --help exits 0 on stdout with empty stderr, reading no config", asy
   expect(bad.code).toBe(0);
   expect(bad.err).toBe("");
   expect(bad.out).toContain("Usage: bun src/server.ts");
+});
+
+test("help names the command that runs this copy: the standalone binary has no bun, package.json or make", () => {
+  const standalone = CLI_HELP("1.2.3", true);
+  expect(standalone).toContain("\nUsage: sortie-manager [OPTIONS]\n\n");
+  expect(standalone).toContain("\n  SORTIE_MANAGER_PORT=8080 sortie-manager\n");
+  expect(standalone).toContain(" sortie-manager --backup-history /path/to/snapshot.db\n");
+  expect(standalone).not.toMatch(/src\/server\.ts|bun start|make demo/);
+  // Everything else is the same text in both.
+  const source = CLI_HELP("1.2.3");
+  const shared = source.split("\n").filter((l) => !/^ {7}bun start|^ {2}make demo/.test(l)).join("\n");
+  expect(shared.replaceAll("bun src/server.ts", "sortie-manager")).toBe(standalone);
 });
 
 test("server --version prints the package.json version on stdout, exit 0", async () => {
