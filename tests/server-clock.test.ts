@@ -217,3 +217,16 @@ test("a session cookie stops working a week after start, on the injected clock a
   nowMs -= 604_800_000 - 1000;
   expect((await fetch(`${base}/api/meta`, { headers: authed })).status).toBe(200);
 });
+
+test("a sign-in refused past the session bound is counted and logged like any other refusal", async () => {
+  const refusals = async () => Number((await (await fetch(`${base}/metrics`)).text()).match(/^sortie_manager_http_requests_total\{route="other",status="4xx"\} ([0-9]+)$/m)?.[1] ?? 0);
+  const before = await refusals();
+  nowMs += 604_800_000; // SESSION_MAX_MS
+  try {
+    const res = await fetch(`${base}/login`, { method: "POST", headers: { origin: base }, body: JSON.stringify({ t: token }) });
+    expect(res.status).toBe(401);
+    expect(await refusals()).toBe(before + 1);
+  } finally {
+    nowMs -= 604_800_000;
+  }
+});

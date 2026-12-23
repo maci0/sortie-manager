@@ -1765,7 +1765,7 @@ export function startServer(cfg: Config, schema: Schema, token: string, regIn?: 
           // session. Same refusal log/count as a bad token, value never logged.
           if (sessionExpired()) {
             reg.login("refused"); reg.pageFailure("login_refused"); logLine("warn", "login refused", { rid, reason: "expired session" }, undefined, ts);
-            return bad("wrong or missing token", 401);
+            return finish(bad("wrong or missing token", 401));
           }
           loginFailures.length = 0;
           reg.login("ok");

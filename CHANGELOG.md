@@ -8,6 +8,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] Retrying a finished component update in a terminal tab that fails to open no longer lets another update start on a machine that is already updating, or runs the finished one again.
 - [Fixed] Retrying a finished action with its own `Idempotency-Key` returns its own reply while the same action is running again elsewhere. A keyed component update retried during a terminal update was refused with a 409 saying the key belonged to a different update.
 - [Fixed] Closing a launch or component-update tab no longer kills the work after 30 seconds. The client now gets the same ten minutes as a detached launch, and a second update of that machine stays refused until it ends. The kill skipped `sortie` rollback, so a slow provision could leave a machine nobody was tracking.
+- [Fixed] A sign-in refused because the session is older than seven days now shows in `sortie_manager_http_requests_total` and the request log, like every other refused sign-in.
 
 ## [0.15.0] - 2026-12-23
 
