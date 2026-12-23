@@ -134,6 +134,7 @@ All notable consumer-visible sortie-manager changes follow [Keep a Changelog](ht
 - [Fixed] A closed launch form comes back with **Keep the VM** ticked after a page reload, like its other fields. The box was empty, so a cloud machine launched from that form was removed when its profile ended.
 - [Fixed] Starting or stopping a Paseo forward from the keyboard moves focus to the button that undoes it. Focus used to fall back to the page, because the pressed button stays disabled.
 - [Fixed] Deleting a launch preset moves keyboard focus to the preset list. It fell to the page, because **Delete preset** stays disabled until another preset is chosen.
+- [Fixed] A healthy trace export from gauntlet or microagent no longer logs `OTLP spans dropped`. Their spans that are neither a review nor an agent run, such as tool calls, now count as `sortie_manager_otlp_spans_total{outcome="ignored"}` instead of `dropped`.
 - [Fixed] A Nomad catalog made as `docs/nomad.md` describes loads again. `nomad job run -output` prints the fields a job file leaves out as null, and since 0.11.0 a null `Stop`, `Namespace` or `Region` stopped the server at startup with "invalid catalog". `"Stop": false` is accepted too; `true` is still refused.
 
 ## [0.15.0] - 2026-12-23

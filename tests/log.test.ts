@@ -241,7 +241,7 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
   expect(text).toContain('sortie_manager_ssh_probe_duration_seconds_count{kind="journal"} 1');
   expect(text).toContain("sortie_manager_ssh_probes_in_flight 0");
   expect(text).toContain("sortie_manager_ssh_probes_waiting 0");
-  r.otlpIngestCounts({ accepted: 3, dropped: 2, deduped: 1 });
+  r.otlpIngestCounts({ accepted: 3, dropped: 2, ignored: 4, deduped: 1 });
   r.telemetryAlert("disk-full");
   r.telemetryAlert("oom");
   r.telemetryAlert("bogus-kind");
@@ -250,6 +250,7 @@ test("Registry renders RED counters, latency histograms and SSH series, gauge al
   const text2 = lines2.join("\n");
   expect(text2).toContain('sortie_manager_otlp_spans_total{outcome="accepted"} 3');
   expect(text2).toContain('sortie_manager_otlp_spans_total{outcome="dropped"} 2');
+  expect(text2).toContain('sortie_manager_otlp_spans_total{outcome="ignored"} 4');
   expect(text2).toContain('sortie_manager_otlp_spans_total{outcome="deduped"} 1');
   expect(text2).toContain('sortie_manager_telemetry_alerts_total{kind="disk-full"} 1');
   expect(text2).toContain('sortie_manager_telemetry_alerts_total{kind="disconnect"} 1');

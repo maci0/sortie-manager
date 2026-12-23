@@ -73,7 +73,7 @@ export class Registry {
   private streamingRefused = new Map<string, number>();
   // Last ingest outcomes snapshot (accepted/dropped/deduped cumulative in AgentTraces); rendered
   // only once a non-disabled route has reported, so a disabled-ingest process stays silent.
-  private otlpIngest: { accepted: number; dropped: number; deduped: number } | null = null;
+  private otlpIngest: { accepted: number; dropped: number; ignored: number; deduped: number } | null = null;
   // Telemetry alerts emitted (history routes=log), by kind. Bounded to the four AlertKinds.
   private telemetryAlerts = new Map<string, number>();
   // Fatal escapes captured by the global handlers (`logUnhandled`), by kind. Bounded to the two kinds.
@@ -220,9 +220,9 @@ export class Registry {
     this.logins.set(outcome, (this.logins.get(outcome) ?? 0) + 1);
   }
 
-  /** Snapshot of cumulative OTLP ingest outcomes (accepted/dropped/deduped) from AgentTraces. */
-  otlpIngestCounts(c: { accepted: number; dropped: number; deduped: number }): void {
-    this.otlpIngest = { accepted: c.accepted, dropped: c.dropped, deduped: c.deduped };
+  /** Snapshot of cumulative OTLP ingest outcomes (accepted/dropped/ignored/deduped) from AgentTraces. */
+  otlpIngestCounts(c: { accepted: number; dropped: number; ignored: number; deduped: number }): void {
+    this.otlpIngest = { accepted: c.accepted, dropped: c.dropped, ignored: c.ignored, deduped: c.deduped };
   }
 
   /** One emitted telemetry alert, by kind (the four history AlertKinds; anything else folds to `disconnect` so no label can be minted per message). */
@@ -372,9 +372,10 @@ export class Registry {
       }
     }
     if (this.otlpIngest) {
-      lines.push(`# HELP sortie_manager_otlp_spans_total OTLP spans by ingest outcome (accepted stored, dropped unusable, deduped re-delivery).`, `# TYPE sortie_manager_otlp_spans_total counter`);
+      lines.push(`# HELP sortie_manager_otlp_spans_total OTLP spans by ingest outcome (accepted stored, dropped unusable, ignored not a review or agent run, deduped re-delivery).`, `# TYPE sortie_manager_otlp_spans_total counter`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="accepted"} ${this.otlpIngest.accepted}`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="dropped"} ${this.otlpIngest.dropped}`);
+      lines.push(`sortie_manager_otlp_spans_total{outcome="ignored"} ${this.otlpIngest.ignored}`);
       lines.push(`sortie_manager_otlp_spans_total{outcome="deduped"} ${this.otlpIngest.deduped}`);
     }
     if (this.unhandled.size) {

@@ -33,6 +33,15 @@ test("OTLP ingest counts accepted, dropped (unusable shape) and deduped re-deliv
   expect({ accepted: traces.accepted, dropped: traces.dropped, deduped: traces.deduped }).toEqual({ accepted: 1, dropped: 2, deduped: 1 });
 });
 
+test("the other spans of a healthy export count as ignored, not dropped", () => {
+  const traces = new AgentTraces();
+  traces.ingest(exportTrace(session, "gauntlet", review, { ...review, name: "execute_tool Bash", spanId: "d".repeat(16) }), 0);
+  traces.ingest(exportTrace(session, "microagent", root, { ...root, name: "chat", spanId: "e".repeat(16) }), 0);
+  expect({ accepted: traces.accepted, dropped: traces.dropped, ignored: traces.ignored }).toEqual({ accepted: 2, dropped: 0, ignored: 2 });
+  traces.ingest(exportTrace(session, "gauntlet", { ...review, name: "execute_tool Bash", spanId: "0".repeat(16) }), 0);
+  expect({ dropped: traces.dropped, ignored: traces.ignored }).toEqual({ dropped: 1, ignored: 2 });
+});
+
 test("OTLP ids match in either letter case, as the OTLP/JSON spec defines them", () => {
   const traces = new AgentTraces();
   const upper = (span: object) => JSON.parse(JSON.stringify(span).replace(/[0-9a-f]{16,}/g, (id) => id.toUpperCase())) as object;

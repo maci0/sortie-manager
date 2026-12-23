@@ -49,8 +49,11 @@ export class AgentTraces {
   // exporter whose spans all drop (wrong scope name, zeroed ids, missing session attribute) made
   // the fleet read `null` with no operator-visible reason — `accepted` vs `dropped` is that reason.
   // `deduped` counts re-deliveries inside the retention window, which are expected on OTLP retry.
+  // `ignored` counts the other spans of gauntlet and microagent (tool calls, model requests), which
+  // every healthy export carries.
   accepted = 0;
   dropped = 0;
+  ignored = 0;
   deduped = 0;
   // Accepted spans in the current minute window (MAX_MINUTE_SCOPED_SPANS cap, see ingest).
   private windowStart = Number.NaN;
@@ -110,7 +113,8 @@ export class AgentTraces {
             : source === "microagent" && name === "invoke_agent microagent" ? "agent" : null;
           const trace = hexId(field(span, "traceId"), 32);
           const id = hexId(field(span, "spanId"), 16);
-          if (!kind || trace === null || id === null) { this.dropped++; continue; }
+          if (trace === null || id === null || (source !== "gauntlet" && source !== "microagent")) { this.dropped++; continue; }
+          if (!kind) { this.ignored++; continue; }
           const key = spanKey(session, trace, id);
           const incomingParent = hexId(field(span, "parentSpanId"), 16);
           const previous = this.spans.get(key);
