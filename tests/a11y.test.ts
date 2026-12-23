@@ -604,14 +604,17 @@ test("a11y round 16: scroll regions focusable, actions skip link, hint kept on e
   // would drop the static field hint when an error is described (1.3.1).
   expect(html).toContain('href="#machine">Skip to machine actions');
   expect(html).toContain('id="machine" tabindex="-1"');
-  expect(html).toContain('id="fleet" class="fleet-list" tabindex="0" role="region"');
-  expect(html).toContain('id="agent-tokens" tabindex="0" role="region"');
+  expect(html).toContain('id="fleet" class="fleet-list" tabindex="0" aria-label="');
+  expect(html).toContain('id="activity-list" class="activity-list" tabindex="0" aria-label="');
+  expect(html).toContain('id="agent-tokens" tabindex="0" aria-label="');
+  // A role on a list replaces its list semantics, so its items are not counted or announced as a list (1.3.1).
+  expect(html).not.toMatch(/<[uo]l\b[^>]*\srole=/);
   expect(html).toContain('class="hint" id="profile-name-hint"');
   expect(css).toContain(".fleet-list:focus-visible");
   expect(css).toContain("width: 1.5rem; height: 1.5rem; margin-left: 0.25rem;");
   expect(app).toContain("describeByStatus");
   expect(app).toContain('describeByStatus(nameEl, "profile-status")');
-  expect(app).toContain('className: "commits", tabIndex: 0, role: "region"');
+  expect(app).toContain('el("ul", { className: "commits", tabIndex: 0, "aria-label": "Recent commits. Scrollable."');
   expect(app).not.toContain('title: "Show this commit');
 });
 

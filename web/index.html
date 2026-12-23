@@ -84,7 +84,7 @@
     </div>
     <p class="status-line" id="bulk-status" role="status"></p>
     <p class="status-line" id="fleet-action-status" role="status"></p>
-    <ul id="fleet" class="fleet-list" tabindex="0" role="region" aria-label="Machines list. Scrollable; tab to a machine row to select it."></ul>
+    <ul id="fleet" class="fleet-list" tabindex="0" aria-label="Machines list. Scrollable; tab to a machine row to select it."></ul>
     <button type="button" id="prune" aria-describedby="prune-hint">Prune old sessions</button>
     <p class="visually-hidden" id="prune-hint">Forget archived or cancelled sessions.</p>
     <div class="activity">
@@ -96,7 +96,7 @@
         </button>
         <label class="activity-notify"><input type="checkbox" id="activity-notify"> Notify</label>
       </div>
-      <ol id="activity-list" class="activity-list" tabindex="0" role="region" aria-label="Fleet changes, newest first. Scrollable." hidden></ol>
+      <ol id="activity-list" class="activity-list" tabindex="0" aria-label="Fleet changes, newest first. Scrollable." hidden></ol>
     </div>
   </section>
 
@@ -163,7 +163,7 @@
       <div class="kpis" id="totals" hidden>
         <div class="kpi lead"><span class="kpi-value" id="totals-rate">n/a</span><span class="kpi-name">Gauntlet tok/s</span></div>
         <div class="kpi-tiles" id="totals-list"></div>
-        <ul class="agent-tokens" id="agent-tokens" tabindex="0" role="region" aria-label="Token totals by agent. Scrollable."></ul>
+        <ul class="agent-tokens" id="agent-tokens" tabindex="0" aria-label="Token totals by agent. Scrollable."></ul>
       </div>
       <p class="status-line" id="totals-note" role="status"></p>
     </div>

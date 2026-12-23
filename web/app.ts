@@ -1817,7 +1817,7 @@ const COMMIT_LINE = /^([0-9a-f]{7,40}) (.*)$/;
 function linesBody(lines: string[]): HTMLElement {
   if (lines.length === 1 && lines[0] === "clean") return el("p", { className: "status-line good" }, "clean");
   const commits = lines.map((l) => COMMIT_LINE.exec(l));
-  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits", tabIndex: 0, role: "region", "aria-label": "Recent commits. Scrollable.", lang: "und", dir: "auto" }, ...commits.map((m) => {
+  if (lines.length && commits.every((m) => m)) return el("ul", { className: "commits", tabIndex: 0, "aria-label": "Recent commits. Scrollable.", lang: "und", dir: "auto" }, ...commits.map((m) => {
         const sha = m?.[1] ?? "";
         const open = el("button", { type: "button", className: "sha" }, sha);
         open.setAttribute("aria-label", `Show commit ${sha}: ${m?.[2] ?? ""}`);
